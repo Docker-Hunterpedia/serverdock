@@ -2,6 +2,7 @@ package build
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -54,3 +55,22 @@ func TestRemoteRequest(t *testing.T) {
 }
 
 type tarSource struct{ Source }
+
+// A preview built on a builder server is held to the same rules there.
+func TestRemotePreview(t *testing.T) {
+	r := req(t)
+	r.Commit = strings.Repeat("a", 40)
+	r.Preview = &Preview{Project: 3, Ref: "refs/pull/7/head", Fork: true}
+	a, err := Remote(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := a.Request()
+	if err != nil || back.Preview == nil || *back.Preview != *r.Preview {
+		t.Fatalf("%+v %v", back.Preview, err)
+	}
+	a.Token, a.Username = "ghs_secretsecretsecret", "x-access-token"
+	if _, err := a.Request(); err == nil {
+		t.Error("a fork's preview was given a credential")
+	}
+}

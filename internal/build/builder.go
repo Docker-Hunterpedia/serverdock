@@ -84,8 +84,11 @@ type Config struct {
 	Free DiskFree
 
 	// Test hooks.
-	idleStop  time.Duration
-	readyWait time.Duration
+	idleStop   time.Duration
+	readyWait  time.Duration
+	diskEach   time.Duration
+	freeDisk   func(path string) (free, total uint64, err error)
+	freeInodes func(path string) (uint64, bool)
 	// userNSRestricted replaces the kernel sysctl read (tests).
 	userNSRestricted func() bool
 }
@@ -106,6 +109,15 @@ type Builder struct {
 
 // New returns a Builder. It starts nothing.
 func New(cfg Config) *Builder {
+	if cfg.diskEach == 0 {
+		cfg.diskEach = diskEach
+	}
+	if cfg.freeDisk == nil {
+		cfg.freeDisk = diskFree
+	}
+	if cfg.freeInodes == nil {
+		cfg.freeInodes = freeInodes
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
@@ -221,7 +233,7 @@ func (b *Builder) retire(ctx context.Context, info dockerapi.ContainerInfo) erro
 		}
 	}
 	if err := b.cfg.Docker.BuilderRemove(ctx, info.ID); err != nil {
-		return errors.New("the stopped BuildKit container could not be removed (the next build reuses it): " + agent.CleanText(err.Error(), 200))
+		return errors.New("the stopped BuildKit container could not be removed: " + agent.CleanText(err.Error(), 200))
 	}
 	return nil
 }

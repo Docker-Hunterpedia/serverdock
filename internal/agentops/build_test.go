@@ -30,7 +30,9 @@ func buildClient(t *testing.T, ops map[string]agent.Handler) (*agentops.Client, 
 	a, b := net.Pipe()
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = h.Attach(ctx, hub.LocalID, a, 0) })
-	wg.Go(func() { _ = agent.Serve(ctx, b, agent.Config{Version: "1.0.0", Mode: agent.ModeLocal, Ops: ops}, 0, quiet) })
+	wg.Go(func() {
+		_ = agent.Serve(ctx, b, agent.Config{Version: "1.0.0", Mode: agent.ModeLocal, Ops: ops}, 0, quiet)
+	})
 	t.Cleanup(func() { cancel(); wg.Wait() })
 	for range 1000 {
 		if s, ok := h.Get(hub.LocalID); ok {

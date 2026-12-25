@@ -6,7 +6,9 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -145,6 +147,9 @@ func (r Request) Validate() error {
 		if r.Source != nil || p.Project <= 0 {
 			return errors.New("build: a preview is built from the Git repository of a project")
 		}
+		if err := r.checkPreview(); err != nil {
+			return err
+		}
 		if p.Fork && (r.Token != "" || len(r.BuildSecrets) > 0) {
 			return errors.New("build: a fork's build gets no credential and no secret")
 		}
@@ -170,26 +175,68 @@ func (r Request) app() string {
 	return name
 }
 
-// gitContext is BuildKit's git context: URL#ref[:subdir], with the URL ending in .git. The ref is the commit when
-// known, so the exact pushed commit is built.
+// gitContext is BuildKit's git context: the repository's address for the folder that is built.
 func (r Request) gitContext() string {
-	ref := r.Ref
-	if r.Commit != "" {
-		ref = r.Commit
-	}
-	base := r.Repo.FetchURL()
-	if u := testGitURL(); u != "" {
-		base = u
-	}
-	s := base + "#" + ref
 	dir := r.ContextDir
 	if r.Folder != "" {
 		dir = r.Folder
 	}
-	if d := strings.TrimSuffix(dir, "/"); d != "" {
-		s += ":" + d
+	return r.gitAddress(strings.TrimSuffix(dir, "/"))
+}
+
+// gitAddress is what BuildKit is given to fetch dir ("": all) of the repository, the URL
+// ending in .git. The build and the read of serverdock.toml share it.
+//
+// An app's is URL#ref[:dir], the ref being the commit when known, so the exact pushed commit
+// is built. A preview's names the ref and the checksum of the commit, so BuildKit refuses a
+// commit that is not the one that ref has: the commit alone would be fetched from anywhere in
+// the repository, a stranger's pull request too. Never add fetch-by-commit, which skips the
+// ref. A fork's submodules are not fetched: its .gitmodules may name any address.
+func (r Request) gitAddress(dir string) string {
+	base := r.Repo.FetchURL()
+	if u := testGitURL(); u != "" {
+		base = u
+	}
+	if p := r.Preview; p != nil {
+		s := base + "?ref=" + url.QueryEscape(p.Ref) + "&checksum=" + r.Commit
+		if dir != "" {
+			s += "&subdir=" + url.QueryEscape(dir)
+		}
+		if p.Fork {
+			s += "&submodules=false"
+		}
+		return s
+	}
+	ref := r.Ref
+	if r.Commit != "" {
+		ref = r.Commit
+	}
+	s := base + "#" + ref
+	if dir != "" {
+		s += ":" + dir
 	}
 	return s
+}
+
+// forkRef is the ref a provider keeps the head of a pull or merge request under.
+var forkRef = regexp.MustCompile(`^refs/(pull|merge-requests)/[1-9][0-9]*/head$`)
+
+// checkPreview wants the one commit a preview is of, and the ref it must be on.
+func (r Request) checkPreview() error {
+	p := r.Preview
+	if len(r.Commit) != 40 || ValidCommit(r.Commit) != nil {
+		return errors.New("build: a preview is built from one full commit")
+	}
+	if p.Fork {
+		if !forkRef.MatchString(p.Ref) {
+			return errors.New("build: a fork's preview is built from the ref of its pull or merge request")
+		}
+		return nil
+	}
+	if branch, ok := strings.CutPrefix(p.Ref, "refs/heads/"); !ok || ValidBranch(branch) != nil {
+		return errors.New("build: a preview of the repository's own branch is built from that branch")
+	}
+	return nil
 }
 
 // Argv is the buildctl command: fixed flags, and every value that came from a user

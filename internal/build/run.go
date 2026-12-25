@@ -70,6 +70,20 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if req.Preview != nil && req.Preview.Fork {
 		defer b.endFork(ctx, log)
 	}
+	if req.Preview != nil {
+		unwatch, err := b.watchDisk(bctx, cancel, log)
+		if err != nil {
+			return Result{}, err
+		}
+		defer func() {
+			if unwatch() && !req.Preview.Fork {
+				b.dropFilledCache(context.WithoutCancel(ctx), req.Preview.Project, log)
+			}
+		}()
+		if req.Preview.Fork {
+			log.Line("== Submodules are not fetched for a pull request from a fork.")
+		}
+	}
 	id, release, err := b.acquireCache(bctx, set, b.cacheFor(req.Preview), log, req.Source != nil)
 	if err != nil {
 		return Result{}, b.ctxFailure(bctx, err)
@@ -121,7 +135,13 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 			return Result{}, b.ctxFailure(bctx, err)
 		}
 		log.Line("== fetching " + req.Repo.URL + " (" + refText(req) + ") in a run of its own")
-		defer b.removeExport(context.WithoutCancel(ctx), id)
+		// Not after a stop: release removes the container and its /tmp with it, and until it
+		// has ended every buildctl, a full disk would go on being written to.
+		defer func() {
+			if bctx.Err() == nil {
+				b.removeExport(context.WithoutCancel(ctx), id)
+			}
+		}()
 		if err := b.export(bctx, id, req, log, set); err != nil {
 			return Result{}, b.ctxFailure(bctx, err)
 		}
@@ -354,15 +374,24 @@ func (w *firstWrite) Write(p []byte) (int, error) {
 var errBuildTimeout = errors.New("build: the build ran past its time budget")
 
 func refText(r Request) string {
-	if r.Commit != "" {
-		return r.Ref + " at " + r.Commit[:12]
+	ref := r.Ref
+	if r.Preview != nil {
+		ref = r.Preview.Ref
 	}
-	return r.Ref
+	if r.Commit != "" {
+		return ref + " at " + r.Commit[:12]
+	}
+	return ref
 }
 
 // ctxFailure turns an error after the context ended into the right failure.
 func (b *Builder) ctxFailure(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
+		var why *Failure // what the build itself was stopped for
+		if errors.As(context.Cause(ctx), &why) {
+			f := *why
+			return &f
+		}
 		if errors.Is(context.Cause(ctx), errBuildTimeout) {
 			return &Failure{Code: CodeTimeout, Msg: "the build ran past its time budget (Settings › Builds)"}
 		}

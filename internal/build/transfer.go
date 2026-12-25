@@ -217,10 +217,6 @@ func (g *guard) start() error {
 	return nil
 }
 
-// diskMargin is what a load leaves free on a disk: 5 % of it, at least 1 GB and at most
-// 5 GB, so that a large disk does not refuse a load while gigabytes are free.
-func diskMargin(total uint64) uint64 { return min(max(total/20, 1<<30), maxDiskMargin) }
-
 const maxDiskMargin = 5 << 30
 
 // room is the least a directory has free above the margin kept.

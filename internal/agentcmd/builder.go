@@ -88,7 +88,7 @@ func defaultLimits() agentops.BuilderLimits {
 
 func (a Agent) builderMain(args []string, stdout, stderr io.Writer, euid int) int {
 	fail := func(code int, format string, v ...any) int {
-		fmt.Fprintf(stderr, a.Prog+" builder: "+format+"\n", v...)
+		_, _ = fmt.Fprintf(stderr, a.Prog+" builder: "+format+"\n", v...)
 		return code
 	}
 	if len(args) == 0 || args[0] != "on" && args[0] != "off" {
@@ -128,7 +128,7 @@ func (a Agent) builderMain(args []string, stdout, stderr io.Writer, euid int) in
 		if err := agentops.WriteBuilder(*data, l); err != nil {
 			return fail(1, "%v", err)
 		}
-		fmt.Fprintf(stdout, "This server is a builder: %d MB of memory, %d thousandths of a processor, %d MB of cache.\nA folder you send is built on the panel's server, not here. How long a build may take is the panel's setting.\nA builder runs builds in a container without seccomp, and root here can read what a build is sent.\nThe panel sees it at the agent's next connection: systemctl restart %s\n",
+		_, _ = fmt.Fprintf(stdout, "This server is a builder: %d MB of memory, %d thousandths of a processor, %d MB of cache.\nA folder you send is built on the panel's server, not here. How long a build may take is the panel's setting.\nA builder runs builds in a container without seccomp, and root here can read what a build is sent.\nThe panel sees it at the agent's next connection: systemctl restart %s\n",
 			l.MemoryMB, l.CPUsMilli, l.CacheMB, UnitName)
 		return 0
 	}
@@ -153,6 +153,6 @@ func (a Agent) builderMain(args []string, stdout, stderr io.Writer, euid int) in
 	if err := newBuilder(docker, instance, *data, slog.New(slog.NewTextHandler(stderr, nil))).Remove(ctx); err != nil {
 		return fail(1, "this server builds no more, but what the builder left could not be removed (run `builder off` again): %v", err)
 	}
-	fmt.Fprintf(stdout, "This server is no builder any more; its build container, network and caches are removed.\n")
+	_, _ = fmt.Fprintf(stdout, "This server is no builder any more; its build container, network and caches are removed.\n")
 	return 0
 }

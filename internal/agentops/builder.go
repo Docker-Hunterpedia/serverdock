@@ -51,7 +51,7 @@ func ReadBuilder(data string) (l BuilderLimits, on bool, err error) {
 	if err != nil {
 		return l, false, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if err := json.NewDecoder(io.LimitReader(f, 4<<10)).Decode(&l); err != nil {
 		return BuilderLimits{}, false, errors.New(builderFile + " cannot be read")
 	}
@@ -75,7 +75,7 @@ func WriteBuilder(data string, l BuilderLimits) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	_, err = f.Write(raw)
 	if err = errors.Join(err, f.Chmod(0o644), f.Sync(), f.Close()); err != nil {
 		return err

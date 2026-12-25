@@ -20,6 +20,12 @@ The provider must reach your panel at a public address with a valid certificate.
 - `[skip ci]`, `[ci skip]`, `[no ci]` or `[skip deploy]` in the newest commit's message skips the build.
 - The same delivery sent again within 72 hours starts nothing, unless the first one could not queue a build (that works 20 times an hour for one app). If a build is missing, start it by hand on the app's page. (GitLab: a branch moved back to an older commit and then forward again within that time can look like a repeat.)
 
+## Previews and private repositories
+
+A preview builds what anyone who may push a branch has written, and that can name other repositories as submodules. Use a token limited to this repository.
+
+A branch whose name has a `+` gets no preview.
+
 ## Commit statuses
 
 Save a second token under Settings › Builds, then choose it as the **Status token** of the app's source. Give it only the right to write commit statuses, and give the token that fetches the code read rights only: a Dockerfile can read the fetch token, never the status token.
