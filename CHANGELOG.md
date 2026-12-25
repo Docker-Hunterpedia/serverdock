@@ -4,6 +4,10 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Adopting apps that already run (plan 0044)
+- **ServerDock can take over containers that already run on this server:** a dry run says what becomes what, what is refused and what is left out; then it stops them, copies their data into new volumes and makes a project of them. The old containers and their data are kept, and you can go back. Published ports are not carried over: nobody outside reaches the new app until you add a domain or a public port. [Guide](docs/guides/adopting.md).
+- **Before you go back to an older ServerDock:** go back first on open adoptions; for finished ones back up the volumes first.
+
 ### Security
 - **An app that uses folders of the server (bind mounts): variables that can run code ask who is there.** Adding or changing `PATH`, `LD_PRELOAD`, `NODE_OPTIONS` and the like, or a variable a command uses as `$(NAME)`, needs a signed-in administrator with a fresh two-factor code, also when a rollback would bring another value. Until now an admin API token could do it, and so choose what runs beside the folder.
 - **A build can no longer reach into another app's image through the image it hands over.** A build that broke out into the builder could name a layer, or claim the contents of a layer, without carrying it, and Docker filled it in from the images already on the server. Every part of the image is now checked against what the archive itself holds. A load that Docker could not unpack is also reported as a failed build; it was reported as a success. A base image with a layer compressed with a zstd window over 8 MiB (`zstd --long` or `--ultra`) is now refused.

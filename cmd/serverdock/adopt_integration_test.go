@@ -12,7 +12,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
+	"fmt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"net"
 	"net/http"
@@ -56,10 +59,17 @@ type adoptE2E struct {
 	release chan struct{} // closed when the hook killed the server
 }
 
-const (
-	e2eCompose = "sd-44d-e2e"
-	e2eProject = "e2eadopt"
-	e2eVolume  = "sd-44d-e2e-data"
+// Names of this run alone: the test removes what it finds under them, and another run on the
+// same machine must not lose its containers to it.
+var (
+	e2eRun = func() []byte {
+		b := make([]byte, 4)
+		_, _ = rand.Read(b)
+		return b
+	}()
+	e2eCompose = "sd-44d-e2e-" + hex.EncodeToString(e2eRun)
+	e2eProject = "e2e" + hex.EncodeToString(e2eRun)
+	e2eVolume  = e2eCompose + "-data"
 )
 
 func (e *adoptE2E) docker(args ...string) string {
@@ -266,7 +276,7 @@ func newAdoptE2E(t *testing.T) *adoptE2E {
 	srv, release := testbin.ReserveAddrs(t, 2)
 	_, port, _ := net.SplitHostPort(srv[1])
 	e.args = []string{"server", "--data", e.data, "--control-socket", filepath.Join(base, "cp.sock"), "--listen", srv[0], "--https-listen", srv[1],
-		"--docker-socket", e.proxy, "--allow-loopback-registry", "--app-subnet", "10.231.188.0/24", "--project-pool", "10.232.188.0/24"}
+		"--docker-socket", e.proxy, "--allow-loopback-registry", "--app-subnet", fmt.Sprintf("10.231.%d.0/24", e2eRun[0]), "--project-pool", fmt.Sprintf("10.232.%d.0/24", e2eRun[0])}
 	release()
 	e.start()
 	t.Cleanup(func() {

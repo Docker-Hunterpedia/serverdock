@@ -259,6 +259,10 @@ func TestPlanOfAComposeProject(t *testing.T) {
 		t.Errorf("a folder's size is not known, and it gets a volume: %+v", m)
 	}
 	d := out.Downtime
+	// Nobody outside reaches the new app: said with the outage and with what is not carried.
+	if !strings.Contains(d.Text, "nobody outside reaches the new app") || !slices.ContainsFunc(out.NotCarried, func(s string) bool { return strings.Contains(s, "nobody outside reaches the new app") }) {
+		t.Errorf("not said: %q %q", d.Text, out.NotCarried)
+	}
 	if d.LimitMin != 30 || d.CopyBytes != 5<<20+100 || !d.SizeUnknown || !strings.Contains(d.Text, "cannot be said") {
 		t.Errorf("%+v", d)
 	}

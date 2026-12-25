@@ -53,6 +53,11 @@ func TestAdoptList(t *testing.T) {
 			t.Errorf("%s: %q %q", state, a.Stage, a.Actions)
 		}
 	}
+	g.exec(`UPDATE adoption_containers SET gone = 1 WHERE container_name = 'shop-db-1'`)
+	g.exec(`UPDATE adoptions SET state = 'returned'`)
+	if out, _ := call(g, read, `{}`); out.Adoptions[0].Stage != "The old app is not fully back, these containers are gone: shop-db-1" {
+		t.Errorf("returned without one: %q", out.Adoptions[0].Stage)
+	}
 	if out, _ := call(g, read, `{"project":"other"}`); len(out.Adoptions) != 0 {
 		t.Errorf("another project: %+v", out)
 	}

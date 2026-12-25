@@ -271,7 +271,12 @@ type PlanOut struct {
 	ByHand []string `json:"by_hand"`
 }
 
+// unreached is said with the outage and with what is not carried: an adopted app has no
+// published port, public port or domain until a person adds one.
+const unreached = "Published ports are not carried over: nobody outside reaches the new app until you add a domain or a public port."
+
 var notCarried = []string{
+	unreached,
 	"The old containers, volumes, folders, images and networks stay as they are. Nothing is deleted.",
 	"Files changed inside a container, outside its volumes and folders, are not copied.",
 	"Access control lists, extended attributes and sockets in volumes and folders are not copied.",
@@ -830,7 +835,7 @@ func plan(ctx context.Context, d Deps, in PlanIn) (PlanOut, error) {
 			out.Refused, out.Ready = append(out.Refused, Finding{"space", fmt.Sprintf("the copy needs %s%s and %s must stay free, but only %s are", atLeast, mib(uint64(down.CopyBytes)), mib(policy.MinFreeBytes), mib(free))}), false
 		}
 	}
-	down.Text = fmt.Sprintf("The app is down from the first stop until the new one runs, at most %d minutes; after that it goes back by itself. Data of known size to copy: at least %s.", down.LimitMin, mib(uint64(down.CopyBytes)))
+	down.Text = fmt.Sprintf("The app is down from the first stop until the new one runs, at most %d minutes; after that it goes back by itself. Data of known size to copy: at least %s. ", down.LimitMin, mib(uint64(down.CopyBytes))) + unreached
 	if down.SizeUnknown {
 		down.Text += " There is more data whose size is not known, so how long this takes cannot be said."
 	}

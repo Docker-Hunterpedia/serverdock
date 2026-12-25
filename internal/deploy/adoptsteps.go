@@ -91,10 +91,19 @@ func (r *Runner) ClearAdopted(ctx context.Context, services []int64, done func(a
 		notes, cerr := r.clearAdopted(ctx, service, done)
 		left = append(left, notes...)
 		if cerr != nil {
-			err = errors.Join(err, fmt.Errorf("service %d: %w", service, cerr))
+			err = errors.Join(err, fmt.Errorf("%s: %w", r.appName(ctx, service), cerr))
 		}
 	}
 	return left, err
+}
+
+// appName is what an error calls service: it ends up in the adoption's reason and alert.
+func (r *Runner) appName(ctx context.Context, service int64) string {
+	var name string
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT name FROM services WHERE id = ?`, service).Scan(&name); err != nil {
+		return "an app of the adoption"
+	}
+	return shownName(name)
 }
 
 func (r *Runner) clearAdopted(ctx context.Context, service int64, done func(action, container string, err error)) (left []string, err error) {

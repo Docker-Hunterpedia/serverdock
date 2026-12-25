@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -164,6 +165,16 @@ func stage(ctx context.Context, db *sql.DB, a *Listed) (string, error) {
 			}
 		}
 		text = fmt.Sprintf("%s: %d of %d services run", text, n, len(a.Services))
+	case jobs.AdoptionReturned:
+		var gone []string
+		for _, s := range a.Services {
+			if s.Gone && s.WasRunning {
+				gone = append(gone, s.Container)
+			}
+		}
+		if len(gone) > 0 {
+			text = "The old app is not fully back, these containers are gone: " + strings.Join(gone, ", ")
+		}
 	}
 	return text, nil
 }

@@ -131,3 +131,62 @@ func TestAdoptGoBackFromAttentionSaysWhatIsGone(t *testing.T) {
 		t.Errorf("went back without a word about the container that is gone: %v", err)
 	}
 }
+
+// A container that was started and stopped again at once is not a way back.
+func TestAdoptReturnLooksAgainAtWhatItStarted(t *testing.T) {
+	g, j := returned(t)
+	started := false
+	g.w.on = func(_ context.Context, call string) error {
+		if call == "start b" {
+			started = true
+		}
+		if call == "read" && started {
+			g.w.edit("b", func(c *agentops.AdoptContainer) { c.Running = false })
+		}
+		return nil
+	}
+	if err := g.run.Run(context.Background(), j); err == nil || !strings.Contains(err.Error(), "was started and does not run") {
+		t.Errorf("err = %v, state %s", err, g.state())
+	}
+}
+
+// M2: a stop that was sent goes on in Docker, so one that still runs as it did is given its
+// stop time before it is looked at and started.
+func TestAdoptReturnWaitsForAStopThatWasSent(t *testing.T) {
+	g, j := returned(t)
+	g.exec(`UPDATE adoption_containers SET stop_touched = 1, started_at = '2026-12-01T10:00:00Z' WHERE container_id = ?`, id("b"))
+	g.w.edit("b", func(c *agentops.AdoptContainer) {
+		c.Running, c.StartedAt, c.StopGraceS = true, "2026-12-01T10:00:00Z", 1
+	})
+	begin := time.Now()
+	_ = g.run.Run(context.Background(), j)
+	if d := time.Since(begin); d < time.Second {
+		t.Errorf("waited %v", d)
+	}
+}
+
+// What could not be removed of the new app is named.
+func TestAdoptReturnNamesWhatIsLeft(t *testing.T) {
+	g, j := returned(t)
+	g.apps.left = []string{"a stopped container of the new app could not be removed: 0123456789ab"}
+	if err := g.run.Run(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.text(`SELECT reason FROM adoptions`); !strings.Contains(got, "0123456789ab") {
+		t.Errorf("reason %q", got)
+	}
+}
+
+// The job adopt and a running deploy that go_back cancelled are closed at once.
+func TestAdoptGoBackClosesWhatItCancelled(t *testing.T) {
+	g, err := ran(t, succeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	flagged := 0
+	g.d.Flagged = func() { flagged++ }
+	g.register()
+	if err := g.goBack(); err != nil || flagged != 1 {
+		t.Errorf("%v, flagged %d", err, flagged)
+	}
+}

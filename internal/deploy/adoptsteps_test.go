@@ -106,3 +106,82 @@ func TestAdoptHeldServiceStopsAPickedDeploy(t *testing.T) {
 		t.Errorf("%+v", r)
 	}
 }
+
+// What the way back must have closed before the old app may start: the forwards, the public
+// port as the proxy confirms it, and the scheduled jobs.
+func TestClearAdoptedClosesWhatRunsBesideTheOldApp(t *testing.T) {
+	g := newRRig(t)
+	fw := &fakeForwarder{}
+	g.routes.enablePorts(fw)
+	g.live(g.svc, 1, "10.250.0.2")
+	addForward(t, g, g.svc, "udp", 5000, 9000)
+	mustExec(t, g.st, `INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at)
+		VALUES (?, 'nightly', '0 3 * * *', 'UTC', '["true"]', 60, 1, 1, 1, 1)`, g.svc)
+	if err := g.routes.SyncPorts(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	count := func(q string) (n int) {
+		if err := g.st.R.QueryRow(q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	fw.mu.Lock()
+	fw.fail = errors.New("the proxy does not answer")
+	fw.mu.Unlock()
+	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil); err == nil || !strings.Contains(err.Error(), "public port") || !strings.HasPrefix(err.Error(), "web: ") {
+		t.Fatalf("a port that was not confirmed closed: %v", err)
+	}
+	if g.noContainers() {
+		t.Error("its containers went before the port was closed")
+	}
+	fw.mu.Lock()
+	fw.fail = nil
+	fw.mu.Unlock()
+	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(`SELECT count(*) FROM port_forwards`); n != 0 {
+		t.Errorf("%d forwards", n)
+	}
+	if n := count(`SELECT count(*) FROM cron_jobs WHERE enabled = 1 OR next_at IS NOT NULL`); n != 0 {
+		t.Errorf("%d scheduled jobs on", n)
+	}
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+	if last := fw.lists[len(fw.lists)-1]; len(last) != 0 {
+		t.Errorf("the proxy still has %+v", last)
+	}
+}
+
+// "adopted" says that every container runs: one that stopped, or none at all, is not that.
+func TestAdoptedRunsNeedsEveryContainerRunning(t *testing.T) {
+	g := newRRig(t)
+	runs := func() bool {
+		ok, err := g.runner.AdoptedRuns(t.Context(), g.svc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if runs() {
+		t.Error("no container, and it runs")
+	}
+	a := g.live(g.svc, 1, "10.250.0.2")
+	b := g.live(g.svc, 2, "10.250.0.3")
+	if !runs() {
+		t.Error("both run")
+	}
+	for _, d := range []int64{a, b} {
+		c := g.containerOf(d)
+		g.ops.mu.Lock()
+		c.running = false
+		g.ops.mu.Unlock()
+		if runs() {
+			t.Error("one of two is stopped, and it runs")
+		}
+		g.ops.mu.Lock()
+		c.running = true
+		g.ops.mu.Unlock()
+	}
+}

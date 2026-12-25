@@ -75,7 +75,7 @@ func (e *HeldError) Error() string {
 	case AdoptionReturned:
 		return "this app was given back to " + agent.CleanText(e.Source, 64) + ": all that is left is to delete it"
 	case AdoptionAttention:
-		return what + " needs attention: finish or close it on its page first"
+		return what + " needs attention: go back or finish it first"
 	}
 	return what + " is not finished (" + e.State + "): wait until it ends"
 }
