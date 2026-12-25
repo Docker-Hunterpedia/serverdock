@@ -1,5 +1,5 @@
 import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
-import { mockAction, mockServiceDetail, serviceFixture } from './seed';
+import { mockAction, mockServiceDetail, seedService, serviceFixture } from './seed';
 import { mockDomains, msg } from './domains-helpers';
 import type { Page } from '@playwright/test';
 
@@ -186,4 +186,19 @@ test('removing a domain with a certificate of your own says what stays on the se
 	await expect(dialog).toContainText('web-2 keeps a working key and certificate until the certificate ends. If the server was taken over, revoke the certificate at your own authority.');
 	await expect(dialog).not.toContainText('none is kept');
 	await expectNoAxeViolations(page, 'remove with an own certificate');
+});
+
+test('deleting the app says that the key stays; a lost key is not said to be on the server', async ({ page, server, admin }) => {
+	seedService(server, { project: 'shop', name: 'web', containerPort: 80 });
+	await signIn(page, server, admin);
+	await mockDomains(page, [own('failed', { reason: 'the server does not hold this certificate.' })]);
+	await page.goto(`${server.baseURL}/services/shop/web/domains/${NAME}`);
+	await expect(page.getByText('Your own authority (no certificate is installed)')).toBeVisible();
+	await expect(page.getByText('the key is on the server of the app')).toHaveCount(0);
+	await page.goto(`${server.baseURL}/services/shop/web/settings`);
+	await page.getByRole('button', { name: 'Delete service' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Delete shop/web?' });
+	await expect(dialog).toContainText(`The server of ${NAME} keeps the key it made for your own authority, and any certificate installed with it.`);
+	await expectNoSidewaysScroll(page);
+	await expectNoAxeViolations(page, 'delete an app with a key on its server');
 });

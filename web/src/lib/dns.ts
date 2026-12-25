@@ -91,7 +91,7 @@ export async function deletionRecords(services: string[]): Promise<{ lines: stri
 		return { lines: [...keys, ...removalLines(records), 'Records you made by hand stay: delete them yourself.'], option: KEEP_OPTION };
 	} catch (e) {
 		if (e instanceof ApiError && e.status === 401) throw e;
-		return { lines: ['ServerDock could not read the domains. DNS records it made are deleted with them, unless you keep them. A key made on a server for your own authority stays there.'], option: KEEP_OPTION };
+		return { lines: ['ServerDock could not read the DNS records of these domains. The ones it made are deleted with them, unless you keep them. A key made on a server for your own authority stays there.'], option: KEEP_OPTION };
 	}
 }
 
