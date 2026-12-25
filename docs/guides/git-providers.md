@@ -18,7 +18,7 @@ The provider must reach your panel at a public address with a valid certificate.
 
 - Only a push to the app's own repository and branch builds. Other branches, tags and events are answered and ignored.
 - `[skip ci]`, `[ci skip]`, `[no ci]` or `[skip deploy]` in the newest commit's message skips the build.
-- The same delivery sent again within 72 hours starts nothing, unless the first one could not queue a build. If a build is missing, start it by hand on the app's page. (GitLab: a branch moved back to an older commit and then forward again within that time can look like a repeat.)
+- The same delivery sent again within 72 hours starts nothing, unless the first one could not queue a build (that works 20 times an hour for one app). If a build is missing, start it by hand on the app's page. (GitLab: a branch moved back to an older commit and then forward again within that time can look like a repeat.)
 
 ## Commit statuses
 

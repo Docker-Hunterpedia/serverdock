@@ -5,7 +5,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Security
-- **A refused webhook delivery counts against the hook's limit.** A signed push from GitLab, Gitea or Bitbucket whose build was refused could be sent again without end, and every try added to the audit log. It can still be sent again, within the hook's limit.
+- **A refused webhook delivery can be sent again only 20 times an hour.** A signed push from GitLab, Gitea or Bitbucket whose build was refused could be sent again without end, and every try added to the audit log. After 20 in an hour for one hook, sending the same push again is answered "already received" for up to 72 hours; a build by hand still works. Refused deliveries take nothing from the limit of new pushes.
 - **Each app's build has its own cache mounts.** All apps are built by one builder, and `RUN --mount=type=cache` folders were shared between them, so one app's build could put files into another's. The first build of an app after the update starts with empty cache mounts and takes as long as it did without them; the other cached steps are still used.
 - **An app that uses folders of the server (bind mounts):** changing its start command, or adding or changing the command of a worker, needs a signed-in admin with a fresh two-factor code, like changing its image. Until now an admin API token could change the start command. Copies, limits and removing a worker need no code.
 - **Images from a build are checked more strictly.** A build that broke out into the builder could hand over an archive that got past the check on image names, and so replace another image on the server. Only the exact form the builder writes is accepted now.
