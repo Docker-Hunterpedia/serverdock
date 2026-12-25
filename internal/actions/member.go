@@ -61,6 +61,7 @@ var memberApps = map[string]bool{
 	"builds.start":             true,
 	"builds.cancel":            true,
 	"previews.rebuild":         true,
+	"previews.compose_diff":    true,
 	"deploys.cancel":           true,
 	"cron.run":                 true,
 	"cron.stop":                true,

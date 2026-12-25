@@ -533,7 +533,7 @@ func validInput(name string) string {
 		return `{"project":"p"}`
 	case "previews.list":
 		return `{}`
-	case "previews.rebuild", "previews.remove":
+	case "previews.rebuild", "previews.remove", "previews.compose_diff":
 		return `{"project":"p","number":1}`
 	case "previews.approve":
 		return `{"project":"p","number":1,"sha":"` + strings.Repeat("a", 40) + `"}`
@@ -669,6 +669,8 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 429
 					case "domains.check", "certificates.get", "databases.access_ca":
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
+					case "previews.compose_diff":
+						want = 404 // the fixture has no preview
 					case "ports.activity":
 						want = 404 // the fixture has no forwarded port
 					case "certificates.inspect":
