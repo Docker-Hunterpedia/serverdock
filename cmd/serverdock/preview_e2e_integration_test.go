@@ -381,6 +381,9 @@ func TestPreviewOfABranch(t *testing.T) {
 	}
 	event("synchronized", v3)
 	active(v3, "v3")
+	// Rebuild with nothing changed: BuildKit answers the same image under a second name.
+	a.must("previews.rebuild", map[string]any{"project": project, "number": 1})
+	active(v3, "v3")
 
 	var services []string
 	for _, name := range []string{"web", "worker"} {
@@ -394,6 +397,14 @@ func TestPreviewOfABranch(t *testing.T) {
 	var previewImages string
 	k.scan(`SELECT ifnull(group_concat(image_id, ' '), '') FROM builds WHERE service_id IN (`+strings.Join(services, ",")+`)`, nil, &previewImages)
 	images := strings.Fields(previewImages)
+	var twice bool
+	for _, id := range images {
+		names, err := exec.Command("docker", "image", "inspect", "--format", "{{len .RepoTags}}", id).Output()
+		twice = twice || err == nil && strings.TrimSpace(string(names)) != "1" && strings.TrimSpace(string(names)) != "0"
+	}
+	if !twice {
+		t.Errorf("no image has two names after a rebuild, so that removal is not covered: %v", images)
+	}
 	if len(images) < 3 {
 		t.Errorf("the images of the builds: %v", images)
 	}

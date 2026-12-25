@@ -1018,12 +1018,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Previews (plan 0045): their event and the preview hooks call Settle.
 	previewRows := &previews.Previews{DB: st, Jobs: sched, Kit: previewKit, Box: box, Log: log, Resolve: alertEngine.Resolve,
 		Status: builds.engine.SendPreviewStatus, Caches: builds.builder,
-		RemoveImage: func(ctx context.Context, id string) error {
-			if err := docker.ImageRemove(ctx, id); !errors.Is(err, dockerapi.ErrNotFound) {
-				return err
-			}
-			return nil
-		},
+		Images: docker,
 		PanelDockerID: func(ctx context.Context) (string, error) {
 			f, err := docker.Facts(ctx)
 			return f.ID, err
