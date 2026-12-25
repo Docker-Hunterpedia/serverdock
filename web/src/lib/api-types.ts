@@ -5940,6 +5940,8 @@ export interface components {
         };
         BuildsGetOutput: {
             build: {
+                /** @description the builder server it was built on; absent: the panel's server */
+                builder?: string;
                 commit?: string;
                 created_at: string;
                 /** @description the number of the deploy this build queued */
@@ -5970,6 +5972,8 @@ export interface components {
         };
         BuildsListOutput: {
             builds: {
+                /** @description the builder server it was built on; absent: the panel's server */
+                builder?: string;
                 commit?: string;
                 created_at: string;
                 /** @description the number of the deploy this build queued */

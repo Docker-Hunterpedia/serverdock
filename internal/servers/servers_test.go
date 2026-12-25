@@ -291,7 +291,8 @@ func TestEnrollDropsWhatDeletedAppsLeft(t *testing.T) {
 	a, _ := f.reg.Add(ctx, "web-1", 0, false)
 	if err := f.st.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.Exec(`INSERT INTO meta(key, value) VALUES
-			('built_gone:7', '{"server":"WEB-1","below":3}'), ('built_gone:8', '{"server":"web-2","below":3}'), ('other', 'not JSON')`)
+			('built_gone:7', '{"server":"WEB-1","below":3}'), ('built_gone:8', '{"server":"web-2","below":3}'), ('other', 'not JSON'),
+			('build.server.amd64', 'Web-1'), ('build.server.arm64', 'web-2')`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -302,5 +303,10 @@ func TestEnrollDropsWhatDeletedAppsLeft(t *testing.T) {
 	var left string
 	if err := f.st.R.QueryRow(`SELECT group_concat(key) FROM meta WHERE key IN ('built_gone:7', 'built_gone:8', 'other')`).Scan(&left); err != nil || left != "built_gone:8,other" && left != "other,built_gone:8" {
 		t.Fatalf("%q %v", left, err)
+	}
+	// The builder chosen under that name was the old machine: it is chosen anew.
+	var chosen string
+	if err := f.st.R.QueryRow(`SELECT group_concat(key) FROM meta WHERE key LIKE 'build.server.%'`).Scan(&chosen); err != nil || chosen != "build.server.arm64" {
+		t.Fatal(chosen, err)
 	}
 }

@@ -610,6 +610,12 @@ func TestCommitStatusNamesNoServer(t *testing.T) {
 	if got := publicStatus(build.CodeBuild, "the Dockerfile failed"); got != "the Dockerfile failed" {
 		t.Errorf("%q", got)
 	}
+	// A builder's words never leave the panel, whatever it calls the failure.
+	for _, code := range []string{build.CodePrecheck, build.CodeBuilder, build.CodeBuild, build.CodeOOM, build.CodeLoad, build.CodeTimeout, build.CodeCancelled, build.CodeConfig, build.CodeDiskFull, "new"} {
+		if got := builderStatus(code); got == "" || strings.Contains(got, "box") {
+			t.Errorf("%s: %q", code, got)
+		}
+	}
 }
 
 // A folder that was sent is built here and may be for an app on another server, whose agent
@@ -928,6 +934,13 @@ func TestWhereABuildRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("a builder of the wrong processor", far, other, false, nil, "", build.CodeBuilder, "box is "+here)
+	// A server kept for forks builds nothing else, however it came to be chosen.
+	b.createGit("web", nil)
+	mustExec(t, b.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('box', 'pending', '2026-01-01', '2026-01-01')`)
+	mustExec(t, b.st, `INSERT INTO preview_settings(project_id, forks, server_name, provider, repo_url, base_domain, created_at, updated_at)
+		SELECT id, 1, 'box', 'gitea', 'https://git.example.com/a/b', 'preview.example.com', 'x', 'x' FROM projects LIMIT 1`)
+	check("a builder that is kept for forks", far, here, false, nil, "", build.CodeBuilder, "kept for the previews of forks")
+	mustExec(t, b.st, `DELETE FROM preview_settings`)
 	b.e.Servers = gone{}
 	check("the builder is away", far, here, false, nil, "", build.CodeBuilderOffline, "box cannot be used: box is not connected")
 }

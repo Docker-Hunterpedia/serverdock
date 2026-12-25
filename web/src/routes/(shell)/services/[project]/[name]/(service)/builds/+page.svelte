@@ -437,6 +437,10 @@
 							<dt>Commit</dt>
 							<dd>{#if b.commit}<code>{b.commit}</code>{:else}<span aria-hidden="true">◌</span> Not fetched{/if}</dd>
 						{/if}
+						{#if b.builder}
+							<dt>Built on</dt>
+							<dd>{b.builder} (builder server)</dd>
+						{/if}
 						<dt>Started</dt>
 						<dd>{b.started_at ? absolute(b.started_at) : 'Not started'}</dd>
 						<dt>Finished</dt>
