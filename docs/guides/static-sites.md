@@ -25,7 +25,7 @@ The new files are unpacked beside the old ones, checked for an `index.html`, and
 - While it publishes, a site can need twice its size on the disk.
 - Files whose name begins with a dot are not served, except `/.well-known/`. A folder is never listed.
 
-Domains, HTTPS, logins, redirects and app protection work as for every app. Restart, jobs, workers, volumes, ports and live output do not exist for a static site.
+Domains, HTTPS, logins, redirects and app protection work as for every app. Restart, jobs, workers, volumes, extra TCP and UDP ports and live output do not exist for a static site. It runs on the panel's own server only.
 
 ## Behind a CDN
 

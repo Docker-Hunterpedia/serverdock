@@ -46,8 +46,8 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **`serverdock.toml`** in your repository sets the port, command, health check, limits, deploy commands and variables of that version. Secrets go in by name only. [Guide](docs/guides/config-file.md).
 - **Applying a changed Compose file again** first compares it with the app, setting by setting, and asks when both changed. [Guide](docs/guides/first-deploy.md#applying-a-file-again).
 - **More Compose files work:** pasted `env_file`s, project folders as new volumes, commands written as one string, and more. What a file may hold is tested in CI and listed on [the support page](docs/compose-support.md).
-- **`serverdock up`** sends a folder from your computer, builds it on the server and deploys it. A new kind of token may upload to one app and nothing else. [Guide](docs/guides/cli.md#send-a-folder-from-your-computer-serverdock-up).
-- **App templates:** Actual, Gitea, listmonk, ntfy, Umami, Uptime Kuma, Vaultwarden and WordPress, with pinned images. ServerDock helps you to make the first account before anyone else can. [Guide](docs/guides/templates.md).
+- **`serverdock up`** sends a folder from your computer, builds it on the server and deploys it. A new kind of token may only upload to one app; what it sends runs as that app. [Guide](docs/guides/cli.md#send-a-folder-from-your-computer-serverdock-up).
+- **App templates:** Actual, listmonk, Umami, Uptime Kuma, Vaultwarden and WordPress, with pinned images. Gitea and ntfy are prepared and not included yet. ServerDock helps you to make the first account before anyone else can. [Guide](docs/guides/templates.md).
 
 ### Cloudflare DNS, wildcards and tunnel (plan 0041)
 Not yet tried against a real Cloudflare account.
