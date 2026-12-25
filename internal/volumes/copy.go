@@ -122,11 +122,11 @@ func targetReason(err error, text string) string {
 	var cert *tls.CertificateVerificationError
 	var late net.Error
 	switch {
-	case errors.As(cause, &dns):
+	case errors.As(cause, &dns) && dns.IsNotFound:
 		return "its name was not found"
 	case errors.As(cause, &cert):
 		return "its certificate was not accepted"
-	case ne == nil && !errors.As(cause, &op):
+	case ne == nil && dns == nil && !errors.As(cause, &op):
 		return serverPath.ReplaceAllString(agent.CleanText(text, 250), "${1}(a path on the server)")
 	case errors.Is(cause, context.DeadlineExceeded), errors.As(cause, &late) && late.Timeout():
 		return "it did not answer in time"
