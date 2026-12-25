@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,6 +63,7 @@ const (
 	CodeBadSnapshot   = "bad_snapshot"
 	CodeImageMismatch = "image_mismatch" // an automatic update pulled another digest than the one it was checked against
 	CodeMajorVersion  = "major_version"  // an automatic update's image says it is a new major version
+	CodeWrongArch     = "wrong_arch"     // the image is for another processor than the server's
 	CodeEnvLost       = "env_lost"       // the service's variables were lost with the master key
 	CodeEnvGone       = "env_gone"       // the env version the deploy runs with no longer exists (or is not this service's)
 	CodeEnvUnreadable = "env_unreadable" // the variables cannot be decrypted right now (the key, or the stored version)
@@ -929,7 +931,7 @@ func (rn *run) pull(ctx context.Context) *failure {
 			return &failure{code: CodeDocker, msg: "Docker could not look for the image: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
 		}
 		if rn.snap.RepoDigest == "" {
-			if !rn.r.server.Local && strings.HasPrefix(rn.snap.ImageRef, build.ImageHost+"/") {
+			if rn.elsewhere() && strings.HasPrefix(rn.snap.ImageRef, build.ImageHost+"/") {
 				return &failure{code: "image_gone", msg: "the image of that build is no longer on " + rn.r.server.String() + ": build this commit again"}
 			}
 			return &failure{code: "image_gone", msg: "the image of that deploy is no longer on this server"}
@@ -1038,6 +1040,22 @@ func nullStr(s string) any {
 
 // ---- stage 2: check ----
 
+// elsewhere reports that this run is for an enrolled server. The runner of this server's own
+// apps has no server set at all.
+func (rn *run) elsewhere() bool { return !rn.r.server.Local && rn.r.server.Name != "" }
+
+// serverArch is the processor of the server this run is for, "" when it is not known.
+func (rn *run) serverArch(ctx context.Context) string {
+	if !rn.elsewhere() {
+		return runtime.GOARCH
+	}
+	var arch string
+	// An unreadable record is "not known", like one the agent never sent.
+	_ = rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT ifnull(json_extract(info_json, '$.arch'), '') FROM servers
+		WHERE name = ? COLLATE NOCASE AND json_valid(info_json)`, rn.r.server.Name).Scan(&arch)
+	return arch
+}
+
 // judgeImage inspects the pulled image and applies the image rules, the major version guard
 // of an automatic update among them: the one judgement of an app and of a static site.
 func (rn *run) judgeImage(ctx context.Context) (policy.ImageReport, agentops.ImageInfo, *failure) {
@@ -1050,6 +1068,15 @@ func (rn *run) judgeImage(ctx context.Context) (policy.ImageReport, agentops.Ima
 			return none, noInfo, rn.ctxFailure(ctx)
 		}
 		return none, noInfo, &failure{code: CodeDocker, msg: "Docker could not inspect the image: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
+	}
+	// Before the old version is touched (plan 0045). An older agent names no processor, and a
+	// server that never told its own is not judged: Docker's own start says it then.
+	if want := rn.serverArch(ctx); info.Arch != "" && want != "" && info.Arch != want {
+		where := "this server"
+		if rn.elsewhere() {
+			where = rn.r.server.Name
+		}
+		return none, noInfo, &failure{code: CodeWrongArch, msg: fmt.Sprintf("This image is for %s; %s is %s.", info.Arch, where, want)}
 	}
 	rep, err := policy.CheckImage(policy.ImageFacts{LabelKeys: info.ReservedLabelKeys, Volumes: info.Volumes, ExposedPorts: info.ExposedPorts})
 	if err != nil {

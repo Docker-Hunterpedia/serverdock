@@ -115,6 +115,8 @@ type ImageInfo struct {
 	Version string `json:"version,omitempty"`
 	// Engines is what a database image says it runs, by engine (dockerapi.ImageInfo).
 	Engines map[string]string `json:"engines,omitempty"`
+	// Arch is the processor the image is for, in Docker's words; "" from an older agent.
+	Arch string `json:"arch,omitempty"`
 }
 
 // CreateArgs is the container_create request: the typed spec (Labels carry the

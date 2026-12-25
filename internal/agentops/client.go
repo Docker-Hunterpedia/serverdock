@@ -163,6 +163,7 @@ func (c *Client) ImageInspect(ctx context.Context, refOrID string, byID bool) (I
 	r.Volumes = cleanAll(r.Volumes, 256)
 	r.ReservedLabelKeys = cleanAll(r.ReservedLabelKeys, 256)
 	r.Version = agent.CleanText(r.Version, 64)
+	r.Arch = agent.CleanText(r.Arch, 16)
 	if len(r.Engines) > 8 {
 		return ImageInfo{}, bad(agent.OpImageInspect, "image info")
 	}
