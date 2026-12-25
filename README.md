@@ -86,6 +86,10 @@ In v0.1.1:
 - **REST API** with an [OpenAPI document](docs/api/openapi.json), and a read-only MCP endpoint for Claude and other AI clients, with secrets removed.
 - **A web UI** that works on desktop and phone, in dark and light.
 
+From the next release on, two [skills for Claude Code](docs/guides/mcp.md#skills-for-claude-code) (find out what is wrong; ask for a change that you approve in the panel). In Claude Code 2.1.275 or later:
+
+    /plugin install serverdock --marketplace Docker-Hunterpedia/serverdock
+
 Limits: no browser terminal yet, and a fresh install that is interrupted near its end needs one manual step before you run it again. Details: the [v0.1.1 release notes](https://github.com/Docker-Hunterpedia/serverdock/releases/tag/v0.1.1).
 
 ## What's next

@@ -16,7 +16,7 @@ ServerDock has an [MCP](https://modelcontextprotocol.io) endpoint, so an AI clie
 
 ## Skills for Claude Code
 
-The repository holds a plugin with two skills. It has no server address and no token: connect the server as above first.
+The repository holds a plugin with two skills; the install commands work from the next release on. The plugin has no server address and no token: connect the server as above first.
 
 ```sh
 claude plugin marketplace add Docker-Hunterpedia/serverdock
