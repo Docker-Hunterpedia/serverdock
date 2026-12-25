@@ -958,9 +958,11 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		// Plan 0043, D: opening is a signed-in person's with a fresh code; closing only takes away.
 		"databases.open_access": {actions.RiskMutate, actions.ScopeAdmin}, "databases.close_access": {actions.RiskMutate, actions.ScopeAdmin},
 		"databases.access_ca": {actions.RiskRead, actions.ScopeAdmin},
+		// Plan 0046: ending a restore's hold is a signed-in admin's with a fresh code.
+		"services.confirm_restored": {actions.RiskMutate, actions.ScopeAdmin},
 	}
-	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true, "databases.open_access": true}
-	sessionOnly := map[string]bool{"databases.open_access": true}
+	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true, "databases.open_access": true, "services.confirm_restored": true}
+	sessionOnly := map[string]bool{"databases.open_access": true, "services.confirm_restored": true}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)
 		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly != sessionOnly[name] || info.System != "" {
