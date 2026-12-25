@@ -98,6 +98,7 @@ type SiteCerts struct {
 	dir string
 	now func() time.Time
 	mu  sync.Mutex // one op at a time on the files
+	log *slog.Logger
 }
 
 // sweep removes what no certificate will come for: a temporary file a kill left, which may
@@ -124,7 +125,7 @@ func (s *SiteCerts) sweep(temporary bool) {
 // saved routes are applied, so a restart without the panel serves them. A file that cannot
 // be read is logged by its file name and left out.
 func OpenSiteCerts(data string, log *slog.Logger) *SiteCerts {
-	s := &SiteCerts{dir: filepath.Join(data, siteDir), now: time.Now}
+	s := &SiteCerts{dir: filepath.Join(data, siteDir), now: time.Now, log: log}
 	siteMap.Store(nil)
 	staleSites.Store(nil)
 	s.sweep(true)
@@ -286,7 +287,11 @@ func (s *SiteCerts) Install(host, chain string) error {
 	}
 	setSite(host, &pair)
 	DropCertificate(host) // a stored certificate the name had before would come first
-	return os.Remove(next)
+	// The certificate is stored and served: a key file that stays behind is not a failed install.
+	if err := os.Remove(next); err != nil {
+		s.log.Warn("the file of a finished signing request could not be removed", "err", err.Error())
+	}
+	return nil
 }
 
 // write replaces a file in the directory: 0600, synced, then renamed over the old one.

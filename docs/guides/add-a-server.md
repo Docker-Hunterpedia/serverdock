@@ -76,6 +76,7 @@ Settings › Servers shows it as **Connected**.
 - **No route out (air-gapped):** put `serverdock-agent-release.txt`, `serverdock-agent-release.txt.sig` and `serverdock-agent-linux-amd64` (or `-arm64`) from the release in a directory and run `serverdock-agent upgrade --from DIR`. They are verified exactly like downloaded ones. An edge server uses `serverdock-release.txt`, its `.sig` and `serverdock-linux-ARCH`.
 - **Manual rollback** (an upgrade hung after it said ready, which the five-minute timer should catch): `sudo systemctl stop serverdock-agent`, `sudo -u serverdock-agent mv /var/lib/serverdock-agent/bin/serverdock-agent.prev /var/lib/serverdock-agent/bin/serverdock-agent` (`serverdock` for an edge server), `sudo systemctl start serverdock-agent`.
 - If both the new and the old program fail to start, systemd can stop trying (`start-limit-hit`): run `sudo systemctl reset-failed serverdock-agent`, read `journalctl -u serverdock-agent`, and start it again. Running the install again does the reset for you.
+- **Going back with certificates of your own:** an agent from before they existed refuses the saved routes that list one, so after a rollback all apps of that server wait for the panel to be reachable. The certificates and keys stay on the server and are used again after the upgrade.
 - An agent from before this version has no self-upgrade: run `serverdock servers install` again for it, or replace its program by hand.
 
 ## Revoke or replace

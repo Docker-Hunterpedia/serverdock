@@ -53,7 +53,7 @@ func TestARenewalKeepsAMovePinnedAndAnEnrollmentDoesNot(t *testing.T) {
 		t.Errorf("a new enrollment changed the pinned serial: %s", got)
 	}
 	var n int
-	if err := f.st.R.QueryRow(`SELECT count(*) FROM site_certificates`).Scan(&n); err != nil || n != 0 {
-		t.Errorf("site certificates of the old machine: %d %v", n, err)
+	if err := f.st.R.QueryRow(`SELECT count(*) FROM site_certificates`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("a new enrollment dropped a certificate row: the same machine still has its keys (%d %v)", n, err)
 	}
 }

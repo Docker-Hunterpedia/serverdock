@@ -48,16 +48,21 @@ func TestHoldRestored(t *testing.T) {
 	if got := text(t, st, `SELECT sum(restore_hold) || '/' || (SELECT group_concat(state) FROM (SELECT state FROM app_moves ORDER BY id)) FROM services`); got != "0/running,returning" {
 		t.Fatal(got)
 	}
+	static := addService(t, st, "e")
+	mustExec(t, st, `UPDATE services SET static_json = '{}', active_deploy_id = ? WHERE id = ?`, addDeploy(t, st, static, 1, "succeeded", "10.250.0.4"), static)
 	mustExec(t, st, `INSERT INTO meta(key, value) VALUES (?, 'x')`, statebackup.RestoredAtKey)
 	if n, err := HoldRestored(context.Background(), st, time.Now()); err != nil || n != 2 {
 		t.Fatal(n, err)
 	}
-	for s, want := range map[int64]string{live: "1", moving: "1", returning: "0", never: "0"} {
+	for s, want := range map[int64]string{live: "1", moving: "1", returning: "0", never: "0", static: "0"} {
 		if got := text(t, st, `SELECT restore_hold FROM services WHERE id = ?`, s); got != want {
 			t.Errorf("service %d: %s", s, got)
 		}
 	}
-	if got := text(t, st, `SELECT group_concat(state || ':' || ifnull(reason_code, '')) FROM (SELECT * FROM app_moves ORDER BY id)`); got != "failed:restored,switched:" {
+	if got := text(t, st, `SELECT group_concat(state || ':' || ifnull(reason_code, '')) FROM (SELECT * FROM app_moves ORDER BY id)`); got != "failed:restored,switched:restored" {
+		t.Error(got)
+	}
+	if got := text(t, st, `SELECT reason FROM app_moves WHERE state = 'switched'`); !strings.Contains(got, "was going back to this server") {
 		t.Error(got)
 	}
 	if got := text(t, st, `SELECT count(*) FROM meta WHERE key = ?`, statebackup.RestoredAtKey); got != "0" {
