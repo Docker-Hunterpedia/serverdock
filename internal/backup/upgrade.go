@@ -127,7 +127,8 @@ func (d *Deps) liveContainer(ctx context.Context, service, deployID int64) (stri
 	return "", actions.Conflict("the database is not running: deploy it first")
 }
 
-// upgradeCheck looks at everything an upgrade needs without changing anything.
+// upgradeCheck looks at everything an upgrade needs without changing the database. Looking
+// at an SFTP target that was never used sets its folder up with the marker file.
 func (d *Deps) upgradeCheck(ctx context.Context, in UpgradeCheckIn) (UpgradeCheckOut, error) {
 	var out UpgradeCheckOut
 	info, from, to, err := d.upgradable(ctx, in.Service)
@@ -315,7 +316,7 @@ func (d *Deps) tryImage(ctx context.Context, engine, version string) (string, st
 
 func registerUpgradeChecks(r *actions.Registry, d *Deps) {
 	actions.Register(r, actions.Def[UpgradeCheckIn, UpgradeCheckOut]{
-		Name: "databases.upgrade_check", Summary: "Check whether a database can be upgraded to the next major version ServerDock offers: it signs in to the live database with the stored password and lists what would not come along, and looks at the backup target and the free disk space. Changes nothing.",
+		Name: "databases.upgrade_check", Summary: "Check whether a database can be upgraded to the next major version ServerDock offers: it signs in to the live database with the stored password and lists what would not come along, and looks at the backup target and the free disk space. Changes nothing in the database; an SFTP folder that was never used is set up with a small marker file.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Target: func(in UpgradeCheckIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in UpgradeCheckIn) (UpgradeCheckOut, error) {
 			return d.upgradeCheck(ctx, in)
