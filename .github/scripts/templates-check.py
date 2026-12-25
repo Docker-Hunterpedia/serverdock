@@ -156,6 +156,9 @@ def main(mode):
     if mode == "run":
         # Every template is tried, whatever the others did; TEMPLATES narrows it by name.
         only = os.environ.get("TEMPLATES", "").split()
+        unknown = sorted(set(only) - {p.name for p in ROOT.iterdir() if p.is_dir()})
+        if unknown:
+            failures.append(f"FAIL TEMPLATES names no template: {' '.join(unknown)}")
         for folder in sorted(p for p in ROOT.iterdir() if p.is_dir() and (not only or p.name in only)):
             try:
                 meta = tomllib.loads((folder / "template.toml").read_text())

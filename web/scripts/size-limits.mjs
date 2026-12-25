@@ -233,8 +233,9 @@ export const JS_TRACKS = {
 	// Plan 0042 B7 (volume backups on added servers: the server's lines and refusals): measured +0.3 KB.
 	remoteVolumes: 300,
 	// Plan 0044 E (app templates: the catalog, the install page, the first-account steps, updates): measured +11.1 KB
-	// (502.9 -> 514.0 KB). Lazy route chunks.
-	appTemplates: 11_100
+	// (502.9 -> 514.0 KB). Lazy route chunks. Then what the reviews asked for (a login that must be added later, a password
+	// check that has no answer yet, on three pages): measured +0.7 KB (514.0 -> 514.7 KB).
+	appTemplates: 11_900
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

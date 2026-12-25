@@ -56,12 +56,13 @@ func TestVolumeServerByCapability(t *testing.T) {
 }
 
 // A copy with Stop that was cut off may still have Docker stopping the app when the server
-// connects again, so that it looks running: the server is looked at once more after the grace.
+// connects again, so that it looks running: the server is looked at once more after the grace,
+// and what has stopped since is started.
 func TestSyncOnceMoreAfterACutOffStopCopy(t *testing.T) {
 	for _, cut := range []bool{false, true} {
 		g := newSyncRig(t)
 		svc := g.service(t, "web1", "shop", "api")
-		g.ss.cfg.CutStopWait = 50 * time.Millisecond
+		g.ss.cfg.CutStopWait = 500 * time.Millisecond
 		if cut {
 			mustExec(t, g.DB, `INSERT INTO volume_backups(service_id, service_ref, volume, part, kind, mode, state, object_key, started_at, finished_at)
 				VALUES (?, 'shop/api', 'data', '', 'manual', 'stop', 'failed', 'k', 'x', ?)`, svc, jobs.FormatTime(time.Now()))
@@ -70,27 +71,20 @@ func TestSyncOnceMoreAfterACutOffStopCopy(t *testing.T) {
 			t.Fatalf("cut %v: wait %v %v", cut, d, err)
 		}
 		g.box.list = []fakeCtr{{id: ctrID(1), svc: svc, dep: 1, att: 1, state: "running"}}
-		g.EnrolledAgent(t, "web1", g.box.handlers(), nil)
-		want := 1
-		if cut {
-			want = 2
-		}
-		g.WaitSession(t, "web1", 0)
-		lists := func() (n int) {
-			for _, op := range g.box.ops() {
-				if op == "list" {
-					n++
-				}
-			}
-			return n
-		}
-		deadline := time.Now().Add(10 * time.Second)
-		for lists() < want && time.Now().Before(deadline) {
+		g.start(t, "web1")
+		// The stop that Docker had begun ends after the first look.
+		g.box.mu.Lock()
+		g.box.list[0].state = "exited"
+		g.box.mu.Unlock()
+		started := func() bool { return g.box.indexOf("start:"+ctrID(1)[:4]) >= 0 }
+		for deadline := time.Now().Add(5 * time.Second); cut && !started() && time.Now().Before(deadline); {
 			time.Sleep(10 * time.Millisecond)
 		}
-		time.Sleep(300 * time.Millisecond)
-		if n := lists(); n != want {
-			t.Errorf("cut %v: the server was read %d times, want %d: %v", cut, n, want, g.box.ops())
+		if !cut {
+			time.Sleep(800 * time.Millisecond)
+		}
+		if started() != cut {
+			t.Errorf("cut %v: %v", cut, g.box.ops())
 		}
 	}
 }
@@ -214,5 +208,73 @@ func TestServiceAtTheFoundCapIsLeftAlone(t *testing.T) {
 	g.start(t, "web1")
 	if g.box.indexOf("remove:"+ctrID(2)[:4]) >= 0 {
 		t.Errorf("a container of a service with unrecorded volumes was removed: %v", g.box.ops())
+	}
+}
+
+// held is web1 with its app running and a gate that only its health check can pass.
+func (g *syncRig) held(t *testing.T, caps []string, containers int) (svc int64, a *hubtest.Agent) {
+	t.Helper()
+	svc = g.service(t, "web1", "shop", "api")
+	dep := addDeployWithSnap(t, g.DB, svc, 2, "succeeded", "10.77.1.5", `{"v":2,"image_ref":"nginx:1","health":{"kind":"tcp","timeout_s":60,"passes":1},"container_port":80,"strategy":"stop_first","drain_s":10,"stop_grace_s":2}`)
+	mustExec(t, g.DB, `UPDATE deploys SET committed_at = 'x', server_name = 'web1' WHERE id = ?`, dep)
+	mustExec(t, g.DB, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, dep, svc)
+	g.box.caps = caps
+	for i := range containers {
+		g.box.list = append(g.box.list, fakeCtr{id: ctrID(i + 1), svc: svc, dep: dep, att: int64(i + 1), state: "running"})
+	}
+	a = g.EnrolledAgent(t, "web1", g.box.handlers(), nil)
+	s := g.WaitSession(t, "web1", 0)
+	select {
+	case <-s.Synced():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session did not sync")
+	}
+	for s.Syncing() {
+		time.Sleep(5 * time.Millisecond)
+	}
+	return svc, a
+}
+
+// The health wait of a release ends when the server's session does: nothing more can be asked,
+// and the job's lock must be free for the look that follows.
+func TestReleaseEndsWithTheSession(t *testing.T) {
+	g := newSyncRig(t)
+	svc, a := g.held(t, []string{agent.CapDeploy, agent.CapVolumeStream}, 1)
+	r := g.runner(t)
+	r.cfg.HealthInterval = 50 * time.Millisecond
+	h, err := r.HoldApp(context.Background(), svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.Release(context.Background()) }()
+	time.Sleep(300 * time.Millisecond)
+	a.Stop()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "the server disconnected") {
+			t.Errorf("release: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the release still waits for a server that is gone")
+	}
+}
+
+// An agent that stops one container only is refused before the maintenance page goes up.
+func TestHoldOfSeveralContainersNeedsInstances(t *testing.T) {
+	g := newSyncRig(t)
+	svc, _ := g.held(t, []string{agent.CapDeploy, agent.CapProxy, agent.CapVolumeStream}, 2)
+	applies := func() (n int) {
+		for _, op := range g.box.ops() {
+			if strings.HasPrefix(op, "proxy_apply") {
+				n++
+			}
+		}
+		return n
+	}
+	before := applies()
+	_, err := g.runner(t).HoldApp(context.Background(), svc)
+	if err == nil || !strings.Contains(err.Error(), "several containers") || applies() != before {
+		t.Errorf("err %v, routes applied %d times more", err, applies()-before)
 	}
 }

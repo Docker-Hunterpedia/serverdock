@@ -297,6 +297,7 @@ Measured on 4 cores (loaded), real Docker 29.10, the whole ServerDock process (t
 - A container's mounted volumes are said by an enrolled agent only when the request asks (`InspectArgs.Volumes`), which the hub does only for an agent with `volume_stream/1`.
 - The attach sync is the only full look at an enrolled server, so found volumes are recorded and failed restores are cleaned up there, with at most 32 found rows per service. A found volume's engine version is not read.
 - A stop copy of an app of several containers also needs `instances/1`; every agent with `volume_stream/1` has it.
+- From the systems review: a volume job on an enrolled server ends with a resync of its service (`OnDone`); a release of the app gives up at once when the server's session ends; the agent looks for a cut-off copy once at its start, before it dials; an agent's sign of life counts as 10 s at the floor's rate.
 - The second look after a cut-off stop copy follows any stop copy of that server that failed in the last 10 minutes, whatever the reason.
 - The slow-transfer limit counts from the first byte of the stream, over windows of 10 minutes.
 - A link slower than one part per minute, above the floor, is covered only by a unit test with small numbers (`TestSlowServerAboveTheFloorFinishes`: windows of 200 ms and a floor of 4 KiB/s), not by a test on a real slow link.

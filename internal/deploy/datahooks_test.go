@@ -843,33 +843,39 @@ func TestInterruptedDeploysAreAlerted(t *testing.T) {
 }
 
 // Plan 0044: a database that was recorded from a service brought its own access rules, so
-// its first deploy afterwards is looked at, and only that one.
-func TestCheckOpenOnTheFirstDeployOfARecordedDatabase(t *testing.T) {
+// its deploys try a wrong password until there was an answer, and no longer.
+func TestARecordedDatabaseIsTriedUntilItAnswers(t *testing.T) {
 	s := newDataRig(t)
 	rn := &run{r: s.runner, svc: svcInfo{id: s.svc}, deploy: 999999, cid: "c", gate: dbGate{engine: "postgres"}, jobCtx: context.Background(),
 		input: CreateInput{Env: []policy.EnvVar{{Name: "POSTGRES_PASSWORD", Value: "right", Secret: true}}}}
-	if _, err := s.st.W.Exec(`DELETE FROM databases WHERE service_id = ?1`, s.svc); err != nil {
-		t.Fatal(err)
+	mustExec(t, s.st, `DELETE FROM databases WHERE service_id = ?`, s.svc)
+	mustExec(t, s.st, `INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at, open_unchecked) VALUES (?, 'postgres', 'a', 'a', '17', 'x', 1)`, s.svc)
+	unchecked := func() bool {
+		var u bool
+		if err := s.st.R.QueryRow(`SELECT open_unchecked FROM databases WHERE service_id = ?`, s.svc).Scan(&u); err != nil {
+			t.Fatal(err)
+		}
+		return u
 	}
-	if _, err := s.st.W.Exec(`INSERT INTO databases(service_id, engine, db_name, db_user, engine_version, created_at) VALUES (?, 'postgres', 'a', 'a', '17', '2999-01-01T00:00:00.000Z')`, s.svc); err != nil {
-		t.Fatal(err)
+	s.ops.dbErr = errors.New("no answer")
+	for range 2 {
+		rn.checkOpen(context.Background())
+		if !unchecked() {
+			t.Fatal("counted as answered")
+		}
 	}
+	s.ops.dbErr = nil
 	rn.checkOpen(context.Background())
-	if len(s.ops.dbChecked) != 1 {
+	rn.checkOpen(context.Background())
+	if unchecked() || len(s.ops.dbChecked) != 3 {
 		t.Fatalf("asked %d times", len(s.ops.dbChecked))
 	}
-	if _, err := s.st.W.Exec(`UPDATE databases SET created_at = '2000-01-01T00:00:00.000Z' WHERE service_id = ?`, s.svc); err != nil {
-		t.Fatal(err)
-	}
-	var committed int
-	if err := s.st.R.QueryRow(`SELECT COUNT(*) FROM deploys WHERE service_id = ? AND committed_at IS NOT NULL`, s.svc).Scan(&committed); err != nil {
-		t.Fatal(err)
-	}
+	// Other data that could not be asked about is tried again.
+	s.ops.dbErr, rn.snap.Switch = errors.New("no answer"), &DataSwitch{Reason: SwitchUndo}
 	rn.checkOpen(context.Background())
-	if want := map[bool]int{true: 1, false: 2}[committed > 0]; len(s.ops.dbChecked) != want {
-		t.Fatalf("asked %d times with %d committed deploys", len(s.ops.dbChecked), committed)
+	if !unchecked() {
+		t.Error("new data counted as checked")
 	}
-	t.Log("committed", committed)
 	if _, err := s.runner.DatabaseOpen(context.Background(), 999999); !errors.Is(err, ErrDatabaseNotRunning) {
 		t.Error(err)
 	}

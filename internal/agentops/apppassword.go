@@ -8,7 +8,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"time"
@@ -36,6 +38,12 @@ type AppPasswordArgs struct {
 	Recipe   string `json:"recipe"`
 	Password string `json:"password"`
 }
+
+// String leaves the password out, however the request is printed or logged.
+func (a AppPasswordArgs) String() string             { return "app password: " + a.Recipe }
+func (a AppPasswordArgs) GoString() string           { return a.String() }
+func (a AppPasswordArgs) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, a.String()) }
+func (a AppPasswordArgs) LogValue() slog.Value       { return slog.StringValue(a.String()) }
 
 // AppPasswordResult is its answer. Err is a fixed short reason when State is not ours.
 type AppPasswordResult struct {
