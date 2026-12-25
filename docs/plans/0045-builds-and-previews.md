@@ -210,7 +210,7 @@ No action here can be asked for as a change request.
 
 ## Names compared with the merged code (step S0)
 
-Compared on 2026-12-25 with 0039 to 0043, 0044's shared part, A and B, and the open branches of 0044-C, 0044-E and 0042 B7. No decision changed here.
+Compared on 2026-12-25 with 0039 to 0043, 0044's shared part, A and B, and the open branches of 0044-C, 0044-E and 0042 B7. No decision changed here. Run again after 0044-C, 0044-E, 0042 B7 and the 0043 deltas were merged (rows marked "merged"); 0044-D is still not built.
 
 | The plan says | The code has | Who acts |
 |---|---|---|
@@ -221,6 +221,10 @@ Compared on 2026-12-25 with 0039 to 0043, 0044's shared part, A and B, and the o
 | `compose.Apply` is not used; its comparison is | The comparison is unexported (`compare.go`) | 45-B's `compose/preview.go` is in the same package |
 | Volume ops of 0042 | B7 makes `volume_out` and `volume_in` `EnrolledOK` with `volume_stream/1`; none moves a volume to another server | `forkServer` in S3 |
 | `server_info` with Docker's id | Not there yet; capabilities up to `run/1` | S3 |
+| Merged: who may upload | An upload-only token is an actor flag (`actions.Actor.UploadOnly`) with its own action list (`actions/upload.go`) | The preview actions are not on that list; S3 adds none |
+| Merged: enrolled volume copies | `server_info` announces `volume_stream/1`; `container_inspect` takes `InspectArgs` | S3 adds `build/1` and `image/1` beside them only when the ops exist |
+| Merged: end of a job | `BuildEngine.DeployDone` sweeps uploads after every job; `queueBuilt` takes the built static folder | Nothing for previews |
+| Merged: templates | A template's end is seen through `RunnerConfig.OnFinished`; `templates.guard` holds an unclaimed project by action name | 45-B; see the open point below |
 | A system job's runner | Builds do not pass `deploy.Runner`; they go to `BuildEngine.Run` | S2 routes every system job of the four preview kinds to the runner |
 
 **Open point, for the coordinator.** A project made from a template whose first account is nobody's (0044-E) is held shut by a guard on *actions*. `settle` makes a preview's domains itself, so a preview of such a project could be claimed by the first visitor. This needs a rule before 45-B: refuse the preview by name, or require a login for it.
