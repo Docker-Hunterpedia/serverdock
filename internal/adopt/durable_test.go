@@ -262,3 +262,82 @@ func TestAdoptDurableWritesAreTheJobsOwn(t *testing.T) {
 		})
 	}
 }
+
+// With no restart policy to set back nothing but the audit log is in the way: still no end
+// while rows wait and no volume without its row; one row waits for each change.
+func TestAdoptReturnWaitsForItsRows(t *testing.T) {
+	g, j := returned(t)
+	g.exec(`UPDATE adoption_containers SET policy_touched = 0`)
+	full := true
+	g.d.Audit = noAudit{g.log, &full}
+	g.register()
+	var waiting []int
+	for range 3 {
+		g.w.calls = nil
+		err := g.run.Run(context.Background(), j)
+		if err == nil || g.state() != jobs.AdoptionReturning || slices.ContainsFunc(g.w.calls, func(c string) bool { return strings.HasPrefix(c, "remove ") }) {
+			t.Fatalf("%v, %s, %q", err, g.state(), g.w.calls)
+		}
+		waiting = append(waiting, g.run.lateRows())
+	}
+	if waiting[0] == 0 || waiting[2] != waiting[0] {
+		t.Errorf("rows waiting after each try: %v", waiting)
+	}
+	full = false
+	if err := g.run.Run(context.Background(), j); err != nil || g.state() != jobs.AdoptionReturned {
+		t.Fatal(err, g.state())
+	}
+}
+
+// The one that is gone comes first in start order: the other is started all the same.
+func TestAdoptReturnStartsTheNextWhenGoneCannotBeWritten(t *testing.T) {
+	g, j := returned(t)
+	g.exec(`CREATE TRIGGER disk_full BEFORE UPDATE OF gone ON adoption_containers BEGIN SELECT RAISE(FAIL, 'database or disk is full'); END`)
+	g.w.on = func(_ context.Context, call string) error {
+		if call == "read" {
+			g.w.edit("b", func(c *agentops.AdoptContainer) { c.ImageID, c.Gone = "", true })
+		}
+		return nil
+	}
+	if err := g.run.Run(context.Background(), j); err == nil || !slices.Contains(g.w.calls, "start a") {
+		t.Errorf("%v, %q", err, g.w.calls)
+	}
+}
+
+// Going back is written the durable way, the job with it.
+func TestAdoptGoBackIsDurable(t *testing.T) {
+	g, err := ran(t, succeed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit, sync := g.run.commit, 0
+	g.run.commit = func(ctx context.Context, fn func(*sql.Tx) error) error {
+		return commit(ctx, func(tx *sql.Tx) error {
+			if err := tx.QueryRowContext(ctx, `PRAGMA synchronous`).Scan(&sync); err != nil {
+				return err
+			}
+			return fn(tx)
+		})
+	}
+	if err := g.goBack(); err != nil || sync != 2 {
+		t.Errorf("%v, synchronous %d", err, sync)
+	}
+}
+
+// A row that an earlier way back could not write is written when the next adoption starts.
+func TestAdoptStartWritesTheRowsThatWait(t *testing.T) {
+	g := newStarter(t)
+	full := true
+	g.d.Audit = noAudit{g.log, &full}
+	g.apps = &fakeApps{g: g, step: succeed}
+	g.register()
+	(&adoption{Deps: g.run.d, x: g.run, id: 7}).record(context.Background(), "adopt.remove_new", "old/web", nil, nil)
+	full = false
+	g.queued()
+	if err := g.run.Run(context.Background(), g.job()); err != nil {
+		t.Fatal(err)
+	}
+	if g.run.lateRows() != 0 || g.count("audit_log WHERE action = 'adopt.remove_new' AND target = 'old/web' AND phase = 'outcome'") != 1 {
+		t.Error("the row still waits")
+	}
+}

@@ -230,3 +230,17 @@ func TestClearAdoptedOnADatabaseThatRefusesWrites(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+// A scheduled job alone is something to switch off.
+func TestClearAdoptedSwitchesOffAScheduledJobAlone(t *testing.T) {
+	g := newRRig(t)
+	mustExec(t, g.st, `INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at)
+		VALUES (?, 'nightly', '0 3 * * *', 'UTC', '["true"]', 60, 1, 1, 1, 1)`, g.svc)
+	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var on int
+	if err := g.st.R.QueryRow(`SELECT count(*) FROM cron_jobs WHERE enabled = 1 OR next_at IS NOT NULL`).Scan(&on); err != nil || on != 0 {
+		t.Errorf("%d still on, %v", on, err)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -391,8 +392,14 @@ func (a *adoption) later(e audit.Entry, result, why error) {
 	}
 	a.x.mu.Lock()
 	defer a.x.mu.Unlock()
-	if len(a.x.late) < 100 {
-		a.x.late = append(a.x.late, lateRow{e, result, time.Now()})
+	// One row waits for each change: a try of the way back repeats what the last one did.
+	row := lateRow{e, result, time.Now()}
+	if i := slices.IndexFunc(a.x.late, func(l lateRow) bool {
+		return l.entry.Action == e.Action && l.entry.Target == e.Target && l.entry.ArgsJSON == e.ArgsJSON
+	}); i >= 0 {
+		a.x.late[i] = row
+	} else if len(a.x.late) < 100 {
+		a.x.late = append(a.x.late, row)
 	}
 }
 
