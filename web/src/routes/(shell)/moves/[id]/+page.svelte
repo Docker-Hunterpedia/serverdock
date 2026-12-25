@@ -1,8 +1,9 @@
 <script lang="ts">
 	// One move (plan 0046 A): where it stands, read again while it is being worked on and the tab
 	// is seen, and cancelled from here. It can be left and opened again.
+	import { beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import { ApiError } from '../../../../lib/api';
 	import Card from '../../../../lib/Card.svelte';
@@ -52,8 +53,21 @@
 	const seen = () => document.visibilityState !== 'hidden' && void load();
 	onMount(() => {
 		document.addEventListener('visibilitychange', seen);
-		void load();
 	});
+	// The page is the same component for every move: another number in the address starts over,
+	// and an open question about the last one goes.
+	$effect(() => {
+		void id;
+		untrack(() => {
+			move = undefined;
+			loadError = '';
+			status = '';
+			alert = null;
+			cancelling = false;
+			void load();
+		});
+	});
+	beforeNavigate(() => dialog?.close());
 	onDestroy(() => {
 		gone = true;
 		clearTimeout(timer);
@@ -64,6 +78,8 @@
 
 	async function cancel() {
 		if (busy || cancelling || !move) return;
+		// The move the question is about, whatever the address says by the time it is answered.
+		const of = move.id;
 		const back = move.state === 'returning';
 		const ok = await dialog?.ask({
 			title: back ? 'Stop going back?' : 'Stop the move?',
@@ -74,7 +90,8 @@
 		busy = true;
 		alert = null;
 		try {
-			const out = await cancelMove(id);
+			const out = await cancelMove(of);
+			if (of !== id) return;
 			cancelling = out.status === 'cancelling';
 			status = cancelling ? 'Stopping: it ends at its next safe point.' : 'Stopped.';
 			await load();
@@ -82,6 +99,7 @@
 			heading?.focus();
 		} catch (e) {
 			if (!(e instanceof ApiError)) throw e;
+			if (of !== id) return;
 			const msg = await mutationMessage(e);
 			if (msg !== undefined) {
 				alert = e.code === 'network' ? 'The connection was lost. It may or may not have been stopped: the page reads it again.' : `Not stopped: ${msg}`;

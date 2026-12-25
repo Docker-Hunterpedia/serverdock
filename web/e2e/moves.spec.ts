@@ -172,3 +172,37 @@ test('an app a failed move left behind says so and offers no deploy', async ({ p
 	await page.goto(`${server.baseURL}/services/shop-2/api/settings`);
 	await expect(page.getByRole('button', { name: 'Delete service' })).toBeVisible();
 });
+
+test('a question about one move goes when the address shows another, and nothing is stopped', async ({ page, server, admin }) => {
+	await page.route('**/api/v1/actions/moves.get', (r) => {
+		const n = (r.request().postDataJSON() as { move: number }).move;
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: n === 8 ? move('switched', { id: 8 }) : move('running') }) });
+	});
+	const stopped: unknown[] = [];
+	await page.route('**/api/v1/actions/moves.cancel', (r) => {
+		stopped.push(r.request().postDataJSON());
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { move: 7, status: 'cancelling' } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/moves/7`);
+	await expect(page.getByTestId('move-state')).toContainText('Moving');
+	// A link of the app's own, so that the page changes as it does in use: without a reload.
+	await page.evaluate(() => {
+		const a = document.createElement('a');
+		a.href = '/moves/8';
+		a.textContent = 'other';
+		document.querySelector('main')!.append(a);
+		a.click();
+	});
+	const card = page.getByTestId('move-state');
+	await expect(card).toContainText('Moved.');
+	await page.goBack();
+	await expect(card).toContainText('Moving');
+	await page.getByRole('button', { name: 'Stop the move…' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Stop the move?' });
+	await expect(dialog).toBeVisible();
+	await page.goForward();
+	await expect(card).toContainText('Moved.');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	expect(stopped).toEqual([]);
+});
