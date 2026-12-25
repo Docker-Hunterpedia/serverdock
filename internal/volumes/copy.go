@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/hashicorp/yamux"
+
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
@@ -126,6 +128,8 @@ func (d *Deps) copyOut(parent context.Context, key string, target, estimate int6
 			return parent.Err()
 		case errors.Is(err, deploy.ErrServerDisconnected):
 			return &said{msg: serverGone}
+		case errors.Is(err, yamux.ErrConnectionReset):
+			return &said{msg: "the connection to the server was cut"}
 		case errors.As(err, &oe) && oe.Code == agent.CodeTimeout, errors.Is(ctx.Err(), context.DeadlineExceeded):
 			return &said{msg: "the copy did not finish within its time limit", limit: true}
 		case errors.Is(err, agentops.ErrTarTooLarge), errors.As(err, &oe) && strings.Contains(oe.Msg, "size limit"):
