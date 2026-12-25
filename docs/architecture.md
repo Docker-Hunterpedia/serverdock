@@ -203,6 +203,17 @@ None of these adds a timer, a poller or a goroutine at idle.
 - **People.** An invitation (`member_invites`) becomes a `users` row only when the person has set a password and confirmed an authenticator. A removed person keeps the row (`removed_at`, `removed_name`), so an id is never used twice.
 - **Cost.** No new goroutine, timer, container or module. An invitation's expiry is checked when it is read.
 
+## App shapes (plan 0043)
+
+[ADR 0043](decisions/0043-app-shapes.md). Guides: [workers and copies](guides/workers-and-copies.md), [migrations](guides/migrations.md), [static sites](guides/static-sites.md), [public ports and database access](guides/public-ports.md), [IPv6](guides/ipv6-for-apps.md).
+
+- **Processes and copies.** A deploy has several containers, but still one build, one snapshot and one commit point. Only the main process gets visitors and has the service's DNS name. All containers must pass before the switch. The proxy knows every copy and leaves out one that stopped.
+- **Release step.** The command before a deploy (plan 0037) runs once per deploy, never twice at the same time for one app, and is not tried again by itself once it has started. A rollback runs no command, and warns.
+- **Static sites.** The deploy ends in files instead of a container. A container that is never started gives the folder of the image as a stream; the agent unpacks it into `DATA/sites/s<service>/d<deploy>`, and the switch is the same table swap as for an app. This server only.
+- **Ports.** `internal/agent/forward` carries TCP and UDP to the container and holds the list of allowed addresses and all limits before it reads or dials anything. It does not go through Caddy, so a site's login and protection do not apply. The database says what should be open; a change that the server has not confirmed is sent again with growing waits. This server only.
+- **Database access from outside.** The same forwarder with TLS in front, never for everyone. A port opens only after ServerDock has tried to sign in without a password and with a wrong one and both were refused, and again after every start of that container. The certificates come from an authority of this install (`DATA/ports-ca`); MySQL uses its own.
+- **IPv6.** Off by default. Apps get their own IPv6 addresses only when Docker's packet filter for them is proven to be on.
+
 ## App protection and request logs (plan 0040)
 
 [Plan 0040](plans/0040-request-logs-and-app-protection.md). Guides: [app protection](guides/app-protection.md), [request logs](guides/request-logs.md).
