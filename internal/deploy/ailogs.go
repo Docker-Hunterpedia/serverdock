@@ -27,10 +27,10 @@ import (
 // (internal/mcp) on every call; here the lines are read, bounded, cleaned and given.
 //
 // The order is the point, and is the same for all three reads: whole lines are read; PEM
-// blocks and lines of long base64 are dropped; a search is matched on the raw lines; a hit
-// loses the secrets of every app of the project, then the common forms, e-mail and IP
-// addresses; the search is matched again, past ServerDock's own placeholders; and only then
-// is anything cut.
+// blocks and lines of long base64 are dropped; EVERY line loses the secrets of every app of
+// the project, then the common forms, e-mail and IP addresses; only then is a search matched,
+// past ServerDock's own placeholders; and only then is anything cut. Nothing is matched
+// before the removal, so no answer and no time an answer takes depends on what was hidden.
 
 // Limits of one call.
 const (
@@ -45,10 +45,12 @@ const (
 	aiMaxContainers = 20
 	aiLongLine      = 64 << 10
 	aiReadTime      = 5 * time.Second
+	aiCleanTime     = 10 * time.Second
 )
 
 const (
 	aiTooMuch      = "Too much output before that time. Choose a later start."
+	aiTooSlow      = "No lines: removing secrets from this much output took too long. Name one app, or ask for a shorter time."
 	aiNoSecrets    = "No lines: the secret values of an app in this project could not be read, so its logs cannot be shown safely."
 	dockerPartial  = 16 << 10 // Docker gives a longer line in parts of this size
 	dockerStampLen = len("2006-01-02T15:04:05.000000000Z ")
@@ -112,11 +114,11 @@ func (l *LiveLogs) AISearch(ctx context.Context, in AISearch) (AILogs, error) {
 	if !in.Until.IsZero() {
 		win.Until = in.Until.Unix()
 	}
-	lines, err := l.aiOutput(ctx, in.Project, in.App, in.Text, win, &out)
+	lines, err := l.aiOutput(ctx, in.Project, in.App, win, &out)
 	if err != nil {
 		return AILogs{}, err
 	}
-	out.Lines = aiGive(lines, rd, in.Text, &out)
+	out.Lines = l.aiGive(ctx, lines, rd, in.Text, &out)
 	return out, nil
 }
 
@@ -219,9 +221,8 @@ func (l *LiveLogs) aiContainers(ctx context.Context, project, app string, out *A
 	return src, release, list, nil
 }
 
-// aiOutput reads the containers within the limits of one call and returns the lines that
-// hold text. A read about a past time that did not reach its end gives no lines at all.
-func (l *LiveLogs) aiOutput(ctx context.Context, project, app, text string, win agent.LogWindow, out *AILogs) ([]aiLine, error) {
+// aiOutput reads the containers within the limits of one call. A read about a past time that did not reach its end gives no lines at all.
+func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.LogWindow, out *AILogs) ([]aiLine, error) {
 	src, release, containers, err := l.aiContainers(ctx, project, app, out)
 	if err != nil {
 		return nil, err
@@ -285,11 +286,7 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app, text string, win 
 		if !got.oldest.IsZero() && (out.Back.IsZero() || got.oldest.Before(out.Back)) {
 			out.Back = got.oldest
 		}
-		for _, line := range got.lines {
-			if text == "" || containsFold(line.text, text) {
-				lines = append(lines, line)
-			}
-		}
+		lines = append(lines, got.lines...)
 	}
 	return lines, nil
 }
@@ -513,26 +510,49 @@ func aiClean(line string, rd *redact.Redactor) string {
 	return hideAddresses(s)
 }
 
-// aiGive cleans the newest lines first until the answer is full, and returns them oldest
-// first. A line that holds text only inside what was removed is left out without a word.
-func aiGive(lines []aiLine, rd *redact.Redactor, text string, out *AILogs) []string {
+// aiCleanAll cleans every line, before anything is searched or cut. It stops at a deadline,
+// which does not depend on the search text: then no line may be given.
+func (l *LiveLogs) aiCleanAll(ctx context.Context, lines []aiLine, rd *redact.Redactor) bool {
+	limit := l.aiCleanFor
+	if limit == 0 {
+		limit = aiCleanTime
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for i := range lines {
+		if ctx.Err() != nil {
+			return false
+		}
+		lines[i].text = aiClean(lines[i].text, rd)
+	}
+	return ctx.Err() == nil
+}
+
+// aiGive cleans every line, keeps those that hold text in what is left and returns the
+// newest of them that fit, oldest first. A line that holds text only inside what was removed
+// is left out without a word.
+func (l *LiveLogs) aiGive(ctx context.Context, lines []aiLine, rd *redact.Redactor, text string, out *AILogs) []string {
 	slices.SortStableFunc(lines, func(a, b aiLine) int { return a.at.Compare(b.at) })
+	if !l.aiCleanAll(ctx, lines, rd) {
+		out.note(aiTooSlow)
+		return nil
+	}
 	drop := unplaced()
 	var given []string
 	size := 0
 	for i := len(lines) - 1; i >= 0; i-- {
-		l := lines[i]
-		s := aiClean(l.text, rd)
+		line := lines[i]
+		s := line.text
 		if text != "" && !containsFold(drop.Replace(s), text) {
 			continue
 		}
 		s = agent.CleanLogText(s, aiLineCut)
 		var head string
-		if l.where != "" {
-			head = l.where + " "
+		if line.where != "" {
+			head = line.where + " "
 		}
-		if !l.at.IsZero() {
-			head += l.at.UTC().Format("2006-01-02T15:04:05.000Z") + " "
+		if !line.at.IsZero() {
+			head += line.at.UTC().Format("2006-01-02T15:04:05.000Z") + " "
 		}
 		s = head + s
 		if len(given) >= aiMaxLines || size+len(s) > aiMaxBytes {
@@ -600,7 +620,7 @@ func (l *LiveLogs) AIDeployLog(ctx context.Context, project, app string, number 
 	if long > 0 {
 		out.note("%d lines over 64 KiB were dropped.", long)
 	}
-	out.Lines = aiGive(pem.kept, rd, "", &out)
+	out.Lines = l.aiGive(ctx, pem.kept, rd, "", &out)
 	return out, nil
 }
 
@@ -661,7 +681,7 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 			_, app, _ := strings.Cut(ref, "/")
 			out.Remote = a.server != ""
 			out.note("The request was to %s of %s. %s", app, project, forwardNote)
-			lines, err := l.aiOutput(rctx, project, "", id, agent.LogWindow{Timestamps: true}, &out)
+			lines, err := l.aiOutput(rctx, project, "", agent.LogWindow{Timestamps: true}, &out)
 			if err != nil {
 				var ue *actions.UserError
 				if !errors.As(err, &ue) {
@@ -669,7 +689,7 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 				}
 				out.note("The output was not searched: %s", ue.Msg)
 			}
-			out.Lines = append([]string{request}, aiGive(lines, rd, id, &out)...)
+			out.Lines = append([]string{request}, l.aiGive(ctx, lines, rd, id, &out)...)
 			return out, nil
 		}
 	}

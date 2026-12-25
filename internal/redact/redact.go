@@ -26,6 +26,9 @@ const (
 type Redactor struct {
 	values []string
 	first  *[256]bool // the first bytes of the values (read-only after New)
+	// sorted is the values in byte order, for longest: a project can have thousands of
+	// them, too many to try one after another at every byte (plan 0047).
+	sorted []string
 }
 
 // New returns a Redactor for the given secret values (empty ones are ignored).
@@ -42,6 +45,8 @@ func New(values ...string) *Redactor {
 	for _, v := range r.values {
 		r.first[v[0]] = true
 	}
+	r.sorted = slices.Clone(r.values)
+	slices.Sort(r.sorted)
 	return r
 }
 
@@ -73,13 +78,7 @@ func (r *Redactor) scan(s string, limit int) (string, int) {
 			i++
 			continue
 		}
-		matched := ""
-		for _, v := range r.values { // longest first
-			if strings.HasPrefix(s[i:], v) {
-				matched = v
-				break
-			}
-		}
+		matched := r.longest(s[i:])
 		if matched == "" {
 			i++
 			continue
@@ -106,6 +105,33 @@ func (r *Redactor) scan(s string, limit int) (string, int) {
 	}
 	b.WriteString(s[last:i])
 	return b.String(), i
+}
+
+// longest is the longest value that s starts with, "" for none. Every value that is a
+// prefix of q and not greater than p (the greatest value not after q) is a prefix of p too,
+// so q can be cut to what it shares with p and looked up again: each step is a binary
+// search, and q gets shorter.
+func (r *Redactor) longest(s string) string {
+	q := s[:min(len(s), len(r.values[0]))]
+	for q != "" {
+		i, found := slices.BinarySearch(r.sorted, q)
+		if found {
+			return q
+		}
+		if i == 0 {
+			break
+		}
+		p := r.sorted[i-1]
+		if strings.HasPrefix(q, p) {
+			return p
+		}
+		n := 0
+		for n < len(p) && n < len(q) && p[n] == q[n] {
+			n++
+		}
+		q = q[:n]
+	}
+	return ""
 }
 
 // Err returns err's text with secrets removed ("" for nil).

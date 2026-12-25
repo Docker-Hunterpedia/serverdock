@@ -355,3 +355,14 @@ func TestAITraceOnlyOfTheNamedProjects(t *testing.T) {
 		t.Errorf("another project: %v; unknown: %v", other, unknown)
 	}
 }
+
+// The cleaning has a deadline of its own, which no search text changes.
+func TestNoLinesWhenCleaningTakesTooLong(t *testing.T) {
+	l := &LiveLogs{aiCleanFor: time.Nanosecond}
+	for _, text := range []string{"", "a", "not there"} {
+		var out AILogs
+		if got := l.aiGive(t.Context(), []aiLine{{text: "a line"}}, nil, text, &out); got != nil || len(out.Notes) != 1 || out.Notes[0] != aiTooSlow {
+			t.Fatalf("%q: lines %q, notes %q", text, got, out.Notes)
+		}
+	}
+}

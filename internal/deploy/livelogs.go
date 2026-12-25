@@ -68,7 +68,8 @@ type LiveLogs struct {
 	ProjectSecrets func(ctx context.Context, project string) (*redact.Redactor, error)
 	Deploys        *DeployLogs
 	// aiBusy is taken by the one log read for an AI client that runs.
-	aiBusy atomic.Bool
+	aiBusy     atomic.Bool
+	aiCleanFor time.Duration // for tests; aiCleanTime when zero
 	// requests reads the request logs for logs.search (plan 0040); RegisterRequestActions
 	// sets it.
 	requests *GuardDeps
