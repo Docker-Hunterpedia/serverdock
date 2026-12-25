@@ -24,6 +24,7 @@
 	let resolve: ((ok: boolean) => void) | undefined;
 
 	export async function ask(s: Spec): Promise<boolean> {
+		finish(false); // an open question is answered "no": its caller must not wait for ever
 		opener = currentOpener();
 		spec = { warnings: [], danger: false, closeOnly: false, check: undefined, ...s };
 		ticked = false;
