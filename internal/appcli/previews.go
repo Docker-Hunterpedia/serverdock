@@ -79,6 +79,9 @@ func (c *cli) previewRebuild(ctx context.Context, project string, number int) er
 	if out.NeedsApproval {
 		state += " (needs approval in the panel)"
 	}
+	if out.ReasonCode == "reopened" {
+		state += " and starts again when the removal is done"
+	}
 	c.say("The preview of pull request %d is now %s. See it with: serverdock app previews %s", number, state, project)
 	return nil
 }
