@@ -286,3 +286,24 @@ test('a lost connection is tried again; a lost answer stays said while the page 
 	// The two requests that were cut on purpose are the only console errors.
 	for (let i = problems.length - 1; i >= 0; i--) if (/ERR_FAILED|Failed to load resource/.test(problems[i])) problems.splice(i, 1);
 });
+
+test('a tab nobody sees does not ask; seen again it reads at once', async ({ page, server, admin }) => {
+	await mockServices(page, []);
+	await signIn(page, server, admin);
+	let reads = 0;
+	await page.route('**/api/v1/actions/adopt.list', (r) => (reads++, r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { adoptions: [adoption('copying', 'Copying the data: 0 of 1 done')] } }) })));
+	await page.goto(`${server.baseURL}/adopt/shop`);
+	await expect.poll(() => reads).toBeGreaterThan(1);
+	const show = (hidden: boolean) =>
+		page.evaluate((hidden) => {
+			Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+			document.dispatchEvent(new Event('visibilitychange'));
+		}, hidden);
+	await show(true);
+	await page.waitForTimeout(500); // one that was under way arrives
+	const before = reads;
+	await page.waitForTimeout(4500); // two rounds of the poll
+	expect(reads).toBe(before);
+	await show(false);
+	await expect.poll(() => reads, { timeout: 1500 }).toBeGreaterThan(before);
+});
