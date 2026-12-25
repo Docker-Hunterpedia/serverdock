@@ -99,7 +99,7 @@ func NewProjectNets(cfg ProjectNetsConfig) *ProjectNets {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	return &ProjectNets{cfg: cfg}
+	return &ProjectNets{cfg: cfg, ensuring: ServiceLocks{kind: lockNetwork}}
 }
 
 // Name is the Docker name of a project's network.
@@ -202,7 +202,9 @@ func (p *ProjectNets) keepOwnRange(ctx context.Context, project int64, recorded 
 		if err := p.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE projects SET subnet = ? WHERE id = ?`, has.String(), project)
 			return err
-		}); err != nil {
+		}); isUnique(err) {
+			return netip.Prefix{}, &Error{Code: CodeProjectNet, Msg: fmt.Sprintf("the network of project %s has the range %s, which is recorded for another project that has no network yet: deploy an app of that project, then this one again", p.projectName(ctx, project), has)}
+		} else if err != nil {
 			return netip.Prefix{}, err
 		}
 		p.cfg.Log.Warn("a project's network has another range than the recorded one; the network's is kept", "project", project, "recorded", recorded.String(), "range", has.String())
