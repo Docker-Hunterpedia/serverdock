@@ -1455,9 +1455,10 @@ func TestAQueuedJobNamesTheBuildItWaitsFor(t *testing.T) {
 }
 
 // Nobody reads a builder's stream while the image waits for its server, so the wait ends
-// before the builder's write is given up.
+// before the builder's write is given up, also when the last lease asked for waits its full
+// time for a sync.
 func TestSendingWaitsLessThanABuildersWriteLimit(t *testing.T) {
-	if targetWait > agent.DataWriteTimeout-time.Minute {
-		t.Fatalf("%s, the write limit is %s", targetWait, agent.DataWriteTimeout)
+	if longest := targetWait + targetEvery + DefaultSyncWait; longest >= agent.DataWriteTimeout {
+		t.Fatalf("%s, the write limit is %s", longest, agent.DataWriteTimeout)
 	}
 }

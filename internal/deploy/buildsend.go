@@ -31,8 +31,12 @@ const lateWait = 10 * time.Minute
 
 // targetWait is how long the first byte of an image waits for its server: an agent upgrade,
 // a certificate renewal or a reconnect takes a moment, and the build before it took long.
-// Nobody reads a builder's stream meanwhile, so it stays below agent.DataWriteTimeout.
-const targetWait = 5 * time.Minute
+// Nobody reads a builder's stream meanwhile, so this, one more pause and the last lease's
+// wait for a sync stay below agent.DataWriteTimeout.
+const targetWait = 4 * time.Minute
+
+// targetEvery is the pause between two asks for that lease.
+const targetEvery = 5 * time.Second
 
 func (e *BuildEngine) setLate(srv Server) {
 	e.lateMu.Lock()
@@ -143,7 +147,7 @@ func (s *sourceReader) Read(p []byte) (int, error) {
 func (e *BuildEngine) awaitTarget(ctx context.Context, srv Server, log *build.LogBuffer) (*Lease, error) {
 	wait, every := e.targetWait, e.targetEvery
 	if wait <= 0 {
-		wait, every = targetWait, 5*time.Second
+		wait, every = targetWait, targetEvery
 	}
 	until := time.Now().Add(wait)
 	for said := false; ; said = true {
