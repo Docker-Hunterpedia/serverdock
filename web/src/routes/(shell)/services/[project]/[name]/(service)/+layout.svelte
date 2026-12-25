@@ -96,6 +96,9 @@
 	}
 
 	const svc = $derived(ctx.service);
+	// Plain values, so that a service read again does not make the preview's line read its own again.
+	const previewBase = $derived(svc?.environment_of);
+	const previewNo = $derived(previewNumber(svc?.environment));
 	// The phone top bar names the service and shows its state (it is the page's context when the h1 has scrolled away).
 	// Plan 0016 step 12; commit 59774ed dropped this effect by mistake, so the bar said only "ServerDock" on service pages.
 	$effect(() => {
@@ -356,8 +359,8 @@
 			{/if}
 		</div>
 	</div>
-	{#if svc?.environment_of && previewNumber(svc.environment)}
-		<PreviewLine base={svc.environment_of} number={previewNumber(svc.environment)} project={ctx.project} />
+	{#if previewBase && previewNo}
+		<PreviewLine base={previewBase} number={previewNo} project={ctx.project} />
 	{/if}
 	{#if svc && refusal}
 		<div class="banner" data-testid="server-banner">

@@ -185,7 +185,7 @@ CREATE TABLE image_hooks (
 | `previews.settings_set`, `previews.hook_reset` | mutate, sensitive, session only | fresh code | no | no | no |
 | `previews.approve` `{project, number, sha}` | mutate, sensitive, session only | fresh code | no | no | no |
 | `previews.rebuild` `{project, number}` | mutate, write | yes | yes | write, admin | no |
-| `previews.remove` `{project, number}` | destructive, admin | typed name, fresh code | no | no | no |
+| `previews.remove` `{project, number}` | destructive, admin | confirmation and fresh code; nothing to type, a preview's data is throwaway | no | no | no |
 | `previews.event` | mutate, `WebhookOnly`, target = the project | no | no | no | no |
 | `jobs.run_preview_step` | mutate, system only | — | — | — | no |
 | `previews.remove_closed` | **destructive, system only** | — | — | — | no |

@@ -34,12 +34,12 @@ const ENDED: Record<string, string> = {
 const short = (sha: string) => sha.slice(0, 7);
 
 /** What has to be said beside the state: why, and which commit runs when another one waits. */
-export function previewNotes(p: Preview): string[] {
+export function previewNotes(p: Preview, on = true): string[] {
 	const out: string[] = [];
 	if (p.needs_approval && p.applied_commit && p.applied_commit !== p.commit) out.push(`Running ${short(p.applied_commit)}. ${short(p.commit)} waits for approval.`);
 	else if (p.needs_approval && p.state !== 'waiting') out.push(`${short(p.commit)} waits for approval.`);
 	if ((p.state === 'removing' || p.state === 'closed') && p.reason_code) out.push(ENDED[p.reason_code] ?? '');
-	if (p.state === 'limit') out.push('It starts with the next push or with Rebuild.');
+	if (p.state === 'limit' && on) out.push('It starts with the next push or with Rebuild.');
 	if (p.state === 'removing') out.push('It stays listed until everything is deleted. A server that is offline has to come back first.');
 	return out.filter(Boolean);
 }

@@ -2,18 +2,16 @@
 	// The settings of a project's previews (plan 0045 F2; previews.settings_set replaces them all). No stored value is
 	// ever returned: a stored variable or password is kept unless a new one is typed. The webhook's secret is
 	// answered once and is held here only until it is marked as saved.
-	import { beforeNavigate } from '$app/navigation';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { runAction, withStepUp } from './api';
 	import { webhookUrl, listGitTokens, type GitToken } from './builds';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
-	import { copyText } from './copy';
 	import Field from './Field.svelte';
-	import { guard as unsaved } from './flow.svelte';
+	import OnceSecret from './OnceSecret.svelte';
 	import type { HookReset, PreviewSettings, PreviewSettingsInput, PreviewSettingsSaved, PreviewVariable } from './previews';
 	import { listServers } from './servers';
-	import { listServices } from './services';
+	import { getService } from './services';
 	import StatusIcon from './StatusIcon.svelte';
 	import { absolute } from './time';
 
@@ -71,7 +69,8 @@
 	let servers: string[] = $state([]);
 	let busy = $state(false);
 	let secret: string | null = $state(null);
-	let kept = $state(false);
+	/** What the form refuses before it sends, by field. */
+	let errors: Record<string, string | undefined> = $state({});
 	let confirmDialog: ConfirmDialog | undefined = $state();
 
 	onMount(() => {
@@ -79,33 +78,24 @@
 		void listGitTokens().then((t) => (tokens = t), () => {});
 		void listServers().then((o) => (servers = o.servers.map((s) => s.name)), () => {});
 		if (initial.configured) return;
-		// A first setup starts from the project's git service.
-		void listServices().then((all) => {
-			const git = all.find((s) => s.project === initial.project && s.git)?.git;
-			if (!git || repository) return;
-			repository = git.repo_url;
-			if (!git.repo_url.startsWith('https://github.com/')) provider = 'gitea';
-		}, () => {});
+		// A first setup starts from the project's git service (only services.get says where it builds from).
+		void startFromGit().catch(() => {});
 	});
+	async function startFromGit() {
+		for (const svc of initial.services ?? []) {
+			const git = (await getService(`${initial.project}/${svc.name}`)).git;
+			if (repository) return; // typed meanwhile
+			if (!git) continue;
+			repository = git.repo_url;
+			if (git.repo_url.startsWith('https://github.com/')) return;
+			const host = git.repo_url.replace(/^https:\/\//, '').split('/')[0];
+			provider = git.status_provider === 'gitlab' || git.status_provider === 'gitea' ? git.status_provider : host.startsWith('gitlab') ? 'gitlab' : '';
+			return;
+		}
+	}
 	onDestroy(() => {
 		secret = null;
-		unsaved.unsavedSecret = false;
 	});
-
-	const unkept = $derived(!!secret && !kept);
-	$effect(() => {
-		unsaved.unsavedSecret = unkept;
-	});
-	beforeNavigate((nav) => {
-		const to = nav.to?.url.pathname ?? '';
-		if (unkept && unsaved.unsavedSecret && nav.type !== 'leave' && !to.startsWith('/signed-out') && !to.startsWith('/login')) {
-			nav.cancel();
-			say('Tick "I have saved the secret" before you leave this page. It is not shown again.');
-		}
-	});
-	function beforeUnload(e: BeforeUnloadEvent) {
-		if (unkept) e.preventDefault();
-	}
 
 	const services = $derived(settings.services ?? []);
 	const databases = $derived(services.filter((s) => s.database));
@@ -114,11 +104,39 @@
 	const have = $derived(settings.server_memory_bytes && (settings.server ?? '') === server ? Math.round(settings.server_memory_bytes / MB) : 0);
 	const unprotected = $derived(!loginUser && services.some((s) => s.has_address && !s.has_login));
 
+	async function focus(id: string) {
+		await tick();
+		document.getElementById(id)?.focus();
+	}
 	async function show(s: string) {
 		secret = s;
-		kept = false;
-		await tick();
-		document.getElementById('pv-secret-h')?.focus();
+		await focus('pv-secret-h');
+	}
+
+	const LIMITS = [
+		['pv-max', 'maxOpen', 1, 20],
+		['pv-age', 'maxAge', 1, 90],
+		['pv-memory', 'memory', 64, 65536],
+		['pv-cpus', 'cpus', 50, 64000]
+	] as const;
+
+	/** Says at each wrong field what is wrong with it; false sends nothing. */
+	async function check(): Promise<boolean> {
+		const values = { maxOpen, maxAge, memory, cpus };
+		const found: [string, string][] = [];
+		if (!provider) found.push(['pv-provider', 'Choose the git host.']);
+		if (enabled && !repository.trim()) found.push(['pv-repository', 'Enter the repository.']);
+		if (enabled && !baseDomain.trim()) found.push(['pv-domain', 'Enter the domain for previews.']);
+		for (const [id, key, min, max] of LIMITS) {
+			const v = values[key].trim();
+			if (!/^[0-9]+$/.test(v) || Number(v) < min || Number(v) > max) found.push([id, `Enter a whole number from ${min} to ${max}.`]);
+		}
+		if (loginUser.trim() && !loginPassword && loginUser.trim() !== (settings.login_user ?? '')) found.push(['pv-password', 'Enter a password for this login.']);
+		errors = Object.fromEntries(found);
+		if (!found.length) return true;
+		say('The settings were not saved. Check the marked fields.');
+		await focus(found[0][0]);
+		return false;
 	}
 
 	/** One save at a time; each asks for a fresh code when the last one is old. */
@@ -168,14 +186,18 @@
 
 	async function save(e: Event) {
 		e.preventDefault();
+		if (!(await check())) return;
 		await run('Saving the preview settings…', async () => {
 			const body = input();
 			const out = await withStepUp(() => runAction<PreviewSettingsSaved>('previews.settings_set', body), `to save the preview settings of ${settings.project}`, 'Save settings');
 			loginPassword = '';
 			variables = rows(out);
+			// The secret first: it is answered once, and the reload after it may fail.
+			if (out.hook_secret) await show(out.hook_secret);
 			await saved();
 			say(out.enabled ? 'Saved. Previews are on.' : 'Saved. Previews are off.');
-			if (out.hook_secret) await show(out.hook_secret);
+			// A failed reload moves the focus to its message; the secret is what has to be acted on.
+			if (out.hook_secret) await focus('pv-secret-h');
 		});
 	}
 
@@ -184,6 +206,8 @@
 			await withStepUp(() => runAction('previews.settings_set', { project: settings.project, enabled: false }), `to switch previews of ${settings.project} off`, 'Switch off');
 			enabled = false;
 			await saved();
+			// The button is gone.
+			await focus('c-pv-settings-title');
 			say('Previews are off. Open previews run until close or age.');
 		});
 	}
@@ -205,32 +229,36 @@
 
 	function addVariable() {
 		const name = added.name.trim();
-		if (!name || !added.service) return say('Choose a service and type the name of the variable.');
-		if (variables.some((v) => v.service === added.service && v.name === name)) return say(`${name} is in the list already.`);
+		errors['pv-add-name'] = !name
+			? 'Type the name of the variable.'
+			: variables.some((v) => v.service === added.service && v.name === name)
+				? `${name} is in the list already.`
+				: undefined;
+		if (errors['pv-add-name']) {
+			say('No variable was added. Check the marked field.');
+			void focus('pv-add-name');
+			return;
+		}
 		variables.push({ service: added.service, name, value: '', secret: true, build: false, stored: false, storedSecret: false, lost: false, drop: false });
 		added.name = '';
 		say(`${name} added for ${added.service}. Give it a value.`);
 	}
 </script>
 
-<svelte:window onbeforeunload={beforeUnload} />
 <ConfirmDialog bind:this={confirmDialog} />
 
-<Card landmark={false} id="c-pv-settings" title="Preview settings" testid="card-preview-settings">
+<Card landmark={false} subpage id="c-pv-settings" title="Preview settings" testid="card-preview-settings">
 	{#if settings.notice}<p class="note">{settings.notice}</p>{/if}
 	{#if secret}
-		<fieldset aria-labelledby="pv-secret-h" data-testid="preview-secret">
-			<h3 id="pv-secret-h" tabindex="-1">Webhook secret</h3>
-			<p class="warn"><StatusIcon name="warn" /> You will not see this again. Save it at your git host now.</p>
-			<p><code class="brk">{secret}</code></p>
-			<div class="actions"><button type="button" onclick={async () => say((await copyText(secret!)) ? 'Secret copied.' : 'Could not copy. Select the text and copy it yourself.')}>Copy secret</button></div>
-			<p><label class="chk"><input type="checkbox" bind:checked={kept} /> I have saved the secret</label></p>
-			{#if kept}<div class="actions"><button type="button" onclick={() => ((secret = null), say('Secret hidden. It cannot be shown again.'))}>Hide the secret</button></div>{/if}
-		</fieldset>
+		{#key secret}
+			<OnceSecret {secret} id="pv-secret" title="Webhook secret" level={3} testid="preview-secret" {say} onhide={() => ((secret = null), say('Secret hidden. It cannot be shown again.'), void focus(settings.hook ? 'pv-hook-h' : 'c-pv-settings-title'))}>
+				Save it at your git host now.
+			</OnceSecret>
+		{/key}
 	{/if}
 	{#if settings.hook}
-		<h3>Webhook</h3>
-		<p>At your git host, add a webhook with the address <code class="brk" data-testid="preview-hook">{webhookUrl(settings.hook.path)}</code> and the events for merge requests or pull requests, new commits included. GitLab: paste the secret into "Secret token" (not a signing token). Gitea or Forgejo: into "Secret". Use the https address with certificate checks (SSL verification) on: the secret travels in every delivery.</p>
+		<h3 id="pv-hook-h" tabindex="-1">Webhook</h3>
+		<p>At your git host, add a webhook with the address <code class="brk" data-testid="preview-hook">{webhookUrl(settings.hook.path)}</code> and the events for merge requests or pull requests, new commits included. GitLab: paste the secret into "Secret token" (not a signing token). Gitea or Forgejo: into "Secret". Use the https address with certificate checks (SSL verification) on: the secret travels in every delivery. If you do not have the secret, replace it.</p>
 		<p>{settings.hook.has_secret ? (settings.hook.last_used_at ? `Last delivery ${absolute(settings.hook.last_used_at)}.` : 'No delivery has arrived yet.') : 'No secret is stored: save the settings again, or replace the secret.'}</p>
 		<div class="actions"><button type="button" onclick={resetHook} aria-disabled={busy ? 'true' : undefined}>Replace secret</button></div>
 	{/if}
@@ -242,13 +270,15 @@
 			<legend>Repository</legend>
 			<div class="field">
 				<label for="pv-provider">Git host</label>
-				<select id="pv-provider" bind:value={provider}>
+				<select id="pv-provider" bind:value={provider} aria-invalid={errors['pv-provider'] ? 'true' : undefined} aria-describedby={errors['pv-provider'] ? 'pv-provider-error' : undefined}>
+					{#if !provider}<option value="">Choose one</option>{/if}
 					<option value="github">GitHub</option>
 					<option value="gitlab">GitLab</option>
 					<option value="gitea">Gitea or Forgejo</option>
 				</select>
+				{#if errors['pv-provider']}<p id="pv-provider-error" class="error">{errors['pv-provider']}</p>{/if}
 			</div>
-			<Field id="pv-repository" label="Repository" hint={provider === 'github' ? 'https://github.com/owner/name, or owner/name.' : 'https://host/owner/name.'} bind:value={repository} />
+			<Field id="pv-repository" label="Repository" hint={provider === 'github' ? 'https://github.com/owner/name, or owner/name.' : 'https://host/owner/name.'} error={errors['pv-repository']} bind:value={repository} />
 			{#if provider === 'github'}
 				<p class="hint">The GitHub App fetches and reports. An app connected before previews existed needs the permission Pull requests (read) and the event Pull request, and each installation has to accept it.</p>
 			{:else}
@@ -275,7 +305,7 @@
 					{#each [...new Set([...servers, ...(server ? [server] : [])])] as name (name)}<option value={name}>{name}</option>{/each}
 				</select>
 			</div>
-			<Field id="pv-domain" label="Domain for previews" hint="For example preview.example.com. Its DNS needs a wildcard record to the server." bind:value={baseDomain} />
+			<Field id="pv-domain" label="Domain for previews" hint="For example preview.example.com. Its DNS needs a wildcard record to the server." error={errors['pv-domain']} bind:value={baseDomain} />
 			<p><label class="chk"><input type="checkbox" bind:checked={forks} /> Previews for pull requests from forks and bots, each approved by an administrator</label></p>
 			{#if forks}
 				<p class="hint">Forks need an enrolled server that holds nothing but previews. ServerDock cannot see containers on that server that it did not start. A stranger's code would run beside them, and previews of your own branches there run beside forks' code.</p>
@@ -289,10 +319,10 @@
 
 		<fieldset>
 			<legend>Limits</legend>
-			<Field id="pv-max" label="Previews open at once (1 to 20)" inputmode="numeric" bind:value={maxOpen} />
-			<Field id="pv-age" label="Days after the last push before removal (1 to 90)" inputmode="numeric" bind:value={maxAge} />
-			<Field id="pv-memory" label="Memory per container, MB" inputmode="numeric" bind:value={memory} />
-			<Field id="pv-cpus" label="Processor per container, thousandths of a core" inputmode="numeric" bind:value={cpus} />
+			<Field id="pv-max" label="Previews open at once (1 to 20)" inputmode="numeric" error={errors['pv-max']} bind:value={maxOpen} />
+			<Field id="pv-age" label="Days after the last push before removal (1 to 90)" inputmode="numeric" error={errors['pv-age']} bind:value={maxAge} />
+			<Field id="pv-memory" label="Memory per container, MB (64 to 65536)" inputmode="numeric" error={errors['pv-memory']} bind:value={memory} />
+			<Field id="pv-cpus" label="Processor per container, thousandths of a core (50 to 64000)" inputmode="numeric" error={errors['pv-cpus']} bind:value={cpus} />
 			<p data-testid="preview-need">
 				{maxOpen} previews × {services.length} {services.length === 1 ? 'service' : 'services'} × {memory} MB: up to {size(need)}.{#if have}{' '}This server has {size(have)}.{/if}
 				{#if have && need > have}{' '}<strong>That is more than it has.</strong>{/if}
@@ -322,7 +352,7 @@
 						{#each services as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
 					</select>
 				</div>
-				<Field id="pv-add-name" label="Its name" bind:value={added.name} />
+				<Field id="pv-add-name" label="Its name" error={errors['pv-add-name']} bind:value={added.name} />
 				<div class="actions"><button type="button" onclick={addVariable}>Add variable</button></div>
 			{/if}
 			{#if files.length}<p>Config files are not copied, because they often hold credentials: {files.join(', ')}.</p>{/if}
@@ -347,7 +377,7 @@
 			<legend>Login</legend>
 			<p class="hint">For addresses whose service has no login of its own. Recommended.</p>
 			<Field id="pv-user" label="User name (empty: no login)" bind:value={loginUser} autocomplete="off" />
-			<Field id="pv-password" label="Password" type="password" noManager hint={settings.login_user ? 'Leave empty to keep the stored one.' : undefined} bind:value={loginPassword} />
+			<Field id="pv-password" label="Password" type="password" noManager hint={settings.login_user ? 'Leave empty to keep the stored one.' : undefined} error={errors['pv-password']} bind:value={loginPassword} />
 			{#if unprotected}<p data-testid="preview-open"><StatusIcon name="warn" /> Without a login, previews are open to everyone who knows the address.</p>{/if}
 		</fieldset>
 

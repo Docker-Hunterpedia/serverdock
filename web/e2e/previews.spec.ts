@@ -38,6 +38,10 @@ const SETTINGS: Settings = {
 	server_memory_bytes: 1024 * 1024 * 1024, open_previews: 3, waiting_full: true
 };
 
+/** The list cannot be read (a 409: the browser's own line about it is not a test failure). */
+const failList = (page: Page) =>
+	page.route('**/api/v1/actions/previews.list', (route) => route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'the panel is restarting' } }) }));
+const refuse = (status: number, code: string, message: string) => ({ status, contentType: 'application/json', body: JSON.stringify({ error: { code, message } }) });
 const noHScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 const json = (data: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'audited', data }) });
 /** The calls that were made, by action name. */
@@ -72,6 +76,7 @@ test('empty state, set up through the real server, the webhook secret once, swit
 
 	await page.getByRole('button', { name: 'Set up previews' }).click();
 	const form = page.getByTestId('card-preview-settings');
+	await expect(form.getByRole('heading', { name: 'Preview settings' })).toBeFocused();
 	await form.getByLabel('Git host').selectOption('gitea');
 	await form.getByLabel('Repository').fill('https://git.example.com/acme/shop');
 	await form.getByLabel('Domain for previews').fill('preview.example.net');
@@ -79,6 +84,21 @@ test('empty state, set up through the real server, the webhook secret once, swit
 	await expect(form).toContainText('Commands are copied: put no secret in them.');
 	await expectNoAxeViolations(page, 'previews, settings form');
 	await noHScroll(page);
+	// A limit that would be read as "the default" is refused at its field, and nothing is sent.
+	let saves = 0;
+	page.on('request', (r) => void (r.url().endsWith('/api/v1/actions/previews.settings_set') && saves++));
+	const max = form.getByLabel('Previews open at once');
+	await max.fill('0');
+	await form.getByRole('button', { name: 'Save settings' }).click();
+	await expect(max).toBeFocused();
+	await expect(max).toHaveAccessibleDescription(/Enter a whole number from 1 to 20\./);
+	await form.getByRole('button', { name: 'Add variable' }).click();
+	await expect(form.getByLabel('Its name')).toHaveAccessibleDescription('Type the name of the variable.');
+	await expectNoAxeViolations(page, 'previews, settings with errors');
+	expect(saves).toBe(0);
+	await max.fill('3');
+	// The reload right after saving fails: the secret, answered once, is shown all the same.
+	await failList(page);
 	await expireStepUp(server);
 	await form.getByRole('button', { name: 'Save settings' }).click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
@@ -89,14 +109,22 @@ test('empty state, set up through the real server, the webhook secret once, swit
 	await expect(box.getByRole('heading', { name: 'Webhook secret' })).toBeFocused();
 	const secret = (await box.locator('code').innerText()).trim();
 	expect(secret.length).toBeGreaterThan(20);
-	await expect(page.getByTestId('preview-hook')).toContainText('/api/v1/hooks/');
 	await page.getByRole('link', { name: 'Services', exact: true }).first().click();
 	await expect(page.getByRole('status').filter({ hasText: 'Tick "I have saved the secret"' })).toBeVisible();
 	await expectNoAxeViolations(page, 'previews, secret shown');
 	await noHScroll(page);
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(page.getByText('What is below may be out of date.')).toBeVisible();
+	await expect(box).toContainText(secret);
+	await page.unroute('**/api/v1/actions/previews.list');
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(page.getByText('What is below may be out of date.')).toHaveCount(0);
+	await expect(box).toContainText(secret);
+	await expect(page.getByTestId('preview-hook')).toContainText('/api/v1/hooks/');
 	await box.getByRole('checkbox', { name: 'I have saved the secret' }).check();
 	await box.getByRole('button', { name: 'Hide the secret' }).click();
 	await expect(box).toHaveCount(0);
+	await expect(form.getByRole('heading', { name: 'Webhook' })).toBeFocused();
 
 	await page.reload();
 	await expect(page.getByTestId('preview-secret')).toHaveCount(0);
@@ -104,7 +132,25 @@ test('empty state, set up through the real server, the webhook secret once, swit
 	await page.getByRole('button', { name: 'Switch previews off' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Previews are off.' })).toBeVisible();
 	await expect(page.getByTestId('card-previews')).toContainText('Previews are off: nothing new is built.');
+	await expect(page.getByTestId('card-previews')).not.toContainText('One appears when');
+	await expect(form.getByRole('heading', { name: 'Preview settings' })).toBeFocused();
 });
+
+for (const [url, provider] of [['https://gitlab.com/acme/shop', 'gitlab'], ['https://git.example.com/acme/shop', '']] as const)
+	test(`a first setup from ${url} chooses ${provider || 'no git host by itself'}`, async ({ page, server, admin }) => {
+		await open(page, server, admin);
+		server.sql(`INSERT INTO git_sources(service_id, kind, repo_url, branch, created_at, updated_at) SELECT id, 'git', ?, 'main', created_at, updated_at FROM services WHERE name = 'web'`, url);
+		await goto(page, server);
+		await page.getByRole('button', { name: 'Set up previews' }).click();
+		const form = page.getByTestId('card-preview-settings');
+		await expect(form.getByLabel('Repository')).toHaveValue(url);
+		await expect(form.getByLabel('Git host')).toHaveValue(provider);
+		if (provider) return;
+		await form.getByRole('button', { name: 'Save settings' }).click();
+		await expect(form.getByLabel('Git host')).toBeFocused();
+		await expect(form.getByLabel('Git host')).toHaveAccessibleDescription('Choose the git host.');
+		await expectNoAxeViolations(page, 'previews, no git host chosen');
+	});
 
 test('[mocked previews] every state in words; rebuild and remove name what they do', async ({ page, server, admin }) => {
 	await open(page, server, admin);
@@ -112,6 +158,9 @@ test('[mocked previews] every state in words; rebuild and remove name what they 
 	const calls = await mock(page, STATES, SETTINGS);
 	await goto(page, server);
 	const card = page.getByTestId('card-previews');
+	// Opening the page moves the focus to neither card.
+	await expect(page.getByTestId('card-preview-settings')).toBeVisible();
+	for (const name of ['Previews', 'Preview settings']) await expect(page.getByRole('heading', { level: 2, name, exact: true })).not.toBeFocused();
 	for (const word of ['Waiting for approval', 'Ready', 'Branch, named by the author:', 'Reason, which may quote the author:', 'Not started: limit reached', 'Being made', 'Failed', 'Being removed', 'Closed',
 		'Running 9f8e7d6. a1b2c3d waits for approval.', 'It ended by its age.', 'The pull request was closed.', 'web: the build failed', 'Behind a login', 'Open to everyone who knows the address', '20 previews wait'])
 		await expect(card.getByText(word, { exact: false }).filter({ visible: true }).first()).toBeVisible();
@@ -133,6 +182,7 @@ test('[mocked previews] every state in words; rebuild and remove name what they 
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('status').filter({ hasText: 'Removal of the preview' })).toBeVisible();
 	expect(calls.map((c) => c.action)).toEqual(['previews.rebuild', 'previews.remove']);
+	await expect.poll(() => page.evaluate(() => document.activeElement === document.body)).toBe(false);
 	expect(calls[1]).toMatchObject({ input: { project: 'shop', number: 14 }, confirm: 'shop-pr-14' });
 });
 
@@ -176,7 +226,7 @@ test('[mocked previews] switched off: Remove all; a member sees the list without
 	await page.getByRole('button', { name: 'Remove all previews' }).click();
 	const ask = page.getByRole('dialog', { name: 'Remove all 6 previews of shop?' });
 	await ask.getByRole('button', { name: 'Remove all' }).click();
-	await expect(page.getByRole('status').filter({ hasText: 'Their removal was asked for.' })).toBeVisible();
+	await expect(page.getByRole('status').filter({ hasText: 'Removal was asked for 6 of 6.' })).toBeVisible();
 	expect(calls.map((c) => c.confirm)).toEqual([12, 13, 14, 15, 16, 17].map((n) => `shop-pr-${n}`));
 
 	await page.route('**/api/v1/auth/session', async (route) => {
@@ -230,16 +280,65 @@ test('[mocked previews] approve sends the commit that was shown; a newer one is 
 	expect(sent).toEqual([SHA, NEW]);
 });
 
+test('[mocked previews] a removal asks for a fresh code when the last one is old', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await mock(page, STATES, SETTINGS);
+	let stale = true;
+	const sent: number[] = [];
+	await page.route('**/api/v1/actions/previews.remove', (route) => {
+		sent.push(route.request().postDataJSON().number);
+		if (!stale) return route.fulfill(json(STATES[0]));
+		stale = false;
+		return route.fulfill(refuse(403, 'mfa_required', 'fresh two-factor confirmation required'));
+	});
+	await goto(page, server);
+	await page.getByTestId('card-previews').getByRole('button', { name: 'Remove pull request 14' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Remove preview' }).click();
+	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await expect(step).toContainText('to remove the preview of pull request 14');
+	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+	await step.getByRole('button', { name: 'Remove preview' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Removal of the preview' })).toBeVisible();
+	expect(sent).toEqual([14, 14]);
+});
+
+test('[mocked previews] Remove all says how many were taken; an approval is reported when the list cannot be read after it', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await mock(page, STATES, { ...SETTINGS, enabled: false });
+	await page.route('**/api/v1/actions/previews.remove', (route) =>
+		route.fulfill(route.request().postDataJSON().number === 14 ? refuse(409, 'conflict', 'its server is being removed') : json(STATES[0])));
+	await goto(page, server);
+	await page.getByRole('button', { name: 'Remove all previews' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Remove all' }).click();
+	await expect(page.getByRole('alert')).toContainText('Removal was asked for 5 of 6. Pull request 14: its server is being removed');
+
+	await failList(page);
+	await page.getByTestId('card-previews').getByRole('button', { name: 'Approve pull request 12' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Approve this commit' });
+	await dialog.getByLabel('Code from your authenticator').fill(nextCode(admin));
+	await dialog.getByRole('button', { name: 'Approve this commit' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Approved a1b2c3d of pull request 12.' })).toContainText('The list could not be read again.');
+	await expect(page.getByTestId('card-previews')).toBeVisible();
+});
+
 test('[mocked previews] the line at the top of a preview project', async ({ page, server, admin }) => {
 	await open(page, server, admin);
 	seedService(server, { project: 'shop-pr-13', name: 'web', image: 'nginx:1.27', containerPort: 8080 });
 	server.sql(`UPDATE projects SET environment = 'pr-13', environment_of = 'shop' WHERE name = 'shop-pr-13'`);
 	await mock(page, STATES, SETTINGS);
+	let reads = 0;
+	page.on('request', (r) => void (r.url().endsWith('/api/v1/actions/previews.list') && reads++));
 	await page.goto(`${server.baseURL}/services/shop-pr-13/web`);
 	const line = page.getByTestId('preview-line');
 	await expect(line).toContainText('Preview of shop, pull request 13, from a fork or a bot. Deleted on');
 	await expect(line.getByRole('link', { name: 'shop' })).toHaveAttribute('href', '/services/previews?project=shop');
 	await expect(line.getByRole('link', { name: /Pull request 13/ })).toHaveAttribute('href', 'https://gitlab.example.com/acme/shop/-/merge_requests/13');
 	await expectNoAxeViolations(page, 'a preview project, the line');
+	// Reading the service again does not read the preview again.
+	const again = page.waitForResponse('**/api/v1/actions/services.get');
+	await page.getByRole('button', { name: 'Refresh' }).first().click();
+	await again;
+	await expect(line).toBeVisible();
+	expect(reads).toBe(1);
 	await noHScroll(page);
 });

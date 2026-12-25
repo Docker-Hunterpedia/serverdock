@@ -60,7 +60,8 @@
 		});
 	});
 
-	async function load(announce: boolean) {
+	/** False when the read failed; what was read before stays on the page. */
+	async function load(announce: boolean): Promise<boolean> {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		const p = project;
@@ -71,7 +72,7 @@
 				runAction<{ previews: Preview[] }>('previews.list', { project: p }, c.signal),
 				isAdmin() ? runAction<PreviewSettings>('previews.settings_get', { project: p }, c.signal) : undefined
 			]);
-			if (c !== ctrl) return;
+			if (c !== ctrl) return true;
 			previews = l.previews;
 			settings = s;
 			void listServices(c.signal).then(
@@ -79,13 +80,21 @@
 				() => {}
 			);
 			if (announce) say('Updated.');
+			return true;
 		} catch (e) {
-			if (c !== ctrl) return;
+			if (c !== ctrl) return true;
 			const msg = await loadErrorMessage(e);
-			if (msg === undefined) return;
+			if (msg === undefined) return true;
 			loadFailed = true;
 			await fail(msg);
+			return false;
 		}
+	}
+
+	/** After a change, a button that is gone must not leave the focus at the top of the document. */
+	async function keepFocus() {
+		await tick();
+		if (!document.activeElement || document.activeElement === document.body) document.getElementById('c-previews-title')?.focus();
 	}
 
 	function say(message: string) {
@@ -114,12 +123,13 @@
 		try {
 			await fn();
 			if (shown !== p) return;
-			await load(false);
-			if (!error) say(done);
+			say((await load(false)) ? done : `${done} The list could not be read again.`);
+			await keepFocus();
 		} catch (e) {
 			if (shown !== p) return;
 			await load(false);
 			await failure(e);
+			await keepFocus();
 		} finally {
 			busy = false;
 		}
@@ -148,7 +158,7 @@
 				}
 			});
 			const now = previews?.find((x) => x.number === p.number);
-			if (!refused || !now?.needs_approval || now.commit === sha) return;
+			if (!refused || !now?.needs_approval || now.commit === sha) return void (await keepFocus());
 			next = now;
 			moved = true;
 		}
@@ -162,13 +172,14 @@
 		if (!ok) return say('Cancelled. Nothing was rebuilt.');
 		await change('Asking for a rebuild…', `The preview of ${name(p)} is being made again.`, () => runAction('previews.rebuild', { project: p.project, number: p.number }));
 	}
+	/** A removal needs a fresh code: asked for when the last one is old. */
+	const ask = (p: Preview) =>
+		withStepUp(() => runAction('previews.remove', { project: p.project, number: p.number }, undefined, typed(p)), `to remove the preview of ${name(p)}`, 'Remove preview');
 	const removeLines = 'Its services are deleted with their volumes and data. This cannot be undone. A push does not bring it back: only reopening the pull request, or Rebuild.';
 	async function remove(p: Preview) {
 		const ok = await confirmDialog?.ask({ title: `Remove the preview of ${name(p)}?`, lines: [removeLines], confirm: 'Remove preview', danger: true });
 		if (!ok) return say('Cancelled. Nothing was removed.');
-		await change('Asking for the removal…', `Removal of the preview of ${name(p)} was asked for. It is gone when this page says Closed.`, () =>
-			runAction('previews.remove', { project: p.project, number: p.number }, undefined, typed(p))
-		);
+		await change('Asking for the removal…', `Removal of the preview of ${name(p)} was asked for. It is gone when this page says Closed.`, () => ask(p));
 	}
 	const open = $derived((previews ?? []).filter((p) => isOpen(p) && p.state !== 'removing'));
 	async function removeAll() {
@@ -180,9 +191,43 @@
 			danger: true
 		});
 		if (!ok) return say('Cancelled. Nothing was removed.');
-		await change('Asking for the removals…', 'Their removal was asked for. Each is gone when this page says Closed.', async () => {
-			for (const p of list) await runAction('previews.remove', { project: p.project, number: p.number }, undefined, typed(p));
-		});
+		await removeEach(list);
+	}
+	/** Each is asked for, also after one is refused; the end says how many were taken and which were not. */
+	async function removeEach(list: Preview[]) {
+		if (busy) return say('Another action is running. Try again when it finishes.');
+		const at = shown;
+		busy = true;
+		say('Asking for the removals…');
+		let asked = 0;
+		const refused: string[] = [];
+		let stop: unknown;
+		try {
+			for (const p of list) {
+				try {
+					await ask(p);
+					asked++;
+				} catch (e) {
+					// No code, no session or no connection: the rest would end the same way.
+					if (e instanceof Cancelled || (e instanceof ApiError && (e.status === 401 || e.status === 0))) {
+						stop = e;
+						break;
+					}
+					if (!(e instanceof ApiError)) throw e;
+					refused.push(`Pull request ${p.number}: ${mutationMessage(e)}`);
+				}
+				if (shown !== at) return;
+			}
+			const read = await load(false);
+			const count = `Removal was asked for ${asked} of ${list.length}.`;
+			if (stop instanceof ApiError && stop.status === 401) await failure(stop);
+			else if (stop) await fail(`${count} ${stop instanceof Cancelled ? 'Cancelled, so the rest were not asked for.' : mutationMessage(stop as ApiError)}`);
+			else if (refused.length) await fail(`${count} ${refused.join(' ')}`);
+			else say(`${count} Each is gone when this page says Closed.${read ? '' : ' The list could not be read again.'}`);
+			await keepFocus();
+		} finally {
+			busy = false;
+		}
 	}
 
 	const columns = [
@@ -239,12 +284,12 @@
 
 {#if !project}
 	<p>Open the previews of a project from <a href="/services">Services</a>.</p>
-{:else if loadFailed}
-	<p class="note"><span aria-hidden="true">◌</span> Status unknown: the previews could not be read.</p>
 {:else if !previews}
-	<p class="note">Loading the previews…</p>
+	<p class="note">{#if loadFailed}<span aria-hidden="true">◌</span> Status unknown: the previews could not be read.{:else}Loading the previews…{/if}</p>
 {:else}
-	<div class="stack"><Card landmark={false} id="c-previews" title="Previews" testid="card-previews">
+	<!-- A later read that fails keeps what is here: a secret on screen is not shown again. -->
+	{#if loadFailed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: the previews could not be read. What is below may be out of date.</p>{/if}
+	<div class="stack"><Card landmark={false} subpage id="c-previews" title="Previews" testid="card-previews">
 		{#if settings?.configured && !settings.enabled}
 			<p><span aria-hidden="true">○</span> Previews are off: nothing new is built. Open ones run until their pull request is closed or they reach their age.</p>
 		{/if}
@@ -255,9 +300,14 @@
 				{#if !isAdmin()}
 					<p class="hint">No preview yet. An administrator sets previews up.</p>
 				{:else if !settings?.configured && !settingUp}
-					<div class="actions"><button type="button" class="primary" onclick={() => (settingUp = true)}>Set up previews</button></div>
+					<div class="actions"><button type="button" class="primary" onclick={async () => {
+						settingUp = true;
+						// The button is gone: the focus goes to the form it opened.
+						await tick();
+						document.getElementById('c-pv-settings-title')?.focus();
+					}}>Set up previews</button></div>
 				{:else}
-					<p class="hint">No preview yet. One appears when a pull request is opened or gets a new commit.</p>
+					<p class="hint">No preview yet.{settings?.enabled === false ? '' : ' One appears when a pull request is opened or gets a new commit.'}</p>
 				{/if}
 			</div>
 		{:else}
@@ -272,7 +322,7 @@
 					{:else if key === 'state'}
 						{@const s = previewState(p.state)}
 						<Badge symbol={s.symbol} icon={s.icon} word={s.word} />
-						{#each previewNotes(p) as note (note)}<br /><span class="brk">{note}</span>{/each}
+						{#each previewNotes(p, settings?.enabled !== false) as note (note)}<br /><span class="brk">{note}</span>{/each}
 						{#if p.reason}<br /><span class="brk">Reason, which may quote the author: <bdi>{p.reason}</bdi></span>{/if}
 					{:else if key === 'commit'}
 						<code>{p.commit.slice(0, 7)}</code>
