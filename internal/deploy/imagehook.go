@@ -276,9 +276,11 @@ func (e *BuildEngine) workflow(ctx context.Context, d *svcDeps, in WorkflowIn) (
 // ciWarnings is what the page must say: what ServerDock cannot see or check.
 func ciWarnings(environment, branch string) []string {
 	return []string{
-		fmt.Sprintf("Put both secrets in the environment %q and limit it to the branch %q. Without this limit, everyone who can push to the repository can deploy. ServerDock cannot see whether it is set. GitHub has such limits for public repositories, and for private ones from GitHub Pro or Team on.", environment, branch),
+		fmt.Sprintf("Before the first run, create the environment %q, put both secrets in it and limit it to the branch %q: GitHub makes a missing environment by itself, without a limit. Without this limit, everyone who can push to the repository can deploy. ServerDock cannot see whether it is set. GitHub has such limits for public repositories, and for private ones from GitHub Pro or Team on.", environment, branch),
+		fmt.Sprintf("With the limit, everyone who can push to the branch %q can still deploy and can read both secrets: protect the branch too.", branch),
 		"ServerDock cannot check how an image was built, or that it was built from the commit the job names.",
-		"Whoever has the hook's secret can deploy any image of this repository that has not run here yet, old ones too. Replace or delete the hook if the secret may have leaked.",
+		"Whoever has the hook's secret can deploy any image of this repository, old ones too. ServerDock refuses only a digest that ran here before, and the same program can have another digest. Replace or delete the hook if the secret may have leaked.",
+		"An image deployed this way runs with this app's variables, secrets and volumes.",
 		"A queued deploy is not a finished one: the result is in ServerDock.",
 		"A private package needs a registry credential for ghcr.io here.",
 	}

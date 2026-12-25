@@ -1,6 +1,7 @@
 # Written by ServerDock for the app shop/web. ServerDock does not change this file.
-# Keep both secrets in the environment "serverdock-shop-web" and limit it to the branch "main":
-# without that limit, everyone who can push to the repository can deploy.
+# Keep both secrets in the environment "serverdock-shop.web" and limit it to the branch "main":
+# without that limit, everyone who can push to the repository can deploy. With it, everyone
+# who can push to that branch still can, and can read both secrets: protect the branch too.
 name: ServerDock deploy shop/web
 on:
   push:
@@ -9,13 +10,13 @@ permissions:
   contents: read
   packages: write
 concurrency:
-  group: serverdock-shop-web
+  group: serverdock-shop.web
   cancel-in-progress: true
 jobs:
   deploy:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
-    environment: serverdock-shop-web
+    environment: serverdock-shop.web
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,6 +36,9 @@ jobs:
           HOOK_URL: ${{ secrets.SERVERDOCK_HOOK_URL }}
           HOOK_SECRET: ${{ secrets.SERVERDOCK_HOOK_SECRET }}
         run: |
+          h=${HOOK_URL#*://}; h=${h%%/*}
+          echo "::add-mask::$h"
+          echo "::add-mask::${h%:*}"
           body="{\"image\":\"$IMAGE_REF\",\"commit\":\"$GITHUB_SHA\"}"
           ts=$(date +%s)
           id="gh-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -42,9 +46,13 @@ jobs:
           if ! answer=$(curl -sS --fail-with-body --max-time 30 --retry 3 -X POST "$HOOK_URL" \
             -H "Content-Type: application/json" -H "X-ServerDock-Timestamp: $ts" -H "X-ServerDock-Delivery: $id" \
             -H "X-ServerDock-Signature: sha256=$sig" --data-binary "$body"); then
-            echo "$answer"
+            echo "ServerDock did not take the request: see ServerDock."
             exit 1
           fi
-          echo "$answer"
-          echo "$answer" | jq -e '.accepted == 1 or .ignored == "already queued"' > /dev/null
-          echo "Queued. The result is in ServerDock."
+          # The job log may be public: nothing of a refusal is printed.
+          echo "$answer" | jq -c '{accepted, ignored, status: .results[0].data.status, deploy: .results[0].data.deploy}'
+          if ! echo "$answer" | jq -e '.accepted == 1 or .ignored == "already received"' > /dev/null; then
+            echo "ServerDock refused the deploy: the reason is in ServerDock."
+            exit 1
+          fi
+          echo "ServerDock has the request. The result is there."

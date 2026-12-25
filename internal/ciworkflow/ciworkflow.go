@@ -38,8 +38,9 @@ var (
 	nameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9-]{0,29}$`) })
 )
 
-// Name is what the environment and the file of one app are called.
-func Name(project, service string) string { return "serverdock-" + project + "-" + service }
+// Name is what the environment and the file of one app are called. Neither name holds a
+// dot, so two apps never share one.
+func Name(project, service string) string { return "serverdock-" + project + "." + service }
 
 // File is where the workflow is saved.
 func File(project, service string) string {
@@ -100,7 +101,8 @@ func Generate(p Params) (string, error) {
 // from a fork or not, never starts it.
 const workflow = `# Written by ServerDock for the app @APP@. ServerDock does not change this file.
 # Keep both secrets in the environment "@NAME@" and limit it to the branch "@BRANCH@":
-# without that limit, everyone who can push to the repository can deploy.
+# without that limit, everyone who can push to the repository can deploy. With it, everyone
+# who can push to that branch still can, and can read both secrets: protect the branch too.
 name: ServerDock deploy @APP@
 on:
   push:
@@ -135,6 +137,9 @@ jobs:
           HOOK_URL: ${{ secrets.@URL@ }}
           HOOK_SECRET: ${{ secrets.@SECRET@ }}
         run: |
+          h=${HOOK_URL#*://}; h=${h%%/*}
+          echo "::add-mask::$h"
+          echo "::add-mask::${h%:*}"
           body="{\"image\":\"$IMAGE_REF\",\"commit\":\"$GITHUB_SHA\"}"
           ts=$(date +%s)
           id="gh-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
@@ -142,10 +147,14 @@ jobs:
           if ! answer=$(curl -sS --fail-with-body --max-time 30 --retry 3 -X POST "$HOOK_URL" \
             -H "Content-Type: application/json" -H "X-ServerDock-Timestamp: $ts" -H "X-ServerDock-Delivery: $id" \
             -H "X-ServerDock-Signature: sha256=$sig" --data-binary "$body"); then
-            echo "$answer"
+            echo "ServerDock did not take the request: see ServerDock."
             exit 1
           fi
-          echo "$answer"
-          echo "$answer" | jq -e '.accepted == 1 or .ignored == "already queued"' > /dev/null
-          echo "Queued. The result is in ServerDock."
+          # The job log may be public: nothing of a refusal is printed.
+          echo "$answer" | jq -c '{accepted, ignored, status: .results[0].data.status, deploy: .results[0].data.deploy}'
+          if ! echo "$answer" | jq -e '.accepted == 1 or .ignored == "already received"' > /dev/null; then
+            echo "ServerDock refused the deploy: the reason is in ServerDock."
+            exit 1
+          fi
+          echo "ServerDock has the request. The result is there."
 `

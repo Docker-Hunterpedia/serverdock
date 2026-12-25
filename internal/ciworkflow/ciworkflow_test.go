@@ -58,7 +58,7 @@ func TestWorkflowStaysNarrow(t *testing.T) {
 	if len(uses) != 1 || !pinned.MatchString(uses[0][1]) || Checkout != "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" {
 		t.Errorf("uses: %q", uses)
 	}
-	if !strings.Contains(got, "persist-credentials: false") || !strings.Contains(got, "environment: serverdock-shop-web\n") {
+	if !strings.Contains(got, "persist-credentials: false") || !strings.Contains(got, "environment: serverdock-shop.web\n") {
 		t.Error("the checkout keeps the token, or the job has no environment")
 	}
 	// The hook's secrets are read by the step that posts, not by the one that builds.
@@ -103,5 +103,25 @@ func TestGenerateRefusesWhatIsNotPlain(t *testing.T) {
 		if CheckImage(image) == nil {
 			t.Errorf("image %q was accepted", image)
 		}
+	}
+}
+
+// The job log may be public: the panel's host is masked before anything can print it, and
+// two apps never write the same file.
+func TestWorkflowSaysNothingOfThePanel(t *testing.T) {
+	got, err := Generate(shopWeb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, step, _ := strings.Cut(got, "- name: Queue the deploy")
+	mask, curl := strings.Index(step, `echo "::add-mask::$h"`), strings.Index(step, "curl ")
+	if mask < 0 || mask > curl || !strings.Contains(step, `echo "::add-mask::${h%:*}"`) {
+		t.Errorf("the host is not masked before curl: %s", step)
+	}
+	if strings.Contains(step, `echo "$answer"`+"\n") {
+		t.Errorf("the whole answer is printed: %s", step)
+	}
+	if a, b := File("shop-web", "api"), File("shop", "web-api"); a == b {
+		t.Errorf("two apps share %s", a)
 	}
 }

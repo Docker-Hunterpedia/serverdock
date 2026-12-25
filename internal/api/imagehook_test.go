@@ -158,7 +158,7 @@ func TestTheWorkflowsStepQueuesADeploy(t *testing.T) {
 		t.Errorf("notice: %+v", g.notices)
 	}
 	// The same run again, and another run for the same image while it waits: one deploy.
-	if out, err := g.run("1001", a); err != nil || !strings.Contains(out, `"ignored":"already queued"`) {
+	if out, err := g.run("1001", a); err != nil || !strings.Contains(out, `"ignored":"already received"`) {
 		t.Fatalf("the same delivery again: %v: %s", err, out)
 	}
 	if out, err := g.run("1002", a); err != nil || !strings.Contains(out, `"accepted":1`) {
@@ -178,7 +178,7 @@ func TestTheWorkflowsStepQueuesADeploy(t *testing.T) {
 	}
 	g.makeLive(2)
 	out, err = g.run("1005", a)
-	if err == nil || !strings.Contains(out, "ran here before (deploy #1)") || strings.Contains(out, "Queued.") {
+	if err == nil || !strings.Contains(out, "refused the deploy") || strings.Contains(out, "ran here before") || strings.Contains(out, "has the request") {
 		t.Fatalf("an earlier image: %v: %s", err, out)
 	}
 	if n := g.count(`SELECT COUNT(*) FROM deploys`); n != 2 {
@@ -194,7 +194,7 @@ func TestTheHookRefuses(t *testing.T) {
 		"a tag":              ciRepo + ":latest",
 		"a tag and a digest": ciRepo + ":latest@" + digestA,
 	} {
-		if out, err := g.run("2000-"+strings.ReplaceAll(name, " ", "-"), image); err == nil || strings.Contains(out, "Queued.") {
+		if out, err := g.run("2000-"+strings.ReplaceAll(name, " ", "-"), image); err == nil || strings.Contains(out, "has the request") {
 			t.Errorf("%s: %v: %s", name, err, out)
 		}
 	}
@@ -236,7 +236,7 @@ func TestTheHookRefuses(t *testing.T) {
 	}
 	// A call that did not run is forgotten: the same delivery runs once the reason is gone.
 	g.exec(`INSERT INTO service_volumes(service_id, kind, host_path, target, read_only, created_at) VALUES (1, 'bind', '/srv', '/srv', 1, 'x')`)
-	if out, err := g.run("3000", ciRepo+"@"+digestA); err == nil || !strings.Contains(out, "folder of the server") {
+	if out, err := g.run("3000", ciRepo+"@"+digestA); err == nil || !strings.Contains(out, "refused the deploy") || strings.Contains(out, "folder of the server") {
 		t.Fatalf("beside a bind mount: %v: %s", err, out)
 	}
 	g.exec(`DELETE FROM service_volumes`)
@@ -264,7 +264,7 @@ func TestCIWorkflowAction(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := out.(deploy.WorkflowOut)
-	if w.Repository != ciRepo || !w.Exists || !w.RegistryCredential || w.Environment != "serverdock-shop-web" || w.File != ".github/workflows/serverdock-shop-web.yml" {
+	if w.Repository != ciRepo || !w.Exists || !w.RegistryCredential || w.Environment != "serverdock-shop.web" || w.File != ".github/workflows/serverdock-shop.web.yml" {
 		t.Errorf("%+v", w)
 	}
 	if !slices.Equal(w.Secrets, []string{"SERVERDOCK_HOOK_URL", "SERVERDOCK_HOOK_SECRET"}) || !strings.Contains(strings.Join(w.Warnings, " "), "everyone who can push to the repository can deploy") {
@@ -314,5 +314,58 @@ func TestCIWorkflowAction(t *testing.T) {
 	}
 	if _, err := g.call("image_hooks.create", `{"service":"shop/web"}`); err == nil {
 		t.Error("a hook was made for a git service")
+	}
+}
+
+// Made-up digests cannot push out the versions that ran: after a prune, one that was live is
+// still refused. And one hook is good for so many deliveries in ten minutes.
+func TestAFloodOfDigestsKeepsTheHistory(t *testing.T) {
+	g := newCIRig(t)
+	a := ciRepo + "@" + digestA
+	if out, err := g.run("run-0001", a); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	g.makeLive(1)
+	if out, err := g.run("run-0002", ciRepo+"@"+digestB); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	g.makeLive(2)
+	g.exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at)
+		SELECT 1, 10 + i, 'deploy', '{}', 'superseded', 'webhook', 'x', 'x' FROM n`, deploy.KeepDeploys+1)
+	if _, err := deploy.PruneDeploys(context.Background(), g.st, 1); err != nil {
+		t.Fatal(err)
+	}
+	out, err := g.run("run-0003", a)
+	if err == nil || !strings.Contains(out, "refused the deploy") {
+		t.Fatalf("a version that was live came back: %v: %s", err, out)
+	}
+	accepted, busy := 0, false
+	for i := range webhook.ImageHookQuota + 1 {
+		if out, err := g.run("run-q"+strconv.Itoa(i), ciRepo+"@"+digestB); err == nil {
+			accepted++
+		} else if strings.Contains(out, "429") {
+			busy = true
+		}
+	}
+	// Two deliveries are remembered already (the refused one was forgotten).
+	if accepted != webhook.ImageHookQuota-2 || !busy {
+		t.Errorf("%d accepted, busy %v", accepted, busy)
+	}
+}
+
+// What the page says beside the file.
+func TestCIWorkflowWarnings(t *testing.T) {
+	g := newCIRig(t)
+	out, err := g.call("ci.workflow", `{"service":"shop/web","branch":"main"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := strings.Join(out.(deploy.WorkflowOut).Warnings, " ")
+	for _, want := range []string{"create the environment", `push to the branch "main" can still deploy and can read both secrets`,
+		"the same program can have another digest", "runs with this app's variables, secrets and volumes"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("no warning says %q: %s", want, all)
+		}
 	}
 }

@@ -24,8 +24,13 @@ import (
 // maxImageBody is far above a reference and a commit.
 const maxImageBody = 4 << 10
 
-// IgnoredQueued answers a delivery that was accepted before, so a retry is no error.
-const IgnoredQueued Ignored = "already queued"
+// IgnoredReceived answers a delivery that was accepted before, so a retry is no error. It
+// says no more: ServerDock may have stopped before the deploy was queued.
+const IgnoredReceived Ignored = "already received"
+
+// ImageHookQuota bounds the deliveries of one deploy hook in GenericReplayTTL (10 minutes):
+// each may add a deploy row, and a CI job sends one per push.
+const ImageHookQuota = 30
 
 // ImageSecretAAD is the AAD of a deploy hook's sealed secret.
 func ImageSecretAAD(publicID string) string { return "image_hooks/" + publicID + "/secret" }
@@ -79,9 +84,9 @@ func ImageHook(db *store.Store, box *secretbox.Box, cache Replay, now func() tim
 			return nil, true, bad
 		}
 		source := "imagehook:" + publicID
-		switch err := cache.Add(ctx, source, delivery, GenericReplayTTL, HookQuota, at); {
+		switch err := cache.Add(ctx, source, delivery, GenericReplayTTL, ImageHookQuota, at); {
 		case errors.Is(err, ErrUnauthorized):
-			return nil, true, IgnoredQueued
+			return nil, true, IgnoredReceived
 		case err != nil:
 			return nil, true, err
 		}
