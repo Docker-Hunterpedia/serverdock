@@ -166,6 +166,7 @@ func (s *shell) Close() error {
 // browser is the fake WebSocket.
 type browser struct {
 	deaf             atomic.Bool // a ping is not answered
+	slow             atomic.Bool // a ping is answered only after a long time
 	toServer, toPage chan []byte
 	gone             chan struct{}
 	once             sync.Once
@@ -202,7 +203,13 @@ func (b *browser) Write(ctx context.Context, msg []byte) error {
 	}
 }
 
-func (b *browser) Ping(context.Context) error {
+func (b *browser) Ping(ctx context.Context) error {
+	if b.slow.Load() {
+		select {
+		case <-ctx.Done():
+		case <-time.After(8 * time.Second):
+		}
+	}
 	if b.deaf.Load() {
 		return io.ErrClosedPipe
 	}
@@ -782,6 +789,43 @@ func TestPasteIntoAProgramThatDoesNotRead(t *testing.T) {
 	l.wantEnd(terminal.Closed, false)
 	if d := time.Since(start); d > 5*time.Second || r.docker.marks() != 1 {
 		t.Error(d, r.docker.marks())
+	}
+}
+
+// "End" between the claim and the attach: the row says so, and no shell starts (security S2).
+func TestEndedBeforeItRuns(t *testing.T) {
+	r := newRig(t)
+	id, _ := r.open("1", "sess-1")
+	p, err := r.terms.Claim(context.Background(), id, session(1, "sess-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.invoke(admin("2", "other"), "terminal.end", `{"id":"`+id+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	b := newBrowser()
+	p.Run(context.Background(), b)
+	var e terminal.End
+	if m := <-b.toPage; m[0] != agentops.TTYEnd || json.Unmarshal(m[1:], &e) != nil || e.Reason != terminal.EndedByAdmin || e.MayStillRun {
+		t.Errorf("%+v", e)
+	}
+	if got := r.row(id); got != "ended ended_by_admin 0" || r.docker.shell != nil {
+		t.Errorf("row %q", got)
+	}
+}
+
+// A browser that answers a ping slowly does not delay an end (security S3).
+func TestSlowPong(t *testing.T) {
+	r := newRig(t, func(l *terminal.Limits) { l.Check = 20 * time.Millisecond })
+	l := r.attach()
+	l.echo("a")
+	l.b.slow.Store(true)
+	time.Sleep(200 * time.Millisecond) // a ping is waiting by now
+	start := time.Now()
+	r.reg.EndFor(terminal.Of{User: 1}, terminal.SignedOut)
+	l.wantEnd(terminal.SignedOut, false)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Error("it took", d)
 	}
 }
 

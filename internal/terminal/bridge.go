@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -135,7 +136,14 @@ func (p *Pending) Run(ctx context.Context, b Browser) {
 	remove := t.c.Registry.Add(p.info, br.say)
 	defer remove()
 
-	// Access that was taken away between the request and the line above was not heard of.
+	// An "end" between the claim and the line above found nobody to end: it wrote the row
+	// (security S2). No shell has started.
+	if why := t.ended(ctx, p.info.ID); why != "" {
+		br.tell(ctx, p.info.ID, End{Reason: why})
+		b.Close()
+		return
+	}
+	// Access that was taken away between the request and the Add was not heard of.
 	if why := t.look(ctx, p.info.Session); why != "" {
 		br.tell(ctx, p.info.ID, End{Reason: why})
 		b.Close()
@@ -263,6 +271,25 @@ func refusal(e *agent.OpError) string {
 		return "The container is gone; a new deploy may have replaced it"
 	}
 	return "The shell could not be started"
+}
+
+// ended is why a claimed terminal's row is no longer open; "" while it is. No shell was
+// started for it, so none may still run.
+func (t *Terminals) ended(ctx context.Context, id string) Reason {
+	var state, why string
+	if err := t.c.DB.R.QueryRowContext(ctx, `SELECT state, ifnull(end_reason, '') FROM terminal_sessions WHERE public_id = ?`, id).Scan(&state, &why); err != nil {
+		return Failed
+	}
+	if state == "open" {
+		return ""
+	}
+	if err := t.c.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE terminal_sessions SET may_still_run = 0 WHERE public_id = ?`, id)
+		return err
+	}); err != nil {
+		t.c.Log.Error("an ended terminal was not recorded", "terminal", id, "err", err)
+	}
+	return Reason(why)
 }
 
 // look is why the terminal has to end because of who holds it; "" to go on. A session that
@@ -395,6 +422,9 @@ func (br *bridge) watch(ctx context.Context, session string, output <-chan error
 	nextCheck := start.Add(l.Check)
 	var warned [2]bool
 	var idleWarned int64 // the last keystroke the idle warning was about
+	// A browser that is slow to answer a ping must not hold up the loop that hears why to
+	// end (security S3): one ping at a time, on its own.
+	pinging := make(chan struct{}, 1)
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	defer close(br.ending)
@@ -420,11 +450,17 @@ func (br *bridge) watch(ctx context.Context, session string, output <-chan error
 			if why := br.t.look(ctx, session); why != "" {
 				return why, nil
 			}
-			pctx, cancel := context.WithTimeout(ctx, pingWait)
-			err := br.b.Ping(pctx)
-			cancel()
-			if err != nil {
-				return ConnectionLost, nil
+			select {
+			case pinging <- struct{}{}:
+				go func() {
+					defer func() { <-pinging }()
+					pctx, cancel := context.WithTimeout(ctx, pingWait)
+					defer cancel()
+					if br.b.Ping(pctx) != nil {
+						br.say(ConnectionLost)
+					}
+				}()
+			default:
 			}
 			nextCheck = at.Add(l.Check)
 		}
