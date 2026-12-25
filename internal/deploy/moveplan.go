@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -24,10 +25,17 @@ const localName = "local"
 // defaultHoldMin is how long the app may be down before the move gives up.
 const defaultHoldMin = 30
 
-// The ticks a move can ask for.
+// The ticks a move or a copy can ask for.
 const (
 	tickImage    = "image_unconfirmed"
 	tickSiblings = "siblings"
+	tickTwice    = "runs_twice" // a copy only
+)
+
+// The modes of app_moves.
+const (
+	modeMove = "move"
+	modeCopy = "copy"
 )
 
 // MoveIn is the input of moves.plan and moves.move.
@@ -39,7 +47,33 @@ type MoveIn struct {
 	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
 	// KeepName swaps the two projects' names in the commit (the last app of its project only).
 	KeepName bool `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
+	// Mode is what moves.plan is asked about; moves.move and moves.copy are one each.
+	Mode    string `json:"mode,omitempty" enum:"move,copy" doc:"moves.plan only: move (the default) or copy"`
+	Secrets string `json:"secrets,omitempty" enum:"copy,names" doc:"of a copy: copy (the default) takes the secret variables and files, names leaves them out"`
 }
+
+func (in MoveIn) mode() string {
+	if in.Mode == "" {
+		return modeMove
+	}
+	return in.Mode
+}
+
+// CopyIn is the input of moves.copy.
+type CopyIn struct {
+	Service string   `json:"service" doc:"<project>/<service>"`
+	Server  string   `json:"server" doc:"the server to copy to; \"local\" is this one"`
+	Project string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
+	Secrets string   `json:"secrets,omitempty" enum:"copy,names" doc:"copy (the default) takes the secret variables and files, names leaves them out"`
+	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
+}
+
+func (in CopyIn) move() MoveIn {
+	return MoveIn{Service: in.Service, Server: in.Server, Project: in.Project, Secrets: in.Secrets, Accept: in.Accept, Mode: modeCopy}
+}
+
+// Validate implements actions.Validator.
+func (in CopyIn) Validate() error { return in.move().Validate() }
 
 // Validate implements actions.Validator.
 func (in MoveIn) Validate() error {
@@ -59,6 +93,16 @@ func (in MoveIn) Validate() error {
 	}
 	if len(in.Accept) > 8 {
 		return errors.New("too many ticks")
+	}
+	switch {
+	case in.mode() != modeMove && in.mode() != modeCopy:
+		return errors.New("mode must be move or copy")
+	case in.Secrets != "" && in.Secrets != CloneCopySecrets && in.Secrets != CloneSecretNames:
+		return errors.New("secrets must be copy or names")
+	case in.mode() == modeMove && in.Secrets == CloneSecretNames:
+		return errors.New("a move takes the secret variables and files with it")
+	case in.mode() == modeCopy && (in.KeepName || in.MaxMin != 0):
+		return errors.New("a copy stops nothing and takes no name: keep_name and max_down_min are for a move")
 	}
 	return nil
 }
@@ -116,6 +160,7 @@ type moveSubject struct {
 	snap           Snapshot
 	ref            string // the image reference the new server pulls
 	commit         string // set instead of ref: the recorded commit that is built again
+	mode, secrets  string
 	volumes        int
 }
 
@@ -157,6 +202,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules"}}
 	var s moveSubject
 	block := func(format string, a ...any) { out.Blocks = append(out.Blocks, fmt.Sprintf(format, a...)) }
+	s.mode, s.secrets = in.mode(), cmp.Or(in.Secrets, CloneCopySecrets)
 	app, err := d.load(ctx, q, in.Service)
 	if err != nil {
 		return out, s, err
@@ -243,7 +289,8 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		if binds {
 			block("an app that mounts a folder of the server cannot move to an enrolled server")
 		}
-		if forwards || publicPort.Valid {
+		// A copy gets no port.
+		if s.mode == modeMove && (forwards || publicPort.Valid) {
 			block("an app with a public port cannot move to an enrolled server")
 		}
 		if static {
@@ -259,7 +306,8 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, app.id).Scan(&domains); err != nil {
 		return out, s, err
 	}
-	if domains {
+	// A copy gets no name: the original keeps its own.
+	if domains && s.mode == modeMove {
 		block("the app has domains, and moving domains is not built yet: remove them first")
 	}
 	// The image.
@@ -326,7 +374,16 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		return out, s, err
 	}
 	s.volumes = len(out.Volumes)
-	if s.volumes > 0 {
+	if s.mode == modeCopy {
+		out.Outage = fmt.Sprintf("%s keeps running on %s; nothing of it is stopped or changed.", in.Service, out.From)
+		if s.volumes > 0 {
+			out.Outage += " Its volumes are read while it runs, so files that change meanwhile may not fit together."
+		}
+		out.Ticks = append(out.Ticks, MoveTick{tickTwice, fmt.Sprintf("The copy runs beside %s with the same variables and data. From its first start, its processes and workers can work the same queues and send the same mail and webhooks a second time.", in.Service)})
+		if err := copyStays(ctx, q, &out, s.app); err != nil {
+			return out, s, err
+		}
+	} else if s.volumes > 0 {
 		out.Outage = fmt.Sprintf("The app is down while its data goes from %s to %s. We don't know how long that takes. If it is not done after %d minutes, ServerDock gives up and starts the app on %s again, once %s is connected.",
 			out.From, out.To, in.holdMin(), out.From, out.From)
 	} else {
@@ -346,6 +403,40 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	}
 	out.Ready = len(out.Blocks) == 0
 	return out, s, nil
+}
+
+// copyStays names what the original keeps and the copy does not get.
+func copyStays(ctx context.Context, q moveQuerier, out *MovePlanOut, app int64) error {
+	out.Stays = []string{"deploy history, builds, logs, metrics, backups and kept volumes", "audit entries, alert routing and API tokens limited to this app"}
+	for _, c := range []struct{ query, text string }{
+		{`SELECT name FROM domains WHERE service_id = ? ORDER BY name`, "the domain %s: the copy has no address of its own"},
+		{`SELECT 'webhook' FROM webhooks WHERE service_id = ?`, "the %s address: pushes go to the original"},
+		{`SELECT 'deploy hook of CI' FROM image_hooks WHERE service_id = ?`, "the %s"},
+		{`SELECT branch FROM git_sources WHERE service_id = ? AND auto_deploy = 1`, "automatic deploys of branch %s: off on the copy"},
+		{`SELECT c.name FROM git_sources g JOIN git_credentials c ON c.id = g.status_credential_id WHERE g.service_id = ?`, "commit statuses with the token %s"},
+		{`SELECT name FROM cron_jobs WHERE service_id = ? ORDER BY name`, "the scheduled job %s is copied switched off"},
+		{`SELECT volume FROM volume_schedules WHERE service_id = ? AND schedule_cron IS NOT NULL ORDER BY volume`, "the backup schedule of volume %s"},
+		{`SELECT level FROM auto_update_policies WHERE service_id = ? AND enabled = 1`, "automatic updates (%s)"},
+		{`SELECT upper(proto) || ' ' || public_port FROM port_forwards WHERE service_id = ? ORDER BY public_port`, "the public port %s"},
+		{`SELECT public_port FROM services WHERE id = ? AND public_port IS NOT NULL`, "the public port %s"},
+	} {
+		rows, err := q.QueryContext(ctx, c.query, app)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			out.Stays = append(out.Stays, fmt.Sprintf(c.text, agent.CleanText(v, 128)))
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // moveSiblings asks for a tick when variables name another app of the project: apps find each
@@ -390,6 +481,10 @@ func (d *svcDeps) moveSiblings(ctx context.Context, q moveQuerier, out *MovePlan
 				if other.id == a.id || (a.id != s.app && other.id != s.app) || !namesHost(v.Value, other.name) {
 					continue
 				}
+				// The original stays where its siblings find it.
+				if a.id != s.app && s.mode == modeCopy {
+					continue
+				}
 				if a.id == s.app {
 					found = append(found, v.Name+" names "+other.name+", which stays")
 				} else {
@@ -416,8 +511,11 @@ func namesHost(value, app string) bool {
 // apps of the same project moved to before.
 func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanOut, s *moveSubject) error {
 	var earlier sql.NullString
+	// Apps that went the same way share a project, so that they find each other: moved ones
+	// with moved ones, copies with copies.
 	err := q.QueryRowContext(ctx, `SELECT p.name FROM app_moves m JOIN services t ON t.id = m.to_service_id JOIN projects p ON p.id = t.project_id
-		WHERE m.state = 'switched' AND substr(m.from_ref, 1, instr(m.from_ref, '/') - 1) = ?1 AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.project, s.to).Scan(&earlier)
+		WHERE m.mode = ?3 AND m.state = CASE ?3 WHEN 'copy' THEN 'done' ELSE 'switched' END
+			AND substr(m.from_ref, 1, instr(m.from_ref, '/') - 1) = ?1 AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.project, s.to, s.mode).Scan(&earlier)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}

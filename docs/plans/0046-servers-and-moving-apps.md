@@ -212,6 +212,15 @@ new app's rows → build or pull → check → [hold jobs, stop old] → transfe
 - **While a row is `switched` or `returning`, `from_deploy_id` counts as live** in `versions.go` (`WhyNot`), `prune.go:23`, `env.go:553` and `files.go:556`, as `Live` in `keepSet`, and in the `keep` list of 0045's `built_images_remove`. Otherwise its image, its row or its variables could be cleaned up, and the way back with them.
 - **Lists, CLI and API show the old app with the state `moved`,** not "not deployed", and offer no Rollback (`services.go:1103,1117`, `deployreads.go:219`).
 
+### A copy
+
+`moves.copy` makes the same new app and leaves the original as it is: nothing of it is stopped, refused or changed. Only the new app waits until the copy has ended.
+
+- **Stays with the original:** domains, webhook and CI deploy hook, commit statuses, alert routing, API tokens limited to the app, automatic updates, backup schedules and public ports. Scheduled jobs are copied switched off; automatic deploys are off.
+- **Always a tick:** the copy runs beside the original with the same variables and data, so its workers can work the same queues and send the same mail twice.
+- Domains and public ports do not block a copy, as it gets none. Secret variables and files can be left out, as in a clone.
+- The row goes `preparing`, `running`, then `done` or `failed`; there is no switch and no way back.
+
 ### The name stays
 
 **When the last app of the old project has moved, the two projects swap their names** in the commit: three UPDATEs through a temporary name. Volumes, networks and labels use ids and do not notice.

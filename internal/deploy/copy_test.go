@@ -1,0 +1,205 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+)
+
+// copyIt is moves.copy as a signed-in admin, with the tick unless in says otherwise.
+func (m *moveRig) copyIt(who actions.Actor, in CopyIn) (MoveOut, error) {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return MoveOut{}, err
+	}
+	res, err := m.reg.Invoke(context.Background(), who, "moves.copy", raw, actions.Options{})
+	if err != nil {
+		return MoveOut{}, err
+	}
+	return res.Out.(MoveOut), nil
+}
+
+var theCopy = CopyIn{Service: "p/web", Server: "web2", Accept: []string{tickTwice}}
+
+// Until a copy has a transfer of its own it is refused: a move's would stop the original.
+func TestCopyIsNotBuiltWithoutItsTransfer(t *testing.T) {
+	m := newMoveRig(t)
+	if _, err := m.copyIt(adminActor(), theCopy); err == nil || !strings.Contains(err.Error(), "not built yet") {
+		t.Fatal(err)
+	}
+	var n int
+	if err := m.st.R.QueryRow(`SELECT count(*) FROM app_moves`).Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+}
+
+// The plan of a copy: nothing is stopped, what the original keeps is named, running twice
+// needs a tick, and what only a move would break does not block it.
+func TestCopyPlan(t *testing.T) {
+	m := newMoveRig(t)
+	for _, q := range []string{
+		`INSERT INTO domains(name, kind, service_id, created_at) VALUES ('a.example.com', 'app', 1, 'x')`,
+		`UPDATE services SET public_port = 9000`,
+		`INSERT INTO git_credentials(id, name, host, username, created_at, updated_at) VALUES (7, 'status', 'gitlab.example.com', 'ci', 'x', 'x')`,
+		`INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, auto_deploy, status_provider, status_credential_id, created_at, updated_at)
+			VALUES (1, 'git', 'https://gitlab.example.com/a/b.git', 'main', 'Dockerfile', '.', 1, 'gitlab', 7, 'x', 'x')`,
+	} {
+		mustExec(t, m.st, q)
+	}
+	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.plan", []byte(`{"service":"p/web","server":"web2","mode":"copy"}`), actions.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := res.Out.(MovePlanOut)
+	stays := strings.Join(p.Stays, "; ")
+	for _, want := range []string{"a.example.com", "automatic deploys of branch main", "the token status", "job nightly is copied switched off", "public port 9000", "alert routing", "tokens limited"} {
+		if !strings.Contains(stays, want) {
+			t.Errorf("%q is not said: %s", want, stays)
+		}
+	}
+	if !p.Ready || len(p.Ticks) != 1 || p.Ticks[0].Key != tickTwice || !strings.Contains(p.Ticks[0].Text, "queues") || !strings.Contains(p.Ticks[0].Text, "mail") ||
+		!strings.Contains(p.Outage, "keeps running") {
+		t.Fatalf("%+v", p)
+	}
+	// The same app cannot be moved as it is.
+	if move := m.plan(t); move.Ready || len(move.Ticks) != 0 {
+		t.Fatalf("%+v", move)
+	}
+}
+
+// What the input says is checked, and who may copy.
+func TestCopyRefusals(t *testing.T) {
+	m := newMoveRig(t)
+	m.runner.cfg.Hooks.Copies = true
+	for name, who := range map[string]actions.Actor{
+		"an admin's token":   actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin),
+		"a member's session": actions.UserActor("2", actions.RoleMember, actions.ScopeAdmin, time.Now().Add(time.Hour)),
+		"no fresh code":      actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}),
+	} {
+		if _, err := m.copyIt(who, theCopy); err == nil {
+			t.Error(name, "copied")
+		}
+	}
+	if _, err := m.copyIt(adminActor(), CopyIn{Service: "p/web", Server: "web2"}); err == nil || !strings.Contains(err.Error(), tickTwice) {
+		t.Error("without the tick", err)
+	}
+	for name, in := range map[string]MoveIn{
+		"an unknown mode":            {Service: "p/web", Server: "web2", Mode: "swap"},
+		"a move without the secrets": {Service: "p/web", Server: "web2", Secrets: "names"},
+		"a copy that keeps the name": {Service: "p/web", Server: "web2", Mode: "copy", KeepName: true},
+		"a copy with a time limit":   {Service: "p/web", Server: "web2", Mode: "copy", MaxMin: 5},
+		"unknown secrets":            {Service: "p/web", Server: "web2", Mode: "copy", Secrets: "some"},
+	} {
+		if in.Validate() == nil {
+			t.Error(name, "is valid")
+		}
+	}
+	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2","mode":"copy"}`), actions.Options{Confirm: "p/web"}); err == nil {
+		t.Error("moves.move made a copy")
+	}
+	var n int
+	if err := m.st.R.QueryRow(`SELECT count(*) FROM app_moves`).Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+}
+
+// The rows of a queued copy, and which app may do what: the original goes on as before, the
+// copy waits for its job.
+func TestCopyRows(t *testing.T) {
+	m := newMoveRig(t)
+	m.runner.cfg.Hooks.Copies = true
+	ctx := context.Background()
+	out, err := m.copyIt(adminActor(), theCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newID, job int64
+	var mode, state string
+	var jobsOn, domains, live int
+	if err := m.st.R.QueryRow(`SELECT to_service_id, job_id, mode, state, (SELECT count(*) FROM cron_jobs WHERE service_id = a.to_service_id AND enabled = 1),
+			(SELECT count(*) FROM domains WHERE service_id = a.to_service_id), (SELECT count(*) FROM services WHERE id = a.from_service_id AND active_deploy_id = a.from_deploy_id)
+		FROM app_moves a WHERE id = ?`, out.Move).Scan(&newID, &job, &mode, &state, &jobsOn, &domains, &live); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "copy" || state != "preparing" || jobsOn != 0 || domains != 0 || live != 1 || out.Service != "p-2/web" {
+		t.Fatal(mode, state, jobsOn, domains, live, out.Service)
+	}
+	for _, s := range []string{"preparing", "running", "failed", "done"} {
+		mustExec(t, m.st, `UPDATE app_moves SET state = '`+s+`', stopped_at = NULL`)
+		if err := mayRunMove(ctx, m.st.R, m.old, 0); err != nil {
+			t.Error(s, "the original:", err)
+		}
+		if got := mayRunMove(ctx, m.st.R, newID, 0) != nil; got != (s != "done") {
+			t.Error(s, "the copy: refused", got)
+		}
+		open := s == "preparing" || s == "running"
+		for ref, refused := range map[string]bool{"p/web": false, "p-2/web": open} {
+			err := m.reg.Guarded(ctx, "services.env_set", map[string]string{"service": ref})
+			if (err != nil) != refused {
+				t.Error(s, "a change of", ref, err)
+			}
+		}
+	}
+	mustExec(t, m.st, `UPDATE app_moves SET state = 'preparing'`)
+	if mayRunMove(ctx, m.st.R, newID, job) != nil {
+		t.Error("the copy's own job is refused")
+	}
+	// Nothing else moves or copies the original meanwhile.
+	if _, err := m.copyIt(adminActor(), CopyIn{Service: "p/web", Server: "web2", Project: "q", Accept: []string{tickTwice}}); err == nil {
+		t.Error("copied twice at once")
+	}
+	if _, err := m.move(); err == nil {
+		t.Error("moved while it is copied")
+	}
+	// A copy that is done gives its project to the next copy of the same project, not to a move.
+	mustExec(t, m.st, `UPDATE app_moves SET state = 'done'`)
+	mustExec(t, m.st, `UPDATE jobs SET state = 'succeeded'`)
+	var projects []string
+	for _, mode := range []string{"copy", "move"} {
+		res, err := m.reg.Invoke(ctx, adminActor(), "moves.plan", []byte(`{"service":"p/web","server":"web2","mode":"`+mode+`"}`), actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		projects = append(projects, res.Out.(MovePlanOut).Project)
+	}
+	if !slices.Equal(projects, []string{"p-2", "p-3"}) {
+		t.Fatal(projects)
+	}
+}
+
+// Secret variables go along with a copy, or are left out as in a clone; a move takes them.
+func TestCopyWithoutSecrets(t *testing.T) {
+	for secrets, want := range map[string]int{"": 2, "names": 1} {
+		m := newMoveRig(t)
+		m.runner.cfg.Hooks.Copies = true
+		if err := m.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+			id, err := insertEnvVersion(context.Background(), tx, testBox(t, 1), m.old, 1, []envDocVar{{Name: "A", Value: "1"}, {Name: "B", Value: "2", Secret: true}}, adminActor(), "x")
+			if err != nil {
+				return err
+			}
+			_, err = tx.Exec(`UPDATE services SET env_version_id = ? WHERE id = ?`, id, m.old)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		in := theCopy
+		in.Secrets = secrets
+		if _, err := m.copyIt(adminActor(), in); err != nil {
+			t.Fatal(err)
+		}
+		var id, version int64
+		if err := m.st.R.QueryRow(`SELECT s.id, s.env_version_id FROM app_moves a JOIN services s ON s.id = a.to_service_id`).Scan(&id, &version); err != nil {
+			t.Fatal(err)
+		}
+		_, doc, err := openEnvVersion(context.Background(), m.st.R, testBox(t, 1), id, version)
+		if err != nil || len(doc.Vars) != want {
+			t.Fatal(secrets, len(doc.Vars), err)
+		}
+	}
+}

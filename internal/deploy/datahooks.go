@@ -85,6 +85,9 @@ type DataHooks struct {
 	// MoveRoom asks the two servers of a move for the size of the app's volumes and the free
 	// space on the target. moves.plan says it cannot be read without it.
 	MoveRoom func(ctx context.Context, service int64, from, to string) MoveRoom
+	// Copies says that MoveTransfer and MoveCommit also run a copy (app_moves.mode), which
+	// stops and switches nothing. Without it moves.copy is refused.
+	Copies bool
 	// MoveCommit records the switch of a move, or the way back, in the deploy's commit transaction.
 	MoveCommit func(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 }

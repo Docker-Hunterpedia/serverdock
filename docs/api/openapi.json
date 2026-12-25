@@ -18373,6 +18373,67 @@
         ],
         "type": "object"
       },
+      "MovesCopyInput": {
+        "additionalProperties": false,
+        "properties": {
+          "accept": {
+            "description": "the keys of the ticks that the plan asks for",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "project": {
+            "description": "the new project's name; one is chosen when absent",
+            "type": "string"
+          },
+          "secrets": {
+            "description": "copy (the default) takes the secret variables and files, names leaves them out",
+            "type": "string"
+          },
+          "server": {
+            "description": "the server to copy to; \"local\" is this one",
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "server"
+        ],
+        "type": "object"
+      },
+      "MovesCopyOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "build": {
+            "description": "an app that is built again: the new app's build, whose end queues the deploy",
+            "type": "integer"
+          },
+          "deploy": {
+            "type": "integer"
+          },
+          "job": {
+            "type": "integer"
+          },
+          "move": {
+            "type": "integer"
+          },
+          "service": {
+            "description": "the new app: follow its deploy like any other",
+            "type": "string"
+          }
+        },
+        "required": [
+          "move",
+          "service",
+          "job"
+        ],
+        "type": "object"
+      },
       "MovesGetInput": {
         "additionalProperties": false,
         "properties": {
@@ -18603,8 +18664,16 @@
             "description": "give up and go on as before after this many minutes of outage (1 to 360, default 30)",
             "type": "integer"
           },
+          "mode": {
+            "description": "moves.plan only: move (the default) or copy",
+            "type": "string"
+          },
           "project": {
             "description": "the new project's name; one is chosen when absent",
+            "type": "string"
+          },
+          "secrets": {
+            "description": "of a copy: copy (the default) takes the secret variables and files, names leaves them out",
             "type": "string"
           },
           "server": {
@@ -18668,8 +18737,16 @@
             "description": "give up and go on as before after this many minutes of outage (1 to 360, default 30)",
             "type": "integer"
           },
+          "mode": {
+            "description": "moves.plan only: move (the default) or copy",
+            "type": "string"
+          },
           "project": {
             "description": "the new project's name; one is chosen when absent",
+            "type": "string"
+          },
+          "secrets": {
+            "description": "of a copy: copy (the default) takes the secret variables and files, names leaves them out",
             "type": "string"
           },
           "server": {
@@ -79057,6 +79134,185 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/moves.copy": {
+      "post": {
+        "operationId": "moves.copy",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MovesCopyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MovesCopyOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Copy an app to another server: a new app with its settings, variables and volumes, without domains, webhooks or switched-on jobs. The original keeps running.",
+        "tags": [
+          "moves"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/moves.get": {

@@ -30,7 +30,7 @@ func mayRunMove(ctx context.Context, q jobs.RowQuerier, service, job int64) erro
 	// One query, the first row that refuses. job 0 is never a move's job.
 	err := q.QueryRowContext(ctx, `SELECT CASE WHEN m.from_service_id = ?1 THEN
 			CASE WHEN m.state = 'switched' THEN 'moved' ELSE 'moving' END ELSE
-			CASE m.state WHEN 'returned' THEN 'returned' WHEN 'failed' THEN 'left' ELSE 'arriving' END END
+			CASE m.state WHEN 'returned' THEN 'returned' WHEN 'failed' THEN 'left' ELSE CASE m.mode WHEN 'copy' THEN 'copying' ELSE 'arriving' END END END
 		FROM app_moves m WHERE
 		(m.from_service_id = ?1 AND (m.state = 'switched' OR m.mode = 'move' AND (
 			m.state = 'returning' AND (?2 = 0 OR m.job_id IS NOT ?2) OR
@@ -54,6 +54,7 @@ func mayRunMove(ctx context.Context, q jobs.RowQuerier, service, job int64) erro
 		"returned": "this app was given back to the one it was moved from",
 		"arriving": "this app is being moved here, and only the move may start it",
 		"left":     "this app is what a move that failed left behind: delete it",
+		"copying":  "this app is being copied here, and only the copy may start it",
 	}[reason])
 }
 
@@ -103,10 +104,11 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 				return err
 			}
 		}
-		var state string
+		var state, mode string
 		var old bool
-		err := d.DB.R.QueryRowContext(ctx, `SELECT state, from_service_id IS ?1 FROM app_moves WHERE mode = 'move' AND state IN ('preparing', 'running', 'returning')
-			AND (from_service_id = ?1 OR to_service_id = ?1) LIMIT 1`, id).Scan(&state, &old)
+		// The original of a copy goes on as before; only the copy waits.
+		err := d.DB.R.QueryRowContext(ctx, `SELECT state, mode, from_service_id IS ?1 FROM app_moves WHERE state IN ('preparing', 'running', 'returning')
+			AND (mode = 'move' AND from_service_id = ?1 OR to_service_id = ?1) LIMIT 1`, id).Scan(&state, &mode, &old)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -121,6 +123,9 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 			if !blocked {
 				continue
 			}
+		}
+		if mode == modeCopy {
+			return actions.Conflict("the app is being copied here; try again when the copy has ended")
 		}
 		return actions.Conflict("%s", movingMessage)
 	}
@@ -241,8 +246,7 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 	return errs
 }
 
-// registerMoveActions adds moves.plan, list, get, move, go_back and cancel; copy is not built
-// yet.
+// registerMoveActions adds moves.plan, list, get, move, copy, go_back and cancel.
 func registerMoveActions(r *actions.Registry, d *svcDeps) {
 	// A queued move that is cancelled (its person's session ended, say) is settled at once.
 	// Settling all moves is safe at any time: a move's rows and job are made in one transaction.
@@ -283,6 +287,11 @@ func registerMoveActions(r *actions.Registry, d *svcDeps) {
 		Name: "moves.move", Summary: "Move an app to another server: a new app is made there, the old one is stopped, its volumes are copied, and the new one takes over. The old volumes are kept.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in MoveIn) string { return in.Service },
 		Execute: d.startMove,
+	})
+	actions.Register(r, actions.Def[CopyIn, MoveOut]{
+		Name: "moves.copy", Summary: "Copy an app to another server: a new app with its settings, variables and volumes, without domains, webhooks or switched-on jobs. The original keeps running.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: func(in CopyIn) string { return in.Service },
+		Execute: d.startCopy,
 	})
 	actions.Register(r, actions.Def[GoBackIn, GoBackOut]{
 		Name: "moves.go_back", Summary: "Give a moved app back to the server it came from: the old version is deployed there on its kept data. What was changed on the new server since the move stays there.",

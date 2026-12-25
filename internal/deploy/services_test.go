@@ -962,11 +962,11 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.confirm_restored": {actions.RiskMutate, actions.ScopeAdmin},
 		// Plan 0046, A: a move is a signed-in admin's with the typed name and a fresh code.
 		"moves.plan": {actions.RiskRead, actions.ScopeAdmin}, "moves.list": {actions.RiskRead, actions.ScopeAdmin},
-		"moves.get": {actions.RiskRead, actions.ScopeAdmin}, "moves.cancel": {actions.RiskMutate, actions.ScopeAdmin},
+		"moves.get": {actions.RiskRead, actions.ScopeAdmin}, "moves.copy": {actions.RiskMutate, actions.ScopeAdmin}, "moves.cancel": {actions.RiskMutate, actions.ScopeAdmin},
 		"moves.move": {actions.RiskDestructive, actions.ScopeAdmin}, "moves.go_back": {actions.RiskDestructive, actions.ScopeAdmin},
 	}
-	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true, "databases.open_access": true, "services.confirm_restored": true}
-	sessionOnly := map[string]bool{"databases.open_access": true, "services.confirm_restored": true, "moves.move": true, "moves.go_back": true}
+	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true, "databases.open_access": true, "services.confirm_restored": true, "moves.copy": true}
+	sessionOnly := map[string]bool{"databases.open_access": true, "services.confirm_restored": true, "moves.move": true, "moves.go_back": true, "moves.copy": true}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)
 		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly != sessionOnly[name] || info.System != "" {

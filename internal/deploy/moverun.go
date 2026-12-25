@@ -44,6 +44,22 @@ type moveQueue interface {
 }
 
 func (d *svcDeps) startMove(ctx context.Context, c actions.Call, in MoveIn) (MoveOut, error) {
+	if in.mode() != modeMove {
+		return MoveOut{}, actions.InvalidInput("moves.move moves: use moves.copy for a copy")
+	}
+	return d.queueRun(ctx, c, in)
+}
+
+func (d *svcDeps) startCopy(ctx context.Context, c actions.Call, in CopyIn) (MoveOut, error) {
+	// A move's transfer would stop the original: a copy waits for its own.
+	if d.Hooks == nil || !d.Hooks.Copies {
+		return MoveOut{}, actions.Unavailable("copying an app is not built yet")
+	}
+	return d.queueRun(ctx, c, in.move())
+}
+
+// queueRun queues a move or a copy that the plan has nothing against.
+func (d *svcDeps) queueRun(ctx context.Context, c actions.Call, in MoveIn) (MoveOut, error) {
 	var out MoveOut
 	queue, ok := d.Jobs.(moveQueue)
 	if !ok || d.Box == nil || d.Hooks == nil || d.Hooks.MoveTransfer == nil {
@@ -110,15 +126,16 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 	}
 	ref := s.newName + "/" + s.name
 	choices, err := json.Marshal(struct {
-		Accept []string `json:"accept,omitempty"`
-	}{in.Accept})
+		Accept  []string `json:"accept,omitempty"`
+		Secrets string   `json:"secrets,omitempty"`
+	}{in.Accept, in.Secrets})
 	if err != nil {
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO app_moves(mode, from_service_id, from_ref, from_server, from_instance, from_cert_serial, from_deploy_id,
 			to_service_id, to_ref, to_server, to_instance, to_cert_serial, state, choices_json, max_hold_min, actor_kind, actor_id, created_at, swap_names)
-		VALUES ('move', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?)`,
-		s.app, s.project+"/"+s.name, nullStr(s.from), nullStr(s.fromPin.instance), nullStr(s.fromPin.serial), s.live,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'preparing', ?, ?, ?, ?, ?, ?)`,
+		s.mode, s.app, s.project+"/"+s.name, nullStr(s.from), nullStr(s.fromPin.instance), nullStr(s.fromPin.serial), s.live,
 		id, ref, nullStr(s.to), nullStr(s.toPin.instance), nullStr(s.toPin.serial), string(choices), in.holdMin(), jobs.ActorOf(c.Actor).Kind, jobs.ActorOf(c.Actor).ID, now, in.KeepName)
 	if err != nil {
 		return err
@@ -305,7 +322,7 @@ func (d *svcDeps) copyApp(ctx context.Context, tx *sql.Tx, c actions.Call, s mov
 			continue
 		}
 		// No password is swapped: this is the same app, not a copy beside it.
-		if err := d.cloneService(ctx, tx, c, CloneIn{Secrets: CloneCopySecrets}, project, src, nil, now, func(string, ...any) {}); err != nil {
+		if err := d.cloneService(ctx, tx, c, CloneIn{Secrets: s.secrets}, project, src, nil, now, func(string, ...any) {}); err != nil {
 			return 0, err
 		}
 		var id int64
