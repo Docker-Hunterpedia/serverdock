@@ -358,9 +358,20 @@ func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
 	}
 	roles := func() string { return sql(`SELECT count(*) FROM pg_roles WHERE rolname = 'serverdock_reader'`) }
 
-	// Switched off: large object, tables in two databases, default privileges.
+	// Switched off: large object, tables in two databases, default privileges. A time limit
+	// somebody gave the main user does not cut it.
+	sql(`ALTER ROLE app SET statement_timeout = 1`)
 	if err := r.account("postgres", "app", "app", "", false); err != nil {
 		t.Fatal(err)
+	}
+	if err := r.account("postgres", "app", "app", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.account("postgres", "app", "app", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if out, failed := r.sh(t, `PGOPTIONS='-c statement_timeout=0' psql -X -q -U app -d app -c 'ALTER ROLE app RESET statement_timeout'`); failed {
+		t.Fatal(out)
 	}
 	stays("app")
 	stays("se co=nd")

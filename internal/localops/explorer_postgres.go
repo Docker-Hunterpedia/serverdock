@@ -99,7 +99,8 @@ func (h *handlers) pgAccount(ctx context.Context, a agentops.ExplorerAccountArgs
 			return false, opErr(agent.CodeInvalid, "the password could not be prepared")
 		}
 	}
-	run, err := h.client(ctx, a.Container, []string{"sh", "-c", pgRemoveReader}, []string{"SD_USER=" + a.Admin, "SD_DB=" + a.Database})
+	// As the admin, a time limit a person set for that role must not cut the work.
+	run, err := h.client(ctx, a.Container, []string{"sh", "-c", postgresNoLimit + pgRemoveReader}, []string{"SD_USER=" + a.Admin, "SD_DB=" + a.Database})
 	if err != nil {
 		return false, err
 	}
@@ -116,7 +117,7 @@ func (h *handlers) pgAccount(ctx context.Context, a agentops.ExplorerAccountArgs
 		return false, opErr(agent.CodeConflict, "the database has a superuser named serverdock_reader, which ServerDock did not make: remove it first")
 	}
 	// BEGIN and COMMIT in the script: a failure leaves the account without its login.
-	if run, err = h.psql(ctx, a.Container, a.Admin, a.Database, pgCreate, []string{"SD_VERIFIER=" + verifier}); err != nil {
+	if run, err = h.psql(ctx, a.Container, a.Admin, a.Database, pgCreate, []string{"SD_VERIFIER=" + verifier, "PGOPTIONS=-c statement_timeout=0"}); err != nil {
 		return false, err
 	}
 	if run.code != 0 {
