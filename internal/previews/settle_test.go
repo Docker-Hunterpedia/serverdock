@@ -263,7 +263,7 @@ func TestSettleMakesAPreview(t *testing.T) {
 	if got := s.text(`SELECT environment || ' ' || (SELECT name FROM projects b WHERE b.name = p.environment_of) FROM projects p WHERE p.name = 'shop-pr-1'`); got != "pr-1 shop" {
 		t.Error(got)
 	}
-	if got := s.text(`SELECT branch || ' ' || auto_deploy FROM git_sources WHERE service_id = ?`, web); got != "feature 0" {
+	if got := s.text(`SELECT branch || ' ' || pinned_ref || ' ' || auto_deploy FROM git_sources WHERE service_id = ?`, web); got != "feature refs/heads/feature 0" {
 		t.Error(got)
 	}
 	if got := s.text(`SELECT memory_mb || ' ' || replicas FROM services WHERE id = ?`, web); got != "256 1" {

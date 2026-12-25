@@ -497,7 +497,8 @@ func (s *settling) source(b baseService, id int64) error {
 		} else if build.ValidBranch(branch) != nil {
 			return actions.Conflict("the branch's name cannot be used")
 		}
-		var ref any
+		// The build fetches the commit from this ref of the project's own repository.
+		ref := "refs/heads/" + branch
 		if s.fork {
 			ref = fmt.Sprintf("refs/pull/%d/head", s.number)
 			if strings.HasPrefix(s.provider(), "gitlab") {

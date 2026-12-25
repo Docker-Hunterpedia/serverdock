@@ -1,13 +1,16 @@
 package build
 
 import (
+	"cmp"
 	"encoding/base64"
 	"errors"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -38,9 +41,12 @@ func ImageTag(service int64, number int) string {
 // Request is one build: everything is already validated by the caller (the action
 // that saved the source, and Validate here again).
 type Request struct {
-	Repo       Repo
-	Ref        string // branch
-	Commit     string // "" builds the branch head
+	Repo   Repo
+	Ref    string // branch
+	Commit string // "" builds the branch head
+	// PinnedRef, set for a preview (plan 0045), is the full ref the commit is fetched from,
+	// with the commit as checksum: a branch that moved or is gone builds nothing.
+	PinnedRef  string
 	Dockerfile string
 	ContextDir string
 	Tag        string
@@ -115,6 +121,14 @@ func (r Request) Validate() error {
 				return err
 			}
 		}
+		if r.PinnedRef != "" {
+			if err := validPinnedRef(r.PinnedRef); err != nil {
+				return err
+			}
+			if r.Commit == "" {
+				return errors.New("build: a preview's build needs the commit it was chosen for")
+			}
+		}
 	}
 	if r.Folder != "" {
 		if err := ValidPath(r.Folder, false); err != nil {
@@ -154,24 +168,47 @@ func (r Request) app() string {
 	return name
 }
 
+// A branch of the repository, or a pull request's ref by its number.
+var pullRef = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^refs/(pull|merge-requests)/[1-9][0-9]{0,9}/head$`) })
+
+func validPinnedRef(ref string) error {
+	if branch, ok := strings.CutPrefix(ref, "refs/heads/"); ok {
+		return ValidBranch(branch)
+	}
+	if !pullRef().MatchString(ref) {
+		return ErrBranch
+	}
+	return nil
+}
+
 // gitContext is BuildKit's git context: URL#ref[:subdir], with the URL ending in .git. The ref is the commit when
 // known, so the exact pushed commit is built.
 func (r Request) gitContext() string {
-	ref := r.Ref
-	if r.Commit != "" {
-		ref = r.Commit
-	}
-	base := r.Repo.FetchURL()
-	if u := testGitURL(); u != "" {
-		base = u
-	}
-	s := base + "#" + ref
 	dir := r.ContextDir
 	if r.Folder != "" {
 		dir = r.Folder
 	}
-	if d := strings.TrimSuffix(dir, "/"); d != "" {
-		s += ":" + d
+	return r.gitSource(strings.TrimSuffix(dir, "/"))
+}
+
+// gitSource is the Git context of the folder dir ("": the whole repository). With a pinned
+// ref it takes the form BuildKit compares the fetched commit in; every part has been checked
+// by Validate and holds nothing that ends a query value.
+func (r Request) gitSource(dir string) string {
+	base := r.Repo.FetchURL()
+	if u := testGitURL(); u != "" {
+		base = u
+	}
+	if r.PinnedRef != "" {
+		s := base + "?ref=" + r.PinnedRef + "&checksum=" + r.Commit
+		if dir != "" {
+			s += "&subdir=" + dir
+		}
+		return s
+	}
+	s := base + "#" + cmp.Or(r.Commit, r.Ref)
+	if dir != "" {
+		s += ":" + dir
 	}
 	return s
 }
