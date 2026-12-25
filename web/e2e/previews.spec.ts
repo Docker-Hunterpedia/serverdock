@@ -1,0 +1,245 @@
+import type { Page } from '@playwright/test';
+import type { components } from '../src/lib/api-types';
+import { expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tab, test } from './fixtures';
+import { seedService } from './seed';
+import type { Admin, TestServer } from './server';
+
+// Plan 0045 F1, F2: Project > Previews. The settings are saved through the real server. A preview's states need the
+// life cycle of 45-B and, for forks, an enrolled server: the tests named [mocked previews] answer previews.* themselves,
+// typed against api-types. Search for that tag when 45-B is merged.
+test.use({ storageState: { cookies: [], origins: [] } });
+
+type Preview = NonNullable<components['schemas']['PreviewsListOutput']['previews']>[number];
+type Settings = components['schemas']['PreviewsSettingsGetOutput'];
+
+const SHA = 'a1b2c3d'.padEnd(40, '0');
+const OLD = '9f8e7d6'.padEnd(40, '0');
+const AT = '2026-12-20T10:00:00.000Z';
+
+const preview = (number: number, over: Partial<Preview>): Preview => ({
+	project: 'shop', number, state: 'active', fork: false, branch: `feature-${number}`, commit: SHA, needs_approval: false,
+	addresses: [], behind_login: false, created_at: AT, expires_at: '2026-12-30T10:00:00.000Z', ...over
+});
+const STATES: Preview[] = [
+	preview(12, { state: 'waiting', fork: true, needs_approval: true, branch: 'a-rather-long-branch-name/that-has-to-wrap-on-a-narrow-screen' }),
+	preview(13, { state: 'active', fork: true, needs_approval: true, applied_commit: OLD, preview: 'shop-pr-13', addresses: ['pr-13-web-shop.preview.example.com'] }),
+	preview(14, { state: 'active', addresses: ['pr-14-web-shop.preview.example.com'], behind_login: true, preview: 'shop-pr-14' }),
+	preview(15, { state: 'limit', reason: '3 of 3 previews are open: pull requests 12, 13 and 14' }),
+	preview(16, { state: 'creating' }),
+	preview(17, { state: 'failed', reason: 'web: the build failed' }),
+	preview(18, { state: 'removing', reason_code: 'age' }),
+	preview(19, { state: 'closed', reason_code: 'closed', closed_at: AT })
+];
+const SETTINGS: Settings = {
+	project: 'shop', configured: true, enabled: true, provider: 'gitlab', repository: 'https://gitlab.example.com/acme/shop', server: 'forks1',
+	base_domain: 'preview.example.com', use_wildcard: false, shared_site_ok: false, forks: true, max_open: 3, max_age_days: 7, memory_mb: 512, cpus_milli: 500,
+	variables: [{ service: 'web', name: 'PUBLIC_NAME', secret: false, build: false }, { service: 'web', name: 'API_KEY', secret: true, build: false }],
+	seed: [], services: [{ name: 'web', variables: ['PUBLIC_NAME', 'API_KEY'], files: ['/etc/app.conf'], has_address: true, has_login: false }],
+	server_memory_bytes: 1024 * 1024 * 1024, open_previews: 3, waiting_full: true
+};
+
+const noHScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+const json = (data: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'audited', data }) });
+/** The calls that were made, by action name. */
+async function mock(page: Page, previews: Preview[], settings: Settings) {
+	const calls: { action: string; input: Record<string, unknown>; confirm: string | undefined }[] = [];
+	await page.route('**/api/v1/actions/previews.*', async (route) => {
+		const action = new URL(route.request().url()).pathname.split('/').pop()!;
+		const body = route.request().postDataJSON() ?? {};
+		if (action === 'previews.list') return route.fulfill(json({ previews }));
+		if (action === 'previews.settings_get') return route.fulfill(json(settings));
+		calls.push({ action, input: body, confirm: route.request().headers()['sd-confirm'] });
+		return route.fulfill(json(previews[0]));
+	});
+	return calls;
+}
+async function open(page: Page, server: TestServer, admin: Admin) {
+	seedService(server, { project: 'shop', name: 'web', image: 'nginx:1.27', containerPort: 8080 });
+	await signIn(page, server, admin);
+}
+const goto = async (page: Page, server: TestServer) => {
+	await page.goto(`${server.baseURL}/services/previews?project=shop`);
+	await expect(page.getByRole('heading', { level: 1, name: 'Previews of shop' })).toBeVisible();
+};
+
+test('empty state, set up through the real server, the webhook secret once, switch off', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	await page.goto(`${server.baseURL}/services`);
+	await page.getByRole('link', { name: /^Previews of shop$/ }).click();
+	await expect(page.getByTestId('previews-empty')).toContainText('A preview is a copy of this project');
+	await expectNoAxeViolations(page, 'previews, empty');
+	await noHScroll(page);
+
+	await page.getByRole('button', { name: 'Set up previews' }).click();
+	const form = page.getByTestId('card-preview-settings');
+	await form.getByLabel('Git host').selectOption('gitea');
+	await form.getByLabel('Repository').fill('https://git.example.com/acme/shop');
+	await form.getByLabel('Domain for previews').fill('preview.example.net');
+	await expect(form.getByTestId('preview-need')).toContainText('3 previews × 1 service × 512 MB: up to 1.5 GB.');
+	await expect(form).toContainText('Commands are copied: put no secret in them.');
+	await expectNoAxeViolations(page, 'previews, settings form');
+	await noHScroll(page);
+	await expireStepUp(server);
+	await form.getByRole('button', { name: 'Save settings' }).click();
+	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
+	await step.getByRole('button', { name: 'Save settings' }).click();
+
+	const box = page.getByTestId('preview-secret');
+	await expect(box.getByRole('heading', { name: 'Webhook secret' })).toBeFocused();
+	const secret = (await box.locator('code').innerText()).trim();
+	expect(secret.length).toBeGreaterThan(20);
+	await expect(page.getByTestId('preview-hook')).toContainText('/api/v1/hooks/');
+	await page.getByRole('link', { name: 'Services', exact: true }).first().click();
+	await expect(page.getByRole('status').filter({ hasText: 'Tick "I have saved the secret"' })).toBeVisible();
+	await expectNoAxeViolations(page, 'previews, secret shown');
+	await noHScroll(page);
+	await box.getByRole('checkbox', { name: 'I have saved the secret' }).check();
+	await box.getByRole('button', { name: 'Hide the secret' }).click();
+	await expect(box).toHaveCount(0);
+
+	await page.reload();
+	await expect(page.getByTestId('preview-secret')).toHaveCount(0);
+	await expect(page.getByLabel('Repository')).toHaveValue('https://git.example.com/acme/shop');
+	await page.getByRole('button', { name: 'Switch previews off' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Previews are off.' })).toBeVisible();
+	await expect(page.getByTestId('card-previews')).toContainText('Previews are off: nothing new is built.');
+});
+
+test('[mocked previews] every state in words; rebuild and remove name what they do', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	seedService(server, { project: 'shop-pr-14', name: 'web', image: 'nginx:1.27', containerPort: 8080 });
+	const calls = await mock(page, STATES, SETTINGS);
+	await goto(page, server);
+	const card = page.getByTestId('card-previews');
+	for (const word of ['Waiting for approval', 'Ready', 'Branch, named by the author:', 'Reason, which may quote the author:', 'Not started: limit reached', 'Being made', 'Failed', 'Being removed', 'Closed',
+		'Running 9f8e7d6. a1b2c3d waits for approval.', 'It ended by its age.', 'The pull request was closed.', 'web: the build failed', 'Behind a login', 'Open to everyone who knows the address', '20 previews wait'])
+		await expect(card.getByText(word, { exact: false }).filter({ visible: true }).first()).toBeVisible();
+	await expect(card.getByRole('link', { name: /^web\s+of pull request 14$/ }).filter({ visible: true })).toHaveAttribute('href', '/services/shop-pr-14/web');
+	await expectNoAxeViolations(page, 'previews, every state');
+	await noHScroll(page);
+
+	for (const none of ['Rebuild pull request 12', 'Rebuild pull request 19', 'Remove pull request 19', 'Approve pull request 14']) await expect(card.getByRole('button', { name: none })).toHaveCount(0);
+	await card.getByRole('button', { name: 'Rebuild pull request 17' }).focus();
+	await page.keyboard.press('Enter');
+	await page.getByRole('dialog').getByRole('button', { name: 'Rebuild' }).focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('status').filter({ hasText: 'is being made again' })).toBeVisible();
+	await card.getByRole('button', { name: 'Remove pull request 14' }).focus();
+	await page.keyboard.press('Enter');
+	const ask = page.getByRole('dialog', { name: 'Remove the preview of pull request 14?' });
+	await expect(ask).toContainText('This cannot be undone.');
+	await ask.getByRole('button', { name: 'Remove preview' }).focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('status').filter({ hasText: 'Removal of the preview' })).toBeVisible();
+	expect(calls.map((c) => c.action)).toEqual(['previews.rebuild', 'previews.remove']);
+	expect(calls[1]).toMatchObject({ input: { project: 'shop', number: 14 }, confirm: 'shop-pr-14' });
+});
+
+test('[mocked previews] approve: what the code can reach, the typed code, by keyboard', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	const calls = await mock(page, STATES, SETTINGS);
+	await goto(page, server);
+	const button = page.getByTestId('card-previews').getByRole('button', { name: 'Approve pull request 12' });
+	await button.focus();
+	await page.keyboard.press('Enter');
+	const dialog = page.getByRole('dialog', { name: 'Approve this commit' });
+	const facts = dialog.getByTestId('approve-facts');
+	for (const text of [SHA, 'web: PUBLIC_NAME', 'the internet', 'the local network of the server forks1', '169.254.169.254', 'processor and memory', 'whatever this commit downloads']) await expect(facts).toContainText(text);
+	await expect(facts).not.toContainText('API_KEY');
+	await expect(facts.getByRole('link', { name: /Look at commit a1b2c3d/ })).toHaveAttribute('href', `https://gitlab.example.com/acme/shop/-/commit/${SHA}`);
+	await expect(facts).toContainText('Branch, named by the author:');
+	await expect(facts.locator('bdi')).toHaveText('a-rather-long-branch-name/that-has-to-wrap-on-a-narrow-screen');
+	await expectNoAxeViolations(page, 'previews, approval dialog');
+	await noHScroll(page);
+	// Escape approves nothing and gives the focus back.
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	await expect(button).toBeFocused();
+	expect(calls).toEqual([]);
+
+	await page.keyboard.press('Enter');
+	await expect(dialog).toBeVisible();
+	await dialog.getByLabel('Code from your authenticator').focus();
+	await page.keyboard.type(nextCode(admin));
+	await tab(page);
+	await tab(page);
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('status').filter({ hasText: 'Approved a1b2c3d of pull request 12.' })).toBeVisible();
+	expect(calls).toEqual([{ action: 'previews.approve', input: { project: 'shop', number: 12, sha: SHA }, confirm: undefined }]);
+});
+
+test('[mocked previews] switched off: Remove all; a member sees the list without the settings', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	const calls = await mock(page, STATES, { ...SETTINGS, enabled: false });
+	await goto(page, server);
+	await page.getByRole('button', { name: 'Remove all previews' }).click();
+	const ask = page.getByRole('dialog', { name: 'Remove all 6 previews of shop?' });
+	await ask.getByRole('button', { name: 'Remove all' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Their removal was asked for.' })).toBeVisible();
+	expect(calls.map((c) => c.confirm)).toEqual([12, 13, 14, 15, 16, 17].map((n) => `shop-pr-${n}`));
+
+	await page.route('**/api/v1/auth/session', async (route) => {
+		const res = await route.fetch();
+		await route.fulfill({ response: res, json: { ...(await res.json()), role: 'member', may: ['previews.list', 'previews.rebuild', 'system.info'] } });
+	});
+	await page.reload();
+	await expect(page.getByTestId('card-previews').getByRole('button', { name: 'Rebuild pull request 17' })).toBeVisible();
+	await expect(page.getByTestId('card-preview-settings')).toHaveCount(0);
+	for (const name of [/^Approve/, /^Remove/]) await expect(page.getByRole('button', { name })).toHaveCount(0);
+	await expectNoAxeViolations(page, 'previews, as a member');
+	await noHScroll(page);
+});
+
+test('[mocked previews] approve sends the commit that was shown; a newer one is shown and asked for again', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	const NEW = 'c0ffee1'.padEnd(40, '0');
+	// The author's branch name reverses text direction and looks like markup: both stay inside its own run of plain text.
+	const hostile = preview(12, { state: 'waiting', fork: true, needs_approval: true, branch: '\u202e<b>approved</b>' });
+	let list = [hostile];
+	const sent: string[] = [];
+	await mock(page, list, SETTINGS);
+	await page.route('**/api/v1/actions/previews.list', (route) => route.fulfill(json({ previews: list })));
+	await page.route('**/api/v1/actions/previews.approve', (route) => {
+		const { sha } = route.request().postDataJSON();
+		sent.push(sha);
+		if (sha === NEW) return route.fulfill(json(list[0]));
+		return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'there is a newer commit, c0ffee1: look at it and approve that one' } }) });
+	});
+	await goto(page, server);
+	await page.getByTestId('card-previews').getByRole('button', { name: 'Approve pull request 12' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Approve this commit' });
+	await expect(dialog.locator('bdi')).toHaveText('\u202e<b>approved</b>');
+	await expect(dialog.locator('b')).toHaveCount(0);
+	// The list changes on the server while the dialog is open: what was shown is what is sent.
+	list = [{ ...hostile, commit: NEW }];
+	const code = dialog.getByLabel('Code from your authenticator');
+	await code.fill(nextCode(admin));
+	await dialog.getByRole('button', { name: 'Approve this commit' }).click();
+	await expect(dialog).toContainText('There is a newer commit than the one you looked at.');
+	await expect(dialog).toContainText(NEW);
+	await expect(code).toHaveValue('');
+	await expect(dialog.getByRole('link', { name: /Look at commit c0ffee1/ })).toHaveAttribute('href', `https://gitlab.example.com/acme/shop/-/commit/${NEW}`);
+	expect(sent).toEqual([SHA]);
+	await expectNoAxeViolations(page, 'previews, a newer commit');
+	// Each code works once, and there is no later one inside the window: forget the used one.
+	server.sql('UPDATE users SET totp_last_counter = 0');
+	await code.fill(nextCode(admin));
+	await dialog.getByRole('button', { name: 'Approve this commit' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Approved c0ffee1 of pull request 12.' })).toBeVisible();
+	expect(sent).toEqual([SHA, NEW]);
+});
+
+test('[mocked previews] the line at the top of a preview project', async ({ page, server, admin }) => {
+	await open(page, server, admin);
+	seedService(server, { project: 'shop-pr-13', name: 'web', image: 'nginx:1.27', containerPort: 8080 });
+	server.sql(`UPDATE projects SET environment = 'pr-13', environment_of = 'shop' WHERE name = 'shop-pr-13'`);
+	await mock(page, STATES, SETTINGS);
+	await page.goto(`${server.baseURL}/services/shop-pr-13/web`);
+	const line = page.getByTestId('preview-line');
+	await expect(line).toContainText('Preview of shop, pull request 13, from a fork or a bot. Deleted on');
+	await expect(line.getByRole('link', { name: 'shop' })).toHaveAttribute('href', '/services/previews?project=shop');
+	await expect(line.getByRole('link', { name: /Pull request 13/ })).toHaveAttribute('href', 'https://gitlab.example.com/acme/shop/-/merge_requests/13');
+	await expectNoAxeViolations(page, 'a preview project, the line');
+	await noHScroll(page);
+});

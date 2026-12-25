@@ -54,7 +54,10 @@
 //
 // Raised to 528.5 KB for plan 0045's "Build in GitHub Actions" (JS_TRACKS.ciSteps): measured 523.4 KB in all, 9.4 KB over the
 // build without it (a lazy chunk of 5.9 KB, the Builds tab, and what the shared chunks then export; first load 44.8 -> 45.4 KB).
-export const BUDGET = 528_500;
+// Raised to 536.5 KB for plan 0045's preview screens (JS_TRACKS.previewScreens): measured 536.2 KB in all, 12.8 KB over the
+// build with "Build in GitHub Actions" (the Previews route and its settings form, lazy; the line on a preview's service
+// pages and the approval facts in the step-up dialog; first load 45.4 -> 45.5 KB). CSS stays inside its ceiling.
+export const BUDGET = 536_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -239,7 +242,9 @@ export const JS_TRACKS = {
 	// (502.9 -> 514.0 KB). Lazy route chunks.
 	appTemplates: 11_100,
 	// Plan 0045 F: the steps of "Build in GitHub Actions" (lazy) and the deploy hook's state, measured +9.4 KB.
-	ciSteps: 9_500
+	ciSteps: 9_500,
+	// Plan 0045 F1, F2: the preview screens (see BUDGET above); 12.2 KB over the allowance without this track.
+	previewScreens: 12_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

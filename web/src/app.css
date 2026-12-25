@@ -992,6 +992,10 @@ h2[tabindex='-1']:focus {
 .warn {
 	font-weight: 600;
 }
+/* Text with nowhere to break: a branch name, a secret, an address. */
+.brk {
+	overflow-wrap: anywhere;
+}
 .sec6 {
 	border-left: 4px solid var(--field);
 	padding-left: 0.75rem;

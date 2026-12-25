@@ -317,7 +317,7 @@
 					{/snippet}
 				</ResponsiveTable>
 			</div>
-			<p class="pfoot"><a href="/services/environments?project={encodeURIComponent(all[0]?.environment_of || project)}">Environments<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a></p>
+			<p class="pfoot"><a href="/services/environments?project={encodeURIComponent(all[0]?.environment_of || project)}">Environments<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a>{' · '}<a href="/services/previews?project={encodeURIComponent(all[0]?.environment_of || project)}">Previews<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a></p>
 		</details>
 	{/each}
 {/if}

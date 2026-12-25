@@ -1,0 +1,312 @@
+<script lang="ts">
+	// Project › Previews (plan 0045 F1, F2): the previews of one project's pull requests, what can be done with each,
+	// and their settings. Loaded on navigation and by Refresh; nothing polls.
+	import { page } from '$app/state';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import Alerts from '../../../../lib/Alerts.svelte';
+	import Badge from '../../../../lib/Badge.svelte';
+	import Card from '../../../../lib/Card.svelte';
+	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import PageHeading from '../../../../lib/PageHeading.svelte';
+	import PreviewSettingsForm from '../../../../lib/PreviewSettings.svelte';
+	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
+	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { goto } from '$app/navigation';
+	import { can, isAdmin } from '../../../../lib/me.svelte';
+	import { ageText, canRebuild, isOpen, previewNotes, previewState, commitLink, pullLink, type Preview, type PreviewSettings } from '../../../../lib/previews';
+	import { listServices, loadErrorMessage, mutationMessage, servicePath, type Service } from '../../../../lib/services';
+
+	const project = $derived(page.url.searchParams.get('project') ?? '');
+
+	let previews: Preview[] | undefined = $state();
+	let settings: PreviewSettings | undefined = $state();
+	/** For the links to each preview's own services; the page works without them. */
+	let services: Service[] = $state([]);
+	let loadFailed = $state(false);
+	let error: string | null = $state(null);
+	let status = $state('');
+	let busy = $state(false);
+	let settingUp = $state(false);
+	/** The preview whose approval is asked for: the dialog says what its code can reach. */
+	let asked: Preview | undefined = $state();
+	/** The commit changed while the dialog was open. */
+	let moved = $state(false);
+	let alerts: Alerts | undefined = $state();
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
+	let approveDialog: StepUpDialog | undefined = $state();
+	let ctrl: AbortController | undefined;
+	let shown = '';
+
+	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
+	onDestroy(() => {
+		ctrl?.abort();
+		shown = '';
+		confirmDialog?.close();
+		setStepUpHandler(undefined);
+	});
+	$effect(() => {
+		const p = project;
+		untrack(() => {
+			if (p === shown) return;
+			shown = p;
+			previews = settings = undefined;
+			services = [];
+			settingUp = false;
+			status = '';
+			error = null;
+			if (p) void load(false);
+		});
+	});
+
+	async function load(announce: boolean) {
+		ctrl?.abort();
+		const c = (ctrl = new AbortController());
+		const p = project;
+		loadFailed = false;
+		if (announce) say('Refreshing…');
+		try {
+			const [l, s] = await Promise.all([
+				runAction<{ previews: Preview[] }>('previews.list', { project: p }, c.signal),
+				isAdmin() ? runAction<PreviewSettings>('previews.settings_get', { project: p }, c.signal) : undefined
+			]);
+			if (c !== ctrl) return;
+			previews = l.previews;
+			settings = s;
+			void listServices(c.signal).then(
+				(all) => c === ctrl && (services = all),
+				() => {}
+			);
+			if (announce) say('Updated.');
+		} catch (e) {
+			if (c !== ctrl) return;
+			const msg = await loadErrorMessage(e);
+			if (msg === undefined) return;
+			loadFailed = true;
+			await fail(msg);
+		}
+	}
+
+	function say(message: string) {
+		error = null;
+		status = message;
+	}
+	async function fail(message: string) {
+		status = '';
+		error = message;
+		await tick();
+		alerts?.focus();
+	}
+	async function failure(e: unknown, nothing = 'Nothing was changed.') {
+		if (e instanceof Cancelled) return say(`Cancelled. ${nothing}`);
+		if (!(e instanceof ApiError)) throw e;
+		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
+		await fail(mutationMessage(e));
+	}
+
+	/** One change at a time; the list is read again after it, also after a refusal. */
+	async function change(saying: string, done: string, fn: () => Promise<unknown>) {
+		if (busy) return say('Another action is running. Try again when it finishes.');
+		const p = shown;
+		busy = true;
+		say(saying);
+		try {
+			await fn();
+			if (shown !== p) return;
+			await load(false);
+			if (!error) say(done);
+		} catch (e) {
+			if (shown !== p) return;
+			await load(false);
+			await failure(e);
+		} finally {
+			busy = false;
+		}
+	}
+
+	const name = (p: Preview) => `pull request ${p.number}`;
+	const typed = (p: Preview) => `${p.project}-pr-${p.number}`;
+
+	/** Approves the commit the dialog shows, never a newer one: when the server has a newer one, it is shown and a new code asked for. */
+	async function approve(p: Preview) {
+		if (busy) return;
+		let next = p;
+		moved = false;
+		for (;;) {
+			const shownPreview = (asked = { ...next });
+			const sha = shownPreview.commit;
+			await tick();
+			if (!(await approveDialog?.ask(`to approve commit ${sha.slice(0, 7)} of ${name(p)}`, 'Approve this commit'))) return say('Cancelled. Nothing was approved.');
+			let refused = false;
+			await change('Approving…', `Approved ${sha.slice(0, 7)} of ${name(p)}. It is not built yet: see its state here.`, async () => {
+				try {
+					await runAction('previews.approve', { project: p.project, number: p.number, sha });
+				} catch (e) {
+					refused = e instanceof ApiError && e.status === 409;
+					throw e;
+				}
+			});
+			const now = previews?.find((x) => x.number === p.number);
+			if (!refused || !now?.needs_approval || now.commit === sha) return;
+			next = now;
+			moved = true;
+		}
+	}
+	async function rebuild(p: Preview) {
+		const ok = await confirmDialog?.ask({
+			title: `Rebuild the preview of ${name(p)}?`,
+			lines: ['Its commit is built and deployed again. What the commit downloads while it builds is downloaded again.'],
+			confirm: 'Rebuild'
+		});
+		if (!ok) return say('Cancelled. Nothing was rebuilt.');
+		await change('Asking for a rebuild…', `The preview of ${name(p)} is being made again.`, () => runAction('previews.rebuild', { project: p.project, number: p.number }));
+	}
+	const removeLines = 'Its services are deleted with their volumes and data. This cannot be undone. A push does not bring it back: only reopening the pull request, or Rebuild.';
+	async function remove(p: Preview) {
+		const ok = await confirmDialog?.ask({ title: `Remove the preview of ${name(p)}?`, lines: [removeLines], confirm: 'Remove preview', danger: true });
+		if (!ok) return say('Cancelled. Nothing was removed.');
+		await change('Asking for the removal…', `Removal of the preview of ${name(p)} was asked for. It is gone when this page says Closed.`, () =>
+			runAction('previews.remove', { project: p.project, number: p.number }, undefined, typed(p))
+		);
+	}
+	const open = $derived((previews ?? []).filter((p) => isOpen(p) && p.state !== 'removing'));
+	async function removeAll() {
+		const list = open;
+		const ok = await confirmDialog?.ask({
+			title: `Remove all ${list.length} previews of ${project}?`,
+			lines: [removeLines],
+			confirm: 'Remove all',
+			danger: true
+		});
+		if (!ok) return say('Cancelled. Nothing was removed.');
+		await change('Asking for the removals…', 'Their removal was asked for. Each is gone when this page says Closed.', async () => {
+			for (const p of list) await runAction('previews.remove', { project: p.project, number: p.number }, undefined, typed(p));
+		});
+	}
+
+	const columns = [
+		{ key: 'number', label: 'Pull request' },
+		{ key: 'state', label: 'State' },
+		{ key: 'commit', label: 'Commit' },
+		{ key: 'address', label: 'Address' },
+		{ key: 'age', label: 'Age' },
+		{ key: 'actions', label: 'Actions' }
+	];
+	const askedCommit = $derived(asked ? commitLink(settings, asked.commit) : '');
+	const plain = $derived((settings?.variables ?? []).filter((v) => !v.secret).map((v) => `${v.service}: ${v.name}`));
+	const where = $derived(settings?.server ? `the server ${settings.server}` : 'the server previews run on');
+</script>
+
+<svelte:head>
+	<title>Previews{project ? ` of ${project}` : ''} · ServerDock</title>
+</svelte:head>
+
+<ConfirmDialog bind:this={confirmDialog} />
+<StepUpDialog bind:this={stepUp} />
+<StepUpDialog bind:this={approveDialog} title="Approve this commit">
+	{#if asked}
+		<div data-testid="approve-facts">
+			{#if moved}<p class="warn">There is a newer commit than the one you looked at. Nothing was approved. Look at this one, then enter a new code.</p>{/if}
+			<p>Commit <code class="brk">{asked.commit}</code> of {name(asked)}, from a fork or a bot.</p>
+			<p>Branch, named by the author: <bdi class="brk">{asked.branch}</bdi></p>
+			{#if askedCommit}<p><a href={askedCommit} target="_blank" rel="noopener noreferrer">Look at commit {asked.commit.slice(0, 7)} (opens another site)</a>. That page shows this commit's own changes; earlier commits of the pull request are part of what you approve.</p>{/if}
+			<p>This code is a stranger's. While it builds and runs it can reach:</p>
+			<ul>
+				<li>the preview variables that are not secret: {plain.length ? plain.join(', ') : 'none are set'};</li>
+				<li>the internet;</li>
+				<li>the local network of {where}, and its metadata address (169.254.169.254);</li>
+				<li>the processor and memory of {where}.</li>
+			</ul>
+			<p>It gets no variable marked secret, no git or registry credential and no copy of a database.</p>
+			<p>You also approve whatever this commit downloads while it builds and runs. Rebuild downloads it again.</p>
+		</div>
+	{/if}
+</StepUpDialog>
+
+<nav aria-label="Breadcrumb">
+	<ol class="crumbs" role="list">
+		<li><a href="/services">Services</a></li>
+		<li><span aria-current="page">Previews</span></li>
+	</ol>
+</nav>
+<div class="head">
+	<PageHeading>{project ? `Previews of ${project}` : 'Previews'}</PageHeading>
+	{#if project}<button type="button" onclick={() => void load(true)}>Refresh</button>{/if}
+</div>
+
+<Alerts bind:this={alerts} {status} {error} links={[]} />
+
+{#if !project}
+	<p>Open the previews of a project from <a href="/services">Services</a>.</p>
+{:else if loadFailed}
+	<p class="note"><span aria-hidden="true">◌</span> Status unknown: the previews could not be read.</p>
+{:else if !previews}
+	<p class="note">Loading the previews…</p>
+{:else}
+	<div class="stack"><Card landmark={false} id="c-previews" title="Previews" testid="card-previews">
+		{#if settings?.configured && !settings.enabled}
+			<p><span aria-hidden="true">○</span> Previews are off: nothing new is built. Open ones run until their pull request is closed or they reach their age.</p>
+		{/if}
+		{#if settings?.waiting_full}<p class="warn">20 previews wait, so newer pull requests are left out.</p>{/if}
+		{#if previews.length === 0}
+			<div data-testid="previews-empty">
+				<p>A preview is a copy of this project made for one pull request, at an address of its own. It is removed when the pull request is closed.</p>
+				{#if !isAdmin()}
+					<p class="hint">No preview yet. An administrator sets previews up.</p>
+				{:else if !settings?.configured && !settingUp}
+					<div class="actions"><button type="button" class="primary" onclick={() => (settingUp = true)}>Set up previews</button></div>
+				{:else}
+					<p class="hint">No preview yet. One appears when a pull request is opened or gets a new commit.</p>
+				{/if}
+			</div>
+		{:else}
+			<p class="hint">A push to production can wait for one running preview build or deploy.</p>
+			<ResponsiveTable caption="Previews, open ones first" hideCaption cardsWhenTight {columns} rows={previews} rowKey={(p: Preview) => p.number} rowLabel={(p: Preview) => `Pull request ${p.number}`} empty="No preview yet.">
+				{#snippet cell(p: Preview, key: string)}
+					{#if key === 'number'}
+						{@const link = pullLink(settings, p.number)}
+						{#if link}<a href={link} target="_blank" rel="noopener noreferrer">#{p.number}<span class="sr"> (opens another site)</span></a>{:else}#{p.number}{/if}
+						<br /><span class="brk">Branch, named by the author: <bdi>{p.branch}</bdi></span>
+						{#if p.fork}<br />From a fork or a bot{/if}
+					{:else if key === 'state'}
+						{@const s = previewState(p.state)}
+						<Badge symbol={s.symbol} icon={s.icon} word={s.word} />
+						{#each previewNotes(p) as note (note)}<br /><span class="brk">{note}</span>{/each}
+						{#if p.reason}<br /><span class="brk">Reason, which may quote the author: <bdi>{p.reason}</bdi></span>{/if}
+					{:else if key === 'commit'}
+						<code>{p.commit.slice(0, 7)}</code>
+					{:else if key === 'address'}
+						{#each p.addresses as a (a)}<a class="brk" href="https://{a}" target="_blank" rel="noopener noreferrer">{a}<span class="sr"> (opens the preview)</span></a><br />{/each}
+						{#if p.addresses.length === 0}None{:else if p.behind_login}Behind a login{:else}<strong>Open to everyone who knows the address</strong>{/if}
+					{:else if key === 'age'}
+						{ageText(p)}
+					{:else if key === 'actions'}
+						<div class="actions">
+							{#if p.needs_approval && can('previews.approve') && isAdmin()}<button type="button" class="primary" onclick={() => void approve(p)}>Approve<span class="sr"> {name(p)}</span></button>{/if}
+							{#if can('previews.rebuild') && canRebuild(p)}<button type="button" onclick={() => void rebuild(p)}>Rebuild<span class="sr"> {name(p)}</span></button>{/if}
+							{#if isAdmin() && p.state !== 'closed'}<button type="button" onclick={() => void remove(p)}>Remove<span class="sr"> {name(p)}</span></button>{/if}
+							{#each services.filter((s) => s.project === p.preview) as s (s.service)}<a href={servicePath(s)}>{s.name}<span class="sr">{' '}of {name(p)}</span></a>{/each}
+						</div>
+					{/if}
+				{/snippet}
+			</ResponsiveTable>
+			{#if isAdmin() && settings && !settings.enabled && open.length}
+				<div class="actions"><button type="button" onclick={removeAll}>Remove all previews</button></div>
+			{/if}
+		{/if}
+	</Card></div>
+
+	{#if isAdmin() && settings && (settings.configured || settingUp)}
+		<div class="stack">
+			<PreviewSettingsForm
+				{settings}
+				{say}
+				{failure}
+				saved={async () => {
+					await load(false);
+				}}
+			/>
+		</div>
+	{/if}
+{/if}

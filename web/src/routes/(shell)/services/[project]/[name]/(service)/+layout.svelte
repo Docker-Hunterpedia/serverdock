@@ -9,6 +9,8 @@
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
+	import PreviewLine from '../../../../../../lib/PreviewLine.svelte';
+	import { previewNumber } from '../../../../../../lib/previews';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import { partlyBack, summary } from '../../../../../../lib/processes';
@@ -354,6 +356,9 @@
 			{/if}
 		</div>
 	</div>
+	{#if svc?.environment_of && previewNumber(svc.environment)}
+		<PreviewLine base={svc.environment_of} number={previewNumber(svc.environment)} project={ctx.project} />
+	{/if}
 	{#if svc && refusal}
 		<div class="banner" data-testid="server-banner">
 			<p id="server-refusal"><StatusIcon name={svc.server_status === 'instance_changed' ? 'error' : 'warn'} /> <span id="server-refusal-text">{refusal}</span> The state shown below is what ServerDock last knew{lastSeen ? `: ${svc.server} was last seen ${absolute(lastSeen)}` : ''}, not what is running now.{#if isAdmin()}{' '}<a href={serverPath(svc.server)}>See {svc.server}</a>{/if}</p>

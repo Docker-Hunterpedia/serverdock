@@ -1,0 +1,359 @@
+<script lang="ts">
+	// The settings of a project's previews (plan 0045 F2; previews.settings_set replaces them all). No stored value is
+	// ever returned: a stored variable or password is kept unless a new one is typed. The webhook's secret is
+	// answered once and is held here only until it is marked as saved.
+	import { beforeNavigate } from '$app/navigation';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { runAction, withStepUp } from './api';
+	import { webhookUrl, listGitTokens, type GitToken } from './builds';
+	import Card from './Card.svelte';
+	import ConfirmDialog from './ConfirmDialog.svelte';
+	import { copyText } from './copy';
+	import Field from './Field.svelte';
+	import { guard as unsaved } from './flow.svelte';
+	import type { HookReset, PreviewSettings, PreviewSettingsInput, PreviewSettingsSaved, PreviewVariable } from './previews';
+	import { listServers } from './servers';
+	import { listServices } from './services';
+	import StatusIcon from './StatusIcon.svelte';
+	import { absolute } from './time';
+
+	type Props = {
+		settings: PreviewSettings;
+		say: (message: string) => void;
+		failure: (e: unknown, nothing?: string) => Promise<void>;
+		saved: () => Promise<void>;
+	};
+	let { settings, say, failure, saved }: Props = $props();
+
+	type Row = { service: string; name: string; value: string; secret: boolean; build: boolean; stored: boolean; storedSecret: boolean; lost: boolean; drop: boolean };
+
+	const MB = 1024 * 1024;
+	const size = (mb: number) => (mb >= 1024 ? `${+(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
+
+	/** The names the project uses today, with what is stored for previews. */
+	function rows(s: PreviewSettings): Row[] {
+		const stored = new Map((s.variables ?? []).map((v) => [`${v.service}\n${v.name}`, v]));
+		const out: Row[] = [];
+		const add = (service: string, name: string) => {
+			const v = stored.get(`${service}\n${name}`);
+			stored.delete(`${service}\n${name}`);
+			out.push({ service, name, value: '', secret: v ? v.secret : true, build: !!v?.build, stored: !!v && !v.lost, storedSecret: !!v?.secret, lost: !!v?.lost, drop: false });
+		};
+		for (const svc of s.services ?? []) for (const name of svc.variables ?? []) add(svc.name, name);
+		for (const v of [...stored.values()]) add(v.service, v.name);
+		return out;
+	}
+
+	// The form starts from what is stored and is not reset by a reload while it is being filled.
+	const initial = untrack(() => settings);
+	let enabled = $state(initial.configured ? initial.enabled : true);
+	let provider = $state(initial.provider ?? 'github');
+	let repository = $state(initial.repository ?? '');
+	let credential = $state(initial.credential ?? '');
+	let statusCredential = $state(initial.status_credential ?? '');
+	let composePath = $state(initial.compose_path ?? '');
+	let server = $state(initial.server ?? '');
+	let baseDomain = $state(initial.base_domain ?? '');
+	let useWildcard = $state(initial.use_wildcard);
+	let sharedSiteOK = $state(initial.shared_site_ok);
+	let forks = $state(initial.forks);
+	let maxOpen = $state(String(initial.max_open));
+	let maxAge = $state(String(initial.max_age_days));
+	let memory = $state(String(initial.memory_mb));
+	let cpus = $state(String(initial.cpus_milli));
+	let variables = $state(rows(initial));
+	let seed: string[] = $state([...(initial.seed ?? [])]);
+	let loginUser = $state(initial.login_user ?? '');
+	let loginPassword = $state('');
+	let added = $state({ service: initial.services?.[0]?.name ?? '', name: '' });
+
+	let tokens: GitToken[] = $state([]);
+	let servers: string[] = $state([]);
+	let busy = $state(false);
+	let secret: string | null = $state(null);
+	let kept = $state(false);
+	let confirmDialog: ConfirmDialog | undefined = $state();
+
+	onMount(() => {
+		// Choices for the form: without them it still opens, and the server checks what is saved.
+		void listGitTokens().then((t) => (tokens = t), () => {});
+		void listServers().then((o) => (servers = o.servers.map((s) => s.name)), () => {});
+		if (initial.configured) return;
+		// A first setup starts from the project's git service.
+		void listServices().then((all) => {
+			const git = all.find((s) => s.project === initial.project && s.git)?.git;
+			if (!git || repository) return;
+			repository = git.repo_url;
+			if (!git.repo_url.startsWith('https://github.com/')) provider = 'gitea';
+		}, () => {});
+	});
+	onDestroy(() => {
+		secret = null;
+		unsaved.unsavedSecret = false;
+	});
+
+	const unkept = $derived(!!secret && !kept);
+	$effect(() => {
+		unsaved.unsavedSecret = unkept;
+	});
+	beforeNavigate((nav) => {
+		const to = nav.to?.url.pathname ?? '';
+		if (unkept && unsaved.unsavedSecret && nav.type !== 'leave' && !to.startsWith('/signed-out') && !to.startsWith('/login')) {
+			nav.cancel();
+			say('Tick "I have saved the secret" before you leave this page. It is not shown again.');
+		}
+	});
+	function beforeUnload(e: BeforeUnloadEvent) {
+		if (unkept) e.preventDefault();
+	}
+
+	const services = $derived(settings.services ?? []);
+	const databases = $derived(services.filter((s) => s.database));
+	const files = $derived(services.flatMap((s) => (s.files ?? []).map((f) => `${s.name}: ${f}`)));
+	const need = $derived((Number(maxOpen) || 0) * services.length * (Number(memory) || 0));
+	const have = $derived(settings.server_memory_bytes && (settings.server ?? '') === server ? Math.round(settings.server_memory_bytes / MB) : 0);
+	const unprotected = $derived(!loginUser && services.some((s) => s.has_address && !s.has_login));
+
+	async function show(s: string) {
+		secret = s;
+		kept = false;
+		await tick();
+		document.getElementById('pv-secret-h')?.focus();
+	}
+
+	/** One save at a time; each asks for a fresh code when the last one is old. */
+	async function run(saying: string, fn: () => Promise<void>) {
+		if (busy) return;
+		busy = true;
+		say(saying);
+		try {
+			await fn();
+		} catch (e) {
+			await failure(e, 'Nothing was saved.');
+		} finally {
+			busy = false;
+		}
+	}
+
+	function input(): PreviewSettingsInput {
+		const list: PreviewVariable[] = [];
+		for (const v of variables) {
+			const at = { service: v.service, name: v.name, secret: v.secret, build: v.secret && v.build };
+			if (v.value) list.push({ ...at, value: v.value });
+			else if (v.stored && !v.drop) list.push({ ...at, keep: true });
+		}
+		const git = provider !== 'github';
+		return {
+			project: settings.project,
+			enabled,
+			provider,
+			repository: repository.trim(),
+			...(git ? { credential, status_credential: statusCredential } : {}),
+			compose_path: composePath.trim(),
+			server,
+			base_domain: baseDomain.trim(),
+			use_wildcard: !forks && useWildcard,
+			shared_site_ok: !forks && sharedSiteOK,
+			forks,
+			max_open: Number(maxOpen) || 0,
+			max_age_days: Number(maxAge) || 0,
+			memory_mb: Number(memory) || 0,
+			cpus_milli: Number(cpus) || 0,
+			variables: list,
+			seed: server ? [] : seed,
+			login_user: loginUser.trim(),
+			login_password: loginUser.trim() ? loginPassword : ''
+		};
+	}
+
+	async function save(e: Event) {
+		e.preventDefault();
+		await run('Saving the preview settings…', async () => {
+			const body = input();
+			const out = await withStepUp(() => runAction<PreviewSettingsSaved>('previews.settings_set', body), `to save the preview settings of ${settings.project}`, 'Save settings');
+			loginPassword = '';
+			variables = rows(out);
+			await saved();
+			say(out.enabled ? 'Saved. Previews are on.' : 'Saved. Previews are off.');
+			if (out.hook_secret) await show(out.hook_secret);
+		});
+	}
+
+	async function switchOff() {
+		await run('Switching previews off…', async () => {
+			await withStepUp(() => runAction('previews.settings_set', { project: settings.project, enabled: false }), `to switch previews of ${settings.project} off`, 'Switch off');
+			enabled = false;
+			await saved();
+			say('Previews are off. Open previews run until close or age.');
+		});
+	}
+
+	async function resetHook() {
+		const ok = await confirmDialog?.ask({
+			title: 'Replace the webhook secret?',
+			lines: ['The old secret stops working at once. The new one has to be saved at your git host.'],
+			confirm: 'Replace secret',
+			danger: true
+		});
+		if (!ok) return say('Cancelled. The secret was not replaced.');
+		await run('Replacing the secret…', async () => {
+			const out = await withStepUp(() => runAction<HookReset>('previews.hook_reset', { project: settings.project }), 'to replace the webhook secret', 'Replace secret');
+			say('Secret replaced. It is shown once: save it now.');
+			await show(out.secret);
+		});
+	}
+
+	function addVariable() {
+		const name = added.name.trim();
+		if (!name || !added.service) return say('Choose a service and type the name of the variable.');
+		if (variables.some((v) => v.service === added.service && v.name === name)) return say(`${name} is in the list already.`);
+		variables.push({ service: added.service, name, value: '', secret: true, build: false, stored: false, storedSecret: false, lost: false, drop: false });
+		added.name = '';
+		say(`${name} added for ${added.service}. Give it a value.`);
+	}
+</script>
+
+<svelte:window onbeforeunload={beforeUnload} />
+<ConfirmDialog bind:this={confirmDialog} />
+
+<Card landmark={false} id="c-pv-settings" title="Preview settings" testid="card-preview-settings">
+	{#if settings.notice}<p class="note">{settings.notice}</p>{/if}
+	{#if secret}
+		<fieldset aria-labelledby="pv-secret-h" data-testid="preview-secret">
+			<h3 id="pv-secret-h" tabindex="-1">Webhook secret</h3>
+			<p class="warn"><StatusIcon name="warn" /> You will not see this again. Save it at your git host now.</p>
+			<p><code class="brk">{secret}</code></p>
+			<div class="actions"><button type="button" onclick={async () => say((await copyText(secret!)) ? 'Secret copied.' : 'Could not copy. Select the text and copy it yourself.')}>Copy secret</button></div>
+			<p><label class="chk"><input type="checkbox" bind:checked={kept} /> I have saved the secret</label></p>
+			{#if kept}<div class="actions"><button type="button" onclick={() => ((secret = null), say('Secret hidden. It cannot be shown again.'))}>Hide the secret</button></div>{/if}
+		</fieldset>
+	{/if}
+	{#if settings.hook}
+		<h3>Webhook</h3>
+		<p>At your git host, add a webhook with the address <code class="brk" data-testid="preview-hook">{webhookUrl(settings.hook.path)}</code> and the events for merge requests or pull requests, new commits included. GitLab: paste the secret into "Secret token" (not a signing token). Gitea or Forgejo: into "Secret". Use the https address with certificate checks (SSL verification) on: the secret travels in every delivery.</p>
+		<p>{settings.hook.has_secret ? (settings.hook.last_used_at ? `Last delivery ${absolute(settings.hook.last_used_at)}.` : 'No delivery has arrived yet.') : 'No secret is stored: save the settings again, or replace the secret.'}</p>
+		<div class="actions"><button type="button" onclick={resetHook} aria-disabled={busy ? 'true' : undefined}>Replace secret</button></div>
+	{/if}
+
+	<form onsubmit={save} novalidate>
+		<p><label class="chk"><input type="checkbox" bind:checked={enabled} /> Previews are on</label></p>
+
+		<fieldset>
+			<legend>Repository</legend>
+			<div class="field">
+				<label for="pv-provider">Git host</label>
+				<select id="pv-provider" bind:value={provider}>
+					<option value="github">GitHub</option>
+					<option value="gitlab">GitLab</option>
+					<option value="gitea">Gitea or Forgejo</option>
+				</select>
+			</div>
+			<Field id="pv-repository" label="Repository" hint={provider === 'github' ? 'https://github.com/owner/name, or owner/name.' : 'https://host/owner/name.'} bind:value={repository} />
+			{#if provider === 'github'}
+				<p class="hint">The GitHub App fetches and reports. An app connected before previews existed needs the permission Pull requests (read) and the event Pull request, and each installation has to accept it.</p>
+			{:else}
+				<p class="hint">A bot with an ordinary name is not recognised as one here.</p>
+				{#each [['pv-credential', 'Token that fetches'], ['pv-status', 'Token that sends commit statuses (another one)']] as [id, label] (id)}
+					<div class="field">
+						<label for={id}>{label}</label>
+						<select {id} value={id === 'pv-credential' ? credential : statusCredential} onchange={(e) => (id === 'pv-credential' ? (credential = e.currentTarget.value) : (statusCredential = e.currentTarget.value))}>
+							<option value="">None</option>
+							{#each tokens as t (t.name)}<option value={t.name}>{t.name}</option>{/each}
+						</select>
+					</div>
+				{/each}
+			{/if}
+			<Field id="pv-compose" label="Compose file (optional)" hint="Its path in the repository. Empty: the project's services as they are." bind:value={composePath} />
+		</fieldset>
+
+		<fieldset>
+			<legend>Where and at which address</legend>
+			<div class="field">
+				<label for="pv-server">Server</label>
+				<select id="pv-server" bind:value={server}>
+					<option value="">This server</option>
+					{#each [...new Set([...servers, ...(server ? [server] : [])])] as name (name)}<option value={name}>{name}</option>{/each}
+				</select>
+			</div>
+			<Field id="pv-domain" label="Domain for previews" hint="For example preview.example.com. Its DNS needs a wildcard record to the server." bind:value={baseDomain} />
+			<p><label class="chk"><input type="checkbox" bind:checked={forks} /> Previews for pull requests from forks and bots, each approved by an administrator</label></p>
+			{#if forks}
+				<p class="hint">Forks need an enrolled server that holds nothing but previews. ServerDock cannot see containers on that server that it did not start. A stranger's code would run beside them, and previews of your own branches there run beside forks' code.</p>
+			{:else}
+				<p><label class="chk"><input type="checkbox" bind:checked={useWildcard} /> Use the stored wildcard certificate of that domain</label></p>
+				<p class="hint">Without it each name gets a certificate of its own, which counts toward Let's Encrypt's weekly limit.</p>
+				<p><label class="chk"><input type="checkbox" bind:checked={sharedSiteOK} /> I accept that code in a preview can read and set cookies of the panel or an app under the same domain</label></p>
+				<p class="hint">Only needed when the domain is shared. A domain of its own avoids it.</p>
+			{/if}
+		</fieldset>
+
+		<fieldset>
+			<legend>Limits</legend>
+			<Field id="pv-max" label="Previews open at once (1 to 20)" inputmode="numeric" bind:value={maxOpen} />
+			<Field id="pv-age" label="Days after the last push before removal (1 to 90)" inputmode="numeric" bind:value={maxAge} />
+			<Field id="pv-memory" label="Memory per container, MB" inputmode="numeric" bind:value={memory} />
+			<Field id="pv-cpus" label="Processor per container, thousandths of a core" inputmode="numeric" bind:value={cpus} />
+			<p data-testid="preview-need">
+				{maxOpen} previews × {services.length} {services.length === 1 ? 'service' : 'services'} × {memory} MB: up to {size(need)}.{#if have}{' '}This server has {size(have)}.{/if}
+				{#if have && need > have}{' '}<strong>That is more than it has.</strong>{/if}
+			</p>
+		</fieldset>
+
+		<fieldset>
+			<legend>Variables of previews</legend>
+			<p class="hint">No value of the project is copied. A variable left empty is not set. A secret is never given to a fork. Write {'{{db.NAME}}'} for a variable of the preview's own database service db.</p>
+			<p>Commands are copied: put no secret in them.</p>
+			{#each variables as v (`${v.service}\n${v.name}`)}
+				<div class="field" role="group" aria-label="{v.name} of {v.service}">
+					<p class="brk"><strong>{v.name}</strong> of {v.service}{#if v.lost}: <StatusIcon name="warn" /> the stored value was lost with the master key, give it again{:else if v.stored}: a value is stored{/if}</p>
+					<label for="pv-v-{v.service}-{v.name}">Value of {v.name} ({v.service})</label>
+					<input id="pv-v-{v.service}-{v.name}" type={v.secret ? 'password' : 'text'} autocomplete="off" data-1p-ignore data-lpignore="true" bind:value={v.value} />
+					<label class="chk"><input type="checkbox" bind:checked={v.secret} disabled={v.storedSecret && v.stored && !v.value} /> Secret<span class="sr"> ({v.name}, {v.service})</span></label>
+					{#if v.secret}<label class="chk"><input type="checkbox" bind:checked={v.build} /> Also for builds<span class="sr"> ({v.name}, {v.service})</span></label>{/if}
+					{#if v.stored}<label class="chk"><input type="checkbox" bind:checked={v.drop} /> Remove the stored value<span class="sr"> ({v.name}, {v.service})</span></label>{/if}
+				</div>
+			{:else}
+				<p>The project uses no variable.</p>
+			{/each}
+			{#if services.length}
+				<div class="field">
+					<label for="pv-add-service">Another variable, for</label>
+					<select id="pv-add-service" bind:value={added.service}>
+						{#each services as s (s.name)}<option value={s.name}>{s.name}</option>{/each}
+					</select>
+				</div>
+				<Field id="pv-add-name" label="Its name" bind:value={added.name} />
+				<div class="actions"><button type="button" onclick={addVariable}>Add variable</button></div>
+			{/if}
+			{#if files.length}<p>Config files are not copied, because they often hold credentials: {files.join(', ')}.</p>{/if}
+		</fieldset>
+
+		{#if databases.length}
+			<fieldset>
+				<legend>Database data</legend>
+				<p class="hint">A preview's database starts empty.</p>
+				{#if server}
+					<p class="hint">A copy of production's data is only possible on this server.</p>
+				{:else}
+					{#each databases as d (d.name)}
+						<p><label class="chk"><input type="checkbox" value={d.name} bind:group={seed} /> Start {d.name} with the newest backup that was read back</label></p>
+					{/each}
+					<p class="hint">Everyone who can push a branch can read this data. The app may write to real customers, for example by e-mail. A copy needs a login.</p>
+				{/if}
+			</fieldset>
+		{/if}
+
+		<fieldset>
+			<legend>Login</legend>
+			<p class="hint">For addresses whose service has no login of its own. Recommended.</p>
+			<Field id="pv-user" label="User name (empty: no login)" bind:value={loginUser} autocomplete="off" />
+			<Field id="pv-password" label="Password" type="password" noManager hint={settings.login_user ? 'Leave empty to keep the stored one.' : undefined} bind:value={loginPassword} />
+			{#if unprotected}<p data-testid="preview-open"><StatusIcon name="warn" /> Without a login, previews are open to everyone who knows the address.</p>{/if}
+		</fieldset>
+
+		<div class="actions">
+			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save settings</button>
+			{#if settings.configured && settings.enabled}<button type="button" onclick={switchOff} aria-disabled={busy ? 'true' : undefined}>Switch previews off</button>{/if}
+		</div>
+	</form>
+</Card>
