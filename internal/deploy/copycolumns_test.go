@@ -19,7 +19,7 @@ var copyColumns = map[string]map[string]string{
 	"services": {
 		"id": reset, "project_id": reset, "name": copied, "image_ref": copied, "container_port": copied, "public_port": noted,
 		"health_kind": copied, "health_path": copied, "health_timeout_s": copied, "health_passes": copied, "strategy": copied,
-		"drain_s": copied, "stop_grace_s": copied, "replicas": copied, "processes_json": copied, "static_json": copied,
+		"drain_s": copied, "stop_grace_s": copied, "replicas": copied, "processes_json": copied, "static_json": copied, "config_file_off": copied,
 		"active_deploy_id": reset, "needs_attention": reset, "created_at": reset,
 		"updated_at": reset, "last_oom_at": reset, "last_oom_deploy_id": reset, "env_version_id": reset, "env_lost": reset,
 		"memory_mb": copied, "cpus_milli": copied, "no_new_privileges": copied, "command_json": copied, "keep_versions": copied,
@@ -116,7 +116,7 @@ func TestCopiedColumnsKeepTheirValue(t *testing.T) {
 	mustExec(t, c.st, `UPDATE git_sources SET status_provider = 'gitea', status_credential_id = 7, dockerfile = 'D', context_dir = 'sub', config_path = 'ops/serverdock.toml' WHERE service_id = ?`, web)
 	mustExec(t, c.st, `UPDATE databases SET restore_test_days = 7`)
 	mustExec(t, c.st, `UPDATE services SET health_kind = 'http', health_path = '/up', health_timeout_s = 99, health_passes = 4, drain_s = 11, stop_grace_s = 12,
-		cpus_milli = 300, no_new_privileges = 1, keep_versions = 7, run_json = '{"user":"1000"}', before_deploy_json = '{"command":["a"],"timeout_s":5}', after_deploy_json = '{"command":["b"],"timeout_s":5}' WHERE id = ?`, web)
+		cpus_milli = 300, no_new_privileges = 1, keep_versions = 7, config_file_off = 1, run_json = '{"user":"1000"}', before_deploy_json = '{"command":["a"],"timeout_s":5}', after_deploy_json = '{"command":["b"],"timeout_s":5}' WHERE id = ?`, web)
 	out, err := c.clone(adminActor(), m{"from": cloneMe, "to": "staging", "secrets": "copy"})
 	if err != nil {
 		t.Fatal(err)
