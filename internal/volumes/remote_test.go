@@ -172,3 +172,34 @@ func TestEnrolledAgentErrorIsCleaned(t *testing.T) {
 		t.Errorf("the reason: %q", e)
 	}
 }
+
+// slow is an agent on a slow link: it sends everything, over several windows of the check.
+type slow struct{ *fakeAgent }
+
+type chunked struct{ r io.Reader }
+
+func (c chunked) Read(b []byte) (int, error) {
+	time.Sleep(5 * time.Millisecond)
+	return c.r.Read(b[:min(len(b), 512)])
+}
+
+func (s slow) VolumeOut(ctx context.Context, a agentops.VolumeOutArgs, consume func(io.Reader) error) (agentops.VolumeStreamResult, error) {
+	return s.fakeAgent.VolumeOut(ctx, a, func(r io.Reader) error { return consume(chunked{r}) })
+}
+
+// A slow transfer that stays above the floor is not ended.
+func TestSlowServerAboveTheFloorFinishes(t *testing.T) {
+	g := newRig(t)
+	g.target()
+	far, _ := g.onServer(true, nil)
+	far.files = map[string]string{"big": strings.Repeat("x", 100<<10)}
+	g.d.Server = func(context.Context, int64) (Ops, bool, func(), error) { return slow{far}, true, func() {}, nil }
+	g.d.minRate, g.d.rateOver = 4<<10, 200*time.Millisecond
+	start := time.Now()
+	if err := g.copyNow(ModeStop); err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(start) < 2*g.d.rateOver {
+		t.Error("the copy was too quick to pass a window")
+	}
+}

@@ -177,7 +177,30 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	}
 	backup, _, _ = lastBackup()
 
-	// 5. The agent is killed during a restore: the restore fails, and the next one works.
+	// 5. ServerDock ends during a restore: what it left on the server goes with the next sync,
+	// and the next restore works (step 6 runs one).
+	var reads atomic.Int32
+	release = make(chan struct{})
+	front.Store(func(q *http.Request) {
+		if q.Method == http.MethodGet && strings.Contains(q.URL.Path, "/volumes/") && reads.Add(1) == 1 {
+			select {
+			case <-release:
+			case <-q.Context().Done():
+			case <-time.After(time.Minute):
+			}
+		}
+	})
+	restore(backup)
+	r.waitFor("the restore reads the copy", 2*time.Minute, func() bool { return reads.Load() > 0 })
+	r.stopHub()
+	close(release)
+	front.Store(func(*http.Request) {})
+	r.startHub()
+	r.waitSynced(server, 2*time.Minute)
+	running(restored)
+	r.waitFor("the cut restore's volume removed", 2*time.Minute, func() bool { return len(volumes()) == 2 })
+
+	// 6. The agent is killed during a restore: the restore fails, and the next one works.
 	var gets atomic.Int32
 	release = make(chan struct{})
 	front.Store(func(q *http.Request) {
@@ -207,7 +230,7 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	// What the cut restore left is gone; the volume in use, the kept one and the new one stay.
 	r.waitFor("three volumes", time.Minute, func() bool { return len(volumes()) == 3 })
 
-	// 6. The kept volume goes only when asked, and only it.
+	// 7. The kept volume goes only when asked, and only it.
 	r.admin.reauth()
 	r.admin.mustConfirm("volumes.remove_kept", ref, map[string]any{"service": ref, "spare": kept})
 	if got := volumes(); len(got) != 2 || strings.Contains(strings.Join(got, " ")+" ", orig+" ") {
