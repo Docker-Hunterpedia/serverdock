@@ -113,7 +113,7 @@ func TestRealBuildKitArchivesAreTaken(t *testing.T) {
 			kinds = layerTypes(archive)
 			window = max(window, zstdWindow(t, archive))
 			// The whole load: the check, ServerDock's own metadata and the id Docker reports.
-			if _, err := Load(ctx, c, bytes.NewReader(archive), LoadOptions{Ref: tag, Arch: runtime.GOARCH, Unpack: unpackLayer, Free: oneGBKept}); err != nil {
+			if _, err := Load(ctx, c, bytes.NewReader(archive), LoadOptions{Ref: tag, Arch: runtime.GOARCH, Unpack: UnpackLayer, Free: oneGBKept}); err != nil {
 				t.Fatalf("base %s, step %s: %v", base, last, err)
 			}
 		}

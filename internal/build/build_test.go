@@ -550,7 +550,7 @@ func imageTar(tag string, extra ...string) string {
 }
 
 func newTestBuilder(f *fakeDocker, pol netpolicy.Policy) *Builder {
-	return New(Config{Docker: f, Instance: "inst", Free: roomy,
+	return New(Config{Docker: f, Instance: "inst", Free: roomy, Unpack: UnpackLayer,
 		Settings: func(context.Context) (Settings, error) { return Defaults(), nil },
 		Policy:   func(context.Context) (netpolicy.Policy, bool, error) { return pol, true, nil },
 		idleStop: 50 * time.Millisecond, readyWait: time.Second, userNSRestricted: func() bool { return false }})
@@ -676,7 +676,7 @@ func TestPrecheckRefusesBlockedAnswers(t *testing.T) {
 	}
 	// An incomplete view of this host's networks fails closed.
 	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n"}
-	b := New(Config{Docker: f, Instance: "inst", Policy: func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, false, nil }, readyWait: time.Second})
+	b := New(Config{Docker: f, Instance: "inst", Unpack: UnpackLayer, Policy: func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, false, nil }, readyWait: time.Second})
 	if _, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil); err == nil {
 		t.Fatal("an incomplete policy let the build run")
 	}
@@ -796,7 +796,7 @@ func TestCancelDuringBuild(t *testing.T) {
 func TestSettingsChangeRecreatesTheBuilder(t *testing.T) {
 	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3")}
 	set := Defaults()
-	b := New(Config{Docker: f, Instance: "inst", Free: roomy, Settings: func(context.Context) (Settings, error) { return set, nil },
+	b := New(Config{Docker: f, Instance: "inst", Free: roomy, Unpack: UnpackLayer, Settings: func(context.Context) (Settings, error) { return set, nil },
 		Policy: func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, true, nil }, readyWait: time.Second, idleStop: time.Hour})
 	if _, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil); err != nil {
 		t.Fatal(err)

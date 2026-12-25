@@ -46,6 +46,9 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if err != nil {
 		return Result{}, &Failure{Code: CodeBuild, Msg: "the build settings are not valid: " + agent.CleanText(err.Error(), 200)}
 	}
+	if req.Sink == nil && b.cfg.Unpack == nil {
+		return Result{}, &Failure{Code: CodeBuilder, Msg: "this builder only sends images: it loads none"}
+	}
 	set := Defaults()
 	if b.cfg.Settings != nil {
 		if s, err := b.cfg.Settings(ctx); err == nil {
@@ -55,8 +58,11 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if req.Preview != nil {
 		set.CacheMB = min(set.CacheMB, PreviewCacheMB)
 	}
-	bctx, cancel := context.WithTimeoutCause(ctx, time.Duration(set.TimeoutS)*time.Second, errBuildTimeout)
-	defer cancel()
+	timeout := time.Duration(set.TimeoutS) * time.Second
+	bctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	clock := time.AfterFunc(timeout, func() { cancel(errBuildTimeout) })
+	defer clock.Stop()
 
 	onStage(StageBuilder)
 	// Registered before the builder is taken, so that it runs after the builder is given
@@ -152,8 +158,12 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 	// buildctl writes the image tar to stdout: it is piped straight into Load, which
 	// refuses any image name but this build's tag before the archive ends (no file, no
-	// buffering beyond the pipe). The load has its own deadline.
-	lctx, lcancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(set.TimeoutS)*time.Second+LoadMargin)
+	// buffering beyond the pipe), or into the request's Sink. The load has its own deadline.
+	bound := timeout + LoadMargin
+	if req.Sink != nil {
+		bound = timeout + LoadMaxTime + LoadMargin
+	}
+	lctx, lcancel := context.WithTimeout(context.WithoutCancel(ctx), bound)
 	defer lcancel()
 	stop := context.AfterFunc(ctx, lcancel) // a cancel of the job still ends the load
 	defer stop()
@@ -164,7 +174,20 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 	loaded := make(chan loadRes, 1)
 	go func() {
-		id, err := Load(lctx, b.cfg.Docker, rawR, LoadOptions{Ref: req.Tag, Arch: runtime.GOARCH, Unpack: unpackLayer, Free: b.cfg.Free,
+		if req.Sink != nil {
+			// A sink that waits for more is woken by the end of the load's context.
+			unhook := context.AfterFunc(lctx, func() { rawR.CloseWithError(context.Cause(lctx)) })
+			defer unhook()
+			id, err := req.Sink(lctx, rawR)
+			if err != nil {
+				rawR.CloseWithError(err)
+			} else {
+				_, _ = io.Copy(io.Discard, rawR)
+			}
+			loaded <- loadRes{id, err}
+			return
+		}
+		id, err := Load(lctx, b.cfg.Docker, rawR, LoadOptions{Ref: req.Tag, Arch: runtime.GOARCH, Unpack: b.cfg.Unpack, Free: b.cfg.Free,
 			Unwatched: unwatched(log), Interrupt: func(cause error) { rawR.CloseWithError(cause) }})
 		if NameMayAppear(err) {
 			log.Line("== note: Docker may still finish loading; if " + req.Tag + " appears, remove it with docker image rm")
@@ -180,7 +203,12 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		}
 		loaded <- loadRes{id, err}
 	}()
-	code, err := b.start(bctx, eid, rawW, log)
+	var out io.Writer = rawW
+	if req.Sink != nil {
+		// The sending has limits of its own: the build's clock ends at the archive's first byte.
+		out = &firstWrite{w: rawW, f: func() { clock.Stop() }}
+	}
+	code, err := b.start(bctx, eid, out, log)
 	log.Flush()
 	if err != nil || code != 0 {
 		rawW.CloseWithError(errors.New("build failed"))
@@ -217,7 +245,9 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 	rawW.Close()
 	onStage(StageLoad)
-	log.Line("== loading the image into Docker")
+	if req.Sink == nil {
+		log.Line("== loading the image into Docker")
+	}
 	lr := <-loaded
 	if lr.err != nil {
 		if ctx.Err() != nil {
@@ -243,7 +273,10 @@ const failedLoadGrace = 10 * time.Second
 // loadFailure words what Load refused or stopped; nil when err is only the broken stream
 // of a build that failed.
 func loadFailure(err error, log *LogBuffer) *Failure {
+	var sent *Failure // what a sink worded
 	switch {
+	case errors.As(err, &sent):
+		return sent
 	case errors.Is(err, errLabel), errors.Is(err, ErrLoadLabel):
 		return &Failure{Code: CodeBuild, Msg: "the built image carries a serverdock.* label, which ServerDock reserves; remove it from the Dockerfile"}
 	case errors.Is(err, errPlatform), errors.Is(err, ErrLoadPlatform):
@@ -270,6 +303,20 @@ func unwatched(log *LogBuffer) func() {
 		}
 	}
 	return nil
+}
+
+// firstWrite calls f once, before the first write goes on to w.
+type firstWrite struct {
+	w io.Writer
+	f func()
+}
+
+func (w *firstWrite) Write(p []byte) (int, error) {
+	if w.f != nil && len(p) > 0 {
+		w.f()
+		w.f = nil
+	}
+	return w.w.Write(p)
 }
 
 var errBuildTimeout = errors.New("build: the build ran past its time budget")

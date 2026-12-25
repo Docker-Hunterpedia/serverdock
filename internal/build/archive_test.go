@@ -47,7 +47,7 @@ func newArchive(tag, layer, diffID string) testArchive {
 
 // relayImage is the panel's check, as a build on this server runs it.
 func relayImage(ctx context.Context, dst io.Writer, src io.Reader, tag string) error {
-	_, err := relay(ctx, dst, src, relayOptions{Tag: tag, Arch: runtime.GOARCH, Unpack: unpackLayer})
+	_, err := relay(ctx, dst, src, relayOptions{Tag: tag, Arch: runtime.GOARCH, Unpack: UnpackLayer})
 	return err
 }
 

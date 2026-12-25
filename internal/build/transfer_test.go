@@ -84,7 +84,7 @@ func loadArchive() string {
 }
 
 func load(f *loadFake, src io.Reader, change func(*LoadOptions)) (string, error) {
-	o := LoadOptions{Ref: loadTag, Arch: runtime.GOARCH, Unpack: unpackLayer, Free: roomy}
+	o := LoadOptions{Ref: loadTag, Arch: runtime.GOARCH, Unpack: UnpackLayer, Free: roomy}
 	if change != nil {
 		change(&o)
 	}
@@ -237,5 +237,24 @@ func TestImageDirs(t *testing.T) {
 	containerdConfig = t.TempDir() // cannot be read as a file
 	if _, err := imageDirs(system); err == nil {
 		t.Error("a config that cannot be read was taken as none")
+	}
+}
+
+// The margin kept free is 5 % of the disk, at least 1 GB and at most 5 GB, and the refusal
+// names the figure.
+func TestDiskMargin(t *testing.T) {
+	for total, want := range map[uint64]uint64{0: 1 << 30, 10 << 30: 1 << 30, 40 << 30: 2 << 30, 100 << 30: 5 << 30, 250 << 30: 5 << 30, 4000 << 30: 5 << 30} {
+		if got := diskMargin(total); got != want {
+			t.Errorf("disk of %d GB: keeps %d, want %d", total>>30, got, want)
+		}
+	}
+	o := LoadOptions{Free: func(string) (uint64, uint64, error) { return 4 << 30, 250 << 30, nil }}
+	_, err := (&guard{o: &o}).room([]string{"/x"})
+	if !errors.Is(err, ErrLoadDiskFull) || !strings.Contains(err.Error(), "5.0 GB") {
+		t.Fatalf("err = %v", err)
+	}
+	o.Free = func(string) (uint64, uint64, error) { return 10 << 30, 250 << 30, nil }
+	if room, err := (&guard{o: &o}).room([]string{"/x"}); err != nil || room != 5<<30 {
+		t.Fatalf("10 GB free on a 250 GB disk: room %d, %v", room, err)
 	}
 }

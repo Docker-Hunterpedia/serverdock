@@ -1,8 +1,10 @@
 package build
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"maps"
 	"path"
 	"slices"
@@ -63,9 +65,17 @@ type Request struct {
 	// Preview, when set, makes this a preview's build (plan 0045, C5): a cache of its own,
 	// and a source that is fetched in a run of its own.
 	Preview *Preview
+	// Sink, when set, takes the image archive instead of this server's Docker: it goes to
+	// another server (plan 0045).
+	Sink Sink
 	// exported says that the source is in exportDir now.
 	exported bool
 }
+
+// Sink takes the archive of one build as it is made, and returns the image's id where it
+// went ("" when it does not know it). The archive is complete only when its read ends
+// without an error. A *Failure it returns ends the build with that reason.
+type Sink func(ctx context.Context, archive io.Reader) (imageID string, err error)
 
 // BuildSecret is one secret of a build: the name the Dockerfile mounts it by, and its value.
 type BuildSecret struct{ Name, Value string }

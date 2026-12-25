@@ -101,7 +101,7 @@ func newShareRig(t *testing.T, tag string) *shareRig {
 	t.Cleanup(docker.Close)
 	inst := tag + strings.Repeat("0", 32-len(tag))
 	r := &shareRig{t: t, ctx: ctx, tool: tool, name: "serverdock-buildkit-" + inst[:12]}
-	r.b = New(Config{Docker: docker, Instance: inst, Free: oneGBKept,
+	r.b = New(Config{Docker: docker, Instance: inst, Free: oneGBKept, Unpack: UnpackLayer,
 		Settings: func(context.Context) (Settings, error) {
 			s := Defaults()
 			s.CacheMB, s.MemoryMB = 1024, 512

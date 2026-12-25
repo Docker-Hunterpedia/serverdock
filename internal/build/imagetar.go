@@ -89,9 +89,9 @@ func compressed(first []byte) (isGzip, isZstd bool) {
 	return isGzip, isZstd
 }
 
-// unpackLayer is the panel's unpacker. Nothing an agent runs refers to it, so the slim
+// UnpackLayer is the panel's unpacker. Nothing an agent runs refers to it, so the slim
 // agent's program does not carry the zstd decoder (ADR 0044).
-func unpackLayer(first []byte, r io.Reader) (io.ReadCloser, error) {
+func UnpackLayer(first []byte, r io.Reader) (io.ReadCloser, error) {
 	switch isGzip, isZstd := compressed(first); {
 	case isGzip:
 		zr, err := gzip.NewReader(r)

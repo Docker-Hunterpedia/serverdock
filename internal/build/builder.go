@@ -72,6 +72,11 @@ type Config struct {
 	Policy func(ctx context.Context) (p netpolicy.Policy, complete bool, err error)
 	Log    *slog.Logger
 
+	// Unpack is UnpackLayer on the panel, which checks the layers of what it loads. An agent
+	// leaves it nil and never loads a build: its zstd decoder stays out of the slim agent
+	// (ADR 0044).
+	Unpack unpacker
+
 	// Free reads the free space watched during a load; nil for the real one.
 	Free DiskFree
 

@@ -27,3 +27,7 @@ Save a second token under Settings › Builds, then choose it as the **Status to
 - The status is sent only to the repository's own host (for Bitbucket, its API).
 - Bitbucket needs a link, so a panel domain must be set.
 - A git server on a private address gets no status.
+
+## The processor
+
+An image is built for the processor of the server that runs it. A `FROM` line with `--platform` that names another processor makes the build fail. Remove the `--platform`.

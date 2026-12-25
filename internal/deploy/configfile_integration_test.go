@@ -292,7 +292,7 @@ func TestRealDeployFromAConfigFile(t *testing.T) {
 	t.Cleanup(docker.Close)
 	set := build.Defaults()
 	set.CacheMB, set.MemoryMB = 1024, 512
-	builder := build.New(build.Config{Docker: docker, Instance: g.inst,
+	builder := build.New(build.Config{Docker: docker, Unpack: build.UnpackLayer, Instance: g.inst,
 		Settings: func(context.Context) (build.Settings, error) { return set, nil },
 		Policy:   func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, true, nil }})
 	// The builder's container, network and cache volume, whose names end in the install's id.

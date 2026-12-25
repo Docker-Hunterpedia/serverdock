@@ -68,7 +68,7 @@ var (
 	ErrLoadTooBig   = errors.New("the image archive is larger than 10 GB")
 	ErrLoadTooLong  = errors.New("loading the image took longer than 60 minutes")
 	ErrLoadStalled  = errors.New("the image archive stood still for 60 seconds")
-	ErrLoadDiskFull = errors.New("not enough free disk space: the load was stopped with less than 5 % or 1 GB left")
+	ErrLoadDiskFull = errors.New("not enough free disk space")
 	ErrLoadNoDisk   = errors.New("the free disk space cannot be read, so the image was not loaded")
 	ErrLoadDocker   = errors.New("docker could not load the image")
 	ErrLoadNotExact = errors.New("docker did not load exactly this build's image")
@@ -174,9 +174,8 @@ func (g *guard) start() error {
 	if err == nil {
 		dirs, err = imageDirs(s)
 	}
-	var room uint64
 	if err == nil {
-		room, err = g.room(dirs)
+		_, err = g.room(dirs)
 	}
 	switch {
 	case errors.Is(err, ErrLoadDiskFull):
@@ -186,8 +185,6 @@ func (g *guard) start() error {
 	case err != nil:
 		g.o.Unwatched()
 		return nil
-	case room == 0:
-		return ErrLoadDiskFull
 	}
 	g.dirs = dirs
 	g.ended.Add(1)
@@ -220,7 +217,11 @@ func (g *guard) start() error {
 	return nil
 }
 
-// room is the least a directory has free above the margin kept: the larger of 5 % and 1 GB.
+// diskMargin is what a load leaves free on a disk: 5 % of it, at least 1 GB and at most
+// 5 GB, so that a large disk does not refuse a load while gigabytes are free.
+func diskMargin(total uint64) uint64 { return min(max(total/20, 1<<30), 5<<30) }
+
+// room is the least a directory has free above the margin kept.
 func (g *guard) room(dirs []string) (uint64, error) {
 	least := ^uint64(0)
 	for _, dir := range dirs {
@@ -228,9 +229,9 @@ func (g *guard) room(dirs []string) (uint64, error) {
 		if err != nil {
 			return 0, fmt.Errorf("free space: %w", err)
 		}
-		margin := max(total/20, 1<<30)
-		if free < margin {
-			return 0, ErrLoadDiskFull
+		margin := diskMargin(total)
+		if free <= margin {
+			return 0, fmt.Errorf("%w: a load keeps %.1f GB free on this disk, and no more than that is left", ErrLoadDiskFull, float64(margin)/(1<<30))
 		}
 		least = min(least, free-margin)
 	}

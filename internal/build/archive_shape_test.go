@@ -138,7 +138,7 @@ func FuzzRelayImage(f *testing.F) {
 	f.Add([]byte(packFiles([][2]string{{"index.json", "{"}, {"manifest.json", "[]"}})))
 	f.Fuzz(func(t *testing.T, in []byte) {
 		var out bytes.Buffer
-		_, err := relay(context.Background(), &out, bytes.NewReader(in), relayOptions{Tag: loadTag, Arch: runtime.GOARCH, Unpack: unpackLayer, MaxUnpacked: func() int64 { return 1 << 20 }})
+		_, err := relay(context.Background(), &out, bytes.NewReader(in), relayOptions{Tag: loadTag, Arch: runtime.GOARCH, Unpack: UnpackLayer, MaxUnpacked: func() int64 { return 1 << 20 }})
 		got := entriesOf(out.String())
 		if err != nil {
 			if got["index.json"] != "" || got["manifest.json"] != "" {
