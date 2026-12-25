@@ -1016,3 +1016,76 @@ func TestDeliveryAndBuilderCodes(t *testing.T) {
 		t.Fatalf("%s %q", code, reason)
 	}
 }
+
+// A recorded commit built under another app's name: what follows is queued once after a good
+// build and never after another end, no commit status is owed, and a commit that may be gone
+// is named.
+func TestBuildRecorded(t *testing.T) {
+	ctx := context.Background()
+	b := newBuildRig(t)
+	commit := strings.Repeat("c", 40)
+	b.createGit("web", m{"deploy": true})
+	b.createGit("moved", nil)
+	id := func(name string) (n int64) {
+		if err := b.st.R.QueryRow(`SELECT id FROM services WHERE name = ?`, name).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	web, moved := id("web"), id("moved")
+	mustExec(t, b.st, `UPDATE builds SET status = 'succeeded', commit_sha = ? WHERE service_id = ?`, commit, web)
+	call := actions.Call{Actor: adminActor()}
+	var followed []Built
+	b.e.FollowUps = map[string]FollowUp{"move": func(_ context.Context, _ *sql.Tx, next jobs.BuildNext, built Built) error {
+		if next.ID != 5 {
+			t.Errorf("next %+v", next)
+		}
+		followed = append(followed, built)
+		return nil
+	}}
+	next := jobs.BuildNext{Kind: "move", ID: 5}
+	for name, err := range map[string]error{
+		"a commit never built": b.e.BuildRecorded(ctx, call, web, strings.Repeat("d", 40), moved, next),
+		"no commit":            b.e.BuildRecorded(ctx, call, web, "", moved, next),
+		"an unknown kind":      b.e.BuildRecorded(ctx, call, web, commit, moved, jobs.BuildNext{Kind: "other"}),
+	} {
+		if err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	queue := func() (job int64) {
+		if err := b.e.BuildRecorded(ctx, call, web, commit, moved, next); err != nil {
+			t.Fatal(err)
+		}
+		var status sql.NullString
+		if err := b.st.R.QueryRow(`SELECT job_id, status_repo FROM builds WHERE service_id = ? ORDER BY id DESC LIMIT 1`, moved).Scan(&job, &status); err != nil || status.Valid {
+			t.Fatalf("%v %v", status, err)
+		}
+		return job
+	}
+	reason := func(job int64) (s string) {
+		if err := b.st.R.QueryRow(`SELECT ifnull(reason, '') FROM builds WHERE job_id = ?`, job).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	b.fb.err = &build.Failure{Code: build.CodeBuild, Msg: "not our ref"}
+	job := queue()
+	_ = b.runJob(job)
+	if len(followed) != 0 || !strings.Contains(reason(job), "recorded commit "+commit[:12]) {
+		t.Fatalf("after a failed build: %d, %q", len(followed), reason(job))
+	}
+	b.fb.err = nil
+	job = queue()
+	if err := b.runJob(job); err != nil {
+		t.Fatal(err)
+	}
+	_ = b.runJob(job) // run again after a restart: the build has ended
+	var deploys int
+	if err := b.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE service_id = ?`, moved).Scan(&deploys); err != nil {
+		t.Fatal(err)
+	}
+	if len(followed) != 1 || followed[0].Service != moved || deploys != 0 {
+		t.Fatalf("%+v, %d deploys", followed, deploys)
+	}
+}

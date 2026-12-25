@@ -326,7 +326,12 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		var bf *build.Failure
 		if errors.As(err, &bf) {
 			left = bf.Left
-			return fail(bf.Code, bf.Msg)
+			msg := bf.Msg
+			// A recorded commit may have left the repository since: the failure names it.
+			if next, nerr := e.buildNext(context.WithoutCancel(ctx), in.Job); nerr == nil && next != nil && bf.Code == build.CodeBuild && len(b.commit) >= 12 {
+				msg = "the recorded commit " + b.commit[:12] + " was not built (is it still in the repository?): " + msg
+			}
+			return fail(bf.Code, msg)
 		}
 		if ctx.Err() != nil {
 			return fail(build.CodeCancelled, "the build was stopped")
@@ -353,8 +358,12 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	// Whatever else was to follow the build must never turn into an ordinary deploy.
 	if next, err := e.buildNext(ctx, in.Job); err != nil {
 		return fail("deploy_not_queued", "the image was built, but what follows it could not be read")
-	} else if next != nil {
-		return fail("deploy_not_queued", "the image was built, but what follows this build is not built yet")
+	} else if next != nil && next.Kind != NextDeploy {
+		if err := e.followUp(b, *next, res, log); err != nil {
+			e.Log.Warn("what follows a build could not be queued", "build", b.id, "err", agent.CleanText(err.Error(), 200))
+			return fail("deploy_not_queued", "the image was built, but what follows this build could not be queued")
+		}
+		return RunBuildOut{Build: b.number, Status: "succeeded"}, nil
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
 	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder, preview: in.preview})

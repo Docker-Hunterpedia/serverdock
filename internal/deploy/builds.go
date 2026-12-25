@@ -87,6 +87,9 @@ type BuildEngine struct {
 	svc  *svcDeps
 	live sync.Map // build id -> *build.LogBuffer, while it runs
 
+	// FollowUps queue what follows a good build instead of its deploy, by BuildNext kind.
+	FollowUps map[string]FollowUp
+
 	sendSilence  time.Duration // tests; 0: the default
 	builderLimit time.Duration // tests; 0: the build's time limit and builderMargin
 

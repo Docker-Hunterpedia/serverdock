@@ -2,23 +2,114 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"runtime"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
+// NextDeploy is the BuildNext kind that is the ordinary deploy of what was built.
+const NextDeploy = "deploy"
+
+// FollowUp queues, inside the transaction that records a good build, what was to follow it
+// (plan 0045, for 0046). An error rolls both back.
+type FollowUp func(ctx context.Context, tx *sql.Tx, next jobs.BuildNext, built Built) error
+
+// Built is the image a build made.
+type Built struct {
+	Service      int64
+	Tag, ImageID string
+}
+
+// followUp ends a good build and queues what next says, in one transaction: once, and never
+// after another end.
+func (e *BuildEngine) followUp(b buildRow, next jobs.BuildNext, res build.Result, log *build.LogBuffer) error {
+	run := e.FollowUps[next.Kind]
+	if run == nil {
+		return fmt.Errorf("nothing handles what follows of the kind %q", next.Kind)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		r, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'succeeded', reason_code = NULL, reason = NULL, finished_at = ? WHERE id = ? AND status = 'running'`, e.stamp(), b.id)
+		if err != nil {
+			return err
+		}
+		if n, err := r.RowsAffected(); err != nil || n != 1 {
+			return errors.New("the build is no longer running")
+		}
+		if err := run(ctx, tx, next, Built{Service: b.service, Tag: res.Tag, ImageID: res.ImageID}); err != nil {
+			return err
+		}
+		return e.storeLogTx(ctx, tx, b, log)
+	})
+}
+
+// CheckRecorded asks, without starting anything, whether the recorded commit of the app app
+// can be built for the app newApp: the commit was built, newApp builds from Git, and there
+// is a place for the build and its image (plan 0045).
+func (e *BuildEngine) CheckRecorded(ctx context.Context, app int64, commit string, newApp int64) error {
+	no := func(msg string) error { return &build.Failure{Code: build.CodePrecheck, Msg: msg} }
+	if build.ValidCommit(commit) != nil || commit == "" {
+		return no("the app has no recorded commit to build again")
+	}
+	var built, git bool
+	var server sql.NullString
+	err := e.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM builds WHERE service_id = ?1 AND commit_sha = ?2 AND status = 'succeeded'),
+		EXISTS (SELECT 1 FROM git_sources WHERE service_id = s.id), p.server_name
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?3`, app, commit, newApp).Scan(&built, &git, &server)
+	switch {
+	case err != nil:
+		return no("the apps could not be read")
+	case !built:
+		return no("that commit was never built for this app")
+	case !git:
+		return no("the new app has no Git source to build from")
+	}
+	target, arch := LocalServer(), runtime.GOARCH
+	if server.String != "" {
+		target = RemoteServer(server.String)
+		if arch, err = e.checkTarget(ctx, target); err != nil {
+			return err
+		}
+	}
+	_, err = e.place(ctx, target, arch, false, nil)
+	return err
+}
+
 // BuildRecorded builds the recorded commit of the service app again, for the server of the
-// service newApp and under its name (plan 0045, used by plan 0046). next is what the
-// transaction that ends a good build queues; it goes into the build job's payload
-// (jobs.NewBuild.Next), so that a restart does not lose it. Track 45-C fills this in.
-func (e *BuildEngine) BuildRecorded(ctx context.Context, app int64, commit string, newApp int64, next jobs.BuildNext) error {
-	return errors.New("building for another server is not built yet")
+// service newApp and under its name (plan 0045, used by plan 0046): an ordinary build of
+// newApp, which sends no commit status. next is what the transaction that ends a good build
+// queues; it goes into the build job's payload, so that a restart does not lose it.
+func (e *BuildEngine) BuildRecorded(ctx context.Context, c actions.Call, app int64, commit string, newApp int64, next jobs.BuildNext) error {
+	if next.Kind != NextDeploy && e.FollowUps[next.Kind] == nil {
+		return fmt.Errorf("nothing handles what follows of the kind %q", next.Kind)
+	}
+	if err := e.CheckRecorded(ctx, app, commit, newApp); err != nil {
+		return err
+	}
+	g, ok, err := loadGit(ctx, e.DB.R, newApp)
+	if err != nil || !ok {
+		return errors.New("the new app's source could not be read")
+	}
+	set, err := build.LoadSettings(ctx, e.DB.R)
+	if err != nil {
+		return err
+	}
+	var remote bool
+	if err := e.DB.R.QueryRowContext(ctx, `SELECT p.server_name IS NOT NULL FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, newApp).Scan(&remote); err != nil {
+		return err
+	}
+	_, err = e.Jobs.EnqueueBuild(ctx, jobs.NewBuild{ServiceID: newApp, Ref: g.branch, Commit: commit, Trigger: jobs.TriggerUser, Actor: jobs.ActorOf(c.Actor),
+		TimeoutS: buildJobTimeout(set, remote || buildsElsewhere(ctx, e.DB.R)), Next: &next})
+	return err
 }
 
 // place picks where the build of an app on target, a server with the processor arch, runs
