@@ -315,11 +315,12 @@ func serviceMain(name string, args []string, stdout, stderr io.Writer, do func(c
 	if code, done := parseNoArgs(fs, name, args, stderr); done {
 		return code
 	}
-	if os.Geteuid() != 0 {
-		fmt.Fprintf(stderr, "serverdock %s: this changes the system service, so it needs root. Run: sudo serverdock %s\n", name, name)
+	// Before the check for root: "run it with sudo" would be the wrong advice in that shell.
+	if name == "stop" && refusedInHostShell(stderr, ownProc, name) {
 		return 1
 	}
-	if name == "stop" && refusedInHostShell(stderr, "/proc", name) {
+	if os.Geteuid() != 0 {
+		fmt.Fprintf(stderr, "serverdock %s: this changes the system service, so it needs root. Run: sudo serverdock %s\n", name, name)
 		return 1
 	}
 	env, closeDocker := serviceEnv("/var/lib/serverdock")

@@ -191,11 +191,23 @@ test('Every warning is announced and written; a lost connection never says only 
 	expect(f.sockets, 'no silent reconnect').toBe(1);
 });
 
-test('A database says before the terminal opens what can make it restart', async ({ page, server, admin }) => {
+test('A database says what can make it restart, before and while the terminal is open, and after it', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
+	const f = await fake(page);
 	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', database: true }), live);
 	await open(page, server);
-	await expect(page.getByTestId('terminal')).toContainText('Ending a terminal while a program still runs in it can restart a PostgreSQL database for a moment');
+	await openButton(page).click();
+	await expect.poll(() => f.sent.some((s) => s.type === RESIZE)).toBe(true);
+	await expect(page.getByTestId('terminal-keep')).toHaveText('Stop what you started before you leave: PostgreSQL restarts if a script, a loop or a background program is still running.');
+	f.say(END, JSON.stringify({ reason: 'exited', may_still_run: false }));
+	await expect(page.getByTestId('terminal-end')).toHaveText('The shell exited. If a program was still running, the database may have restarted.');
+});
+
+test('The page acknowledges the output it has taken, or the terminal would stop', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const f = await running(page, server);
+	f.say(DATA, 'y'.repeat(40 * 1024));
+	await expect.poll(() => f.sent.some((s) => s.type === 4)).toBe(true);
 });
 
 test('A connection that went silent is said to be lost, also before the browser notices', async ({ page, server, admin }) => {

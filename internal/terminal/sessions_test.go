@@ -1332,3 +1332,54 @@ func TestTypedBeforeTheShellStarted(t *testing.T) {
 		}
 	}
 }
+
+// A key held down while a shell is looked for does not end the terminal (review L1).
+func TestMuchTypedBeforeTheShellStarted(t *testing.T) {
+	r := newRig(t)
+	gate := make(chan struct{})
+	r.docker.gate = gate
+	l := r.attach()
+	for range 80 {
+		l.b.send(agentops.TTYData, "x")
+	}
+	_, p := l.next(agentops.TTYNotice)
+	if !strings.Contains(string(p), "input_dropped") {
+		t.Errorf("told %s", p)
+	}
+	close(gate)
+	l.echo("x")
+	time.Sleep(200 * time.Millisecond)
+	l.echo("after")
+	l.b.send(agentops.TTYEnd, "")
+	l.wantEnd(terminal.Closed, false)
+}
+
+// A browser that takes nothing any more does not keep a terminal from ending (review S4).
+func TestABrowserThatStalls(t *testing.T) {
+	r := newRig(t)
+	id, _ := r.open("1", "sess-1")
+	p, err := r.claim(id, session(1, "sess-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := newBrowser()
+	b.toPage = make(chan []byte) // nobody reads it: every write waits
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.Run(context.Background(), b)
+	}()
+	b.send(agentops.TTYData, "flood\r")
+	time.Sleep(500 * time.Millisecond)
+	if _, err := r.invoke(admin("2", "other"), "terminal.end", `{"id":"`+id+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the terminal did not end")
+	}
+	if got := r.row(id); got != "ended ended_by_admin 0" {
+		t.Errorf("row %q", got)
+	}
+}

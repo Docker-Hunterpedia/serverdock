@@ -123,6 +123,7 @@ type bridge struct {
 	started atomic.Bool
 	told    atomic.Bool   // a reason to end has been said: nothing more is typed into the shell
 	up      chan struct{} // closed once the shell has started
+	flowing atomic.Bool   // what waited for the shell has been written
 	execID  atomic.Value  // string
 }
 
@@ -368,9 +369,15 @@ func (br *bridge) fromBrowser(ctx context.Context) {
 		case br.input <- inFrame{typ, p}:
 			return true
 		default:
-			br.say(Failed) // more typed or pasted than the program takes
-			return false
 		}
+		// A key held down while the shell is still being looked for is no failure: what
+		// does not fit is dropped and said so (review L1).
+		if !br.flowing.Load() {
+			br.notice(Notice{Warning: WarnDropped})
+			return true
+		}
+		br.say(Failed) // more typed or pasted than the program takes
+		return false
 	}
 	for {
 		msg, err := br.b.Read(ctx)
@@ -450,6 +457,9 @@ func (br *bridge) serve(ctx, actx context.Context, session string, w io.Writer, 
 					_ = agentops.WriteTTYFrame(w, agentops.TTYEnd, nil)
 					return
 				default:
+				}
+				if len(br.input) == 0 {
+					br.flowing.Store(true)
 				}
 				if br.told.Load() && f.typ != agentops.TTYResize {
 					continue

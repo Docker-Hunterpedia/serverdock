@@ -519,6 +519,9 @@ func inHostShell(procDir string, pid int) bool {
 	return false
 }
 
+// ownProc is this machine's /proc; a test puts its own in its place.
+var ownProc = "/proc"
+
 // refusedInHostShell says so and returns true when command would cut off the shell it runs
 // in: it stops the panel, and would be killed halfway.
 func refusedInHostShell(out io.Writer, procDir, command string) bool {

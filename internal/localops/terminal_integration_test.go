@@ -403,7 +403,7 @@ func TestIntegrationTerminalBusyDatabase(t *testing.T) {
 			for typ := byte(0); typ != agentops.TTYEnd; typ, _ = x.frame() {
 			}
 		},
-		"End":  end,
+		"End": end,
 	} {
 		res, err := r.open(t, s, func(x *term) error {
 			x.send(agentops.TTYData, []byte("true\r"))

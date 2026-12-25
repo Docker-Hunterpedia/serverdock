@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ type shellHost struct {
 	live    []string
 	stuck   bool // stopping the shells does nothing
 	answers string
+	onCall  func(line string)
 }
 
 const (
@@ -126,6 +128,9 @@ func (h *shellHost) Run(ctx context.Context, name string, args ...string) ([]byt
 	h.mu.Lock()
 	h.calls = append(h.calls, line)
 	h.mu.Unlock()
+	if h.onCall != nil {
+		h.onCall(line)
+	}
 	for _, f := range h.failCalls {
 		if strings.HasPrefix(line, f) {
 			return nil, errors.New("exit status 1")
@@ -175,6 +180,75 @@ func (h *shellHost) nothingLeft() bool {
 		}
 	}
 	return !h.socket && len(h.live) == 0
+}
+
+// Install and upgrade really write the units of a shell that is on again (review S4).
+func TestInstallAndUpgradeRefreshTheHostShellUnits(t *testing.T) {
+	for _, name := range []string{"upgrade to a newer one", "install again"} {
+		t.Run(name, func(t *testing.T) {
+			h, o := upgradeHost(t)
+			if name == "install again" {
+				o = h.release("0.1.0", "0.1.0")
+			}
+			older := unitHeader + "\nan older text\n"
+			for abs := range hostShellUnits() {
+				if err := os.MkdirAll(h.p(abs[:strings.LastIndexByte(abs, '/')]), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(h.p(abs), []byte(older), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if code, out := h.run(o); code != 0 {
+				t.Fatal(code, out)
+			}
+			for abs, want := range hostShellUnits() {
+				if b, err := os.ReadFile(h.p(abs)); err != nil || string(b) != want {
+					t.Error(abs, err, string(b))
+				}
+			}
+		})
+	}
+}
+
+// The two commands that stop the panel without going through the installer (review S4).
+func TestStopAndRestoreRefuseInsideTheHostShell(t *testing.T) {
+	h := newShellHost(t)
+	fakeProc(h.fakeHost, "0::/system.slice/serverdock-host-shell@0-1.service\n")
+	old := ownProc
+	ownProc = h.p("/proc")
+	t.Cleanup(func() { ownProc = old })
+	for name, run := range map[string]func(out, errs io.Writer) int{
+		"stop": func(out, errs io.Writer) int { return stopMain(nil, out, errs) },
+		"state restore": func(out, errs io.Writer) int {
+			return stateRestore([]string{"restore", "--data", t.TempDir(), "x"}, strings.NewReader(""), false, 0, out, errs)
+		},
+	} {
+		var errs bytes.Buffer
+		if code := run(io.Discard, &errs); code != 1 || !strings.Contains(errs.String(), "not in the shell from the panel") {
+			t.Error(name, code, errs.String())
+		}
+	}
+}
+
+// The permission goes first: nothing new opens while the running shells are ended (review S4).
+func TestHostShellDisableRemovesThePermissionFirst(t *testing.T) {
+	h := newShellHost(t)
+	if code, out := h.cmd("enable", hostShellOpts{User: "ops"}); code != 0 {
+		t.Fatal(out)
+	}
+	asked := 0
+	h.onCall = func(line string) {
+		if strings.Contains(line, "stop") || strings.Contains(line, "disable") {
+			asked++
+			if _, err := h.env.readHostShellConfig(); !errors.Is(err, errShellOff) {
+				t.Error("still permitted at", line, err)
+			}
+		}
+	}
+	if code, out := h.cmd("disable", hostShellOpts{}); code != 0 || asked == 0 {
+		t.Fatal(code, asked, out)
+	}
 }
 
 func TestHostShellEnableStatusDisableTwiceEach(t *testing.T) {

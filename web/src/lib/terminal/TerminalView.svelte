@@ -24,10 +24,14 @@
 		askAgain?: boolean;
 		/** A lost connection may leave a process running: not so for the shell on the server, whose every process ends with it. */
 		lostMayRun?: boolean;
+		/** Shown for as long as a terminal is open. */
+		keep?: string;
+		/** Added to why a terminal ended, when it was open. */
+		after?: string;
 		/** A terminal was opened or is over. */
 		onchange?: () => void;
 	};
-	let { ident, start, closed, askAgain = false, lostMayRun = true, onchange }: Props = $props();
+	let { ident, start, closed, askAgain = false, lostMayRun = true, keep = '', after = '', onchange }: Props = $props();
 
 	let root: HTMLDivElement | undefined = $state();
 	let phase = $state<'closed' | 'opening' | 'open' | 'ended'>('closed');
@@ -313,7 +317,9 @@
 
 	async function finished(e: proto.End) {
 		const never = e.reason === 'not_opened';
-		ended = { text: proto.endText(e), unsure: e.may_still_run, never };
+		// A container that was stopped says enough about what runs in it.
+		const more = after && !never && e.reason !== 'container_stopped' ? ` ${after}` : '';
+		ended = { text: proto.endText(e) + more, unsure: e.may_still_run, never };
 		phase = 'ended';
 		// A question about a terminal that is over has no answer left.
 		confirmDialog?.close();
@@ -447,6 +453,7 @@
 			<button type="button" class="end" onclick={endTerminal} aria-disabled={ending ? 'true' : undefined}>{ending ? 'Ending…' : 'End terminal'}</button>
 		</div>
 		<p class="note">{left}</p>
+		{#if keep}<p class="txt" data-testid="terminal-keep">{keep}</p>{/if}
 		{#if warning}<p class="txt" data-testid="terminal-warning"><StatusIcon name="warn" /> {warning}</p>{/if}
 		<a class="skip" href="#after-terminal">Skip the terminal</a>
 		<figure class="frame">

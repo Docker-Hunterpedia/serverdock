@@ -8,6 +8,8 @@
 	const ctx = useService();
 	const containers = $derived(ctx.service?.instances ?? []);
 	let instance = $state('');
+	// What can make a database restart: said before opening and for as long as the terminal is open.
+	const stopFirst = 'Stop what you started before you leave: PostgreSQL restarts if a script, a loop or a background program is still running.';
 
 	// The page is reused for another app: the chosen container was the one's before.
 	$effect(() => {
@@ -32,10 +34,15 @@
 	{:else if ctx.deploys && !ctx.live}
 		<p class="note">There is no running container: deploy the app first.</p>
 	{:else}
-		<TerminalView ident={ctx.ref} {start}>
+		<TerminalView
+			ident={ctx.ref}
+			{start}
+			keep={ctx.service?.database ? stopFirst : ''}
+			after={ctx.service?.database ? 'If a program was still running, the database may have restarted.' : ''}
+		>
 			{#snippet closed(open, opening)}
 				<p class="txt">A shell inside the app's container, with the app's own user. ServerDock records that you opened this terminal, not what you type. The shell uses the app's own memory limit. Programs you start in the background end with it. It ends after 15 minutes without typing, and after 1 hour at the latest.</p>
-				{#if ctx.service?.database}<p class="txt">Ending a terminal while a program still runs in it can restart a PostgreSQL database for a moment, and every connection to it drops.</p>{/if}
+				{#if ctx.service?.database}<p class="txt">{stopFirst}</p>{/if}
 				{#if containers.length > 1}
 					<p class="pick">
 						<label for="terminal-instance">Container</label>

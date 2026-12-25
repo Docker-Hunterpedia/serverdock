@@ -75,7 +75,7 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		}
 		return 2
 	}
-	if !*rehearse && refusedInHostShell(stderr, "/proc", "state restore") {
+	if !*rehearse && refusedInHostShell(stderr, ownProc, "state restore") {
 		return 1
 	}
 	if fs.NArg() != 1 {

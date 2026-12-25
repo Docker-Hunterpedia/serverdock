@@ -58,7 +58,8 @@
 // Raised to 527 KB for plan 0047 B, the shell on the server (measured 526.9 KB), the same way.
 // Raised to 528 KB for what the reviews of 47-A and 47-B asked for on the terminal and the card (measured 527.6 KB).
 // Raised to 540 KB for block 4 on top of block 2 (measured 539.1 KB).
-// 547 KB with 47-D (skills, log access) and 47-E (Settings > Devices, the service worker) merged too: measured 546.7 KB.
+// 547 KB with 47-D (skills, log access) and 47-E (Settings > Devices, the service worker) merged too: measured 546.7 KB,
+// and 546.9 KB with the code review's warning on a database's terminal.
 export const BUDGET = 547_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
@@ -261,7 +262,8 @@ export const JS_TRACKS = {
 	terminalHost: 3_200,
 	// Block 4 merged with block 2 and with 47-D and 47-E: what they take together beyond their own lines, measured 2.5 KB
 	// (the Devices page was measured on a base that the other tracks have changed; the token page's log access).
-	mergeBlock4: 2_500,
+	// The review's S3 then: what a database says while its terminal is open and after it, +0.2 KB (546.7 -> 546.9 KB).
+	mergeBlock4: 2_700,
 	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
 	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
 	adoptScreens: 11_100,
