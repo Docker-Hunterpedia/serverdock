@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -163,6 +164,13 @@ func TestIntegrationAdoptCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A socket is in the folder: Docker's stream leaves it out without a word.
+	sock, err := net.ListenUnix("unix", &net.UnixAddr{Name: filepath.Join(folder, "sock"), Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock.SetUnlinkOnClose(false)
+	sock.Close()
 	data, nested := r.volume("sd-44d-ops-data"), r.volume("sd-44d-ops-nested")
 	dock(t, "run", "--rm", "--network", "none", "-v", data+":/d", "-v", nested+":/n", "alpine", "sh", "-c",
 		"echo other > /n/theirs && cd /d && echo hi > a && ln a b && ln -s ../out c && chmod 4750 a && mkfifo p && truncate -s 3M sparse && chown 999:998 . && chmod 0700 .")
@@ -210,7 +218,7 @@ func TestIntegrationAdoptCopy(t *testing.T) {
 	if _, err := r.client.AdoptCopy(ctx, files); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.look(files.Volume, "cat sub/a"); got != "in the folder" {
+	if got := r.look(files.Volume, "find . | sort; cat sub/a"); got != ".\n./sub\n./sub/a\nin the folder" {
 		t.Errorf("%q", got)
 	}
 
