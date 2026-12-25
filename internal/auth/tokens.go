@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -50,6 +52,9 @@ type APIToken struct {
 	LastUsedAt time.Time // zero when never used
 	Revoked    bool
 	CanPropose bool
+	// LogProjects are the projects whose logs an AI client with this token may read (plan
+	// 0047); empty: none.
+	LogProjects []string
 	// UploadService is "project/service" of a one-app upload token, "" for another token
 	// and for one whose app is gone (UploadOnly stays).
 	UploadOnly    bool
@@ -99,13 +104,14 @@ func ValidateTokenRequest(name, scope string, days int, canPropose bool) (int, e
 // CreateToken makes a token for the user and returns its secret ONCE. Only the
 // hash is stored.
 func (s *Store) CreateToken(ctx context.Context, userID int64, name, scope string, days int, canPropose bool) (string, APIToken, error) {
-	return s.createToken(ctx, userID, "", name, scope, days, canPropose, "")
+	return s.createToken(ctx, userID, "", name, scope, days, canPropose, "", nil)
 }
 
 // createToken with a publicID writes only while that session still exists: a role change or a
 // sign-out that lands while a request runs must not leave a token behind.
 // uploadService, "project/service", makes a token that may only upload to that app.
-func (s *Store) createToken(ctx context.Context, userID int64, publicID, name, scope string, days int, canPropose bool, uploadService string) (string, APIToken, error) {
+// logProjects makes a read token that may read those projects' logs over MCP (plan 0047).
+func (s *Store) createToken(ctx context.Context, userID int64, publicID, name, scope string, days int, canPropose bool, uploadService string, logProjects []string) (string, APIToken, error) {
 	days, err := ValidateTokenRequest(name, scope, days, canPropose)
 	if err != nil {
 		return "", APIToken{}, err
@@ -116,7 +122,10 @@ func (s *Store) createToken(ctx context.Context, userID int64, publicID, name, s
 	}
 	secret := TokenPrefix + raw
 	now := s.now()
-	t := APIToken{Name: name, Prefix: raw[:prefixLen], Scope: scope, CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour), CanPropose: canPropose}
+	t := APIToken{Name: name, Prefix: raw[:prefixLen], Scope: scope, CreatedAt: now, ExpiresAt: now.Add(time.Duration(days) * 24 * time.Hour), CanPropose: canPropose, LogProjects: logProjects}
+	if err := validateLogProjects(scope, logProjects); err != nil {
+		return "", APIToken{}, err
+	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		if publicID != "" {
 			var live bool
@@ -143,13 +152,24 @@ func (s *Store) createToken(ctx context.Context, userID int64, publicID, name, s
 			}
 			app, t.UploadOnly, t.UploadService = id, true, uploadService
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO api_tokens (user_id, name, prefix, hash, scope, created_at, expires_at, can_propose, upload_only, upload_service_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			userID, name, t.Prefix, hashSecret(secret), scope, now.Unix(), t.ExpiresAt.Unix(), canPropose, t.UploadOnly, app)
+		res, err := tx.ExecContext(ctx, `INSERT INTO api_tokens (user_id, name, prefix, hash, scope, created_at, expires_at, can_propose, upload_only, upload_service_id, can_read_logs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			userID, name, t.Prefix, hashSecret(secret), scope, now.Unix(), t.ExpiresAt.Unix(), canPropose, t.UploadOnly, app, len(logProjects) > 0)
 		if err != nil {
 			return err
 		}
-		t.ID, err = res.LastInsertId()
-		return err
+		if t.ID, err = res.LastInsertId(); err != nil {
+			return err
+		}
+		for _, p := range logProjects {
+			res, err := tx.ExecContext(ctx, `INSERT INTO token_log_projects (token_id, project_id) SELECT ?, id FROM projects WHERE name = ?`, t.ID, p)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				return errors.Join(actions.NotFound("no project %s", agent.CleanText(p, 64)), err)
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return "", APIToken{}, err
@@ -180,6 +200,52 @@ func uploadApp(ctx context.Context, tx *sql.Tx, ref, scope string) (int64, error
 		return 0, actions.Conflict("this service is a database: it takes no upload")
 	}
 	return id, nil
+}
+
+// MaxLogProjects bounds the projects of one token whose logs it may read (plan 0047).
+const MaxLogProjects = 20
+
+func validateLogProjects(scope string, projects []string) error {
+	bad := func(msg string) error { return errors.Join(ErrInvalidToken, errors.New(msg)) }
+	switch {
+	case len(projects) == 0:
+		return nil
+	case scope != "read":
+		return bad("only a token with read scope can read logs")
+	case len(projects) > MaxLogProjects:
+		return bad(fmt.Sprintf("a token reads the logs of at most %d projects", MaxLogProjects))
+	}
+	for i, p := range projects {
+		if p == "" || len(p) > 100 || slices.ContainsFunc(projects[:i], func(q string) bool { return strings.EqualFold(p, q) }) {
+			return bad("name each project once")
+		}
+	}
+	return nil
+}
+
+// LogProjects are the names of the projects whose logs a token may read, as the database says
+// now (plan 0047): none unless the token has the switch and still works and its owner is an
+// administrator who can sign in.
+func (s *Store) LogProjects(ctx context.Context, tokenID int64) ([]string, error) {
+	rows, err := s.st.R.QueryContext(ctx, `SELECT p.name, u.scope FROM api_tokens t JOIN users u ON u.id = t.user_id
+		JOIN token_log_projects l ON l.token_id = t.id JOIN projects p ON p.id = l.project_id
+		WHERE t.id = ? AND t.can_read_logs = 1 AND t.scope = 'read' AND t.revoked_at IS NULL AND t.expires_at > ?
+		AND u.password_hash IS NOT NULL AND u.totp_confirmed_at IS NOT NULL ORDER BY p.name`, tokenID, s.now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name, userScope string
+		if err := rows.Scan(&name, &userScope); err != nil {
+			return nil, err
+		}
+		if RoleOf(userScope) == actions.RoleAdmin {
+			out = append(out, name)
+		}
+	}
+	return out, rows.Err()
 }
 
 // VerifyToken checks a bearer token: well-formed, known, not revoked, not expired,
@@ -232,6 +298,7 @@ func (s *Store) VerifyToken(ctx context.Context, token string) (TokenCheck, erro
 // ListTokens returns the user's tokens, newest first. Never a hash.
 func (s *Store) ListTokens(ctx context.Context, userID int64) ([]APIToken, error) {
 	rows, err := s.st.R.QueryContext(ctx, `SELECT t.id, t.name, t.prefix, t.scope, t.created_at, t.expires_at, t.last_used_at, t.revoked_at, t.can_propose, t.upload_only,
+		COALESCE((SELECT group_concat(p.name, ',') FROM token_log_projects l JOIN projects p ON p.id = l.project_id WHERE l.token_id = t.id AND t.can_read_logs = 1), ''),
 		ifnull((SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = t.upload_service_id), '')
 		FROM api_tokens t WHERE t.user_id = ? ORDER BY t.id DESC`, userID)
 	if err != nil {
@@ -243,10 +310,15 @@ func (s *Store) ListTokens(ctx context.Context, userID int64) ([]APIToken, error
 		var t APIToken
 		var created, expires int64
 		var last, rev sql.NullInt64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Prefix, &t.Scope, &created, &expires, &last, &rev, &t.CanPropose, &t.UploadOnly, &t.UploadService); err != nil {
+		var logs string
+		if err := rows.Scan(&t.ID, &t.Name, &t.Prefix, &t.Scope, &created, &expires, &last, &rev, &t.CanPropose, &t.UploadOnly, &logs, &t.UploadService); err != nil {
 			return nil, err
 		}
 		t.CreatedAt, t.ExpiresAt, t.Revoked = time.Unix(created, 0), time.Unix(expires, 0), rev.Valid
+		if logs != "" {
+			t.LogProjects = strings.Split(logs, ",")
+			slices.Sort(t.LogProjects)
+		}
 		if last.Valid {
 			t.LastUsedAt = time.Unix(last.Int64, 0)
 		}

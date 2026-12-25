@@ -1,0 +1,357 @@
+package deploy
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
+	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
+)
+
+const (
+	aiOwn       = "OwnSecretValue-123"
+	aiNeighbour = "NeighbourSecret-456"
+	aiStampText = "2026-12-23T14:02:00.000000000Z "
+)
+
+// aiSource is this server's agent: each container's output, with Docker's times.
+type aiSource struct {
+	out  map[string]string
+	wins []agent.LogWindow
+	old  bool // an agent without logs/1
+}
+
+func (s *aiSource) LogsWindow(_ context.Context, c string, _ int, w agent.LogWindow) (io.ReadCloser, error) {
+	s.wins = append(s.wins, w)
+	if s.old {
+		return nil, hub.ErrNoPastLogs
+	}
+	return io.NopCloser(strings.NewReader(s.out[c])), nil
+}
+func (s *aiSource) LogsOnce(_ context.Context, c string, _ int) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader(strings.ReplaceAll(s.out[c], aiStampText, ""))), nil
+}
+func (s *aiSource) Logs(ctx context.Context, c string, n int) (io.ReadCloser, error) {
+	return s.LogsOnce(ctx, c, n)
+}
+
+func stamped(lines ...string) string {
+	var b strings.Builder
+	for _, l := range lines {
+		b.WriteString(aiStampText + l + "\n")
+	}
+	return b.String()
+}
+
+type aiRig struct {
+	l   *LiveLogs
+	src *aiSource
+	web string
+}
+
+// newAIRig is a project "p" with the apps web and worker, each with a running container.
+func newAIRig(t *testing.T) *aiRig {
+	t.Helper()
+	st := openStore(t)
+	routes := NewRoutes(st, &fakeProxy{}, nil)
+	ids := map[string]string{"web": strings.Repeat("a", 64), "worker": strings.Repeat("b", 64)}
+	for i, name := range []string{"web", "worker"} {
+		svc := addService(t, st, name)
+		ip := []string{"10.250.0.2", "10.250.0.3"}[i]
+		d := addDeploy(t, st, svc, 1, "succeeded", ip)
+		mustExec(t, st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, d, svc)
+		routes.Track(Container{ID: ids[name], Service: svc, Deploy: d, State: StateRunning, IP: ip})
+	}
+	src := &aiSource{out: map[string]string{}}
+	rd := redact.ForSecrets(aiOwn, aiNeighbour)
+	l := &LiveLogs{DB: st, Routes: routes, Src: src,
+		Secrets:        func(context.Context, int64) (*redact.Redactor, error) { return rd, nil },
+		ProjectSecrets: func(context.Context, string) (*redact.Redactor, error) { return rd, nil }}
+	return &aiRig{l: l, src: src, web: ids["web"]}
+}
+
+func (r *aiRig) search(t *testing.T, app, text string) AILogs {
+	t.Helper()
+	out, err := r.l.AISearch(context.Background(), AISearch{Project: "p", App: app, Text: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func all(o AILogs) string { return strings.Join(o.Lines, "\n") + "\n" + strings.Join(o.Notes, "\n") }
+
+func TestAISearchRemovesSecretsAndAddresses(t *testing.T) {
+	r := newAIRig(t)
+	r.src.out[r.web] = stamped(
+		"own "+aiOwn+" neighbour "+aiNeighbour,
+		"login by someone@example.com from 203.0.113.9:5432 and [2001:db8::17]:80, then fe80::1: refused",
+		"a coloured \x1b[31mOwnSecret\x1b[0mValue-123 secret",
+		"std::fmt at 12:30:45 keeps version 1.2 and aa:bb:cc:dd:ee:ff",
+	)
+	out := r.search(t, "web", "")
+	got := all(out)
+	for _, leak := range []string{aiOwn, aiNeighbour, "someone@", "203.0.113.9", "2001:db8", "fe80::1"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%q left the server:\n%s", leak, got)
+		}
+	}
+	for _, kept := range []string{"web web.1 2026-12-23T14:02:00.000Z own [redacted]", "[email] from [address]:5432", "[[address]]:80", "[address]: refused", "std::fmt at 12:30:45 keeps version 1.2 and aa:bb:cc:dd:ee:ff"} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("%q is missing:\n%s", kept, got)
+		}
+	}
+	if out.Read != 4 || out.Containers != 1 || out.Back.IsZero() {
+		t.Errorf("%+v", out)
+	}
+}
+
+// A secret that stands across a cut, or across the parts Docker makes of a long line, is
+// removed whole, for AI clients and in the panel.
+func TestAISearchCutsAfterItRemoves(t *testing.T) {
+	r := newAIRig(t)
+	split := strings.Repeat("x", dockerPartial-7)
+	r.src.out[r.web] = stamped(
+		strings.Repeat("x", aiLineCut-5)+aiOwn,
+		strings.Repeat("y", MaxLogLine-5)+aiOwn,
+		split+aiOwn[:7]+aiStampText+aiOwn[7:],
+	)
+	got := all(r.search(t, "web", ""))
+	if strings.Contains(got, aiOwn[:4]) {
+		t.Errorf("a part of a secret left:\n%.300s", got)
+	}
+	rc, clean, err := r.l.Open(context.Background(), "p/web", "", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc.Close()
+	if s := clean(strings.Repeat("y", MaxLogLine-5) + aiOwn); strings.Contains(s, aiOwn[:4]) {
+		t.Errorf("the panel cut before it removed: %q", s[len(s)-20:])
+	}
+}
+
+func TestAISearchDropsKeysAndLongBase64(t *testing.T) {
+	r := newAIRig(t)
+	body := strings.Repeat("Ab1+", 16)
+	r.src.out[r.web] = stamped(
+		"MIIEshortTailOfAKey", // the start of its block was before the read
+		"-----END RSA PRIVATE KEY-----",
+		"before",
+		body,
+		"-----BEGIN PRIVATE KEY-----",
+		"short",
+		"and more of it, with words",
+	)
+	out := r.search(t, "web", "")
+	if len(out.Lines) != 1 || !strings.HasSuffix(out.Lines[0], " before") {
+		t.Errorf("%q", out.Lines)
+	}
+}
+
+// A search cannot confirm a secret: the answer to one is the answer to a text that is not there.
+func TestAISearchCannotFindWhatWasRemoved(t *testing.T) {
+	r := newAIRig(t)
+	r.src.out[r.web] = stamped("key="+aiOwn+" for a@example.com at 10.0.0.1", "quiet")
+	absent := r.search(t, "web", "zzzzzz")
+	for _, text := range []string{aiOwn, aiOwn[:6], "a@example.com", "10.0.0.1", "[redacted]", "redacted", "[email]", "[address]", `key=a.*|\[redacted\]`, "key=[redacted]", "key=Own"} {
+		got := r.search(t, "web", text)
+		if all(got) != all(absent) || got.Read != absent.Read || len(got.Lines) != 0 {
+			t.Errorf("%q: %q", text, all(got))
+		}
+	}
+	if got := r.search(t, "web", "KEY="); len(got.Lines) != 1 {
+		t.Errorf("a text beside the secret: %q", all(got))
+	}
+}
+
+func TestAISearchIsBounded(t *testing.T) {
+	r := newAIRig(t)
+	var lines []string
+	for range 600 {
+		lines = append(lines, "line "+strings.Repeat("z", 100))
+	}
+	r.src.out[r.web] = stamped(lines...) + stamped(strings.Repeat("l", aiLongLine+1), "newest") + aiStampText + "cut off mid " + aiOwn[:8]
+	out := r.search(t, "web", "")
+	got := all(out)
+	if len(out.Lines) != aiMaxLines || !strings.HasSuffix(out.Lines[len(out.Lines)-1], "newest") || !strings.Contains(got, "only the newest") ||
+		!strings.Contains(got, "1 lines over 64 KiB") || strings.Contains(got, aiOwn[:8]) {
+		t.Errorf("%d %s", len(out.Lines), got[len(got)-600:])
+	}
+	// One call at a time, over all tokens.
+	r.l.aiBusy.Store(true)
+	_, err := r.l.AISearch(context.Background(), AISearch{Project: "p"})
+	if !errors.Is(err, actions.ErrRateLimited) {
+		t.Errorf("a second call: %v", err)
+	}
+	r.l.aiBusy.Store(false)
+}
+
+func TestAISearchReadsAtMostFourMiB(t *testing.T) {
+	st := openStore(t)
+	routes := NewRoutes(st, &fakeProxy{}, nil)
+	src := &aiSource{out: map[string]string{}}
+	var mb []string
+	for range 1000 {
+		mb = append(mb, "k="+strings.Repeat("w ", 500))
+	}
+	for i := range aiMaxContainers + 1 {
+		name := "app" + string(rune('a'+i))
+		svc := addService(t, st, name)
+		ip := "10.250.1." + string(rune('1'+i%9))
+		d := addDeploy(t, st, svc, 1, "succeeded", ip)
+		mustExec(t, st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, d, svc)
+		routes.Track(Container{ID: name, Service: svc, Deploy: d, State: StateRunning})
+		src.out[name] = stamped(mb...)
+	}
+	l := &LiveLogs{DB: st, Routes: routes, Src: src, ProjectSecrets: func(context.Context, string) (*redact.Redactor, error) { return redact.ForSecrets(aiOwn), nil }}
+	start := time.Now()
+	out, err := l.AISearch(context.Background(), AISearch{Project: "p", Text: "not there"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > aiReadTime {
+		t.Errorf("took %v", d)
+	}
+	got := all(out)
+	if out.Read > aiReadBytes/1000 || !strings.Contains(got, "read in part") || !strings.Contains(got, "was not read") || !strings.Contains(got, "Only 20 of 21") {
+		t.Errorf("read %d: %.500s", out.Read, got)
+	}
+}
+
+func TestAISearchPastTime(t *testing.T) {
+	r := newAIRig(t)
+	until := time.Date(2026, 12, 23, 14, 3, 0, 0, time.UTC)
+	ask := func() (AILogs, error) {
+		return r.l.AISearch(context.Background(), AISearch{Project: "p", App: "web", Until: until})
+	}
+	r.src.out[r.web] = stamped("then")
+	out, err := ask()
+	if err != nil || len(out.Lines) != 1 || r.src.wins[0] != (agent.LogWindow{Until: until.Unix(), Timestamps: true}) {
+		t.Fatalf("%+v %+v %v", out, r.src.wins, err)
+	}
+	for name, c := range map[string]struct{ stream, says string }{
+		"the agent says so":        {agent.LogWindowFullLine + "\n", "Too much output before that time"},
+		"the stream stops":         {stamped("old line", "old line") + aiStampText + "half", "Too much output before that time"},
+		"the agent could not read": {stamped("old line") + "serverdock-agent: log stream failed\n", "no lines are given"},
+	} {
+		r.src.out[r.web] = c.stream
+		out, err := ask()
+		if err != nil || len(out.Lines) != 0 || !strings.Contains(all(out), c.says) {
+			t.Errorf("%s: %+v %v", name, out, err)
+		}
+	}
+	r.src.old, r.src.out[r.web] = true, stamped("now")
+	if _, err := ask(); !errors.Is(err, actions.ErrUnavailable) || !strings.Contains(err.Error(), "cannot look at a past time") {
+		t.Errorf("an old agent: %v", err)
+	}
+	if out := r.search(t, "web", ""); len(out.Lines) != 1 || !strings.HasSuffix(out.Lines[0], "web.1 now") {
+		t.Errorf("an old agent, the output of now: %+v", out)
+	}
+}
+
+func TestLogsFailClosedWithoutSecrets(t *testing.T) {
+	r := newAIRig(t)
+	r.src.out[r.web] = stamped(aiOwn)
+	r.l.ProjectSecrets, r.l.Secrets = nil, nil
+	out := r.search(t, "web", "")
+	if len(out.Lines) != 0 || !strings.Contains(all(out), "could not be read") || len(r.src.wins) != 0 {
+		t.Errorf("%+v", out)
+	}
+	if _, _, err := r.l.Open(context.Background(), "p/web", "", 10); err == nil {
+		t.Error("the panel's live logs without secrets")
+	}
+}
+
+func TestProjectSecretsHoldsEveryAppAndTheReaders(t *testing.T) {
+	st := openStore(t)
+	box := testBox(t, 5)
+	for i, name := range []string{"web", "db"} {
+		c := &cfgRig{rrig: &rrig{t: t, st: st}, box: box}
+		c.svc = addService(t, st, name)
+		c.pointAt(c.envVersion(1, envDocVar{Name: "A", Value: []string{aiOwn, aiNeighbour}[i], Secret: true}, envDocVar{Name: "B", Value: "plain-value-of-" + name}))
+		if name == "db" {
+			sealed, err := box.Seal("database_readers/"+itoa(c.svc)+"/password_enc", []byte("ReaderPassword-789"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustExec(t, st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'postgres', 'a', 'a', 'x')`, c.svc)
+			mustExec(t, st, `INSERT INTO database_readers(service_id, account, password_enc, created_at) VALUES (?, 'serverdock_reader', ?, 1)`, c.svc, sealed)
+		}
+	}
+	s := &Secrets{DB: st, Box: box}
+	rd, err := s.ForProject(context.Background(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rd.String(aiOwn + " " + aiNeighbour + " ReaderPassword-789 plain-value-of-web"); got != "[redacted] [redacted] [redacted] plain-value-of-web" {
+		t.Errorf("%s", got)
+	}
+	if _, err := (&Secrets{DB: st, Box: testBox(t, 9)}).ForProject(context.Background(), "p"); !errors.Is(err, ErrSecretsUnavailable) {
+		t.Errorf("the wrong key: %v", err)
+	}
+}
+
+func TestAIDeployLog(t *testing.T) {
+	r := newAIRig(t)
+	st := r.l.DB
+	root := filepath.Join(t.TempDir(), "deploy-logs")
+	dl := &DeployLogs{Root: root, DB: st, Secrets: noSecrets, Log: slog.New(slog.DiscardHandler),
+		Src: &aiSource{out: map[string]string{r.web: "started\nneighbour " + aiNeighbour + " peer 10.1.2.3\n-----BEGIN PRIVATE KEY-----\nAAAA\n"}}}
+	var deploy int64
+	if err := st.R.QueryRow(`SELECT d.id FROM deploys d JOIN services s ON s.id = d.service_id WHERE s.name = 'web'`).Scan(&deploy); err != nil {
+		t.Fatal(err)
+	}
+	r.l.Deploys = dl
+	out, err := r.l.AIDeployLog(context.Background(), "p", "web", 1)
+	if err != nil || len(out.Lines) != 0 || !strings.Contains(all(out), "No log is kept") {
+		t.Fatalf("no log: %+v %v", out, err)
+	}
+	if err := dl.Keep(context.Background(), deploy, r.web); err != nil {
+		t.Fatal(err)
+	}
+	out, err = r.l.AIDeployLog(context.Background(), "p", "web", 1)
+	got := all(out)
+	if err != nil || !strings.Contains(got, "neighbour [redacted] peer [address]") || strings.Contains(got, "AAAA") || strings.Contains(got, "BEGIN") {
+		t.Errorf("%s %v", got, err)
+	}
+	if _, err := r.l.AIDeployLog(context.Background(), "p", "web", 7); !errors.Is(err, actions.ErrNotFound) {
+		t.Errorf("an unknown deploy: %v", err)
+	}
+}
+
+func TestAITraceOnlyOfTheNamedProjects(t *testing.T) {
+	r := newReqRig(t)
+	r.live.ProjectSecrets = func(context.Context, string) (*redact.Redactor, error) { return redact.New(logSecret), nil }
+	id := fmt.Sprintf("%08x", time.Now().Unix()) + strings.Repeat("d", 24)
+	r.write(r.svc, reqlog.Entry{ID: id, Method: "GET", Domain: "shop.example.com", Status: 502, Path: "/u/x@example.com/" + logSecret,
+		Address: "203.0.113.9", Via: "direct", Country: "DE", CFCountry: "FR", Agent: "curl-agent", Ray: "230b030023ae2822-SJC"})
+	r.output = outputSrc("handling " + id + " from 203.0.113.9 with " + logSecret + "\nother line\n")
+	out, err := r.live.AITrace(context.Background(), []string{"p"}, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := all(out)
+	for _, leak := range []string{logSecret, "x@example.com", "203.0.113.9", "curl-agent", "DE", "FR", "230b0300", "other line"} {
+		if strings.Contains(got, leak) {
+			t.Errorf("%q: %s", leak, got)
+		}
+	}
+	if len(out.Lines) != 2 || !strings.Contains(out.Lines[0], "p/web request log:") || !strings.Contains(out.Lines[0], "502") || !strings.Contains(out.Lines[1], "handling "+id) {
+		t.Errorf("%q", out.Lines)
+	}
+	_, other := r.live.AITrace(context.Background(), []string{"q"}, id)
+	_, unknown := r.live.AITrace(context.Background(), []string{"p"}, strings.Repeat("9", 32))
+	if other == nil || unknown == nil || other.Error() != unknown.Error() || !errors.Is(other, actions.ErrNotFound) {
+		t.Errorf("another project: %v; unknown: %v", other, unknown)
+	}
+}

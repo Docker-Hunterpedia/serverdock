@@ -1,0 +1,680 @@
+package deploy
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/bundle"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
+	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
+)
+
+// Logs for AI clients (plan 0047, 47-D). Who may read which project is asked by the caller
+// (internal/mcp) on every call; here the lines are read, bounded, cleaned and given.
+//
+// The order is the point, and is the same for all three reads: whole lines are read; PEM
+// blocks and lines of long base64 are dropped; a search is matched on the raw lines; a hit
+// loses the secrets of every app of the project, then the common forms, e-mail and IP
+// addresses; the search is matched again, past ServerDock's own placeholders; and only then
+// is anything cut.
+
+// Limits of one call.
+const (
+	// AIMaxText bounds the search text of search_logs, which is never a pattern.
+	AIMaxText = 200
+
+	aiMaxLines      = 200
+	aiMaxBytes      = 64 << 10
+	aiLineCut       = 1 << 10
+	aiReadLines     = 1000
+	aiReadBytes     = 4 << 20
+	aiMaxContainers = 20
+	aiLongLine      = 64 << 10
+	aiReadTime      = 5 * time.Second
+)
+
+const (
+	aiTooMuch      = "Too much output before that time. Choose a later start."
+	aiNoSecrets    = "No lines: the secret values of an app in this project could not be read, so its logs cannot be shown safely."
+	dockerPartial  = 16 << 10 // Docker gives a longer line in parts of this size
+	dockerStampLen = len("2006-01-02T15:04:05.000000000Z ")
+)
+
+// AILogs is the answer of one log read for an AI client. Notes and the counts are
+// ServerDock's own words; Lines were written by apps and by whoever they talk to.
+type AILogs struct {
+	Notes      []string
+	Lines      []string
+	Containers int       // containers read
+	Read       int       // lines read
+	Back       time.Time // the oldest line read; zero when it is not known
+	Remote     bool      // the lines come from another server's agent
+}
+
+func (o *AILogs) note(format string, a ...any) { o.Notes = append(o.Notes, fmt.Sprintf(format, a...)) }
+
+// AISearch is one search_logs call. Zero times are "not asked for".
+type AISearch struct {
+	Project, App, Text string
+	Since, Until       time.Time
+}
+
+// aiStart lets one log read for AI clients run at a time, over all tokens.
+func (l *LiveLogs) aiStart() (release func(), err error) {
+	if l == nil || l.Src == nil {
+		return nil, actions.Unavailable("logs are not available on this server")
+	}
+	if !l.aiBusy.CompareAndSwap(false, true) {
+		return nil, actions.RateLimited("another log read for an AI client is running: try again in a few seconds")
+	}
+	return func() { l.aiBusy.Store(false) }, nil
+}
+
+// aiRedactor is the redactor of a project; an error means that no line may be given.
+func (l *LiveLogs) aiRedactor(ctx context.Context, project string) (*redact.Redactor, error) {
+	if l.ProjectSecrets == nil {
+		return nil, ErrSecretsUnavailable
+	}
+	return l.ProjectSecrets(ctx, project)
+}
+
+// AISearch gives lines of the output of a project's running containers, newest last.
+func (l *LiveLogs) AISearch(ctx context.Context, in AISearch) (AILogs, error) {
+	var out AILogs
+	release, err := l.aiStart()
+	if err != nil {
+		return out, err
+	}
+	defer release()
+	rd, err := l.aiRedactor(ctx, in.Project)
+	if err != nil {
+		out.note(aiNoSecrets)
+		return out, nil
+	}
+	win := agent.LogWindow{Timestamps: true}
+	if !in.Since.IsZero() {
+		win.Since = in.Since.Unix()
+	}
+	if !in.Until.IsZero() {
+		win.Until = in.Until.Unix()
+	}
+	lines, err := l.aiOutput(ctx, in.Project, in.App, in.Text, win, &out)
+	if err != nil {
+		return AILogs{}, err
+	}
+	out.Lines = aiGive(lines, rd, in.Text, &out)
+	return out, nil
+}
+
+// aiLine is one line as read, before anything is removed from it.
+type aiLine struct {
+	at    time.Time
+	where string // the container, or ""
+	text  string
+}
+
+type aiContainer struct{ label, id string }
+
+// aiContainers are the containers of the live versions of a project's apps, or of one app.
+func (l *LiveLogs) aiContainers(ctx context.Context, project, app string, out *AILogs) (src LiveLogSource, release func(), list []aiContainer, err error) {
+	var server sql.NullString
+	err = l.DB.R.QueryRowContext(ctx, `SELECT server_name FROM projects WHERE name = ?`, project).Scan(&server)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil, actions.NotFound("no project %s", agent.CleanText(project, 64))
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	type svc struct {
+		id     int64
+		name   string
+		active sql.NullInt64
+		static bool
+	}
+	var services []svc
+	err = queryEach(ctx, l.DB.R, `SELECT s.id, s.name, s.active_deploy_id, s.static_json IS NOT NULL FROM services s JOIN projects p ON p.id = s.project_id
+		WHERE p.name = ? AND (? = '' OR s.name = ?) ORDER BY s.name`, []any{project, app, app}, func(rows *sql.Rows) error {
+		var s svc
+		if err := rows.Scan(&s.id, &s.name, &s.active, &s.static); err != nil {
+			return err
+		}
+		services = append(services, s)
+		return nil
+	})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if app != "" && len(services) == 0 {
+		return nil, nil, nil, actions.NotFound("no app %s in this project", agent.CleanText(app, 64))
+	}
+	src, release = l.Src, func() {}
+	routes := l.Routes
+	if server.Valid {
+		out.Remote = true
+		if l.Servers == nil {
+			return nil, nil, nil, actions.Unavailable("the logs of another server are not available here")
+		}
+		var lease func()
+		if routes, src, lease, err = l.Servers.LogView(ctx, server.String); err != nil {
+			return nil, nil, nil, actions.Unavailable("%s: its output cannot be read now", agent.CleanText(err.Error(), 200))
+		}
+		if lease != nil {
+			release = lease
+		}
+	}
+	if routes == nil {
+		release()
+		return nil, nil, nil, actions.Unavailable("this server's containers are not known yet")
+	}
+	running := routes.State().snapshot()
+	for _, s := range services {
+		if s.static {
+			out.note("%s is a static site: it has no output.", s.name)
+			continue
+		}
+		var wanted []wantedInstance
+		if s.active.Valid {
+			if wanted, err = versionInstances(ctx, l.DB.R, s.active.Int64); err != nil {
+				release()
+				return nil, nil, nil, err
+			}
+		}
+		var own []aiContainer
+		for _, c := range running {
+			if !s.active.Valid || c.Service != s.id || c.Deploy != s.active.Int64 {
+				continue
+			}
+			label := "web.1"
+			for _, w := range wanted {
+				if w.ip != "" && w.ip == c.IP {
+					label = w.label()
+				}
+			}
+			own = append(own, aiContainer{label: s.name + " " + label, id: c.ID})
+		}
+		if len(own) == 0 {
+			out.note("%s has no container to read.", s.name)
+		}
+		slices.SortFunc(own, func(a, b aiContainer) int { return cmp.Or(cmp.Compare(a.label, b.label), cmp.Compare(a.id, b.id)) })
+		list = append(list, own...)
+	}
+	if len(list) > aiMaxContainers {
+		out.note("Only %d of %d containers were read: name one app to read the others.", aiMaxContainers, len(list))
+		list = list[:aiMaxContainers]
+	}
+	return src, release, list, nil
+}
+
+// aiOutput reads the containers within the limits of one call and returns the lines that
+// hold text. A read about a past time that did not reach its end gives no lines at all.
+func (l *LiveLogs) aiOutput(ctx context.Context, project, app, text string, win agent.LogWindow, out *AILogs) ([]aiLine, error) {
+	src, release, containers, err := l.aiContainers(ctx, project, app, out)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(ctx, aiReadTime)
+	defer cancel()
+	past := win.Since != 0 || win.Until != 0
+	budget := aiReadBytes
+	var lines []aiLine
+	for _, c := range containers {
+		if budget <= 0 || ctx.Err() != nil {
+			out.note("%s was not read: one call reads at most %d MiB in %d seconds.", c.label, aiReadBytes>>20, int(aiReadTime/time.Second))
+			continue
+		}
+		stamped := true
+		var rc io.ReadCloser
+		err := error(hub.ErrNoPastLogs)
+		if p, ok := src.(PastLogs); ok {
+			rc, err = p.LogsWindow(ctx, c.id, aiReadLines, win)
+		}
+		if errors.Is(err, hub.ErrNoPastLogs) && !past {
+			stamped = false
+			rc, err = src.LogsOnce(ctx, c.id, aiReadLines)
+		}
+		switch {
+		case errors.Is(err, hub.ErrNoPastLogs):
+			return nil, actions.Unavailable("This server's agent cannot look at a past time yet")
+		case errors.Is(err, hub.ErrAgentConnecting):
+			return nil, actions.Unavailable("This server's agent has just connected; try again in a moment")
+		case err != nil:
+			out.note("%s was not read: the agent did not answer.", c.label)
+			continue
+		}
+		got := aiRead(rc, c.label, stamped, &budget)
+		rc.Close()
+		if ctx.Err() != nil {
+			got.complete = false
+		}
+		if got.full || (win.Until != 0 && !got.complete) {
+			out.Lines = nil
+			out.note(aiTooMuch)
+			return nil, nil
+		}
+		if win.Until != 0 && got.failed {
+			out.Lines = nil
+			out.note("%s: its output could not be read, so no lines are given.", c.label)
+			return nil, nil
+		}
+		out.Containers++
+		out.Read += got.read
+		if !got.complete {
+			out.note("%s was read in part: its newest lines were not reached.", c.label)
+		}
+		if got.failed {
+			out.note("%s: its output could not be read in full.", c.label)
+		}
+		if got.long > 0 {
+			out.note("%s: %d lines over 64 KiB were dropped.", c.label, got.long)
+		}
+		if !got.oldest.IsZero() && (out.Back.IsZero() || got.oldest.Before(out.Back)) {
+			out.Back = got.oldest
+		}
+		for _, line := range got.lines {
+			if text == "" || containsFold(line.text, text) {
+				lines = append(lines, line)
+			}
+		}
+	}
+	return lines, nil
+}
+
+// aiGot is one container's part of a read.
+type aiGot struct {
+	lines                  []aiLine
+	read, long             int
+	oldest                 time.Time
+	complete, full, failed bool
+}
+
+// aiRead reads one container's stream, at most *budget bytes of it. A last line without its
+// end is dropped: a cut could leave the start of a secret.
+func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
+	lim := &io.LimitedReader{R: r, N: int64(*budget)}
+	br := bufio.NewReaderSize(lim, aiLongLine)
+	var buf []byte
+	var pem pemFilter
+	for tooLong := false; ; {
+		part, err := br.ReadSlice('\n')
+		if len(buf)+len(part) <= aiLongLine+8*dockerStampLen {
+			buf = append(buf, part...)
+		} else {
+			tooLong = true
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil {
+			got.complete = errors.Is(err, io.EOF) && lim.N > 0 && len(buf) == 0
+			break
+		}
+		line := strings.TrimRight(string(buf), "\r\n")
+		buf = buf[:0]
+		var at time.Time
+		if stamped {
+			var rest string
+			var ok bool
+			if at, rest, ok = unstamp(line); ok {
+				line = rest
+			} else if strings.HasPrefix(line, "serverdock-agent: ") {
+				// An app's lines carry Docker's time, so this one is the agent's own.
+				got.full, got.failed = got.full || line == agent.LogWindowFullLine, true
+				continue
+			}
+		}
+		got.read++
+		if !at.IsZero() && (got.oldest.IsZero() || at.Before(got.oldest)) {
+			got.oldest = at
+		}
+		if tooLong || len(line) > aiLongLine {
+			got.long++
+			tooLong = false
+			pem.long(line)
+			continue
+		}
+		pem.feed(aiLine{at: at, where: where, text: cleanRaw(line)})
+	}
+	*budget = int(lim.N)
+	got.lines = pem.kept
+	return got
+}
+
+// unstamp takes Docker's time off a line. A line longer than 16 KiB comes in parts with a
+// time each: those are taken out too, so that a secret is whole again.
+func unstamp(line string) (time.Time, string, bool) {
+	at, ok := dockerStamp(line)
+	if !ok {
+		return time.Time{}, line, false
+	}
+	rest := line[dockerStampLen:]
+	for pos := dockerPartial; len(rest) > pos; pos += dockerPartial {
+		if _, ok := dockerStamp(rest[pos:]); !ok {
+			break
+		}
+		rest = rest[:pos] + rest[pos+dockerStampLen:]
+	}
+	return at, rest, true
+}
+
+func dockerStamp(s string) (time.Time, bool) {
+	if len(s) < dockerStampLen || s[dockerStampLen-1] != ' ' || s[dockerStampLen-2] != 'Z' || s[10] != 'T' {
+		return time.Time{}, false
+	}
+	t, err := time.Parse(time.RFC3339Nano, s[:dockerStampLen-1])
+	return t, err == nil
+}
+
+// cleanRaw takes terminal codes and control characters out of a line, so that neither can
+// stand inside a secret.
+func cleanRaw(s string) string { return agent.CleanLogText(bundle.StripANSI(s), wideCap(len(s))) }
+
+// pemFilter drops PEM blocks, also unfinished ones, and lines of long base64.
+type pemFilter struct {
+	inside bool
+	kept   []aiLine
+}
+
+func (f *pemFilter) feed(l aiLine) {
+	begin := strings.LastIndex(l.text, "-----BEGIN ")
+	end := strings.LastIndex(l.text, "-----END ")
+	switch {
+	case begin >= 0:
+		f.inside = end < begin
+	case end >= 0:
+		if !f.inside {
+			// The start of the block was before the read: the short last line of its body
+			// stands above.
+			for len(f.kept) > 0 && base64Line(f.kept[len(f.kept)-1].text, 1) {
+				f.kept = f.kept[:len(f.kept)-1]
+			}
+		}
+		f.inside = false
+	case !f.inside && !base64Line(l.text, 40):
+		f.kept = append(f.kept, l)
+	}
+}
+
+// long is told of a dropped line, which can open or close a block.
+func (f *pemFilter) long(s string) {
+	if begin, end := strings.LastIndex(s, "-----BEGIN "), strings.LastIndex(s, "-----END "); begin >= 0 || end >= 0 {
+		f.inside = end < begin
+	}
+}
+
+func base64Line(s string, min int) bool {
+	s = strings.TrimSpace(s)
+	if len(s) < min {
+		return false
+	}
+	letter := false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
+			letter = true
+		case c >= '0' && c <= '9' || c == '+' || c == '/' || c == '=':
+		default:
+			return false
+		}
+	}
+	return letter
+}
+
+func containsFold(s, sub string) bool {
+	return strings.Contains(strings.ToLower(s), strings.ToLower(sub))
+}
+
+// The placeholders a search does not find: what ServerDock put into a line says nothing
+// about it. A NUL cannot be searched for, so no match reaches across one.
+func unplaced() *strings.Replacer {
+	return strings.NewReplacer(redact.Placeholder, "\x00", "[redacted PEM block]", "\x00", "[email]", "\x00", "[address]", "\x00", "[hidden]", "\x00")
+}
+
+var (
+	aiPatterns = sync.OnceValue(func() *bundle.Redactor { return bundle.NewRedactor(nil) })
+	aiEmail    = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`[\p{L}\p{N}._%+-]+(?:@|%40)[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.\p{L}{2,}`)
+	})
+	aiIPv4 = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?:[0-9]{1,3}\.){3}[0-9]{1,3}`) })
+	aiIPv6 = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?:\.[0-9]{1,3}){3})?(?:%[0-9A-Za-z._-]+)?`)
+	})
+)
+
+// hideAddresses replaces IP addresses. A time or a MAC address is not one, and "::" inside a
+// name of code ("std::fmt") is not either.
+func hideAddresses(s string) string {
+	if strings.Count(s, ":") >= 2 {
+		var b strings.Builder
+		last := 0
+		for _, m := range aiIPv6().FindAllStringIndex(s, -1) {
+			from, to := m[0], m[1]
+			if (from > 0 && isAlnumByte(s[from-1])) || (to < len(s) && isAlnumByte(s[to])) {
+				continue
+			}
+			// A colon or two after the address ("from fe80::1: refused") are not part of it.
+			for to > from {
+				if _, err := netip.ParseAddr(s[from:to]); err == nil {
+					break
+				}
+				if s[to-1] != ':' {
+					to = from
+					break
+				}
+				to--
+			}
+			if to == from || s[from:to] == "::" {
+				continue
+			}
+			b.WriteString(s[last:from])
+			b.WriteString("[address]")
+			last = to
+		}
+		if last > 0 {
+			b.WriteString(s[last:])
+			s = b.String()
+		}
+	}
+	return aiIPv4().ReplaceAllStringFunc(s, func(a string) string {
+		for part := range strings.SplitSeq(a, ".") {
+			if len(part) == 3 && part > "255" {
+				return a
+			}
+		}
+		return "[address]"
+	})
+}
+
+func isAlnumByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+}
+
+// aiClean removes from a line what does not leave the server: the project's secrets, then
+// the common forms, then e-mail and IP addresses. It does not cut.
+func aiClean(line string, rd *redact.Redactor) string {
+	s := aiPatterns().Text(rd.String(line))
+	if strings.Contains(s, "@") || strings.Contains(s, "%40") {
+		s = aiEmail().ReplaceAllString(s, "[email]")
+	}
+	return hideAddresses(s)
+}
+
+// aiGive cleans the newest lines first until the answer is full, and returns them oldest
+// first. A line that holds text only inside what was removed is left out without a word.
+func aiGive(lines []aiLine, rd *redact.Redactor, text string, out *AILogs) []string {
+	slices.SortStableFunc(lines, func(a, b aiLine) int { return a.at.Compare(b.at) })
+	drop := unplaced()
+	var given []string
+	size := 0
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := lines[i]
+		s := aiClean(l.text, rd)
+		if text != "" && !containsFold(drop.Replace(s), text) {
+			continue
+		}
+		s = agent.CleanLogText(s, aiLineCut)
+		var head string
+		if l.where != "" {
+			head = l.where + " "
+		}
+		if !l.at.IsZero() {
+			head += l.at.UTC().Format("2006-01-02T15:04:05.000Z") + " "
+		}
+		s = head + s
+		if len(given) >= aiMaxLines || size+len(s) > aiMaxBytes {
+			out.note("There are more lines: only the newest are given. Search for a text, or ask for an earlier time.")
+			break
+		}
+		size += len(s) + 1
+		given = append(given, s)
+	}
+	slices.Reverse(given)
+	return given
+}
+
+// AIDeployLog gives the end of one deploy's kept log.
+func (l *LiveLogs) AIDeployLog(ctx context.Context, project, app string, number int) (AILogs, error) {
+	var out AILogs
+	release, err := l.aiStart()
+	if err != nil {
+		return out, err
+	}
+	defer release()
+	var service, deploy int64
+	var server sql.NullString
+	err = l.DB.R.QueryRowContext(ctx, `SELECT s.id, d.id, p.server_name FROM deploys d JOIN services s ON s.id = d.service_id
+		JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ? AND d.number = ?`, project, app, number).Scan(&service, &deploy, &server)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, actions.NotFound("no deploy #%d of %s in this project", number, agent.CleanText(app, 64))
+	}
+	if err != nil {
+		return out, err
+	}
+	out.Remote = server.Valid
+	rd, err := l.aiRedactor(ctx, project)
+	if err != nil {
+		out.note(aiNoSecrets)
+		return out, nil
+	}
+	text, truncated, err := l.Deploys.ReadRedacted(ctx, service, deploy)
+	switch {
+	case errors.Is(err, ErrNoLog):
+		out.note("No log is kept for this deploy. The log of the live version is kept when a newer one replaces it: search_logs reads its output now.")
+		return out, nil
+	case errors.Is(err, ErrSecretsUnavailable):
+		out.note(aiNoSecrets)
+		return out, nil
+	case errors.Is(err, ErrLogBusy):
+		return out, actions.Unavailable("deploy logs are being read right now; try again in a moment")
+	case err != nil:
+		return out, actions.Unavailable("the log of this deploy could not be read")
+	}
+	if truncated {
+		out.note("The kept log was cut at 1 MiB.")
+	}
+	var pem pemFilter
+	long := 0
+	for line := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
+		out.Read++
+		if len(line) > aiLongLine {
+			long++
+			pem.long(line)
+			continue
+		}
+		pem.feed(aiLine{text: cleanRaw(line)})
+	}
+	if long > 0 {
+		out.note("%d lines over 64 KiB were dropped.", long)
+	}
+	out.Lines = aiGive(pem.kept, rd, "", &out)
+	return out, nil
+}
+
+// AITrace gives the line of the request log with an ID and the lines of output that hold
+// it. Only the projects named are looked at: an ID of another one is "not found", as an
+// unknown one is. No visitor address, user agent or country is given.
+func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (AILogs, error) {
+	var out AILogs
+	if !reqlog.IsID(id) {
+		return out, actions.InvalidInput("a request ID is 32 hex characters")
+	}
+	release, err := l.aiStart()
+	if err != nil {
+		return out, err
+	}
+	defer release()
+	g := l.requests
+	if g == nil {
+		return out, actions.Unavailable("request logs are not available on this server")
+	}
+	rctx, cancel := context.WithTimeout(ctx, aiReadTime)
+	defer cancel()
+	at := idTime(id)
+	for _, project := range projects {
+		refs, err := stringsOf(rctx, l.DB.R, `SELECT p.name || '/' || s.name FROM app_guard x JOIN services s ON s.id = x.service_id
+			JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND x.log_mode <> 'off' ORDER BY s.name`, project)
+		if err != nil {
+			return out, err
+		}
+		if len(refs) == 0 {
+			continue
+		}
+		rd, err := l.aiRedactor(ctx, project)
+		if err != nil {
+			out.note("The request logs of %s were not read: the secret values of one of its apps could not be read.", project)
+			continue
+		}
+		for _, ref := range refs {
+			a, err := g.requestApp(rctx, ref)
+			if err != nil {
+				return out, err
+			}
+			sc, err := g.scanLog(rctx, a, reqlog.ReadArgs{ID: id, From: at.Add(-2 * time.Second).UnixMilli()}, false, 1, 0, nil)
+			if err != nil {
+				var ue *actions.UserError
+				if !errors.As(err, &ue) {
+					return out, err
+				}
+				out.note("The request log of %s was not read: %s", ref, ue.Msg)
+				continue
+			}
+			if len(sc.lines) == 0 {
+				continue
+			}
+			line := sc.lines[0]
+			line.Address, line.UserAgent, line.Country, line.CFCountry, line.Ray = "", "", "", "", ""
+			request := ref + " request log: " + agent.CleanLogText(aiClean(line.text(), rd), aiLineCut)
+			_, app, _ := strings.Cut(ref, "/")
+			out.Remote = a.server != ""
+			out.note("The request was to %s of %s. %s", app, project, forwardNote)
+			lines, err := l.aiOutput(rctx, project, "", id, agent.LogWindow{Timestamps: true}, &out)
+			if err != nil {
+				var ue *actions.UserError
+				if !errors.As(err, &ue) {
+					return out, err
+				}
+				out.note("The output was not searched: %s", ue.Msg)
+			}
+			out.Lines = append([]string{request}, aiGive(lines, rd, id, &out)...)
+			return out, nil
+		}
+	}
+	if len(out.Notes) > 0 {
+		return out, nil // a log that was not read could hold it
+	}
+	return out, actions.NotFound("no request with this ID in the projects of this token")
+}

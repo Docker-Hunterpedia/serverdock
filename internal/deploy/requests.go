@@ -96,7 +96,7 @@ func field(s string) string {
 // requestLine makes what an agent sent fit to show: its server wrote every field, so each is
 // cleaned, bounded and freed of the app's secret values.
 func requestLine(e reqlog.Entry, rd *redact.Redactor, addresses bool) RequestLine {
-	s := func(v string, max int) string { return rd.String(agent.CleanText(v, max)) }
+	s := func(v string, max int) string { return cleanRedactCut(rd, v, max) }
 	l := RequestLine{
 		Time: time.UnixMilli(e.Time).UTC().Format("2006-01-02T15:04:05.000Z"), ID: s(e.ID, 32), Method: s(e.Method, 16),
 		Domain: s(e.Domain, 255), Port: e.Port, Path: s(e.Path, 768), Status: e.Status, Aborted: e.Aborted, Millis: e.Millis,
@@ -614,7 +614,7 @@ func (g *GuardDeps) traceService(ctx context.Context, ref string, out *TraceOut)
 	sc := bufio.NewScanner(io.LimitReader(rc, searchReadCap))
 	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	for sc.Scan() {
-		if line := rd.String(agent.CleanLogText(sc.Text(), MaxLogLine)); strings.Contains(line, out.ID) && len(out.Output) < traceMatches {
+		if line := cleanLogLine(rd, sc.Text()); strings.Contains(line, out.ID) && len(out.Output) < traceMatches {
 			out.Output = append(out.Output, SearchMatch{Service: ref, Line: line})
 		}
 	}

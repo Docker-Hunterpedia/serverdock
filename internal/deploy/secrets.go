@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strconv"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
@@ -118,11 +119,66 @@ func (s *Secrets) serviceValues(ctx context.Context, service int64) ([]string, e
 	if liveEnv.Valid && liveEnv.Int64 != 0 {
 		ids[liveEnv.Int64] = true
 	}
-	images := []string{image}
-	if liveImage.Valid {
-		images = append(images, liveImage.String)
+	// An app that has had no image yet has no registry whose password could show.
+	var images []string
+	for _, i := range []string{image, liveImage.String} {
+		if i != "" {
+			images = append(images, i)
+		}
 	}
 	return s.gather(ctx, service, ids, []sql.NullInt64{curFile, liveFile}, images...)
+}
+
+// ForProject hides the secret values of every app of a project, as ForService does for one,
+// and the passwords of the accounts the panel reads its databases with (plan 0047). One app
+// whose secrets cannot be read fails the whole project: its values could be in the output of
+// another.
+func (s *Secrets) ForProject(ctx context.Context, project string) (*redact.Redactor, error) {
+	vals, err := s.projectValues(ctx, project)
+	if err != nil {
+		return nil, ErrSecretsUnavailable
+	}
+	return redact.ForSecrets(vals...), nil
+}
+
+func (s *Secrets) projectValues(ctx context.Context, project string) ([]string, error) {
+	if s == nil || s.DB == nil || s.Box == nil {
+		return nil, errors.New("no database or key")
+	}
+	var services []int64
+	readers := map[int64][]byte{}
+	err := queryEach(ctx, s.DB.R, `SELECT s.id, r.password_enc FROM services s JOIN projects p ON p.id = s.project_id
+		LEFT JOIN database_readers r ON r.service_id = s.id WHERE p.name = ?`, []any{project}, func(rows *sql.Rows) error {
+		var id int64
+		var sealed []byte
+		if err := rows.Scan(&id, &sealed); err != nil {
+			return err
+		}
+		services = append(services, id)
+		if sealed != nil {
+			readers[id] = sealed
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, id := range services {
+		vals, err := s.serviceValues(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, vals...)
+		if sealed := readers[id]; sealed != nil {
+			pw, err := s.Box.Open("database_readers/"+strconv.FormatInt(id, 10)+"/password_enc", sealed)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, string(pw))
+		}
+	}
+	return out, nil
 }
 
 // gather decrypts the secret variables of the env versions ids and the secret files of the

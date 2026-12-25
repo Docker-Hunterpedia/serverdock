@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -61,6 +62,13 @@ type LiveLogs struct {
 	// Servers reads a service on an enrolled server: that server's own state map, and its logs
 	// op over a lease bound to its session (*ServerSync). Nil: a remote service has no logs here.
 	Servers LogServers
+	// ProjectSecrets hides the secret values of all apps of a project and Deploys reads
+	// the kept deploy logs: what the log tools of AI clients need besides (plan 0047,
+	// ailogs.go). Nil: they give no lines.
+	ProjectSecrets func(ctx context.Context, project string) (*redact.Redactor, error)
+	Deploys        *DeployLogs
+	// aiBusy is taken by the one log read for an AI client that runs.
+	aiBusy atomic.Bool
 	// requests reads the request logs for logs.search (plan 0040); RegisterRequestActions
 	// sets it.
 	requests *GuardDeps
@@ -225,10 +233,11 @@ func (l *LiveLogs) target(ctx context.Context, ref, instance string) (t logTarge
 }
 
 func (l *LiveLogs) redactor(ctx context.Context, service int64) (*redact.Redactor, error) {
-	if l.Secrets == nil {
-		return redact.New(), nil
+	var rd *redact.Redactor
+	err := ErrSecretsUnavailable // no source of secrets: no lines (plan 0047)
+	if l.Secrets != nil {
+		rd, err = l.Secrets(ctx, service)
 	}
-	rd, err := l.Secrets(ctx, service)
 	if err != nil {
 		return nil, actions.Unavailable("the app's secret values could not be read, so its logs are not shown (they could hold them)")
 	}
@@ -259,7 +268,13 @@ func (l *LiveLogs) Open(ctx context.Context, ref, instance string, tail int) (rc
 		return nil, nil, actions.Unavailable("the log stream could not be opened: the agent did not answer")
 	}
 	rc = &releasingCloser{ReadCloser: rc, release: tg.release}
-	return rc, func(line string) string { return rd.String(agent.CleanLogText(line, MaxLogLine)) }, nil
+	return rc, func(line string) string { return cleanLogLine(rd, line) }, nil
+}
+
+// cleanLogLine makes one line of output fit to show: cleaned, the secrets removed, and only
+// then cut, so that a cut never leaves the start of a secret.
+func cleanLogLine(rd *redact.Redactor, line string) string {
+	return agent.CleanLogText(rd.String(agent.CleanLogText(line, wideCap(len(line)))), MaxLogLine)
 }
 
 // releasingCloser ends a lease with the stream that used it.
@@ -504,7 +519,7 @@ func (l *LiveLogs) search(ctx context.Context, actor actions.Actor, in SearchIn)
 			so.Searched++
 			// The line is cleaned and redacted BEFORE it is matched: a pattern can never
 			// find (or confirm) a secret value.
-			line := rd.String(agent.CleanLogText(sc.Text(), MaxLogLine))
+			line := cleanLogLine(rd, sc.Text())
 			if !re.MatchString(line) {
 				continue
 			}
