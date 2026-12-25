@@ -90,6 +90,10 @@ type Deps struct {
 	// hooks; defaults 64 KiB/s over 10 minutes).
 	minRate  int64
 	rateOver time.Duration
+	// quiet is how long an enrolled server may take to start a transfer (beside the app's stop
+	// grace), and answer the least it may take to say what it restored (test hooks; defaults 10
+	// and 30 minutes).
+	quiet, answer time.Duration
 	// TryLock takes the service's lock if it is free, for an action that must not wait.
 	TryLock func(service int64) (func(), bool)
 	// queueMu makes the looks before a copy is queued and the queuing one step.
@@ -123,6 +127,9 @@ func (d *Deps) defaults() {
 	}
 	if d.minRate == 0 {
 		d.minRate, d.rateOver = 64<<10, 10*time.Minute
+	}
+	if d.quiet == 0 {
+		d.quiet, d.answer = 10*time.Minute, 30*time.Minute
 	}
 	if d.stall == 0 {
 		d.stall = 60 * time.Second

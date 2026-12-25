@@ -39,7 +39,7 @@ func TestClearCacheRefusedWhileABuildRuns(t *testing.T) {
 	if !errors.Is(err, ErrBuildActive) || removed || f.volCalls != 0 {
 		t.Fatalf("removed %v err %v volume calls %d", removed, err, f.volCalls)
 	}
-	release()
+	release(false)
 }
 
 func TestClearCacheRetiresTheContainerAndRemovesTheVolume(t *testing.T) {

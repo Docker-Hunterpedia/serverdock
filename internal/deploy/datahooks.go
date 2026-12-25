@@ -323,6 +323,9 @@ func (p *pass) recordFound(items []*rcItem) {
 				continue
 			}
 			short, part, _ := strings.Cut(strings.TrimPrefix(v.Name, policy.VolumePrefix(instance, it.svc)), ".")
+			if p.unrecorded[it.svc] {
+				break // left alone already: no more is asked or written for it in this pass
+			}
 			if err := p.rc.insertFound(p.ctx, it, short, part, v.Target); err != nil {
 				p.rc.cfg.Log.Warn("a volume the records may not know could not be recorded; nothing of its service is changed until it is", "service", it.svc, "volume", short, "err", err.Error())
 				if p.unrecorded == nil {
@@ -336,6 +339,8 @@ func (p *pass) recordFound(items []*rcItem) {
 
 // maxFoundRemote is how many found volumes of one service an enrolled server can make.
 const maxFoundRemote = 32
+
+var errTooManyFound = errors.New("the server names more found volumes than are recorded for one service")
 
 // insertFound makes the volume found unless the records explain why this container mounts it:
 // it is the service's current volume, or the container's deploy is a recorded one that mounts
@@ -367,6 +372,17 @@ func (rc *Reconciler) insertFound(ctx context.Context, it *rcItem, short, part, 
 	if need, err := unexplained(rc.cfg.DB.R); err != nil || !need {
 		return err
 	}
+	// An enrolled server is not trusted to name volumes without end. At the cap the volume
+	// cannot be recorded, so its service is left alone.
+	if rc.cfg.Server != "" {
+		var rows int
+		if err := rc.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM spare_volumes WHERE service_id = ? AND state = 'found'`, it.svc).Scan(&rows); err != nil {
+			return err
+		}
+		if rows >= maxFoundRemote {
+			return errTooManyFound
+		}
+	}
 	// Asked outside the transaction: it is Docker's work. An unknown version is read again
 	// before a switch.
 	var version any
@@ -386,13 +402,6 @@ func (rc *Reconciler) insertFound(ctx context.Context, it *rcItem, short, part, 
 	return rc.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		if need, err := unexplained(tx); err != nil || !need {
 			return err
-		}
-		// An enrolled server is not trusted to name volumes without end.
-		if rc.cfg.Server != "" {
-			var rows int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM spare_volumes WHERE service_id = ? AND state = 'found'`, it.svc).Scan(&rows); err != nil || rows >= maxFoundRemote {
-				return err
-			}
 		}
 		now := jobs.FormatTime(time.Now())
 		res, err := tx.ExecContext(ctx, `INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since)

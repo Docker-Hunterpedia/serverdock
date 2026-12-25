@@ -2,7 +2,7 @@
 
 A volume holds the files an app keeps: uploads, pictures, a SQLite file. ServerDock can copy it on a schedule, encrypted, and restore it beside the one in use.
 
-Volumes of apps on **this** server only, for now. The page says "Not backed up" for an app on another server.
+This works for apps on this server and on [remote servers](#apps-on-a-remote-server).
 
 **Volume copies were tested with a stand-in for S3.** Local folders and SFTP were tested on their own, SFTP with a real SSH server. No real S3 service has been used yet.
 
@@ -96,6 +96,16 @@ It does not see every way to write. Stop these yourself:
 - a container that starts and ends while the copy runs.
 
 Volumes made with driver options are not copied at all. ServerDock's own never have any.
+
+## Apps on a remote server
+
+Copies, schedules, restores, switches and kept volumes work as above. The backup targets and their keys stay on the ServerDock server: the data passes from the remote server through ServerDock to the target, and back the same way for a restore.
+
+- **It is much slower** than for an app on this server, so with **Stop the app** the app is down longer.
+- **A server too slow or silent is given up on:** a transfer that averages under 64 KB a second for 10 minutes, a copy that sends nothing for 10 minutes (plus the app's stop grace), a restore whose data the server does not take for 10 minutes, or one it does not confirm in time (at least 30 minutes).
+- **An older agent cannot copy volumes.** The page looks the same, but a copy, a restore or deleting a kept volume fails with "update the agent of *server* first". Upgrade it on the server's page.
+- **If the connection breaks** during a copy, the copy fails and the agent starts the app again by itself.
+- A copy is only as trustworthy as the server it came from: a server that someone has taken over can send wrong data, which would be stored as a normal copy.
 
 ## Restore
 

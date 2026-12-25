@@ -36,7 +36,7 @@ const LoadMargin = 10 * time.Minute
 // Run builds req on the BuildKit container. Output goes to log (redacted there);
 // onStage is told each stage as it starts. The build's own deadline is the
 // settings' timeout; ctx can end it sooner (cancel, supersede, shutdown).
-func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage func(string)) (Result, error) {
+func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage func(string)) (res Result, err error) {
 	if onStage == nil {
 		onStage = func(string) {}
 	}
@@ -58,7 +58,19 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	if err != nil {
 		return Result{}, b.ctxFailure(bctx, err)
 	}
-	defer release()
+	// Registered first, so it runs last: nothing else is done in the builder after it. A
+	// build that was cancelled or ran out of time ends what it started before it returns,
+	// and so before anyone is told that it ended.
+	defer func() {
+		stopped := err != nil && bctx.Err() != nil
+		if stopped {
+			log.Line("== stopping the builder, so that nothing of this build runs on")
+		}
+		if release(stopped) {
+			err = stillRunning(err, b.name())
+			log.Line("== the builder could not be stopped")
+		}
+	}()
 
 	if req.Source == nil {
 		onStage(StagePrecheck)
@@ -240,6 +252,18 @@ func (b *Builder) ctxFailure(ctx context.Context, err error) error {
 		return f
 	}
 	return &Failure{Code: CodeBuild, Msg: agent.CleanText(err.Error(), 200)}
+}
+
+// stillRunning is err with the word that the build may not have stopped.
+func stillRunning(err error, container string) error {
+	var f *Failure
+	if !errors.As(err, &f) {
+		return err
+	}
+	g := *f
+	g.Left = "; the builder could not be stopped, so what this build started may still be running: remove the container " + container + " (docker rm -f " + container + ")"
+	g.Msg += g.Left
+	return &g
 }
 
 // builderStopped returns the failure when the BuildKit container is no longer running

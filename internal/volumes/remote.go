@@ -60,6 +60,37 @@ func (d *Deps) instanceOf(ctx context.Context, service int64) (string, error) {
 	return instance.String, nil
 }
 
+// maxAfterArchive is what may follow a tar's end mark (Docker pads to a record).
+const maxAfterArchive = 1 << 20
+
+// heldByConnection is more than the connection to a server takes in by itself.
+const heldByConnection = 512 << 10
+
+var errSilent = errors.New("the server sent no data: it did not start the copy in time")
+var errNotTaken = errors.New("the server did not take the data: it did not start the restore in time")
+var errNoResult = errors.New("the server did not say in time what it wrote")
+
+// A restore's result is waited for this long after the last byte, plus the time the agent needs
+// to read the volume back at a low rate.
+const (
+	resultRate      = 1 << 20 // bytes a second
+	resultEntryRate = 500     // entries a second
+)
+
+// silence cancels with why after wait unless stop is called first, for an enrolled server only.
+// Without it a server that says nothing holds the one slot for long jobs for hours.
+func (d *Deps) silence(ctx context.Context, cancel context.CancelCauseFunc, wait time.Duration, why ...error) (stop func()) {
+	if _, ok := ctx.Value(serverKey{}).(onServer); !ok {
+		return func() {}
+	}
+	cause := errSilent
+	if len(why) > 0 {
+		cause = why[0]
+	}
+	t := time.AfterFunc(wait, func() { cancel(cause) })
+	return func() { t.Stop() }
+}
+
 var errTrickle = errors.New("the transfer with the server averaged under 64 KB/s for 10 minutes")
 
 // floor counts what goes to or from an enrolled server and cancels when it averaged under

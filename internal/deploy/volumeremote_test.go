@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -167,5 +168,51 @@ func TestSyncCleansFailedVolumesOfAnEnrolledServer(t *testing.T) {
 		if (len(got) == 1 && got[0] == name) != c.removed || !c.removed && len(got) != 0 {
 			t.Errorf("%+v: removed %v", c, got)
 		}
+	}
+}
+
+// A server's container labels can name any service. Its sync cleans up only its own: the failed
+// volume of a service elsewhere keeps its row.
+func TestSyncLeavesAnotherServersFailedVolumes(t *testing.T) {
+	g := newSyncRig(t)
+	svc := g.service(t, "web1", "shop", "api")
+	other := g.service(t, "web2", "shelf", "books")
+	mustExec(t, g.DB, `INSERT INTO spare_volumes(service_id, volume, part, target, state, reason, since, created_at) VALUES (?, 'data', 'deadbeef', '/data', 'failed', 'restore', 'x', '2026-12-01T00:00:00.000Z')`, other)
+	g.box.caps = []string{agent.CapDeploy, agent.CapVolumeStream}
+	g.box.list = []fakeCtr{{id: ctrID(1), svc: svc, dep: 1, att: 1, state: "running"}, {id: ctrID(2), svc: other, dep: 1, att: 1, state: "running"}}
+	var asked atomic.Int32
+	g.box.extra = map[string]agent.Handler{agent.OpVolumeRemove: func(context.Context, json.RawMessage, *agent.Out) (any, error) {
+		asked.Add(1)
+		return struct{}{}, nil
+	}}
+	g.start(t, "web1")
+	var rows int
+	if err := g.DB.R.QueryRow(`SELECT count(*) FROM spare_volumes WHERE service_id = ?`, other).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 || asked.Load() != 0 {
+		t.Errorf("rows %d, web1 was asked %d times", rows, asked.Load())
+	}
+}
+
+// Past the cap a volume cannot be recorded, so its service is left alone: the container that
+// mounts it may be all that tells of the data, and is not removed.
+func TestServiceAtTheFoundCapIsLeftAlone(t *testing.T) {
+	g := newSyncRig(t)
+	svc := g.service(t, "web1", "shop", "api")
+	orphan := g.deploy2(t, svc, "failed", false)
+	var vols []agentops.StateVolume
+	for i := range maxFoundRemote + 1 {
+		name, err := DockerVolumeName(hubtest.Instance, svc, "v"+strconv.Itoa(i), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		vols = append(vols, agentops.StateVolume{Name: name, Target: "/data" + strconv.Itoa(i)})
+	}
+	g.box.caps = []string{agent.CapDeploy, agent.CapVolumeStream}
+	g.box.list = []fakeCtr{{id: ctrID(1), svc: svc, dep: 1, att: 1, state: "running"}, {id: ctrID(2), svc: svc, dep: orphan, att: 1, state: "running", vols: vols}}
+	g.start(t, "web1")
+	if g.box.indexOf("remove:"+ctrID(2)[:4]) >= 0 {
+		t.Errorf("a container of a service with unrecorded volumes was removed: %v", g.box.ops())
 	}
 }

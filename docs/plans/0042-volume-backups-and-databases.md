@@ -299,6 +299,8 @@ Measured on 4 cores (loaded), real Docker 29.10, the whole ServerDock process (t
 - A stop copy of an app of several containers also needs `instances/1`; every agent with `volume_stream/1` has it.
 - The second look after a cut-off stop copy follows any stop copy of that server that failed in the last 10 minutes, whatever the reason.
 - The slow-transfer limit counts from the first byte of the stream, over windows of 10 minutes.
+- A link slower than one part per minute, above the floor, is covered only by a unit test with small numbers (`TestSlowServerAboveTheFloorFinishes`: windows of 200 ms and a floor of 4 KiB/s), not by a test on a real slow link.
+- From the security review: at most 1 MiB after a copy's archive; an enrolled server has the stop grace plus 10 minutes to send the first byte of a copy, 10 minutes to take a restore's data, and 30 minutes plus the time at 1 MiB/s and 500 entries a second to say what it restored; its sync cleans only its own services' volumes.
 
 ## C. MongoDB and ClickHouse
 
