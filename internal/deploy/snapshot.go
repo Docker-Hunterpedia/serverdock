@@ -95,6 +95,12 @@ type Snapshot struct {
 	Replicas  int         `json:"replicas,omitempty"`
 	Processes []Process   `json:"processes,omitempty"`
 	Static    *StaticSpec `json:"static,omitempty"`
+	// Plan 0044, all absent when not used: the run options, the config file the settings came
+	// from, and leave for a pinned update to move to a new major version (a template's update
+	// of its app, never of a database).
+	Run          *RunOptions `json:"run,omitempty"`
+	ConfigFileID int64       `json:"config_file_id,omitempty"`
+	MajorOK      bool        `json:"major_ok,omitempty"`
 }
 
 func pinDigestShape(d string) bool {
@@ -124,12 +130,25 @@ func (s Snapshot) hasV2Fields() bool {
 	return s.EnvVersion != 0 || s.EnvVersionID != 0 || s.StrategyForced || len(s.Mounts) != 0 ||
 		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != "" || s.Before != nil || s.After != nil ||
 		s.FileVersion != 0 || s.FileVersionID != 0 || s.Switch != nil ||
-		s.Replicas != 0 || len(s.Processes) != 0 || s.Static != nil
+		s.Replicas != 0 || len(s.Processes) != 0 || s.Static != nil ||
+		s.Run != nil || s.ConfigFileID != 0 || s.MajorOK
+}
+
+// gated is the main process's health check as its gate runs it, and as the gate of this
+// version does when it is started again. A gate that waits for a check the service sets
+// lasts at least as long as that check needs for a first answer. An extra process gets no
+// check of the service's, so its own limit stands.
+func (s Snapshot) gated() SnapHealth {
+	h := s.Health
+	if h.Kind == HealthContainer && s.Run != nil && s.Run.Healthcheck != nil {
+		h.TimeoutS = max(h.TimeoutS, s.Run.Healthcheck.GateS())
+	}
+	return h
 }
 
 // Settings are the values that decide the job's timeout.
 func (s Snapshot) Settings() jobs.Settings {
-	timeout := s.Health.TimeoutS // all containers are asked at once: the longest one counts
+	timeout := s.gated().TimeoutS // all containers are asked at once: the longest one counts
 	for _, p := range s.Processes {
 		timeout = max(timeout, p.Health.TimeoutS)
 	}
@@ -185,8 +204,24 @@ func (s Snapshot) Validate() error {
 			return errors.New("a tcp health check needs a container port")
 		}
 	case "running":
+	case HealthContainer:
+		if s.Health.Path != "" {
+			return errors.New("health.path is for the http kind only")
+		}
 	default:
-		return errors.New("health.kind must be http, tcp or running")
+		return errors.New("health.kind must be http, tcp, running or container")
+	}
+	if s.Run != nil && (s.Run.empty() || s.Static != nil) {
+		return errors.New("run options are absent when empty, and a static site has none")
+	}
+	if err := s.Run.Validate(); err != nil {
+		return fmt.Errorf("run: %w", err)
+	}
+	if s.ConfigFileID < 0 {
+		return errors.New("config_file_id cannot be negative")
+	}
+	if s.MajorOK && s.PinDigest == "" {
+		return errors.New("major_ok is for a pinned update only")
 	}
 	if err := policy.ValidateHealthTimeoutS(s.Health.TimeoutS); err != nil {
 		return err

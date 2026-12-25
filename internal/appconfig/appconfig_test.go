@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
 	"reflect"
 	"runtime"
 	"runtime/debug"
@@ -396,4 +397,61 @@ func FuzzReadIsBounded(f *testing.F) {
 			t.Errorf("%d MB, %v for %d bytes: %.200q", heap>>20, d, len(in), in)
 		}
 	})
+}
+
+// The reference check of a command quotes what is between the brackets; the file's is not repeated.
+func TestABadReferenceDoesNotQuoteTheFile(t *testing.T) {
+	for _, text := range []string{
+		"[app]\ncommand = [\"a\", \"$(hunter2-value)\"]\n",
+		"[processes.worker]\ncommand = [\"a\", \"$(hunter2-value\"]\n",
+	} {
+		_, err := Read([]byte("version = 1\n"+text), Options{})
+		if err == nil || !strings.Contains(err.Error(), "argument 2") || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%v", err)
+		}
+	}
+	// A command around a deploy is not expanded: a shell's own $( ) stays allowed.
+	if _, err := Read([]byte("version = 1\n[deploy]\nbefore = { command = [\"sh\", \"-c\", \"echo $(date -u)\"] }\n"), Options{}); err != nil {
+		t.Error(err)
+	}
+}
+
+// testdata/stored-v1*.toml use every key of version 1, at the edges of what is allowed. A
+// stored file is read again at each redeploy and scheduled job, so it has to stay readable.
+// Never edit those files: change the rule so that it holds for new files only.
+func TestAStoredFileOfVersion1StaysReadable(t *testing.T) {
+	read := func(name string) File {
+		t.Helper()
+		data, err := os.ReadFile("testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := Read(data, Options{Stored: true})
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		return f
+	}
+	f, site := read("stored-v1.toml"), read("stored-v1-static.toml")
+	if site.Static == nil || site.Static.SPA == nil {
+		t.Fatalf("%+v", site)
+	}
+	f.Static = site.Static
+	// A key that File gains has to be added to the files.
+	var unset func(path string, v reflect.Value)
+	unset = func(path string, v reflect.Value) {
+		if v.Kind() == reflect.Struct {
+			for i := range v.NumField() {
+				unset(path+"."+v.Type().Field(i).Name, v.Field(i))
+			}
+			return
+		}
+		if v.IsZero() {
+			t.Errorf("%s is not set by the files", path)
+		}
+		if v.Kind() == reflect.Pointer && v.Elem().Kind() == reflect.Struct {
+			unset(path, v.Elem())
+		}
+	}
+	unset("File", reflect.ValueOf(f))
 }

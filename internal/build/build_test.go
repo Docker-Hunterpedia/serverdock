@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -224,6 +225,11 @@ type fakeDocker struct {
 	logs          string // the container's output
 	logsSince     time.Time
 	startedAt     time.Time // State.StartedAt
+	configTar     []byte    // what the read of serverdock.toml answers
+	configLog     string
+	configCode    int
+	stdin         []byte // what was fed to tar
+	tarCode       int
 	blockBuild    chan struct{}
 	dieOnBuild    bool // the build stops the container (buildkitd killed)
 	oomKilled     bool // State.OOMKilled
@@ -373,13 +379,20 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 	f.mu.Lock()
 	argv := f.execs[len(f.execs)-1]
 	f.mu.Unlock()
+	if i := slices.Index(argv, "--output"); argv[0] == "buildctl" && i > 0 && argv[i+1] == "type=tar" {
+		_, _ = io.WriteString(stderr, f.configLog)
+		_, _ = stdout.Write(f.configTar)
+		return f.configCode, nil
+	}
 	switch argv[0] {
+	case "rm":
+		return 0, nil
 	case "getent":
 		_, _ = io.WriteString(stdout, f.getent)
 		return f.getentCode, nil
 	case "nslookup":
 		return 1, nil
-	case "sh": // the constant Dockerfile of a folder build
+	case "sh": // an upload's folder is made, or the constant Dockerfile of a folder build
 		return f.prepareCode, nil
 	}
 	switch argv[3] {
@@ -1047,3 +1060,17 @@ func TestFailedBuildTrimsTheCache(t *testing.T) {
 		t.Fatalf("%v prunes %d", bf, f.prunes())
 	}
 }
+
+func (f *fakeDocker) ExecCreateStdin(ctx context.Context, c string, argv, env []string) (string, error) {
+	return f.ExecCreate(ctx, c, argv, env)
+}
+
+func (f *fakeDocker) ExecStdin(ctx context.Context, id string, stdin io.Reader, stdout, stderr io.Writer) error {
+	b, err := io.ReadAll(stdin)
+	f.mu.Lock()
+	f.stdin = b
+	f.mu.Unlock()
+	return err
+}
+
+func (f *fakeDocker) ExecExitCode(context.Context, string) (int, error) { return f.tarCode, nil }

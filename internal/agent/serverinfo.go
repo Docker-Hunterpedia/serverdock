@@ -47,6 +47,9 @@ const (
 	// CapIPv6 (plan 0043, E): the agent was started with --app-ipv6=on and answers the
 	// field app_ipv6 when a hub asks for it (ServerInfoArgs).
 	CapIPv6 = "app_ipv6/1"
+	// CapRun (plan 0044): a create request may carry the run options (entrypoint, user,
+	// working directory, init, shared memory, health check), and an inspect tells the health.
+	CapRun = "run/1"
 	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
 	// agent that lists more, so the limit has to be raised a release before it is needed.
 	MaxCaps   = 32

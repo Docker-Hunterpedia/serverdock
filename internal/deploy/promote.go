@@ -91,6 +91,10 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 	// The target's own settings, and the image of the source: only what says which program runs is copied.
 	snap := d.snapshotOf(to, live.ImageRef, f)
 	snap.ImageID, snap.RepoDigest, snap.Commit = live.ImageID, live.RepoDigest, live.Commit
+	unused, err := d.promoteFile(ctx, from, to, live, &snap, f)
+	if err != nil {
+		return PromoteOut{}, err
+	}
 	if err := snap.Validate(); err != nil {
 		return PromoteOut{}, actions.InvalidInput("%v", err)
 	}
@@ -180,7 +184,53 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 	if err != nil {
 		return PromoteOut{}, err
 	}
+	if unused {
+		notice = strings.TrimSpace(notice + " " + in.To + " does not read serverdock.toml, so the version runs without the settings of its file.")
+	}
 	return PromoteOut{Service: q.Service, Deploy: q.Deploy, Job: q.Job, Status: q.Status, Image: live.ImageRef, Notice: notice}, nil
+}
+
+// promoteFile gives the target the file of the promoted version, when it reads one: a copy of
+// the source's, sealed for the target. unused: the version has a file and the target does not
+// read it.
+func (d *svcDeps) promoteFile(ctx context.Context, from, to svcRow, live Snapshot, snap *Snapshot, target frozen) (unused bool, err error) {
+	if live.ConfigFileID == 0 {
+		return false, nil
+	}
+	source, err := loadFrozen(ctx, d.DB.R, from.id)
+	if err != nil {
+		return false, err
+	}
+	upload, err := fromUpload(ctx, d.DB.R, live.ImageID)
+	if err != nil {
+		return false, err
+	}
+	// Without a Git source the file counts for an uploaded version, as long as it did not
+	// come from a service that has one.
+	if !target.configOn(upload && !source.git) {
+		return true, nil
+	}
+	if target.git {
+		path := ""
+		if !upload && source.configPath != nil {
+			path = *source.configPath
+		}
+		if path != *target.configPath {
+			return false, actions.Conflict("%s/%s and %s/%s keep serverdock.toml in different places; give them the same path, or switch it off on %s/%s", from.project, from.name, to.project, to.name, to.project, to.name)
+		}
+	}
+	data, err := openConfig(ctx, d.DB.R, d.Box, from.id, live.ConfigFileID)
+	if err != nil {
+		return false, err
+	}
+	var id int64
+	if err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		id, err = storeConfig(ctx, tx, d.Box, to.id, data, d.stamp())
+		return err
+	}); err != nil {
+		return false, err
+	}
+	return false, d.applyFile(ctx, to.id, id, snap, target, false)
 }
 
 func registerPromoteActions(r *actions.Registry, d *svcDeps) {

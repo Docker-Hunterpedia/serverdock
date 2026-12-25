@@ -530,7 +530,17 @@ type fuzzShape struct {
 	ExposedPorts map[string]struct{} `json:"ExposedPorts,omitempty"`
 	Env          *[]string           `json:"Env,omitempty"`
 	Cmd          *[]string           `json:"Cmd,omitempty"`
-	HostConfig   struct {
+	Entrypoint   *[]string           `json:"Entrypoint,omitempty"`
+	User         *string             `json:"User,omitempty"`
+	WorkingDir   *string             `json:"WorkingDir,omitempty"`
+	Healthcheck  *struct {
+		Test        []string `json:"Test"`
+		Interval    int64    `json:"Interval"`
+		Timeout     int64    `json:"Timeout"`
+		Retries     int      `json:"Retries"`
+		StartPeriod *int64   `json:"StartPeriod,omitempty"`
+	} `json:"Healthcheck,omitempty"`
+	HostConfig struct {
 		RestartPolicy struct {
 			Name              string `json:"Name"`
 			MaximumRetryCount *int   `json:"MaximumRetryCount,omitempty"`
@@ -554,6 +564,8 @@ type fuzzShape struct {
 		MemorySwap  *int64    `json:"MemorySwap,omitempty"`
 		NanoCpus    *int64    `json:"NanoCpus,omitempty"`
 		SecurityOpt *[]string `json:"SecurityOpt,omitempty"`
+		Init        *bool     `json:"Init,omitempty"`
+		ShmSize     *int64    `json:"ShmSize,omitempty"`
 	} `json:"HostConfig"`
 	NetworkingConfig struct {
 		EndpointsConfig map[string]struct {

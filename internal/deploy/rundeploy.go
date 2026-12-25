@@ -64,7 +64,9 @@ const (
 	CodeEnvLost       = "env_lost"       // the service's variables were lost with the master key
 	CodeEnvGone       = "env_gone"       // the env version the deploy runs with no longer exists (or is not this service's)
 	CodeEnvUnreadable = "env_unreadable" // the variables cannot be decrypted right now (the key, or the stored version)
-	CodeInternal      = "internal"
+	// CodeConfigUnreadable: the serverdock.toml of the version is gone or cannot be opened (plan 0044).
+	CodeConfigUnreadable = "config_unreadable"
+	CodeInternal         = "internal"
 	// The reasons a deploy on an enrolled server ends for (plan 0031 D10).
 	CodeServerOffline      = "server_offline"
 	CodeServerRevoked      = "server_revoked"
@@ -474,6 +476,9 @@ func (rn *run) execute(ctx context.Context) *failure {
 		return f
 	}
 	if f := rn.needInstances(); f != nil {
+		return f
+	}
+	if f := rn.needRun(); f != nil {
 		return f
 	}
 
@@ -1047,7 +1052,13 @@ func (rn *run) judgeImage(ctx context.Context) (policy.ImageReport, agentops.Ima
 				}
 			}
 		}
-		if autoupdate.MajorDiffers(old, info.Version) {
+		leave := false // a template's update of its app may move on; a database never does
+		if rn.snap.MajorOK {
+			engine, err := databaseEngine(ctx, rn.r.cfg.DB.R, rn.svc.id)
+			// Nor does a database image that nobody registered.
+			leave = err == nil && engine == "" && len(info.Engines) == 0
+		}
+		if !leave && autoupdate.MajorDiffers(old, info.Version) {
 			return none, noInfo, &failure{code: CodeMajorVersion, msg: "the image says it is version " + agent.CleanText(info.Version, 64) + ", a new major version: automatic updates never install one", appSafe: AppSafeYes}
 		}
 	}
@@ -1140,7 +1151,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		Instance: rn.r.cfg.Instance, Env: env, FQDN: fqdn, Commit: rn.snap.Commit, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
 		NoRaw:   rn.r.dropsNetRaw(),
-		Command: rn.snap.Command, Files: files, Environment: environment,
+		Command: rn.snap.Command, Files: files, Environment: environment, Run: rn.snap.Run,
 	}
 	rn.cands = nil
 	ips := make([]string, len(slots))
@@ -1281,6 +1292,16 @@ func (rn *run) needInstances() *failure {
 	return &failure{code: CodeAgentTooOld, msg: "this app has several containers, and the agent on " + rn.r.server.String() + " is too old to run them: upgrade it on the Servers page"}
 }
 
+// needRun refuses, before anything is pulled, run options or Docker's health check on a
+// server whose agent is too old for them.
+func (rn *run) needRun() *failure {
+	r := rn.r
+	if !rn.snap.needsRunCap() || !r.bundled || r.server.Local || r.lease == nil || r.lease.HasCap(agent.CapRun) {
+		return nil
+	}
+	return &failure{code: CodeAgentTooOld, msg: "this app sets how its containers are started, which the agent on " + r.server.String() + " is too old to do: update the agent on " + r.server.String()}
+}
+
 // canRunInstances: the server's agent makes several containers of a deploy and shares requests
 // between them.
 func (r *Runner) canRunInstances() bool {
@@ -1300,13 +1321,43 @@ func (rn *run) stopBatches(ctx context.Context) int {
 	return (n + parallelContainers - 1) / parallelContainers
 }
 
-// loadEnv decrypts the env version the snapshot froze. It fails closed: a service
+// loadEnv is what the containers of this version get: the panel's variables and, for names
+// the panel does not set, the [env] of the version's serverdock.toml.
+func (rn *run) loadEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
+	env, f := rn.panelEnv(ctx)
+	if f != nil || rn.snap.ConfigFileID == 0 {
+		return env, f
+	}
+	file, err := readStored(ctx, rn.r.cfg.DB.R, rn.r.cfg.Box, rn.svc.id, rn.snap.ConfigFileID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, rn.ctxFailure(ctx)
+		}
+		var ue *actions.UserError
+		if !errors.As(err, &ue) {
+			return nil, rn.dbFailure(ctx, err)
+		}
+		return nil, &failure{code: CodeConfigUnreadable, msg: agent.CleanText(ue.Msg, 240)}
+	}
+	set := map[string]bool{}
+	for _, v := range env {
+		set[v.Name] = true
+	}
+	for _, name := range slices.Sorted(maps.Keys(file.Env)) {
+		if !set[name] {
+			env = append(env, policy.EnvVar{Name: name, Value: file.Env[name]})
+		}
+	}
+	return env, nil
+}
+
+// panelEnv decrypts the env version the snapshot froze. It fails closed: a service
 // whose variables were lost (checked again now, so a deploy queued before an
 // `admin reset --forget-app-secrets` does not start with none), a version that is
 // gone or belongs to another service (the row is read WHERE id = ? AND service_id =
 // ?, and its AAD names both), or one that cannot be opened. No error carries a value
 // or a cause.
-func (rn *run) loadEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
+func (rn *run) panelEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
 	// One query: the service's env_lost flag and, joined, the version the snapshot names
 	// (only when it is this service's: id = ? AND service_id = ?).
 	var lost int
@@ -1676,7 +1727,7 @@ func (rn *run) health(ctx context.Context) *failure {
 			// others; their answers are judged in order.
 			results, errs := make([]agentops.HealthResult, len(ask)), make([]error, len(ask))
 			inParallel(len(ask), func(i int) {
-				results[i], errs[i] = rn.healthCall(hctx, net.JoinHostPort(ask[i].ip, strconv.Itoa(ask[i].port)), ask[i].health)
+				results[i], errs[i] = rn.healthCall(hctx, ask[i].cid, net.JoinHostPort(ask[i].ip, strconv.Itoa(ask[i].port)), ask[i].health)
 			})
 			for i, c := range ask {
 				good, f := rn.judge(hctx, ctx, results[i], errs[i], &c.lastErr)
@@ -1833,12 +1884,16 @@ func (rn *run) probe(hctx, ctx context.Context, target string, h SnapHealth, las
 	if h.Kind == "running" {
 		return true, nil // the caller just saw it running
 	}
-	res, err := rn.healthCall(hctx, target, h)
+	res, err := rn.healthCall(hctx, "", target, h)
 	return rn.judge(hctx, ctx, res, err, lastErr)
 }
 
-// healthCall asks the agent to check one target.
-func (rn *run) healthCall(hctx context.Context, target string, h SnapHealth) (agentops.HealthResult, error) {
+// healthCall asks the agent to check one container: at its address, or, for Docker's own
+// check, by its id.
+func (rn *run) healthCall(hctx context.Context, cid, target string, h SnapHealth) (agentops.HealthResult, error) {
+	if h.Kind == HealthContainer {
+		return rn.r.cfg.Ops.HealthCheck(hctx, agentops.HealthArgs{Target: cid, Kind: agentops.KindContainer})
+	}
 	kind := agentops.KindTCP
 	if h.Kind == "http" {
 		kind = agentops.KindHTTP
@@ -1864,6 +1919,9 @@ func (rn *run) judge(hctx, ctx context.Context, res agentops.HealthResult, err e
 			*lastErr = rn.opText(err, "the check could not run")
 		}
 		return false, nil
+	}
+	if !res.OK && res.Err == agentops.NoHealthCheck { // waiting does not give it one
+		return false, &failure{code: CodeHealthTimeout, msg: "there is no Docker health check to wait for: the image has none and the service sets none"}
 	}
 	if !res.OK {
 		if res.Status != 0 {

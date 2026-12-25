@@ -116,7 +116,7 @@ func checkFrozen(ctx context.Context, tx *sql.Tx, service int64, was frozen, wit
 	if err := checkContainers(ctx, tx, service, cur); err != nil {
 		return cur, err
 	}
-	if !was.equal(cur, withEnv) {
+	if !was.equal(cur.comparable(was), withEnv) {
 		return cur, actions.Conflict("%s", changedMessage)
 	}
 	return cur, nil
@@ -219,9 +219,14 @@ func (d *svcDeps) queueDeploy(ctx context.Context, c actions.Call, r svcRow, ima
 	seam("enqueue")
 	out, err := d.Jobs.EnqueueDeploy(ctx, jobs.NewDeploy{
 		ServiceID: r.id, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(),
-		Actor: jobs.ActorOf(c.Actor), InTx: setImage,
+		Actor: jobs.ActorOf(c.Actor), InTx: setImage, After: afterOf(ctx),
 	})
+	var waits *jobs.NotStarted
 	switch {
+	case errors.As(err, &waits):
+		return DeployOut{}, actions.Conflict("%s", waits.Error())
+	case errors.Is(err, jobs.ErrHeld):
+		return DeployOut{}, actions.Conflict("%s", err.Error())
 	case errors.Is(err, jobs.ErrServiceDeleting):
 		return DeployOut{}, actions.Conflict("the service is being deleted")
 	case errors.Is(err, jobs.ErrDataSwitching):
@@ -263,6 +268,21 @@ func (d *svcDeps) deploy(ctx context.Context, c actions.Call, in ServiceDeployIn
 		image = pull
 	}
 	return d.queueDeploy(ctx, c, cur, image)
+}
+
+// afterKey carries the jobs a deploy waits for.
+type afterKey struct{}
+
+// WithAfter makes a services.deploy invoked with ctx start only after the jobs after have
+// succeeded (depends_on of an applied Compose file, plan 0044). It is in the input of no
+// action: only code of this process can set it.
+func WithAfter(ctx context.Context, after ...int64) context.Context {
+	return context.WithValue(ctx, afterKey{}, after)
+}
+
+func afterOf(ctx context.Context) []int64 {
+	after, _ := ctx.Value(afterKey{}).([]int64)
+	return after
 }
 
 // RollbackIn is the input of services.rollback.
@@ -315,7 +335,7 @@ func pinned(raw string, imageID, digest sql.NullString) (Snapshot, error) {
 	// An automatic update's own pin (pull by digest, with the compare-and-swap of the
 	// service's image reference) is for that one deploy: a redeploy or a rollback to it
 	// runs the image id and digest it recorded instead, and never changes the image.
-	snap.PinDigest, snap.FromRef = "", ""
+	snap.PinDigest, snap.FromRef, snap.MajorOK = "", "", false
 	// A copy of a data deploy's snapshot never switches again (plan 0042).
 	snap.Switch = nil
 	snap.ImageID = imageID.String
@@ -359,6 +379,9 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 			if err != nil {
 				return err
 			}
+			if err := checkFileRow(ctx, tx, r.id, snap); err != nil {
+				return err
+			}
 			if err := d.memberBind(ctx, tx, c, r.id, snap.ImageRef, snap.ImageID); err != nil {
 				return err
 			}
@@ -366,6 +389,8 @@ func (d *svcDeps) queueFrom(ctx context.Context, c actions.Call, r svcRow, kind 
 		},
 	})
 	switch {
+	case errors.Is(err, jobs.ErrHeld):
+		return DeployOut{}, actions.Conflict("%s", err.Error())
 	case errors.Is(err, jobs.ErrServiceDeleting):
 		return DeployOut{}, actions.Conflict("the service is being deleted")
 	case errors.Is(err, jobs.ErrDataSwitching):
@@ -430,6 +455,9 @@ func (d *svcDeps) redeploy(ctx context.Context, c actions.Call, in ServiceRefIn)
 	}
 	live := snap.Static
 	f.apply(&snap, r.strategy, false)
+	if err := d.again(ctx, r, &snap, f, false); err != nil {
+		return DeployOut{}, err
+	}
 	// The live image of a folder site holds that folder only: another one needs a build.
 	if live != nil && snap.Static != nil && live.Dir != snap.Static.Dir && (folderSite(*live) || folderSite(*snap.Static)) {
 		return DeployOut{}, actions.Conflict("static.dir changed since the live version was built: start a build (builds.start)")
@@ -489,6 +517,10 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 	if was != nil && snap.Static != nil {
 		snap.Static = &StaticSpec{Dir: was.Dir, SPA: snap.Static.SPA}
 	}
+	// The target's file, without its commands.
+	if err := d.again(ctx, r, &snap, f, true); err != nil {
+		return DeployOut{}, err
+	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, actions.InvalidInput("%v", err)
 	}
@@ -508,6 +540,15 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		}
 		if refusal != "" {
 			return &actions.DeniedError{Reason: refusal + ": rolling back to it needs an administrator"}
+		}
+		// With a config file the port that receives visitors is the live version's, which the
+		// saved one does not say.
+		var liveRaw sql.NullString
+		if err := q.QueryRowContext(ctx, `SELECT d.snapshot_json FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, r.id).Scan(&liveRaw); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if live, err := ParseSnapshot(liveRaw.String); err == nil && (live.ConfigFileID != 0 || snap.ConfigFileID != 0) {
+			containerPort = sql.NullInt64{Int64: int64(live.ContainerPort), Valid: live.ContainerPort != 0}
 		}
 		// A static site has no container port; its folder says what is public, and only an
 		// administrator sets it (services.set_static).
@@ -679,6 +720,7 @@ func (d *svcDeps) cancel(ctx context.Context, c actions.Call, in CancelIn) (Canc
 var nonCancellableStages = []string{StageSwitch, StageCommit, StageDrain, StageStopOld, StageDone}
 
 func registerDeployActions(r *actions.Registry, d *svcDeps) {
+	registerConfigFileActions(r, d)
 	actions.Register(r, actions.Def[ServiceDeployIn, DeployOut]{
 		Name: "services.deploy", Summary: "Queue a deploy of a service, optionally of another tag or digest of its current repository. A newer deploy replaces older queued ones.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in ServiceDeployIn) string { return in.Service },

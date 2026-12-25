@@ -665,6 +665,50 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 	if err != nil {
 		s.cfg.Log.Error("jobs: record result (the boot pass will resolve it)", "job", j.ID, "err", err)
 	}
+	// The end of an adoption's job may have sent it back and flagged a running deploy.
+	if j.Kind == KindAdopt {
+		s.cancelFlagged(ctx)
+	}
+}
+
+// cancelFlagged closes the context of every running job whose cancel was written by the
+// queue itself, where nothing held the in-memory cancel.
+func (s *Scheduler) cancelFlagged(ctx context.Context) {
+	rows, err := s.cfg.Store.st.R.QueryContext(ctx, `SELECT id, COALESCE(cancel_reason, '') FROM jobs WHERE state = 'running' AND cancel_requested = 1`)
+	if err != nil {
+		s.cfg.Log.Error("jobs: read the cancelled jobs", "err", err)
+		return
+	}
+	defer rows.Close()
+	flagged := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var reason string
+		if err := rows.Scan(&id, &reason); err != nil {
+			s.cfg.Log.Error("jobs: read the cancelled jobs", "err", err)
+			return
+		}
+		flagged[id] = reason
+	}
+	rows.Close()
+	for id, reason := range flagged {
+		s.cancelRunning(id, reason)
+	}
+}
+
+// ReturnTx is the package's ReturnTx with the in-memory cancel and the wake-up: the caller
+// runs the returned function only after the transaction committed.
+func (s *Scheduler) ReturnTx(ctx context.Context, tx *sql.Tx, adoption int64, by Actor) (afterCommit func(), err error) {
+	running, err := ReturnTx(ctx, tx, adoption, by, s.cfg.Store.now())
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		for _, id := range running {
+			s.cancelRunning(id, "the adoption is going back")
+		}
+		s.Notify()
+	}, nil
 }
 
 // stop pauses dispatching and cancels every running job's context.

@@ -134,11 +134,14 @@ func (r *Runner) answers(ctx context.Context, id, target string, snap Snapshot) 
 	if h.Kind == "running" {
 		return true
 	}
-	kind := agentops.KindTCP
-	if h.Kind == "http" {
-		kind = agentops.KindHTTP
+	args := agentops.HealthArgs{Target: target, Kind: agentops.KindTCP, Path: h.Path, TimeoutMS: agentops.MaxHealthMS}
+	switch h.Kind {
+	case "http":
+		args.Kind = agentops.KindHTTP
+	case HealthContainer:
+		args = agentops.HealthArgs{Target: id, Kind: agentops.KindContainer}
 	}
-	res, err := r.cfg.Ops.HealthCheck(ctx, agentops.HealthArgs{Target: target, Kind: kind, Path: h.Path, TimeoutMS: agentops.MaxHealthMS})
+	res, err := r.cfg.Ops.HealthCheck(ctx, args)
 	return err == nil && res.OK
 }
 
@@ -191,7 +194,7 @@ const appAnswersBound = 3 * time.Second
 // left. The error names the ones that did not come back.
 func (r *Runner) awaitHealthy(ctx context.Context, service, deploy int64, held []liveContainer, snap Snapshot) error {
 	ctx = context.WithoutCancel(ctx)
-	o := &oldVersion{port: snap.ContainerPort, health: snap.Health, addr: map[string]string{}, extra: map[string]bool{}, down: map[string]string{}}
+	o := &oldVersion{port: snap.ContainerPort, health: snap.gated(), addr: map[string]string{}, extra: map[string]bool{}, down: map[string]string{}}
 	for _, c := range held {
 		o.ids = append(o.ids, c.ID)
 		o.addr[c.ID], o.extra[c.ID] = c.IP, c.Process != ""

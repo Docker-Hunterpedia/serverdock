@@ -1,6 +1,6 @@
 # Plan 0044 — `serverdock.toml`, adopting what already runs, `serverdock up`, the Compose test suite, and templates
 
-Status: **APPROVED** (2026-12-23) after two review rounds (reviewer, security, systems). The reviews of each diff are still to come. Migration **0028**. Built after 0039 (0023), 0040 (0024), 0041 (0025), 0042 (0026) and 0043 (0027).
+Status: **APPROVED** (2026-12-23) after two review rounds (reviewer, security, systems). The reviews of each diff are still to come. Migration **0029**. Built after 0039 (0023), 0040 (0024), 0041 (0025), 0042 (0026, 0028) and 0043 (0027).
 
 ## Goal
 
@@ -45,12 +45,12 @@ Status: **APPROVED** (2026-12-23) after two review rounds (reviewer, security, s
 | A plain read at read scope becomes a tool for AI clients | `mcp.go:114` | The policy table says so for each read |
 | A snapshot with an unknown field is refused | `ParseSnapshot` | An older ServerDock never deploys without the file |
 
-## Migration `0028_config_adopt_templates.sql`
+## Migration `0029_config_adopt_templates.sql`
 
 Revision 2 ran on the real schema after 0001 to 0027. Since then one index was dropped and the column `adoption_containers.gone` added; **that change has not been run**. Step 0.1 runs the file on an empty and on a filled 0027 database.
 
 ```sql
--- 0028: serverdock.toml, uploads, waiting jobs, applied Compose state, templates and
+-- 0029: serverdock.toml, uploads, waiting jobs, applied Compose state, templates and
 -- adoption (plan 0044). Additive only. Never edited once merged.
 -- Sealed columns (secretbox.AppColumns()):
 --   service_config_files.body   AAD "service_config_files/<service_id>/<sha256>/body"
@@ -277,7 +277,7 @@ Each setting is compared three ways: **L**, the **file's** value when it was las
 | P = L, or P = F | F is taken |
 | P ≠ L, F = L | **The app's value stays.** It was changed in the panel, and the file asks for nothing new |
 | All three differ | **Conflict.** `compose.deploy` refuses until the person chooses "keep" or "use the file" for each |
-| L is unknown (a stack from before 0028, a lost key, a service made in the panel) | Every difference is a conflict, once |
+| L is unknown (a stack from before 0029, a lost key, a service made in the panel) | Every difference is a conflict, once |
 | A service in L that is missing in the app | **Conflict:** "create again, empty" or "leave out" |
 | A service missing from the file | Left alone, as today |
 | A service built from Git or an upload | Conflict without "use the file" |
@@ -693,7 +693,7 @@ One owner per file. Track 0 is finished before the others start; a file it hands
 
 | Track | Owns | Starts after | Lines without tests, estimate |
 |---|---|---|---|
-| **0** | `0028_*.sql`, `secretbox/registry.go`, `internal/jobs`, `agent/protocol.go`, `internal/policy`, `dockerapi` create fields; `deploy/{resync,interrupted,deployactions,snapshot,spec,clone,services,domainactions,siteactions,ports}.go`, new `deploy/runoptions.go`; the line for `Held` in `deploy/{command,env,files,volumes,deploycommands,cronactions,oneoff}.go`; `statebackup/restore.go`; `cmd/serverdock/{server,deploywiring,selfupdate}.go`. Hands over to A: `rundeploy.go`, `tasks.go`, `cron.go` | 0043 | 1,500 |
+| **0** | `0029_*.sql`, `secretbox/registry.go`, `internal/jobs`, `agent/protocol.go`, `internal/policy`, `dockerapi` create fields; `deploy/{resync,interrupted,deployactions,snapshot,spec,clone,services,domainactions,siteactions,ports}.go`, new `deploy/runoptions.go`; the line for `Held` in `deploy/{command,env,files,volumes,deploycommands,cronactions,oneoff}.go`; `statebackup/restore.go`; `cmd/serverdock/{server,deploywiring,selfupdate}.go`. Hands over to A: `rundeploy.go`, `tasks.go`, `cron.go` | 0043 | 1,500 |
 | **A** | `internal/appconfig` (new), `build/{argv,run,builder,logbuf,readconfig}.go`, `deploy/{snapfreeze,promote,autoupdate_run,builds,buildrun}.go`, `loadEnv` in `rundeploy.go`, `tasks.go`, `cron.go`; the builds page and the marks in Settings | 0 | 1,200 |
 | **B** | `internal/compose` with the suite, `docs/compose-support.md`, `site/src/docs.config.ts`, `ci.yml`, `ci-scope.sh`; the Compose page | 0 | 1,300 |
 | **C** | `internal/uploads` (new), `build/uploadsource.go`, `api/{uploads,routes}.go`, `appcli/up.go`, `cmd/serverdock/main.go`, `internal/auth`, `actions/policy.go`; the token page | 0; **C3 after A3** | 1,100 |

@@ -208,7 +208,7 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 	if lerr != nil {
 		return out, errors.New("Docker could not look for the container: " + rn.opText(lerr, "no answer"))
 	}
-	o := &oldVersion{ip: ip.String, port: snap.ContainerPort, health: snap.Health, addr: map[string]string{}, extra: map[string]bool{}}
+	o := &oldVersion{ip: ip.String, port: snap.ContainerPort, health: snap.gated(), addr: map[string]string{}, extra: map[string]bool{}}
 	// A web copy that is down goes first: that adds a copy before one is taken away.
 	rank := func(c liveContainer) int {
 		switch {

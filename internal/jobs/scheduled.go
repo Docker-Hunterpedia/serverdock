@@ -39,6 +39,11 @@ func (s *Store) EnqueueScheduledBackup(ctx context.Context, service int64, runAf
 	var id int64
 	inserted := false
 	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := Held(ctx, tx, service, 0); errors.Is(err, ErrHeld) {
+			return nil // nothing is scheduled for a held app
+		} else if err != nil {
+			return err
+		}
 		qerr := tx.QueryRowContext(ctx, `SELECT id FROM jobs WHERE kind = ? AND lock_key = ? AND state = 'queued' ORDER BY id LIMIT 1`, KindBackupScheduled, lock).Scan(&id)
 		switch {
 		case qerr == nil:

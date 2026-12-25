@@ -13,6 +13,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/cron"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -429,6 +430,12 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 	s = taskSpec{Service: j.service, Kind: TaskCron, Cron: j.id, Command: j.command, Timeout: j.timeout}
 	srv = LocalServer()
 	rn := &run{r: r, jobCtx: ctx}
+	// Nothing runs beside what an adoption moves (plan 0044).
+	if err := jobs.Held(ctx, r.cfg.DB.R, j.service, 0); errors.Is(err, jobs.ErrHeld) {
+		return s, srv, err.Error(), nil
+	} else if err != nil {
+		return s, srv, "", errors.New("the app could not be read")
+	}
 	var raw, image, server, attention sql.NullString
 	var environment string
 	err = r.cfg.DB.R.QueryRowContext(ctx, `SELECT s.project_id, p.name, s.name, p.server_name, p.environment, s.needs_attention, ifnull(d.id, 0), ifnull(d.number, 0), d.snapshot_json, d.image_id
@@ -462,7 +469,7 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 	s.Redact, s.Withhold = rd, !ok
 	s.In = CreateInput{
 		ProjectName: rn.svc.project, ServiceName: rn.svc.name, ProjectID: rn.svc.projectID, ServiceID: j.service, DeployID: rn.deploy,
-		ImageID: image.String, Env: env, FQDN: rn.fqdn(ctx), Commit: rn.snap.Commit,
+		ImageID: image.String, Env: env, FQDN: rn.fqdn(ctx), Commit: rn.snap.Commit, Run: rn.snap.Run,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges, Files: files, Environment: environment,
 	}
 	for _, m := range rn.snap.Mounts {

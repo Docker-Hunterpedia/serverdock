@@ -47,6 +47,8 @@ type fakeContainer struct {
 	IP, Configured  string
 	Ports           []map[string]any
 	OOM             bool
+	Health          string // Docker's health check status; "": no health check
+	HealthEvery     int64  // its interval in ns, as Docker shows it; 0: the default
 	// Plan 0038: who the container runs as, its mounts, and whether it ever ran.
 	User    string
 	Mounts  []map[string]any
@@ -445,8 +447,8 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			running := c.State == "running"
 			json.NewEncoder(w).Encode(map[string]any{
 				"Id": c.ID, "Name": "/" + c.Name, "Image": c.Image, "RestartCount": 0,
-				"State":      map[string]any{"Status": c.State, "Running": running, "StartedAt": c.Started, "OOMKilled": c.OOM},
-				"Config":     map[string]any{"Labels": c.Labels, "User": c.User},
+				"State":      withHealth(map[string]any{"Status": c.State, "Running": running, "StartedAt": c.Started, "OOMKilled": c.OOM}, c.Health),
+				"Config":     map[string]any{"Labels": c.Labels, "User": c.User, "Healthcheck": map[string]any{"Interval": c.HealthEvery}},
 				"Mounts":     c.Mounts,
 				"HostConfig": map[string]any{"NetworkMode": testNet, "CapDrop": c.CapDrop},
 				"NetworkSettings": map[string]any{"Networks": map[string]any{testNet: map[string]any{
@@ -736,4 +738,11 @@ func attachAgentAs(t *testing.T, docker *dockerapi.Client, deps Deps, id string,
 		t.Fatal("no hello")
 	}
 	return sess
+}
+
+func withHealth(state map[string]any, status string) map[string]any {
+	if status != "" {
+		state["Health"] = map[string]any{"Status": status, "Log": []any{map[string]any{"Output": "secret output"}}}
+	}
+	return state
 }

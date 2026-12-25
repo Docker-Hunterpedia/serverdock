@@ -3,9 +3,17 @@ package build
 import (
 	"encoding/base64"
 	"errors"
+	"maps"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
+
+// buildSecretEnv starts the names of the exec variables that carry build secrets.
+const buildSecretEnv = "SD_BUILD_SECRET_"
 
 // The pinned BuildKit image (ADR 0021): rootless, by digest. Changing it is a
 // reviewed change (security): the digest is the multi-arch index of the tag.
@@ -42,19 +50,65 @@ type Request struct {
 	// Username and Token are the git credential (both or neither). Token is a secret:
 	// it reaches buildctl only through the exec environment, never argv.
 	Username, Token string
+	// Source, when set, is the build context instead of a repository (plan 0044, an upload):
+	// Repo, Ref, Commit and the credential are then empty.
+	Source Source
+	// BuildArgs and BuildSecrets come from serverdock.toml (plan 0044). Arguments end up in
+	// the image's history. A secret reaches a RUN step as a BuildKit secret mount with its
+	// name, and travels in the exec environment like the git credential.
+	BuildArgs    map[string]string
+	BuildSecrets []BuildSecret
+	// Config, when set, has the app's serverdock.toml read before the build (plan 0044, A).
+	Config *ConfigStep
+}
+
+// BuildSecret is one secret of a build: the name the Dockerfile mounts it by, and its value.
+type BuildSecret struct{ Name, Value string }
+
+// The limits of build arguments and secrets. They keep the exec within Docker's limits here
+// (64 arguments of 4,096 bytes, 8 variables).
+const (
+	MaxBuildArgs     = 16
+	MaxBuildSecrets  = 6
+	MaxBuildArgBytes = 4000 // of a name and its value; of a secret's value
+)
+
+func (r Request) validateExtras() error {
+	if len(r.BuildArgs) > MaxBuildArgs || len(r.BuildSecrets) > MaxBuildSecrets {
+		return errors.New("build: too many build arguments or secrets")
+	}
+	for n, v := range r.BuildArgs {
+		// BUILDKIT_SYNTAX and its like change how the build itself works.
+		if policy.ValidateEnvName(n) != nil || strings.HasPrefix(strings.ToUpper(n), "BUILDKIT_") || len(n)+len(v) > MaxBuildArgBytes || strings.ContainsRune(v, 0) {
+			return errors.New("build: a build argument is not valid")
+		}
+	}
+	for _, s := range r.BuildSecrets {
+		// BuildKit would use a secret named GIT_AUTH_... to fetch the repository.
+		if policy.ValidateEnvName(s.Name) != nil || strings.HasPrefix(strings.ToUpper(s.Name), "GIT_AUTH_") || len(s.Value) > MaxBuildArgBytes || strings.ContainsRune(s.Value, 0) {
+			return errors.New("build: a build secret is not valid")
+		}
+	}
+	return nil
 }
 
 // Validate checks the request again right before it becomes an argv.
 func (r Request) Validate() error {
-	if _, err := ParseRepoURL(r.Repo.URL); err != nil {
-		return err
-	}
-	if err := ValidBranch(r.Ref); err != nil {
-		return err
-	}
-	if r.Commit != "" {
-		if err := ValidCommit(r.Commit); err != nil {
+	if r.Source != nil {
+		if err := r.checkUpload(); err != nil {
 			return err
+		}
+	} else {
+		if _, err := ParseRepoURL(r.Repo.URL); err != nil {
+			return err
+		}
+		if err := ValidBranch(r.Ref); err != nil {
+			return err
+		}
+		if r.Commit != "" {
+			if err := ValidCommit(r.Commit); err != nil {
+				return err
+			}
 		}
 	}
 	if r.Folder != "" {
@@ -68,6 +122,9 @@ func (r Request) Validate() error {
 		if err := ValidPath(r.ContextDir, true); err != nil {
 			return err
 		}
+	}
+	if err := r.validateExtras(); err != nil {
+		return err
 	}
 	if !strings.HasPrefix(r.Tag, ImageHost+"/s") {
 		return errors.New("build: bad image tag")
@@ -113,14 +170,25 @@ func (r Request) Argv() ([]string, error) {
 		"--progress", "plain",
 		"--frontend", "dockerfile.v0",
 	}
-	if r.Folder != "" {
+	switch {
+	case r.Folder != "":
 		argv = append(argv, "--local", "dockerfile="+staticSrcDir, "--local", "context="+staticSrcDir, "--opt", "context:src="+r.gitContext())
-	} else {
+	case r.Source != nil:
+		dir := path.Join(uploadDir, r.ContextDir)
+		argv = append(argv, "--local", "context="+dir, "--local", "dockerfile="+dir, "--opt", "filename="+r.Dockerfile)
+	default:
 		argv = append(argv, "--opt", "context="+r.gitContext(), "--opt", "filename="+r.Dockerfile)
 	}
 	argv = append(argv, "--output", "type=docker,name="+r.Tag)
 	if r.Token != "" {
 		argv = append(argv, "--secret", "id=GIT_AUTH_HEADER."+r.Repo.authority()+",env="+authEnv)
+	}
+	for _, n := range slices.Sorted(maps.Keys(r.BuildArgs)) {
+		argv = append(argv, "--opt", "build-arg:"+n+"="+r.BuildArgs[n])
+	}
+	for i, s := range r.BuildSecrets {
+		// The variable's name is ours: the secret's own could be one buildctl reads.
+		argv = append(argv, "--secret", "id="+s.Name+",env="+buildSecretEnv+strconv.Itoa(i+1))
 	}
 	return argv, nil
 }
@@ -128,6 +196,15 @@ func (r Request) Argv() ([]string, error) {
 // Env is the exec environment: the git credential as an HTTP Authorization value
 // (basic, user:token), or nothing.
 func (r Request) Env() []string {
+	env := r.gitEnv()
+	for i, s := range r.BuildSecrets {
+		env = append(env, buildSecretEnv+strconv.Itoa(i+1)+"="+s.Value)
+	}
+	return env
+}
+
+// gitEnv is the part of Env that the read of serverdock.toml gets too.
+func (r Request) gitEnv() []string {
 	if r.Token == "" {
 		return nil
 	}
@@ -137,11 +214,20 @@ func (r Request) Env() []string {
 // Secrets are the values the build's output is scrubbed of: the token and the
 // header value (and its base64 part).
 func (r Request) Secrets() []string {
-	if r.Token == "" {
-		return nil
+	var out []string
+	if r.Token != "" {
+		b := base64.StdEncoding.EncodeToString([]byte(r.Username + ":" + r.Token))
+		out = []string{r.Token, b, "basic " + b}
 	}
-	b := base64.StdEncoding.EncodeToString([]byte(r.Username + ":" + r.Token))
-	return []string{r.Token, b, "basic " + b}
+	return append(out, r.buildSecretValues()...)
+}
+
+func (r Request) buildSecretValues() []string {
+	var out []string
+	for _, s := range r.BuildSecrets {
+		out = append(out, s.Value)
+	}
+	return out
 }
 
 // pruneArgv keeps the cache under capMB.

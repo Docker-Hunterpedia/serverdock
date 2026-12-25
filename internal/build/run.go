@@ -15,6 +15,7 @@ import (
 const (
 	StagePrecheck = "precheck"
 	StageBuilder  = "builder"
+	StageConfig   = "config" // serverdock.toml is read and checked (plan 0044)
 	StageBuild    = "build"
 	StageLoad     = "load"
 	StageDeploy   = "deploy"
@@ -58,17 +59,43 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 	}
 	defer release()
 
-	onStage(StagePrecheck)
-	log.Line("== checking the repository host's addresses")
-	if err := b.precheck(bctx, id, req.Repo); err != nil {
-		return Result{}, b.ctxFailure(bctx, err)
+	if req.Source == nil {
+		onStage(StagePrecheck)
+		log.Line("== checking the repository host's addresses")
+		if err := b.precheck(bctx, id, req.Repo); err != nil {
+			return Result{}, b.ctxFailure(bctx, err)
+		}
+		if req.Commit == "" {
+			log.WatchBranch(req.Ref)
+		}
+	}
+	if req.Config != nil {
+		onStage(StageConfig)
+		if err := b.config(bctx, id, &req, log, set); err != nil {
+			if f := b.builderStopped(ctx, id, set); f != nil && bctx.Err() == nil {
+				return Result{}, f
+			}
+			return Result{}, b.ctxFailure(bctx, err)
+		}
+		// The secrets the file names are known from here on.
+		log.AddSecrets(req.buildSecretValues())
+		// The file may have changed what is built.
+		if argv, err = req.Argv(); err != nil {
+			return Result{}, &Failure{Code: CodeConfig, Msg: "the settings in serverdock.toml cannot be built: " + agent.CleanText(err.Error(), 200)}
+		}
 	}
 
 	onStage(StageBuild)
-	if req.Commit == "" {
-		log.WatchBranch(req.Ref)
+	if req.Source != nil {
+		defer b.removeUpload(context.WithoutCancel(ctx), id)
+		log.Line("== unpacking the uploaded folder")
+		if err := b.unpack(bctx, id, req.Source, log); err != nil {
+			return Result{}, b.ctxFailure(bctx, err)
+		}
+		log.Line("== building the uploaded folder")
+	} else {
+		log.Line("== building " + req.Repo.URL + " (" + refText(req) + ")")
 	}
-	log.Line("== building " + req.Repo.URL + " (" + refText(req) + ")")
 	if req.Folder != "" {
 		if code, err := b.exec(bctx, id, staticPrepareArgv(), nil, io.Discard, io.Discard); err != nil || code != 0 {
 			return Result{}, b.ctxFailure(bctx, &Failure{Code: CodeBuild, Msg: "the builder could not be prepared for a folder of files"})

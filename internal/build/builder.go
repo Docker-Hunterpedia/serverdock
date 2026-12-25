@@ -32,6 +32,10 @@ type Docker interface {
 	ImagePullAuth(ctx context.Context, ref, auth string, onProgress func(dockerapi.PullProgress)) error
 	ExecCreate(ctx context.Context, container string, argv, env []string) (string, error)
 	ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error)
+	// The three below feed an upload to tar inside the builder (plan 0044).
+	ExecCreateStdin(ctx context.Context, container string, argv, env []string) (string, error)
+	ExecStdin(ctx context.Context, id string, stdin io.Reader, stdout, stderr io.Writer) error
+	ExecExitCode(ctx context.Context, id string) (int, error)
 	ImageLoad(ctx context.Context, r io.Reader) (dockerapi.LoadedImage, error)
 	LogsSince(ctx context.Context, id string, tail int, since time.Time, w io.Writer) error
 	VolumeInspect(ctx context.Context, name string) (dockerapi.VolumeInfo, error)

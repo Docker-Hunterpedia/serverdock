@@ -141,6 +141,10 @@ func BuildTask(in CreateInput, task int64, command []string) (agentops.TaskStart
 	if ex.ProjectNetwork != "" {
 		spec.NetworkingConfig.EndpointsConfig[ex.ProjectNetwork], ex.Alias = dockerapi.EndpointConfig{}, ""
 	}
+	// The run options' entrypoint is the app's; a task's command takes that place.
+	if err := in.Run.others().apply(&spec, ex, in.Env); err != nil {
+		return agentops.TaskStartArgs{}, err
+	}
 	spec.Entrypoint, ex.Entrypoint = command, command
 	body, err := spec.Marshal()
 	if err != nil {

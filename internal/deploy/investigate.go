@@ -228,6 +228,7 @@ func snapshotDiffers(a, b Snapshot) []string {
 		{"environment", a.EnvVersionID, b.EnvVersionID}, {"files", a.FileVersionID, b.FileVersionID}, {"storage", append([]SnapMount{}, a.Mounts...), append([]SnapMount{}, b.Mounts...)},
 		{"memory", a.MemoryMB, b.MemoryMB}, {"cpus", a.CPUsMilli, b.CPUsMilli}, {"no_new_privileges", a.NoNewPrivileges, b.NoNewPrivileges},
 		{"copies", max(a.Replicas, 1), max(b.Replicas, 1)}, {"processes", append([]Process{}, a.Processes...), append([]Process{}, b.Processes...)}, {"static", a.Static, b.Static},
+		{"run_options", a.Run, b.Run}, {"config_file", a.ConfigFileID, b.ConfigFileID},
 		{"command", append([]string{}, a.Command...), append([]string{}, b.Command...)}, {"deploy_commands", [2]*DeployCommand{a.Before, a.After}, [2]*DeployCommand{b.Before, b.After}},
 	} {
 		if !reflect.DeepEqual(f.a, f.b) {

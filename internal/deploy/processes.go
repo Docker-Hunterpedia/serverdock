@@ -170,6 +170,7 @@ func (d *svcDeps) setProcesses(ctx context.Context, c actions.Call, in SetProces
 		return ServiceChangeOut{}, err
 	}
 	var id int64
+	var before savedSettings
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
@@ -197,6 +198,7 @@ func (d *svcDeps) setProcesses(ctx context.Context, c actions.Call, in SetProces
 			}
 			raw = sql.NullString{String: string(b), Valid: true}
 		}
+		before, _ = d.savedSettings(ctx, cur.id) // what is committed: this write is not yet
 		_, err = tx.ExecContext(ctx, `UPDATE services SET replicas = ?, processes_json = ?, updated_at = ? WHERE id = ?`,
 			max(f.replicas, 1), raw, d.stamp(), cur.id)
 		return err
@@ -212,7 +214,7 @@ func (d *svcDeps) setProcesses(ctx context.Context, c actions.Call, in SetProces
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
 	}
-	notice := "Saved. Redeploy to use it."
+	notice := d.savedNotice(ctx, id, before, "Saved. Redeploy to use it.")
 	if warning != "" {
 		notice += " Warning: " + warning + "."
 	}

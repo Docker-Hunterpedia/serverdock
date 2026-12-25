@@ -119,7 +119,7 @@ func TestABindMountAddedBeforeTheBuiltDeploy(t *testing.T) {
 			t.Fatal(err)
 		}
 		addBind(t, g.svcRig, "web")
-		_, _, err := g.e.svc.queueBuilt(context.Background(), actions.Call{Actor: a}, svc, "serverdock.invalid/s1:b1", "sha256:"+strings.Repeat("b", 64), "")
+		_, _, err := g.e.svc.queueBuilt(context.Background(), actions.Call{Actor: a}, svc, "serverdock.invalid/s1:b1", "sha256:"+strings.Repeat("b", 64), "", builtFrom{})
 		if !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", who, err)
 		}

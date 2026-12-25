@@ -123,8 +123,9 @@ func TestEveryFrozenFieldIsCompared(t *testing.T) {
 }
 
 func TestEveryFrozenFieldIsApplied(t *testing.T) {
-	// The lost marks only refuse a deploy.
-	eachChange(t, []string{".lost", ".filesLost"}, func(path string, was, now frozen) {
+	// The lost marks only refuse a deploy; the source's switch says whether a config file
+	// is laid over the settings.
+	eachChange(t, []string{".lost", ".filesLost", ".git", ".configPath", ".staticFolder"}, func(path string, was, now frozen) {
 		var a, b Snapshot
 		was.apply(&a, "blue_green", false)
 		now.apply(&b, "blue_green", false)
@@ -137,7 +138,7 @@ func TestEveryFrozenFieldIsApplied(t *testing.T) {
 func TestEverySnapshotSettingIsShownAsDifferent(t *testing.T) {
 	// Not settings of the service: the format, what the pull found, numbers whose ids are
 	// compared, what only one kind of deploy carries.
-	skip := []string{".V", ".ImageID", ".RepoDigest", ".EnvVersion", ".FileVersion", ".StrategyForced", ".PinDigest", ".FromRef"}
+	skip := []string{".V", ".ImageID", ".RepoDigest", ".EnvVersion", ".FileVersion", ".StrategyForced", ".PinDigest", ".FromRef", ".MajorOK"}
 	eachChange(t, skip, func(path string, was, now Snapshot) {
 		if len(path) > 7 && path[:8] == ".Switch." {
 			return // a data switch is one deploy's, not a setting

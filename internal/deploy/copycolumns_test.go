@@ -19,7 +19,7 @@ var copyColumns = map[string]map[string]string{
 	"services": {
 		"id": reset, "project_id": reset, "name": copied, "image_ref": copied, "container_port": copied, "public_port": noted,
 		"health_kind": copied, "health_path": copied, "health_timeout_s": copied, "health_passes": copied, "strategy": copied,
-		"drain_s": copied, "stop_grace_s": copied, "replicas": copied, "processes_json": copied, "static_json": copied,
+		"drain_s": copied, "stop_grace_s": copied, "replicas": copied, "processes_json": copied, "static_json": copied, "config_file_off": copied,
 		"active_deploy_id": reset, "needs_attention": reset, "created_at": reset,
 		"updated_at": reset, "last_oom_at": reset, "last_oom_deploy_id": reset, "env_version_id": reset, "env_lost": reset,
 		"memory_mb": copied, "cpus_milli": copied, "no_new_privileges": copied, "command_json": copied, "keep_versions": copied,
@@ -27,11 +27,12 @@ var copyColumns = map[string]map[string]string{
 		"file_version_id": reset, "files_lost": reset,
 		// Plan 0042: the copy has its own, new database, and the check after a switch is about the data that was switched.
 		"database_open": reset,
+		"run_json":      copied,
 	},
 	"git_sources": {
 		"service_id": reset, "kind": copied, "repo_url": copied, "branch": copied, "dockerfile": copied, "context_dir": copied,
 		"credential_id": copied, "github_installation": copied, "github_repo": copied, "auto_deploy": noted, "created_at": reset,
-		"updated_at": reset, "static_folder": copied, "status_provider": noted, "status_credential_id": noted,
+		"updated_at": reset, "static_folder": copied, "status_provider": noted, "status_credential_id": noted, "config_path": copied,
 	},
 	"databases": {
 		"service_id": reset, "engine": copied, "db_name": copied, "db_user": copied, "schedule_cron": noted, "schedule_tz": reset,
@@ -65,6 +66,8 @@ var copyTables = map[string]string{
 	// come in clone.go: the note "backups are off in a copy" for volume_schedules (step 0b).
 	// db_poolers is copied by the pooler's clone hook (databases.Pooler.Cloned).
 	"volume_schedules": reset, "volume_backups": reset, "spare_volumes": reset, "volume_switches": reset, "db_poolers": copied,
+	// Plan 0044: what builds read, and the records of an adoption, belong to the original.
+	"service_config_files": reset, "adoption_containers": reset,
 }
 
 func TestEveryColumnAndTableIsDecidedByACopy(t *testing.T) {
@@ -110,10 +113,10 @@ func TestCopiedColumnsKeepTheirValue(t *testing.T) {
 	c := cloneRig(t)
 	web := c.svc
 	mustExec(t, c.st, `INSERT INTO git_credentials(id, name, host, username, token, created_at, updated_at) VALUES (7, 'status', 'example.com', 'u', x'00', 'x', 'x')`)
-	mustExec(t, c.st, `UPDATE git_sources SET status_provider = 'gitea', status_credential_id = 7, dockerfile = 'D', context_dir = 'sub' WHERE service_id = ?`, web)
+	mustExec(t, c.st, `UPDATE git_sources SET status_provider = 'gitea', status_credential_id = 7, dockerfile = 'D', context_dir = 'sub', config_path = 'ops/serverdock.toml' WHERE service_id = ?`, web)
 	mustExec(t, c.st, `UPDATE databases SET restore_test_days = 7`)
 	mustExec(t, c.st, `UPDATE services SET health_kind = 'http', health_path = '/up', health_timeout_s = 99, health_passes = 4, drain_s = 11, stop_grace_s = 12,
-		cpus_milli = 300, no_new_privileges = 1, keep_versions = 7, before_deploy_json = '{"command":["a"],"timeout_s":5}', after_deploy_json = '{"command":["b"],"timeout_s":5}' WHERE id = ?`, web)
+		cpus_milli = 300, no_new_privileges = 1, keep_versions = 7, config_file_off = 1, run_json = '{"user":"1000"}', before_deploy_json = '{"command":["a"],"timeout_s":5}', after_deploy_json = '{"command":["b"],"timeout_s":5}' WHERE id = ?`, web)
 	out, err := c.clone(adminActor(), m{"from": cloneMe, "to": "staging", "secrets": "copy"})
 	if err != nil {
 		t.Fatal(err)

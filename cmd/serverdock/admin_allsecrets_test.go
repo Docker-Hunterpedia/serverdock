@@ -48,6 +48,8 @@ func TestAdminResetLeavesNoCiphertextOfAnyAppColumn(t *testing.T) {
 		`INSERT INTO dns_zones(name, cf_zone_id, cf_account_id, token, state, created_at, updated_at) VALUES ('example.com', 'z', 'a', ?, 'ok', 'x', 'x')`,
 		`INSERT INTO tunnels(cf_account_id, cf_tunnel_id, name, secret, state, created_at, updated_at) VALUES ('a', 't', 'n', ?, 'on', 'x', 'x')`,
 		`INSERT INTO cf_analytics(label, zone_id, token, created_at, updated_at) VALUES ('l', '0123456789abcdef0123456789abcdef', ?, 1, 1)`,
+		`INSERT INTO service_config_files(service_id, sha256, body, created_at) VALUES (1, '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', ?, 'x')`,
+		`INSERT INTO compose_stacks(project_id, applied, source, applied_at) VALUES (1, ?, 'file', 'x')`,
 	} {
 		if _, err := st.W.Exec(q, ct); err != nil {
 			t.Fatalf("%s: %v", q, err)

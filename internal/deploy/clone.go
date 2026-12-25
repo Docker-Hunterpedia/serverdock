@@ -331,7 +331,37 @@ func (d *svcDeps) cloneProject(ctx context.Context, tx *sql.Tx, c actions.Call, 
 		}
 		out.Services = append(out.Services, ref)
 	}
-	return out, nil
+	return out, d.cloneStack(ctx, tx, pid, npid)
+}
+
+// stackAAD is what compose_stacks.applied of a project is sealed under.
+func stackAAD(project int64) string {
+	return "compose_stacks/" + strconv.FormatInt(project, 10) + "/applied"
+}
+
+// cloneStack copies what the project's Compose file last said (plan 0044), sealed for the
+// copy. The copy's first account is nobody's yet.
+func (d *svcDeps) cloneStack(ctx context.Context, tx *sql.Tx, from, to int64) error {
+	var applied []byte
+	err := tx.QueryRowContext(ctx, `SELECT applied FROM compose_stacks WHERE project_id = ?`, from).Scan(&applied)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if applied != nil {
+		plain, err := d.Box.Open(stackAAD(from), applied)
+		if err != nil {
+			return errEnvUnreadable()
+		}
+		if applied, err = d.Box.Seal(stackAAD(to), plain); err != nil {
+			return errEnvUnreadable()
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO compose_stacks(project_id, applied, source, template, template_version, account, applied_at)
+		SELECT ?, ?, source, template, template_version, CASE WHEN account IS NOT NULL THEN 'unclaimed' END, applied_at FROM compose_stacks WHERE project_id = ?`, to, applied, from)
+	return err
 }
 
 // noteNoAlerts says so when every alert channel is for chosen projects, so none hears of this one.
@@ -427,9 +457,9 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 	// A service that builds from git starts without an image, like a new one: the images of the
 	// original belong to the original.
 	res, err := tx.ExecContext(ctx, `INSERT INTO services(project_id, name, image_ref, container_port, health_kind, health_path, health_timeout_s, health_passes,
-			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, created_at, updated_at)
+			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, run_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, config_file_off, created_at, updated_at)
 		SELECT ?1, name, CASE WHEN ?2 THEN ?3 ELSE image_ref END, container_port, health_kind, health_path, health_timeout_s, health_passes,
-			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, ?4, ?4
+			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, run_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, config_file_off, ?4, ?4
 		FROM services WHERE id = ?5`, project, s.git, placeholderImage, now, s.id)
 	if err != nil {
 		return err
@@ -447,8 +477,8 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 		args []any
 	}{
 		// Automatic deploys off, no token for commit statuses; the webhook is another table.
-		{`INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, static_folder, created_at, updated_at)
-			SELECT ?, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, 0, static_folder, ?, ? FROM git_sources WHERE service_id = ?`, []any{id, now, now, s.id}},
+		{`INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, static_folder, config_path, created_at, updated_at)
+			SELECT ?, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, 0, static_folder, config_path, ?, ? FROM git_sources WHERE service_id = ?`, []any{id, now, now, s.id}},
 		{`INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at)
 			SELECT ?, kind, name, target, read_only, ? FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NULL ORDER BY id`, []any{id, now, s.id}},
 		{`INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at)
@@ -513,6 +543,7 @@ func dropPasswords(ctx context.Context, tx *sql.Tx, id int64, swaps []swap, note
 	)
 	for _, q := range []struct{ sel, what, drop, hint string }{
 		{`SELECT id, '', ifnull(command_json, '') FROM services WHERE id = ?`, "the command", `UPDATE services SET command_json = NULL WHERE id = ?`, expanded},
+		{`SELECT id, '', ifnull(run_json, '') FROM services WHERE id = ?`, "the run options", `UPDATE services SET run_json = NULL WHERE id = ?`, expanded},
 		{`SELECT id, '', ifnull(before_deploy_json, '') FROM services WHERE id = ?`, "the command before a deploy", `UPDATE services SET before_deploy_json = NULL WHERE id = ?`, inShell},
 		{`SELECT id, '', ifnull(after_deploy_json, '') FROM services WHERE id = ?`, "the command after a deploy", `UPDATE services SET after_deploy_json = NULL WHERE id = ?`, inShell},
 		{`SELECT id, '', ifnull(health_path, '') FROM services WHERE id = ?`, "the health check path (now /)", `UPDATE services SET health_path = '/' WHERE id = ?`, plainly},

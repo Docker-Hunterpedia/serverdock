@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/adopt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/forward/ports"
@@ -65,6 +66,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 	"github.com/Docker-Hunterpedia/serverdock/web"
 )
@@ -795,6 +797,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return backupRunner.Run(ctx, j)
 		case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore:
 			return tr.VolumeJobs(ctx, j)
+		case jobs.KindAdopt, jobs.KindAdoptReturn:
+			return adopt.Run(ctx, j)
 		}
 		return runner.Run(ctx, j)
 	},
@@ -982,6 +986,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
 	compose.Register(reg, compose.Deps{Registry: reg})
+	// Templates and adoption (plan 0044): their actions.
+	templates.Register(reg, templates.Deps{})
+	adopt.Register(reg, adopt.Deps{})
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
 	// Database backups (plan 0008): the actions, and the runner of the backup jobs. Locks is
@@ -1114,7 +1121,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, Hooks: tr.Hooks})
 	cronJobs.SetRunner(runner)
 	deploy.RegisterJobActions(reg, runner)
-	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
+	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs, Box: box})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
 	// Housekeeping (plan 0011 steps 3 and 4): disk cleanup and the image update check,
 	// run daily as tasks of M7b's housekeeping job (no timer of its own), and live logs

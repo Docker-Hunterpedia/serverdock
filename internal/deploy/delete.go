@@ -21,6 +21,13 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
+// liveGrace is the time the containers of service s get to stop: the larger of the saved one
+// and the live version's, which a serverdock.toml may have made longer (plan 0044).
+const liveGrace = `MAX(s.stop_grace_s, COALESCE((SELECT CASE WHEN json_valid(a.snapshot_json) THEN json_extract(a.snapshot_json, '$.stop_grace_s') END
+	FROM deploys a WHERE a.id = s.active_deploy_id), 0))`
+
+const stopGraceSQL = `SELECT ` + liveGrace + ` FROM services s WHERE s.id = ?`
+
 // This file is services.delete (queuing) and jobs.run_service_delete (running),
 // plan 0004 step 9.
 //
@@ -147,7 +154,11 @@ func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDel
 	if gerr != nil {
 		return DeleteOut{}, gerr
 	}
-	n := jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: r.graceS, DeleteVolumes: in.DeleteVolumes}
+	grace := r.graceS
+	if err := d.DB.R.QueryRowContext(ctx, stopGraceSQL, r.id).Scan(&grace); err != nil {
+		return DeleteOut{}, err
+	}
+	n := jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: grace, DeleteVolumes: in.DeleteVolumes}
 	n.InTx = func(ctx context.Context, tx *sql.Tx) error {
 		if inTx != nil {
 			if err := inTx(ctx, tx, r.id); err != nil {
@@ -308,7 +319,7 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	grace := 10
 	var exists bool
 	qctx, qcancel := step(recordBound)
-	err = r.cfg.DB.R.QueryRowContext(qctx, `SELECT stop_grace_s FROM services WHERE id = ?`, p.Service).Scan(&grace)
+	err = r.cfg.DB.R.QueryRowContext(qctx, stopGraceSQL, p.Service).Scan(&grace)
 	qcancel()
 	switch {
 	case err == nil:
@@ -489,7 +500,7 @@ func (r *Runner) removeFirst(ctx context.Context, held, service int64) error {
 	defer unlock()
 	step := func(d time.Duration) (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, d) }
 	var grace int
-	switch err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT stop_grace_s FROM services WHERE id = ?`, service).Scan(&grace); {
+	switch err := r.cfg.DB.R.QueryRowContext(ctx, stopGraceSQL, service).Scan(&grace); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
 	case err != nil:

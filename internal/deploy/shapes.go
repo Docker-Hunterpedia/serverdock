@@ -35,8 +35,8 @@ const (
 	maxProcessesJSON        = 32 << 10
 )
 
-// The kinds of health check of an extra process. HealthContainer (Docker's own check
-// of the image) is known and refused until plan 0044 builds it.
+// The kinds of health check of an extra process: it runs, or Docker's own check of the image
+// passes (HealthContainer; for the main process also the check of its run options).
 const (
 	HealthRunning   = "running"
 	HealthContainer = "container"
@@ -94,9 +94,7 @@ func (p Process) Validate() error {
 		}
 	}
 	switch p.Health.Kind {
-	case HealthRunning:
-	case HealthContainer:
-		return wrap(errors.New("the image's own health check is not available yet"))
+	case HealthRunning, HealthContainer:
 	default:
 		return wrap(errors.New("health.kind must be running or container"))
 	}

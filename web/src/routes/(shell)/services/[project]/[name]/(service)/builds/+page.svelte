@@ -26,6 +26,7 @@
 	import BuildLog from '../../../../../../../lib/BuildLog.svelte';
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
+	import { getConfigFile, mark, overriddenNotice, type ConfigFile } from '../../../../../../../lib/configfile';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
 	import GitSourceForm from '../../../../../../../lib/GitSourceForm.svelte';
@@ -104,7 +105,14 @@
 		if (t.status === 'fulfilled') tokens = t.value;
 		if (g.status === 'fulfilled') github = g.value;
 	}
+	// serverdock.toml: the Dockerfile it names wins over the one saved here. Only an administrator may read it.
+	let config: ConfigFile | undefined = $state();
 	onMount(() => {
+		if (isAdmin())
+			void getConfigFile(ctx.ref).then(
+				(c) => (config = c),
+				() => undefined
+			);
 		setStepUpHandler((why = stepWhy, verb = stepVerb) => stepUp!.ask(why, verb));
 		ctx.extraRefresh = () => void loadBuilds();
 		void loadBuilds();
@@ -144,11 +152,11 @@
 			const was = !!git;
 			stepWhy = `to change the git source of ${ref}`;
 			stepVerb = 'Save source';
-			await withStepUp(() => runAction('services.set_git_source', { service: ref, git: input }));
+			const out = await withStepUp(() => runAction<{ notice?: string }>('services.set_git_source', { service: ref, git: input }));
 			if (ctx.ref !== ref) return undefined;
 			editing = false;
 			await ctx.load(false);
-			ctx.say(was ? 'Git source saved. It applies to the next build.' : 'Git source saved. This service now builds from git: use Build now to start the first build.');
+			ctx.say(overriddenNotice(out.notice) || (was ? 'Git source saved. It applies to the next build.' : 'Git source saved. This service now builds from git: use Build now to start the first build.'));
 			await tick();
 			document.getElementById('edit-git')?.focus();
 			return undefined;
@@ -259,7 +267,7 @@
 
 <div class="stack"><Card landmark={false} id="c-source" title="Source" subpage testid="card-source">
 	{#if editing}
-		<GitSourceForm initial={git} {tokens} {github} busy={saving} confirm={git ? 'Save source' : 'Save and build from git'} onsave={saveGit} oncancel={() => (editing = false)} />
+		<GitSourceForm initial={git} {tokens} {github} busy={saving} confirm={git ? 'Save source' : 'Save and build from git'} onsave={saveGit} oncancel={() => (editing = false)} dockerfileMark={mark(config, 'build.dockerfile')} />
 	{:else if git}
 		<dl class="kv wide">
 			<dt>Repository</dt>
@@ -267,7 +275,7 @@
 			<dt>Branch</dt>
 			<dd><code>{git.branch}</code></dd>
 			<dt>Dockerfile</dt>
-			<dd><code>{git.dockerfile}</code></dd>
+			<dd><code>{git.dockerfile}</code>{#if mark(config, 'build.dockerfile')}<br />{mark(config, 'build.dockerfile')}{/if}</dd>
 			<dt>Context</dt>
 			<dd>{git.context_dir ? git.context_dir : 'The repository root'}</dd>
 			<dt>Access</dt>
@@ -387,6 +395,18 @@
 {/if}
 
 <style>
+	/* A build's reason may name a long key of serverdock.toml. */
+	[data-testid='build-reason'] {
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
+	/* On a phone, label over value: twice the text otherwise leaves the value a few characters wide. */
+	@media (max-width: 25rem) {
+		.kv.wide {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0.25rem;
+		}
+	}
 	.detail {
 		margin-top: 1.25rem;
 		padding-top: 0.5rem;

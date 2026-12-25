@@ -26,14 +26,27 @@ func ValidFullID(id string) bool { return isHex64(id) }
 // is allowed to set (plan 0004, "Policy check"); a field that is not here can't
 // be sent. M3b and M6 widen it explicitly.
 type CreateSpec struct {
-	Image            string              `json:"Image"`
-	Labels           map[string]string   `json:"Labels"`
-	ExposedPorts     map[string]struct{} `json:"ExposedPorts,omitempty"`
-	Env              []string            `json:"Env,omitempty"`        // NAME=value; values are never put in errors
-	Cmd              []string            `json:"Cmd,omitempty"`        // argv (plan 0008); may hold expanded variable values, never put in errors
-	Entrypoint       []string            `json:"Entrypoint,omitempty"` // a task container's whole argv (it replaces the image's entrypoint and command)
-	HostConfig       HostConfig          `json:"HostConfig"`
-	NetworkingConfig NetworkingConfig    `json:"NetworkingConfig"`
+	Image        string              `json:"Image"`
+	Labels       map[string]string   `json:"Labels"`
+	ExposedPorts map[string]struct{} `json:"ExposedPorts,omitempty"`
+	Env          []string            `json:"Env,omitempty"`        // NAME=value; values are never put in errors
+	Cmd          []string            `json:"Cmd,omitempty"`        // argv (plan 0008); may hold expanded variable values, never put in errors
+	Entrypoint   []string            `json:"Entrypoint,omitempty"` // a task container's whole argv (it replaces the image's entrypoint and command)
+	// The run options of plan 0044, all absent unless the service sets them.
+	User             string           `json:"User,omitempty"`
+	WorkingDir       string           `json:"WorkingDir,omitempty"`
+	Healthcheck      *Healthcheck     `json:"Healthcheck,omitempty"`
+	HostConfig       HostConfig       `json:"HostConfig"`
+	NetworkingConfig NetworkingConfig `json:"NetworkingConfig"`
+}
+
+// Healthcheck is Docker's own health check of a container; the durations are nanoseconds.
+type Healthcheck struct {
+	Test        []string `json:"Test"`
+	Interval    int64    `json:"Interval"`
+	Timeout     int64    `json:"Timeout"`
+	StartPeriod int64    `json:"StartPeriod,omitempty"`
+	Retries     int      `json:"Retries"`
 }
 
 // HostConfig is the create body's HostConfig.
@@ -51,6 +64,9 @@ type HostConfig struct {
 	SecurityOpt []string `json:"SecurityOpt,omitempty"`
 	// CapDrop is ["NET_RAW"] on every app, task and database container (plan 0043, D).
 	CapDrop []string `json:"CapDrop,omitempty"`
+	// Init runs Docker's init as PID 1; ShmSize is /dev/shm in bytes (plan 0044).
+	Init    bool  `json:"Init,omitempty"`
+	ShmSize int64 `json:"ShmSize,omitempty"`
 
 	// A restore test only: it gets little CPU while others want it, and goes first when memory runs out.
 	CPUShares   int64 `json:"CpuShares,omitempty"`
@@ -276,6 +292,7 @@ type ContainerState struct {
 	ExitCode   int
 	OOMKilled  bool
 	StartedAt  time.Time
+	Health     string // Docker's health check: "starting", "healthy", "unhealthy"; "": it has none
 }
 
 // ContainerNet is a container's endpoint on one network.
@@ -291,6 +308,8 @@ type ContainerInfo struct {
 	ImageID string // Image: the image id the container was created from
 	Labels  map[string]string
 	State   ContainerState
+	// HealthInterval is how often Docker runs the health check; zero when there is none.
+	HealthInterval time.Duration
 	// LabelsDropped is true when a serverdock.* label was not kept (see ourLabels):
 	// an ownership check must refuse such a container.
 	LabelsDropped bool
@@ -343,10 +362,12 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 			ExitCode   int
 			OOMKilled  bool
 			StartedAt  string
+			Health     *struct{ Status string }
 		}
 		Config struct {
-			Labels map[string]string
-			User   string
+			Labels      map[string]string
+			User        string
+			Healthcheck *struct{ Interval int64 }
 		}
 		Mounts []struct {
 			Type, Name, Source, Destination string
@@ -398,6 +419,13 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 			cn.ConfiguredIPv4 = e.IPAMConfig.IPv4Address
 		}
 		info.Networks[n] = cn
+	}
+	if r.State.Health != nil {
+		info.State.Health = agent.CleanText(r.State.Health.Status, 32)
+		info.HealthInterval = 30 * time.Second // Docker's default
+		if h := r.Config.Healthcheck; h != nil && h.Interval > 0 {
+			info.HealthInterval = time.Duration(h.Interval)
+		}
 	}
 	return info, nil
 }

@@ -45,7 +45,7 @@ func TestTaskBody(t *testing.T) {
 		"no command":       {func(m map[string]any) { delete(m, "Entrypoint") }, "Entrypoint"},
 		"a Cmd":            {func(m map[string]any) { m["Cmd"] = []any{"x"} }, "not allowed"},
 		"a port":           {func(m map[string]any) { m["ExposedPorts"] = map[string]any{"80/tcp": map[string]any{}} }, "not allowed"},
-		"a user":           {func(m map[string]any) { m["User"] = "0" }, "not allowed"},
+		"a bad user":       {func(m map[string]any) { m["User"] = "a b" }, "not allowed"},
 		"privileged":       {func(m map[string]any) { sub(m, "HostConfig")["Privileged"] = true }, "not allowed"},
 		"a published port": {func(m map[string]any) { sub(m, "HostConfig")["PortBindings"] = map[string]any{} }, "not allowed"},
 		"the host network": {func(m map[string]any) { sub(m, "HostConfig")["NetworkMode"] = "host" }, "app network"},

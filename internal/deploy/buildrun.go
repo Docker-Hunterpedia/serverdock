@@ -1,17 +1,21 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
+	"path"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
@@ -96,6 +100,10 @@ type buildRow struct {
 	statusInst               int64
 	statusProvider           string
 	project, name, imageHint string
+	source                   string // git | upload
+	uploadID, uploadSum      string
+	// What serverdock.toml gave the build: the row it is kept in, 0 for none.
+	configID int64
 }
 
 func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildIn) (RunBuildOut, error) {
@@ -105,9 +113,10 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	var b buildRow
 	var commit, repo, provider sql.NullString
 	var inst sql.NullInt64
-	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, b.status_provider, pr.name, s.name
+	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, b.status_provider, pr.name, s.name,
+		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, '')
 		FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id WHERE b.job_id = ?`, in.Job).
-		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name)
+		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum)
 	if err != nil {
 		return RunBuildOut{}, errors.New("the build could not be read")
 	}
@@ -152,7 +161,8 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		// whatever is saved while the build runs.
 		g, ok, gitErr = loadGit(ctx, tx, b.service)
 		var repo, dockerfile, dir any
-		if ok && gitErr == nil {
+		// An upload records no repository: it is never shown to be the same program as another.
+		if ok && gitErr == nil && b.source != "upload" {
 			repo, dockerfile, dir = g.repoURL, g.dockerfile, g.contextDir
 			if g.folder != "" { // ServerDock's own Dockerfile
 				dockerfile, dir = nil, g.folder
@@ -167,34 +177,61 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	if gitErr != nil {
 		return fail(build.CodeBuild, "the git source could not be read")
 	}
-	if !ok {
-		return fail(build.CodeSourceGone, "the service no longer builds from git")
-	}
-	repoURL, err := build.ParseRepoURL(g.repoURL)
-	if err != nil {
-		return fail(build.CodeBuild, "the saved repository URL is not valid any more")
-	}
-	req := build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
-	switch {
-	case g.kind == "github":
-		if e.GitHub == nil {
-			return fail(build.CodeBuild, "the GitHub App is not available on this server")
+	upload := b.source == "upload"
+	var req build.Request
+	if upload {
+		// An upload keeps the Git source's Dockerfile and folder, where there is one.
+		if e.Uploads == nil {
+			return fail(build.CodeSourceGone, "uploads are not available on this server")
 		}
-		tok, err := e.GitHub.Token(ctx, g.installation.Int64, g.githubRepo.String)
+		src, err := e.Uploads.Source(ctx, b.service, b.uploadID, b.uploadSum)
 		if err != nil {
-			return fail(build.CodeBuild, "a GitHub installation token could not be obtained (is the app still installed on the repository?)")
+			return fail(build.CodeSourceGone, "the uploaded files are gone; run serverdock up again")
 		}
-		req.Username, req.Token = "x-access-token", tok
-	case g.credentialID.Valid:
-		user, tok, err := e.gitToken(ctx, g.credentialID.Int64)
+		req = build.Request{Source: src, Dockerfile: cmp.Or(g.dockerfile, "Dockerfile"), ContextDir: g.contextDir, Tag: build.ImageTag(b.service, b.number)}
+	} else {
+		if !ok {
+			return fail(build.CodeSourceGone, "the service no longer builds from git")
+		}
+		repoURL, err := build.ParseRepoURL(g.repoURL)
 		if err != nil {
-			var ue *actions.UserError
-			if errors.As(err, &ue) {
-				return fail(build.CodeTokenLost, ue.Msg)
+			return fail(build.CodeBuild, "the saved repository URL is not valid any more")
+		}
+		req = build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
+		switch {
+		case g.kind == "github":
+			if e.GitHub == nil {
+				return fail(build.CodeBuild, "the GitHub App is not available on this server")
 			}
-			return fail(build.CodeTokenLost, "the git token could not be read")
+			tok, err := e.GitHub.Token(ctx, g.installation.Int64, g.githubRepo.String)
+			if err != nil {
+				return fail(build.CodeBuild, "a GitHub installation token could not be obtained (is the app still installed on the repository?)")
+			}
+			req.Username, req.Token = "x-access-token", tok
+		case g.credentialID.Valid:
+			user, tok, err := e.gitToken(ctx, g.credentialID.Int64)
+			if err != nil {
+				var ue *actions.UserError
+				if errors.As(err, &ue) {
+					return fail(build.CodeTokenLost, ue.Msg)
+				}
+				return fail(build.CodeTokenLost, "the git token could not be read")
+			}
+			req.Username, req.Token = user, tok
 		}
-		req.Username, req.Token = user, tok
+	}
+	// serverdock.toml is read when the service's switch is on. Without a Git source an upload
+	// always reads it.
+	if g.configPath.Valid || upload && !ok {
+		req.Config = &build.ConfigStep{
+			Path: cmp.Or(g.configPath.String, path.Join(g.contextDir, appconfig.FileName)),
+			Use: func(data []byte, found bool, q *build.Request) error {
+				if !found {
+					return nil
+				}
+				return e.useConfig(ctx, &b, data, q)
+			},
+		}
 	}
 	log = build.NewLogBuffer(req.Secrets())
 	e.live.Store(b.id, log)
@@ -252,7 +289,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		return fail(build.CodeBuild, "the built image could not be recorded")
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
-	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit)
+	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload"})
 	if err != nil {
 		msg := "the image was built but its deploy could not be queued"
 		var ue *actions.UserError
@@ -322,9 +359,11 @@ func (e *BuildEngine) storeLogTx(ctx context.Context, tx *sql.Tx, b buildRow, lo
 	if _, err := tx.ExecContext(ctx, `DELETE FROM build_logs WHERE build_id IN (SELECT id FROM builds WHERE service_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?)`, b.service, KeepBuildLogs); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM builds WHERE service_id = ? AND status NOT IN ('queued', 'running') AND id IN (SELECT id FROM builds WHERE service_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?)`,
-		b.service, b.service, KeepBuilds)
-	return err
+	if _, err := tx.ExecContext(ctx, `DELETE FROM builds WHERE service_id = ? AND status NOT IN ('queued', 'running') AND id IN (SELECT id FROM builds WHERE service_id = ? ORDER BY id DESC LIMIT -1 OFFSET ?)`,
+		b.service, b.service, KeepBuilds); err != nil {
+		return err
+	}
+	return pruneConfigFiles(ctx, tx, b.service)
 }
 
 // queueStatus sends one status of a build in the background, after the ones queued
@@ -493,10 +532,110 @@ func stillAdmin(ctx context.Context, tx *sql.Tx, a actions.Actor) error {
 	return nil
 }
 
+// useConfig checks the file against the service before anything is built, so that a wrong
+// one ends the build and leaves what runs alone, keeps it, and takes what it says about the
+// build. Its error is shown: it holds no value of the file.
+func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, req *build.Request) error {
+	failed := errors.New(appconfig.FileName + " could not be checked; try again")
+	d := e.svc
+	r, err := d.loadID(ctx, b.service)
+	if err != nil {
+		return failed
+	}
+	f, err := loadFrozen(ctx, e.DB.R, b.service)
+	if err != nil {
+		return failed
+	}
+	vars, err := panelVars(ctx, e.DB.R, e.Box, b.service, f.envID)
+	if err != nil {
+		return shownConfig(err, failed)
+	}
+	var secrets []string
+	for _, v := range vars {
+		if v.Secret {
+			secrets = append(secrets, v.Name)
+		}
+	}
+	opts := appconfig.Options{SecretNames: secrets, CheckSecrets: true}
+	if r.healthKind == HealthContainer && f.run != nil && f.run.Healthcheck != nil {
+		opts.MinHealthTimeoutS = f.run.Healthcheck.GateS()
+	}
+	file, err := appconfig.Read(data, opts)
+	if err != nil {
+		return err
+	}
+	// The deploy as it would be queued now (it is made again, and checked again, then).
+	snap := d.snapshotOf(r, req.Tag, f)
+	if err := overlayFile(&snap, file, false, f.staticFolder); err != nil {
+		return shownConfig(err, failed)
+	}
+	if err := requireEnv(file, vars); err != nil {
+		return shownConfig(err, failed)
+	}
+	if err := checkRefs(file, snap, vars); err != nil {
+		return shownConfig(err, failed)
+	}
+	if err := snap.Validate(); err != nil {
+		return fmt.Errorf("%s: %v", appconfig.FileName, err)
+	}
+	// The web port rules of an exposed app, asked here so that a clash ends the build before
+	// it builds. The enqueue asks again (checkFileRow).
+	if file.App.Port != nil {
+		var exposed bool
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services WHERE id = ?1 AND public_port IS NOT NULL) OR EXISTS(SELECT 1 FROM domains WHERE service_id = ?1)`, b.service).Scan(&exposed); err != nil {
+			return failed
+		}
+		if exposed {
+			if err := checkWebPort(ctx, e.DB.R, b.service, snap.ContainerPort); err != nil {
+				return shownConfig(err, failed)
+			}
+		}
+	}
+	err = e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		id, err := storeConfig(ctx, tx, e.Box, b.service, data, e.stamp())
+		if err != nil {
+			return err
+		}
+		b.configID = id
+		_, err = tx.ExecContext(ctx, `UPDATE builds SET config_file_id = ? WHERE id = ?`, id, b.id)
+		return err
+	})
+	if err != nil {
+		return failed
+	}
+	req.BuildArgs = file.Build.Args
+	for _, name := range file.Build.Secrets {
+		i := slices.IndexFunc(vars, func(v envDocVar) bool { return v.Name == name })
+		if v := vars[i].Value; len(v) > build.MaxBuildArgBytes || strings.ContainsRune(v, 0) {
+			return fmt.Errorf("%s: build.secrets: the value of %s is longer than %d bytes, or holds a NUL byte", appconfig.FileName, name, build.MaxBuildArgBytes)
+		}
+		req.BuildSecrets = append(req.BuildSecrets, build.BuildSecret{Name: name, Value: vars[i].Value})
+	}
+	if file.Build.Dockerfile != nil {
+		req.Dockerfile = *file.Build.Dockerfile
+	}
+	return nil
+}
+
+// shownConfig is the text of a refusal, or other for an error that is not one.
+func shownConfig(err, other error) error {
+	var ue *actions.UserError
+	if errors.As(err, &ue) {
+		return errors.New(ue.Msg)
+	}
+	return other
+}
+
+// builtFrom is what a build's deploy takes from the build besides its image.
+type builtFrom struct {
+	config int64 // the row of serverdock.toml, 0 for none
+	upload bool
+}
+
 // queueBuilt queues a deploy of a built image: the service's settings now, pinned to
 // the image id (the "image present, not pulled" path), as c.Actor. The service's
 // image_ref becomes the tag in the same transaction.
-func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64, tag, imageID, commit string) (DeployOut, int64, error) {
+func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64, tag, imageID, commit string, from builtFrom) (DeployOut, int64, error) {
 	if d.Jobs == nil {
 		return DeployOut{}, 0, actions.Unavailable("deploys are not available on this server")
 	}
@@ -513,6 +652,11 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 	}
 	snap := d.snapshotOf(r, tag, f)
 	snap.ImageID, snap.Commit = imageID, commit
+	if from.config != 0 && f.configOn(from.upload) {
+		if err := d.applyFile(ctx, r.id, from.config, &snap, f, false); err != nil {
+			return DeployOut{}, 0, err
+		}
+	}
 	if err := snap.Validate(); err != nil {
 		return DeployOut{}, 0, actions.InvalidInput("%v", err)
 	}
@@ -533,10 +677,15 @@ func (d *svcDeps) queueBuilt(ctx context.Context, c actions.Call, service int64,
 		if _, err := checkFrozen(ctx, tx, r.id, f, true); err != nil {
 			return err
 		}
-		if ok, err := hasGit(ctx, tx, r.id); err != nil {
+		if err := checkFileRow(ctx, tx, r.id, snap); err != nil {
 			return err
-		} else if !ok {
-			return actions.Conflict("the service no longer builds from git")
+		}
+		if !from.upload {
+			if ok, err := hasGit(ctx, tx, r.id); err != nil {
+				return err
+			} else if !ok {
+				return actions.Conflict("the service no longer builds from git")
+			}
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ?`, tag, d.stamp(), r.id)
 		return err

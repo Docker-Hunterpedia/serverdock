@@ -97,13 +97,13 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 	if state == "ready" && reason == deploy.SwitchRestore {
 		why = deploy.SwitchRestore
 	}
-	raw, live, err := deploy.SwitchSnapshot(ctx, d.DB.R, id, deploy.DataSwitch{Reason: why, Volume: in.Volume, FromPart: v.part, ToPart: part})
+	raw, live, err := deploy.SwitchSnapshot(ctx, d.DB, d.Box, id, deploy.DataSwitch{Reason: why, Volume: in.Volume, FromPart: v.part, ToPart: part})
 	if err != nil {
 		return SwitchOut{}, err
 	}
 	if other.Version != "" { // its own version's image runs it
 		sw := deploy.DataSwitch{Reason: deploy.SwitchUndo, Volume: in.Volume, FromPart: v.part, ToPart: part, FromVersion: v.version, ToVersion: other.Version}
-		if raw, live, err = deploy.SwitchSnapshot(ctx, d.DB.R, id, sw); err != nil {
+		if raw, live, err = deploy.SwitchSnapshot(ctx, d.DB, d.Box, id, sw); err != nil {
 			return SwitchOut{}, err
 		}
 		if raw, err = deploy.Retarget(raw, other.Image, "", "", other.DataDir); err != nil {

@@ -79,7 +79,7 @@ func (s *Store) RefreshJobActor(ctx context.Context, a actions.Actor, enqueuedAt
 		err := s.st.R.QueryRowContext(ctx, `SELECT t.scope, t.expires_at, t.revoked_at,
 			EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id AND u.password_hash IS NOT NULL AND u.totp_confirmed_at IS NOT NULL),
 			COALESCE((SELECT scope FROM users WHERE id = t.user_id), '')
-			FROM api_tokens t WHERE t.id = ?`, id).Scan(&scope, &expires, &revoked, &canSignIn, &userScope)
+			FROM api_tokens t WHERE t.id = ? AND t.upload_only = 0`, id).Scan(&scope, &expires, &revoked, &canSignIn, &userScope)
 		if errors.Is(err, sql.ErrNoRows) {
 			return actions.Actor{}, jobDenied("the API token that queued this job no longer exists")
 		}

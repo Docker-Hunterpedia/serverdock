@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -51,6 +52,8 @@ type fcont struct {
 // log and per-op failure hooks. It also counts proxy_apply (which the runner has no
 // way to call: RunnerOps does not have it), and is the allocator's Lister.
 type fakeOps struct {
+	version    string                 // the image's version label
+	noEngines  bool                   // the image is no database's
 	dbAsked    []agentops.DBReadyArgs // plan 0042
 	dbRefused  bool
 	dbNotReady int // how many times db_ready says no first
@@ -192,7 +195,11 @@ func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agen
 	if byID && f.imagesGone.Load() {
 		return agentops.ImageInfo{}, &agent.OpError{Code: agent.CodeNotFound, Msg: "no such image"}
 	}
-	return agentops.ImageInfo{ID: testImageID, Version: f.imageVersions[ref], ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: map[string]string{"mysql": "9.7.4"}}, nil
+	engines := map[string]string{"mysql": "9.7.4"}
+	if f.noEngines {
+		engines = nil
+	}
+	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: engines, Version: cmp.Or(f.version, f.imageVersions[ref])}, nil
 }
 
 func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, _ string) (agentops.CreateResult, error) {

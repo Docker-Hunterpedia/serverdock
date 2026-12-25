@@ -24,20 +24,20 @@ func TestProcessRules(t *testing.T) {
 		replicas  int
 		processes []Process
 	}{
-		"11 copies":        {11, nil},
-		"negative":         {-1, nil},
-		"6 processes":      {1, append(slices.Clone(five), proc("f"))},
-		"21 containers":    {10, with(func(p *Process) { p.Replicas = 10 }) /* 20 */},
-		"named web":        {1, []Process{proc("web")}},
-		"bad name":         {1, []Process{proc("A_b")}},
-		"twice":            {1, []Process{proc("a"), proc("a")}},
-		"no command":       {1, with(func(p *Process) { p.Command = nil })},
-		"no copies":        {1, with(func(p *Process) { p.Replicas = 0 })},
-		"little memory":    {1, with(func(p *Process) { p.MemoryMB = 1 })},
-		"odd cpu":          {1, with(func(p *Process) { p.CPUsMilli = 51 })},
-		"container health": {1, with(func(p *Process) { p.Health.Kind = HealthContainer })},
-		"http health":      {1, with(func(p *Process) { p.Health.Kind = "http" })},
-		"no timeout":       {1, with(func(p *Process) { p.Health.TimeoutS = 0 })},
+		"11 copies":     {11, nil},
+		"negative":      {-1, nil},
+		"6 processes":   {1, append(slices.Clone(five), proc("f"))},
+		"21 containers": {10, with(func(p *Process) { p.Replicas = 10 }) /* 20 */},
+		"named web":     {1, []Process{proc("web")}},
+		"bad name":      {1, []Process{proc("A_b")}},
+		"twice":         {1, []Process{proc("a"), proc("a")}},
+		"no command":    {1, with(func(p *Process) { p.Command = nil })},
+		"no copies":     {1, with(func(p *Process) { p.Replicas = 0 })},
+		"little memory": {1, with(func(p *Process) { p.MemoryMB = 1 })},
+		"odd cpu":       {1, with(func(p *Process) { p.CPUsMilli = 51 })},
+		"tcp health":    {1, with(func(p *Process) { p.Health.Kind = "tcp" })},
+		"http health":   {1, with(func(p *Process) { p.Health.Kind = "http" })},
+		"no timeout":    {1, with(func(p *Process) { p.Health.TimeoutS = 0 })},
 	} {
 		err := ValidateProcesses(c.replicas, c.processes)
 		if what == "21 containers" { // exactly 20 is allowed, one more is not

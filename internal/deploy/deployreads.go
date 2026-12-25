@@ -13,6 +13,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -27,6 +28,8 @@ type DeployReadDeps struct {
 	Progress func(deploy int64) (agentops.PullProgress, bool)
 	// Logs reads the deploy logs; nil means none are kept on this server.
 	Logs *DeployLogs
+	// Box opens the serverdock.toml a deploy names, to say which settings came from it.
+	Box *secretbox.Box
 }
 
 // DeploysListIn is the input of deploys.list.
@@ -149,8 +152,10 @@ type DeploysGetOut struct {
 	Progress    *PullProgressOut `json:"progress,omitempty" doc:"the pull's latest progress, only while the deploy is pulling"`
 	Cancellable bool             `json:"cancellable" doc:"deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end)"`
 	Commands    []TaskOut        `json:"commands,omitempty" doc:"the commands that ran before and after this deploy, oldest first; read what one printed with services.command_output"`
-	Differs     []string         `json:"differs_from_live,omitempty" doc:"the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, files, storage, memory, cpus, no_new_privileges, command, deploy_commands"`
+	Differs     []string         `json:"differs_from_live,omitempty" doc:"the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, files, storage, memory, cpus, no_new_privileges, command, run_options, config_file, deploy_commands"`
 	Config      *DeployConfigOut `json:"config,omitempty" doc:"what the deploy's snapshot froze: env version number, mounts, limits (absent when it froze none)"`
+	FromFile    *FromFileOut     `json:"config_file,omitempty" doc:"what the deploy took from serverdock.toml: names of settings and numbers that were lowered"`
+	WaitsFor    []string         `json:"waits_for,omitempty" doc:"while queued: the apps (<project>/<service>) whose deploys have to succeed first"`
 	by          string           // the queuing actor's id, for Deploy.By
 }
 
@@ -312,6 +317,20 @@ func (d *deployReads) one(ctx context.Context, ref string, number int, extra ...
 	return r, err
 }
 
+// fromFile is what the deploy of s took from its file.
+func (d *deployReads) fromFile(ctx context.Context, service int64, s Snapshot) *FromFileOut {
+	lost := &FromFileOut{Commit: s.Commit, Keys: []string{}, Lost: true}
+	file, err := readStored(ctx, d.DB.R, d.Box, service, s.ConfigFileID)
+	if err != nil {
+		return lost
+	}
+	out, err := fromFileOf(ctx, d.DB.R, d.Box, service, file, s)
+	if err != nil {
+		return lost
+	}
+	return out
+}
+
 func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, error) {
 	var cancelAsked, hasJob bool
 	r, err := d.one(ctx, in.Service, in.Number, &cancelAsked, &hasJob)
@@ -351,11 +370,19 @@ func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, 
 			out.Progress = &PullProgressOut{Layers: p.Layers, LayersDone: p.LayersDone, Bytes: p.Bytes, BytesTotal: p.BytesTotal, Status: agent.CleanText(p.Status, 64)}
 		}
 	}
+	if r.item.Status == StatusQueued {
+		if out.WaitsFor, err = d.waitsFor(ctx, r.id); err != nil {
+			return DeploysGetOut{}, err
+		}
+	}
 	out.Cancellable = live && hasJob && !cancelAsked && CancellableStage(r.item.Stage)
 	var raw string
 	var active sql.NullString
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT d.snapshot_json, l.snapshot_json FROM deploys d JOIN services s ON s.id = d.service_id
 		LEFT JOIN deploys l ON l.id = s.active_deploy_id AND l.id != d.id WHERE d.id = ?`, r.id).Scan(&raw, &active); err == nil {
+		if own, err := ParseSnapshot(raw); err == nil && own.ConfigFileID != 0 {
+			out.FromFile = d.fromFile(ctx, r.service, own)
+		}
 		if own, err := ParseSnapshot(raw); err == nil && active.Valid {
 			if now, err := ParseSnapshot(active.String); err == nil {
 				out.Differs = snapshotDiffers(own, now)
@@ -448,4 +475,25 @@ func digestPullable(snapshot string, imageID, digest sql.NullString) bool {
 		return false
 	}
 	return true
+}
+
+// waitsFor names the apps whose jobs the queued deploy still waits for (jobs, job_waits).
+func (d *deployReads) waitsFor(ctx context.Context, deploy int64) ([]string, error) {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT DISTINCT p.name || '/' || s.name FROM deploys d
+		JOIN job_waits w ON w.job_id = d.job_id JOIN jobs j ON j.id = w.after_job_id AND j.state <> 'succeeded'
+		JOIN services s ON j.lock_key = 'service:' || s.id JOIN projects p ON p.id = s.project_id
+		WHERE d.id = ? ORDER BY 1`, deploy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
 }

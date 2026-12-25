@@ -160,6 +160,7 @@ func (d *svcDeps) setDeployCommands(ctx context.Context, c actions.Call, in SetD
 		b, _ := json.Marshal(c) // strings and a number: never fails
 		return string(b)
 	}
+	var before savedSettings
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
@@ -172,6 +173,7 @@ func (d *svcDeps) setDeployCommands(ctx context.Context, c actions.Call, in SetD
 		if err := accessGate(ctx, tx, c, cur.id, d.Now()); err != nil {
 			return err
 		}
+		before, _ = d.savedSettings(ctx, cur.id) // what is committed: this write is not yet
 		_, err = tx.ExecContext(ctx, `UPDATE services SET before_deploy_json = ?, after_deploy_json = ?, updated_at = ? WHERE id = ?`, val(in.Before), val(in.After), d.stamp(), cur.id)
 		return err
 	})
@@ -186,7 +188,7 @@ func (d *svcDeps) setDeployCommands(ctx context.Context, c actions.Call, in SetD
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Used from the next deploy."}, nil
+	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, r.id, before, "Saved. Used from the next deploy.")}, nil
 }
 
 func registerDeployCommandActions(r *actions.Registry, d *svcDeps) {

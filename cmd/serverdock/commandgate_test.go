@@ -32,6 +32,7 @@ var gatedActions = map[string]string{
 	"services.set_deploy_commands": "bindGate",
 	"services.set_git_source":      "needs a fresh code on every service",
 	"services.set_processes":       "bindGate on a new or changed command",
+	"services.set_run_options":     "bindGate",
 	"services.set_source":          "bindGate",
 	"services.set_volumes":         "adds the mount: needs a fresh code on every service",
 	"services.update":              "bindGate on another image",
