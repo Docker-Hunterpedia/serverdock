@@ -12,7 +12,7 @@
 	import { parseCpus, parseMemory } from './mounts';
 	import { liveWords, memoryWarning, shapeWords } from './processes';
 	import type { ServiceCtx } from './servicectx.svelte';
-	import { cpusText, mutationMessage, type DockerInfo, type ServiceChange } from './services';
+	import { cpusText, mutationMessage, type DockerInfo, type ServiceChange, MOVED_REASON } from './services';
 	import { argvOf, lineOf, type CommandLine } from './tasks';
 
 	/** `reason` sets the words of the page's code dialog: the server asks for a fresh code for a new or changed command
@@ -190,8 +190,9 @@
 		{#if writable}<p class="hint">This app has a volume it writes to, so the app and each worker can have 1 copy only.</p>{/if}
 		<div class="actions">
 			{#if workers.length < 5}<button type="button" id="p-add" onclick={add}>Add a worker</button>{/if}
-			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : 'Save copies and workers'}</button>
+			{#if !ctx.moved}<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : 'Save copies and workers'}</button>{/if}
 		</div>
+		{#if ctx.moved}<p class="hint" data-testid="moved-reason">{MOVED_REASON}</p>{/if}
 	</form>
 </section>
 

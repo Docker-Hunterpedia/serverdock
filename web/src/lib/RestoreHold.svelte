@@ -24,7 +24,7 @@
 				`Ends the hold on: ${list.join(', ')}.`,
 				'A stopped app is started, and its scheduled jobs, deploys by webhook or image hook and automatic updates run again.'
 			],
-			warnings: [`Make sure first that ${list.length === 1 ? 'it does' : 'none of them does'} not run on another server now. Two copies would write different data.`],
+			warnings: [`Make sure first that ${list.length === 1 ? 'it does not run' : 'none of them runs'} on another server now. Two copies would write different data.`],
 			confirm: 'Confirm'
 		});
 		if (!ok) return;

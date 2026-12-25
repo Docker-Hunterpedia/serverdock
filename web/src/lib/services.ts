@@ -259,6 +259,9 @@ export function deployResult(d: DeployItem, neverLive = false): Mark {
 /** Nothing of the app is started from here: it was moved away, or a restore holds it and only an administrator ends that. */
 export const cannotStart = (s: { state?: string; restore_held?: boolean } | undefined, admin: boolean) => s?.state === 'moved' || (!admin && !!s?.restore_held);
 
+/** Said where a moved app would be started or changed to run here (plan 0046). */
+export const MOVED_REASON = 'This app was moved to another server, so it cannot be changed to run here.';
+
 export const canRollBackTo = (d: DeployItem) => d.was_live && !d.active && d.rollback !== 'unavailable';
 
 const STAGES: Record<string, string> = {
