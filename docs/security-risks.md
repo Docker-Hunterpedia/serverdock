@@ -98,7 +98,7 @@ These are found in this review and not yet covered by plan 0002. Each has a seve
 
 ## Accepted risks: the web terminal (plan 0047)
 
-- **A stolen session cookie (T1):** within 5 minutes after the owner entered a second-factor code, its holder can open a terminal in a container. The owner sees it in the list of terminals. Accepted: `services.run_command` already runs any program there and asks for less.
+- **A stolen session cookie (T1):** within 5 minutes after the owner entered a second-factor code, its holder can open a terminal in a container. The owner sees it in the activity (a list of terminals comes with the server's shell). Accepted: `services.run_command` already runs any program there and asks for less.
 - **A script injected into the panel (T3):** the CSP and the code asked at opening stand against it, but while a terminal is open such a script could type into it.
 - **A shell that outlives its session (T7):** the shell and what it started are found by a marker in their environment and their session, ended, and confirmed with Docker; otherwise the terminal says "may still run", and it is tried again at the next start. A process that cleared its environment and left the session is not found.
 - **A panel that is taken over (T11):** through the terminal it can do in containers what it can already do through Docker.

@@ -95,6 +95,12 @@
 	/** The one way in for text: cleaned, and asked about first when it has a line break. */
 	async function take(raw: string, deliver: (text: string) => void) {
 		const text = proto.cleanText(raw);
+		if (new TextEncoder().encode(text).length > proto.MAX_PASTE) {
+			warningKind = '';
+			warning = proto.TOO_MUCH;
+			say(warning);
+			return;
+		}
 		if (!/[\r\n]/.test(text)) {
 			if (text) deliver(text);
 			return;
@@ -224,7 +230,9 @@
 		let end: proto.End | undefined;
 		let taken = 0;
 		const decoder = new TextDecoder();
+		let connected = false;
 		s.onopen = () => {
+			connected = true;
 			send(proto.sizeFrame(t.cols, t.rows));
 			if (ending) return send(proto.frame(proto.END));
 			// Focus first, then the one message with the target and the way out.
@@ -257,8 +265,8 @@
 			}
 		};
 		s.onclose = () => {
-			// Without an end message nobody has confirmed that the shell is gone.
-			if (s === socket && !end) void finished({ reason: 'connection_lost', may_still_run: true });
+			// Without an end message nobody has confirmed that the shell is gone. A socket that never opened had none.
+			if (s === socket && !end) void finished(connected ? { reason: 'connection_lost', may_still_run: true } : { reason: 'not_opened', may_still_run: false });
 		};
 
 		const until = Date.now() + maxSeconds * 1000;

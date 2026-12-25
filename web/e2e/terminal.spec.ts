@@ -226,6 +226,44 @@ test('Lines are asked about before they reach the shell, pasted or typed in by a
 	await page.getByRole('dialog').getByRole('button', { name: 'Paste' }).click();
 	await expect.poll(() => typed(f).length).toBe('echo one'.length + 40000);
 	expect(Math.max(...f.sent.map((s) => s.text.length))).toBeLessThanOrEqual(16 * 1024);
+	// More than the server keeps is refused with a sentence, and nothing of it is sent.
+	const sent = typed(f).length;
+	await paste('y'.repeat(70000));
+	await expect(page.getByTestId('terminal-warning')).toContainText('at most 64 KB');
+	expect(typed(f).length).toBe(sent);
+});
+
+test('Back during the paste question answers it with no, and the next paste is asked about again', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const f = await fake(page);
+	await open(page, server);
+	// A page before this one in the panel's own history, so that Back is the panel's navigation.
+	const sections = page.getByRole('navigation', { name: 'Service sections' });
+	await sections.getByRole('link', { name: 'Logs' }).click();
+	await expect(page).toHaveURL(/\/logs$/);
+	await sections.getByRole('link', { name: 'Terminal' }).click();
+	await openButton(page).click();
+	await expect.poll(() => f.sent.some((s) => s.type === RESIZE)).toBe(true);
+	f.say(DATA, 'ready$ ');
+	await expect(screen(page)).toContainText('ready$');
+	const paste = (text: string) =>
+		textarea(page).evaluate((el, t) => {
+			const data = new DataTransfer();
+			data.setData('text/plain', t);
+			el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+		}, text);
+	await paste('rm a\nrm b\n');
+	await expect(page.getByRole('dialog', { name: 'Paste 2 lines into shop/api?' })).toBeVisible();
+	await page.goBack();
+	const leave = page.getByRole('dialog', { name: 'Leave and end the terminal in shop/api?' });
+	await leave.getByRole('button', { name: 'Cancel' }).click();
+	await expect(page).toHaveURL(/\/terminal$/);
+	await paste('rm c\nrm d\n');
+	const again = page.getByRole('dialog', { name: 'Paste 2 lines into shop/api?' });
+	await expect(again).toContainText('rm c');
+	await again.getByRole('button', { name: 'Paste' }).click();
+	await expect.poll(() => typed(f)).toContain('rm c');
+	expect(typed(f)).not.toContain('rm a');
 });
 
 test('Another page is asked about, and the focus returns to Open terminal after a refusal', async ({ page, server, admin }) => {
@@ -247,6 +285,28 @@ test('Another page is asked about, and the focus returns to Open terminal after 
 	await openButton(page).click();
 	await expect(page.getByTestId('terminal').getByRole('alert')).toContainText('The container is not running');
 	await expect(openButton(page)).toBeFocused();
+});
+
+test('A terminal that ends leaves nothing behind, and a socket that never opens says so', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const f = await running(page, server);
+	const xterms = page.locator('textarea.xterm-helper-textarea');
+	for (let i = 0; i < 2; i++) {
+		if (i) {
+			await page.getByRole('button', { name: 'Open a new one' }).click();
+			await expect(screen(page)).toBeVisible();
+			await expect.poll(() => f.sent.filter((s) => s.type === RESIZE).length).toBeGreaterThan(1);
+		}
+		await expect(xterms).toHaveCount(1);
+		f.say(END, JSON.stringify({ reason: 'exited', may_still_run: false }));
+		await expect(page.getByTestId('terminal-end')).toBeVisible();
+		await expect(xterms).toHaveCount(0);
+		await expect(page.locator('.xterm')).toHaveCount(0);
+	}
+	await page.routeWebSocket(/\/api\/v1\/terminals\//, (ws) => void ws.close());
+	await page.getByRole('button', { name: 'Open a new one' }).click();
+	await expect(page.getByTestId('terminal-end')).toContainText('could not be opened');
+	await expect(page.getByTestId('terminal-unsure')).toHaveCount(0);
 });
 
 test('The update dialog says how many terminals the update ends', async ({ page, server, admin }) => {

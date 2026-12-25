@@ -52,7 +52,7 @@
 // database access, serverdock.toml, Compose files and app templates. Measured 514.0 KB on the merged build, first load 44.8 KB;
 // the ceiling is that plus 5 KB. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23).
 //
-// Raised to 524.5 KB for plan 0047 A, the terminal's page (measured 524.0 KB), as ADR 0042 sets it with each merged block.
+// Raised to 524.5 KB for plan 0047 A, the terminal's page (measured 524.2 KB), as ADR 0042 sets it with each merged block.
 export const BUDGET = 524_500;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
@@ -245,7 +245,7 @@ export const JS_TRACKS = {
 	// check that has no answer yet, on three pages): measured +0.7 KB (514.0 -> 514.7 KB).
 	appTemplates: 11_900,
 	// Plan 0047 A, the terminal's page: the page itself, the protocol and query handlers, its tab and the line in the update
-	// dialog, measured +9.0 KB (515.0 -> 524.0 KB, of it 1.0 KB for what the accessibility and security reviews asked for) against
+	// dialog, measured +9.2 KB (515.0 -> 524.2 KB, of it 1.2 KB for what the accessibility and security reviews asked for) against
 	// the plan's estimate of 4 KB, rounded up to 9,100 B. A lazily
 	// loaded route; xterm.js is not in it. Needs the footprint review.
 	terminalPage: 9_100

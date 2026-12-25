@@ -74,6 +74,8 @@ export function endText(e: End): string {
 			return 'An administrator ended it.';
 		case 'container_stopped':
 			return 'This container was replaced by a new deploy.';
+		case 'not_opened':
+			return 'The terminal could not be opened.';
 		case 'panel_restarted':
 			return 'ServerDock restarted.';
 		case 'failed':
@@ -81,6 +83,10 @@ export function endText(e: End): string {
 	}
 	return 'The connection was lost.';
 }
+
+/** The most one paste may hold: what the server keeps for a program that has not read it yet. */
+export const MAX_PASTE = 64 * 1024;
+export const TOO_MUCH = 'That is too much to paste at once: at most 64 KB. Nothing was pasted.';
 
 /** Said instead of nothing when it could not be confirmed that the shell is gone. */
 export const MAY_STILL_RUN = 'A process may still run in the container. Restart the app to be sure. Programs started as another user may go on.';
