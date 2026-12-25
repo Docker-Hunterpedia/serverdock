@@ -18,6 +18,9 @@ import (
 // tickChanged is the tick for what differs between the two apps.
 const tickChanged = "changed"
 
+// tickNamesStay is the tick for going back without giving the projects their names back.
+const tickNamesStay = "names_stay"
+
 // GoBackPlanIn names one of the two apps of a switched move.
 type GoBackPlanIn struct {
 	Service string `json:"service" doc:"<project>/<service>: the moved app, or the one it was moved from"`
@@ -69,6 +72,9 @@ func (d *svcDeps) planBack(ctx context.Context, _ actions.Call, in GoBackPlanIn)
 	away := d.serverAway(ctx, m)
 	if away {
 		out.Ticks = append(out.Ticks, MoveTick{tickServerAway, agent.CleanText(server, 64) + " cannot be asked to stop the app. It may still run there until that server is back."})
+	}
+	if m.namesStay != "" {
+		out.Ticks = append(out.Ticks, MoveTick{tickNamesStay, m.namesStay})
 	}
 	changed, err := d.backChanges(ctx, d.DB.R, m)
 	if err != nil {
@@ -230,7 +236,7 @@ func serviceRows(ctx context.Context, q moveQuerier, table, key string, service 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	cols, err := rows.Columns()
 	if err != nil {
 		return nil, err

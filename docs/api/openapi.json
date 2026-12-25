@@ -18429,7 +18429,7 @@
         "additionalProperties": false,
         "properties": {
           "accept": {
-            "description": "the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move",
+            "description": "the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now",
             "items": {
               "type": "string"
             },
@@ -18524,6 +18524,10 @@
                   "type": "string"
                 },
                 "state": {
+                  "type": "string"
+                },
+                "step": {
+                  "description": "what a move or way back that runs is waiting for, such as a server",
                   "type": "string"
                 },
                 "stopped_at": {

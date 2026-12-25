@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -27,17 +28,17 @@ const CodeServerAway = "server_away"
 // GoBackIn names one of the two apps of a switched move.
 type GoBackIn struct {
 	Service string   `json:"service" doc:"<project>/<service>: the moved app, or the one it was moved from"`
-	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move"`
+	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now"`
 }
 
 // Validate implements actions.Validator.
 func (in GoBackIn) Validate() error {
-	if len(in.Accept) > 2 {
+	if len(in.Accept) > 3 {
 		return errors.New("too many ticks")
 	}
 	for _, k := range in.Accept {
-		if k != tickServerAway && k != tickChanged {
-			return errors.New("accept takes server_away and changed only")
+		if k != tickServerAway && k != tickChanged && k != tickNamesStay {
+			return errors.New("accept takes server_away, changed and names_stay only")
 		}
 	}
 	_, _, err := splitRef(in.Service)
@@ -94,6 +95,9 @@ func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func()
 		}
 		bounded, cancel := context.WithTimeout(ctx, awayStopWait)
 		undo = append(undo, cancel)
+		if samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin) == nil {
+			r.awaitServer(bounded, m.id, m.toServer)
+		}
 		if err := r.stopMoved(bounded, m, &undo); err != nil {
 			r.cfg.Log.Warn("going back without stopping the moved app", "service", m.to, "err", err.Error())
 		}
@@ -170,6 +174,7 @@ type backMove struct {
 	fromPin, toPin machine
 	fromDeploy     int64
 	upAt           string
+	namesStay      string // why the projects' names cannot be swapped back, "" if they can or need not
 }
 
 // judgeBack finds the move and every reason against going back that the database knows.
@@ -232,11 +237,12 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 			return m, actions.Conflict("%s", c.why)
 		}
 	}
-	// The names go back too. Refused now, not found out after the outage.
+	// The names go back too, if they still can. That they cannot is never a reason to stay:
+	// the person is asked to go back without them.
 	var swapped bool
-	var a, b int64
-	if err := q.QueryRowContext(ctx, `SELECT m.swapped, f.project_id, t.project_id FROM app_moves m JOIN services f ON f.id = m.from_service_id
-		JOIN services t ON t.id = m.to_service_id WHERE m.id = ?`, m.id).Scan(&swapped, &a, &b); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var project string
+	if err := q.QueryRowContext(ctx, `SELECT m.swapped, p.name FROM app_moves m JOIN services f ON f.id = m.from_service_id
+		JOIN projects p ON p.id = f.project_id WHERE m.id = ?`, m.id).Scan(&swapped, &project); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return m, err
 	}
 	if swapped {
@@ -244,15 +250,8 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 		if err != nil {
 			return m, err
 		}
-		var busy int
-		if err := q.QueryRowContext(ctx, otherProjectJobs, a, b, 0).Scan(&busy); err != nil {
-			return m, err
-		}
-		if busy > 0 {
-			why = "a job of one of them is queued or running"
-		}
 		if why != "" {
-			return m, actions.Conflict("the names of the two projects cannot be swapped back: %s", why)
+			m.namesStay = project + " keeps its name, because " + why
 		}
 	}
 	return m, samePin(ctx, q, m.fromServer, m.fromPin)
@@ -305,12 +304,6 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 	if err != nil {
 		return out, err
 	}
-	back := ""
-	if away {
-		back = `["server_away"]`
-	} else {
-		back = `[]`
-	}
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		if err := stillAdmin(ctx, tx, c.Actor); err != nil {
 			return err
@@ -322,6 +315,21 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		if again.id != m.id {
 			return actions.Conflict("the move changed while this was being queued; try again")
 		}
+		if again.namesStay != "" && !slices.Contains(in.Accept, tickNamesStay) {
+			return actions.ConflictCode(tickNamesStay, "tick %q first: %s", tickNamesStay, again.namesStay)
+		}
+		// What the job acts on: what was asked for, not what would be needed by now.
+		back := []string{}
+		if away {
+			back = append(back, tickServerAway)
+		}
+		if again.namesStay != "" {
+			back = append(back, tickNamesStay)
+		}
+		stored, err := json.Marshal(back)
+		if err != nil {
+			return err
+		}
 		changed, err := d.backChanges(ctx, tx, again)
 		if err != nil {
 			return err
@@ -330,7 +338,7 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 			return actions.ConflictCode(tickChanged, "tick %q first: %s", tickChanged, changedText(changed))
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'returning', step = '', reason_code = NULL, reason = NULL, choices_json = json_set(choices_json, '$.back', json(?))
-			WHERE id = ? AND state = 'switched'`, back, m.id); err != nil {
+			WHERE id = ? AND state = 'switched'`, string(stored), m.id); err != nil {
 			return err
 		}
 		q, err := queue.EnqueueDataDeployTx(ctx, tx, jobs.NewDataDeploy{ServiceID: m.from, Snapshot: raw, Actor: jobs.ActorOf(c.Actor), Confirm: in.Service,

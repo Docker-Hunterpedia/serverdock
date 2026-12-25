@@ -542,7 +542,13 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 			return err
 		}
 		var swapped bool
-		if err := tx.QueryRowContext(ctx, `SELECT swapped FROM app_moves WHERE id = ?`, back.id).Scan(&swapped); err != nil || !swapped {
+		var stay string
+		if err := tx.QueryRowContext(ctx, `SELECT a.swapped, CASE WHEN EXISTS (SELECT 1 FROM json_each(a.choices_json, '$.back') WHERE value = 'names_stay') THEN p.name ELSE '' END
+			FROM app_moves a JOIN services s ON s.id = a.from_service_id JOIN projects p ON p.id = s.project_id WHERE a.id = ?`, back.id).Scan(&swapped, &stay); err != nil || !swapped {
+			return err
+		}
+		if stay != "" {
+			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET reason = ? WHERE id = ?`, stay+" kept its name, as was chosen", back.id)
 			return err
 		}
 		skipped, err := swapNames(ctx, tx, back.id, d.Job, false)
@@ -630,6 +636,7 @@ type AppMove struct {
 	FromServer string `json:"from_server"`
 	ToServer   string `json:"to_server"`
 	State      string `json:"state" enum:"preparing,running,switched,returning,returned,done,failed"`
+	Step       string `json:"step,omitempty" doc:"what a move or way back that runs is waiting for, such as a server"`
 	ReasonCode string `json:"reason_code,omitempty" doc:"restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone"`
 	Reason     string `json:"reason,omitempty"`
 	CreatedAt  string `json:"created_at"`
@@ -648,7 +655,7 @@ func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None)
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT m.id, m.mode, COALESCE(fp.name || '/' || f.name, ''), COALESCE(tp.name || '/' || t.name, ''),
 		COALESCE(f.id, 0), COALESCE(t.id, 0), CASE WHEN f.active_deploy_id IS NOT NULL AND t.active_deploy_id IS NOT NULL THEN 'both'
 			WHEN f.active_deploy_id IS NOT NULL THEN 'from' WHEN t.active_deploy_id IS NOT NULL THEN 'to' ELSE '' END,
-		m.from_ref, m.to_ref, COALESCE(m.from_server, 'local'), COALESCE(m.to_server, 'local'), m.state,
+		m.from_ref, m.to_ref, COALESCE(m.from_server, 'local'), COALESCE(m.to_server, 'local'), m.state, m.step,
 		COALESCE(m.reason_code, ''), COALESCE(m.reason, ''), m.created_at, COALESCE(m.stopped_at, ''), COALESCE(m.up_at, ''), COALESCE(m.raw_bytes, 0)
 		FROM app_moves m LEFT JOIN services f ON f.id = m.from_service_id LEFT JOIN projects fp ON fp.id = f.project_id
 		LEFT JOIN services t ON t.id = m.to_service_id LEFT JOIN projects tp ON tp.id = t.project_id ORDER BY m.id DESC LIMIT 50`)
@@ -659,7 +666,7 @@ func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None)
 	for rows.Next() {
 		var m AppMove
 		if err := rows.Scan(&m.ID, &m.Mode, &m.From, &m.To, &m.FromID, &m.ToID, &m.Live, &m.FromWas, &m.ToWas, &m.FromServer, &m.ToServer,
-			&m.State, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes); err != nil {
+			&m.State, &m.Step, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes); err != nil {
 			return out, err
 		}
 		out.Moves = append(out.Moves, m)

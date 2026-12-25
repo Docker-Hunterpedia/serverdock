@@ -105,11 +105,12 @@ func TestGoBackThatFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE id = ?`, out.Job)
+	mustExec(t, m.st, `UPDATE deploys SET status = 'failed', reason_code = 'interrupted', reason = 'interrupted by restart' WHERE job_id = ?`, out.Job)
 	if err := SettleMoves(context.Background(), m.st, m.sched, out.Job, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	var state, reason string
-	if err := m.st.R.QueryRow(`SELECT state, reason FROM app_moves`).Scan(&state, &reason); err != nil || state != "switched" || reason == "" {
+	if err := m.st.R.QueryRow(`SELECT state, reason FROM app_moves`).Scan(&state, &reason); err != nil || state != "switched" || reason != "Going back was interrupted" {
 		t.Fatal(state, reason, err)
 	}
 	if mayRunMove(context.Background(), m.st.R, newID, 0) != nil || mayRunMove(context.Background(), m.st.R, m.old, 0) == nil {

@@ -49,12 +49,17 @@ func keepNameRefusal(ctx context.Context, q jobs.RowQuerier, move int64) (string
 		JOIN services t ON t.id = m.to_service_id WHERE m.id = ?`, move).Scan(&app, &a, &b); err != nil {
 		return "", err
 	}
-	can, err := canKeepName(ctx, q, a, app, b, move)
-	if err != nil {
+	// The app that is in the way, to name it: of one project and not moved to the other.
+	var added string
+	err := q.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id
+		WHERE s.project_id IN (?2, ?3) AND s.id <> ?1 AND NOT EXISTS (SELECT 1 FROM app_moves m JOIN services o ON o.id = m.from_service_id
+			JOIN services t ON t.id = m.to_service_id WHERE m.mode = 'move' AND (m.state IN ('switched', 'done') OR m.id = ?4)
+			AND o.project_id = ?2 AND t.project_id = ?3 AND (o.id = s.id OR t.id = s.id)) ORDER BY s.id LIMIT 1`, app, a, b, move).Scan(&added)
+	switch {
+	case err == nil:
+		return added + " was added", nil
+	case !errors.Is(err, sql.ErrNoRows):
 		return "", err
-	}
-	if !can {
-		return "another app is in one of them now", nil
 	}
 	var previews bool
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM preview_settings WHERE enabled AND project_id IN (?1, ?2))
@@ -79,12 +84,9 @@ func swapNames(ctx context.Context, tx *sql.Tx, move, job int64, swapped bool) (
 	if err != nil {
 		return "", err
 	}
-	// The way back was judged for this when it was queued, and nothing is added while it runs.
-	if swapped {
-		why, err := keepNameRefusal(ctx, tx, move)
-		if err != nil || why != "" {
-			return notSwapped + why, err
-		}
+	why, err := keepNameRefusal(ctx, tx, move)
+	if err != nil || why != "" {
+		return notSwapped + why, err
 	}
 	var busy int
 	if err := tx.QueryRowContext(ctx, otherProjectJobs, a, b, job).Scan(&busy); err != nil {
@@ -114,7 +116,8 @@ func swapNames(ctx context.Context, tx *sql.Tx, move, job int64, swapped bool) (
 // swappingProjects are the ids of the projects whose names a running move or way back is about
 // to swap: nothing new is queued for them, so that no job is bound to a name that changes.
 const swappingProjects = `SELECT s.project_id FROM app_moves m JOIN services s ON s.id IN (m.from_service_id, m.to_service_id)
-	WHERE m.swap_names = 1 AND m.state = 'running' OR m.swapped = 1 AND m.state = 'returning'`
+	WHERE m.swap_names = 1 AND m.state = 'running' OR m.swapped = 1 AND m.state = 'returning'
+		AND NOT EXISTS (SELECT 1 FROM json_each(m.choices_json, '$.back') WHERE value = 'names_stay')`
 
 const swappingMessage = "an app of this project is being moved and the project's name is about to change; try again when the move has ended"
 
