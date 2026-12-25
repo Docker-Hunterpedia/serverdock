@@ -18,6 +18,7 @@ ServerDock has an [MCP](https://modelcontextprotocol.io) endpoint, so an AI clie
 
 - One tool per read action with read scope, named like the action with `_` for `.` (`system_info`, `services_list`, `deploys_get`, ...). `tools/list` shows them with their input schemas.
 - With a token that may ask, two more tools: `describe_change` and `propose_change` (see below).
+- With a token that may read logs, three more tools: `search_logs`, `deploy_log` and `trace_request` (see below).
 - No resources, no prompts, and no tool that changes something by itself.
 
 ## What protects you
@@ -35,6 +36,18 @@ Revoke the token in Settings › Security when you stop using the client.
 
 Three tools answer the usual first questions in one call each: `investigate_overview` (what is failing, and since when), `investigate_deploy` (the stage a deploy failed at, ServerDock's reason, and which settings differ from the last version that went live) and `investigate_changes` (the deploys and builds of the last hours). They name settings, never their values, and carry no log line.
 
+## Letting a client read logs
+
+Off unless you switch it on. In Settings > Security > API tokens create a **Read** token, tick **Let this client read logs**, choose 1 to 20 projects and tick **I understand what is sent**. Only an administrator can do this, and it can't be changed later: make another token.
+
+- **What leaves the server:** lines of app output, deploy logs and request logs of those projects. The client usually sends them to its AI provider, and ServerDock cannot take them back.
+- **Removed first:** the values marked secret in these projects and their usual encodings, common forms of passwords, keys, tokens and cookies, e-mail addresses and IP addresses.
+- **Not removed:** everything else your apps write. An app can also print a secret in a way ServerDock cannot recognise. Switch this on only for projects whose logs the AI company may read.
+- A search is plain text, not a pattern. One read at a time, 10 a minute per token, and each answer is at most 200 lines. The audit log records each read, without the lines or the search text.
+- Log text is written by strangers. The answer marks it as data; what the client then does on your own computer is out of ServerDock's hands.
+
+See [ADR 0046](../decisions/0046-logs-for-ai-clients.md).
+
 ## Letting a client ask for changes
 
 1. In Settings > Security > API tokens create a **Read** token and tick **May ask for changes**. No other token can ask, not even an Admin one.
@@ -51,3 +64,4 @@ Good to know:
 - Revoking the token, or a token that expired, ends its waiting requests.
 - A branch's newest commit is what it is when the build starts. A commit that the client names is not checked against the branch before you approve.
 - Requests, approvals and what ran are all in the audit log.
+- A token may both read logs and ask. Its requests say **This client reads logs, which strangers can write to**, and it can't ask to delete a service or to deploy an image it names. Read such a request with more care: a line in a log may have steered it.

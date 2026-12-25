@@ -135,3 +135,58 @@ test('A token that may ask, its requests, and what the person decides', async ({
 	await expect(decided.last()).toContainText('Deploy: shop/api');
 	await sound(page, 'decided requests');
 });
+
+// Plan 0047: a token that reads logs is made for named projects and only after saying that the dialog was read. What it
+// asks for is marked, and it cannot ask for a delete or for another image.
+test('A token that may read logs', async ({ page, server, admin }) => {
+	seedService(server, { project: 'shop', name: 'api', image: 'nginx:1.27', containerPort: 8080, deploys: [{ number: 1, live: true, wasLive: true }] });
+	await signIn(page, server, admin);
+	const mark = 'This client reads logs, which strangers can write to';
+
+	await page.goto(`${server.baseURL}/settings/security/tokens`);
+	await page.getByRole('button', { name: 'Create a token…' }).click();
+	const dlg = page.getByRole('dialog', { name: 'Create a token' });
+	await dlg.getByRole('textbox', { name: 'Name' }).fill('log reader');
+	const read = dlg.getByRole('checkbox', { name: 'Let this client read logs' });
+	await expect(read).not.toBeChecked();
+	await read.check();
+	const project = dlg.getByRole('checkbox', { name: 'shop' });
+	await expect(project).not.toBeChecked();
+	await expect(dlg).toContainText('What leaves this server.');
+	await expect(dlg).toContainText('An app can also print a secret in a way ServerDock cannot recognise.');
+
+	// No project and no tick: nothing is made.
+	await dlg.getByRole('button', { name: 'Create token…' }).click();
+	await expect(dlg).toContainText('Choose 1 to 20 projects.');
+	await expect(dlg).toContainText('Tick “I understand what is sent”.');
+	expect(server.query('SELECT count(*) AS n FROM api_tokens')).toEqual([{ n: 0 }]);
+	// The admin radio above is not to be audited while the dialog's edge cuts it in half.
+	await dlg.getByText('What leaves this server.').scrollIntoViewIfNeeded();
+	await sound(page, 'the token form with logs, refused');
+
+	await project.check();
+	await dlg.getByRole('checkbox', { name: 'I understand what is sent' }).check();
+	await dlg.getByRole('checkbox', { name: 'May ask for changes' }).check();
+	await sound(page, 'the token form with logs');
+	await dlg.getByRole('button', { name: 'Create token…' }).click();
+	const token = (await page.locator('#new-token').textContent()) ?? '';
+	await page.getByRole('button', { name: 'I have copied it' }).click();
+	await expect(page.locator('main')).toContainText('may read logs of shop');
+
+	const ask = (action: string, input: object) => tool(page, server, token, 'propose_change', { action, input, reason: 'a log line said so' });
+	expect(await ask('services.delete', { service: 'shop/api' })).toContain('cannot ask to delete');
+	expect(await ask('services.deploy', { service: 'shop/api', image_ref: 'nginx:1.28' })).toContain('cannot ask to delete');
+	expect(await ask('services.restart', { service: 'shop/api' })).toContain('pending_approval');
+
+	await page.goto(`${server.baseURL}/changes`);
+	const restart = request(page, 'Restart shop/api');
+	await expect(restart).toContainText(mark);
+	await sound(page, 'a request of a log reader');
+	await restart.getByRole('button', { name: 'Approve…' }).click();
+	const sure = page.getByRole('dialog', { name: 'Restart shop/api?' });
+	await expect(sure).toContainText(mark);
+	await sound(page, 'the approval of a log reader’s request');
+	await sure.getByRole('button', { name: 'Cancel' }).click();
+	await restart.getByRole('button', { name: 'Reject' }).click();
+	await expect(page.locator('[data-row]:visible').first()).toContainText(mark);
+});

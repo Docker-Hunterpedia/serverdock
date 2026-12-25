@@ -83,6 +83,8 @@
 		setStepUpHandler(undefined);
 	});
 
+	// Such a client can have been steered by what a stranger wrote into a log (plan 0047).
+	const READS_LOGS = 'This client reads logs, which strangers can write to';
 	/** Two requests can ask for the same thing: the number tells them apart. */
 	const named = (r: Request) => `Request ${r.id}: ${r.plan?.title}`;
 	const line = (l: NonNullable<Request['plan']>['lines'][number]) => l.quoted ? `${l.label}: changed too, to the text quoted on the page` : `${l.label}: ${l.now && l.then ? `${l.now} → ${l.then}` : (l.then ?? l.now)}`;
@@ -114,7 +116,7 @@
 		const title = r.plan.title;
 		why = `to approve “${title}”`;
 		const of = r.owner ? ` of ${r.owner}, ${r.owner_role === 'member' ? 'a member' : 'an administrator'}` : '';
-		const lines = [`Asked by API token “${plain(r.token)}”${of}, ${absolute(r.created_at)}.`, ...r.plan.lines.map(line), 'It runs at once, as you.'];
+		const lines = [`Asked by API token “${plain(r.token)}”${of}, ${absolute(r.created_at)}.`, ...(r.reads_logs ? [`${READS_LOGS}.`] : []), ...r.plan.lines.map(line), 'It runs at once, as you.'];
 		const ok = r.confirm
 			? (await form?.ask({
 					title: `${named(r)}?`,
@@ -146,6 +148,7 @@
 {#if requests}
 	{#each open as r (r.id)}
 		<Card id="request-{r.id}" title={named(r)} landmark={false} testid="request">
+			{#if r.reads_logs}<p><StatusIcon name="warn" /> <strong>{READS_LOGS}</strong></p>{/if}
 			<dl class="kv wide">
 				{#each r.plan!.lines as l, i (i)}
 					<dt>{l.label}</dt>
@@ -190,7 +193,7 @@
 			>
 				{#snippet cell(r, key)}
 					{#if key === 'what'}{WORDS[r.action] ?? r.action}: <a href="/services/{r.target.split(/[ #]/)[0]}">{r.target}</a>
-					{:else if key === 'by'}{plain(r.token)}{#if r.owner}<span class="small">{' '}of {r.owner} ({r.owner_role})</span>{/if}
+					{:else if key === 'by'}{plain(r.token)}{#if r.owner}<span class="small">{' '}of {r.owner} ({r.owner_role})</span>{/if}{#if r.reads_logs}<span class="small">. {READS_LOGS}</span>{/if}
 					{:else if key === 'when'}{absolute(r.decided_at ?? r.created_at)}
 					{:else}<Mark symbol={mark(r).symbol} icon={mark(r).icon} /> {mark(r).word}{r.result ? `: ${r.result}` : ''}
 					{/if}
