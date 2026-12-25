@@ -30,6 +30,8 @@ func TestRealRailpackNodeAndStatic(t *testing.T) {
 		secrets []BuildSecret
 		command []string
 		want    string
+		// alpine: Railpack reads it, to hash the secrets that a step names.
+		alpine bool
 	}{
 		"node": {
 			files: map[string][]byte{
@@ -38,7 +40,10 @@ func TestRealRailpackNodeAndStatic(t *testing.T) {
 				"app/build.js":  []byte(`require("fs").writeFileSync("seen.txt", process.env.IT_SECRET ? "node with the secret" : "no secret")`),
 				"app/server.js": []byte(`require("http").createServer((q, r) => r.end(require("fs").readFileSync("seen.txt"))).listen(process.env.PORT)`),
 			},
-			secrets: []BuildSecret{{Name: "IT_SECRET", Value: secret}},
+			// Railpack v0.46.2 names a Node plan's secrets that start with NODE, NPM and the like on its
+			// install step (InstallNodeDeps), and only such a step reads alpine.
+			secrets: []BuildSecret{{Name: "IT_SECRET", Value: secret}, {Name: "NODE_IT_SECRET", Value: secret}},
+			alpine:  true,
 			command: []string{"node", "server.js"},
 			want:    "node with the secret",
 		},
@@ -80,8 +85,7 @@ func TestRealRailpackNodeAndStatic(t *testing.T) {
 			for _, rule := range strings.Split(railpackPolicy, `"updates":`)[1:] {
 				_, digest, _ := strings.Cut(rule, "@")
 				digest, _, _ = strings.Cut(digest, `"`)
-				// alpine is read only by a step that hashes the secrets it names.
-				if (c.secrets != nil || !strings.Contains(rule, "alpine")) && !strings.Contains(text, digest) {
+				if (c.alpine || !strings.Contains(rule, "alpine")) && !strings.Contains(text, digest) {
 					t.Errorf("the log does not show %s\n%s", digest, text)
 				}
 			}
