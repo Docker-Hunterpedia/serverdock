@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 
@@ -101,11 +102,136 @@ func TestSwitchedOldAppIsOnlyReadDeletedOrGoneBackTo(t *testing.T) {
 			t.Error(name, err)
 		}
 	}
-	for _, name := range []string{"webhooks.create", "image_hooks.create", "services.env_set", "cron.create", "services.restart", "a.new_action"} {
+	for _, name := range []string{"webhooks.create", "image_hooks.create", "services.env_set", "cron.create", "cron.update", "services.restart",
+		"services.set_deploy_commands", "services.set_processes", "ports.set", "services.set_public_port", "a.new_action"} {
 		if err := d.moveGuard(context.Background(), name, in); err == nil {
 			t.Error(name, "allowed")
 		}
 	}
+}
+
+// While a move prepares, the old app is run and nothing about it is changed: the new app was
+// copied when the move was queued.
+func TestPreparingMoveKeepsBothAppsAsTheyAre(t *testing.T) {
+	m := newMoveRig(t)
+	if _, err := m.move(); err != nil {
+		t.Fatal(err)
+	}
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st}}
+	refused := 0
+	for _, a := range m.reg.List() {
+		if a.Risk == actions.RiskRead {
+			continue
+		}
+		err := d.moveGuard(context.Background(), a.Name, map[string]any{"service": "p/web"})
+		if may := preparingMay(a.Name) || moveFree(a.Name); may != (err == nil) {
+			t.Errorf("%s: %v", a.Name, err)
+		}
+		if err != nil {
+			refused++
+		}
+		if a.Name != "jobs.run_deploy" && !moveFree(a.Name) && d.moveGuard(context.Background(), a.Name, map[string]any{"service": "p-2/web"}) == nil {
+			t.Error(a.Name, "allowed on the new app")
+		}
+	}
+	if refused < 30 {
+		t.Error("only", refused)
+	}
+	// No new app and no previews in either project.
+	for _, name := range []string{"services.create", "databases.create", "compose.deploy", "previews.settings_set"} {
+		for _, project := range []string{"p", "p-2"} {
+			if err := d.moveGuard(context.Background(), name, map[string]any{"project": project, "name": "api"}); err == nil {
+				t.Error(name, project, "allowed")
+			}
+		}
+	}
+	for _, name := range []string{"services.env_set", "cron.update", "webhooks.create", "ports.set", "a.new_action"} {
+		if preparingMay(name) {
+			t.Error(name)
+		}
+	}
+}
+
+// What the plan refuses is asked again before the app is stopped, and a name that cannot go
+// along any more is left behind, not found out after the outage.
+func TestRunningMoveAsksAgain(t *testing.T) {
+	const newApp = `INSERT INTO services(project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		SELECT project_id, 'api', image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, 'x', 'x' FROM services WHERE id = ?`
+	start := func(t *testing.T) (*moveRig, openMove) {
+		m := newMoveRig(t)
+		res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2","keep_name":true}`), actions.Options{Confirm: "p/web"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := res.Out.(MoveOut)
+		var to int64
+		if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves`).Scan(&to); err != nil {
+			t.Fatal(err)
+		}
+		open, err := m.runner.moveOfDeploy(context.Background(), m.st.R, DataDeploy{Job: out.Job, Service: to, Snapshot: Snapshot{Move: out.Move}}, "preparing")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m, open
+	}
+	row := func(m *moveRig) (state string, swap bool, reason string) {
+		if err := m.st.R.QueryRow(`SELECT state, swap_names, COALESCE(reason, '') FROM app_moves`).Scan(&state, &swap, &reason); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Run("as confirmed", func(t *testing.T) {
+		m, open := start(t)
+		if err := m.runner.moveRuns(context.Background(), open); err != nil {
+			t.Fatal(err)
+		}
+		if state, swap, reason := row(m); state != "running" || !swap || reason != "" {
+			t.Fatal(state, swap, reason)
+		}
+		// Something that came after all: the commit switches without the names.
+		mustExec(t, m.st, newApp, m.old)
+		if err := m.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+			return m.runner.moveCommit(context.Background(), tx, DataDeploy{Job: m.jobOf(t), Service: open.to, Snapshot: Snapshot{Move: open.id}})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var name string
+		if err := m.st.R.QueryRow(`SELECT p.name FROM projects p JOIN services s ON s.project_id = p.id WHERE s.id = ?`, m.old).Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		if state, _, reason := row(m); state != "switched" || name != "p" || !strings.HasPrefix(reason, notSwapped) {
+			t.Fatal(state, name, reason)
+		}
+	})
+	t.Run("another app came", func(t *testing.T) {
+		m, open := start(t)
+		mustExec(t, m.st, newApp, m.old)
+		if err := m.runner.moveRuns(context.Background(), open); err != nil {
+			t.Fatal(err)
+		}
+		if state, swap, reason := row(m); state != "running" || swap || reason != notSwapped+"another app is in one of them now" {
+			t.Fatal(state, swap, reason)
+		}
+	})
+	t.Run("a public port came", func(t *testing.T) {
+		m, open := start(t)
+		mustExec(t, m.st, `UPDATE services SET public_port = 5000 WHERE id = ?`, m.old)
+		err := m.runner.moveRuns(context.Background(), open)
+		if err == nil || !strings.Contains(err.Error(), "changed since the move was confirmed") {
+			t.Fatal(err)
+		}
+		if state, _, _ := row(m); state != "preparing" {
+			t.Fatal(state)
+		}
+	})
+}
+
+func (m *moveRig) jobOf(t *testing.T) (job int64) {
+	t.Helper()
+	if err := m.st.R.QueryRow(`SELECT job_id FROM app_moves`).Scan(&job); err != nil {
+		t.Fatal(err)
+	}
+	return job
 }
 
 // Two rows of an address that one app may have once are named before anything stops.

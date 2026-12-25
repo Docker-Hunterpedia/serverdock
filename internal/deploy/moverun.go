@@ -317,7 +317,7 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 	if live != m.fromDeploy || domains {
 		return release, actions.Conflict("%s changed since the move was confirmed", m.fromRef)
 	}
-	if err := r.moveState(ctx, m.id, `state = 'running'`); err != nil {
+	if err := r.moveRuns(ctx, m); err != nil {
 		return release, err
 	}
 	vols, err := r.moveVolumes(ctx, m.from)
@@ -421,6 +421,38 @@ func copyVolume(ctx context.Context, source, target moveOps, out agentops.Volume
 }
 
 // moveState sets columns of the move's row while it is open.
+// moveRuns asks every refusal of the plan again, before anything stops, and marks the move
+// running. A name that cannot go along is left behind with a reason and the move goes on.
+func (r *Runner) moveRuns(ctx context.Context, m openMove) error {
+	var app, server string
+	var keep bool
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name, COALESCE(a.to_server, ''), a.swap_names FROM app_moves a
+		JOIN services s ON s.id = a.from_service_id JOIN projects p ON p.id = s.project_id WHERE a.id = ?`, m.id).Scan(&app, &server, &keep); err != nil {
+		return err
+	}
+	judge := &svcDeps{ServiceDeps: ServiceDeps{DB: r.cfg.DB}}
+	out, _, err := judge.judgeMove(ctx, r.cfg.DB.R, MoveIn{Service: app, Server: serverShown(server)}, m.id)
+	if err != nil {
+		return err
+	}
+	if len(out.Blocks) > 0 {
+		return actions.Conflict("%s changed since the move was confirmed: %s", app, out.Blocks[0])
+	}
+	why := ""
+	if keep {
+		if why, err = keepNameRefusal(ctx, r.cfg.DB.R, m.id); err != nil {
+			return err
+		}
+	}
+	if why == "" {
+		return r.moveState(ctx, m.id, `state = 'running'`)
+	}
+	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'running', swap_names = 0, reason = ? WHERE id = ? AND state = 'preparing'`, notSwapped+why, m.id)
+		return err
+	})
+}
+
 func (r *Runner) moveState(ctx context.Context, move int64, set string) error {
 	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE app_moves SET `+set+` WHERE id = ? AND state IN ('preparing', 'running')`, move)

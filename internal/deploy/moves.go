@@ -72,10 +72,16 @@ func movingRefusal(ctx context.Context, q jobs.RowQuerier, service int64) error 
 
 const movingMessage = "the app is being moved; try again when the move has ended"
 
-// preparingBlocks are the actions that change what moves: refused for the old app while the
-// move prepares. Everything else on it goes on until it is stopped.
-var preparingBlocks = []string{"services.deploy", "services.redeploy", "services.rollback", "services.delete", "services.promote",
-	"services.set_", "builds.start", "volumes.", "databases.", "domains.", "environments.", "projects.clone"}
+// preparingMay is what may still be done with the old app while the move prepares: it runs
+// it, or runs something in it. Everything else that changes something is refused, a new action
+// too: the new app was copied when the move was queued, so a change would be lost.
+func preparingMay(name string) bool {
+	switch name {
+	case "services.restart", "services.run_command", "cron.run", "cron.stop":
+		return true
+	}
+	return false
+}
 
 // moveFree are the actions a move never refuses: they end things.
 func moveFree(name string) bool {
@@ -133,14 +139,8 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 		if err != nil {
 			return err
 		}
-		if state == "preparing" && old {
-			blocked := false
-			for _, p := range preparingBlocks {
-				blocked = blocked || strings.HasPrefix(name, p)
-			}
-			if !blocked {
-				continue
-			}
+		if state == "preparing" && old && preparingMay(name) {
+			continue
 		}
 		return actions.Conflict("%s", movingMessage)
 	}

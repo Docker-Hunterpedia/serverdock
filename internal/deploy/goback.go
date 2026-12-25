@@ -215,6 +215,29 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 			return m, actions.Conflict("%s", c.why)
 		}
 	}
+	// The names go back too. Refused now, not found out after the outage.
+	var swapped bool
+	var a, b int64
+	if err := q.QueryRowContext(ctx, `SELECT m.swapped, f.project_id, t.project_id FROM app_moves m JOIN services f ON f.id = m.from_service_id
+		JOIN services t ON t.id = m.to_service_id WHERE m.id = ?`, m.id).Scan(&swapped, &a, &b); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return m, err
+	}
+	if swapped {
+		why, err := keepNameRefusal(ctx, q, m.id)
+		if err != nil {
+			return m, err
+		}
+		var busy int
+		if err := q.QueryRowContext(ctx, otherProjectJobs, a, b, 0).Scan(&busy); err != nil {
+			return m, err
+		}
+		if busy > 0 {
+			why = "a job of one of them is queued or running"
+		}
+		if why != "" {
+			return m, actions.Conflict("the names of the two projects cannot be swapped back: %s", why)
+		}
+	}
 	return m, samePin(ctx, q, m.fromServer, m.fromPin)
 }
 
