@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 )
@@ -28,9 +29,9 @@ const (
 // it, so it is a secret: it prints as nothing, and it is stored sealed as this JSON
 // object of plain strings.
 type Subscription struct {
-	Endpoint string `json:"endpoint"`
-	P256DH   string `json:"p256dh"` // the browser's public key, base64url
-	Auth     string `json:"auth"`   // the browser's authentication secret, base64url
+	Endpoint string `json:"endpoint" sd:"secret"`
+	P256DH   string `json:"p256dh" sd:"secret"` // the browser's public key, base64url
+	Auth     string `json:"auth" sd:"secret"`   // the browser's authentication secret, base64url
 }
 
 // Format keeps the address and keys out of logs and errors, whatever the verb.
@@ -144,6 +145,10 @@ func (s Subscription) Check() (string, error) {
 	}
 	return provider, nil
 }
+
+// LogValue does the same for a structured log, whose JSON form would otherwise spell the
+// fields out. A struct that holds a Subscription is never logged.
+func (Subscription) LogValue() slog.Value { return slog.StringValue("[subscription]") }
 
 // Marshal is the plaintext that is sealed into push_subscriptions.sub_enc.
 func (s Subscription) Marshal() []byte {

@@ -9,7 +9,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
-	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -116,8 +115,8 @@ func (s *Sender) Send(ctx context.Context, key *Key, sub Subscription, topic str
 	if err != nil {
 		return Unreachable
 	}
-	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<10))
+	// The status says all; the body is not read, so a service that stalls it holds nothing up.
+	_ = resp.Body.Close()
 	switch c := resp.StatusCode; {
 	case c >= 200 && c < 300:
 		return Accepted

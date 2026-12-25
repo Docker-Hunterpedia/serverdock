@@ -13,20 +13,24 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
@@ -373,5 +377,94 @@ func decrypt(t *testing.T, body []byte) []byte {
 func TestTheKeyIsAKnownSealedColumn(t *testing.T) {
 	if col, ok := secretbox.MatchColumn(keyAAD); !ok || col.Table != "push_keys" {
 		t.Fatal(col, ok)
+	}
+}
+
+// As an action's input, a subscription stands in the audit row redacted, and its values
+// are scrubbed from an error.
+func TestASubscriptionIsSecretAsAnInput(t *testing.T) {
+	sub := Subscription{good, rfcUAPublic, rfcAuth}
+	in := struct {
+		Label string       `json:"label"`
+		Sub   Subscription `json:"subscription"`
+	}{"phone", sub}
+	args, err := redact.ArgsJSON(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logged bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("x", "s", sub)
+	msg := redact.ForInput(in).String("refused: " + good + " " + rfcAuth)
+	for _, got := range []string{args, msg, logged.String()} {
+		for _, secret := range []string{"SECRET-PATH", rfcUAPublic, rfcAuth} {
+			if strings.Contains(got, secret) {
+				t.Error("holds a part of the subscription:", got)
+			}
+		}
+	}
+	if !strings.Contains(args, "phone") {
+		t.Error(args)
+	}
+}
+
+// One token per push service for hours, and one key in memory, dropped with its row.
+func TestTokensAndTheKeyAreReused(t *testing.T) {
+	ctx := context.Background()
+	st := storetest.Open(t)
+	box, _ := secretbox.New(bytes.Repeat([]byte{9}, 32))
+	keys := &Keys{DB: st, Box: box}
+	if _, err := keys.Get(ctx); !errors.Is(err, ErrNoKey) {
+		t.Fatal(err)
+	}
+	k, err := keys.Ensure(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := keys.Get(ctx); err != nil || again != k {
+		t.Fatal("the key was loaded anew", err)
+	}
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	token := func(host string, after time.Duration) string {
+		h, err := k.authorization(&url.URL{Scheme: "https", Host: host}, at.Add(after))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	first := token("web.push.apple.com", 0)
+	if token("web.push.apple.com", tokenReuse-time.Second) != first {
+		t.Error("a new token within the hours it is reused")
+	}
+	if token("fcm.googleapis.com", 0) == first {
+		t.Error("one token for two services")
+	}
+	if token("web.push.apple.com", tokenReuse) == first {
+		t.Error("the token was not made anew")
+	}
+	// A reset or a restore deletes the row.
+	if err := st.WriteTx(ctx, func(tx *sql.Tx) error { _, err := tx.Exec(`DELETE FROM push_keys`); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keys.Get(ctx); !errors.Is(err, ErrNoKey) {
+		t.Fatal(err)
+	}
+	if fresh, err := keys.Ensure(ctx, time.Now()); err != nil || fresh.Public() == k.Public() {
+		t.Fatal("the old key lived on", err)
+	}
+}
+
+// A service that answers and then stalls its body holds nothing up.
+func TestSendDoesNotWaitForTheBody(t *testing.T) {
+	key := testKey(t)
+	stop := make(chan struct{})
+	s, _ := service(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(201)
+		w.(http.Flusher).Flush()
+		<-stop
+	})
+	defer close(stop)
+	start := time.Now()
+	if o := s.Send(context.Background(), key, Subscription{good, rfcUAPublic, rfcAuth}, "t", nil); o != Accepted || time.Since(start) > 5*time.Second {
+		t.Fatal(o, time.Since(start))
 	}
 }

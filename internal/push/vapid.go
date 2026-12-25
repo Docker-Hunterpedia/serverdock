@@ -1,6 +1,7 @@
 package push
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -25,6 +27,8 @@ const (
 	contact = "https://github.com/Docker-Hunterpedia/serverdock"
 	// tokenLife is how long a signed token is good for; a push service takes at most 24 h.
 	tokenLife = 12 * time.Hour
+	// tokenReuse: Apple wants a token made anew at most once an hour.
+	tokenReuse = 6 * time.Hour
 )
 
 // ErrKeyUnreadable: the stored key cannot be opened. Nothing is made anew without a
@@ -38,6 +42,14 @@ var ErrNoKey = errors.New("there is no push key yet")
 type Key struct {
 	private *ecdsa.PrivateKey
 	public  []byte // 65 bytes, uncompressed
+
+	mu     sync.Mutex
+	tokens map[string]token // by audience
+}
+
+type token struct {
+	made   time.Time
+	header string
 }
 
 // Format keeps the key out of logs.
@@ -55,7 +67,7 @@ func newKey(private []byte) (*Key, error) {
 	if err != nil {
 		return nil, ErrKeyUnreadable
 	}
-	return &Key{priv, public}, nil
+	return &Key{private: priv, public: public}, nil
 }
 
 // LoadKey answers the stored key, ErrNoKey or ErrKeyUnreadable.
@@ -109,9 +121,56 @@ func EnsureKey(ctx context.Context, db *store.Store, box *secretbox.Box, now tim
 	return LoadKey(ctx, db, box)
 }
 
+// Keys holds the one Key in memory, so that its tokens are reused. Every call reads the
+// stored public key: a reset or a restore removes or replaces the row, and the held key
+// is dropped with it.
+type Keys struct {
+	DB  *store.Store
+	Box *secretbox.Box
+
+	mu   sync.Mutex
+	held *Key
+}
+
+// Get answers the stored key, ErrNoKey or ErrKeyUnreadable.
+func (h *Keys) Get(ctx context.Context) (*Key, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var public []byte
+	err := h.DB.R.QueryRowContext(ctx, `SELECT public_key FROM push_keys WHERE id = 1`).Scan(&public)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		h.held = nil
+		return nil, ErrNoKey
+	case err != nil:
+		return nil, err
+	case h.held != nil && bytes.Equal(h.held.public, public):
+		return h.held, nil
+	}
+	h.held, err = LoadKey(ctx, h.DB, h.Box)
+	return h.held, err
+}
+
+// Ensure is Get, making the key at the first subscription.
+func (h *Keys) Ensure(ctx context.Context, now time.Time) (*Key, error) {
+	if k, err := h.Get(ctx); !errors.Is(err, ErrNoKey) {
+		return k, err
+	}
+	if _, err := EnsureKey(ctx, h.DB, h.Box, now); err != nil {
+		return nil, err
+	}
+	return h.Get(ctx)
+}
+
 // authorization is the Authorization header of one request to endpoint (RFC 8292).
 func (k *Key) authorization(endpoint *url.URL, now time.Time) (string, error) {
-	claims, err := json.Marshal(map[string]any{"aud": "https://" + endpoint.Hostname(), "exp": now.Add(tokenLife).Unix(), "sub": contact})
+	aud := "https://" + endpoint.Hostname()
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if t, ok := k.tokens[aud]; ok && !now.Before(t.made) && now.Sub(t.made) < tokenReuse {
+		return t.header, nil
+	}
+	claims, err := json.Marshal(map[string]any{"aud": aud, "exp": now.Add(tokenLife).Unix(), "sub": contact})
 	if err != nil {
 		return "", err
 	}
@@ -126,5 +185,10 @@ func (k *Key) authorization(endpoint *url.URL, now time.Time) (string, error) {
 	sig := make([]byte, 64)
 	r.FillBytes(sig[:32])
 	s.FillBytes(sig[32:])
-	return "vapid t=" + signed + "." + b64(sig) + ", k=" + k.Public(), nil
+	header := "vapid t=" + signed + "." + b64(sig) + ", k=" + k.Public()
+	if k.tokens == nil || len(k.tokens) >= 64 {
+		k.tokens = map[string]token{} // a few hosts in practice
+	}
+	k.tokens[aud] = token{now, header}
+	return header, nil
 }
