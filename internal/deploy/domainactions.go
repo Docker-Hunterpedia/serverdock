@@ -406,6 +406,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 	}
 	// The automatic names by server ("" is this one): each server is asked for its own.
 	byServer := map[string][]string{}
+	wildcards := map[string]DomainOut{} // each is looked up once
 	for _, r := range rows {
 		if r.CertSource == domainstore.SourceACME && r.ServedByID == 0 {
 			byServer[srvOf[r.ServiceID]] = append(byServer[srvOf[r.ServiceID]], r.Name)
@@ -551,7 +552,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			}
 		}
 		if r.ServedByID != 0 && r.RouteError == "" {
-			if err := d.asWildcard(ctx, &o); err != nil {
+			if err := d.asWildcard(ctx, &o, wildcards); err != nil {
 				return nil, err
 			}
 		}
@@ -568,21 +569,30 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 
 // asWildcard gives a name that the certificate of a stored wildcard serves that
 // certificate's state: it never gets one of its own (plan 0045).
-func (d *svcDeps) asWildcard(ctx context.Context, o *DomainOut) error {
+func (d *svcDeps) asWildcard(ctx context.Context, o *DomainOut, seen map[string]DomainOut) error {
 	_, parent, _ := strings.Cut(o.Name, ".")
-	row, err := d.DomainStore.Get(ctx, "*."+parent)
-	if err != nil {
-		return err
+	name := "*." + parent
+	w, ok := seen[name]
+	if !ok {
+		row, err := d.DomainStore.Get(ctx, name)
+		switch {
+		case errors.Is(err, domainstore.ErrNotFound): // removed just now: the name waits
+			w = DomainOut{State: domains.StateUnknown}
+		case err != nil:
+			return err
+		default:
+			outs, err := d.domainOuts(ctx, []domainstore.Domain{row})
+			if err != nil {
+				return err
+			}
+			w = outs[0]
+		}
+		seen[name] = w
 	}
-	outs, err := d.domainOuts(ctx, []domainstore.Domain{row})
-	if err != nil {
-		return err
-	}
-	w := outs[0]
 	o.State, o.Code, o.DaysLeft, o.NotAfter, o.Issuer, o.SHA256, o.Challenge = w.State, w.Code, w.DaysLeft, w.NotAfter, w.Issuer, w.SHA256, ""
-	o.Message = &domains.Message{Heading: "Served by a wildcard", Happened: "Served with the certificate of " + row.Name + "; it has none of its own."}
+	o.Message = &domains.Message{Heading: "Served by a wildcard", Happened: "Served with the certificate of " + name + "; it has none of its own."}
 	if w.State != domains.StateSecure {
-		o.Message = &domains.Message{Code: w.Code, Heading: "… Waiting for the wildcard", Happened: "The address works when the certificate of " + row.Name + " is there."}
+		o.Message = &domains.Message{Code: w.Code, Heading: "… Waiting for the wildcard", Happened: "The address works when the certificate of " + name + " is there."}
 	}
 	return nil
 }

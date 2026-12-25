@@ -60,4 +60,13 @@ func TestServedNamesAreOutOfTheCertificateMachinery(t *testing.T) {
 	if w, pr := of("*.example.com"), of("pr.example.com"); pr.State != w.State || pr.Message == nil || pr.Message.Heading == "" {
 		t.Errorf("page: %+v, the wildcard %+v", pr, w)
 	}
+	// A wildcard removed between the two reads fails no list: the name waits (systems L2), and
+	// the wildcard is looked up once per list (L1).
+	seen := map[string]DomainOut{}
+	for _, name := range []string{"a.gone.example", "b.gone.example"} {
+		o := DomainOut{Name: name}
+		if err := d.asWildcard(ctx, &o, seen); err != nil || o.Message == nil || o.State == "secure" || len(seen) != 1 {
+			t.Fatal(o, err, len(seen))
+		}
+	}
 }
