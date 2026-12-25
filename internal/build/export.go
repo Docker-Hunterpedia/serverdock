@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
@@ -48,6 +49,8 @@ type capWriter struct {
 	w    io.Writer
 	n    int64
 	over bool
+	// broken: what it writes to stopped taking it.
+	broken bool
 }
 
 func (c *capWriter) Write(p []byte) (int, error) {
@@ -56,7 +59,11 @@ func (c *capWriter) Write(p []byte) (int, error) {
 		return 0, errExportTooLarge
 	}
 	c.n -= int64(len(p))
-	return c.w.Write(p)
+	n, err := c.w.Write(p)
+	if err != nil {
+		c.broken = true
+	}
+	return n, err
 }
 
 // export leaves the repository's folder in exportDir. BuildKit's tar is piped to tar in the
@@ -78,8 +85,9 @@ func (b *Builder) export(ctx context.Context, id string, req Request, log *LogBu
 	}
 	pr, pw := io.Pipe()
 	unpacked := make(chan error, 1)
+	said := &limitedBuffer{max: 4 << 10} // tar's own words: a full disk shows only there
 	go func() {
-		err := b.cfg.Docker.ExecStdin(ctx, untar, pr, io.Discard, io.Discard)
+		err := b.cfg.Docker.ExecStdin(ctx, untar, pr, io.Discard, said)
 		pr.CloseWithError(errors.New("unpacking ended"))
 		unpacked <- err
 	}()
@@ -92,9 +100,23 @@ func (b *Builder) export(ctx context.Context, id string, req Request, log *LogBu
 	}
 	uerr := <-unpacked
 	log.Flush()
+	notUnpacked := func() error {
+		b.cut.Store(true)
+		for _, l := range strings.Split(strings.TrimSpace(agent.CleanLogText(said.b.String(), 4<<10)), "\n") {
+			if l != "" {
+				log.Line("tar: " + agent.CleanText(l, 400))
+			}
+		}
+		return fail("the repository could not be unpacked in the builder (the log may say why; a full disk looks like this)")
+	}
 	switch {
 	case out.over:
 		return fail("the repository's folder is larger than 1 GB, which a preview may not be built from")
+	case out.broken: // unpacking ended first, and the fetch failed because of it
+		if f := b.builderStopped(ctx, id, set); f != nil {
+			return f
+		}
+		return notUnpacked()
 	case err != nil || code != 0:
 		if f := b.builderStopped(ctx, id, set); f != nil {
 			return f
@@ -111,8 +133,7 @@ func (b *Builder) export(ctx context.Context, id string, req Request, log *LogBu
 		}
 	}
 	if uerr != nil {
-		b.cut.Store(true)
-		return fail("the repository could not be unpacked in the builder")
+		return notUnpacked()
 	}
 	return nil
 }

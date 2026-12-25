@@ -218,7 +218,7 @@ func TestRemoveCacheRefusedWhileABuildRuns(t *testing.T) {
 
 func TestOutOfMemoryNamesTheWaysOut(t *testing.T) {
 	msg := oomFailure("out at %d MB.", Defaults()).Msg
-	if msg != "out at 1024 MB. A build too big for this server can run on a builder server or in GitHub Actions." {
+	if msg != "out at 1024 MB. If the server has free memory, raise the limit there; a build too big for this server can run on a builder server or in GitHub Actions." {
 		t.Fatal(msg)
 	}
 }
@@ -229,5 +229,182 @@ func TestCacheVolumeNames(t *testing.T) {
 		if IsCacheVolume(name, "inst") != want {
 			t.Errorf("%q: want %v", name, want)
 		}
+	}
+}
+
+func preview(t *testing.T, project int64, fork bool) Request {
+	t.Helper()
+	r := req(t)
+	r.Preview = &Preview{Project: project, Fork: fork}
+	return r
+}
+
+// The operator's smaller build cache counts for a preview too; a larger one does not.
+func TestPreviewCacheIsTheSmallerCap(t *testing.T) {
+	for cache, want := range map[int]string{1024: "=512,0,1024", 5120: "=1024,0,2048"} {
+		b, f := previewRig(t)
+		b.cfg.Settings = func(context.Context) (Settings, error) {
+			s := Defaults()
+			s.CacheMB = cache
+			return s, nil
+		}
+		if err := runReq(t, b, preview(t, 7, false)); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(f.created.Cmd, " "); !strings.Contains(got, want) {
+			t.Errorf("a build cache of %d: %s", cache, got)
+		}
+	}
+}
+
+// At most two projects keep a preview cache: the one made first goes. Production's and a
+// fork's are not counted.
+func TestAtMostTwoPreviewCaches(t *testing.T) {
+	b, f := previewRig(t)
+	base := CacheVolumeName("inst")
+	f.volExists, f.volLabeled = true, true
+	// By time, not by name or by text: 09:00+02:00 is before 08:00Z.
+	f.others = map[string]bool{base + "-p1": true, base + "-p2": true, base + "-fabc": true}
+	f.madeAt = map[string]string{base + "-p1": "2026-01-01T08:00:00Z", base + "-p2": "2026-01-01T09:00:00+02:00", base + "-fabc": "2025-01-01T00:00:00Z"}
+	f.inUse = map[string]bool{base + "-fabc": true}
+	if err := runReq(t, b, preview(t, 3, false)); err != nil {
+		t.Fatal(err)
+	}
+	if !f.volExists || f.others[base+"-p2"] || !f.others[base+"-p1"] || !f.others[base+"-p3"] {
+		t.Fatalf("left: %v", f.others)
+	}
+	// A project that has one takes nothing from the other.
+	if err := runReq(t, b, req(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := runReq(t, b, preview(t, 1, false)); err != nil || !f.others[base+"-p3"] || !f.others[base+"-p1"] {
+		t.Fatalf("left: %v %v", f.others, err)
+	}
+}
+
+func failureOf(t *testing.T, err error) *Failure {
+	t.Helper()
+	var f *Failure
+	if !errors.As(err, &f) {
+		t.Fatalf("%v", err)
+	}
+	return f
+}
+
+func TestOnlyWhatShowsItIsCalledOutOfMemory(t *testing.T) {
+	b, f := previewRig(t)
+	f.buildCode, f.buildOut = 1, "#7 ZOOM_CLIENT_ID is missing\n#7 BATHROOM.test.ts failed\n"
+	if got := failureOf(t, runReq(t, b, req(t))); got.Code != CodeBuild {
+		t.Errorf("%+v", got)
+	}
+	f.buildOut = "#7 npm ERR! signal: killed\n"
+	if got := failureOf(t, runReq(t, b, req(t))); got.Code != CodeOOM || !strings.Contains(got.Msg, "most likely") {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestUnpackingThatEndsEarlyIsNotAFetchThatFailed(t *testing.T) {
+	b, f := previewRig(t)
+	f.tarDies = "tar: write error: No space left on device\n"
+	log := NewLogBuffer(nil)
+	_, err := b.Run(context.Background(), preview(t, 7, false), log, nil)
+	if got := failureOf(t, err); !strings.Contains(got.Msg, "could not be unpacked") {
+		t.Errorf("%+v", got)
+	}
+	if text, _ := log.Text(); !strings.Contains(text, "No space left on device") {
+		t.Errorf("tar's words are not in the log: %s", text)
+	}
+}
+
+func TestClearCacheGoesOnPastOneInUse(t *testing.T) {
+	b, f := previewRig(t)
+	base := CacheVolumeName("inst")
+	f.volExists, f.volLabeled = true, true
+	f.others = map[string]bool{base + "-p7": true, base + "-p8": true}
+	f.inUse = map[string]bool{base + "-p7": true}
+	removed, err := b.ClearCache(context.Background())
+	var ce *CacheError
+	if !errors.As(err, &ce) || !ce.Conflict || !removed || !strings.Contains(ce.Msg, base+"-p7") ||
+		!strings.Contains(ce.Msg, "other build caches were removed") || strings.Contains(ce.Msg, "Nothing was removed") {
+		t.Fatalf("%v %v", removed, err)
+	}
+	if f.volExists || f.others[base+"-p8"] {
+		t.Fatalf("the others were not removed: %v %v", f.volExists, f.others)
+	}
+}
+
+// Sweep does not hold the builder while it deletes a fork's cache, which can take minutes,
+// and the delete has a bound of its own.
+func TestSweepDeletesForkCachesWithoutHoldingTheBuilder(t *testing.T) {
+	b, f := previewRig(t)
+	f.others = map[string]bool{CacheVolumeName("inst") + "-fabc": true}
+	deleting, goOn := make(chan time.Duration), make(chan struct{})
+	f.onRemove = func(ctx context.Context) {
+		d, _ := ctx.Deadline()
+		deleting <- time.Until(d)
+		<-goOn
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); b.Sweep(context.Background()) }()
+	if left := <-deleting; left <= sweepBound {
+		t.Errorf("the delete has %v", left)
+	}
+	free := make(chan bool, 1)
+	go func() { free <- !b.IdleArmed() }() // takes the builder's lock
+	select {
+	case <-free:
+	case <-time.After(2 * time.Second):
+		t.Error("the builder is held while the cache is deleted")
+	}
+	close(goOn)
+	<-done
+}
+
+// A fork's build that was stopped leaves its volume to Sweep: nothing waits for the delete.
+func TestStoppedForkBuildDoesNotWaitForItsCache(t *testing.T) {
+	b, f := previewRig(t)
+	f.blockBuild = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	if _, err := b.Run(ctx, preview(t, 7, true), NewLogBuffer(nil), nil); err == nil {
+		t.Fatal("not stopped")
+	}
+	if f.volCalls != 0 || len(f.others) != 1 || f.exists {
+		t.Fatalf("calls %d, caches %v, container %v", f.volCalls, f.others, f.exists)
+	}
+	b.Sweep(context.Background())
+	if len(f.others) != 0 {
+		t.Fatalf("Sweep left %v", f.others)
+	}
+}
+
+// What a Sweep that could not ask Docker left behind is not used again.
+func TestBuildAfterAFailedSweepStartsTheBuilderAnew(t *testing.T) {
+	b, f := previewRig(t)
+	if err := runReq(t, b, req(t)); err != nil {
+		t.Fatal(err)
+	}
+	f.inspectErr = 1
+	b.Sweep(context.Background())
+	creates := f.creates
+	if err := runReq(t, b, req(t)); err != nil {
+		t.Fatal(err)
+	}
+	if f.creates != creates+1 {
+		t.Fatalf("the old container was used (%d creates)", f.creates)
+	}
+}
+
+func TestAnotherCacheStopsTheBuilderCleanly(t *testing.T) {
+	b, f := previewRig(t)
+	if err := runReq(t, b, preview(t, 7, false)); err != nil {
+		t.Fatal(err)
+	}
+	stops := f.stops
+	if err := runReq(t, b, req(t)); err != nil {
+		t.Fatal(err)
+	}
+	if f.stops != stops+1 {
+		t.Fatalf("%d stops", f.stops-stops)
 	}
 }

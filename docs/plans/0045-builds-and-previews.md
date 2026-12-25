@@ -498,7 +498,7 @@ One call, `deploy.BuildRecorded(app A, commit, new app N, next)`: **build this r
 
 - **Memory and settings stay as they are** (1024 MB). New is only `OomScoreAdj` 1000, so that when the server runs out of memory the kernel takes the build and not an app. C5 checks that the `RUN` steps inherit it.
 - The message of an out-of-memory build names the two ways out: a builder server, GitHub Actions.
-- **Caches are kept apart.** Production keeps its volume. Each project's previews get one (2 GB), deleted when previews are removed from it. A fork's build gets a fresh volume and container, both removed at the end. One BuildKit container runs at a time; changing over replaces it. `Sweep`, "Clear build cache" and the disk page cover all of them by label.
+- **Caches are kept apart.** Production keeps its volume. Each project's previews get one (2 GB, or the build cache size of Settings when that is smaller), deleted when previews are removed from it, and at most two of them are kept: the one made first goes. The daily job removes those of projects with no open preview (45-B). A fork's build gets a fresh volume and container, both removed at the end. One BuildKit container runs at a time; changing over replaces it. `Sweep`, "Clear build cache" and the disk page cover all of them by label.
 - **The source of a preview is fetched in a run of its own**, with our constant Dockerfile and the repository as a named context, and exported into a fresh folder of the BuildKit container: at most 1 GB, deleted on every way out and by `Sweep`. The build then uses that folder and gets no token. Railpack uses the same run.
 
 ### A wrong processor at deploy time
@@ -624,7 +624,7 @@ ServerDock is killed with `SIGKILL` against real Docker, and started again. **In
 
 Reason for the growth: five open lines of Phase 2. No new module in `go.mod`. Step G5 writes the measured figures here.
 
-**Disk:** one cache of at most 2 GB per project with previews; the Railpack images, measured in D3 and shown in the form.
+**Disk:** at most two preview caches of 2 GB each at their caps (less with a smaller build cache size), and one fork's while it builds; the Railpack images, measured in D3 and shown in the form.
 
 ## Tracks and the files each owns
 

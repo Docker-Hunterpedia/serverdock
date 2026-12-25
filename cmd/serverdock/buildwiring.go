@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
-	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
@@ -72,9 +71,14 @@ func newBuildWiring(st *store.Store, box *secretbox.Box, docker *dockerapi.Clien
 // timer died with it). Bounded; it does not hold the start, and it ends with ctx
 // (the scheduler's context, cancelled at shutdown).
 func (w *buildWiring) sweep(ctx context.Context, wg *sync.WaitGroup) {
-	wg.Go(func() {
-		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		w.builder.Sweep(ctx)
-	})
+	wg.Go(func() { w.builder.Sweep(ctx) }) // it bounds its own parts
+}
+
+// dailyWithBuildSweep tries once more, with the daily job, what Sweep at start removes: the
+// cache of a fork's build that could not be removed when the build ended.
+func dailyWithBuildSweep(next func(context.Context), sweep func(context.Context)) func(context.Context) {
+	return func(ctx context.Context) {
+		next(ctx)
+		sweep(ctx)
+	}
 }
