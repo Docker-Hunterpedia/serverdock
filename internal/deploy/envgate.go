@@ -69,7 +69,7 @@ func envGate(ctx context.Context, q queryer, c actions.Call, service int64, was,
 		if name, err = usedByACommand(ctx, q, service, changed); err != nil || name == "" {
 			return err
 		}
-		why = "a command of this service uses it as $(" + name + ")"
+		why = "a command of this service, or of an earlier version that can come back, uses it as $(" + name + ")"
 	}
 	var de *actions.DeniedError
 	if err := person(c); !errors.As(err, &de) {
