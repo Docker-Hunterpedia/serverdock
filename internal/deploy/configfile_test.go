@@ -805,3 +805,20 @@ func TestATypedPathWithNoFileIsSaid(t *testing.T) {
 		t.Error("the default path may well be absent")
 	}
 }
+
+// An app whose port is named only by its file can be exposed once that version is live.
+func TestAPortOnlyInTheFileCanBeExposed(t *testing.T) {
+	g := newGitRig(t)
+	mustExec(t, g.st, `UPDATE services SET container_port = NULL, health_kind = 'running'`)
+	open := m{"service": "p/web", "public_port": 8081}
+	if _, err := callAs[ServiceChangeOut](g.svcRig, adminTok, "services.set_public_port", open); err == nil || !strings.Contains(err.Error(), "no container port") {
+		t.Fatalf("with no version: %v", err)
+	}
+	if err := g.build("[app]\nport = 3000\n"); err != nil {
+		t.Fatal(err)
+	}
+	goLive(t, g.svcRig, "web", 1)
+	if _, err := callAs[ServiceChangeOut](g.svcRig, adminTok, "services.set_public_port", open); err != nil {
+		t.Fatal(err)
+	}
+}

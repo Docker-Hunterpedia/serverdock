@@ -162,7 +162,7 @@
 				<dt>Address</dt>
 				<dd>
 					{#each domains ?? [] as d (d.name)}<a href="https://{d.name}" target="_blank" rel="noopener noreferrer">{d.unicode || d.name}<span class="sr"> (opens the app)</span></a><span class="sl"><DomainState domain={d} /></span>{/each}
-					{#if svc.public_port}<code>{appAddress(svc.public_port)}</code><span class="sl">Plain HTTP, public port</span>{:else if !domains?.length}Not exposed: the app has no public port{svc.container_port ? '' : ' and listens on no port'}. {#if isAdmin()}<a href="{servicePath(svc)}/domains">Add a domain</a>{:else}Adding a domain needs an administrator.{/if}{/if}
+					{#if svc.public_port}<code>{appAddress(svc.public_port)}</code><span class="sl">Plain HTTP, public port</span>{:else if !domains?.length}Not exposed: the app has no public port{svc.container_port || svc.git ? '' : ' and listens on no port'}. {#if isAdmin()}<a href="{servicePath(svc)}/domains">Add a domain</a>{:else}Adding a domain needs an administrator.{/if}{/if}
 				</dd>
 				<dt>Health check</dt>
 				<dd><strong>{health.what}</strong><span class="sl">{health.how}</span></dd>

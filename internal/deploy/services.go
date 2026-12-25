@@ -1915,7 +1915,7 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 		if err := d.needProxy(); err != nil {
 			return ServiceChangeOut{}, err
 		}
-		if !cur.containerPort.Valid && !isStatic(ctx, d.DB.R, cur.id) {
+		if !hasWebPort(ctx, d.DB.R, cur) {
 			return ServiceChangeOut{}, actions.InvalidInput("the service has no container port: set one with services.update first")
 		}
 		if err := d.checkPort(ctx, d.DB.R, *in.PublicPort, cur.id); err != nil {

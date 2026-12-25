@@ -328,7 +328,7 @@
 		if (n === undefined) {
 			pError = svc.public_port ? 'Enter a port, or use "Stop exposing" to make the app private.' : 'Enter a port from 1024 to 65535.';
 		} else if (n === 'bad' || n === 80 || n === 443) pError = 'Enter a port from 1024 to 65535 (not 80 or 443).';
-		else if (!svc.container_port && !svc.static) pError = 'A public port needs the port your app listens on. Set it under Service settings first.';
+		else if (!svc.container_port && !svc.static && !(svc.git && svc.active_deploy)) pError = 'A public port needs the port your app listens on. Set it under Service settings first.';
 		else if (n === svc.public_port) pError = `The app is already exposed on port ${n}.`;
 		if (pError) {
 			pSummary = 'The public port was not changed. Fix the field below and try again.';

@@ -330,6 +330,19 @@ func isStatic(ctx context.Context, q queryer, service int64) bool {
 	return err == nil && static
 }
 
+// hasWebPort: there is something to send visitors to. It is the service's own port, a static
+// site, or the port of the live version, which its serverdock.toml may have named: the routes
+// read that one first.
+func hasWebPort(ctx context.Context, q queryer, r svcRow) bool {
+	if r.containerPort.Valid || isStatic(ctx, q, r.id) {
+		return true
+	}
+	var live bool
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, 0) > 0
+		FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, r.id).Scan(&live)
+	return err == nil && live
+}
+
 // portRefusal words the refusals of migration 0027's triggers, which are the last line
 // behind the checks above; any other error is returned as it is.
 func portRefusal(err error) error {

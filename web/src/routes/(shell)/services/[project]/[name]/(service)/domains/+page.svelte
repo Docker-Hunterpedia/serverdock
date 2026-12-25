@@ -182,4 +182,4 @@
 </Card>
 
 <!-- An app without a port has no site, so there is nothing to protect or redirect. -->
-{#if svc?.container_port || svc?.static}{#key ctx.ref}<SiteRules {ctx} bind:this={rules} />{/key}{/if}
+{#if svc?.container_port || svc?.static || (svc?.git && svc.active_deploy)}{#key ctx.ref}<SiteRules {ctx} bind:this={rules} />{/key}{/if}
