@@ -1,10 +1,59 @@
 package previews
 
 import (
+	"context"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
+
+// second adds a preview like the first one, with that number, and settles it.
+func (s *settleRig) second(number int) {
+	s.t.Helper()
+	s.exec(`INSERT INTO previews(id, base_project, number, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
+		SELECT ?1, base_project, ?1, 'creating', 0, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, ?2, ?2 FROM previews WHERE id = 1`,
+		number, s.p.now().UTC().Format(timeLayout))
+	if err := s.p.Settle(context.Background(), int64(number)); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *settleRig) states() string {
+	s.t.Helper()
+	return s.text(`SELECT group_concat(number || ' ' || state || ifnull(': ' || reason, ''), '; ') FROM (SELECT * FROM previews ORDER BY number)`)
+}
+
+// A free place is used, by the one that has waited longest, and the others say who has it.
+func TestFreePlaceIsUsed(t *testing.T) {
+	s := newSettleRig(t, m{"max_open": 1})
+	s.open()
+	s.second(2)
+	s.second(3)
+	s.boot()
+	if got := s.states(); got != "1 creating; 2 limit: 1 of 1 previews are open: #1; 3 limit: 1 of 1 previews are open: #1" {
+		t.Fatal(got)
+	}
+	s.close(2)
+	s.end("service_delete", ok)
+	s.settle()
+	s.end("service_delete", ok)
+	s.settle()
+	if got := s.states(); got != "1 closed; 2 creating; 3 limit: 1 of 1 previews are open: #2" {
+		t.Fatal(got)
+	}
+	// A higher limit is used at once: the save looks at the waiting one.
+	s.settled = nil
+	s.save(m{"max_open": 2})
+	if len(s.settled) != 1 || s.settled[0] != 3 {
+		t.Fatal(s.settled)
+	}
+	if err := s.p.Settle(context.Background(), 3); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.states(); got != "1 closed; 2 creating; 3 creating" {
+		t.Fatal(got)
+	}
+}
 
 // remote is a preview on the enrolled server edge: a project of one program, as such a
 // server takes it.

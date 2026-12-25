@@ -163,7 +163,7 @@ func (p *Previews) settle(ctx context.Context, id int64, boot bool, panel func()
 	defer p.reportSoon(id)
 	// Asked before the transaction, and only for a fork's commit that is about to be applied.
 	var ask bool
-	if err := p.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews WHERE id = ? AND fork = 1 AND state NOT IN ('closed', 'removing', 'limit')
+	if err := p.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews WHERE id = ? AND fork = 1 AND state NOT IN ('closed', 'removing')
 		AND approved_sha IS NOT NULL AND ifnull(applied_sha, '') <> approved_sha)`, id).Scan(&ask); err != nil {
 		return err
 	}
@@ -288,7 +288,17 @@ func (s *settling) run() error {
 	case s.state == "removing":
 		return s.remove()
 	case s.state == "limit":
-		return nil
+		// Counted again: the reason stays true, and a free place is used.
+		reason, err := s.limit()
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			return s.set("limit", reason)
+		}
+		if err := s.set("creating", ""); err != nil {
+			return err
+		}
 	}
 	return s.make()
 }
@@ -402,6 +412,19 @@ func (s *settling) attempt(fn func() error) (reason string, err error) {
 		return msg, nil
 	}
 	return "", err
+}
+
+// settleWaiting moves the previews on that wait for a place, the oldest first. base empty:
+// all of them.
+func (p *Previews) settleWaiting(ctx context.Context, base string) {
+	ids, err := p.ids(ctx, `SELECT id FROM previews WHERE state = 'limit' AND (?1 = '' OR base_project = ?1) ORDER BY created_at, id`, base)
+	if err != nil {
+		return
+	}
+	panel := p.panelOnce(ctx)
+	for _, id := range ids {
+		p.try(ctx, id, false, panel)
+	}
 }
 
 // limit says why one more preview may not be made now, "" when it may. It is counted in the

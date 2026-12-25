@@ -183,6 +183,9 @@ func (s *settling) finish() error {
 	}
 	_, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET state = 'closed', closed_at = ? WHERE id = ?`, now, s.id)
 	s.state = "closed"
+	// A place is free.
+	p, ctx := s.p, s.ctx
+	s.after = append(s.after, func() { p.settleWaiting(ctx, "") })
 	return err
 }
 
