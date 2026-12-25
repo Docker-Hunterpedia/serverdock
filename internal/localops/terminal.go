@@ -68,10 +68,22 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 		return nil, err
 	}
 	defer release()
+	opened := time.Now()
 	execID, err := h.TTY.ExecCreateTTY(ctx, a.Container, []string{shell}, []string{"TERM=xterm-256color", MarkerEnv + "=" + a.ID})
 	if err != nil {
 		return nil, dockerErr(ctx, err)
 	}
+	// From here a shell may exist, so every way out ends what carries the marker.
+	ended := false
+	end := func() bool {
+		ended = true
+		return EndMarked(ctx, h.Docker, a.Container, a.ID, execID, time.Since(opened))
+	}
+	defer func() {
+		if !ended {
+			end()
+		}
+	}()
 	// The panel records the id before the shell runs, so that it can ask after it later.
 	if err := agentops.WriteTTYFrame(out, agentops.TTYStarted, []byte(execID)); err != nil {
 		return nil, err
@@ -123,7 +135,7 @@ func (h *handlers) execTTY(ctx context.Context, raw json.RawMessage, o *agent.Ou
 	conn.Close()
 
 	var res agentops.ExecTTYResult
-	res.Ended = EndMarked(ctx, h.Docker, a.Container, a.ID, execID)
+	res.Ended = end()
 	// Still on a context of its own: ctx may be cancelled.
 	ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ttyPeerWait)
 	defer cancel()

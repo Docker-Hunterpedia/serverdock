@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
+	"strconv"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -23,31 +25,76 @@ const MarkerEnv = "SERVERDOCK_TERMINAL"
 // EndMarkedWait bounds EndMarked.
 const EndMarkedWait = 8 * time.Second
 
-// markerScript is constant; the id is its only argument. It reads the environment of the
-// processes of the container's own user, sends HUP to the marked ones and, after 2 seconds,
-// KILL. Exit 0: none is left; 3: the image has no grep; 4: one is left.
+// markerScript is constant; the id and the terminal's age in seconds are its arguments. It
+// ends what carries the marker and, while that names them, everything else in the same
+// sessions (a program started with su or gosu keeps its session): HUP and, after 2 seconds,
+// KILL. It runs as the container's own user, who cannot read the environment of another
+// user's process, so one that cannot be read and is younger than the terminal may be the
+// terminal's. Exit 0: none is left; 3: the image has no grep; 4: one is left; 5: none is
+// left that can be seen, but such a process runs.
 const markerScript = `command -v grep >/dev/null 2>&1 || exit 3
-found() { for p in /proc/[0-9]*; do grep -q "SERVERDOCK_TERMINAL=$1" "$p/environ" 2>/dev/null && echo "${p#/proc/}"; done; }
-pids=$(found "$1")
-[ -z "$pids" ] && exit 0
-kill -HUP $pids 2>/dev/null
+id=$1 age=$2 sids=" "
+read -r up _ </proc/uptime || exit 4
+up=${up%%.*}
+# stat of $p: $state, $sid and $start (in 1/100 s after the boot). False: the process is gone.
+stat_of() {
+  { read -r st <"$p/stat"; } 2>/dev/null || return 1
+  set -f
+  set -- ${st##*") "}
+  set +f
+  state=$1 sid=$4 start=${20}
+}
+sessions() {
+  for p in /proc/[0-9]*; do
+    grep -q "SERVERDOCK_TERMINAL=$id" "$p/environ" 2>/dev/null && stat_of && case $sid in 0 | 1) ;; *) sids="$sids$sid " ;; esac
+  done
+}
+look() {
+  list= unseen=
+  for p in /proc/[0-9]*; do
+    grep -q "SERVERDOCK_TERMINAL=$id" "$p/environ" 2>/dev/null
+    rc=$?
+    stat_of || continue
+    [ "$state" = Z ] && continue
+    if [ $rc = 0 ]; then
+      list="$list ${p#/proc/}"
+      continue
+    fi
+    case $sids in *" $sid "*) list="$list ${p#/proc/}"; continue ;; esac
+    if [ $rc -gt 1 ] && [ $((up - start / 100)) -le "$age" ]; then unseen=1; fi
+  done
+}
+done_() { [ -z "$unseen" ] && exit 0; exit 5; }
+sessions
+look
+[ -z "$list" ] && done_
+kill -HUP $list 2>/dev/null
 sleep 2
-pids=$(found "$1")
-[ -z "$pids" ] && exit 0
-kill -KILL $pids 2>/dev/null
+sessions
+look
+[ -z "$list" ] && done_
+kill -KILL $list 2>/dev/null
 sleep 1
-[ -z "$(found "$1")" ] || exit 4
+look
+[ -z "$list" ] || exit 4
+done_
 `
 
 // EndMarked ends what carries the marker id in the container, and reports whether that is
-// confirmed: no marked process is left and Docker says that the exec no longer runs. A
-// stopped or missing container counts as ended. False means that it may still run, also when
-// execID is empty, because Docker then cannot be asked. It runs on a context of its own
-// (EndMarkedWait), since it is called when the stream's is cancelled. The caller has already
-// checked that the container is the app's own.
-func EndMarked(ctx context.Context, d Docker, container, id, execID string) bool {
+// confirmed: no marked process is left, no process that cannot be looked into has started
+// since the terminal did (age ago; 0: not known), and Docker says that the exec no longer
+// runs. A stopped or missing container counts as ended. False means that it may still run,
+// also when execID is empty, because Docker then cannot be asked. It runs on a context of
+// its own (EndMarkedWait), since it is called when the stream's is cancelled. The caller has
+// already checked that the container is the app's own.
+func EndMarked(ctx context.Context, d Docker, container, id, execID string, age time.Duration) bool {
 	if !agentops.ValidMarkerID(id) {
 		return false
+	}
+	// Whole seconds, rounded up: the kernel's start times and uptime are cut to them.
+	seconds := int64(age/time.Second) + 2
+	if age <= 0 {
+		seconds = math.MaxInt32
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), EndMarkedWait)
 	defer cancel()
@@ -61,7 +108,7 @@ func EndMarked(ctx context.Context, d Docker, container, id, execID string) bool
 	if gone() {
 		return true
 	}
-	ex, err := d.ExecCreate(ctx, container, []string{"/bin/sh", "-c", markerScript, "sh", id}, nil)
+	ex, err := d.ExecCreate(ctx, container, []string{"/bin/sh", "-c", markerScript, "sh", id, strconv.FormatInt(seconds, 10)}, nil)
 	if err != nil {
 		return gone()
 	}
@@ -96,5 +143,5 @@ func (h *handlers) execEnd(ctx context.Context, raw json.RawMessage, _ *agent.Ou
 	if !h.ours(info, a.Container, a.Service) {
 		return nil, opErr(agent.CodeRefusedUnowned, "the container is not this service's ServerDock container")
 	}
-	return agentops.ExecEndResult{Ended: EndMarked(ctx, h.Docker, a.Container, a.ID, a.ExecID)}, nil
+	return agentops.ExecEndResult{Ended: EndMarked(ctx, h.Docker, a.Container, a.ID, a.ExecID, time.Duration(a.AgeSeconds)*time.Second)}, nil
 }

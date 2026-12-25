@@ -4,6 +4,7 @@ package localops
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os/exec"
 	"strings"
@@ -39,7 +40,7 @@ func TestEndMarkedOnDocker(t *testing.T) {
 			t.Fatalf("the processes did not start: %s", p)
 		}
 	}
-	if !EndMarked(ctx, r.docker, r.container, testMarker, execID) {
+	if !EndMarked(ctx, r.docker, r.container, testMarker, execID, time.Minute) {
 		t.Errorf("not confirmed: %s", procs())
 	}
 	p := procs()
@@ -53,5 +54,70 @@ func TestEndMarkedOnDocker(t *testing.T) {
 	case <-ended:
 	case <-time.After(10 * time.Second):
 		t.Error("the exec did not end")
+	}
+}
+
+// A program started as another user cannot be looked into (security review M1): while the
+// shell lives it is ended with its session, and once the shell is gone it is not confirmed.
+func TestEndMarkedAnotherUser(t *testing.T) {
+	for image, as := range map[string]string{
+		"alpine:latest":      "su nobody -s /bin/sh -c 'sleep %d'",
+		"debian:stable-slim": "setpriv --reuid 1000 --regid 1000 --clear-groups sleep %d",
+	} {
+		t.Run(image, func(t *testing.T) {
+			r := start(t, image, nil, []string{"sleep", "600"}, "true")
+			ctx := context.Background()
+			name := docker(t, "inspect", "-f", "{{.Name}}", r.container)[1:]
+			// /proc only: debian:stable-slim has no ps.
+			sleeps := func(n string) bool {
+				return exec.Command("docker", "exec", name, "sh", "-c", `for p in /proc/[0-9]*; do tr '\0' ' ' <$p/cmdline | grep -q '^sleep `+n+` $' && exit 0; done; exit 1`).Run() == nil
+			}
+			waitFor := func(n string) {
+				for deadline := time.Now().Add(20 * time.Second); !sleeps(n); time.Sleep(100 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("sleep %s did not start", n)
+					}
+				}
+			}
+			// A terminal whose shell lives, with a program of another user in its session.
+			execID, err := r.docker.ExecCreateTTY(ctx, r.container, []string{"/bin/sh", "-c", fmt.Sprintf(as, 311) + "; true"}, []string{MarkerEnv + "=" + testMarker})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, err := r.docker.ExecAttachTTY(ctx, execID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			go func() { _, _ = io.Copy(io.Discard, conn) }()
+			waitFor("311")
+			if !EndMarked(ctx, r.docker, r.container, testMarker, execID, 10*time.Second) || sleeps("311") {
+				t.Errorf("the program in the living shell's session: still there %v", sleeps("311"))
+			}
+			// The shell has gone and left it behind, in no session that can be found.
+			gone, err := r.docker.ExecCreate(ctx, r.container, []string{"/bin/sh", "-c", "setsid " + fmt.Sprintf(as, 312) + " >/dev/null 2>&1 &"}, []string{MarkerEnv + "=" + testMarker})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.docker.ExecStart(ctx, gone, io.Discard, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			waitFor("312")
+			if EndMarked(ctx, r.docker, r.container, testMarker, gone, 10*time.Second) {
+				t.Error("confirmed although a program of another user runs:", sleeps("312"))
+			}
+			// The same program, older than the terminal, is none of its business.
+			time.Sleep(4 * time.Second)
+			plain, err := r.docker.ExecCreate(ctx, r.container, []string{"/bin/sh", "-c", "exit 0"}, []string{MarkerEnv + "=" + testMarker})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.docker.ExecStart(ctx, plain, io.Discard, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if !EndMarked(ctx, r.docker, r.container, testMarker, plain, time.Millisecond) {
+				t.Error("a plain terminal beside an older program of another user is not confirmed")
+			}
+		})
 	}
 }

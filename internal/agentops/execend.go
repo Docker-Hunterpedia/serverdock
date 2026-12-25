@@ -18,6 +18,9 @@ type ExecEndArgs struct {
 	ID string `json:"id"`
 	// ExecID is Docker's id of the shell's exec; empty when it was never recorded.
 	ExecID string `json:"exec_id"`
+	// AgeSeconds is how long ago the terminal was opened: a process that cannot be looked
+	// into and started since then may be the terminal's. 0: not known.
+	AgeSeconds int64 `json:"age_seconds"`
 }
 
 // ExecEndResult says whether the shell is confirmed gone. False: it may still run.
@@ -40,6 +43,8 @@ func (a ExecEndArgs) Check() error {
 		return errors.New("agentops: a full container id is required")
 	case a.Service <= 0:
 		return errors.New("agentops: a service is required")
+	case a.AgeSeconds < 0 || a.AgeSeconds > 1<<31:
+		return errors.New("agentops: bad age")
 	case !ValidMarkerID(a.ID):
 		return errors.New("agentops: bad marker id")
 	case a.ExecID != "" && !hex64Re().MatchString(a.ExecID):
