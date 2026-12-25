@@ -193,7 +193,7 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 	// live one again (K11). A queued one stays and simply runs.
 	if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', step = '',
-				reason = COALESCE((SELECT d.reason FROM deploys d WHERE d.job_id = app_moves.job_id AND d.reason IS NOT NULL), 'Going back was interrupted')
+				reason = COALESCE((SELECT d.reason FROM deploys d WHERE d.job_id = app_moves.job_id AND d.reason_code IS NOT 'interrupted'), 'Going back was interrupted')
 			WHERE state = 'returning' AND (?1 = 0 OR job_id = ?1)
 			AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = app_moves.job_id AND j.state IN ('queued', 'running'))`, job)
 		return err
@@ -277,6 +277,11 @@ func registerMoveActions(r *actions.Registry, d *svcDeps) {
 		Name: "moves.move", Summary: "Move an app to another server: a new app is made there, the old one is stopped, its volumes are copied, and the new one takes over. The old volumes are kept.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in MoveIn) string { return in.Service },
 		Execute: d.startMove,
+	})
+	actions.Register(r, actions.Def[GoBackPlanIn, GoBackPlanOut]{
+		Name: "moves.back_plan", Summary: "What going back would leave behind and what blocks it. It changes nothing.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Target: func(in GoBackPlanIn) string { return in.Service },
+		Execute: d.planBack,
 	})
 	actions.Register(r, actions.Def[GoBackIn, GoBackOut]{
 		Name: "moves.go_back", Summary: "Give a moved app back to the server it came from: the old version is deployed there on its kept data. What was changed on the new server since the move stays there.",

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 // A move and a way back run the same version on copied data: no command before or after.
@@ -209,7 +210,7 @@ func TestRunningMoveAsksAgain(t *testing.T) {
 		if err := m.runner.moveRuns(context.Background(), open); err != nil {
 			t.Fatal(err)
 		}
-		if state, swap, reason := row(m); state != "running" || swap || reason != notSwapped+"another app is in one of them now" {
+		if state, swap, reason := row(m); state != "running" || swap || reason != notSwapped+"p/api was added" {
 			t.Fatal(state, swap, reason)
 		}
 	})
@@ -244,5 +245,138 @@ func TestGoBackNamesASecondWebhook(t *testing.T) {
 	mustExec(t, m.st, `UPDATE servers SET cert_serial = '09'`)
 	if _, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`); err == nil || !strings.Contains(err.Error(), "each have a webhook") {
 		t.Fatal(err)
+	}
+}
+
+// Both machines are compared before anything is sent to either: no image is pulled and no
+// container made for one that was enrolled again while the job waited.
+func TestMoveAndGoBackCompareTheMachinesFirst(t *testing.T) {
+	sent := func(m *moveRig) bool {
+		for _, c := range m.ops.names() {
+			if strings.HasPrefix(c, "pull") || strings.HasPrefix(c, "create") || strings.HasPrefix(c, "volume_") {
+				return true
+			}
+		}
+		return false
+	}
+	t.Run("move", func(t *testing.T) {
+		m := newMoveRig(t)
+		res, err := m.move()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, m.st, `UPDATE servers SET cert_serial = '03'`)
+		m.sched.OpenGate()
+		if state := m.wait(res.(MoveOut).Job); state != jobs.StateFailed || sent(m) {
+			t.Fatal(state, m.ops.names())
+		}
+	})
+	t.Run("way back", func(t *testing.T) {
+		m := newMoveRig(t)
+		m.switched(t)
+		out, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The old server is this one in the rig: say it was another, which is gone.
+		mustExec(t, m.st, `UPDATE app_moves SET from_server = 'web9', from_instance = 'cccccccccccccccc', from_cert_serial = '07'`)
+		m.sched.OpenGate()
+		if state := m.wait(out.Job); state != jobs.StateFailed || sent(m) {
+			t.Fatal(state, m.ops.names())
+		}
+	})
+}
+
+// A container made for an empty volume fills it from the image, so the new app's is made
+// after the copy, also when it has config files.
+func TestMoveMakesTheContainerAfterTheCopy(t *testing.T) {
+	m := newMoveRig(t)
+	if _, err := m.invoke(adminActor(), "services.files_set", map[string]any{"service": "p/web", "base_version": 0,
+		"files": []map[string]any{{"path": "/etc/app.conf", "content": "x"}}}); err != nil {
+		t.Fatal(err)
+	}
+	from := volumeName(instance, m.old, "data", "")
+	m.runner.cfg.Box = testBox(t, 1) // the actions' box, to read the files back
+	m.runner.cfg.Ops = &moveOpsFake{fakeOps: m.ops, vols: map[string][]byte{from: volumeTar()}}
+	res, err := m.move()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.sched.OpenGate()
+	if state := m.wait(res.(MoveOut).Job); state != jobs.StateSucceeded {
+		var why string
+		_ = m.st.R.QueryRow(`SELECT COALESCE(reason, '') FROM deploys WHERE job_id = ?`, res.(MoveOut).Job).Scan(&why)
+		t.Fatal(state, why, m.ops.names())
+	}
+	calls := m.ops.names()
+	copied, made := -1, -1
+	for i, c := range calls {
+		if strings.HasPrefix(c, "volume_in:") {
+			copied = i
+		}
+		if strings.HasPrefix(c, "create:") && made < 0 {
+			made = i
+		}
+	}
+	if copied < 0 || made < copied {
+		t.Fatal(copied, made, calls)
+	}
+}
+
+// An app that was added never closes the way back: the names stay, after a tick that says
+// which app is in the way. A queued job of another app is no reason at all.
+func TestGoBackWithoutTheNames(t *testing.T) {
+	m := newMoveRig(t)
+	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2","keep_name":true}`), actions.Options{Confirm: "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := res.Out.(MoveOut)
+	var newID int64
+	if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves`).Scan(&newID); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `UPDATE app_moves SET state = 'running'`)
+	if err := m.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		return m.runner.moveCommit(context.Background(), tx, DataDeploy{Job: out.Job, Service: newID, Snapshot: Snapshot{Move: out.Move}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = (SELECT id FROM deploys WHERE service_id = ?1) WHERE id = ?1`, newID)
+	mustExec(t, m.st, `UPDATE deploys SET status = 'succeeded' WHERE service_id = ?`, newID)
+	mustExec(t, m.st, `UPDATE jobs SET state = 'succeeded' WHERE id = ?`, out.Job)
+	// p is now the project of the app that runs on web2; one more app comes there.
+	mustExec(t, m.st, `INSERT INTO services(project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		SELECT project_id, 'new', image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, 'x', 'x' FROM services WHERE id = ?`, newID)
+	planned, err := m.invoke(adminActor(), "moves.back_plan", map[string]any{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := planned.(GoBackPlanOut)
+	if !p.Ready || len(p.Ticks) != 1 || p.Ticks[0] != (MoveTick{tickNamesStay, "p-2 keeps its name, because p/new was added"}) {
+		t.Fatalf("%+v", p)
+	}
+	back := func(accept string) (GoBackOut, error) {
+		res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.go_back", []byte(`{"service":"p/web"`+accept+`}`), actions.Options{Confirm: "p/web"})
+		if err != nil {
+			return GoBackOut{}, err
+		}
+		return res.Out.(GoBackOut), nil
+	}
+	if _, err := back(""); err == nil || !strings.Contains(err.Error(), "p/new was added") {
+		t.Fatal(err)
+	}
+	q, err := back(`,"accept":["names_stay"]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.sched.OpenGate()
+	if state := m.wait(q.Job); state != jobs.StateSucceeded {
+		t.Fatal(state)
+	}
+	var state, old, reason string
+	if err := m.st.R.QueryRow(`SELECT a.state, p.name, a.reason FROM app_moves a JOIN services s ON s.id = a.from_service_id JOIN projects p ON p.id = s.project_id`).
+		Scan(&state, &old, &reason); err != nil || state != "returned" || old != "p-2" || reason != "p-2 kept its name, as was chosen" {
+		t.Fatal(state, old, reason, err)
 	}
 }

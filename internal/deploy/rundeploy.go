@@ -210,6 +210,7 @@ type run struct {
 	started      bool
 	failedDB     bool // a database write failed (logged once)
 	stopFirst    bool // the snapshot's strategy is stop_first (stopfirst.go)
+	moveBack     bool // the deploy is a way back (plan 0046)
 	gap          bool // the maintenance override was set (stop-first): finish takes the page down again
 	stopSent     bool // a stop of the previous container was sent: finish starts it again on any failure (stopfirst.go)
 	oldDown      bool // every stop of the previous version was confirmed (stopfirst.go)
@@ -248,6 +249,7 @@ func (rn *run) releaseProject() {
 
 func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (out RunDeployOut, err error) {
 	if !r.bundled && r.cfg.Servers != nil {
+		r.awaitMoveServers(ctx, jobID)
 		srv, service, serr := r.serverOfJobDeploy(ctx, jobID)
 		if serr != nil {
 			return RunDeployOut{}, errors.New("the deploy could not be read, so nothing was run")
@@ -439,6 +441,16 @@ func (rn *run) statusOf(f *failure) string {
 	return StatusFailed
 }
 
+// moveWhy is why a move or a way back ended.
+func (rn *run) moveWhy(err error) string {
+	why := rn.opText(err, "no answer")
+	var said *actions.UserError // written for the person, and holds no secret
+	if errors.As(err, &said) {
+		why = said.Msg
+	}
+	return "the app could not be moved: " + why
+}
+
 // execute runs the stages and returns why the deploy ended: a failure, or nil
 // when it was committed (rn.committed) and ran through drain and stop_old.
 func (rn *run) execute(ctx context.Context) *failure {
@@ -447,6 +459,19 @@ func (rn *run) execute(ctx context.Context) *failure {
 	}
 	if f := rn.begin(ctx); f != nil {
 		return f
+	}
+	// The first thing a move or a way back does (plan 0046): nothing is sent to a machine
+	// that is not the one that was confirmed.
+	if rn.snap.Move != 0 {
+		h := rn.r.cfg.Hooks
+		if h == nil || h.MoveCheck == nil {
+			return &failure{code: CodePolicy, msg: "this ServerDock cannot move an app"}
+		}
+		back, err := h.MoveCheck(ctx, rn.dataDeploy())
+		if err != nil {
+			return &failure{code: CodePolicy, msg: rn.moveWhy(err)}
+		}
+		rn.moveBack = back
 	}
 	// The watchdog (jobs.timeout_s) is enforced only before the switch: all of
 	// 8a is before it. If it fires the deploy ends like a supersede: candidate
@@ -545,7 +570,10 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 		defer release() // on every way out; a kill ends the hold with the process
 	}
 	if rn.stopFirst {
-		if len(rn.input.Files) > 0 {
+		// Not for a move: a container made for an empty volume fills it with what the image
+		// has at that path, and the copy wants it empty. It is made after the copy, when the
+		// files also go only to the machine that was just compared again.
+		if len(rn.input.Files) > 0 && (rn.snap.Move == 0 || rn.moveBack) {
 			// Whether a file can be written depends on the image (a symlink in its path, its
 			// user), so the container is made and gets its files while the old version still
 			// serves: a path that cannot work must not cost an outage. It starts after the stop.
@@ -604,12 +632,7 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 			if pctx.Err() != nil {
 				return rn.ctxFailure(pctx)
 			}
-			why := rn.opText(err, "no answer")
-			var said *actions.UserError // written for the person, and holds no secret
-			if errors.As(err, &said) {
-				why = said.Msg
-			}
-			return &failure{code: CodeDocker, msg: "the app could not be moved: " + why}
+			return &failure{code: CodeDocker, msg: rn.moveWhy(err)}
 		}
 		sctx, cancelS = context.WithTimeoutCause(pctx, bound, errPreSwitch)
 		defer cancelS()
