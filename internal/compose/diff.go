@@ -167,11 +167,13 @@ var passwords = sync.OnceValue(func() *regexp.Regexp {
 // The text is looked at as it is and with what stands between the words of a list or a
 // mapping as written taken away.
 func looksSecret(text string) bool {
-	words := between.Replace(text)
+	words := between().Replace(text)
 	return appconfig.SecretShape(text) || passwords().MatchString(text) || appconfig.SecretShape(words) || passwords().MatchString(words)
 }
 
-var between = strings.NewReplacer("[", " ", "]", " ", "{", " ", "}", " ", ",", " ", `"`, " ", "'", " ")
+var between = sync.OnceValue(func() *strings.Replacer {
+	return strings.NewReplacer("[", " ", "]", " ", "{", " ", "}", " ", ",", " ", `"`, " ", "'", " ")
+})
 
 // shaped are the settings a password can stand in. Nothing else is ever withheld: an image, a
 // port, a limit, the copies, the user and a mount are what a reviewer has to see.
