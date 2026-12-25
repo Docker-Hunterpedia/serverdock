@@ -189,6 +189,37 @@ func (p *Previews) Boot(ctx context.Context) {
 	p.all(ctx, true)
 }
 
+// ServerBack looks again, as a start does, at the previews on a server that has just been
+// synced: after a restart its agent connects later than Boot looks, and what failed for that
+// is tried again. It does not block.
+func (p *Previews) ServerBack(server string) {
+	p.sending.Add(1)
+	go func() {
+		defer p.sending.Done()
+		p.serverBack(p.serverContext(), server)
+	}()
+}
+
+func (p *Previews) serverBack(ctx context.Context, server string) {
+	const there = ` IN (SELECT v.id FROM previews v JOIN projects pr ON pr.id = v.project_id
+		WHERE pr.server_name = ? COLLATE NOCASE AND v.state IN ('removing', 'failed', 'creating'))`
+	err := p.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE previews SET updated_at = ? WHERE state = 'removing' AND id`+there, p.now().UTC().Format(timeLayout), server)
+		return err
+	})
+	if err != nil {
+		p.log().Warn("failed removals of previews could not be tried again", "err", agent.CleanText(err.Error(), 200))
+	}
+	ids, err := p.ids(ctx, `SELECT id FROM previews WHERE id`+there, server)
+	if err != nil {
+		return
+	}
+	panel := p.panelOnce(ctx)
+	for _, id := range ids {
+		p.try(ctx, id, true, panel)
+	}
+}
+
 // Daily is the previews' part of the daily run: old previews end, failed deletes are tried
 // again, old rows and unused build caches go.
 func (p *Previews) Daily(ctx context.Context) {
@@ -245,8 +276,8 @@ func (p *Previews) retryDeletes(ctx context.Context) {
 	}
 }
 
-func (p *Previews) ids(ctx context.Context, query string) ([]int64, error) {
-	rows, err := p.DB.R.QueryContext(ctx, query)
+func (p *Previews) ids(ctx context.Context, query string, args ...any) ([]int64, error) {
+	rows, err := p.DB.R.QueryContext(ctx, query, args...)
 	if err != nil {
 		p.log().Warn("the previews could not be listed", "err", agent.CleanText(err.Error(), 200))
 		return nil, err

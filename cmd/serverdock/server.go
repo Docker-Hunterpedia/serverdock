@@ -691,6 +691,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// hooks and the takeover signals are late-bound because they need the runner's locks and the
 	// alert engine.
 	var serverSync atomic.Pointer[deploy.ServerSync]
+	var previewsLate atomic.Pointer[previews.Previews] // set below, for OnSynced
 	hubOpts := []hub.Option{hub.WithMaxSessions(maxSessions), hub.WithLocalVersion(version)}
 	if mgr != nil {
 		serverReg.Signer = mgr // only a real CA: a nil *pki.Manager in the interface would not be nil
@@ -1044,6 +1045,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			alertEngine.Raise(alerts.Alert{Key: key, Kind: alerts.KindTaskFailed, Title: title, Detail: detail})
 		}}
 	previewRows.Hooks(previewHooks)
+	previewsLate.Store(previewRows)
 	previews.Register(reg, previews.Deps{DB: st, Box: box, Log: log, Settle: previewRows.Settle,
 		Installation: builds.github.InstallationFor, PanelDockerID: previewRows.PanelDockerID,
 		HostMemory: func() int64 {
@@ -1179,7 +1181,12 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		QueueOffline: func(ctx context.Context, server string) error {
 			_, _, err := sched.EnqueueServerOfflineCheck(ctx, server, jobs.ServerOfflineDelay)
 			return err
-		}, OnSynced: cronJobs.SweepServer,
+		}, OnSynced: func(server string) {
+			cronJobs.SweepServer(server)
+			if p := previewsLate.Load(); p != nil {
+				p.ServerBack(server)
+			}
+		},
 		QueueNetdata: func(ctx context.Context, server string) {
 			if g := guardSync.Load(); g != nil {
 				g.AfterSync(ctx, server)

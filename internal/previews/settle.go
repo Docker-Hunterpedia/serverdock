@@ -821,7 +821,7 @@ func outcomeOf(status, code string) outcome {
 		return stepNone
 	case status == "succeeded":
 		return stepGood
-	case status == "failed" && code == "interrupted":
+	case status == "failed" && (code == "interrupted" || code == deploy.CodeServerOffline || code == deploy.CodeServerDisconnected || code == deploy.CodeServerSyncing):
 		return stepCut
 	case status == "failed" || status == "cancelled":
 		return stepFailed
