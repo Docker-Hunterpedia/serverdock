@@ -294,6 +294,13 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		return out, context.Cause(ctx)
 	}
 	defer unlock()
+	// A preview's delete asks its three facts again after the wait for the lock, before
+	// anything of the service is touched (plan 0045).
+	if step, ok := ctx.Value(previewDeleteKey{}).(jobs.PreviewStep); ok {
+		if err := jobs.CheckPreviewStep(ctx, r.cfg.DB.R, jobs.KindServiceDelete, p.Service, step); err != nil {
+			return out, err
+		}
+	}
 	// One last look at a cancel (a session revoke, a supersede-like flag) before anything
 	// is touched: a cancelled delete that has not started changes nothing. From here on
 	// the delete runs to its end on a context cut off from the job's: every step has its

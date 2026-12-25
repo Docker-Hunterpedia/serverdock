@@ -984,9 +984,14 @@ func (rn *run) pullAuth(ctx context.Context, ref string) (auth string, allowPriv
 		return "", false, nil
 	}
 	auth, allowPrivate, err := rn.r.cfg.Registries.ForPull(ctx, ref)
-	if p := rn.r.cfg.Preview; err == nil && p != nil && p.NoCredential != nil {
+	if err == nil {
 		var none bool
-		if none, err = p.NoCredential(ctx, rn.svc.id, ref); none {
+		if p := rn.r.cfg.Preview; p != nil && p.NoCredential != nil {
+			none, err = p.NoCredential(ctx, rn.svc.id, ref)
+		} else {
+			err = rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN previews v ON v.project_id = s.project_id WHERE s.id = ?)`, rn.svc.id).Scan(&none)
+		}
+		if none {
 			auth, allowPrivate = "", false
 		}
 	}

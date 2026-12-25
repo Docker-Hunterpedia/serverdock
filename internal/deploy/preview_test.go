@@ -10,6 +10,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -145,6 +146,7 @@ func TestPreviewBuildQueuesAPreviewDeploy(t *testing.T) {
 	mustExec(t, g.st, `DELETE FROM jobs; DELETE FROM builds`)
 	makePreview(t, g.st, "p", "creating")
 	sched := g.e.Jobs.(*jobs.Scheduler)
+	g.e.Preview = &PreviewHooks{BeforeBuild: func(context.Context, int64, *build.Request) error { return nil }}
 	r := NewRunner(RunnerConfig{DB: g.st, Jobs: jobs.NewStore(g.st, nil), Inv: g.inv, Refresh: &fakeRefresh{}, Locks: &ServiceLocks{}, Preview: &PreviewHooks{Build: g.e.PreviewBuild}})
 	RegisterJobActions(g.reg, r)
 	var service int64

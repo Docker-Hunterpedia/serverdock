@@ -3,7 +3,9 @@ package deploy
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
@@ -68,6 +70,11 @@ func TestPreviewRefusals(t *testing.T) {
 		{"services.restart", m{"service": "base-pr-7/web"}, false},
 		{"services.delete", m{"service": "base-pr-7/web"}, false},
 		{"services.remove_login", m{"service": "base-pr-7/web", "username": "a"}, false},
+		{"domains.add", m{"service": "base-pr-7/web", "name": "evil.example.net"}, true},
+		{"domains.add", m{"service": "other/web", "name": "shop.example.net"}, false},
+		{"domains.set_redirect", m{"name": "a.example.net"}, false},
+		{"services.env_set", m{"service": "base-pr-7/web"}, false},
+		{"services.files_set", m{"service": "base-pr-7/web"}, false},
 		{"services.get", m{"service": "base-pr-7/web"}, false},
 	} {
 		if err := guardErr(t, st, c.action, c.in); (err != nil) != c.refuse || (err != nil && !errors.Is(err, actions.ErrConflict)) {
@@ -225,5 +232,147 @@ func TestPreviewHookRefusesABuild(t *testing.T) {
 	b := must[BuildGetOut](g.svcRig, "builds.get", m{"service": "p/web", "number": 1})
 	if asked != 1 || b.Build.Status != "failed" || len(g.fb.reqs) != 0 {
 		t.Fatalf("asked %d, %+v, builder got %+v", asked, b.Build, g.fb.reqs)
+	}
+}
+
+// A fork's preview gets no variable and no file from anybody.
+func TestForksPreviewGetsNoVariables(t *testing.T) {
+	st := guardFixture(t, "edge")
+	mustExec(t, st, `UPDATE preview_settings SET forks = 1, server_name = 'edge'`)
+	mustExec(t, st, `UPDATE previews SET fork = 1, approved_sha = head_sha, approved_at = 'x', approved_by = 1`)
+	for _, name := range []string{"services.env_set", "services.files_set"} {
+		if err := guardErr(t, st, name, map[string]any{"service": "base-pr-7/web"}); !errors.Is(err, actions.ErrConflict) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if err := guardErr(t, st, name, map[string]any{"service": "other/web"}); err != nil && strings.Contains(err.Error(), "fork's code") {
+			t.Errorf("%s on another app: %v", name, err)
+		}
+	}
+}
+
+// The base domain of previews counts from the approval of a fork, before any name exists.
+func TestNoNameBesideAnApprovedForksDomain(t *testing.T) {
+	st := guardFixture(t, "edge")
+	mustExec(t, st, `UPDATE preview_settings SET forks = 1, server_name = 'edge', base_domain = 'preview.example.org'`)
+	mustExec(t, st, `UPDATE previews SET fork = 1, state = 'waiting', project_id = NULL`)
+	add := func() error {
+		return guardErr(t, st, "panel.set_domain", map[string]any{"domain": "panel.example.org"})
+	}
+	if err := add(); err != nil {
+		t.Errorf("nobody approved it: %v", err)
+	}
+	mustExec(t, st, `UPDATE previews SET approved_sha = head_sha, approved_at = 'x', approved_by = 1`)
+	if err := add(); !errors.Is(err, actions.ErrConflict) {
+		t.Errorf("approved: %v", err)
+	}
+}
+
+func TestNoTemplateIntoAProjectWithPreviews(t *testing.T) {
+	st := guardFixture(t)
+	install := func(project string) error {
+		return guardErr(t, st, "templates.install", map[string]any{"template": "wordpress", "project": project})
+	}
+	if err := install("base"); !errors.Is(err, actions.ErrConflict) {
+		t.Errorf("previews on: %v", err)
+	}
+	if err := install("other"); err != nil {
+		t.Errorf("no previews: %v", err)
+	}
+	mustExec(t, st, `UPDATE preview_settings SET enabled = 0`)
+	if err := install("base"); err != nil {
+		t.Errorf("previews off: %v", err)
+	}
+}
+
+// Without its hook a preview still pulls with no stored credential.
+func TestPreviewPullsWithoutACredentialWhenNotWired(t *testing.T) {
+	for _, preview := range []bool{false, true} {
+		g := newRRig(t)
+		g.runner.cfg.Registries = oneCredential{}
+		if preview {
+			makePreview(t, g.st, "p", "active")
+		}
+		g.start(false)
+		_, job := g.deploy(g.svc)
+		g.wait(job)
+		want := "secret-auth"
+		if preview {
+			want = ""
+		}
+		if len(g.ops.pullAuths) != 1 || g.ops.pullAuths[0] != want {
+			t.Errorf("preview=%v: pulled with %q", preview, g.ops.pullAuths)
+		}
+	}
+}
+
+// The last login of a preview with a database copy stays also for a removal that the guard
+// let through, with open_site or without.
+func TestPreviewLastLoginIsCountedInTheRemoval(t *testing.T) {
+	g := newSvcRig(t)
+	if _, err := callAs[ServiceChangeOut](g, adminTok, "services.create", m{"project": "p", "name": "web", "image_ref": "nginx:1", "container_port": 80}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := callAs[SiteChangeOut](g, adminTok, "services.set_login", m{"service": "p/web", "username": "a", "password": "correct horse battery staple"}); err != nil {
+		t.Fatal(err)
+	}
+	makePreview(t, g.st, "p", "active")
+	mustExec(t, g.st, `UPDATE previews SET seeded_at = 'x'`)
+	if _, err := callAs[SiteChangeOut](g, adminTok, "services.remove_login", m{"service": "p/web", "username": "a", "open_site": true}); !errors.Is(err, actions.ErrConflict) {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A fact that stops being true while a preview's delete waits for the service's lock stops
+// it before anything of the service is touched.
+func TestPreviewDeleteAsksAgainAfterTheLock(t *testing.T) {
+	g := newRRig(t)
+	makePreview(t, g.st, "p", "removing")
+	g.start(false)
+	g.services()
+	unlock, err := g.runner.cfg.Locks.Lock(context.Background(), g.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	del, err := g.sched.EnqueuePreviewDelete(context.Background(), previewStep1, jobs.NewDelete{ServiceID: g.svc, Target: "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The run has passed its first check once it is waiting for the lock.
+	deadline := time.Now().Add(10 * time.Second)
+	for g.auditRows(`action = 'previews.remove_closed'`) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	mustExec(t, g.st, `UPDATE previews SET state = 'active'`)
+	unlock()
+	if s := g.wait(del.JobID); s != jobs.StateFailed {
+		t.Fatalf("job %s", s)
+	}
+	if n := g.ops.names(); len(n) != 0 || g.rows(`SELECT COUNT(*) FROM services`) != 1 {
+		t.Errorf("something of the service was touched: %v", n)
+	}
+}
+
+func TestPreviewBuildWithoutItsHookFails(t *testing.T) {
+	g := newBuildRig(t)
+	g.createGit("web", nil)
+	mustExec(t, g.st, `DELETE FROM jobs; DELETE FROM builds`)
+	makePreview(t, g.st, "p", "creating")
+	sched := g.e.Jobs.(*jobs.Scheduler)
+	var service int64
+	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&service); err != nil {
+		t.Fatal(err)
+	}
+	b, err := sched.EnqueuePreviewBuild(context.Background(), previewStep1, jobs.NewBuild{ServiceID: service, Ref: "topic", Trigger: jobs.TriggerWebhook, TimeoutS: 1800})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := jobs.NewStore(g.st, nil).Get(context.Background(), b.JobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = g.e.PreviewBuild(context.Background(), actions.Call{}, j)
+	if err == nil || !strings.Contains(err.Error(), "not wired") || len(g.fb.reqs) != 0 {
+		t.Fatalf("%v, builder got %d requests", err, len(g.fb.reqs))
 	}
 }

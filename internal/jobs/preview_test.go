@@ -232,11 +232,14 @@ func TestPreviewPathRefusals(t *testing.T) {
 // approver stays an administrator.
 func TestPreviewForkNeedsTheApproval(t *testing.T) {
 	ctx := context.Background()
+	onPanel := `DELETE FROM services WHERE project_id = 101; DELETE FROM projects WHERE id = 101; INSERT INTO projects(id, name, created_at, environment, environment_of) VALUES (101, 'p-pr-1', 'x', 'pr-1', 'p');
+		UPDATE previews SET project_id = 101`
 	for name, c := range map[string]struct {
 		sql string
 		ok  bool
 	}{
-		"approved":              {ok: true},
+		"approved":                  {ok: true},
+		"on the panel's own server": {sql: onPanel},
 		"a newer commit":        {sql: `UPDATE previews SET approved_sha = '2222222222222222222222222222222222222222'`},
 		"forks switched off":    {sql: `UPDATE preview_settings SET forks = 0`},
 		"the approver was gone": {sql: `UPDATE previews SET approved_by = NULL`},
@@ -246,7 +249,9 @@ func TestPreviewForkNeedsTheApproval(t *testing.T) {
 			e, _, _ := previewWorld(t, 1)
 			e.exec(t, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('s2', 'pending', 'x', 'x')`)
 			e.exec(t, `UPDATE preview_settings SET forks = 1, server_name = 's2'`)
-			e.exec(t, `UPDATE previews SET fork = 1, approved_sha = ?, approved_at = 'x', approved_by = 1`, headSHA)
+			// A fork's project is on the server for forks.
+			e.exec(t, `DELETE FROM services WHERE project_id = 101; DELETE FROM projects WHERE id = 101; INSERT INTO projects(id, name, created_at, environment, environment_of, server_name) VALUES (101, 'p-pr-1', 'x', 'pr-1', 'p', 's2')`)
+			e.exec(t, `UPDATE previews SET project_id = 101, fork = 1, approved_sha = ?, approved_at = 'x', approved_by = 1`, headSHA)
 			if c.sql != "" {
 				e.exec(t, c.sql)
 			}

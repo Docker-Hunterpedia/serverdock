@@ -16,8 +16,9 @@ import (
 // previews.remove_closed. Each asks jobs.CheckPreviewStep again before anything is done.
 
 // PreviewHooks are what previews add to the code that runs jobs; track 45-B fills them.
-// A nil function does nothing, except the three job runs, which then fail: a job is never
-// reported done that nothing ran.
+// What keeps a stranger's code from credentials fails closed when nil: the three job runs
+// and BeforeBuild of a preview's build fail, and without NoCredential a preview pulls
+// with no stored credential. The other nil functions do nothing.
 type PreviewHooks struct {
 	// The runs of a preview's build, Compose read and data copy.
 	Build, Read, Seed func(ctx context.Context, c actions.Call, j jobs.Job) error

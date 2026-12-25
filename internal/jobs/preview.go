@@ -39,7 +39,8 @@ func previewRefused(reason string) error {
 //     admin, so that removing always works.
 //   - Everything else: previews are on for the base project and the person who switched
 //     them on is still an administrator; the commit is the one wanted now, which for a fork
-//     or bot is the one an administrator approved, with forks still allowed.
+//     or bot is the one an administrator approved, with forks still allowed, and the
+//     preview's project is not on the panel's own server.
 func CheckPreviewStep(ctx context.Context, q RowQuerier, kind string, service int64, step PreviewStep) error {
 	switch kind {
 	case KindDeploy, KindBuild, KindServiceDelete:
@@ -54,16 +55,17 @@ func CheckPreviewStep(ctx context.Context, q RowQuerier, kind string, service in
 		return previewRefused("not a kind of preview work")
 	}
 	var state, head, approved string
-	var fork, hasProject, inProject, own, enabled, approver bool
+	var fork, hasProject, inProject, own, enabled, approver, elsewhere bool
 	err := q.QueryRowContext(ctx, `SELECT p.state, p.head_sha, COALESCE(p.approved_sha, ''), p.fork, p.project_id IS NOT NULL,
 		EXISTS (SELECT 1 FROM services s WHERE s.id = ?2 AND s.project_id = p.project_id),
 		EXISTS (SELECT 1 FROM services s JOIN projects pr ON pr.id = s.project_id WHERE s.id = ?2 AND pr.id = p.project_id
 			AND pr.environment = 'pr-' || p.number AND pr.environment_of = p.base_project),
 		EXISTS (SELECT 1 FROM preview_settings x JOIN projects b ON b.id = x.project_id JOIN users u ON u.id = x.enabled_by
 			WHERE b.name = p.base_project AND x.enabled = 1 AND (p.fork = 0 OR x.forks = 1) AND u.scope = 'admin' AND u.removed_at IS NULL),
-		EXISTS (SELECT 1 FROM users u WHERE u.id = p.approved_by AND u.scope = 'admin' AND u.removed_at IS NULL)
+		EXISTS (SELECT 1 FROM users u WHERE u.id = p.approved_by AND u.scope = 'admin' AND u.removed_at IS NULL),
+		EXISTS (SELECT 1 FROM projects pr WHERE pr.id = p.project_id AND pr.server_name IS NOT NULL)
 		FROM previews p WHERE p.id = ?1 AND p.state <> 'closed'`, step.Preview, service).
-		Scan(&state, &head, &approved, &fork, &hasProject, &inProject, &own, &enabled, &approver)
+		Scan(&state, &head, &approved, &fork, &hasProject, &inProject, &own, &enabled, &approver, &elsewhere)
 	if errors.Is(err, sql.ErrNoRows) {
 		return previewRefused("there is no open preview")
 	}
@@ -92,6 +94,8 @@ func CheckPreviewStep(ctx context.Context, q RowQuerier, kind string, service in
 		return previewRefused("the preview has no project")
 	case !enabled:
 		return previewRefused("previews are off, or the person who switched them on is no longer an administrator")
+	case fork && hasProject && !elsewhere:
+		return previewRefused("a fork's preview does not run on the panel's own server")
 	case fork && !approver:
 		return previewRefused("nobody who is an administrator approved this commit")
 	case wanted == "" || step.Commit != wanted:

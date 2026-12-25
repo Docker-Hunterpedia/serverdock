@@ -46,20 +46,21 @@ var previewRules = map[string]previewRule{
 	"builds.start": previewRefused, "builds.upload_begin": previewRefused, "builds.start_upload": previewRefused,
 	"webhooks.create": previewRefused, "tokens.create": previewRefused,
 	"ports.set": previewRefused, "ports.confirm": previewRefused, "services.set_public_port": previewRefused,
-	"databases.open_access": previewRefused, "domains.move": previewRefused,
+	"databases.open_access": previewRefused, "domains.move": previewRefused, "domains.add": previewRefused,
 	"volumes.restore": previewRefused, "volumes.switch": previewRefused,
 
 	"services.update": previewSomeRefused, "services.remove_login": previewSomeRefused,
+	"services.env_set": previewSomeRefused, "services.files_set": previewSomeRefused,
 
 	"services.delete": previewAllowed, "services.restart": previewAllowed, "services.retry_port": previewAllowed,
-	"services.env_set": previewAllowed, "services.files_set": previewAllowed, "services.set_command": previewAllowed,
+	"services.set_command":         previewAllowed,
 	"services.set_deploy_commands": previewAllowed, "services.set_login": previewAllowed, "services.set_maintenance": previewAllowed,
 	"services.set_processes": previewAllowed, "services.set_redirects": previewAllowed, "services.set_resources": previewAllowed,
 	"services.set_run_options": previewAllowed, "services.run_command": previewAllowed, "services.command_stop": previewAllowed,
 	"services.remove_versions": previewAllowed, "services.auto_update_off": previewAllowed,
 	"cron.create": previewAllowed, "cron.update": previewAllowed, "cron.remove": previewAllowed, "cron.run": previewAllowed, "cron.stop": previewAllowed,
 	"builds.cancel": previewAllowed, "deploys.cancel": previewAllowed, "updates.check": previewAllowed,
-	"domains.add": previewAllowed, "domains.set_redirect": previewAllowed,
+	"domains.set_redirect":   previewAllowed,
 	"databases.close_access": previewAllowed, "databases.pooler_remove": previewAllowed, "ports.close": previewAllowed, "webhooks.delete": previewAllowed,
 	"backups.run": previewAllowed, "backups.restore": previewAllowed, "backups.schedule_set": previewAllowed,
 	"backups.target_use": previewAllowed, "backups.test_restore": previewAllowed,
@@ -88,8 +89,10 @@ var placesOnServer = map[string]bool{
 }
 
 const (
-	previewMessage    = "this is a preview: ServerDock makes it from the pull request, and only removes or rebuilds it"
-	forkServerMessage = "this server is kept for the previews of forks, so nothing else goes there"
+	previewMessage = "this is a preview: ServerDock makes it from the pull request, and only removes or rebuilds it"
+	// lastPreviewLoginMessage is said by the guard and again in the removal's transaction.
+	lastPreviewLoginMessage = "this preview holds a copy of a database, so its last login stays"
+	forkServerMessage       = "this server is kept for the previews of forks, so nothing else goes there"
 )
 
 // forkServer reports whether the server is kept for forks' previews: a settings row with
@@ -133,6 +136,17 @@ func previewGuard(ctx context.Context, q queryer, name string, in any) error {
 	}
 	if rule == 0 {
 		return nil
+	}
+	if name == "templates.install" {
+		// A preview starts with an empty database: its first visitor could claim a template's
+		// first account.
+		var on bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM preview_settings x JOIN projects p ON p.id = x.project_id WHERE p.name = ? AND x.enabled = 1)`, word("project")).Scan(&on); err != nil {
+			return err
+		}
+		if on {
+			return actions.Conflict("previews are on for this project, and a project from a template has none: switch previews off first")
+		}
 	}
 
 	// The projects the action names.
@@ -202,16 +216,27 @@ func previewGuard(ctx context.Context, q queryer, name string, in any) error {
 	return nil
 }
 
-// previewSometimes: a new image is a new source, and the last login stays while the
-// preview holds a copy of a database.
+// previewSometimes: a new image is a new source; a fork's preview gets no variable and no
+// file from anybody, marked secret or not (a secret can be pasted unmarked); and the last
+// login stays while the preview holds a copy of a database.
 func previewSometimes(ctx context.Context, q queryer, name, ref, image string) error {
-	if name == "services.update" {
+	project, service, _ := strings.Cut(ref, "/")
+	switch name {
+	case "services.update":
 		if image != "" {
 			return actions.Conflict("%s", previewMessage)
 		}
 		return nil
+	case "services.env_set", "services.files_set":
+		var fork bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN projects p ON p.id = v.project_id WHERE p.name = ? AND v.fork = 1)`, project).Scan(&fork); err != nil {
+			return err
+		}
+		if fork {
+			return actions.Conflict("this preview runs a fork's code, so it gets no variables and no files")
+		}
+		return nil
 	}
-	project, service, _ := strings.Cut(ref, "/")
 	var last bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN projects p ON p.id = v.project_id
 		WHERE p.name = ?1 AND v.seeded_at IS NOT NULL
@@ -220,7 +245,7 @@ func previewSometimes(ctx context.Context, q queryer, name, ref, image string) e
 		return err
 	}
 	if last {
-		return actions.Conflict("this preview holds a copy of a database, so its last login stays")
+		return actions.Conflict("%s", lastPreviewLoginMessage)
 	}
 	return nil
 }
@@ -236,8 +261,11 @@ func forkSiteFree(ctx context.Context, q queryer, name string) error {
 	if err != nil {
 		return nil // a name with no registrable domain shares no cookies
 	}
+	// The names a fork's preview has, and the one its names will be under once it is approved.
 	rows, err := q.QueryContext(ctx, `SELECT v.number, d.name FROM previews v JOIN services s ON s.project_id = v.project_id
-		JOIN domains d ON d.service_id = s.id WHERE v.fork = 1 AND v.state <> 'closed'`)
+		JOIN domains d ON d.service_id = s.id WHERE v.fork = 1 AND v.state <> 'closed'
+		UNION ALL SELECT v.number, x.base_domain FROM previews v JOIN projects b ON b.name = v.base_project JOIN preview_settings x ON x.project_id = b.id
+		WHERE v.fork = 1 AND v.state <> 'closed' AND v.approved_sha IS NOT NULL AND x.forks = 1`)
 	if err != nil {
 		return err
 	}

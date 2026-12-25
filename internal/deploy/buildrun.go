@@ -161,6 +161,11 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		}
 		return RunBuildOut{Build: b.number, Status: status}, errors.New(msg)
 	}
+	// Before the source is read: without the hook, a preview's build would run with the
+	// ordinary git token, cache and secrets.
+	if in.preview != nil && (e.Preview == nil || e.Preview.BeforeBuild == nil) {
+		return fail(build.CodeBuild, "previews are not wired on this server")
+	}
 	var g gitRow
 	var ok bool
 	var gitErr error
