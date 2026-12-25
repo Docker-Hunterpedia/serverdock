@@ -17,7 +17,9 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -25,6 +27,13 @@ import (
 type Ops interface {
 	Inventory(ctx context.Context) (agentops.InventoryResult, error)
 	AdoptRead(ctx context.Context, refs []agentops.AdoptRef) (agentops.AdoptReadResult, error)
+	// AdoptReadValues is asked by adopt.start only.
+	AdoptReadValues(ctx context.Context, refs []agentops.AdoptRef) (agentops.AdoptReadResult, error)
+	VolumeCreateNew(ctx context.Context, name string, service int64) error
+	AdoptPolicy(ctx context.Context, a agentops.AdoptPolicyArgs) error
+	AdoptStop(ctx context.Context, a agentops.AdoptStopArgs) (agentops.AdoptState, error)
+	AdoptCopy(ctx context.Context, a agentops.AdoptCopyArgs) (agentops.AdoptCopyResult, error)
+	AdoptFile(ctx context.Context, a agentops.AdoptFileArgs) ([]byte, error)
 	VolumeSizes(ctx context.Context) (agentops.VolumeSizesResult, error)
 	ImageInspect(ctx context.Context, refOrID string, byID bool) (agentops.ImageInfo, error)
 	ImageDistribution(ctx context.Context, ref, auth string) (string, error)
@@ -40,6 +49,16 @@ type Deps struct {
 	Auth func(ctx context.Context, ref string) (auth string, allowPrivate bool, err error)
 	// Free is the free space on Docker's data directory.
 	Free func(ctx context.Context) (uint64, error)
+
+	// What adopt.start and its job need besides. Box seals the values, Jobs queues the job,
+	// Notify wakes the scheduler, Refresh judges the job's actor again. Instance is this
+	// install's id, Data its DATA folder.
+	Box      *secretbox.Box
+	Jobs     *jobs.Store
+	Notify   func()
+	Refresh  ActorRefresher
+	Instance string
+	Data     string
 }
 
 // The longest outage a person may allow, in minutes.
@@ -809,6 +828,7 @@ func digest(project string, limit int, left []string, ms []member) string {
 	for i, m := range ms {
 		m.c.Changed, m.c.ChangedMore = 0, false // files change while an app runs
 		m.c.Newcomers = nil
+		m.c.Raw = nil // no value is ever part of a digest
 		list[i] = one{m.name, m.image, m.c}
 	}
 	b, _ := json.Marshal(struct {

@@ -22,6 +22,7 @@ import (
 )
 
 type fakeOps struct {
+	Ops     // what the plan never asks for
 	list    []dockerapi.InvContainer
 	cut     bool
 	facts   map[string]agentops.AdoptContainer
