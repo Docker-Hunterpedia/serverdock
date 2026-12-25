@@ -37,7 +37,25 @@ others: API keys, session tokens, webhook addresses, and in PostgreSQL the passw
 foreign servers (user mappings). The preview's own jobs run on it. Whoever can push a
 branch of the repository can read all of it.
 
-No backup is made of a preview, and deleting one of its services deletes its volumes.
+No backup is made of a preview, and removing it deletes its volumes. One service of a
+preview cannot be deleted by itself: remove the preview.
+
+## The limit
+
+When as many previews are open as the settings allow, the next one waits and says which
+are open. It starts by itself when one of them is removed or the limit is raised, the one
+that has waited longest first.
+
+## When something was missed
+
+A push that reaches ServerDock while it is down, for example during its own update, is
+lost unless the Git host sends it again: the preview goes on showing the commit before.
+Push again, or send the delivery again from the webhook's page at the Git host. An event
+that ServerDock could not record is answered with an error, so that the host's list shows
+it. A lost close is made good by the maximum age.
+
+When a preview's server is revoked, removing the preview forgets it in ServerDock and
+leaves its containers and volumes on that server.
 
 When a ServerDock backup is restored, every open preview is removed, with its volumes;
 the next push, or Create preview, makes it again. A preview made after the backup was

@@ -596,6 +596,10 @@ jobs:
 | What happens | What is seen | What keeps running |
 |---|---|---|
 | A close event is lost | Removed by age | everything |
+| A push event is lost (ServerDock was down) | The preview shows the commit before; push again, or send the delivery again at the Git host. An event that could not be recorded is answered 503 | the version before |
+| A reopen and a newer push arrive swapped, or two pushes of the same second | The one taken last wins (not repaired: what each provider sends for a closed pull request was not checked); the next push repairs it | the version that was taken |
+| The preview's server is not connected yet after a restart | Looked at again when the server has been synced | the version before |
+| The preview's server is revoked | The removal forgets the rows; containers and volumes stay on that server | everything else |
 | Two pushes within seconds | The first build ends "the branch moved on"; the second replaces it | the version before |
 | Their events arrive in the wrong order | The older one is ignored | — |
 | The provider refuses statuses | Reason on the preview's page | the preview |

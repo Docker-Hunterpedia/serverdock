@@ -77,6 +77,7 @@ func (s *Server) hookHandler(github bool) http.Handler {
 			Ignored  string       `json:"ignored,omitempty"`
 			Results  []hookResult `json:"results"`
 		}{Ignored: string(ignored), Results: []hookResult{}}
+		status := http.StatusAccepted
 		for _, c := range calls {
 			actor := actions.WebhookActor(c.ActorID, c.Target)
 			if peer, ok := limits.PeerAddr(r); ok {
@@ -86,6 +87,11 @@ func (s *Server) hookHandler(github bool) http.Handler {
 			hr := hookResult{Service: c.Target}
 			if err != nil && !errors.Is(err, audit.ErrAuditOutcome) { // that one ran; only its audit row is missing
 				hr.Error = webhookErrorText(err)
+				// A pull request's event that was not recorded is lost unless it is sent again:
+				// the Git host's list of deliveries must show it (plan 0045).
+				if c.Action == webhook.PullAction {
+					status = http.StatusServiceUnavailable
+				}
 				if c.Forget != nil {
 					if ferr := c.Forget(context.WithoutCancel(r.Context())); ferr != nil && s.cfg.Log != nil {
 						s.cfg.Log.Warn("a delivery that started no build stays remembered, so sending it again does nothing", "service", c.Target, "err", ferr.Error())
@@ -99,7 +105,7 @@ func (s *Server) hookHandler(github bool) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusAccepted)
+		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(out)
 	})
 }
