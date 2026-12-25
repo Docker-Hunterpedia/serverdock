@@ -781,6 +781,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	for _, u := range dirs.Unusable {
 		log.Warn("a --backup-root is left out until the next start", "root", u.Root, "reason", u.Reason)
 	}
+	// Plan 0046: one app is settled by the resync of the server it is on.
+	resyncApp := func(server string, service int64) {
+		if server == "" {
+			rec.ResyncService(service)
+		} else if ss := serverSync.Load(); ss != nil {
+			bg.Go(func() { ss.AfterJob(context.Background(), server, service) })
+		}
+	}
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
@@ -821,6 +829,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 					previewHooks.JobDone(j)
 				}
 			}()
+			// Plan 0046: a move's job ends for two apps.
+			moved, err := deploy.MoveAppsOfJob(context.Background(), st, j.ID)
+			if err != nil {
+				log.Warn("the apps of a finished move could not be read; the next resync settles them", "job", j.ID, "err", err.Error())
+			}
+			for _, a := range moved {
+				resyncApp(a.Server, a.Service)
+			}
 			svc := deploy.ServiceOfJob(j)
 			if runner == nil {
 				rec.ResyncService(svc)
@@ -1011,14 +1027,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	builds.engine.Servers = resolver
 	previewKit := &deploy.PreviewKit{}
-	// Plan 0046: one app is settled by the resync of the server it is on.
-	resyncApp := func(server string, service int64) {
-		if server == "" {
-			rec.ResyncService(service)
-		} else if ss := serverSync.Load(); ss != nil {
-			bg.Go(func() { ss.AfterJob(context.Background(), server, service) })
-		}
-	}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{ResyncApp: resyncApp, PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),

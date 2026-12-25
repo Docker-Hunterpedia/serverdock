@@ -337,6 +337,10 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		containers = r.state.snapshot()
 	}
 	panelHosts := d.cfg.PanelHosts()
+	own, err := r.siteCertNames(ctx) // plan 0046 D
+	if err != nil {
+		return domainPart{}, fmt.Errorf("reading the certificates of this server: %w", err)
+	}
 	p := domainPart{source: map[string]string{}}
 	// While this server has a wildcard, a name that is left out below would be answered by the
 	// wildcard's app, so it is sent as a block row, which only says "not running" (plan 0041).
@@ -385,7 +389,7 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 			block(x.name)
 			continue
 		}
-		if r.server != "" && x.source != domainstore.SourceACME {
+		if r.server != "" && x.source != domainstore.SourceACME && !own[x.name] {
 			block(x.name)
 			continue // never send a stored certificate's key to another server
 		}
@@ -432,7 +436,10 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 	if r.server != "" {
 		// The panel domain is always this server's: an enrolled server's route list never has it,
 		// nor an uploaded certificate (an upload is refused for its domains).
-		p.uploaded = nil
+		p.uploaded = slices.DeleteFunc(p.uploaded, func(name string) bool { return !own[name] })
+	}
+	if err := r.moveNames(ctx, &p); err != nil { // plan 0046 A
+		return domainPart{}, fmt.Errorf("reading the names of the moves: %w", err)
 	}
 	if len(wild) > 0 {
 		// Names a wildcard here covers and that are not this server's to answer: the apps' of the

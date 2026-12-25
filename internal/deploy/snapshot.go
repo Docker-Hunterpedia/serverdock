@@ -90,6 +90,9 @@ type Snapshot struct {
 	// an undo, plan 0042) and is absent in every other one. A ServerDock from before it refuses
 	// the unknown field.
 	Switch *DataSwitch `json:"switch,omitempty"`
+	// Move is the app_moves row of a deploy that a move makes, on the way there or back (plan
+	// 0046), and absent in every other one. A copy of the snapshot never keeps it.
+	Move int64 `json:"move,omitempty"`
 	// Plan 0043, all absent for one container: the main process's copies, the extra
 	// processes and the static site. A rollback takes today's.
 	Replicas  int         `json:"replicas,omitempty"`
@@ -129,7 +132,7 @@ func (s Snapshot) HasWritableMount() bool {
 func (s Snapshot) hasV2Fields() bool {
 	return s.EnvVersion != 0 || s.EnvVersionID != 0 || s.StrategyForced || len(s.Mounts) != 0 ||
 		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != "" || s.Before != nil || s.After != nil ||
-		s.FileVersion != 0 || s.FileVersionID != 0 || s.Switch != nil ||
+		s.FileVersion != 0 || s.FileVersionID != 0 || s.Switch != nil || s.Move != 0 ||
 		s.Replicas != 0 || len(s.Processes) != 0 || s.Static != nil ||
 		s.Run != nil || s.ConfigFileID != 0 || s.MajorOK
 }
@@ -273,6 +276,9 @@ func (s Snapshot) Validate() error {
 }
 
 func (s Snapshot) validateV2() error {
+	if s.Move < 0 || s.Move != 0 && s.Switch != nil {
+		return errors.New("move: not a deploy of a move")
+	}
 	if s.Switch != nil {
 		if err := s.Switch.validate(); err != nil {
 			return fmt.Errorf("switch: %w", err)

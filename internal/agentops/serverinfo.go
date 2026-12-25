@@ -103,6 +103,8 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 			}
 		}
 	}
+	r.Caps = append(r.Caps, h.dockerCaps()...)   // plan 0046 C
+	r.Caps = append(r.Caps, h.siteCertCaps()...) // plan 0046 D
 	r.ProxyState.Saved = true
 	if h.ProxyState != nil {
 		r.ProxyState.Saved, r.ProxyState.Reason = h.ProxyState()

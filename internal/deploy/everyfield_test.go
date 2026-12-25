@@ -138,7 +138,7 @@ func TestEveryFrozenFieldIsApplied(t *testing.T) {
 func TestEverySnapshotSettingIsShownAsDifferent(t *testing.T) {
 	// Not settings of the service: the format, what the pull found, numbers whose ids are
 	// compared, what only one kind of deploy carries.
-	skip := []string{".V", ".ImageID", ".RepoDigest", ".EnvVersion", ".FileVersion", ".StrategyForced", ".PinDigest", ".FromRef", ".MajorOK"}
+	skip := []string{".V", ".ImageID", ".RepoDigest", ".EnvVersion", ".FileVersion", ".StrategyForced", ".PinDigest", ".FromRef", ".MajorOK", ".Move"}
 	eachChange(t, skip, func(path string, was, now Snapshot) {
 		if len(path) > 7 && path[:8] == ".Switch." {
 			return // a data switch is one deploy's, not a setting

@@ -762,6 +762,8 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnviron
 	}
 	r.SetGuard(d.heldGuard) // an adoption's services (plan 0044)
 	registerConfirmRestored(r, d)
+	r.SetGuard(d.moveGuard) // plan 0046 A
+	registerMoveActions(r, d)
 	refTarget := func(in ServiceRefIn) string { return in.Service }
 
 	actions.Register(r, actions.Def[actions.None, ProjectsOut]{

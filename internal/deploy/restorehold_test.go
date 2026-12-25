@@ -189,3 +189,31 @@ func TestAMovedAppKeepsItsVersion(t *testing.T) {
 		t.Fatal(ks[testImageID], err)
 	}
 }
+
+// A move's job ends for both apps, each on its own server.
+func TestMoveAppsOfJob(t *testing.T) {
+	st := openStore(t)
+	a, b := addService(t, st, "a"), addService(t, st, "b")
+	moveRow(t, st, a, nil, "running")
+	mustExec(t, st, `INSERT INTO jobs(id, kind, lock_key, state, payload_json, actor_kind, actor_id, actor_blob, enqueued_at, run_after, timeout_s, created_at)
+		VALUES (7, 'data_deploy', 'service:1', 'queued', '{}', 'user', '1', '{}', 'x', 'x', 1, 'x')`)
+	mustExec(t, st, `UPDATE app_moves SET to_service_id = ?, job_id = 7`, b)
+	got, err := MoveAppsOfJob(context.Background(), st, 7)
+	if err != nil || len(got) != 2 || got[0].Service != a || got[1].Service != b {
+		t.Fatal(got, err)
+	}
+	if got, err = MoveAppsOfJob(context.Background(), st, 8); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+}
+
+// A deploy of a move is refused while nothing can move, and a copy of its snapshot moves nothing.
+func TestAMoveSnapshot(t *testing.T) {
+	s := Snapshot{V: SnapshotVersion, Move: 3, Switch: &DataSwitch{}}
+	if err := s.validateV2(); err == nil {
+		t.Error("a move that also switches data was accepted")
+	}
+	if !(Snapshot{Move: 3}).hasV2Fields() {
+		t.Error("a move is not a version 1 snapshot")
+	}
+}

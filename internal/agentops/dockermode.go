@@ -13,6 +13,9 @@ const (
 	DockerPageClean = "clean"
 )
 
+// dockerCaps is server_ops/1 once all seven ops work on an enrolled server.
+func (h *handlers) dockerCaps() []string { return nil }
+
 // enrolledDockerOps puts the server's mode in front of the seven Docker ops of an enrolled
 // agent. Until it does (track C), such an agent serves none of them, as before.
 func (h *handlers) enrolledDockerOps(table map[string]agent.Handler) {

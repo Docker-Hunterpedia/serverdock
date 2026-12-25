@@ -583,6 +583,23 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 		sctx, cancelS = context.WithTimeoutCause(pctx, bound, errPreSwitch)
 		defer cancelS()
 	}
+	if rn.snap.Move != 0 {
+		// Plan 0046: the copy takes as long as the data needs; the job's limit holds, not the
+		// one of the steps before a switch.
+		cancelS()
+		release, err := rn.r.cfg.Hooks.MoveTransfer(pctx, rn.dataDeploy())
+		if release != nil {
+			defer release()
+		}
+		if err != nil {
+			if pctx.Err() != nil {
+				return rn.ctxFailure(pctx)
+			}
+			return &failure{code: CodeDocker, msg: "the app could not be moved: " + rn.opText(err, "no answer")}
+		}
+		sctx, cancelS = context.WithTimeoutCause(pctx, bound, errPreSwitch)
+		defer cancelS()
+	}
 	pausePoint("start:before")
 	if f := rn.start(sctx); f != nil {
 		return f

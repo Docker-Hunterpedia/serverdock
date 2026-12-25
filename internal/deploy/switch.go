@@ -401,6 +401,11 @@ func (rn *run) commitTx(ctx context.Context) error {
 		if err := endRestoreHold(ctx, tx, rn.svc.id); err != nil {
 			return err
 		}
+		if rn.snap.Move != 0 { // checkData refused a move without this hook
+			if err := rn.r.cfg.Hooks.MoveCommit(ctx, tx, rn.dataDeploy()); err != nil {
+				return err
+			}
+		}
 		if rn.snap.Switch != nil { // checkData refused a data deploy without this hook
 			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
 				metaSwitchUnreported, strconv.FormatInt(rn.deploy, 10)); err != nil {

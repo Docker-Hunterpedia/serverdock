@@ -16,3 +16,6 @@ func NewSiteCerts(data string) SiteCerts { return nil }
 
 // siteCertOps are site_cert_request and site_cert_install.
 func (h *handlers) siteCertOps() map[string]agent.Handler { return nil }
+
+// siteCertCaps is site_certs/1 where the two ops are served: only with the proxy.
+func (h *handlers) siteCertCaps() []string { return nil }
