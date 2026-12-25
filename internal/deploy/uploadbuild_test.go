@@ -197,8 +197,8 @@ func TestWhoAndWhatAnUploadIsRefused(t *testing.T) {
 
 	// A static site built from a folder of its repository has no way to build an upload.
 	mustExec(t, u.st, `UPDATE git_sources SET static_folder = 1`)
-	if err := begin(adminTok, "p/web"); err == nil {
-		t.Error("an upload to a static site")
+	if err := begin(adminTok, "p/web"); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "static site built from a folder") {
+		t.Errorf("an upload to a static site: %v", err)
 	}
 	mustExec(t, u.st, `UPDATE git_sources SET static_folder = 0`)
 
@@ -448,5 +448,21 @@ func TestAnUploadIsSweptWhenItsBuildEnds(t *testing.T) {
 	must[BuildCancelOut](u.svcRig, "builds.cancel", m{"service": "p/web", "number": q.Build})
 	if n := files(); n != 0 {
 		t.Fatalf("%d files after the cancel", n)
+	}
+}
+
+// The command line is told when the app has no port of its own, which a domain needs.
+func TestUploadBeginSaysWhenTheAppHasNoPort(t *testing.T) {
+	u := newUploadRig(t)
+	for name, port := range map[string]any{"none": nil, "some": 80} {
+		in := m{"project": "p", "name": name, "upload": true}
+		if port != nil {
+			in["container_port"] = port
+		}
+		must[ServiceChangeOut](u.svcRig, "services.create", in)
+		out, err := callAs[UploadBeginOut](u.svcRig, adminTok, "builds.upload_begin", m{"service": "p/" + name, "bytes": 1, "unpacked_bytes": 1})
+		if err != nil || out.NoPort != (port == nil) {
+			t.Errorf("%s: %+v %v", name, out, err)
+		}
 	}
 }

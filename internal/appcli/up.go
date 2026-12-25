@@ -229,13 +229,21 @@ func (c *cli) up(ctx context.Context, args []string) error {
 			if strings.Contains(plain(err), `unknown field "upload"`) {
 				return errors.New(oldPanel)
 			}
+			var ae *apiError
+			switch {
+			case errors.As(err, &ae) && ae.Status == http.StatusConflict && strings.Contains(ae.Message, "already exists"):
+				return errors.New(sentence(err) + ": run this again without --create")
+			case errors.As(err, &ae) && ae.Status >= http.StatusInternalServerError && ae.Code != "unavailable" && ae.Code != "updating":
+				// Something on the way answered, not the action: it may have run.
+				return errors.New(sentence(err) + ". It may have started all the same: look before you try again")
+			}
 			return unsure(err)
 		}
 		c.note("Created %s.", service)
 	}
 	// Until a build is queued, every failure leaves nothing built, and after --create an app.
 	nothing := func(err error) error {
-		text := plain(err) + ". Nothing was built"
+		text := sentence(err) + ". Nothing was built"
 		if o.create {
 			text += ", but " + agent.CleanText(service, 200) + " exists now: run this again without --create"
 		}
@@ -280,7 +288,7 @@ func (c *cli) up(ctx context.Context, args []string) error {
 		case errors.As(err, &ae) && (ae.Status < http.StatusInternalServerError || ae.Code == "unavailable" || ae.Code == "updating"):
 			return nothing(err)
 		case ae != nil: // something on the way answered, not the action: it may have run
-			return errors.New(plain(err) + ". It may have started all the same: look before you try again")
+			return errors.New(sentence(err) + ". It may have started all the same: look before you try again")
 		}
 		return unsure(err)
 	}

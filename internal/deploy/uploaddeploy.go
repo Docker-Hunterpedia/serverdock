@@ -30,7 +30,7 @@ func (d *svcDeps) deployUpload(ctx context.Context, c actions.Call, r svcRow) (D
 		ORDER BY b.number DESC LIMIT 1`, r.id).Scan(&tag, &image, &config, &pending)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		return DeployOut{}, actions.Conflict("no build of an upload has succeeded: %s", uploadAgain)
+		return DeployOut{}, actions.Conflict("no build of an upload has succeeded yet: %s", uploadAgain)
 	case err != nil:
 		return DeployOut{}, err
 	case pending.Valid:

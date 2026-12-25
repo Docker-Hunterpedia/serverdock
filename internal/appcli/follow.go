@@ -343,6 +343,9 @@ func (c *cli) command(ctx context.Context, args []string) error {
 	return &codeError{exitNotRun, first(reason, "it did not run")}
 }
 
+// sentence is what an error says, ready for another sentence after it.
+func sentence(err error) string { return strings.TrimSuffix(plain(err), ".") }
+
 // unsure adds what a lost answer means for a call that starts something: it is not tried
 // again, because it may have worked.
 func unsure(err error) error {
@@ -350,7 +353,7 @@ func unsure(err error) error {
 	if err == nil || errors.As(err, &ae) || !passing(err) {
 		return err
 	}
-	return errors.New(plain(err) + ". It may have started all the same: look before you try again")
+	return errors.New(sentence(err) + ". It may have started all the same: look before you try again")
 }
 
 func first(a ...string) string {

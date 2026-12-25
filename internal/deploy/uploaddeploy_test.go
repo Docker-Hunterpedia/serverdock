@@ -132,11 +132,14 @@ func TestDeployOfAnUploadedAppKeepsItsConfigFile(t *testing.T) {
 	g := newGitRig(t)
 	g.e.Uploads = fakeUploads{}
 	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "laptop", "upload": true})
-	if err := g.upload("laptop", "[app]\nport = 3000\ncommand = [\"/server\", \"serve\"]\n[env]\nMODE = \"live\"\n"); err != nil {
+	if err := g.upload("laptop", "[app]\nport = 3000\ncommand = [\"/server\", \"serve\"]\n[env]\nMODE = \"live\"\n[deploy]\nbefore = { command = [\"migrate\"] }\n"); err != nil {
 		t.Fatal(err)
 	}
 	built := snapOf(t, g.st.R, "laptop", 1)
 	mustExec(t, g.st, `UPDATE builds SET image_id = ? WHERE source = 'upload'`, "sha256:"+strings.Repeat("b", 64))
+	if built.Before == nil {
+		t.Fatalf("the file's release step is not in the build's own deploy: %+v", built)
+	}
 	mustExec(t, g.st, `UPDATE deploys SET status = 'failed'`)
 	mustExec(t, g.st, `UPDATE jobs SET state = 'failed'`)
 	out, err := callAs[DeployOut](g.svcRig, adminTok, "services.deploy", m{"service": "p/laptop"})
@@ -152,6 +155,61 @@ func TestDeployOfAnUploadedAppKeepsItsConfigFile(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("another deploy than the build's own:\n%+v\n%+v", got, want)
 	}
+}
+
+// Of two successful uploads, Deploy takes the newest: its image, its file, its tag.
+func TestDeployOfAnUploadedAppTakesTheNewestBuild(t *testing.T) {
+	g := newGitRig(t)
+	g.e.Uploads = fakeUploads{}
+	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "laptop", "upload": true})
+	var tags []string
+	for i, port := range []string{"3000", "4000"} {
+		if err := g.upload("laptop", "[app]\nport = "+port+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, g.st, `UPDATE builds SET image_id = ? WHERE number = ?`, "sha256:"+strings.Repeat(string(rune('b'+i)), 64), i+1)
+		mustExec(t, g.st, `UPDATE deploys SET status = 'failed'`)
+		mustExec(t, g.st, `UPDATE jobs SET state = 'failed'`)
+		var tag string
+		if err := g.st.R.QueryRow(`SELECT image_tag FROM builds WHERE number = ?`, i+1).Scan(&tag); err != nil {
+			t.Fatal(err)
+		}
+		tags = append(tags, tag)
+	}
+	mustExec(t, g.st, `UPDATE services SET image_ref = ? WHERE name = 'laptop'`, tags[0])
+	out, err := callAs[DeployOut](g.svcRig, adminTok, "services.deploy", m{"service": "p/laptop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snapOf(t, g.st.R, "laptop", out.Deploy)
+	if got.ContainerPort != 4000 || got.ImageRef != tags[1] || got.ImageID != "sha256:"+strings.Repeat("c", 64) {
+		t.Errorf("not the newest: %+v", got)
+	}
+	var ref string
+	if err := g.st.R.QueryRow(`SELECT image_ref FROM services WHERE name = 'laptop'`).Scan(&ref); err != nil || ref != tags[1] {
+		t.Errorf("the service names %q, not %q: %v", ref, tags[1], err)
+	}
+}
+
+// Between "up --create" and the first good build there is nothing to deploy, and the
+// refusal does not claim that nothing was sent.
+func TestDeployBeforeTheFirstUploadBuildSucceeded(t *testing.T) {
+	u := newUploadRig(t)
+	must[ServiceChangeOut](u.svcRig, "services.create", m{"project": "p", "name": "laptop", "upload": true, "container_port": 80})
+	refused := func(when string) {
+		t.Helper()
+		_, err := callAs[DeployOut](u.svcRig, adminTok, "services.deploy", m{"service": "p/laptop"})
+		if !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "no build of an upload has succeeded yet: run `serverdock up` again") {
+			t.Errorf("%s: %v", when, err)
+		}
+	}
+	id, sum := u.send(adminTok, "p/laptop")
+	if _, err := callAs[BuildStartOut](u.svcRig, adminTok, "builds.start_upload", m{"service": "p/laptop", "upload": id, "sha256": sum}); err != nil {
+		t.Fatal(err)
+	}
+	refused("a queued first build")
+	mustExec(t, u.st, `UPDATE builds SET status = 'failed'`)
+	refused("a failed first build")
 }
 
 // uploaded builds an app "p/laptop" from an upload whose deploy then fails, and gives the

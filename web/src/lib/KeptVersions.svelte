@@ -123,7 +123,7 @@
 	async function deleteOne(v: Version) {
 		if (!v.deletable || !ctx.idle()) return;
 		const ref = ctx.ref;
-		const ok = await confirmDialog?.ask(deleteOneSpec(ref, v));
+		const ok = await confirmDialog?.ask(deleteOneSpec(ref, v, !!ctx.service?.git));
 		if (!ok || ctx.ref !== ref) {
 			ctx.say('Cancelled. Nothing was deleted.');
 			return;
@@ -190,7 +190,7 @@
 					<b>#{versionNumber(v)}</b>{#if v.deploys.length > 1}{' '}<span class="small">also {others(v)}</span>{/if}
 				{:else if key === 'image'}
 					<code class="ref">{#each imageParts(versionRef(v)) as part, i (i)}{part}<wbr />{/each}</code>
-					{#if builtHere(versionRef(v))}<span class="small">built here from git</span>{/if}
+					{#if builtHere(versionRef(v))}<span class="small">built here from {ctx.service?.git ? 'git' : 'an upload'}</span>{/if}
 				{:else if key === 'size'}
 					{sizeCell(v.size)}
 				{:else if key === 'state'}

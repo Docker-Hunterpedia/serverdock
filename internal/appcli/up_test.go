@@ -436,6 +436,43 @@ func TestUpSaysADomainNeedsTheAppsPort(t *testing.T) {
 	}
 }
 
+// A file that names no port has nothing to say about the app's.
+func TestUpSaysNothingOfAPortTheFileDoesNotName(t *testing.T) {
+	dir := project(t, map[string]string{"Dockerfile": "FROM scratch", "serverdock.toml": "version = 1\n"})
+	p, _ := upPanel(t)
+	p.on("builds.upload_begin", m{"upload": "0123456789abcdef0123456789abcdef", "no_port": true}).
+		on("builds.get", m{"build": m{"status": "succeeded", "deploy": 8}})
+	r := signedIn(t, p)
+	r.up(t, exitOK, "is live", dir, "--service", "shop/web", "--yes")
+	if strings.Contains(r.stderr.String(), "no port of its own") {
+		t.Error(r.stderr.String())
+	}
+}
+
+func TestUpCreateSaysWhatItDoesNotKnow(t *testing.T) {
+	dir := project(t, map[string]string{"Dockerfile": "FROM scratch"})
+	for name, c := range map[string]struct {
+		answer refuse
+		want   string
+	}{
+		"a gateway's answer":  {refuse{502, "bad_gateway", "bad gateway"}, "bad gateway. It may have started all the same"},
+		"the app is there":    {refuse{409, "conflict", "service shop/web already exists"}, "already exists: run this again without --create"},
+		"a refusal that says": {refuse{503, "unavailable", "not now."}, "not now."},
+	} {
+		p, sent := upPanel(t)
+		p.on("services.create", c.answer)
+		r := signedIn(t, p)
+		r.up(t, exitFailed, c.want, dir, "--service", "shop/web", "--yes", "--create")
+		if len(*sent) != 0 || strings.Contains(r.stderr.String(), "..") {
+			t.Errorf("%s: %v %s", name, *sent, r.stderr.String())
+		}
+	}
+	// No second full stop after a panel's own.
+	p, _ := upPanel(t)
+	p.on("builds.upload_begin", refuse{409, "conflict", "another upload is arriving."})
+	signedIn(t, p).up(t, exitFailed, "arriving. Nothing was built", dir, "--service", "shop/web", "--yes")
+}
+
 // A panel from before "serverdock up" knows neither the read nor the new field.
 func TestUpOnAnOlderPanel(t *testing.T) {
 	dir := project(t, map[string]string{"Dockerfile": "FROM scratch"})

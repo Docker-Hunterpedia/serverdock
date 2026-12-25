@@ -253,9 +253,7 @@ func (d *svcDeps) deploy(ctx context.Context, c actions.Call, in ServiceDeployIn
 		return DeployOut{}, actions.InvalidInput("%s", gitServiceMessage)
 	}
 	image := cur.imageRef
-	if image == placeholderImage && in.ImageRef == nil {
-		return DeployOut{}, actions.Conflict("nothing was uploaded to this service yet: run serverdock up")
-	}
+	// An uploaded app, before its first build too: the placeholder is a name of ours.
 	if builtHere(image) {
 		if in.ImageRef != nil && *in.ImageRef != image {
 			return DeployOut{}, actions.InvalidInput("this app was built here from an uploaded folder, so it has no other tag to deploy: %s, or use Redeploy", uploadAgain)
