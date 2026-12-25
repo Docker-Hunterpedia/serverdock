@@ -586,7 +586,7 @@ type sessionRun struct {
 func startSession(t *testing.T, h *shellHost, peer int, dropErr error) *sessionRun {
 	t.Helper()
 	panel, server := net.Pipe()
-	_ = panel.SetDeadline(time.Now().Add(20 * time.Second))
+	_ = panel.SetDeadline(time.Now().Add(startWait))
 	r := &sessionRun{panel: panel, sh: newFakeShell(), done: make(chan int, 1)}
 	note := func(s string) { r.mu.Lock(); r.events = append(r.events, s); r.mu.Unlock() }
 	sys := sessionSys{
@@ -692,7 +692,7 @@ func TestHostShellSessionGivesUpRootBeforeItReads(t *testing.T) {
 		defer r.sh.mu.Unlock()
 		return r.sh.in.String(), strings.Join(r.sh.sizes, ",")
 	}
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(startWait); ; time.Sleep(time.Millisecond) {
 		in, sizes := got()
 		if in == "ls\n" && sizes == "120x40" {
 			break
@@ -732,7 +732,7 @@ func TestHostShellSessionEndsWithTheShellOrTheConnection(t *testing.T) {
 		t.Helper()
 		select {
 		case <-r.done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(startWait):
 			t.Fatal("the session did not end")
 		}
 		if r.sh.killed == 0 {
@@ -796,7 +796,7 @@ func TestHostShellStartsARealLoginShell(t *testing.T) {
 	}()
 	select {
 	case <-sh.Exited():
-	case <-time.After(20 * time.Second):
+	case <-time.After(startWait):
 		t.Fatal("the shell did not exit")
 	}
 	select {
