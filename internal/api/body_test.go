@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -182,6 +183,12 @@ func TestABodyHasATimeLimitAndTheWorkAfterItHasNone(t *testing.T) {
 	if code, body := hold(t, addr, "/api/v1/auth/login", `{"email":"a@b.example","password":"x"}`, restCred{}).answer(); code != 408 {
 		t.Errorf("without a credential: %d %s", code, body)
 	}
+	for i := 0; heldPlaces(f.srv.openBodies) != 0; i++ { // it gave its place back
+		if i == 500 {
+			t.Fatal("a request that was too slow keeps its place")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	for _, kind := range []PrincipalKind{SessionPrincipal, Anonymous} {
 		cut := make(chan error, 1)
 		slow := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -239,9 +246,7 @@ func TestStrangersCannotHoldThePanelsMemoryOrConnections(t *testing.T) {
 	occupied := func(p *places, n int) {
 		t.Helper()
 		for i := 0; ; i++ {
-			p.mu.Lock()
-			taken := p.taken
-			p.mu.Unlock()
+			taken := heldPlaces(p)
 			if taken == n {
 				return
 			}
@@ -282,14 +287,69 @@ func TestStrangersCannotHoldThePanelsMemoryOrConnections(t *testing.T) {
 		}
 		occupied(c.p, 0)
 	}
-	p := newPlaces(3, 2)
-	for i := range 3 {
-		if _, ok := p.take(fmt.Sprint(i)); !ok {
-			t.Fatal("a place was refused")
-		}
+	// Bodies that hold every place make room for one that comes: the oldest is cut off.
+	f.srv.largeDeliveries.slow = 50 * time.Millisecond
+	var slow []*held
+	for i := range largeDeliveries {
+		client = fmt.Sprintf("198.51.100.%d", 10+i/largeDeliveriesPerClient)
+		slow = append(slow, open("/api/v1/hooks/abc", delivery))
+		occupied(f.srv.largeDeliveries, i+1)
 	}
-	if _, ok := p.take("another"); ok {
-		t.Error("more places than there are")
+	client = "198.51.100.9"
+	time.Sleep(2 * f.srv.largeDeliveries.slow)
+	if code, body := open("/api/v1/hooks/abc", delivery).finish(); code != 401 { // taken, and its signature is wrong
+		t.Errorf("a delivery while strangers hold every place: %d %s", code, body)
+	}
+	if code, body := slow[0].answer(); code != 408 {
+		t.Errorf("the oldest held one: %d %s", code, body)
+	}
+}
+
+func heldPlaces(p *places) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.held)
+}
+
+func TestPlacesAreForThoseWhoFinish(t *testing.T) {
+	var cut []string
+	take := func(p *places, client string) (*place, bool) {
+		return p.take(client, func() { cut = append(cut, client) })
+	}
+	p := newPlaces(3, 2)
+	a1, _ := take(p, "a")
+	a2, _ := take(p, "a")
+	if _, ok := take(p, "a"); ok {
+		t.Error("a third place for one client")
+	}
+	b, _ := take(p, "b")
+	if _, ok := take(p, "c"); ok || len(cut) != 0 {
+		t.Errorf("a body was cut off that is not slow: %v", cut)
+	}
+	p.slow = 0
+	a1.arrived()
+	if _, ok := take(p, "c"); !ok || fmt.Sprint(cut) != "[a]" || heldPlaces(p) != 3 {
+		t.Errorf("the oldest body on its way makes room, not the one that is there: %v, %d held", cut, heldPlaces(p))
+	}
+	a2.leave() // it was cut off: its place is another's now
+	if n := heldPlaces(p); n != 3 {
+		t.Errorf("%d held", n)
+	}
+	take(p, "a") // cuts b
+	if _, ok := take(p, "a"); !ok || fmt.Sprint(cut) != "[a b a]" {
+		t.Errorf("a client over its share gives up one of its own: %v", cut)
+	}
+	b.leave()
+	a1.leave()
+	if n := heldPlaces(p); n != 2 {
+		t.Errorf("%d held", n)
+	}
+	for _, h := range slices.Clone(p.held) {
+		h.arrived()
+	}
+	p.total = 2
+	if _, ok := take(p, "d"); ok {
+		t.Error("a body that is there was cut off")
 	}
 }
 

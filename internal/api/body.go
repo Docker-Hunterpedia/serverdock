@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -35,35 +36,72 @@ const (
 	largeDeliveries, largeDeliveriesPerClient = 8, 4
 )
 
-// places counts what clients occupy, in all and per address.
+// slowBody is how long a body may be on its way before it makes room for another one. A sign-in
+// or a delivery is there in far less; a client that holds bodies back is cut off when the
+// places are taken, so it cannot keep the others out.
+const slowBody = 2 * time.Second
+
+// places are what clients occupy, in all and per address, oldest first.
 type places struct {
 	mu               sync.Mutex
 	total, perClient int
-	taken            int
-	by               map[string]int
+	slow             time.Duration
+	held             []*place
+}
+
+type place struct {
+	of     *places
+	client string
+	since  time.Time
+	cut    func() // ends the read of the body; nil once the body is there
 }
 
 func newPlaces(total, perClient int) *places {
-	return &places{total: total, perClient: perClient, by: map[string]int{}}
+	return &places{total: total, perClient: perClient, slow: slowBody}
 }
 
-// take occupies a place of the client. The returned function gives it back, once.
-func (p *places) take(client string) (func(), bool) {
+// take occupies a place of the client. When there is none, the oldest body that is still on its
+// way after p.slow is cut off for it: one of the same client when that one has too many.
+func (p *places) take(client string, cut func()) (*place, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.taken >= p.total || p.by[client] >= p.perClient {
-		return nil, false
-	}
-	p.taken++
-	p.by[client]++
-	return sync.OnceFunc(func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		p.taken--
-		if p.by[client]--; p.by[client] == 0 {
-			delete(p.by, client)
+	mine := 0
+	for _, h := range p.held {
+		if h.client == client {
+			mine++
 		}
-	}), true
+	}
+	if own := mine >= p.perClient; own || len(p.held) >= p.total {
+		i := slices.IndexFunc(p.held, func(h *place) bool {
+			return h.cut != nil && time.Since(h.since) > p.slow && (!own || h.client == client)
+		})
+		if i < 0 {
+			return nil, false
+		}
+		p.held[i].cut()
+		p.held = slices.Delete(p.held, i, i+1)
+	}
+	n := &place{of: p, client: client, since: time.Now(), cut: cut}
+	p.held = append(p.held, n)
+	return n, true
+}
+
+// arrived says that the body is there: from now on nothing is cut off.
+func (h *place) arrived() {
+	h.of.mu.Lock()
+	defer h.of.mu.Unlock()
+	h.cut = nil
+}
+
+func (h *place) leave() {
+	h.of.mu.Lock()
+	defer h.of.mu.Unlock()
+	h.of.held = slices.DeleteFunc(h.of.held, func(o *place) bool { return o == h })
+}
+
+// cutter ends the read of a request's body at once.
+func cutter(rc *http.ResponseController) func() {
+	return func() { _ = rc.SetReadDeadline(time.Unix(1, 0)) }
 }
 
 func tooManyBodies(w http.ResponseWriter) {
@@ -81,21 +119,24 @@ func timedOut(err error) bool {
 	return errors.As(err, &ne) && ne.Timeout()
 }
 
-// timedBody lifts the time limit when the whole body is there: from then on the server watches
-// the connection for a client that goes away, and a deadline passing there would end the
-// request itself. After a failed read the limit stays, because the server reads what is left of
+// timedBody lifts the time limit when the whole body is there (net/http does so too for
+// HTTP/1): from then on the server watches the connection for a client that goes away, and a
+// deadline passing there would end the request itself. After a failed read the limit stays, because the server reads what is left of
 // a body before it sends the answer, and would wait for it without end.
 type timedBody struct {
 	io.ReadCloser
 	rc    *http.ResponseController
 	ended bool
-	free  func() // gives back the place; nothing with a credential
+	place *place // nil with a credential
 }
 
 func (b *timedBody) Read(p []byte) (int, error) {
 	n, err := b.ReadCloser.Read(p)
 	if errors.Is(err, io.EOF) {
 		b.ended = true
+		if b.place != nil {
+			b.place.arrived()
+		}
 		_ = b.rc.SetReadDeadline(time.Time{})
 	}
 	return n, err
@@ -107,7 +148,9 @@ func (b *timedBody) leave() {
 	if !b.ended {
 		_ = b.rc.SetReadDeadline(time.Now().Add(time.Second))
 	}
-	b.free()
+	if b.place != nil {
+		b.place.leave()
+	}
 }
 
 type failedRead struct{ err error }
@@ -131,15 +174,15 @@ func (s *Server) receive(w http.ResponseWriter, r *http.Request, rt Route, p *Pr
 		WriteError(w, http.StatusInternalServerError, "internal", "the request could not be read")
 		return nil, leave, false
 	}
-	body := &timedBody{ReadCloser: r.Body, rc: rc, free: func() {}}
+	body := &timedBody{ReadCloser: r.Body, rc: rc}
 	if p.Kind == Anonymous {
-		free, ok := s.openBodies.take(limits.ClientIP(r))
+		at, ok := s.openBodies.take(limits.ClientIP(r), cutter(rc))
 		if !ok {
 			body.leave()
 			tooManyBodies(w)
 			return nil, leave, false
 		}
-		body.free = free
+		body.place = at
 	}
 	if rt.Auth == Signature {
 		r.Body = body
@@ -148,7 +191,7 @@ func (s *Server) receive(w http.ResponseWriter, r *http.Request, rt Route, p *Pr
 	raw, err := io.ReadAll(io.LimitReader(body, smallBody))
 	switch {
 	case timedOut(err):
-		body.free()
+		body.leave()
 		tooSlow(w)
 		return nil, leave, false
 	case err == nil && len(raw) == smallBody:

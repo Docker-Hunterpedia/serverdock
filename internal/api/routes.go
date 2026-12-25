@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"runtime/pprof"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
@@ -146,6 +147,7 @@ type Server struct {
 	bodyTime time.Duration
 	// openBodies and largeDeliveries bound what clients without a credential occupy (body.go).
 	openBodies, largeDeliveries *places
+	deliveryLogged              atomic.Int64 // when a lost delivery was last logged
 }
 
 // New builds the route table and the servers' muxes from it.
