@@ -87,6 +87,8 @@ func newSecretValues() []any {
 		SFTPTarget{PrivateKey: Hide(secretB), Password: Hide(secretC)},
 		DBSetPasswordArgs{Env: env},
 		DBCheckArgs{Env: env},
+		ExplorerAccountArgs{AdminPassword: Hide(secretA), Password: Hide(secretC)},
+		ExplorerReadArgs{Password: Hide(secretC), Pattern: Hide(secretA), Key: Hide([]byte(secretB))},
 		ConvertStartArgs{Env: env, Command: Hide([]string{"redis-server", "--requirepass", secretC})},
 		ConvertDumpArgs{DataKey: Hide(testDataKey), Dump: Hide(DumpSpec{Env: env.Get()})},
 		SCRAMSecret{Secret: Hide("SCRAM-SHA-256$" + secretC)},
