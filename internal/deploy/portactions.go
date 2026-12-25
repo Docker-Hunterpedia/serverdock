@@ -118,13 +118,13 @@ func portRanges(list []string) ([]string, error) {
 }
 
 // neverPublic are the ranges no sender on the internet has: the special-purpose ones of
-// RFC 6890 and multicast and above for IPv4, and all of IPv6 outside global unicast,
-// 2000::/3.
+// RFC 6890 and multicast and above for IPv4, and for IPv6 all outside global unicast,
+// 2000::/3, and its unassigned half 3000::/4.
 var neverPublic = []string{
 	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
 	"192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",
 	"203.0.113.0/24", "224.0.0.0/3",
-	"::/3", "4000::/2", "8000::/1",
+	"::/3", "3000::/4", "4000::/2", "8000::/1",
 }
 
 // coversAll reports that the masked ranges of the family of zero leave no address out.
