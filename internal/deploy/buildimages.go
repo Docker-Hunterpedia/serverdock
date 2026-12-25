@@ -209,6 +209,7 @@ func (e *BuildEngine) CleanBuiltImages(ctx context.Context) {
 	if err != nil {
 		e.Log.Warn("what deleted apps left on other servers could not be read", "err", agent.CleanText(err.Error(), 200))
 	}
+	e.forgetRevoked(ctx, gone)
 	for _, g := range gone {
 		if _, ok := services[g.Server]; !ok {
 			services[g.Server] = nil
@@ -216,6 +217,32 @@ func (e *BuildEngine) CleanBuiltImages(ctx context.Context) {
 	}
 	for _, server := range slices.Sorted(maps.Keys(services)) {
 		e.cleanServer(ctx, RemoteServer(server), services[server], gone)
+	}
+}
+
+// revokedKeep is how long a deleted app's images are waited for on a revoked server.
+const revokedKeep = 90 * 24 * time.Hour
+
+// forgetRevoked drops the rows of revoked servers that did not come back.
+func (e *BuildEngine) forgetRevoked(ctx context.Context, gone map[int64]builtGone) {
+	for service, g := range gone {
+		if e.now().Sub(time.Unix(g.At, 0)) < revokedKeep {
+			continue
+		}
+		err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			r, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?1 AND EXISTS (SELECT 1 FROM servers WHERE name = ?2 COLLATE NOCASE AND state = 'revoked')`,
+				builtGonePrefix+strconv.FormatInt(service, 10), g.Server)
+			if err != nil {
+				return err
+			}
+			if n, err := r.RowsAffected(); err == nil && n > 0 {
+				delete(gone, service)
+			}
+			return nil
+		})
+		if err != nil {
+			e.Log.Warn("an old record of a revoked server could not be removed", "server", g.Server, "err", agent.CleanText(err.Error(), 200))
+		}
 	}
 }
 

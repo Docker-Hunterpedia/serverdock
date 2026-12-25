@@ -1089,3 +1089,22 @@ func TestBuildRecorded(t *testing.T) {
 		t.Fatalf("%+v, %d deploys", followed, deploys)
 	}
 }
+
+// A revoked server that never comes back is waited for 90 days, no other server's record ends.
+func TestRevokedServersRecordsEnd(t *testing.T) {
+	ctx := context.Background()
+	b := newBuildRig(t)
+	mustExec(t, b.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('lost', 'revoked', 'x', 'x'), ('away', 'pending', 'x', 'x')`)
+	now := time.Now()
+	old, fresh := now.Add(-revokedKeep-time.Hour).Unix(), now.Add(-time.Hour).Unix()
+	mustExec(t, b.st, `INSERT INTO meta(key, value) VALUES (?, ?), (?, ?), (?, ?)`,
+		"built_gone:1", fmt.Sprintf(`{"server":"LOST","below":2,"at":%d}`, old),
+		"built_gone:2", fmt.Sprintf(`{"server":"lost","below":2,"at":%d}`, fresh),
+		"built_gone:3", fmt.Sprintf(`{"server":"away","below":2,"at":%d}`, old))
+	b.e.Servers, b.e.Now = gone{}, func() time.Time { return now }
+	b.e.CleanBuiltImages(ctx)
+	left, err := goneBuilt(ctx, b.st)
+	if err != nil || len(left) != 2 || left[2].Server == "" || left[3].Server == "" {
+		t.Fatalf("%+v %v", left, err)
+	}
+}

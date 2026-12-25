@@ -281,6 +281,19 @@ Log text reaching MCP clients is covered by G13.
 
 A member runs only what one list names. The threats, controls and accepted limits are on the [evidence page](security-evidence.md#members-and-environments-plan-0039-adr-0037).
 
+### A13 — Builder servers and images that travel (plan 0045)
+
+An enrolled server builds only after `serverdock-agent builder on` on its own console. **Whoever has root there is trusted with every app built there.**
+
+| What it can do | What limits it |
+|---|---|
+| Read the source, the Git credential it is given and **all** variables of the apps built there (the app's `serverdock.toml` names which of them the build gets) | Nothing on that server. A stored Git credential may cover more than one repository: give builders credentials that do not |
+| Control every image it builds | The panel checks each archive (names, layers, digests, labels, processor) before the app's server sees it, and the server checks it again; neither can tell what the program in it does |
+| Keep source code in its caches | Until `builder off` there, **also after the server was removed from the panel** |
+| Send a hostile log, failure text or archive | The panel cleans and redacts the log again, keeps no output of a build whose secret cannot be blanked, puts only fixed texts in commit statuses, and ends a build that sends no image within its time limit |
+
+The image passes through the panel and is not stored there. A deleted app's images on another server are asked for daily until that server answered; after 90 days a **revoked** server is given up, and a machine that is enrolled again under the same name is not asked at all: images of deleted apps stay on such a machine (`docker images 'serverdock.invalid/*'`) until they are removed there by hand.
+
 ## M2 surface (as built, with the tests that pin it)
 
 Moved to the evidence page: [M2 surface (as built, with the tests that pin it)](security-evidence.md#m2-surface-as-built-with-the-tests-that-pin-it). The model page keeps the threats, rules, gaps and accepted risks; the tests that pin each control are on the evidence page.
