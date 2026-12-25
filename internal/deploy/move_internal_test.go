@@ -137,6 +137,11 @@ type moveOpsFake struct {
 	*fakeOps
 	vols map[string][]byte
 	cut  bool // the stream out ends early
+	// What a copy sees: how volumes were asked for, what changed while they were read, and
+	// what happens meanwhile.
+	asked   []agentops.VolumeOutArgs
+	changed int64
+	during  func()
 }
 
 func (f *moveOpsFake) VolumeOut(ctx context.Context, a agentops.VolumeOutArgs, consume func(io.Reader) error) (agentops.VolumeStreamResult, error) {
@@ -145,7 +150,11 @@ func (f *moveOpsFake) VolumeOut(ctx context.Context, a agentops.VolumeOutArgs, c
 	if f.cut {
 		b = b[:700]
 	}
-	return agentops.VolumeStreamResult{}, consume(bytes.NewReader(b))
+	f.asked = append(f.asked, a)
+	if f.during != nil {
+		f.during()
+	}
+	return agentops.VolumeStreamResult{Changed: f.changed}, consume(bytes.NewReader(b))
 }
 
 func (f *moveOpsFake) VolumeIn(ctx context.Context, a agentops.VolumeInArgs, produce func(io.Writer) error) (agentops.VolumeStreamResult, error) {

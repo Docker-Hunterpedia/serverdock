@@ -214,7 +214,7 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 	}); err != nil {
 		return err
 	}
-	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.to_service_id, m.to_ref, COALESCE(m.to_server, '') FROM app_moves m
+	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.to_service_id, m.to_ref, COALESCE(m.to_server, ''), m.mode FROM app_moves m
 		WHERE m.state IN ('preparing', 'running') AND (?1 = 0 OR m.job_id = ?1 OR EXISTS
 			(SELECT 1 FROM jobs j WHERE j.id = ?1 AND j.lock_key = 'service:' || m.to_service_id))
 		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || m.to_service_id AND j.state IN ('queued', 'running'))`, job)
@@ -226,11 +226,12 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 		to     sql.NullInt64
 		ref    string
 		server string
+		mode   string
 	}
 	var all []cut
 	for rows.Next() {
 		var c cut
-		if err := rows.Scan(&c.id, &c.to, &c.ref, &c.server); err != nil {
+		if err := rows.Scan(&c.id, &c.to, &c.ref, &c.server, &c.mode); err != nil {
 			rows.Close()
 			return err
 		}
@@ -244,7 +245,7 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 		var why string
 		err := db.R.QueryRowContext(ctx, `SELECT COALESCE(
 			(SELECT reason FROM deploys WHERE service_id = ?1 AND reason IS NOT NULL ORDER BY id DESC LIMIT 1),
-			(SELECT reason FROM builds WHERE service_id = ?1 AND reason IS NOT NULL ORDER BY id DESC LIMIT 1), 'the move was interrupted')`, c.to).Scan(&why)
+			(SELECT reason FROM builds WHERE service_id = ?1 AND reason IS NOT NULL ORDER BY id DESC LIMIT 1), ?2)`, c.to, "the "+c.mode+" was interrupted").Scan(&why)
 		if err != nil {
 			errs = errors.Join(errs, err)
 			continue

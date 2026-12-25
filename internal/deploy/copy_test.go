@@ -31,6 +31,7 @@ var theCopy = CopyIn{Service: "p/web", Server: "web2", Accept: []string{tickTwic
 // Until a copy has a transfer of its own it is refused: a move's would stop the original.
 func TestCopyIsNotBuiltWithoutItsTransfer(t *testing.T) {
 	m := newMoveRig(t)
+	m.runner.cfg.Hooks.Copies = false
 	if _, err := m.copyIt(adminActor(), theCopy); err == nil || !strings.Contains(err.Error(), "not built yet") {
 		t.Fatal(err)
 	}
@@ -44,6 +45,7 @@ func TestCopyIsNotBuiltWithoutItsTransfer(t *testing.T) {
 // needs a tick, and what only a move would break does not block it.
 func TestCopyPlan(t *testing.T) {
 	m := newMoveRig(t)
+	m.runner.cfg.Hooks.Copies = false
 	if m.plan(t).CanCopy {
 		t.Fatal("a copy is offered without its transfer")
 	}
@@ -439,5 +441,88 @@ func TestCopyTargetAndLimit(t *testing.T) {
 	}
 	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"old/web","server":"web2","project":"q"}`), actions.Options{Confirm: "old/web"}); err != nil {
 		t.Fatal("a move stands one over the limit", err)
+	}
+}
+
+// The transfer of a copy reads the volumes of the running app and stops, locks and routes
+// nothing; the commit ends the copy and hands nothing over. A deleted or changed original,
+// or a machine that was enrolled again, ends it with a reason.
+func TestCopyTransfer(t *testing.T) {
+	const gone = `UPDATE services SET active_deploy_id = NULL`
+	for name, c := range map[string]struct {
+		before, during string
+		want           string
+	}{
+		"arrives":            {},
+		"deleted before":     {before: `DELETE FROM services WHERE id = 1`, want: "was deleted"},
+		"deleted meanwhile":  {during: `DELETE FROM services WHERE id = 1`, want: "was deleted"},
+		"changed meanwhile":  {during: gone, want: "changed since the copy"},
+		"enrolled meanwhile": {during: `UPDATE servers SET cert_serial = '09' WHERE name = 'web2'`, want: "not the machine"},
+		"enrolled before":    {before: `UPDATE servers SET cert_serial = '09' WHERE name = 'web2'`, want: "not the machine"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			m := newMoveRig(t)
+			m.ops.volSizes[0].Size = 5
+			out, err := m.copyIt(adminActor(), theCopy)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var newID int64
+			if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves WHERE id = ?`, out.Move).Scan(&newID); err != nil {
+				t.Fatal(err)
+			}
+			mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+			from := volumeName(instance, m.old, "data", "")
+			src := &moveOpsFake{fakeOps: m.ops, vols: map[string][]byte{from: volumeTar()}, changed: 2}
+			if c.during != "" {
+				src.during = func() { mustExec(t, m.st, c.during) }
+			}
+			m.runner.cfg.Ops = src
+			dst := &moveOpsFake{fakeOps: newFakeOps(), vols: map[string][]byte{}}
+			dst.diskFree, dst.diskTotal = 100<<30, 200<<30
+			other := &Runner{cfg: m.runner.cfg}
+			other.cfg.Ops, other.cfg.Instance = dst, "bbbbbbbbbbbbbbbb"
+			if c.before != "" {
+				mustExec(t, m.st, c.before)
+			}
+			d := DataDeploy{Job: out.Job, Service: newID, Snapshot: Snapshot{Move: out.Move}, ImageID: testImageID, on: other}
+			release, err := m.runner.cfg.Hooks.MoveTransfer(ctx, d)
+			release()
+			for _, call := range src.calls {
+				if strings.HasPrefix(call, "stop:") {
+					t.Error("the original was stopped", call)
+				}
+			}
+			if c.want != "" {
+				if err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			to := volumeName("bbbbbbbbbbbbbbbb", newID, "data", "")
+			if len(src.asked) != 1 || !src.asked[0].Live || src.asked[0].Hold != "" || len(dst.vols[to]) == 0 {
+				t.Fatalf("%+v", src.asked)
+			}
+			if err := m.st.WriteTx(ctx, func(tx *sql.Tx) error { return m.runner.cfg.Hooks.MoveCommit(ctx, tx, d) }); err != nil {
+				t.Fatal(err)
+			}
+			var state, stopped, why string
+			var jobsOn, spare int
+			if err := m.st.R.QueryRow(`SELECT state, ifnull(stopped_at, ''), ifnull(reason, ''),
+				(SELECT count(*) FROM cron_jobs WHERE service_id = to_service_id AND enabled = 1),
+				(SELECT count(*) FROM spare_volumes WHERE service_id = to_service_id) FROM app_moves WHERE id = ?`, out.Move).Scan(&state, &stopped, &why, &jobsOn, &spare); err != nil {
+				t.Fatal(err)
+			}
+			if state != "done" || stopped != "" || !strings.HasPrefix(why, "2 files changed") || jobsOn != 0 || spare != 0 {
+				t.Fatal(state, stopped, why, jobsOn, spare)
+			}
+			if mayRunMove(ctx, m.st.R, m.old, 0) != nil || mayRunMove(ctx, m.st.R, newID, 0) != nil {
+				t.Fatal("both apps run")
+			}
+		})
 	}
 }

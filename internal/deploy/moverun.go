@@ -431,6 +431,7 @@ type moveOps interface {
 // WireMoveRunner sets the transfer and the commit of a move, once there is a runner.
 func WireMoveRunner(h *DataHooks, r *Runner) {
 	h.MoveCheck, h.MoveCommit, h.MoveRoom, h.MoveEngines = r.moveCheck, r.moveCommit, r.moveRoom, r.moveEngines
+	h.Copies = true
 	h.MoveTransfer = func(ctx context.Context, d DataDeploy) (func(), error) {
 		// Looked at once more while the old app still runs.
 		sizes, err := r.roomForMove(ctx, d)
@@ -451,14 +452,16 @@ type openMove struct {
 	maxMin         int
 	fromDeploy     sql.NullInt64
 	away           bool // a way back that leaves the new server alone
+	mode           string
 }
 
 func (r *Runner) moveOfDeploy(ctx context.Context, q jobs.RowQuerier, d DataDeploy, state string) (openMove, error) {
 	var m openMove
-	err := q.QueryRowContext(ctx, `SELECT id, from_service_id, to_service_id, COALESCE(from_server, ''), COALESCE(to_server, ''),
-			COALESCE(from_instance, ''), COALESCE(from_cert_serial, ''), COALESCE(to_instance, ''), COALESCE(to_cert_serial, ''), from_ref, max_hold_min, from_deploy_id
+	// from is 0 for a copy whose original was deleted while it ran.
+	err := q.QueryRowContext(ctx, `SELECT id, COALESCE(from_service_id, 0), to_service_id, COALESCE(from_server, ''), COALESCE(to_server, ''),
+			COALESCE(from_instance, ''), COALESCE(from_cert_serial, ''), COALESCE(to_instance, ''), COALESCE(to_cert_serial, ''), from_ref, max_hold_min, from_deploy_id, mode
 		FROM app_moves WHERE id = ? AND to_service_id = ? AND job_id = ? AND state = ?`, d.Snapshot.Move, d.Service, d.Job, state).
-		Scan(&m.id, &m.from, &m.to, &m.fromServer, &m.toServer, &m.fromPin.instance, &m.fromPin.serial, &m.toPin.instance, &m.toPin.serial, &m.fromRef, &m.maxMin, &m.fromDeploy)
+		Scan(&m.id, &m.from, &m.to, &m.fromServer, &m.toServer, &m.fromPin.instance, &m.fromPin.serial, &m.toPin.instance, &m.toPin.serial, &m.fromRef, &m.maxMin, &m.fromDeploy, &m.mode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, actions.Conflict("the move this deploy belongs to is not open any more")
 	}
@@ -518,6 +521,9 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 	m, err := r.moveOfDeploy(ctx, r.cfg.DB.R, d, "preparing")
 	if err != nil {
 		return release, err
+	}
+	if m.mode == modeCopy {
+		return r.copyTransfer(ctx, d, m, measured)
 	}
 	if err := samePins(ctx, r.cfg.DB.R, m); err != nil {
 		return release, err
@@ -605,7 +611,7 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 	for _, v := range vols {
 		from := volumeName(src.cfg.Instance, m.from, v.name, v.part)
 		to := volumeName(d.on.cfg.Instance, m.to, v.name, "")
-		n, err := copyVolume(bounded, source, target,
+		n, _, err := copyVolume(bounded, source, target,
 			agentops.VolumeOutArgs{Service: m.from, Volume: from, Image: image.String, MaxS: m.maxMin * 60},
 			agentops.VolumeInArgs{Service: m.to, Volume: to, Image: d.ImageID})
 		if err != nil {
@@ -614,17 +620,8 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 			}
 			return release, fmt.Errorf("volume %s: %w", v.name, err)
 		}
-		// Docker logs a file it cannot read and goes on, so what arrived as it was read can
-		// still be a part.
-		if size := measured[v.name]; n < size/2 {
-			accepted, err := r.moveAccepted(ctx, m.id, tickLess)
-			if err != nil {
-				return release, err
-			}
-			if !accepted {
-				return release, actions.Conflict("volume %s: only %d bytes arrived of the %d it was measured at on %s, so the new app was not started. To take it as it is, move again and accept %q",
-					v.name, n, size, serverShown(m.fromServer), tickLess)
-			}
+		if err := r.enoughArrived(ctx, m, v.name, n, measured[v.name]); err != nil {
+			return release, err
 		}
 		bytes += n
 	}
@@ -635,6 +632,105 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 		return release, err
 	}
 	return release, nil
+}
+
+// enoughArrived refuses a volume of which less than half arrived. Docker logs a file it
+// cannot read and goes on, so what arrived as it was read can still be a part.
+func (r *Runner) enoughArrived(ctx context.Context, m openMove, volume string, n, measured int64) error {
+	if n >= measured/2 {
+		return nil
+	}
+	accepted, err := r.moveAccepted(ctx, m.id, tickLess)
+	if err != nil || accepted {
+		return err
+	}
+	return actions.Conflict("volume %s: only %d bytes arrived of the %d it was measured at on %s, so the new app was not started. To take it as it is, %s again and accept %q",
+		volume, n, measured, serverShown(m.fromServer), m.mode, tickLess)
+}
+
+// stillThere refuses a copy whose original was deleted, or runs another version by now.
+func (r *Runner) stillThere(ctx context.Context, m openMove) error {
+	var live sql.NullInt64
+	err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT active_deploy_id FROM services WHERE id = ?`, m.from).Scan(&live)
+	if errors.Is(err, sql.ErrNoRows) {
+		return actions.Conflict("%s was deleted, so the copy was given up", m.fromRef)
+	}
+	if err == nil && live != m.fromDeploy {
+		return actions.Conflict("%s changed since the copy was confirmed", m.fromRef)
+	}
+	return err
+}
+
+// copyTransfer fills the volumes of a copy. Nothing of the original is stopped, locked,
+// routed or changed: its volumes are read while it runs, and it may be deployed or deleted
+// meanwhile, which ends the copy. The machines are compared again before each volume leaves,
+// and before the variables go out with the new container.
+func (r *Runner) copyTransfer(ctx context.Context, d DataDeploy, m openMove, measured map[string]int64) (release func(), err error) {
+	release = func() {}
+	if err := r.stillThere(ctx, m); err != nil {
+		return release, err
+	}
+	if err := samePins(ctx, r.cfg.DB.R, m); err != nil {
+		return release, err
+	}
+	src, done := r.pick(ctx, OfProject(m.fromServer, m.fromServer != ""))
+	release = done
+	if src.pickErr != nil {
+		return release, src.pickErr
+	}
+	if err := r.moveRuns(ctx, m); err != nil {
+		return release, err
+	}
+	vols, err := r.moveVolumes(ctx, m.from)
+	if err != nil {
+		return release, err
+	}
+	var image sql.NullString
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT image_id FROM deploys WHERE id = ?`, m.fromDeploy).Scan(&image); err != nil {
+		return release, err
+	}
+	bounded, cancel := context.WithTimeoutCause(ctx, time.Duration(m.maxMin)*time.Minute, errors.New("the copy took longer than the time it was given"))
+	defer cancel()
+	var bytes, changed int64
+	started := time.Now()
+	for _, v := range vols {
+		source, ok1 := src.cfg.Ops.(moveOps)
+		target, ok2 := d.on.cfg.Ops.(moveOps)
+		if !ok1 || !ok2 {
+			return release, errors.New("volumes cannot be copied here")
+		}
+		if err := samePins(ctx, r.cfg.DB.R, m); err != nil {
+			return release, err
+		}
+		n, c, err := copyVolume(bounded, source, target,
+			agentops.VolumeOutArgs{Service: m.from, Volume: volumeName(src.cfg.Instance, m.from, v.name, v.part), Image: image.String, Live: true, MaxS: m.maxMin * 60},
+			agentops.VolumeInArgs{Service: m.to, Volume: volumeName(d.on.cfg.Instance, m.to, v.name, ""), Image: d.ImageID})
+		if err != nil {
+			if cause := context.Cause(bounded); bounded.Err() != nil && ctx.Err() == nil {
+				err = cause
+			}
+			return release, fmt.Errorf("volume %s: %w", v.name, err)
+		}
+		if err := r.enoughArrived(ctx, m, v.name, n, measured[v.name]); err != nil {
+			return release, err
+		}
+		bytes, changed = bytes+n, changed+c
+	}
+	if err := r.stillThere(ctx, m); err != nil {
+		return release, err
+	}
+	if err := samePins(ctx, r.cfg.DB.R, m); err != nil {
+		return release, err
+	}
+	// No file names: the reason is readable with a read token.
+	why := ""
+	if changed > 0 {
+		why = fmt.Sprintf("%d files changed while they were read: in the copy they are cut, padded or left out", changed)
+	}
+	return release, r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET raw_bytes = ?, copy_ms = ?, reason = NULLIF(?, '') WHERE id = ?`, bytes, time.Since(started).Milliseconds(), why, m.id)
+		return err
+	})
 }
 
 // moveAccepted says whether the person who confirmed the move accepted key.
@@ -654,11 +750,11 @@ func (r *Runner) moveAccepted(ctx context.Context, move int64, key string) (bool
 
 // copyVolume sends one volume from one server into the empty volume on the other, through a
 // parse and a new write here. Nothing is stored. It answers the bytes of the files, once what
-// arrived sums to what left.
-func copyVolume(ctx context.Context, source, target moveOps, out agentops.VolumeOutArgs, in agentops.VolumeInArgs) (int64, error) {
+// arrived sums to what left, and how many files changed while a live volume was read.
+func copyVolume(ctx context.Context, source, target moveOps, out agentops.VolumeOutArgs, in agentops.VolumeInArgs) (n, changed int64, err error) {
 	var sent agentops.TreeSum
 	res, err := target.VolumeIn(ctx, in, func(w io.Writer) error {
-		_, err := source.VolumeOut(ctx, out, func(r io.Reader) error {
+		read, err := source.VolumeOut(ctx, out, func(r io.Reader) error {
 			sum, err := agentops.RewriteTar(r, w)
 			if err != nil {
 				return err
@@ -668,15 +764,16 @@ func copyVolume(ctx context.Context, source, target moveOps, out agentops.Volume
 			_, err = io.Copy(io.Discard, io.LimitReader(r, 1<<20))
 			return err
 		})
+		changed = read.Changed
 		return err
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if res.TreeSHA256 != sent.SHA256 || res.Entries != sent.Entries || res.Bytes != sent.Bytes {
-		return 0, errors.New("what arrived is not what was read")
+		return 0, 0, errors.New("what arrived is not what was read")
 	}
-	return sent.Bytes, nil
+	return sent.Bytes, changed, nil
 }
 
 // moveState sets columns of the move's row while it is open.
@@ -799,6 +896,18 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 	}
 	m, err := r.moveOfDeploy(ctx, tx, d, "running")
 	if err != nil {
+		return err
+	}
+	// A copy takes over nothing: no name, address, job or way back. Only the machine it now
+	// runs on has to be the confirmed one; the original may be gone.
+	if m.mode == modeCopy {
+		if err := samePin(ctx, tx, m.toServer, m.toPin); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'done', step = '', up_at = ?1, finished_at = ?1 WHERE id = ?2`, jobs.FormatTime(time.Now()), m.id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM spare_volumes WHERE service_id = ? AND reason = 'move'`, m.to)
 		return err
 	}
 	if err := samePins(ctx, tx, m); err != nil {
