@@ -623,7 +623,9 @@ func TestOpeningMySQL(t *testing.T) {
 // A range of everything is refused however it is written.
 func TestEveryoneIsNotAList(t *testing.T) {
 	for _, list := range [][]string{{"0.0.0.0/0"}, {"::/0"}, {"0.0.0.0/1", "128.0.0.0/1"}, {"8000::/1", "::/1"},
-		{"128.0.0.0/1", "0.0.0.0/2", "64.0.0.0/2", "192.0.2.1"}, {"10.0.0.0/8", "0.0.0.0/1", "128.0.0.0/1"}} {
+		{"128.0.0.0/1", "0.0.0.0/2", "64.0.0.0/2", "192.0.2.1"}, {"10.0.0.0/8", "0.0.0.0/1", "128.0.0.0/1"},
+		// All that can send from the internet.
+		{"0.0.0.0/1", "128.0.0.0/2", "192.0.0.0/3"}, {"2000::/3"}, {"2000::/4", "3000::/4"}} {
 		if _, err := portRanges(list); !errors.Is(err, errEveryone) || !strings.Contains(err.Error(), "public: true") {
 			t.Error(list, err)
 		}
@@ -631,7 +633,9 @@ func TestEveryoneIsNotAList(t *testing.T) {
 			t.Error("database", list, err)
 		}
 	}
-	for _, list := range [][]string{{"0.0.0.0/1"}, {"0.0.0.0/1", "128.0.0.0/2"}, {"128.0.0.0/1", "0.0.0.0/2"}, {"0.0.0.0/1", "8000::/1"}, {"255.255.255.255"}} {
+	for _, list := range [][]string{{"0.0.0.0/1"}, {"0.0.0.0/1", "128.0.0.0/2"}, {"128.0.0.0/1", "0.0.0.0/2"}, {"0.0.0.0/1", "8000::/1"}, {"255.255.255.255"},
+		// Some who can send are left out, and private ranges alone are nobody outside.
+		{"0.0.0.0/1", "128.0.0.0/2", "192.0.0.0/4"}, {"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"}, {"2000::/4"}, {"fd00::/8", "8000::/1"}} {
 		if _, err := portRanges(list); err != nil {
 			t.Error(list, err)
 		}
@@ -655,8 +659,8 @@ func TestASavedPortWithoutReadableVariablesIsNotRemoved(t *testing.T) {
 }
 
 // A database's removed port stays listed as the database's until its close is confirmed:
-// while the server still holds it, when it does not answer, and after a restart of
-// ServerDock.
+// while the server still holds it and when it does not answer. A restart of ServerDock
+// ends it: the new process holds no port.
 func TestAnUnconfirmedCloseOfADatabaseStaysListed(t *testing.T) {
 	a := newAccessRig(t)
 	a.open()
@@ -685,24 +689,38 @@ func TestAnUnconfirmedCloseOfADatabaseStaysListed(t *testing.T) {
 	entry("open", true)
 	a.fw.failWith(errGone)
 	entry("unknown", false)
-	// ServerDock starts again: it remembers no list and its forwarder holds nothing.
-	fw := &fakeForwarder{sendFails: true}
-	restart := func() {
-		a.r.StopPorts()
-		a.r.ports.sent = nil
-		a.r.enablePorts(fw)
+	// ServerDock starts again, also where nothing can be sent: the mark is gone, and with it
+	// the entry and what it refused.
+	a.r.StopPorts()
+	a.r.ports.sent = nil
+	if err := ForgetClosingMarks(t.Context(), a.st); err != nil {
+		t.Fatal(err)
 	}
-	restart()
-	entry("unknown", true)
-	fw.failWith(errGone)
-	entry("unknown", false)
-	// Confirmed: nothing is left.
-	fw.mu.Lock()
-	fw.sendFails, fw.fail = false, nil
-	fw.mu.Unlock()
-	a.apply()
+	a.r.enablePorts(&fakeForwarder{sendFails: true})
 	if out := list(); len(out.Ports) != 0 || !out.Answered {
 		t.Fatalf("%+v", out)
+	}
+	if open, err := DatabaseAccessOpen(t.Context(), a.st.R); err != nil || open {
+		t.Fatal("still counted as open:", err)
+	}
+}
+
+// Another app that takes the number before the close is confirmed is told of it.
+func TestAPortTakenDuringAnUnconfirmedCloseSaysSo(t *testing.T) {
+	a := newAccessRig(t)
+	a.open()
+	a.apply()
+	a.fw.mu.Lock()
+	a.fw.sendFails = true
+	a.fw.mu.Unlock()
+	must[DatabaseClosedOut](a.svcRig, "databases.close_access", m{"service": "p/db"})
+	a.create("p", "other", m{"container_port": 8080})
+	must[PortChangeOut](a.svcRig, "ports.set", m{"service": "p/other", "proto": "tcp", "public_port": 6000, "container_port": 9000, "public": true})
+	for _, service := range []string{"", "p/other"} {
+		out := must[PortsOut](a.svcRig, "ports.list", m{"service": service})
+		if len(out.Ports) != 1 || out.Ports[0].Service != "p/other" || !strings.Contains(out.Ports[0].Reason, "the last owner's close is not confirmed") {
+			t.Fatalf("%q: %+v", service, out)
+		}
 	}
 }
 

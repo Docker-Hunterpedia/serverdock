@@ -58,5 +58,6 @@ func TestGreet(t *testing.T) {
 			t.Errorf("%s: the target got %q", send, s)
 		}
 	}
-	eventually(t, "the refusal to be counted", func() bool { return count(m, resultNames[failedHandshake]) == 1 })
+	// The refused one, and the one that was passed on and never finished any TLS.
+	eventually(t, "both to be counted", func() bool { return count(m, resultNames[failedHandshake]) == 2 })
 }

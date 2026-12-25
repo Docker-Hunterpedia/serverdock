@@ -108,11 +108,23 @@ func portRanges(list []string) ([]string, error) {
 		}
 		out = append(out, p.Masked().String())
 	}
-	if coversAll(out, netip.IPv4Unspecified()) || coversAll(out, netip.IPv6Unspecified()) {
+	// What cannot send from the internet is not somebody left out.
+	rest := append(slices.Clone(out), neverPublic...)
+	if coversAll(rest, netip.IPv4Unspecified()) || coversAll(rest, netip.IPv6Unspecified()) {
 		return nil, errEveryone
 	}
 	slices.Sort(out)
 	return slices.Compact(out), nil
+}
+
+// neverPublic are the ranges no sender on the internet has: the special-purpose ones of
+// RFC 6890 and multicast and above for IPv4, and all of IPv6 outside global unicast,
+// 2000::/3.
+var neverPublic = []string{
+	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+	"192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16", "198.18.0.0/15", "198.51.100.0/24",
+	"203.0.113.0/24", "224.0.0.0/3",
+	"::/3", "4000::/2", "8000::/1",
 }
 
 // coversAll reports that the masked ranges of the family of zero leave no address out.
@@ -379,6 +391,12 @@ func (d *svcDeps) closingDatabases(ctx context.Context, service string, list []P
 		var id int64
 		if err := rows.Scan(&id, &x.Service, &x.PublicPort); err != nil {
 			return nil, err
+		}
+		// Another app may have the number already: its entry says so, in every list.
+		for i := range list {
+			if p := &list[i]; p.Proto == x.Proto && p.PublicPort == x.PublicPort && p.Service != x.Service {
+				p.Reason = strings.TrimPrefix(p.Reason+"; the last owner's close is not confirmed", "; ")
+			}
 		}
 		if service == "" || x.Service == service {
 			ids, marks = append(ids, id), append(marks, x)

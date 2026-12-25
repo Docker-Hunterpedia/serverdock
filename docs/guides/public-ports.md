@@ -47,7 +47,10 @@ rights, and any account whose host part fits, such as `'x'@'172.%'`. A short pas
 an account still passes the check, so give every account a long one, or remove it.
 
 A database port takes 20 connections in all, and 10 from one address: visitors behind one
-shared address share those 10.
+shared address share those 10. A connection has 10 seconds to set up TLS, for MySQL until the
+server has answered the sign-in, and only 2 from one address (5 on one port) may be doing that
+at the same moment. A client that opens many connections at once has some refused and must try
+again.
 
 While access is open:
 
