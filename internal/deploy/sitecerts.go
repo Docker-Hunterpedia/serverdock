@@ -2,14 +2,8 @@ package deploy
 
 import (
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/x509"
 	"database/sql"
-	"encoding/pem"
 	"errors"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -188,39 +182,13 @@ func (d *svcDeps) siteRequest(ctx context.Context, in SiteCertRequestIn) (SiteCe
 	return SiteCertRequestOut{Server: server, CSR: clean, Name: cur.Name}, nil
 }
 
-// oidSAN is the extension of the alternative names.
-const oidSAN = "2.5.29.17"
-
-// checkSiteRequest reads a server's signing request: a P-256 key, a good signature, exactly
-// the one name and nothing else that an authority might copy. The panel's own encoding of
-// it is what is shown.
+// checkSiteRequest bounds a server's signing request and takes only the one a server makes
+// (domains.CheckSiteCSR).
 func checkSiteRequest(csr, host string) (string, error) {
-	b, rest := pem.Decode([]byte(csr))
-	if len(csr) > agent.MaxSiteCertRequestResult || b == nil || b.Type != "CERTIFICATE REQUEST" || len(b.Headers) != 0 || strings.TrimSpace(string(rest)) != "" {
-		return "", errors.New("it is not one signing request")
+	if len(csr) > agent.MaxSiteCertRequestResult {
+		return "", errors.New("it is too large")
 	}
-	r, err := x509.ParseCertificateRequest(b.Bytes)
-	if err != nil || r.CheckSignature() != nil {
-		return "", errors.New("it cannot be read or its signature is wrong")
-	}
-	if k, ok := r.PublicKey.(*ecdsa.PublicKey); !ok || k.Curve != elliptic.P256() {
-		return "", errors.New("its key is not the expected kind")
-	}
-	if !slices.Equal(r.DNSNames, []string{host}) || len(r.IPAddresses)+len(r.EmailAddresses)+len(r.URIs) != 0 {
-		return "", errors.New("it asks for another name")
-	}
-	for _, e := range r.Extensions {
-		if e.Id.String() != oidSAN {
-			return "", errors.New("it asks for more than a name")
-		}
-	}
-	// The subject is empty or the name, and nothing else.
-	for _, n := range r.Subject.Names {
-		if v, ok := n.Value.(string); !ok || n.Type.String() != "2.5.4.3" || v != host {
-			return "", errors.New("its subject names something else")
-		}
-	}
-	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: r.Raw})), nil
+	return domains.CheckSiteCSR(csr, host)
 }
 
 func (d *svcDeps) siteInstall(ctx context.Context, in SiteCertInstallIn) (DomainChangeOut, error) {

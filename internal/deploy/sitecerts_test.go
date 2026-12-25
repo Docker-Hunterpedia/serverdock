@@ -339,3 +339,42 @@ func TestSiteCertificateOnARolledBackAgent(t *testing.T) {
 		t.Fatalf("%+v", ds)
 	}
 }
+
+// The server lost a certificate's file: the rest of its routes still apply, and the panel
+// says that this one is not installed.
+func TestSiteCertificateLostOnItsServer(t *testing.T) {
+	g := newRemoteDomRig(t)
+	sites := proxy.OpenSiteCerts(t.TempDir(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	g.box.extra = siteAgentOps(sites)
+	var lost atomic.Bool
+	const host = "app.example.org"
+	apply := g.box.handlers()[agent.OpProxyApply]
+	g.box.extra[agent.OpProxyApply] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+		res, err := apply(ctx, raw, out)
+		if r, ok := res.(agentops.ApplyResult); ok && lost.Load() {
+			r.NoCert = []string{host, "not-sent.example.org"}
+			return r, err
+		}
+		return res, err
+	}
+	g.box.caps = []string{agent.CapDeploy, agent.CapProxy, agent.CapSiteCerts}
+	g.start(t, "web1")
+	if _, err := g.call("domains.add", m{"service": "shop/api", "name": host}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := g.call("certificates.site_request", m{"name": host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.call("certificates.site_install", m{"name": host, "chain_pem": signSite(t, out.(SiteCertRequestOut).CSR, time.Now(), nil)}); err != nil {
+		t.Fatal(err)
+	}
+	lost.Store(true)
+	if _, err := g.call("domains.add", m{"service": "shop/api", "name": "second.example.org"}); err != nil {
+		t.Fatal(err)
+	}
+	c, ok, err := g.ds.GetSiteCert(context.Background(), host)
+	if err != nil || !ok || c.State != "failed" || c.Chain != "" || c.Reason == "" {
+		t.Fatalf("%+v %v", c, err)
+	}
+}

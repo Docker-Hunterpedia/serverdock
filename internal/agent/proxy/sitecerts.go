@@ -8,7 +8,6 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -37,6 +36,8 @@ const (
 	// MaxSiteCerts is the most names one server holds keys for.
 	MaxSiteCerts = 256
 	siteDir      = "site-certs"
+	// waitingKeyAge is how long a key waits for its certificate.
+	waitingKeyAge = 90 * 24 * time.Hour
 )
 
 // siteMap is the installed certificates by exact name. Uploads (certMap) come first.
@@ -99,6 +100,26 @@ type SiteCerts struct {
 	mu  sync.Mutex // one op at a time on the files
 }
 
+// sweep removes what no certificate will come for: a temporary file a kill left, which may
+// hold a key (only at open, when no write runs), and a waiting key older than waitingKeyAge.
+// It runs at open and at a request, never on a timer.
+func (s *SiteCerts) sweep(temporary bool) {
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		old := false
+		if strings.HasSuffix(e.Name(), ".next") {
+			info, err := e.Info()
+			old = err == nil && s.now().Sub(info.ModTime()) > waitingKeyAge
+		}
+		if old || temporary && strings.HasPrefix(e.Name(), ".tmp-") {
+			_ = os.Remove(filepath.Join(s.dir, e.Name())) // tried again at the next open
+		}
+	}
+}
+
 // OpenSiteCerts reads the certificates under data into the map. It is called before the
 // saved routes are applied, so a restart without the panel serves them. A file that cannot
 // be read is logged by its file name and left out.
@@ -106,6 +127,7 @@ func OpenSiteCerts(data string, log *slog.Logger) *SiteCerts {
 	s := &SiteCerts{dir: filepath.Join(data, siteDir), now: time.Now}
 	siteMap.Store(nil)
 	staleSites.Store(nil)
+	s.sweep(true)
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -175,6 +197,7 @@ func (s *SiteCerts) Request(host string) (string, error) {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return "", err
 	}
+	s.sweep(false)
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return "", err
@@ -198,11 +221,7 @@ func (s *SiteCerts) Request(host string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req := &x509.CertificateRequest{DNSNames: []string{host}}
-	if len(host) <= 64 { // the limit of a common name
-		req.Subject = pkix.Name{CommonName: host}
-	}
-	csr, err := x509.CreateCertificateRequest(rand.Reader, req, key)
+	csr, err := x509.CreateCertificateRequest(rand.Reader, domains.SiteCSRTemplate(host), key)
 	if err != nil {
 		return "", err
 	}

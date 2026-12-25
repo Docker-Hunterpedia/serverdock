@@ -1072,6 +1072,19 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	r.statusMu.Lock()
 	r.failed = failed
 	r.statusMu.Unlock()
+	if r.server != "" && len(res.NoCert) > 0 { // plan 0046 D: it holds no certificate for these
+		// Only names this list sent as uploaded: an agent names nothing else.
+		for _, name := range res.NoCert {
+			i := slices.Index(part.uploaded, name)
+			if i < 0 {
+				continue
+			}
+			part.uploaded = slices.Delete(slices.Clone(part.uploaded), i, i+1)
+			if err := d.cfg.Store.LoseSiteCert(context.WithoutCancel(ctx), r.server, name); err != nil {
+				r.log.Warn("a lost certificate could not be recorded", "name", name, "err", err.Error())
+			}
+		}
+	}
 	d.mu.Lock()
 	d.configErr = res.ConfigError
 	if res.ConfigError == "" {
