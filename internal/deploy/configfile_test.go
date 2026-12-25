@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -905,5 +906,53 @@ func TestADomainAddedBeforeThePortlessDeployRuns(t *testing.T) {
 	}
 	if status != StatusFailed || code != CodePolicy || !strings.Contains(reason, "this version names no port") {
 		t.Fatalf("%s %s %q", status, code, reason)
+	}
+}
+
+// The routes send to the saved port when a version names none, so such a version is as good
+// as any while a port is saved.
+func TestASavedPortServesAPortlessVersion(t *testing.T) {
+	g := newGitRig(t)
+	mustExec(t, g.st, `UPDATE services SET container_port = NULL, health_kind = 'running'`)
+	if err := g.build(""); err != nil {
+		t.Fatal(err)
+	}
+	goLive(t, g.svcRig, "web", 1)
+	mustExec(t, g.st, `UPDATE services SET container_port = 8080`)
+	mustExec(t, g.st, `INSERT INTO domains(name, kind, service_id, cert_source, created_at) SELECT 'w.example.com', 'app', id, 'acme', 'x' FROM services`)
+	if _, err := callAs[DeployOut](g.svcRig, adminTok, "services.redeploy", m{"service": "p/web"}); err != nil {
+		t.Fatalf("redeploy: %v", err)
+	}
+	goLive(t, g.svcRig, "web", 2)
+	if _, err := callAs[DeployOut](g.svcRig, adminTok, "services.rollback", m{"service": "p/web", "to": 1}); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+}
+
+// A domain added while a portless version is checked: the switch refuses it.
+func TestADomainAddedDuringTheHealthCheckStopsTheSwitch(t *testing.T) {
+	g := newRRig(t)
+	svc := g.service("late")
+	mustExec(t, g.st, `UPDATE services SET container_port = NULL, health_kind = 'running' WHERE id = ?`, svc)
+	worker := func(s *Snapshot) {
+		s.ContainerPort, s.Health = 0, SnapHealth{Kind: "running", TimeoutS: 5, Passes: 1}
+	}
+	g.start(false)
+	first, job := g.deploy(svc, worker)
+	g.wait(job)
+	mustExec(t, g.st, fmt.Sprintf(`CREATE TRIGGER late_domain AFTER UPDATE OF stage ON deploys WHEN NEW.stage = 'health' BEGIN
+		INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES ('late.example.com', 'app', %d, 'acme', 'x'); END`, svc))
+	second, job := g.deploy(svc, worker)
+	g.wait(job)
+	var status, code, reason, safe string
+	if err := g.st.R.QueryRow(`SELECT status, ifnull(reason_code, ''), ifnull(reason, ''), ifnull(app_safe, '') FROM deploys WHERE id = ?`, second).Scan(&status, &code, &reason, &safe); err != nil {
+		t.Fatal(err)
+	}
+	if status != StatusFailed || code != CodePolicy || !strings.Contains(reason, "this version names no port") || safe != AppSafeYes {
+		t.Fatalf("%s %s %q %s", status, code, reason, safe)
+	}
+	var active int64
+	if err := g.st.R.QueryRow(`SELECT active_deploy_id FROM services WHERE id = ?`, svc).Scan(&active); err != nil || active != first {
+		t.Fatalf("live: %d %v, want %d", active, err, first)
 	}
 }
