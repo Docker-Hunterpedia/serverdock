@@ -45,6 +45,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
+	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
 	"github.com/Docker-Hunterpedia/serverdock/internal/volumes"
 	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 )
@@ -200,6 +201,8 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
+	terminal.RegisterActions(reg, terminal.New(terminal.Config{DB: st, Registry: &terminal.Registry{}, Now: now, Log: slogDiscard(),
+		Target: func(context.Context, string, string) (int64, string, error) { return 0, "", actions.NotFound("no such service") }}))
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
 	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Now: now})
@@ -356,6 +359,10 @@ func validInput(name string) string {
 		return `{"service":"p/x","backup":1}`
 	case "volumes.accept_copy":
 		return `{"service":"p/x","backup":1}`
+	case "terminal.open":
+		return `{"service":"p/x"}`
+	case "terminal.end":
+		return `{"id":"abcdefghijklmnopqrstuvwx"}`
 	case "host.updates_upgrade":
 		return `{"list_sha256":"` + strings.Repeat("ab", 32) + `"}`
 	case "attention.dismiss":
@@ -653,6 +660,8 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 429
 					case "domains.check", "certificates.get", "databases.access_ca":
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
+					case "terminal.open", "terminal.end":
+						want = 404 // the fixture's target finds no container, and there is no such terminal
 					case "ports.activity":
 						want = 404 // the fixture has no forwarded port
 					case "certificates.inspect":
