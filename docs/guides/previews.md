@@ -24,7 +24,9 @@ Each commit of a preview gets one commit status, named "ServerDock preview": pen
 `previews.compose_diff` (`{"project": "shop", "number": 7}`) compares the Compose file at the preview's commit with what was last applied to the project, or, where no file was ever applied, with the settings of its services. Members and administrators can ask, and API tokens with write access; AI clients cannot. Each call is in the audit log.
 
 - It lists the services that are added, removed or changed, with the old and new image, command, ports, volumes, limits and health check. Ports of the server and mounts are marked: production would get them.
-- Of a variable you see the name and whether its value differs, never a value. A command or another text that holds a value of a variable, or that looks like it holds a password, is not shown either.
+- Of a variable you see the name, as the file or the app writes it, and whether its value differs, never a value.
+- A command, entrypoint, health check or working directory that looks like it holds a password is not shown. An old one is also held back when it holds a stored value. This recognises common forms only: a text **may still show one**, so put passwords in variables.
+- A long text shows its start and its end, and says that it was cut: look at the file.
 - A setting that the file takes from a variable without a default is listed as not compared.
 - The texts are written by whoever opened the pull request. Read them as such.
 - Nothing is fetched or built to answer. Of a fork's pull request there is nothing to show until its commit is approved and its file has been read; look at the change at your Git host before you approve.

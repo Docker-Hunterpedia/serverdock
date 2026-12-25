@@ -56,6 +56,15 @@ func (o ComposeDiffOut) no(reason string) (ComposeDiffOut, error) {
 	return o, nil
 }
 
+// readCommit is the audit row's: the commit of the file that is compared.
+func (d Deps) readCommit(in NumberIn) map[string]any {
+	var sha string
+	if d.DB.R.QueryRow(`SELECT ifnull(read_sha, '') FROM previews WHERE base_project = ? AND number = ?`, in.Project, in.Number).Scan(&sha) != nil || sha == "" {
+		return nil
+	}
+	return map[string]any{"commit": sha}
+}
+
 func (d Deps) composeDiff(ctx context.Context, reg *actions.Registry, c actions.Call, in NumberIn) (ComposeDiffOut, error) {
 	out := ComposeDiffOut{Project: in.Project, Number: in.Number}
 	if d.Box == nil {

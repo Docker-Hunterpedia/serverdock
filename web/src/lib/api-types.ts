@@ -6555,14 +6555,24 @@ export interface components {
                         change: string;
                         /** @description image, command, entrypoint, user, working_dir, container_port, public_port, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, init, shm_mb, healthcheck, replicas, env or volume */
                         field: string;
-                        /** @description the values differ and are not shown: always for env */
+                        /** @description of env: values are never shown */
                         hidden?: boolean;
                         /** @description a port of the server, or a mount, that production gets */
                         host?: boolean;
-                        /** @description of env the variable's name, of volume the path in the container */
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
                         name?: string;
                         new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
                         old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
                     }[];
                     /** @description the service's name */
                     service: string;
@@ -11141,14 +11151,24 @@ export interface components {
                         change: string;
                         /** @description image, command, entrypoint, user, working_dir, container_port, public_port, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, init, shm_mb, healthcheck, replicas, env or volume */
                         field: string;
-                        /** @description the values differ and are not shown: always for env */
+                        /** @description of env: values are never shown */
                         hidden?: boolean;
                         /** @description a port of the server, or a mount, that production gets */
                         host?: boolean;
-                        /** @description of env the variable's name, of volume the path in the container */
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
                         name?: string;
                         new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
                         old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
                     }[];
                     /** @description the service's name */
                     service: string;
@@ -19540,14 +19560,24 @@ export interface components {
                         change: string;
                         /** @description image, command, entrypoint, user, working_dir, container_port, public_port, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, init, shm_mb, healthcheck, replicas, env or volume */
                         field: string;
-                        /** @description the values differ and are not shown: always for env */
+                        /** @description of env: values are never shown */
                         hidden?: boolean;
                         /** @description a port of the server, or a mount, that production gets */
                         host?: boolean;
-                        /** @description of env the variable's name, of volume the path in the container */
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
                         name?: string;
                         new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
                         old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
                     }[];
                     /** @description the service's name */
                     service: string;

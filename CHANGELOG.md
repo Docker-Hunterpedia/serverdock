@@ -5,7 +5,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ## Unreleased
 
 ### Added
-- **What a Compose file changes.** `compose.check` now answers, and `previews.compose_diff` answers for the Compose file of a pull request's preview: services added, removed and changed, with old and new image, command, ports, volumes, limits and health check. Of variables only the names are shown, and a text that holds the value of a variable or a password is left out.
+- **What a Compose file changes.** `compose.check` now answers, and `previews.compose_diff` answers for the Compose file of a pull request's preview: services added, removed and changed, with old and new image, command, ports, volumes, limits and health check. Of variables only the names are shown, and a command that looks as if it held a password is left out (this recognises common forms, not every one).
 
 ### Security
 - **A refused webhook delivery can be sent again only 20 times an hour.** A signed push from GitLab, Gitea or Bitbucket whose build was refused could be sent again without end, and every try added to the audit log. After 20 in an hour for one hook, sending the same push again is answered "already received" for up to 72 hours; a build by hand still works. Refused deliveries take nothing from the limit of new pushes.

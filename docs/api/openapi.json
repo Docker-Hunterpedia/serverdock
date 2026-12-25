@@ -4618,7 +4618,7 @@
                             "type": "string"
                           },
                           "hidden": {
-                            "description": "the values differ and are not shown: always for env",
+                            "description": "of env: values are never shown",
                             "type": "boolean"
                           },
                           "host": {
@@ -4626,14 +4626,34 @@
                             "type": "boolean"
                           },
                           "name": {
-                            "description": "of env the variable's name, of volume the path in the container",
+                            "description": "of env the variable's name as the file or the app writes it, of volume the path in the container",
                             "type": "string"
                           },
                           "new": {
                             "type": "string"
                           },
+                          "new_cut": {
+                            "description": "new is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "new_hidden": {
+                            "description": "the new text looks as if it held a password and is not shown",
+                            "type": "boolean"
+                          },
                           "old": {
                             "type": "string"
+                          },
+                          "old_cut": {
+                            "description": "old is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "old_hidden": {
+                            "description": "the old text may hold a password or a stored value and is not shown",
+                            "type": "boolean"
+                          },
+                          "unshown": {
+                            "description": "old and new are shown alike: they differ in characters or in a part that is not shown",
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -19223,7 +19243,7 @@
                             "type": "string"
                           },
                           "hidden": {
-                            "description": "the values differ and are not shown: always for env",
+                            "description": "of env: values are never shown",
                             "type": "boolean"
                           },
                           "host": {
@@ -19231,14 +19251,34 @@
                             "type": "boolean"
                           },
                           "name": {
-                            "description": "of env the variable's name, of volume the path in the container",
+                            "description": "of env the variable's name as the file or the app writes it, of volume the path in the container",
                             "type": "string"
                           },
                           "new": {
                             "type": "string"
                           },
+                          "new_cut": {
+                            "description": "new is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "new_hidden": {
+                            "description": "the new text looks as if it held a password and is not shown",
+                            "type": "boolean"
+                          },
                           "old": {
                             "type": "string"
+                          },
+                          "old_cut": {
+                            "description": "old is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "old_hidden": {
+                            "description": "the old text may hold a password or a stored value and is not shown",
+                            "type": "boolean"
+                          },
+                          "unshown": {
+                            "description": "old and new are shown alike: they differ in characters or in a part that is not shown",
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -44554,7 +44594,7 @@
                             "type": "string"
                           },
                           "hidden": {
-                            "description": "the values differ and are not shown: always for env",
+                            "description": "of env: values are never shown",
                             "type": "boolean"
                           },
                           "host": {
@@ -44562,14 +44602,34 @@
                             "type": "boolean"
                           },
                           "name": {
-                            "description": "of env the variable's name, of volume the path in the container",
+                            "description": "of env the variable's name as the file or the app writes it, of volume the path in the container",
                             "type": "string"
                           },
                           "new": {
                             "type": "string"
                           },
+                          "new_cut": {
+                            "description": "new is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "new_hidden": {
+                            "description": "the new text looks as if it held a password and is not shown",
+                            "type": "boolean"
+                          },
                           "old": {
                             "type": "string"
+                          },
+                          "old_cut": {
+                            "description": "old is only the start and the end of the text",
+                            "type": "boolean"
+                          },
+                          "old_hidden": {
+                            "description": "the old text may hold a password or a stored value and is not shown",
+                            "type": "boolean"
+                          },
+                          "unshown": {
+                            "description": "old and new are shown alike: they differ in characters or in a part that is not shown",
+                            "type": "boolean"
                           }
                         },
                         "required": [

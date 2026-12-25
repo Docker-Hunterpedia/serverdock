@@ -958,6 +958,8 @@ func Register(r *actions.Registry, d Deps) {
 		// "The value differs" answers a guess, so reading leaves a trace.
 		Risk: actions.RiskRead, Scope: actions.ScopeWrite, AuditRead: true,
 		Target: func(in NumberIn) string { return in.name() },
+		// Which file was read, so that a row of guesses can be seen.
+		AuditExtra: d.readCommit,
 		Execute: func(ctx context.Context, c actions.Call, in NumberIn) (ComposeDiffOut, error) {
 			return d.composeDiff(ctx, r, c, in)
 		},

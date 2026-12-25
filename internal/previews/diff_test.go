@@ -78,8 +78,8 @@ func TestComposeDiffOfAPreview(t *testing.T) {
 	if _, err := diff(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeWrite)); err != nil {
 		t.Fatal(err)
 	}
-	var rows int
-	if err := g.st.R.QueryRowContext(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'previews.compose_diff'`).Scan(&rows); err != nil || rows == 0 {
-		t.Fatalf("%d audit rows, %v", rows, err)
+	var args string
+	if err := g.st.R.QueryRowContext(context.Background(), `SELECT ifnull(group_concat(args_json), '') FROM audit_log WHERE action = 'previews.compose_diff'`).Scan(&args); err != nil || !strings.Contains(args, sha) {
+		t.Fatalf("the audit rows do not name the commit: %s %v", args, err)
 	}
 }
