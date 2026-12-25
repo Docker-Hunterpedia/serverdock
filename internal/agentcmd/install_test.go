@@ -343,7 +343,7 @@ func TestInstallKeepsTheDockerPage(t *testing.T) {
 			t.Fatalf("%q: %d %s", page, code, f.out.String())
 		}
 		flags, _ := ParseEnv(f.read(t, EnvFile))
-		if got := dockerPageOf(flags); got != want || strings.Count(flags, "--docker-page") > 1 {
+		if got := flagOf(flags, "docker-page"); got != want || strings.Count(flags, "--docker-page") > 1 {
 			t.Fatalf("%q: %q", page, flags)
 		}
 		o.TokenFile, f.jcalls = "", 0
@@ -352,8 +352,29 @@ func TestInstallKeepsTheDockerPage(t *testing.T) {
 	run("view", "view")
 	run("", "view")
 	run("own", "")
-	if got := dockerPageOf("--server x --docker-page clean"); got != "clean" {
+	if got := flagOf("--server x --docker-page clean", "docker-page"); got != "clean" {
 		t.Errorf("by hand: %q", got)
+	}
+	// Another hub's certificate authority: what was allowed for the old one does not carry over.
+	for _, was := range []string{"view", "clean"} {
+		run(was, was)
+		if !strings.Contains(f.out.String(), "Docker page: "+was+" (as asked)") {
+			t.Errorf("not said: %s", f.out.String())
+		}
+		f.out.Reset()
+		run("", was)
+		if !strings.Contains(f.out.String(), "Docker page: "+was+" (kept from the last install)") {
+			t.Errorf("not said: %s", f.out.String())
+		}
+		f.out.Reset()
+		same := o.CAFingerprint
+		o.CAFingerprint = "sha256:" + strings.Repeat("cd", 32)
+		run("", "")
+		if !strings.Contains(f.out.String(), "Docker page: own. The last install allowed "+was) {
+			t.Errorf("not said: %s", f.out.String())
+		}
+		f.out.Reset()
+		o.CAFingerprint = same
 	}
 	o.DockerPage = "all"
 	if err := o.Validate(Shape{}); err == nil {

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 )
 
@@ -72,11 +73,30 @@ func (p *pulledSet) all() []string {
 	return slices.Clone(p.ids)
 }
 
-// drop forgets an image that was removed: one that comes back was brought by somebody else.
-func (p *pulledSet) drop(id string) error {
+// forgetGone drops from the list the pulled images Docker no longer has: root removed them, and
+// one that comes back was brought by somebody else. The list is read before Docker's, so an
+// image pulled meanwhile is not looked for.
+func (h *handlers) forgetGone(ctx context.Context) {
+	was := h.own.all()
+	if len(was) == 0 {
+		return
+	}
+	now, known := h.imagesBefore(ctx)
+	if !known {
+		return
+	}
+	if gone := slices.DeleteFunc(was, func(id string) bool { return now[id] }); len(gone) > 0 {
+		if err := h.own.drop(gone...); err != nil {
+			h.Log.Warn("the list of pulled images could not be saved", "err", agent.CleanText(err.Error(), 128))
+		}
+	}
+}
+
+// drop forgets images that were removed: one that comes back was brought by somebody else.
+func (p *pulledSet) drop(ids ...string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.ids = slices.DeleteFunc(slices.Clone(p.ids), func(x string) bool { return x == id })
+	p.ids = slices.DeleteFunc(slices.Clone(p.ids), func(x string) bool { return slices.Contains(ids, x) })
 	if p.path == "" {
 		return nil
 	}

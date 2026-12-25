@@ -38,7 +38,7 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 		// Plan 0046 C: the Docker page and the clean-up of an enrolled server. The agent limits
 		// them by --docker-page, which only root on that server sets; until it does that, it
 		// serves none of them.
-		OpImageList, OpImageRemove, OpDiskUsage, OpDockerInventory, OpDockerVolumeSizes, OpDockerPrunePreview, OpDockerRemove,
+		OpImageRemove, OpDiskUsage, OpDockerInventory, OpDockerVolumeSizes, OpDockerPrunePreview, OpDockerRemove,
 		// Plan 0046 D: a key made on the server and the chain signed for it; no key moves.
 		OpSiteCertRequest, OpSiteCertInstall} {
 		want[n] = true

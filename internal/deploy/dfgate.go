@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"strings"
 	"sync"
 )
 
@@ -12,6 +13,27 @@ import (
 type DFGate struct {
 	once sync.Once
 	ch   chan struct{}
+
+	mu      sync.Mutex
+	servers map[string]*DFGate // one slot for each enrolled server that was read
+}
+
+// For is the gate of an enrolled server, so that a slow one holds no slot but its own; "" is
+// this server's. A nil gate stays nil.
+func (g *DFGate) For(server string) *DFGate {
+	if g == nil || server == "" {
+		return g
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	k := strings.ToLower(server)
+	if g.servers == nil {
+		g.servers = map[string]*DFGate{}
+	}
+	if g.servers[k] == nil {
+		g.servers[k] = &DFGate{}
+	}
+	return g.servers[k]
 }
 
 func (g *DFGate) slot() chan struct{} {

@@ -4,7 +4,11 @@
 // foreign objects. Nothing here runs unless a page asks.
 package dockerview
 
-import "time"
+import (
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+)
 
 // Classes of "Managed by" (D6).
 const (
@@ -135,7 +139,7 @@ type InventoryIn struct {
 }
 
 // Validate implements actions.Validator.
-func (in InventoryIn) Validate() error { return validServer(in.Server) }
+func (in InventoryIn) Validate() error { return deploy.ValidServerName(in.Server) }
 
 // SizesIn is the input of docker.volume_sizes.
 type SizesIn struct {
@@ -143,4 +147,4 @@ type SizesIn struct {
 }
 
 // Validate implements actions.Validator.
-func (in SizesIn) Validate() error { return validServer(in.Server) }
+func (in SizesIn) Validate() error { return deploy.ValidServerName(in.Server) }
