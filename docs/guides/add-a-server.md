@@ -89,6 +89,23 @@ Settings › Servers shows it as **Connected**.
 - A **takeover alert** (two live connections with one certificate, or a certificate that was replaced still in use) pauses renewals for that server for 24 hours. Treat it as a possible stolen key; if in doubt, revoke the server.
 - A new connection from a new address is shown on the page as information only.
 
+## Take a server out of service
+
+1. **Move or delete its apps.** An app can be moved to another server from its Settings. A project without apps still counts: delete it.
+2. **Point other things elsewhere**, if they use it: the default builder (Settings), the server of previews, and a Cloudflare tunnel (remove it on the server's page).
+3. **Revoke** it (above). Delete the DNS records that point at it, when the panel offers to: a name may otherwise keep pointing at an address that a stranger gets next.
+4. **On that machine**, stop the agent and remove its files, as root:
+
+   ```sh
+   systemctl disable --now serverdock-agent
+   rm -rf /etc/systemd/system/serverdock-agent.service /etc/serverdock-agent /var/lib/serverdock-agent
+   systemctl daemon-reload
+   userdel serverdock-agent
+   ```
+
+   Its containers, volumes and images stay: `docker ps -a`, `docker volume ls`. Remove what you no longer want by hand, after you have the data you need. The keys of its certificates are in the agent's data and go with the folder.
+5. **Remove** the server from the list with the button on its page. It takes a fresh two-factor code and the server's name. It is refused, by name, while anything still points to the server. The history of deploys and builds keeps the name.
+
 ## When it fails
 
 | Message | What to do |

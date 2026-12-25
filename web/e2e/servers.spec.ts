@@ -286,6 +286,58 @@ test.describe('Servers', () => {
 		await expect(page.getByTestId('reenroll-clears')).toContainText('Could not read the registries');
 	});
 
+	test('Remove is offered for a revoked server only, wants its name, and names what went with it', async ({ page, server, admin }) => {
+		await mockAction(page, 'servers.get', detail());
+		await mockAction(page, 'services.list', { services: [] });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/web-2`);
+		await expect(page.getByRole('button', { name: 'Revoke web-2' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Remove web-2' })).toHaveCount(0);
+
+		await mockAction(page, 'servers.get', detail({ state: 'revoked', status: 'revoked', connected: false, apps: [] }));
+		let calls = 0;
+		await page.route('**/api/v1/actions/servers.remove', (r) => {
+			// The first call has no fresh code.
+			if (++calls === 1) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'fresh two-factor confirmation required' } }) });
+			expect(r.request().headers()['sd-confirm']).toBe('web-2');
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { name: 'web-2', lost_tunnels: ['sd-old (cf-1)'] } }) });
+		});
+		await page.route('**/api/v1/auth/reauth', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: {} }) }));
+		await page.reload();
+		const open = page.getByRole('button', { name: 'Remove web-2' });
+		await open.click();
+		const dialog = page.getByRole('dialog', { name: 'Remove web-2?' });
+		await expect(dialog).toContainText('Its containers, volumes and certificate keys stay on it.');
+		await expectNoAxeViolations(page);
+		await page.keyboard.press('Escape');
+		await expect(open).toBeFocused();
+		await expect(page.getByRole('status').filter({ hasText: 'web-2 was not removed.' })).toHaveCount(1);
+		expect(calls).toBe(0);
+		await open.click();
+		await dialog.getByLabel('Type web-2 to confirm').fill('web-2');
+		await dialog.getByRole('button', { name: 'Remove web-2' }).click();
+		const code = page.getByRole('dialog').filter({ has: page.getByLabel(/code/i) });
+		await code.getByLabel(/code/i).fill('123456');
+		await code.getByRole('button', { name: 'Remove web-2' }).click();
+		await expect(page.getByRole('heading', { level: 1, name: 'web-2 was removed' })).toBeVisible();
+		await expect(page.getByText('sd-old (cf-1)')).toBeVisible();
+		await expect(page.getByText('They may still exist at Cloudflare')).toBeVisible();
+		await expectNoAxeViolations(page);
+	});
+
+	test('A refused removal says what is in the way', async ({ page, server, admin }) => {
+		await mockAction(page, 'servers.get', detail({ state: 'revoked', status: 'revoked', connected: false, apps: [] }));
+		await mockAction(page, 'services.list', { services: [] });
+		await mockActionError(page, 'servers.remove', 409, 'conflict', 'servers.remove: web-2 cannot be removed yet. Projects: shop (move or delete them).');
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/web-2`);
+		await page.getByRole('button', { name: 'Remove web-2' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Remove web-2?' });
+		await dialog.getByLabel('Type web-2 to confirm').fill('web-2');
+		await dialog.getByRole('button', { name: 'Remove web-2' }).click();
+		await expect(page.getByRole('alert').filter({ hasText: 'web-2 was not removed' })).toContainText('Projects: shop (move or delete them)');
+	});
+
 	test('Revoke names the projects on the server and reports what happened', async ({ page, server, admin }) => {
 		let revoked = false;
 		await page.route('**/api/v1/actions/servers.get', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: revoked ? detail({ state: 'revoked', status: 'revoked', connected: false }) : detail() }) }));
