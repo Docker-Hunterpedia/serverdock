@@ -10,11 +10,7 @@ import (
 func TestPinnedReadScopes(t *testing.T) {
 	e := newEnv(t)
 	for name, p := range pinnedReads {
-		d := Def[in, string]{Risk: RiskRead, Scope: p.scope, Sensitive: p.sensitive}
-		if p.sensitive { // a sensitive action names what it is about
-			d.Target = func(i in) string { return i.Name }
-		}
-		e.add(name, d)
+		e.add(name, pinnedDef(RiskRead, p))
 	}
 	may := func(a Actor, name string) bool {
 		t.Helper()
@@ -24,7 +20,9 @@ func TestPinnedReadScopes(t *testing.T) {
 		}
 		return err == nil
 	}
-	admin := []string{"backups.targets", "databases.upgrade_check", "terminal.list", "explorer.tables"}
+	admin := []string{"backups.targets", "databases.upgrade_check"}
+	// Plan 0047: the list of terminals and a database's tables are for a signed-in admin only.
+	session := []string{"terminal.list", "explorer.tables"}
 	read := []string{"volumes.list", "volumes.backups"}
 	// Plan 0047: rows and keys are sensitive, so only a person with a fresh second factor.
 	secret := []string{"explorer.rows", "explorer.keys", "explorer.key"}
@@ -43,7 +41,7 @@ func TestPinnedReadScopes(t *testing.T) {
 			}
 		}
 	}
-	if len(pinnedReads) != len(admin)+len(read)+len(secret) {
+	if len(pinnedReads) != len(admin)+len(session)+len(read)+len(secret) {
 		t.Fatalf("pinned: %v", pinnedReads)
 	}
 	for _, c := range []struct {
@@ -65,19 +63,83 @@ func TestPinnedReadScopes(t *testing.T) {
 				t.Errorf("%s, %s: %v", c.who, n, got)
 			}
 		}
+		for _, n := range session {
+			if got := may(c.actor, n); got != (c.who == "an admin") {
+				t.Errorf("%s, %s: %v", c.who, n, got)
+			}
+		}
 		for _, n := range read {
 			if got := may(c.actor, n); got != c.read {
 				t.Errorf("%s, %s: %v", c.who, n, got)
 			}
 		}
 	}
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Error("backups.targets was registered with read scope")
-			}
-		}()
-		e2 := newEnv(t)
-		e2.add("backups.targets", Def[in, string]{Risk: RiskRead, Scope: ScopeRead})
+	mustNotRegister(t, "backups.targets with read scope", "backups.targets", Def[in, string]{Risk: RiskRead, Scope: ScopeRead})
+}
+
+func pinnedDef(risk Risk, p pinned) Def[in, string] {
+	d := Def[in, string]{Risk: risk, Scope: p.scope, Sensitive: p.sensitive, SessionOnly: p.sessionOnly, AuditRead: p.auditRead}
+	if p.sensitive || risk != RiskRead { // such an action names what it is about
+		d.Target = func(i in) string { return i.Name }
+	}
+	return d
+}
+
+func mustNotRegister(t *testing.T, what, name string, d Def[in, string]) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Errorf("registered: %s", what)
+		}
 	}()
+	newEnv(t).add(name, d)
+}
+
+// The actions of plan 0047 that change something: only a signed-in admin, and a track that
+// forgets a field is refused at registration.
+func TestPinnedChanges(t *testing.T) {
+	e := newEnv(t)
+	for name, p := range pinnedChanges {
+		d := pinnedDef(p.risk, p)
+		e.add(name, d)
+		for who, c := range map[string]struct {
+			a    Actor
+			want bool
+		}{
+			"an admin with a fresh code": {UserActor("u", RoleAdmin, ScopeAdmin, e.fresh()), true},
+			"an admin token":             {TokenActor("t", RoleAdmin, ScopeAdmin), false},
+			"an AI client":               {MCPActor("t", RoleAdmin), false},
+			"a member":                   {UserActor("m", RoleMember, ScopeWrite, e.fresh()), false},
+		} {
+			_, err := e.reg.Invoke(ctx, c.a, name, raw("web"), Options{Confirm: "web"})
+			if err != nil && !errors.Is(err, ErrDenied) {
+				t.Fatalf("%s, %s: %v", name, who, err)
+			}
+			if (err == nil) != c.want {
+				t.Errorf("%s, %s: %v", name, who, err)
+			}
+		}
+		for what, change := range map[string]func(*Def[in, string]){
+			"session only":  func(d *Def[in, string]) { d.SessionOnly = false },
+			"sensitivity":   func(d *Def[in, string]) { d.Sensitive = !d.Sensitive },
+			"a lower scope": func(d *Def[in, string]) { d.Scope = ScopeWrite },
+			"another risk": func(d *Def[in, string]) {
+				if d.Risk == RiskMutate {
+					d.Risk = RiskDestructive
+				} else {
+					d.Risk = RiskMutate
+				}
+			},
+		} {
+			bad := pinnedDef(p.risk, p)
+			bad.Target = func(i in) string { return i.Name }
+			change(&bad)
+			mustNotRegister(t, name+" without "+what, name, bad)
+		}
+	}
+	for name, p := range pinnedReads {
+		bad := pinnedDef(RiskRead, p)
+		bad.SessionOnly = !bad.SessionOnly
+		mustNotRegister(t, name+" with another session-only", name, bad)
+	}
 }
