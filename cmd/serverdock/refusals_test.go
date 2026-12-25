@@ -37,7 +37,7 @@ func TestEveryDeterministicRefusalExits78(t *testing.T) {
 	run := func(t *testing.T, cfg serverConfig) error {
 		t.Helper()
 		cfg.ControlSocket = shortSock(t)
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), startWait)
 		defer cancel()
 		return runServer(ctx, cfg, quietLog(), nil)
 	}
