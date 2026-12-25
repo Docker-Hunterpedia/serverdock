@@ -333,6 +333,7 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 	if !ok1 || !ok2 {
 		return release, errors.New("volumes cannot be copied here")
 	}
+	pausePoint("move_held:after")
 	// From here the old app is down. The row says so before anything is stopped.
 	running, err := src.liveVersion(src.leaseCtx(bounded), m.from, live.Int64)
 	if err != nil {
@@ -341,6 +342,7 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 	if err := r.moveState(ctx, m.id, `stopped_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`); err != nil {
 		return release, err
 	}
+	pausePoint("move_stopped:before")
 	if err := src.cfg.Routes.SetOverride(src.leaseCtx(bounded), m.from, Override{Kind: OverrideMaintenance}); err != nil && !errors.Is(err, ErrRoutesNotReady) {
 		r.cfg.Log.Warn("the maintenance page of a move could not be put up", "service", m.from, "err", err.Error())
 	}
@@ -363,6 +365,7 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 			return release, fmt.Errorf("the old app could not be stopped: %w", err)
 		}
 	}
+	pausePoint("move_stopped:after")
 	var image sql.NullString
 	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT image_id FROM deploys WHERE id = ?`, live.Int64).Scan(&image); err != nil {
 		return release, err
@@ -404,6 +407,7 @@ func copyVolume(ctx context.Context, source, target moveOps, out agentops.Volume
 				return err
 			}
 			sent = sum
+			pausePoint("move_copy:during") // the target's stream is not ended yet
 			// What follows the end mark is read, and bounded by the reader's own limit.
 			_, err = io.Copy(io.Discard, io.LimitReader(r, 1<<20))
 			return err
