@@ -247,8 +247,9 @@ test.describe('Environment: save, conflict, replace', () => {
 		await expect(step).toContainText(`to save the variables of ${REF}`);
 		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
 		await step.getByRole('button', { name: 'Save variables' }).click();
+		await expect(step).toBeHidden();
+		await expect.poll(() => savedVersion(page, server)).toBe(1);
 		await expect(row(page, 'NODE_OPTIONS').getByLabel('Value of NODE_OPTIONS')).toHaveValue('--max-old-space-size=256');
-		expect(await savedVersion(page, server)).toBe(1);
 	});
 
 	test('an imported variable that runs code asks for the code; cancelling saves nothing', async ({ page, server, admin }) => {

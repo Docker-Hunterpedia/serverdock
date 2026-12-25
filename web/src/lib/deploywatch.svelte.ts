@@ -19,6 +19,7 @@ import {
 	listDeploys,
 	loadErrorMessage,
 	pollDelay,
+	neverLiveBefore,
 	previousLive,
 	type DeployGet,
 	type DeployLog
@@ -195,6 +196,13 @@ export class DeployWatch {
 	private async apply(d: DeployGet, manual: boolean) {
 		const prev = this.data;
 		const wasOpen = prev ? isUnfinished(prev.deploy.status) : undefined;
+		// Whether a version was ever live before a failed one: asked before it is shown or announced,
+		// so that a "previous version" that never was is not named first.
+		if (wasOpen !== false && d.deploy.status === 'failed' && d.deploy.app_safe === 'unknown') {
+			const gen = this.gen;
+			await this.loadNeverLive(d);
+			if (gen !== this.gen) return;
+		}
 		const wasUnknown = this.unknown;
 		this.errors = 0;
 		this.fetchedAt = Date.now();
@@ -213,13 +221,6 @@ export class DeployWatch {
 		}
 		const finished = !isUnfinished(d.deploy.status);
 		if (finished && wasOpen !== false) {
-			// Whether a version was ever live before a failed one: asked first, so that it is not announced
-			// with a "previous version" that never was.
-			if (d.deploy.status === 'failed' && d.deploy.app_safe === 'unknown') {
-				const opened = this.opened;
-				await this.loadNeverLive(d);
-				if (opened !== this.opened) return;
-			}
 			// What "kept serving" names, and the log: asked once, when the deploy has finished (never by the timer).
 			void this.loadExtras(d);
 		}
@@ -240,10 +241,9 @@ export class DeployWatch {
 	private async loadNeverLive(d: DeployGet) {
 		const opened = this.opened;
 		try {
-			const list = await listDeploys(this.ref, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
-			// The list is the newest 50: one that does not reach #1 cannot tell.
-			const all = list.some((x) => x.number === 1) || list.length < 50;
-			if (opened === this.opened && all && previousLive(list, d.deploy.number) === undefined) this.previous = 0;
+			// A short limit: the page and its alert wait for this answer.
+			const list = await listDeploys(this.ref, AbortSignal.timeout(2000));
+			if (opened === this.opened && neverLiveBefore(list, d.deploy.number)) this.previous = 0;
 		} catch {
 			/* it then stays "unknown" */
 		}
