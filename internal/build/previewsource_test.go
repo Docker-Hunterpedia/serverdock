@@ -149,3 +149,56 @@ func TestPreviewInAContainerSaysItIsNotWatched(t *testing.T) {
 		t.Error(text)
 	}
 }
+
+// A preview stopped for a full disk takes its project's cache with it, and no other.
+func TestCacheOfAPreviewThatFilledTheDiskIsRemoved(t *testing.T) {
+	base := CacheVolumeName("inst")
+	for name, c := range map[string]struct {
+		fork, inUse bool
+		unread      bool
+		removed     bool
+		note        string
+	}{
+		"own branch": {removed: true, note: "was removed, to give the disk back"},
+		"kept":       {inUse: true, note: "could not be removed"},
+		"unreadable": {unread: true},
+		"fork":       {fork: true},
+	} {
+		b, f := previewRig(t)
+		f.volExists, f.volLabeled = true, true // production's
+		f.others = map[string]bool{base + "-p8": true}
+		if c.inUse {
+			f.inUse = map[string]bool{base + "-p7": true}
+		}
+		f.blockBuild = make(chan struct{})
+		b.cfg.diskEach = 10 * time.Millisecond
+		looks := 0
+		b.cfg.freeDisk = func(string) (uint64, uint64, error) {
+			if looks++; looks == 1 {
+				return 50 << 30, 100 << 30, nil
+			}
+			if c.unread {
+				return 0, 0, errors.New("no")
+			}
+			return 1 << 30, 100 << 30, nil
+		}
+		log := NewLogBuffer(nil)
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, err := b.Run(ctx, preview(t, 7, c.fork), log, nil)
+		cancel()
+		if err == nil {
+			t.Fatalf("%s: not stopped", name)
+		}
+		kept := f.others[base+"-p7"]
+		if !c.fork && kept == c.removed {
+			t.Errorf("%s: the project's cache is there: %v", name, kept)
+		}
+		if !f.volExists || !f.others[base+"-p8"] {
+			t.Errorf("%s: another cache was removed: %v %v", name, f.volExists, f.others)
+		}
+		text, _ := log.Text()
+		if c.note != "" && !strings.Contains(text, c.note) || c.note == "" && strings.Contains(text, "cache of this project's previews") {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+}

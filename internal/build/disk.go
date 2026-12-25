@@ -17,6 +17,18 @@ const (
 	previewInodes = 100_000 // the fewest files a preview's build leaves free
 )
 
+// dropFilledCache removes the cache of a project's previews after its build was stopped for
+// a full disk: it holds what was fetched, and would keep the disk full. Never production's; a
+// fork's is removed by endFork. It runs after the builder is given back.
+func (b *Builder) dropFilledCache(ctx context.Context, project int64, log *LogBuffer) {
+	if _, err := b.RemoveCache(ctx, project); err != nil {
+		b.cfg.Log.Warn("the cache of a preview that filled the disk could not be removed", "err", err.Error())
+		log.Line("== note: the cache of this project's previews could not be removed; Clear build cache removes it")
+		return
+	}
+	log.Line("== the cache of this project's previews was removed, to give the disk back")
+}
+
 // diskMargin is what a load leaves free on a disk: 5 % of it, at least 1 GB and at most
 // 5 GB, so that a large disk does not refuse a load while gigabytes are free.
 func diskMargin(total uint64) uint64 { return min(max(total/20, 1<<30), 5<<30) }
@@ -37,9 +49,10 @@ func (b *Builder) diskLow(dir string) (string, error) {
 }
 
 // watchDisk looks at the disk now and then every diskEach until the returned stop, and
-// cancels the build when too little is left, or when the disk can no longer be read. A
+// cancels the build when too little is left, or when the disk can no longer be read; stop
+// says whether it was the first. A
 // ServerDock that runs in a container cannot see the host's disk: that is noted in log.
-func (b *Builder) watchDisk(ctx context.Context, cancel context.CancelCauseFunc, log *LogBuffer) (stop func(), err error) {
+func (b *Builder) watchDisk(ctx context.Context, cancel context.CancelCauseFunc, log *LogBuffer) (stop func() (filled bool), err error) {
 	unread := &Failure{Code: CodeBuild, Msg: "the free space of Docker's disk cannot be read, so the preview was not built"}
 	full := func(why string) *Failure {
 		return &Failure{Code: CodeBuild, Msg: "the preview's build was stopped: " + why}
@@ -52,13 +65,14 @@ func (b *Builder) watchDisk(ctx context.Context, cancel context.CancelCauseFunc,
 	switch {
 	case err != nil && b.cfg.InContainer:
 		log.Line("== note: ServerDock runs in a container and cannot read the free space of Docker's disk, so it is not watched during this build")
-		return func() {}, nil
+		return func() bool { return false }, nil
 	case err != nil:
 		return nil, unread
 	case low != "":
 		return nil, full(low)
 	}
 	done, ended := make(chan struct{}), make(chan struct{})
+	filled := false // read after ended is closed
 	go func() {
 		defer close(ended)
 		tick := time.NewTicker(b.cfg.diskEach)
@@ -73,6 +87,7 @@ func (b *Builder) watchDisk(ctx context.Context, cancel context.CancelCauseFunc,
 			}
 			switch low, err := b.diskLow(root); {
 			case low != "":
+				filled = true
 				cancel(full(low))
 				return
 			case err != nil:
@@ -85,5 +100,5 @@ func (b *Builder) watchDisk(ctx context.Context, cancel context.CancelCauseFunc,
 			}
 		}
 	}()
-	return func() { close(done); <-ended }, nil
+	return func() bool { close(done); <-ended; return filled }, nil
 }

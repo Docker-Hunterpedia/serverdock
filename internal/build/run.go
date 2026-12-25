@@ -71,7 +71,11 @@ func (b *Builder) Run(ctx context.Context, req Request, log *LogBuffer, onStage 
 		if err != nil {
 			return Result{}, err
 		}
-		defer unwatch()
+		defer func() {
+			if unwatch() && !req.Preview.Fork {
+				b.dropFilledCache(context.WithoutCancel(ctx), req.Preview.Project, log)
+			}
+		}()
 		if req.Preview.Fork {
 			log.Line("== Submodules are not fetched for a pull request from a fork.")
 		}

@@ -24,6 +24,8 @@ The provider must reach your panel at a public address with a valid certificate.
 
 A preview builds what anyone who may push a branch has written, and that can name other repositories as submodules. Use a token limited to this repository.
 
+A branch whose name has a `+` gets no preview.
+
 ## Commit statuses
 
 Save a second token under Settings › Builds, then choose it as the **Status token** of the app's source. Give it only the right to write commit statuses, and give the token that fetches the code read rights only: a Dockerfile can read the fetch token, never the status token.
