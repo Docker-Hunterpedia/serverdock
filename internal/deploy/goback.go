@@ -163,6 +163,11 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 		args  []any
 		why   string
 	}{
+		// One app has one such address (UNIQUE): the commit would fail after the outage.
+		{`SELECT EXISTS (SELECT 1 FROM webhooks a, webhooks b WHERE a.service_id = ? AND b.service_id = ?)`, []any{m.from, m.to},
+			m.fromRef + " and " + m.toRef + " each have a webhook: remove the one of " + m.fromRef + " first"},
+		{`SELECT EXISTS (SELECT 1 FROM image_hooks a, image_hooks b WHERE a.service_id = ? AND b.service_id = ?)`, []any{m.from, m.to},
+			m.fromRef + " and " + m.toRef + " each have an address for CI: remove the one of " + m.fromRef + " first"},
 		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key IN ('service:' || ?, 'service:' || ?) AND state IN ('queued', 'running'))`, []any{m.from, m.to}, "a job of one of the two apps is queued or running"},
 		// Domains do not change hands yet (plan 0046 A6): a name added since would be left without an app.
 		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, []any{m.to}, "remove the domains of the moved app first: going back does not take them along yet"},
@@ -221,6 +226,7 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		return out, err
 	}
 	snap.Move = m.id
+	snap.withoutCommands()
 	if err := snap.Validate(); err != nil {
 		return out, actions.InvalidInput("%v", err)
 	}

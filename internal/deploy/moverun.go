@@ -156,6 +156,7 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 		return err
 	}
 	snap := d.snapshotOf(r, s.ref, f)
+	snap.withoutCommands()
 	// By its digest: a tag may mean another image by now.
 	snap.Move = out.Move
 	if err := snap.Validate(); err != nil {
@@ -255,6 +256,8 @@ func (d *svcDeps) moveBuilt(ctx context.Context, tx *sql.Tx, next jobs.BuildNext
 	if built.Folder != "" && snap.Static != nil {
 		snap.Static = &StaticSpec{Dir: built.Folder, SPA: snap.Static.SPA}
 	}
+	// After serverdock.toml, which can put them back.
+	snap.withoutCommands()
 	if err := snap.Validate(); err != nil {
 		return actions.InvalidInput("%v", err)
 	}

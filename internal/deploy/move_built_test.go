@@ -353,3 +353,24 @@ func TestMoveNamesAChangedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// No command before or after a deploy runs in a built move either, also not one that the
+// repository's serverdock.toml sets.
+func TestBuiltMoveRunsNoCommands(t *testing.T) {
+	m := newBuiltRig(t)
+	mustExec(t, m.st, `UPDATE services SET before_deploy_json = '{"command":["migrate"],"timeout_s":60}' WHERE id = ?`, m.old)
+	out, _ := m.move(t)
+	m.fb.file = []byte("version = 1\n[deploy]\nbefore = { command = [\"seed\"] }\nafter = { command = [\"ping\"] }\n")
+	mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+	if err := m.runJob(out.Job); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	if err := m.st.R.QueryRow(`SELECT d.snapshot_json FROM app_moves a JOIN deploys d ON d.id = a.deploy_id`).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := ParseSnapshot(raw)
+	if err != nil || snap.Before != nil || snap.After != nil {
+		t.Fatal(err, snap.Before, snap.After)
+	}
+}

@@ -84,6 +84,22 @@ func moveFree(name string) bool {
 	return name == "deploys.cancel" || name == "builds.cancel" || name == "services.command_stop" || strings.HasPrefix(name, "jobs.")
 }
 
+// switchedOldMay is what may still be done with the old app of a switched move besides
+// reading it: everything else would be lost on the way back, or make it impossible. A new
+// action is refused until it is listed. moves.move and moves.copy are not: the app that runs
+// is the new one.
+func switchedOldMay(name string) bool {
+	switch name {
+	case "services.delete", "projects.delete", "environments.delete", "moves.go_back",
+		// Removing an address it should not have, so that going back is possible.
+		"webhooks.delete", "image_hooks.delete",
+		// These make something new beside it.
+		"services.create", "databases.create", "templates.install":
+		return true
+	}
+	return false
+}
+
 // moveGuard refuses what an open move does not allow of its two apps.
 func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 	if moveFree(name) {
@@ -97,6 +113,14 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 		return err
 	}
 	for _, id := range services {
+		var movedTo string
+		err := d.DB.R.QueryRowContext(ctx, `SELECT to_ref FROM app_moves WHERE mode = 'move' AND state = 'switched' AND from_service_id = ?`, id).Scan(&movedTo)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && !switchedOldMay(name) {
+			return actions.Conflict("this app was moved to %s: it is kept for going back, and can only be deleted or gone back to", movedTo)
+		}
 		// A Compose file is applied step by step: judged as a whole, so that no step saves a
 		// part of it for an app that must not start.
 		if name == "compose.deploy" {
@@ -107,7 +131,7 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 		var state, mode string
 		var old bool
 		// The original of a copy goes on as before; only the copy waits.
-		err := d.DB.R.QueryRowContext(ctx, `SELECT state, mode, from_service_id IS ?1 FROM app_moves WHERE state IN ('preparing', 'running', 'returning')
+		err = d.DB.R.QueryRowContext(ctx, `SELECT state, mode, from_service_id IS ?1 FROM app_moves WHERE state IN ('preparing', 'running', 'returning')
 			AND (mode = 'move' AND from_service_id = ?1 OR to_service_id = ?1) LIMIT 1`, id).Scan(&state, &mode, &old)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue

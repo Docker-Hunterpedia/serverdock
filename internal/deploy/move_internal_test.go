@@ -591,3 +591,42 @@ func TestPullResultOfAnotherRepository(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+// A digest too long to be a reference is not recorded, and the deploy goes on.
+func TestPullResultTooLongToBeAReference(t *testing.T) {
+	g := newRRig(t)
+	g.start(false)
+	name := "nginx/" + strings.Repeat("a", 184)
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{ImageID: testImageID, RepoDigest: name + "@sha256:" + strings.Repeat("b", 64)}, nil
+	}
+	_, job := g.deploy(g.svc, func(s *Snapshot) { s.ImageRef = name + ":1" })
+	if state := g.wait(job); state != jobs.StateSucceeded {
+		t.Fatal(state)
+	}
+	var digests, images int
+	if err := g.st.R.QueryRow(`SELECT count(repo_digest), count(image_id) FROM deploys`).Scan(&digests, &images); err != nil || digests != 0 || images != 1 {
+		t.Fatal(digests, images, err)
+	}
+}
+
+// An app that names a digest is moved by that digest, whatever a server reported.
+func TestMovePlanByThePinnedDigest(t *testing.T) {
+	m := newMoveRig(t)
+	pin := "nginx@sha256:" + strings.Repeat("c", 64)
+	mustExec(t, m.st, `DELETE FROM deploys`)
+	snap := baseSnap()
+	withData("")(&snap)
+	snap.ImageRef = pin
+	raw, err := snap.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, repo_digest, image_id, actor_kind, actor_id, created_at)
+		VALUES (?, ?, 1, 'deploy', ?, 'succeeded', ?, ?, 'user', '1', 'x')`, m.live, m.old, string(raw), moveDigest, "sha256:"+strings.Repeat("d", 64))
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, m.live, m.old)
+	out := m.plan(t)
+	if !out.Ready || len(out.Ticks) != 0 || !strings.Contains(out.Image, strings.Repeat("c", 64)) {
+		t.Fatalf("%+v", out)
+	}
+}

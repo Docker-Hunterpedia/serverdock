@@ -331,7 +331,12 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		if s.snap, err = ParseSnapshot(raw); err != nil {
 			return out, s, err
 		}
+		// A digest the app itself names says which image: nothing a server reported is needed.
+		pin, perr := policy.ParseRef(s.snap.ImageRef)
 		switch {
+		case perr == nil && pin.Digest != "" && !builtHere(s.snap.ImageRef):
+			s.ref = pin.Repository() + "@" + pin.Digest
+			out.Image = out.To + " pulls " + agent.CleanText(s.ref, 300)
 		case builtHere(s.snap.ImageRef):
 			// No image goes from one server to another: the recorded commit is built again.
 			var again bool
@@ -362,13 +367,13 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		case !policy.SameRepository(s.snap.ImageRef, digest.String):
 			// The server reported it: another repository is another image, which would get the
 			// app's variables and data.
-			block("the recorded digest %s is not of the app's image %s: deploy it again, then move it",
+			block("the recorded digest %s is not of the app's image %s: use Deploy (not Redeploy), which pulls the image again, then move it. A tag may bring a newer version",
 				agent.CleanText(digest.String, 300), agent.CleanText(s.snap.ImageRef, 300))
 		default:
 			s.ref = digest.String
 			out.Image = out.To + " pulls " + agent.CleanText(digest.String, 300)
-			// What an enrolled server reports is no proof; a digest the app was pinned to is.
-			if s.from != "" && !strings.HasSuffix(s.snap.ImageRef, digest.String) {
+			// What an enrolled server reports is no proof.
+			if s.from != "" {
 				out.Ticks = append(out.Ticks, MoveTick{tickImage, agent.CleanText(s.from, 64) + " reported this version of the image, " + agent.CleanText(digest.String, 300) + ". ServerDock could not confirm it."})
 			}
 		}
@@ -416,6 +421,17 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	}
 	if err := judgeKeepName(ctx, q, in, &out, s); err != nil {
 		return out, s, err
+	}
+	var commands bool
+	if err := q.QueryRowContext(ctx, `SELECT before_deploy_json IS NOT NULL OR after_deploy_json IS NOT NULL FROM services WHERE id = ?`, app.id).Scan(&commands); err != nil {
+		return out, s, err
+	}
+	if commands {
+		note := noCommandsNote
+		if s.mode == modeCopy {
+			note = "the commands before and after a deploy do not run at the copy's first start: it is the same version on copied data"
+		}
+		out.Stays = append(out.Stays, note)
 	}
 	out.Ready = len(out.Blocks) == 0
 	return out, s, nil
