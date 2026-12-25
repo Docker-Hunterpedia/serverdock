@@ -777,6 +777,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	for _, u := range dirs.Unusable {
 		log.Warn("a --backup-root is left out until the next start", "root", u.Root, "reason", u.Reason)
 	}
+	var adoptRun *adopt.Runner // made with the actions; the jobs run only after that
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
@@ -801,7 +802,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore:
 			return tr.VolumeJobs(ctx, j)
 		case jobs.KindAdopt, jobs.KindAdoptReturn:
-			return adopt.Run(ctx, j)
+			return adoptRun.Run(ctx, j)
 		}
 		return runner.Run(ctx, j)
 	},
@@ -996,14 +997,21 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// Templates and adoption (plan 0044): their actions.
 	templateDeployed := templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
 		Password: opsClient.AppPassword})
-	adopt.Register(reg, adopt.Deps{DB: st, Ops: opsClient, Policy: cfg.policyOptions(), Auth: registries.ForPull, Instance: installID, Host: engine,
+	adoptDeps := adopt.Deps{DB: st, Ops: opsClient, Policy: cfg.policyOptions(), Auth: registries.ForPull, Instance: installID, Host: engine,
 		Free: func(ctx context.Context) (uint64, error) {
 			dir, err := docker.DataRoot(ctx)
 			if err != nil {
 				return 0, err
 			}
 			return agentupgrade.FreeBytes(dir)
-		}})
+		},
+		Box: box, Jobs: jobStore, Notify: sched.Notify, Refresh: authStore, Data: cfg.Data, Audit: auditLog,
+		Flagged: func() { sched.CancelFlagged(cpCtx) },
+		Alert: func(project, detail string) {
+			alertEngine.Raise(alerts.Alert{Key: alerts.KindAdoption + ":" + project, Kind: alerts.KindAdoption, Title: "Adoption needs attention: " + project, Detail: detail})
+		}}
+	adopt.Register(reg, adoptDeps)
+	adoptRun = adopt.RegisterStart(reg, adoptDeps)
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
 	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Open: func(ctx context.Context, service int64) (bool, error) {
@@ -1019,6 +1027,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
 	sysInv = inv
+	adoptRun.SetInvoker(inv)
 	if dnsSide != nil {
 		dnsSide.Moves = func(ctx context.Context, name string) error {
 			raw, err := json.Marshal(deploy.MovesIn{Name: name})
@@ -1141,6 +1150,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		},
 		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, Hooks: tr.Hooks})
 	cronJobs.SetRunner(runner)
+	adoptRun.SetApps(adopt.Deploys{Queue: deploy.AdoptDeploys{DB: st, Queue: sched, Box: box, Hooks: tr.Hooks}, Runner: runner, Kick: rec.ResyncService})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs, Box: box})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).

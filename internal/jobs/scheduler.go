@@ -671,6 +671,12 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 	}
 }
 
+// CancelFlagged is for who called the package's ReturnTx in a transaction of its own.
+func (s *Scheduler) CancelFlagged(ctx context.Context) {
+	s.cancelFlagged(ctx)
+	s.Notify()
+}
+
 // cancelFlagged closes the context of every running job whose cancel was written by the
 // queue itself, where nothing held the in-memory cancel.
 func (s *Scheduler) cancelFlagged(ctx context.Context) {

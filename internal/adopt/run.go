@@ -1,6 +1,7 @@
 package adopt
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -17,8 +18,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
-// Plan 0044, D3: the job adopt, as far as the data copied: state "starting", where the
-// deploys begin. Every state write names the job and the state it expects (M1), what a
+// Plan 0044, D: the job adopt. It stops the old app, copies its data and deploys the new one,
+// service by service. Every state write names the job and the state it expects (M1), what a
 // container had is in its row before the container is touched (D3-4), and nothing of the old
 // app is ever removed or renamed. Whatever fails, the job just ends: jobs.ReturnTx, called
 // by the job's end, is the one way back.
@@ -30,8 +31,12 @@ type ActorRefresher interface {
 
 // Runner runs the job adopt.
 type Runner struct {
-	d   Deps
-	inv *actions.SystemInvoker
+	d    Deps
+	inv  *actions.SystemInvoker
+	apps Apps
+	// poll is how often a waited-for deploy is looked at; settle how long a started old
+	// container has to stay up (10 s), and dockerWait how long a return waits for Docker.
+	poll, settle, dockerWait time.Duration
 }
 
 type runIn struct {
@@ -49,16 +54,13 @@ func (in runIn) Validate() error {
 
 type runOut struct{}
 
-// errStepsNotBuilt ends the job after the copy. The deploys are step D4.
-var errStepsNotBuilt = fmt.Errorf("%w: the data is copied, but the new app cannot be deployed yet", ErrNotBuilt)
-
-// RegisterStart adds adopt.start and the job-only action that runs what it queues.
+// RegisterStart adds adopt.start, adopt.go_back, adopt.close and the job-only action that
+// runs what adopt.start queues.
 //
-// The server does not call it yet: an adoption stops the old app, and until the return job
-// exists (plan 0044, D4) nothing would start it again. So there is no API, CLI or panel for
-// it, and only tests run it. D4 wires it, with SetInvoker and Run.
+// Plan 0045 (previews) lands beside this: at the merge, every adopt.* action is refused on a
+// preview. A preview is a throwaway copy of an app; it can adopt nothing.
 func RegisterStart(r *actions.Registry, d Deps) *Runner {
-	x := &Runner{d: d}
+	x := &Runner{d: d, poll: 500 * time.Millisecond, settle: 10 * time.Second, dockerWait: time.Hour}
 	actions.Register(r, actions.Def[StartIn, StartOut]{
 		Name: "adopt.start", Summary: "Adopt containers that already run on this server: stop them, copy their data into new volumes and make a ServerDock project of them. The old containers and their data are kept. Needs a signed-in admin, fresh two-factor confirmation and the new project's name typed.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true,
@@ -75,15 +77,23 @@ func RegisterStart(r *actions.Registry, d Deps) *Runner {
 			return runOut{}, x.adopt(ctx, c.Actor, in.Job)
 		},
 	})
+	registerAfter(r, x)
 	return x
 }
+
+// SetApps gives the runner the deploys (the server's deploy runner is made after the actions).
+func (x *Runner) SetApps(apps Apps) { x.apps = apps }
 
 // SetInvoker gives the runner the system invoker.
 func (x *Runner) SetInvoker(inv *actions.SystemInvoker) { x.inv = inv }
 
-// Run is the jobs.RunFunc of a job adopt.
+// Run is the jobs.RunFunc of the jobs adopt and adopt_return. The return is the server's own
+// work and goes through no action (D4-10).
 func (x *Runner) Run(ctx context.Context, j jobs.Job) error {
-	if x.inv == nil || x.d.Refresh == nil || j.Kind != jobs.KindAdopt {
+	if x.apps != nil && j.Kind == jobs.KindAdoptReturn {
+		return x.giveBack(ctx, j)
+	}
+	if x.inv == nil || x.apps == nil || x.d.Refresh == nil || j.Kind != jobs.KindAdopt {
 		return ErrNotBuilt
 	}
 	const name = "jobs.run_adopt"
@@ -108,6 +118,7 @@ func (x *Runner) Run(ctx context.Context, j jobs.Job) error {
 // adoption is one run of the job.
 type adoption struct {
 	Deps
+	x       *Runner
 	id, job int64
 	actor   actions.Actor
 	state   string
@@ -121,12 +132,17 @@ type adoption struct {
 
 type old struct {
 	oldContainer
-	ref     agentops.AdoptRef
-	service int64
-	running bool
-	restart string
-	grace   int
-	mounts  []oldMount
+	ref             agentops.AdoptRef
+	imageID, digest string
+	restartMax      int
+	policyTouched   bool
+	stopTouched     bool
+	gone            bool
+	service         int64
+	running         bool
+	restart         string
+	grace           int
+	mounts          []oldMount
 }
 
 type oldMount struct{ target, kind, source, newName string }
@@ -135,7 +151,7 @@ type oldMount struct{ target, kind, source, newName string }
 var errNotOurs = errors.New("the adoption was taken over: nothing more is touched")
 
 func (x *Runner) adopt(ctx context.Context, actor actions.Actor, job int64) error {
-	a := &adoption{Deps: x.d, job: job, actor: actor}
+	a := &adoption{Deps: x.d, x: x, job: job, actor: actor}
 	if err := a.load(ctx); err != nil {
 		return err
 	}
@@ -171,10 +187,15 @@ func (a *adoption) load(ctx context.Context) error {
 	if a.state != jobs.AdoptionQueued {
 		return errNotOurs
 	}
+	return a.rows(ctx, chosen)
+}
+
+// rows reads what was chosen and the old containers' rows.
+func (a *adoption) rows(ctx context.Context, chosen string) error {
 	if err := json.Unmarshal([]byte(chosen), &a.chosen); err != nil {
 		return errors.New("what was chosen cannot be read")
 	}
-	rows, err := a.DB.R.QueryContext(ctx, `SELECT container_id, container_name, created, started_at, service_id, was_running, restart_name
+	rows, err := a.DB.R.QueryContext(ctx, `SELECT container_id, container_name, created, started_at, coalesce(service_id, 0), was_running, restart_name, restart_max, image_id, image_digest, policy_touched, stop_touched, gone
 		FROM adoption_containers WHERE adoption_id = ? ORDER BY position`, a.id)
 	if err != nil {
 		return err
@@ -183,7 +204,8 @@ func (a *adoption) load(ctx context.Context) error {
 	for rows.Next() {
 		var o old
 		var created string
-		if err := rows.Scan(&o.ID, &o.Name, &created, &o.StartedAt, &o.service, &o.running, &o.restart); err != nil {
+		if err := rows.Scan(&o.ID, &o.Name, &created, &o.StartedAt, &o.service, &o.running, &o.restart,
+			&o.restartMax, &o.imageID, &o.digest, &o.policyTouched, &o.stopTouched, &o.gone); err != nil {
 			return err
 		}
 		t, err := time.Parse(time.RFC3339Nano, created)
@@ -353,7 +375,91 @@ func (a *adoption) run(ctx context.Context) error {
 	if err := a.to(outage, jobs.AdoptionStarting); err != nil {
 		return err
 	}
-	return errStepsNotBuilt
+	return a.deploy(outage)
+}
+
+// deploy deploys the new services one at a time, in start order, and marks the adoption
+// adopted when all of them run. Before each and before the end, the old containers are
+// still stopped and nobody else has their data (M5).
+func (a *adoption) deploy(ctx context.Context) error {
+	refs, err := a.services(ctx)
+	if err != nil {
+		return err
+	}
+	for _, o := range a.old {
+		if err := a.check(ctx); err != nil {
+			return err
+		}
+		if err := a.ours(ctx); err != nil {
+			return err
+		}
+		job, err := a.x.apps.QueueStep(ctx, a.actor, a.id, refs[o.service], o.imageID, o.digest)
+		if err != nil {
+			return fmt.Errorf("the deploy of %s cannot be queued: %w", refs[o.service], err)
+		}
+		if err := a.wait(ctx, job); err != nil {
+			return fmt.Errorf("the new app of %s did not start: %w", refs[o.service], err)
+		}
+	}
+	if err := a.check(ctx); err != nil {
+		return err
+	}
+	for _, o := range a.old {
+		runs, err := a.x.apps.Runs(ctx, o.service)
+		if err != nil {
+			return errors.New("Docker cannot be read")
+		}
+		if !runs {
+			return fmt.Errorf("the new app of %s does not run any more", refs[o.service])
+		}
+	}
+	res, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET state = 'adopted', step_job_id = NULL, finished_at = ? WHERE id = ? AND job_id = ? AND state = ?`,
+		jobs.FormatTime(time.Now()), a.id, a.job, a.state)
+	if err := changed(res, err); err != nil {
+		return err
+	}
+	a.state = jobs.AdoptionAdopted
+	for _, o := range a.old {
+		a.x.apps.Resync(o.service)
+	}
+	return nil
+}
+
+// services are the <project>/<service> references of the adoption's services.
+func (a *adoption) services(ctx context.Context) (map[int64]string, error) {
+	out := map[int64]string{}
+	for _, o := range a.old {
+		var name string
+		if err := a.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, o.service).Scan(&name); err != nil {
+			return nil, errors.New("a service of the adoption cannot be read")
+		}
+		out[o.service] = name
+	}
+	return out, nil
+}
+
+// wait is until the step deploy's job has ended. Whatever ends this job (the outage limit,
+// a cancel) also sends the adoption back, and that cancels the deploy.
+func (a *adoption) wait(ctx context.Context, job int64) error {
+	t := time.NewTicker(a.x.poll)
+	defer t.Stop()
+	for {
+		var state, why string
+		err := a.DB.R.QueryRowContext(ctx, `SELECT state, coalesce(error, '') FROM jobs WHERE id = ?`, job).Scan(&state, &why)
+		switch {
+		case err != nil:
+			return errors.Join(errors.New("its job cannot be read"), ctx.Err())
+		case state == jobs.StateSucceeded:
+			return nil
+		case state != jobs.StateQueued && state != jobs.StateRunning:
+			return errors.New(agent.CleanText(cmp.Or(why, "the deploy "+state), 300))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+		}
+	}
 }
 
 // stop stops the old containers, the last started first. The context it returns ends when the
@@ -373,7 +479,10 @@ func (a *adoption) stop(ctx context.Context) (context.Context, context.CancelFun
 			if err := a.write(outage, fmt.Sprintf(row, "policy_touched = 1"), a.id, o.ID); err != nil {
 				return outage, done, err
 			}
-			if err := a.Ops.AdoptPolicy(outage, agentops.AdoptPolicyArgs{Ref: o.ref, Name: "no"}); err != nil {
+			err := a.audited(outage, "adopt.restart_policy", o.Name, map[string]any{"policy": "no"}, func() error {
+				return a.Ops.AdoptPolicy(outage, agentops.AdoptPolicyArgs{Ref: o.ref, Name: "no"})
+			})
+			if err != nil {
 				return outage, done, fmt.Errorf("the restart policy of %s cannot be changed: %w", o.Name, err)
 			}
 		}
@@ -398,7 +507,11 @@ func (a *adoption) stop(ctx context.Context) (context.Context, context.CancelFun
 		}
 		// M2: a stop that was sent goes on in Docker, so it is waited for past a cancel.
 		wait, cancel := context.WithTimeout(context.WithoutCancel(outage), time.Duration(o.grace)*time.Second+40*time.Second)
-		state, err := a.Ops.AdoptStop(wait, agentops.AdoptStopArgs{Ref: o.ref, GraceS: o.grace})
+		var state agentops.AdoptState
+		err := a.audited(wait, "adopt.stop", o.Name, nil, func() (err error) {
+			state, err = a.Ops.AdoptStop(wait, agentops.AdoptStopArgs{Ref: o.ref, GraceS: o.grace})
+			return err
+		})
 		cancel()
 		if err != nil {
 			return outage, done, fmt.Errorf("%s cannot be stopped: %w", o.Name, err)

@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -25,6 +26,8 @@ import (
 
 // Ops is what the adoption asks of this server's agent: *agentops.Client.
 type Ops interface {
+	AdoptStart(ctx context.Context, ref agentops.AdoptRef) error
+	VolumeRemove(ctx context.Context, name string, service int64) error
 	Inventory(ctx context.Context) (agentops.InventoryResult, error)
 	AdoptRead(ctx context.Context, refs []agentops.AdoptRef) (agentops.AdoptReadResult, error)
 	// AdoptReadValues is asked by adopt.start only.
@@ -61,6 +64,12 @@ type Deps struct {
 	Host interface {
 		Facts(ctx context.Context) (dockerapi.HostFacts, error)
 	}
+	// Audit takes a row for every change of a container that an adoption makes.
+	Audit audit.Appender
+	// Alert says that an adoption needs attention.
+	Alert func(project, detail string)
+	// Flagged closes the running jobs a go_back cancelled (the scheduler's).
+	Flagged  func()
 	Instance string
 	Data     string
 }

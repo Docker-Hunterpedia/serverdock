@@ -1,0 +1,294 @@
+package adopt
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+// Plan 0044, D4: the one way back, the job adopt_return. It can run twice and can be killed
+// anywhere: every step looks at what is there and does what is missing. The new app is gone
+// before the old one starts, and nothing of the old app is removed or renamed.
+
+// giveBack runs one try of the return.
+func (x *Runner) giveBack(ctx context.Context, j jobs.Job) error {
+	a := &adoption{Deps: x.d, x: x, job: j.ID}
+	var chosen string
+	err := a.DB.R.QueryRowContext(ctx, `SELECT id, state, project_name, source_name, choices_json FROM adoptions WHERE job_id = ?`, j.ID).
+		Scan(&a.id, &a.state, &a.project, &a.source, &chosen)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && a.state != jobs.AdoptionReturning {
+		return nil // taken over, or already done
+	}
+	if err != nil {
+		return err
+	}
+	if a.actor, err = a.returnActor(j); err != nil {
+		return err
+	}
+	err = a.giveBack(ctx, chosen)
+	if err != nil && !errors.Is(err, errNotOurs) {
+		a.say(context.WithoutCancel(ctx), err)
+		if j.Attempt >= j.MaxAttempts && a.Alert != nil {
+			a.Alert(a.project, "The old app of "+a.source+" could not be brought back: "+agent.CleanText(err.Error(), 300)+
+				". Open its adoption; the commands that start it by hand are in DATA/adoptions.")
+		}
+	}
+	return err
+}
+
+// returnActor is who the audit rows name: the person who asked, else the system.
+func (a *adoption) returnActor(j jobs.Job) (actions.Actor, error) {
+	if j.Actor.Kind == "system" || a.x.inv == nil {
+		return actions.Actor{}, nil
+	}
+	return j.RebuildActor(a.x.inv)
+}
+
+func (a *adoption) giveBack(ctx context.Context, chosen string) error {
+	if err := a.rows(ctx, chosen); err != nil {
+		return err
+	}
+	if err := a.awaitDocker(ctx); err != nil {
+		return err
+	}
+	var services []int64
+	for _, o := range a.old {
+		if o.service != 0 {
+			services = append(services, o.service)
+		}
+	}
+	// M3: every new container is stopped before an old one starts.
+	left, err := a.x.apps.Clear(ctx, services)
+	a.record(ctx, "adopt.remove_new", a.project, nil, err)
+	if err != nil {
+		return fmt.Errorf("the new app could not be stopped, so the old one was not started: %w", err)
+	}
+	if err := a.ours(ctx); err != nil {
+		return err
+	}
+	failed, err := a.startOld(ctx)
+	if err != nil {
+		return err
+	}
+	a.dropVolumes(ctx, services)
+	if failed = append(failed, left...); len(failed) > len(left) {
+		return errors.New(strings.Join(failed, "; "))
+	}
+	reason := strings.Join(left, "; ")
+	res, err := a.DB.W.ExecContext(ctx, `UPDATE adoptions SET state = 'returned', step_job_id = NULL, finished_at = ?, reason = nullif(?, '') WHERE id = ? AND job_id = ? AND state = ?`,
+		jobs.FormatTime(time.Now()), agent.CleanText(reason, 500), a.id, a.job, a.state)
+	if err := changed(res, err); err != nil {
+		return err
+	}
+	_ = RemoveByHand(a.Data, a.id) // left behind, it only says what is already done
+	return nil
+}
+
+// awaitDocker waits until Docker answers (M4), so that a restarting daemon does not use up
+// the tries.
+func (a *adoption) awaitDocker(ctx context.Context) error {
+	end := time.Now().Add(a.x.dockerWait)
+	for wait := a.x.poll; ; wait = min(2*wait, 30*time.Second) {
+		inv, err := a.Ops.Inventory(ctx)
+		if err == nil && !inv.Containers.Failed {
+			return nil
+		}
+		if time.Now().After(end) {
+			return errors.New("Docker did not answer")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+}
+
+// look reads the old containers; one that is gone, or was made again, is marked so.
+func (a *adoption) look(ctx context.Context) (map[string]agentops.AdoptContainer, error) {
+	refs := make([]agentops.AdoptRef, len(a.old))
+	for i, o := range a.old {
+		refs[i] = o.ref
+	}
+	read, err := a.Ops.AdoptRead(ctx, refs)
+	if err != nil {
+		return nil, errors.New("the old containers cannot be read")
+	}
+	out := map[string]agentops.AdoptContainer{}
+	for _, c := range read.Containers {
+		if c.ImageID != "" {
+			out[c.ID] = c
+		}
+	}
+	return out, nil
+}
+
+// startOld gives the old containers their restart policy back and starts, in order, those
+// that ran (D4-9). Every one is tried; failed names those that do not run.
+func (a *adoption) startOld(ctx context.Context) (failed []string, err error) {
+	there, err := a.look(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// M2: a stop that was sent goes on in Docker. One that was touched and still runs as it
+	// did is looked at again after its own stop time.
+	wait := time.Duration(0)
+	for _, o := range a.old {
+		if c, ok := there[o.ID]; ok && o.stopTouched && c.Running && c.StartedAt == o.StartedAt {
+			grace := 10
+			if c.StopGraceS >= 0 {
+				grace = c.StopGraceS
+			}
+			wait = max(wait, time.Duration(grace)*time.Second+a.x.settle)
+		}
+	}
+	if wait > 0 {
+		if err := sleep(ctx, wait); err != nil {
+			return nil, err
+		}
+	}
+	var started []old
+	for _, o := range a.old {
+		if _, ok := there[o.ID]; !ok {
+			if _, err := a.DB.W.ExecContext(ctx, `UPDATE adoption_containers SET gone = 1 WHERE adoption_id = ? AND container_id = ?`, a.id, o.ID); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if o.policyTouched {
+			err := a.audited(ctx, "adopt.restart_policy", o.Name, map[string]any{"policy": o.restart}, func() error {
+				return a.Ops.AdoptPolicy(ctx, agentops.AdoptPolicyArgs{Ref: o.ref, Name: o.restart, Max: o.restartMax})
+			})
+			if err != nil {
+				failed = append(failed, "the restart policy of "+o.Name+" could not be set back")
+			}
+		}
+		if !o.running {
+			continue
+		}
+		// A container that runs is left alone by the agent.
+		if err := a.audited(ctx, "adopt.start_old", o.Name, nil, func() error { return a.Ops.AdoptStart(ctx, o.ref) }); err != nil {
+			failed = append(failed, o.Name+" could not be started")
+			continue
+		}
+		started = append(started, o)
+	}
+	if len(started) == 0 {
+		return failed, nil
+	}
+	if err := sleep(ctx, a.x.settle); err != nil {
+		return nil, err
+	}
+	there, err = a.look(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range started {
+		if !there[o.ID].Running {
+			failed = append(failed, o.Name+" was started and does not run")
+		}
+	}
+	return failed, nil
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+// dropVolumes removes the volumes this adoption made, if no container of the new app ever
+// started (D4-8). In doubt they stay.
+func (a *adoption) dropVolumes(ctx context.Context, services []int64) {
+	for _, service := range services {
+		var started bool
+		// The stage start is written before Docker is asked to start anything.
+		err := a.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM deploy_stages s JOIN deploys d ON d.id = s.deploy_id
+			JOIN adoption_containers c ON c.service_id = d.service_id WHERE c.adoption_id = ? AND s.stage = 'start' AND s.state IN ('running', 'ok', 'failed'))`, a.id).Scan(&started)
+		if err != nil || started {
+			return
+		}
+		for _, o := range a.old {
+			if o.service != service {
+				continue
+			}
+			for _, m := range o.mounts {
+				if m.newName == "" {
+					continue
+				}
+				name := policy.VolumeDockerName(a.Instance, service, m.newName)
+				err := a.Ops.VolumeRemove(ctx, name, service)
+				if agentops.IsCode(err, agent.CodeNotFound) {
+					continue
+				}
+				a.record(ctx, "adopt.volume_remove", name, nil, err)
+			}
+		}
+	}
+}
+
+// audited makes one change of a container and records it: the intent first, then what became
+// of it. A change whose intent cannot be written is not made.
+func (a *adoption) audited(ctx context.Context, action, target string, args map[string]any, change func() error) error {
+	id, e, err := a.intent(ctx, action, target, args)
+	if err != nil {
+		return errors.New("the audit log cannot be written, so nothing was changed")
+	}
+	err = change()
+	a.outcome(ctx, id, e, err)
+	return err
+}
+
+// record is the row of a change that has been made.
+func (a *adoption) record(ctx context.Context, action, target string, args map[string]any, result error) {
+	if id, e, err := a.intent(ctx, action, target, args); err == nil {
+		a.outcome(ctx, id, e, result)
+	}
+}
+
+func (a *adoption) intent(ctx context.Context, action, target string, args map[string]any) (int64, audit.Entry, error) {
+	if args == nil {
+		args = map[string]any{}
+	}
+	args["adoption"] = a.id
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return 0, audit.Entry{}, err
+	}
+	kind, who := "system", "system"
+	if a.actor.Kind() != "" {
+		kind, who = string(a.actor.Kind()), a.actor.ID()
+	}
+	e := audit.Entry{ActorKind: kind, ActorID: who, Executor: "system", Action: action, Target: target, Risk: "destructive",
+		Phase: audit.PhaseIntent, Result: audit.ResultPending, ArgsJSON: string(raw)}
+	if a.Audit == nil {
+		return 0, e, nil
+	}
+	id, err := a.Audit.Append(context.WithoutCancel(ctx), e)
+	return id, e, err
+}
+
+func (a *adoption) outcome(ctx context.Context, intent int64, e audit.Entry, result error) {
+	if a.Audit == nil {
+		return
+	}
+	e.Phase, e.IntentID, e.Result = audit.PhaseOutcome, intent, audit.ResultOK
+	if result != nil {
+		e.Result, e.Error = audit.ResultError, agent.CleanText(fmt.Sprint(result), 300)
+	}
+	_, _ = a.Audit.Append(context.WithoutCancel(ctx), e)
+}

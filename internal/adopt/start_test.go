@@ -147,6 +147,7 @@ type starter struct {
 	jobs *jobs.Store
 	run  *Runner
 	d    Deps
+	apps *fakeApps
 	data string
 	logs *lockedBuffer
 }
@@ -179,7 +180,7 @@ func newStarter(t *testing.T) *starter {
 	g.d = Deps{DB: g.st, Ops: w, Policy: policy.Options{},
 		Auth: func(context.Context, string) (string, bool, error) { return "", false, nil },
 		Free: func(context.Context) (uint64, error) { return 1 << 40, nil },
-		Box:  box, Jobs: g.jobs, Refresh: sameActor{}, Instance: strings.Repeat("a", 32), Data: g.data, Host: fakeHost{}}
+		Box:  box, Jobs: g.jobs, Refresh: sameActor{}, Instance: strings.Repeat("a", 32), Data: g.data, Host: fakeHost{}, Audit: al}
 	g.register()
 	return g
 }
@@ -189,6 +190,11 @@ func (g *starter) register() {
 	Register(g.reg, g.d)
 	g.run = RegisterStart(g.reg, g.d)
 	g.run.SetInvoker(g.reg.SystemInvoker())
+	if g.apps == nil {
+		g.apps = &fakeApps{g: g}
+	}
+	g.run.SetApps(g.apps)
+	g.run.poll, g.run.settle, g.run.dockerWait = time.Millisecond, time.Millisecond, 50*time.Millisecond
 }
 
 func fresh() actions.Actor {

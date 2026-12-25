@@ -46,6 +46,8 @@ const (
 	KindUpdateAvailable = "update_available"
 	// Phase 1 integration: a failed database backup (M6) and a ShieldDock episode.
 	KindBackupFailed = "backup_failed"
+	// KindAdoption is an old app that could not be brought back (plan 0044).
+	KindAdoption = "adoption_attention"
 	// KindRestoreTestFailed is a backup that a restore test could not restore, or a test that
 	// could not run (plan 0038 G).
 	KindRestoreTestFailed = "restore_test_failed"
