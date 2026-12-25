@@ -17871,9 +17871,10 @@ export interface components {
             /** @description the project's own pages the template was written from */
             docs: string[];
             first_account: {
-                /** @description generated, setup or default */
+                /** @description generated, setup or default_password */
                 kind: string;
                 note: string;
+                recipe?: string;
             };
             generated: string[];
             homepage: string;
@@ -17950,9 +17951,10 @@ export interface components {
                 /** @description the project's own pages the template was written from */
                 docs: string[];
                 first_account: {
-                    /** @description generated, setup or default */
+                    /** @description generated, setup or default_password */
                     kind: string;
                     note: string;
+                    recipe?: string;
                 };
                 generated: string[];
                 homepage: string;
@@ -17997,6 +17999,10 @@ export interface components {
             name?: string;
             /** @description about the first account */
             note?: string;
+            /** @description why the last try did not finish */
+            password_note?: string;
+            /** @description for an app with a published password that ServerDock changes: waiting (not running yet), changing or todo */
+            password_step?: string;
             project: string;
             states: {
                 /** @description the newest deploy: none, queued, running, failed or live */
@@ -18062,6 +18068,10 @@ export interface components {
                 text: string;
             }[];
             ok: boolean;
+            /** @description why the last try did not finish */
+            password_note?: string;
+            /** @description for an app with a published password that ServerDock changes: waiting (not running yet), changing or todo */
+            password_step?: string;
             /** @description published ports that are not opened by themselves */
             ports: {
                 container_port: number;

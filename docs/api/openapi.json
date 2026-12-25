@@ -40204,10 +40204,13 @@
             "additionalProperties": false,
             "properties": {
               "kind": {
-                "description": "generated, setup or default",
+                "description": "generated, setup or default_password",
                 "type": "string"
               },
               "note": {
+                "type": "string"
+              },
+              "recipe": {
                 "type": "string"
               }
             },
@@ -40486,10 +40489,13 @@
                   "additionalProperties": false,
                   "properties": {
                     "kind": {
-                      "description": "generated, setup or default",
+                      "description": "generated, setup or default_password",
                       "type": "string"
                     },
                     "note": {
+                      "type": "string"
+                    },
+                    "recipe": {
                       "type": "string"
                     }
                   },
@@ -40665,6 +40671,14 @@
           },
           "note": {
             "description": "about the first account",
+            "type": "string"
+          },
+          "password_note": {
+            "description": "why the last try did not finish",
+            "type": "string"
+          },
+          "password_step": {
+            "description": "for an app with a published password that ServerDock changes: waiting (not running yet), changing or todo",
             "type": "string"
           },
           "project": {
@@ -40870,6 +40884,14 @@
           },
           "ok": {
             "type": "boolean"
+          },
+          "password_note": {
+            "description": "why the last try did not finish",
+            "type": "string"
+          },
+          "password_step": {
+            "description": "for an app with a published password that ServerDock changes: waiting (not running yet), changing or todo",
+            "type": "string"
           },
           "ports": {
             "description": "published ports that are not opened by themselves",
