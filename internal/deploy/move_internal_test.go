@@ -87,6 +87,7 @@ func TestMovePlanRefusals(t *testing.T) {
 		{`INSERT INTO service_volumes(service_id, kind, name, host_path, target, created_at) VALUES (1, 'bind', NULL, '/srv/a', '/a', 'x')`, "folder of the server"},
 		{`INSERT INTO domains(name, kind, service_id, created_at) VALUES ('a.example.com', 'app', 1, 'x')`, "domains"},
 		{`UPDATE deploys SET repo_digest = NULL`, "no registry digest"},
+		{`UPDATE deploys SET repo_digest = 'registry.example.net/other/thing@sha256:` + strings.Repeat("b", 64) + `'`, "is not of the app's image"},
 		{`UPDATE services SET active_deploy_id = NULL`, "not deployed"},
 		{`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (1, 'data', 'abc', 'found', 'found', '/data', 'x', 'x')`, "newer data"},
 		{`UPDATE servers SET instance_id = NULL`, "not an enrolled server that has connected"},
@@ -309,5 +310,23 @@ func TestSettleMovesEndsACutMove(t *testing.T) {
 	var active int64
 	if err := m.st.R.QueryRow(`SELECT active_deploy_id FROM services WHERE id = ?`, m.old).Scan(&active); err != nil || active != m.live || mayRunMove(ctx, m.st.R, m.old, 0) != nil {
 		t.Fatal(err, active)
+	}
+}
+
+// A server may not put another repository's image into the records: the deploy that reports one
+// fails, and nothing of it is kept.
+func TestPullResultOfAnotherRepository(t *testing.T) {
+	g := newRRig(t)
+	g.start(false)
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{ImageID: testImageID, RepoDigest: "registry.example.net/other/thing@sha256:" + strings.Repeat("b", 64)}, nil
+	}
+	_, job := g.deploy(g.svc)
+	if state := g.wait(job); state != jobs.StateFailed {
+		t.Fatal(state)
+	}
+	var n int
+	if err := g.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE repo_digest IS NOT NULL OR image_id IS NOT NULL`).Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
 	}
 }
