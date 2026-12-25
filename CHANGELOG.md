@@ -11,7 +11,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - **More kinds of secrets are removed from build logs, MCP answers, the support bundle and change requests:** cookie headers, passwords given on a command line, `pass`, `pwd` and similar names, the bodies of private keys, JSON Web Tokens, and the usual keys of AWS, GitHub, GitLab, Slack, Stripe, OpenAI, Anthropic, Google, npm, PyPI, Docker Hub, Hugging Face and SendGrid. It stays a safety net: a secret in an unusual form can still show.
 
 ### Fixed
-- **A cancelled or timed-out build now stops.** It went on running in the builder, with its Git token and build secrets, until the builder was next restarted.
+- **A build that is cancelled, times out or loses its stream now stops.** It could go on running in the builder, with its Git token and build secrets, until the builder was next restarted.
 - When the connection is lost during a change, the panel now says that the change may have gone through.
 - **A server with many long domain names:** its routes could grow past what one message to the agent holds, and then no change on that server was applied. The limit is now four times as large; an agent on another server has to be updated to take it.
 - **Private repositories on a Git server with its own port** (such as `git.example.com:3000`) now build. ServerDock gave the builder the access token under the host name without the port, so it was never sent. The same happened when the host was typed with capital letters.
