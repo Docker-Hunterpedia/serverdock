@@ -1242,7 +1242,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	dailyCerts := func(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error) {
 		return dailyHK.DailyCertStatus(ctx, server, hosts)
 	}
-	dailyHK = &deploy.Housekeeping{Hooks: tr.Hooks, DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
+	dailyHK = &deploy.Housekeeping{Servers: resolver, Gate: dfGate, Hooks: tr.Hooks, DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
 		Daily: dailyWithBuildSweep(dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, dailyCerts, log), dnsSide, log), shieldDeps), builds.builder.Sweep, builds.engine.UntagLateImages, builds.engine.CleanBuiltImages), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	dailyHK.ServerCerts = ss.DailyServerCerts
@@ -1255,7 +1255,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	afterAutoUpdate = dailyHK.AfterAutoUpdate
 	deploy.RegisterHousekeepingActions(reg, dailyHK)
 	// The Docker page (plan 0022): a lazy read with a 45 s cache, nothing runs unless a page asks.
-	dockerView := dockerview.New(dockerview.Deps{DB: st, Full: opsClient, Gate: dfGate, HK: dailyHK, Audit: auditLog, Life: ctx, Log: log, Install: installID,
+	dockerView := dockerview.New(dockerview.Deps{DB: st, Full: opsClient, Servers: resolver, Gate: dfGate, HK: dailyHK, Audit: auditLog, Life: ctx, Log: log, Install: installID,
 		Managed: func(ctx context.Context) (map[string]string, error) { return deploy.ManagedImages(ctx, st.R) }})
 	dailyHK.OnRemoved = dockerView.DropAfterRemoval // a cleanup or a version removal makes the Docker page's answers stale
 	dockerview.Register(reg, dockerView)

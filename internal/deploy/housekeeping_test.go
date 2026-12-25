@@ -621,7 +621,7 @@ func TestCleanupMarkSurvivesACancelledRequest(t *testing.T) {
 	g.listImages(img(1), img(2), img(3))
 	ctx, cancel := context.WithCancel(context.Background())
 	g.ops.afterRemove = func(string) { cancel() }
-	_, _ = g.hk.run(ctx)
+	_, _ = g.hk.run(ctx, "")
 	var n int
 	_ = g.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE image_id = ? AND image_removed_at IS NOT NULL`, img(1)).Scan(&n)
 	if n != 1 {
@@ -639,7 +639,7 @@ func TestCleanupFailedMarkWriteIsReportedNotDropped(t *testing.T) {
 	g.listImages(img(1), img(2), img(3))
 	// A trigger that refuses the mark makes the write fail after Docker removed the image.
 	mustExec(t, g.st, `CREATE TRIGGER refuse_mark BEFORE UPDATE OF image_removed_at ON deploys BEGIN SELECT RAISE(ABORT, 'no'); END`)
-	out, err := g.hk.run(context.Background())
+	out, err := g.hk.run(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -658,7 +658,7 @@ func TestCleanupFailedMarkWriteIsReportedNotDropped(t *testing.T) {
 	// Once the write works again, the next cleanup repairs it: Docker no longer lists the image.
 	mustExec(t, g.st, `DROP TRIGGER refuse_mark`)
 	g.listImages(img(2), img(3))
-	out, err = g.hk.run(context.Background())
+	out, err = g.hk.run(context.Background(), "")
 	if err != nil || !strings.Contains(out.Summary, "no longer on this server recorded") {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -702,7 +702,7 @@ func TestRepairMarksOnlyInRunNeverInThePreviewAndSkipsATruncatedList(t *testing.
 		t.Fatalf("the preview wrote: removed %d->%d managed %d->%d", r0, r, m0, mm)
 	}
 	// The same fixture, cleanup.run marks it.
-	if _, err := g.hk.run(context.Background()); err != nil {
+	if _, err := g.hk.run(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := imageMarkRows(t, g); r != 1 {
@@ -711,7 +711,7 @@ func TestRepairMarksOnlyInRunNeverInThePreviewAndSkipsATruncatedList(t *testing.
 	// A truncated list: nothing is marked.
 	g = setup()
 	g.ops.truncated = true
-	if _, err := g.hk.run(context.Background()); err != nil {
+	if _, err := g.hk.run(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := imageMarkRows(t, g); r != 0 {
@@ -722,7 +722,7 @@ func TestRepairMarksOnlyInRunNeverInThePreviewAndSkipsATruncatedList(t *testing.
 	g.ops.duringList = func() {
 		g.deployFor(1, 3, 3, img(3), false, "queued") // the trigger records img(3) in managed_images now
 	}
-	if _, err := g.hk.run(context.Background()); err != nil {
+	if _, err := g.hk.run(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	var n int
@@ -742,7 +742,7 @@ func TestRepairWaitsForTheBusyRule(t *testing.T) {
 	g.listImages(img(2))
 	mustExec(t, g.st, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
 		VALUES ('deploy', 'service:1', 'running', 'user', '1', 'x', 'now', '{}', 'now', 60, 'now')`)
-	if _, err := g.hk.run(context.Background()); err != nil {
+	if _, err := g.hk.run(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := imageMarkRows(t, g); r != 0 {
@@ -1001,7 +1001,7 @@ func TestCleanupLeavesTheImagesOfEnrolledServersAlone(t *testing.T) {
 		}
 	}
 
-	if _, err := g.hk.run(context.Background()); err != nil {
+	if _, err := g.hk.run(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(g.ops.removed) != 0 {

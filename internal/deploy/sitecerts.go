@@ -55,7 +55,8 @@ type SiteCertRequestOut struct {
 // SiteCertInstallIn is the signed chain for a domain.
 type SiteCertInstallIn struct {
 	Name     string `json:"name" doc:"the domain"`
-	ChainPEM string `json:"chain_pem,omitempty" sd:"secret" doc:"the signed certificate and any intermediates, PEM, no private key; empty removes the certificate and its key from the server, for a domain that no longer uses it"`
+	ChainPEM string `json:"chain_pem,omitempty" sd:"secret" doc:"the signed certificate and any intermediates, PEM, no private key"`
+	Remove   bool   `json:"remove,omitempty" doc:"instead of a chain: remove the certificate and its key from the server, for a domain that no longer uses it. The key cannot be brought back"`
 }
 
 // Validate implements actions.Validator.
@@ -63,16 +64,22 @@ func (in SiteCertInstallIn) Validate() error {
 	if len(in.ChainPEM) > domains.MaxChainPEM {
 		return errors.New("the certificate chain is too large")
 	}
+	// Removing is asked for by name: an empty box is never taken for it.
+	if in.Remove == (in.ChainPEM != "") {
+		return errors.New("give the certificate chain, or remove to delete the certificate and its key")
+	}
 	return (DomainRefIn{Name: in.Name}).Validate()
 }
 
 // SiteCertOut is the certificate of a domain that was made on its server.
 type SiteCertOut struct {
-	State       string `json:"state" doc:"requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it"`
-	Installed   bool   `json:"installed,omitempty" doc:"the server holds a certificate for this name"`
-	NotAfter    string `json:"not_after,omitempty" doc:"when the installed one ends"`
-	Reason      string `json:"reason,omitempty" doc:"why the last one was not installed"`
-	RequestedAt string `json:"requested_at"`
+	State     string `json:"state" doc:"requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it"`
+	Installed bool   `json:"installed,omitempty" doc:"the server holds a certificate for this name"`
+	NotAfter  string `json:"not_after,omitempty" doc:"when the installed one ends"`
+	// Names are read from the stored chain: all of them, not only the one asked for.
+	Names       []string `json:"names,omitempty" doc:"the names in the installed certificate, at most 100"`
+	Reason      string   `json:"reason,omitempty" doc:"why the last one was not installed"`
+	RequestedAt string   `json:"requested_at"`
 }
 
 func registerSiteCertActions(r *actions.Registry, d *svcDeps) {
@@ -84,10 +91,10 @@ func registerSiteCertActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[SiteCertInstallIn, DomainChangeOut]{
-		Name: "certificates.site_install", Summary: "Install the signed certificate on the domain's server and serve the domain with it. Without a certificate: remove it and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "certificates.site_install", Summary: "Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: func(in SiteCertInstallIn) string { return in.Name },
 		AuditExtra: func(in SiteCertInstallIn) map[string]any {
-			if in.ChainPEM == "" {
+			if in.Remove {
 				return map[string]any{"removed": true}
 			}
 			return certAuditExtra(in.ChainPEM)
@@ -301,7 +308,7 @@ func (d *svcDeps) siteCertOut(ctx context.Context, name string) (*SiteCertOut, e
 	if err != nil || !ok {
 		return nil, err
 	}
-	out := &SiteCertOut{State: c.State, Installed: c.Chain != "", Reason: c.Reason, RequestedAt: c.Requested}
+	out := &SiteCertOut{State: c.State, Installed: c.Chain != "", Reason: c.Reason, RequestedAt: c.Requested, Names: domains.LeafNames([]byte(c.Chain))}
 	if t, err := time.Parse(time.RFC3339Nano, c.NotAfter); err == nil {
 		out.NotAfter = t.UTC().Format(time.RFC3339)
 	}

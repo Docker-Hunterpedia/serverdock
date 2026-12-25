@@ -445,8 +445,10 @@ func validInput(name string) string {
 		return `{"server":"web1"}`
 	case "domains.use_internal_ca":
 		return `{"name":"app.example.org"}`
-	case "certificates.site_request", "certificates.site_install", "certificates.renew_internal":
+	case "certificates.site_request", "certificates.renew_internal":
 		return `{"name":"app.example.org"}`
+	case "certificates.site_install":
+		return `{"name":"app.example.org","remove":true}`
 	case "certificates.inspect":
 		return `{"chain_pem":"x"}`
 	case "domains.use_certificate":

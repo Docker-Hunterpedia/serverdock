@@ -239,7 +239,8 @@
 				...(records === undefined
 					? ['ServerDock could not read the DNS records that point at this server.']
 					: [...(goes.length ? [`ServerDock's DNS records that point at it: ${goes.map(recordText).join('; ')}.`] : []), ...removalLines(records, true)]),
-				...(dns01 ? [DNS_CHECK_STAYS(n)] : [])
+				...(dns01 ? [DNS_CHECK_STAYS(n)] : []),
+				`A certificate of your own authority that was installed there stays: ${n} keeps a working key and certificate until the certificate ends. If the server was taken over, revoke the certificate at your own authority.`
 			],
 			...(records === undefined || goes.length
 				? { check: { label: 'Also delete these DNS records at Cloudflare', hint: 'Unchecked: they stay and keep sending visitors to this server. Records made by hand always stay.' } }
@@ -389,6 +390,8 @@
 					{mark?.word}{#if s.connected && s.connected_since}<span class="sl">since {absolute(s.connected_since)}</span>{/if}
 				</dd>
 				{#if !local}
+					<dt>Docker there</dt>
+					<dd><a href="/docker?server={encodeURIComponent(s.name)}">What it holds, and what the panel may remove</a></dd>
 					<dt>Checked</dt>
 					<dd>{s.last_seen_at ? absolute(s.last_seen_at) : unknown('it has not been seen yet')}</dd>
 					<dt>Agent</dt>

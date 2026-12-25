@@ -646,21 +646,36 @@ func TestRemoteLostProjectNetworkGetsItsRangeBack(t *testing.T) {
 	}
 }
 
-// Plan 0046 C: the seven Docker ops are EnrolledOK in the protocol, and an enrolled agent
-// serves none of them until the server's mode limits them.
-func TestAnEnrolledAgentServesNoDockerPageYet(t *testing.T) {
-	x := remoteRig(t)
-	ops, err := Handlers(x.deps)
-	if err != nil {
-		t.Fatal(err)
+// Plan 0046 C: an enrolled agent serves the seven Docker ops only through the mode gate, and
+// the certificate ops not yet. In the mode own, and in one it does not know, nothing that is
+// not ServerDock's is removed; a docker_ op without a gate is not served at all.
+func TestAnEnrolledAgentServesNoDockerPageBeyondItsOwn(t *testing.T) {
+	for _, mode := range []string{"", DockerPageOwn, "everything"} {
+		x := remoteRig(t)
+		x.deps.DockerPage = mode
+		ops, err := Handlers(x.deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for op, served := range map[string]bool{agent.OpImageList: true, agent.OpImageRemove: true, agent.OpDiskUsage: true, agent.OpDockerInventory: true,
+			agent.OpDockerVolumeSizes: true, agent.OpDockerPrunePreview: true, agent.OpDockerRemove: true, agent.OpSiteCertRequest: false, agent.OpSiteCertInstall: false} {
+			if s, ok := agent.SpecFor(op); !ok || !s.EnrolledOK {
+				t.Errorf("%s is not EnrolledOK", op)
+			}
+			if _, has := ops[op]; has != served {
+				t.Errorf("an enrolled agent serves %s: %v", op, has)
+			}
+		}
+		_, err = ops[agent.OpDockerRemove](context.Background(), json.RawMessage(`{}`), nil)
+		var oe *agent.OpError
+		if !errors.As(err, &oe) || oe.Code != agent.CodeConflict || oe.Msg != msgNotClean {
+			t.Errorf("mode %q removes what is not ServerDock's: %v", mode, err)
+		}
 	}
-	for _, op := range []string{agent.OpImageList, agent.OpImageRemove, agent.OpDiskUsage, agent.OpDockerInventory,
-		agent.OpDockerVolumeSizes, agent.OpDockerPrunePreview, agent.OpDockerRemove, agent.OpSiteCertRequest, agent.OpSiteCertInstall} {
-		if s, ok := agent.SpecFor(op); !ok || !s.EnrolledOK {
-			t.Errorf("%s is not EnrolledOK", op)
-		}
-		if _, has := ops[op]; has {
-			t.Errorf("an enrolled agent serves %s", op)
-		}
+	h := &handlers{Deps: Deps{Remote: true}}
+	table := map[string]agent.Handler{"docker_new": func(context.Context, json.RawMessage, *agent.Out) (any, error) { return nil, nil }}
+	h.enrolledDockerOps(table)
+	if len(table) != 0 {
+		t.Errorf("served without a gate: %v", table)
 	}
 }

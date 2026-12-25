@@ -40,6 +40,8 @@ type Deps struct {
 	Install string
 	// Full is the agent with the prune ops (*agentops.Client); Ops falls back to it.
 	Full FullOps
+	// Servers reaches the enrolled servers (plan 0046 C); nil: only this server.
+	Servers deploy.ServerLeases
 	// Life is the server's lifetime context: a prune that was confirmed runs on it, not on the
 	// request (nil: context.Background()). Cancelling it stops a prune between items.
 	Life context.Context
@@ -68,6 +70,8 @@ type flight struct {
 // View is the Docker page's read side.
 type View struct {
 	Deps
+	server string // the enrolled server this view shows; "": this one
+	other  *View  // the one view of an enrolled server that is kept, under mu
 
 	mu    sync.Mutex // guards the fields below; never held across a read
 	have  bool
@@ -203,7 +207,7 @@ func (v *View) read(ctx context.Context) (InventoryOut, error) {
 	if v.Ops == nil {
 		return InventoryOut{}, actions.Unavailable("the Docker page needs the local agent")
 	}
-	facts, err := loadFacts(ctx, v.DB, v.Install, v.Managed)
+	facts, err := loadFacts(ctx, v.DB, v.Install, v.Managed, v.server)
 	if err != nil {
 		return InventoryOut{}, err
 	}
@@ -211,7 +215,9 @@ func (v *View) read(ctx context.Context) (InventoryOut, error) {
 	if err != nil {
 		return InventoryOut{}, actions.Unavailable("Status unknown: could not read Docker")
 	}
-	return newSnapshot(inv, facts).out(v.Now()), nil
+	o := newSnapshot(inv, facts.with(inv)).out(v.Now())
+	o.Server, o.Mode = v.server, inv.Mode
+	return o, nil
 }
 
 // ---- the action ----
@@ -219,10 +225,14 @@ func (v *View) read(ctx context.Context) (InventoryOut, error) {
 // Register registers docker.inventory.
 func Register(r *actions.Registry, v *View) {
 	actions.Register(r, actions.Def[InventoryIn, InventoryOut]{
-		Name: "docker.inventory", Summary: "Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock.",
+		Name: "docker.inventory", Summary: "Everything Docker holds on this server, or on an enrolled one (server; what it shows there its root decides): containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
 		Execute: func(ctx context.Context, _ actions.Call, in InventoryIn) (InventoryOut, error) {
-			return v.Read(ctx, in.Fresh)
+			on, err := v.On(ctx, in.Server)
+			if err != nil {
+				return InventoryOut{}, err
+			}
+			return on.Read(ctx, in.Fresh)
 		},
 	})
 }
@@ -231,11 +241,15 @@ func Register(r *actions.Registry, v *View) {
 // previews). Both are read risk, admin scope: MCP is denied because the registry lets MCP
 // run only read-scope actions.
 func RegisterReads(r *actions.Registry, v *View) {
-	actions.Register(r, actions.Def[actions.None, VolumeSizesOut]{
+	actions.Register(r, actions.Def[SizesIn, VolumeSizesOut]{
 		Name: "docker.volume_sizes", Summary: "The size of each Docker volume, from one /system/df?type=volume (Docker measures every local volume, which can take minutes on large ones). A volume Docker does not size is size_known false, never 0. Kept for 60 seconds; shares a one-slot gate with housekeeping.disk so two volume walks never run at once. Admin only.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (VolumeSizesOut, error) {
-			return v.volumeSizesOut(ctx)
+		Execute: func(ctx context.Context, _ actions.Call, in SizesIn) (VolumeSizesOut, error) {
+			on, err := v.On(ctx, in.Server)
+			if err != nil {
+				return VolumeSizesOut{}, err
+			}
+			return on.volumeSizesOut(ctx)
 		},
 	})
 	actions.Register(r, actions.Def[PreviewIn, PreviewOut]{
@@ -243,7 +257,11 @@ func RegisterReads(r *actions.Registry, v *View) {
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
 		Target: func(in PreviewIn) string { return in.Kind },
 		Execute: func(ctx context.Context, _ actions.Call, in PreviewIn) (PreviewOut, error) {
-			return v.Preview(ctx, in.Kind)
+			on, err := v.On(ctx, in.Server)
+			if err != nil {
+				return PreviewOut{}, err
+			}
+			return on.Preview(ctx, in.Kind)
 		},
 	})
 }

@@ -151,8 +151,8 @@ export function certNote(s: { cert_not_after?: string; cert_days_left?: number |
 }
 
 /** The SSH install command (run on a Linux machine that has serverdock): the token goes through a 0600 file, never the command line. */
-export function sshCommand(a: { token: string; server_url: string; ca_fingerprint: string }, edge: boolean): string {
-	return `umask 077\nT=$(mktemp) && cat > "$T" <<'EOF'\n${a.token}\nEOF\nserverdock servers install --ssh USER@HOST --host-key SHA256:... --server '${a.server_url || 'wss://HUB_ADDRESS:7443/agent/connect'}' --ca-fingerprint '${a.ca_fingerprint}' --enroll-token-file "$T"${edge ? ' --proxy' : ''}\nrm -f "$T"\n`;
+export function sshCommand(a: { token: string; server_url: string; ca_fingerprint: string }, edge: boolean, view = false): string {
+	return `umask 077\nT=$(mktemp) && cat > "$T" <<'EOF'\n${a.token}\nEOF\nserverdock servers install --ssh USER@HOST --host-key SHA256:... --server '${a.server_url || 'wss://HUB_ADDRESS:7443/agent/connect'}' --ca-fingerprint '${a.ca_fingerprint}' --enroll-token-file "$T"${edge ? ' --proxy' : ''}${view ? ' --docker-page=view' : ''}\nrm -f "$T"\n`;
 }
 
 /** Worker or edge, from what the agent says it can do. */

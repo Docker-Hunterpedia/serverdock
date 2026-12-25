@@ -1,6 +1,11 @@
 package domains
 
-import "time"
+import (
+	"crypto/x509"
+	"encoding/pem"
+	"slices"
+	"time"
+)
 
 // SiteChain is a chain that was signed for a key made on a server (plan 0046 D).
 type SiteChain struct {
@@ -59,4 +64,38 @@ func FingerprintOf(chainPEM []byte) string {
 		return ""
 	}
 	return fingerprint(certs[0])
+}
+
+// Limits of LeafNames: what a page can show.
+const (
+	maxShownNames = 100
+	maxShownName  = 253
+)
+
+// LeafNames are the names in the first certificate of a stored chain, which is the leaf: DNS
+// names, then the other kinds with a word that says which. None when it cannot be read.
+func LeafNames(chainPEM []byte) []string {
+	b, _ := pem.Decode(chainPEM)
+	if b == nil {
+		return nil
+	}
+	c, err := x509.ParseCertificate(b.Bytes)
+	if err != nil {
+		return nil
+	}
+	names := slices.Clone(c.DNSNames)
+	for _, ip := range c.IPAddresses {
+		names = append(names, "the IP address "+ip.String())
+	}
+	for _, mail := range c.EmailAddresses {
+		names = append(names, "the e-mail address "+mail)
+	}
+	for _, u := range c.URIs {
+		names = append(names, "the address "+u.String())
+	}
+	names = names[:min(len(names), maxShownNames)]
+	for i, n := range names {
+		names[i] = n[:min(len(n), maxShownName)]
+	}
+	return names
 }

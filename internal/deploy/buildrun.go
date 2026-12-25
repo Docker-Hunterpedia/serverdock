@@ -148,12 +148,19 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log := build.NewLogBuffer(nil)
 	left := "" // what the builder says may still run after a stopped build
 	fail := func(code, msg string) (RunBuildOut, error) {
+		// Nobody cancelled a build that the job's own limit stopped.
+		if code == build.CodeCancelled && errors.Is(context.Cause(ctx), jobs.ErrJobTimeout) {
+			code, msg = build.CodeTimeout, "the build was stopped: it ran past its job's time limit"+left
+		}
 		status := "failed"
 		if code == build.CodeCancelled {
 			status = "cancelled"
 			if cc := (jobs.CancelCause{}); errors.As(context.Cause(ctx), &cc) && cc.Reason == jobs.ReasonSuperseded {
 				status, msg = "superseded", "superseded by a newer build"+left
 			}
+		}
+		if code == build.CodePrecheck {
+			msg = sentence(msg)
 		}
 		msg = agent.CleanText(log.Redact(msg), 480)
 		e.finish(b, status, code, msg, log)
@@ -383,7 +390,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	if next, err := e.buildNext(ctx, in.Job); err != nil {
 		return fail("deploy_not_queued", "the image was built, but what follows it could not be read")
 	} else if next != nil && next.Kind != NextDeploy {
-		if err := e.followUp(b, *next, res, log); err != nil {
+		if err := e.followUp(b, *next, res, log); errors.Is(err, errStopped) {
+			return fail(build.CodeCancelled, "the build was stopped")
+		} else if err != nil {
 			e.Log.Warn("what follows a build could not be queued", "build", b.id, "err", agent.CleanText(err.Error(), 200))
 			return fail("deploy_not_queued", "the image was built, but what follows this build could not be queued")
 		}

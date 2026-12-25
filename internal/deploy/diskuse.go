@@ -314,7 +314,7 @@ func (d *DiskUse) compute(ctx context.Context) DiskUseOut {
 	// Docker's data root: on this disk, another one, or not known.
 	rootState, rootNote := d.dockerRootState(ctx, dataFs, dataFsOK)
 
-	d.dockerRows(ctx, &out, du, dockerOK, rootState == rootOther)
+	d.dockerRows(&out, du, dockerOK, rootState == rootOther, func() (map[string]bool, KeepSet, error) { return d.appImages(ctx) })
 
 	// The system journal.
 	jRow := DiskRowOut{Key: RowJournal}
@@ -373,8 +373,29 @@ func (d *DiskUse) dockerRootState(ctx context.Context, dataFs FsInfo, dataFsOK b
 	return rootOther, ""
 }
 
+// appImages is what ServerDock pulled (managed_images) and the keep set, of this server.
+func (d *DiskUse) appImages(ctx context.Context) (map[string]bool, KeepSet, error) {
+	if d.DB == nil {
+		return nil, nil, errors.New("no database")
+	}
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT image_id FROM managed_images`)
+	if err != nil {
+		return nil, nil, err
+	}
+	managed := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			managed[id] = true
+		}
+	}
+	_ = rows.Close()
+	keep, err := keepSet(ctx, d.DB.R)
+	return managed, keep, err
+}
+
 // dockerRows adds the rows that come from /system/df and the managed image tables.
-func (d *DiskUse) dockerRows(ctx context.Context, out *DiskUseOut, du agentops.DiskUsageResult, ok, otherDisk bool) {
+func (d *DiskUse) dockerRows(out *DiskUseOut, du agentops.DiskUsageResult, ok, otherDisk bool, apps func() (map[string]bool, KeepSet, error)) {
 	unk := func(key, of string) DiskRowOut {
 		return DiskRowOut{Key: key, Of: of, UnknownReason: "Docker did not answer", OnOtherDisk: otherDisk}
 	}
@@ -397,27 +418,9 @@ func (d *DiskUse) dockerRows(ctx context.Context, out *DiskUseOut, du agentops.D
 	}
 	out.Rows = append(out.Rows, cache)
 
-	// App images: those ServerDock pulled (managed_images), split by the keep set.
-	managed := map[string]bool{}
-	var keep KeepSet
-	var kerr error
-	if d.DB != nil {
-		if rows, err := d.DB.R.QueryContext(ctx, `SELECT image_id FROM managed_images`); err == nil {
-			for rows.Next() {
-				var id string
-				if rows.Scan(&id) == nil {
-					managed[id] = true
-				}
-			}
-			rows.Close()
-		} else {
-			kerr = err
-		}
-		if kerr == nil {
-			keep, kerr = keepSet(ctx, d.DB.R)
-		}
-	}
-	if kerr != nil || d.DB == nil {
+	// App images: those ServerDock brought, split by the keep set.
+	managed, keep, kerr := apps()
+	if kerr != nil {
 		out.Complete = false
 		out.Rows = append(out.Rows, unk(RowAppKept, ""), unk(RowAppNotKept, ""))
 	} else {

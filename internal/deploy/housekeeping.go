@@ -68,8 +68,12 @@ type HousekeepingOps interface {
 
 // Housekeeping holds the cleanup, the update check and the daily run.
 type Housekeeping struct {
-	DB         *store.Store
-	Ops        HousekeepingOps
+	DB  *store.Store
+	Ops HousekeepingOps
+	// Servers reaches the enrolled servers and Gate is the df gate (plan 0046 C); nil: only
+	// this server is cleaned.
+	Servers    ServerLeases
+	Gate       *DFGate
 	Registries PullAuther
 	Log        *slog.Logger
 	Now        func() time.Time
@@ -255,13 +259,16 @@ func (h *Housekeeping) CertificatesTask(ctx context.Context) (string, error) {
 }
 
 // CleanupTask runs cleanup.run as the system when automatic cleanup is on; off, it is
-// skipped (housekeeping.ErrSkipped).
+// skipped (housekeeping.ErrSkipped). The connected enrolled servers follow this one.
 func (h *Housekeeping) CleanupTask(ctx context.Context) (string, error) {
 	if !h.flag(ctx, metaAutoCleanup) || h.Run == nil {
 		h.note(ctx, "automatic cleanup is off", true)
 		return "Automatic cleanup is off.", housekeeping.ErrSkipped
 	}
 	res, err := h.Run.Invoke(ctx, "cleanup.run", json.RawMessage(`{}`), actions.Options{})
+	if err == nil || !errors.Is(err, actions.ErrConflict) {
+		defer h.cleanupServers(ctx)
+	}
 	if err != nil && errors.Is(err, actions.ErrConflict) && strings.Contains(err.Error(), RemovalBusy) {
 		// Another removal holds the slot: the daily run does not wait for it. Not a failure,
 		// so no alert; written on a context a shutdown cannot cancel.
@@ -387,11 +394,21 @@ type CleanupOut struct {
 	Summary    string `json:"summary"`
 }
 
-// CleanupIn is the input of cleanup.run (nothing to choose: the rules decide).
-type CleanupIn struct{}
+// CleanupIn is the input of cleanup.preview and cleanup.run (the rules decide what goes).
+type CleanupIn struct {
+	Server string `json:"server,omitempty" doc:"an enrolled server; absent: this server"`
+}
 
 // Validate implements actions.Validator.
-func (CleanupIn) Validate() error { return nil }
+func (in CleanupIn) Validate() error { return validServerInput(in.Server) }
+
+// DiskIn is the input of housekeeping.disk.
+type DiskIn struct {
+	Server string `json:"server,omitempty" doc:"an enrolled server; absent: this server"`
+}
+
+// Validate implements actions.Validator.
+func (in DiskIn) Validate() error { return validServerInput(in.Server) }
 
 // planState is what plan read besides the images to remove: the repair pass of
 // cleanup.run uses it. plan itself writes nothing.
@@ -409,6 +426,10 @@ type planState struct {
 	// listedAt is when the list was asked for (the store's time format): a deploy created
 	// after it may have put an image back.
 	listedAt string
+	// remove takes one image and mark records it; release ends the server's lease.
+	remove  func(ctx context.Context, id string) error
+	mark    func(ctx context.Context, id string) error
+	release func()
 }
 
 // busySQL counts the service jobs that make image removal unsafe.
@@ -517,9 +538,12 @@ func (h *Housekeeping) readImages(ctx context.Context) (planState, agentops.Imag
 }
 
 // plan works out what cleanup would remove. It reads only (cleanup.preview shares it).
-func (h *Housekeeping) plan(ctx context.Context) (CleanupOut, planState, error) {
+func (h *Housekeeping) plan(ctx context.Context, server string) (CleanupOut, planState, error) {
+	if server != "" {
+		return h.planServer(ctx, server)
+	}
 	out := CleanupOut{Images: []CleanupImage{}}
-	var ps planState
+	ps := planState{release: func() {}}
 	if h.Ops == nil {
 		return out, ps, actions.Unavailable("disk cleanup needs the local agent")
 	}
@@ -536,6 +560,7 @@ func (h *Housekeeping) plan(ctx context.Context) (CleanupOut, planState, error) 
 		return out, ps, err
 	}
 	ps, list, err := h.readImages(ctx)
+	ps.release, ps.remove, ps.mark = func() {}, h.Ops.ImageRemove, h.markRemoved
 	if err != nil {
 		return out, ps, err
 	}
@@ -692,8 +717,9 @@ func sizeText(b int64) string {
 	return fmt.Sprintf("%d bytes", b)
 }
 
-func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
-	out, _, err := h.plan(ctx)
+func (h *Housekeeping) preview(ctx context.Context, server string) (CleanupOut, error) {
+	out, ps, err := h.plan(ctx, server)
+	defer ps.release()
 	if err != nil {
 		return out, err
 	}
@@ -709,7 +735,7 @@ func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
 const SkippedRemoval = "skipped: a removal was running"
 
 // run removes what the plan lists.
-func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
+func (h *Housekeeping) run(ctx context.Context, server string) (CleanupOut, error) {
 	// Never waits, for a user or for the daily job: a prune can hold the slot for minutes.
 	unlock, err := h.LockRemovals(ctx, false)
 	if err != nil {
@@ -717,7 +743,8 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 	}
 	defer unlock()
 	defer h.removed()
-	out, ps, err := h.plan(ctx)
+	out, ps, err := h.plan(ctx, server)
+	defer ps.release()
 	if err != nil {
 		return out, err
 	}
@@ -725,7 +752,7 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 	// The repair comes first, right after the plan: what it records is already true, and a
 	// later failure of a removal must not lose it.
 	var rep repairResult
-	if !planSkipped {
+	if !planSkipped && server == "" {
 		rep = h.repairRemoved(ctx, ps)
 	}
 	removed, inUse, unrecorded := 0, 0, rep.failed
@@ -745,7 +772,7 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 			break
 		}
 		img := &out.Images[i]
-		err := h.Ops.ImageRemove(ctx, img.ID)
+		err := ps.remove(ctx, img.ID)
 		switch {
 		case err == nil:
 			img.Outcome, removed, freed = "removed", removed+1, freed+img.Size
@@ -762,7 +789,7 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 		}
 		// Right after its own removal, so a later failure cannot lose it. A failed write
 		// is never ignored: the image is gone from Docker, so say so.
-		if err := h.markRemoved(ctx, img.ID); err != nil {
+		if err := ps.mark(ctx, img.ID); err != nil {
 			h.log().Warn("housekeeping: a removed image could not be recorded", "image", shortImageID(img.ID), "err", agent.CleanText(err.Error(), 200))
 			img.Outcome = "removed_unrecorded"
 			unrecorded++
@@ -1103,17 +1130,20 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 	if h == nil || h.DB == nil {
 		panic("deploy: RegisterHousekeepingActions needs a database")
 	}
-	actions.Register(r, actions.Def[actions.None, CleanupOut]{
+	actions.Register(r, actions.Def[CleanupIn, CleanupOut]{
 		Name: "cleanup.preview", Summary: "What disk cleanup would remove now: images only ServerDock pulled that no live, queued, running or kept rollback version (each service's Versions kept setting) uses. Changes nothing.",
 		Risk: actions.RiskRead, Scope: actions.ScopeWrite,
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (CleanupOut, error) { return h.preview(ctx) },
+		Execute: func(ctx context.Context, _ actions.Call, in CleanupIn) (CleanupOut, error) {
+			return h.preview(ctx, in.Server)
+		},
 	})
 	actions.Register(r, actions.Def[CleanupIn, CleanupOut]{
 		Name: "cleanup.run", Summary: "Remove what cleanup.preview lists. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, System: CleanupReason,
-		Target: func(CleanupIn) string { return "images" },
-		DryRun: func(ctx context.Context, _ actions.Call, _ CleanupIn) (actions.Plan, error) {
-			p, err := h.preview(ctx)
+		Target:     func(CleanupIn) string { return "images" },
+		AuditExtra: func(in CleanupIn) map[string]any { return map[string]any{"server": in.Server} },
+		DryRun: func(ctx context.Context, _ actions.Call, in CleanupIn) (actions.Plan, error) {
+			p, err := h.preview(ctx, in.Server)
 			if err != nil {
 				return actions.Plan{}, err
 			}
@@ -1123,13 +1153,20 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 			}
 			return plan, nil
 		},
-		Execute: func(ctx context.Context, _ actions.Call, _ CleanupIn) (CleanupOut, error) { return h.run(ctx) },
+		Execute: func(ctx context.Context, _ actions.Call, in CleanupIn) (CleanupOut, error) {
+			return h.run(ctx, in.Server)
+		},
 	})
 	if h.Disk != nil {
-		actions.Register(r, actions.Def[actions.None, DiskUseOut]{
+		actions.Register(r, actions.Def[DiskIn, DiskUseOut]{
 			Name: "housekeeping.disk", Summary: "What uses the disk holding ServerDock's data: the disk's size and use, ServerDock's data and build cache, the images, containers and volumes of Docker (this install's and others), the system journal and the remainder. A figure that cannot be read is left out with its reason, never 0. Kept for 60 seconds (complete answers only); a miss asks Docker once and walks two directories (bounded). Only ServerDock's own build cache and old images can be freed from ServerDock; everything else is shown, never removed.",
 			Risk: actions.RiskRead, Scope: actions.ScopeWrite,
-			Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (DiskUseOut, error) { return h.Disk.Read(ctx) },
+			Execute: func(ctx context.Context, _ actions.Call, in DiskIn) (DiskUseOut, error) {
+				if in.Server != "" {
+					return h.serverDisk(ctx, in.Server)
+				}
+				return h.Disk.Read(ctx)
+			},
 		})
 	}
 	actions.Register(r, actions.Def[ServiceRefIn, VersionsOut]{

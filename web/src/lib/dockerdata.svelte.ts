@@ -9,6 +9,8 @@ export class DockerData {
 	loading = $state(false);
 	/** Said in the page's status region. */
 	status = $state('');
+	/** The enrolled server shown; empty for this one. */
+	server = $state('');
 	/** Set by the layout: opens the prune dialog for a kind; `opener` gets focus back when it closes. */
 	openPrune: (kind: Kind, opener: HTMLElement | null) => void = () => {};
 	private ctrl: AbortController | undefined;
@@ -18,7 +20,7 @@ export class DockerData {
 		const c = (this.ctrl = new AbortController());
 		this.loading = true;
 		try {
-			const out = await readInventory(fresh, c.signal);
+			const out = await readInventory(fresh, this.server, c.signal);
 			if (c !== this.ctrl) return;
 			this.inv = out;
 			this.loadError = null;
@@ -33,6 +35,15 @@ export class DockerData {
 		} finally {
 			if (c === this.ctrl) this.loading = false;
 		}
+	}
+	/** Another server: the lists of the last one go at once, and its own are read. */
+	show(server: string) {
+		if (server === this.server && this.inv) return;
+		this.server = server;
+		this.inv = undefined;
+		this.loadError = null;
+		this.status = '';
+		void this.load();
 	}
 	stop() {
 		this.ctrl?.abort();

@@ -939,6 +939,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/certificates.site_install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.site_install"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.site_request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Use a certificate of your own authority for a domain: its server makes a new key, which never leaves it, and answers with a signing request. The present certificate serves until the signed one is installed. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.site_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/cf_analytics.list": {
         parameters: {
             query?: never;
@@ -1645,7 +1679,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock. */
+        /** Everything Docker holds on this server, or on an enrolled one (server; what it shows there its root decides): containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock. */
         post: operations["docker.inventory"];
         delete?: never;
         options?: never;
@@ -1919,6 +1953,23 @@ export interface paths {
         put?: never;
         /** Make a domain use a stored certificate that covers it. The proxy loads it before the change is reported as applied. Needs fresh two-factor confirmation; API tokens are always denied. The panel domain stays on Let's Encrypt. */
         post: operations["domains.use_certificate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/domains.use_internal_ca": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Serve a domain with a certificate of the internal CA: its server makes a new key, which never leaves it, and ServerDock signs for that one name. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["domains.use_internal_ca"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2480,6 +2531,91 @@ export interface paths {
         put?: never;
         /** A service's deploy hook for CI jobs: whether it exists, its path and when it was last used. The secret is never returned. */
         post: operations["image_hooks.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.confirm_server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept a server that was enrolled again for the internal CA: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.confirm_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a certificate authority for private names: a root, whose key is thrown away, and an issuer that can sign only server certificates for names inside the zones. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The internal certificate authorities: names, zones, dates and the root certificate to install on devices. */
+        post: operations["internal_ca.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a certificate authority that no domain uses, after its root was removed from every device. The name is typed to confirm; API tokens are always denied. */
+        post: operations["internal_ca.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a new certificate authority beside the present one, which then signs no more. Install the new root on the devices, switch the names, then remove the old root. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.replace"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3534,6 +3670,23 @@ export interface paths {
         put?: never;
         /** A service's serverdock.toml: whether it is read and where, and the text the live version was built with and what it set. */
         post: operations["services.config_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/services.confirm_restored": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** After a state restore: say that these apps, which were not running then, may run again. A stopped one is started. Make sure first that none of them was moved to another server meanwhile. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["services.confirm_restored"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5318,7 +5471,7 @@ export interface components {
                 first_at: string;
                 /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
                 handled: boolean;
-                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
+                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
@@ -5965,6 +6118,12 @@ export interface components {
                 triggered_by: string;
             };
             cancellable: boolean;
+            /** @description while queued: the build that is running and has to end first */
+            waits_for_build?: {
+                build: number;
+                /** @description <project>/<service> */
+                service: string;
+            } | null;
         };
         BuildsListInput: {
             /** @description <project>/<service> */
@@ -6297,6 +6456,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -6396,6 +6569,169 @@ export interface components {
             /** @description replace: how many domains use the new certificate */
             switched?: number;
             warnings?: string[];
+        };
+        CertificatesSiteInstallInput: {
+            /**
+             * Format: password
+             * @description the signed certificate and any intermediates, PEM, no private key
+             */
+            chain_pem?: string;
+            /** @description the domain */
+            name: string;
+            /** @description instead of a chain: remove the certificate and its key from the server, for a domain that no longer uses it. The key cannot be brought back */
+            remove?: boolean;
+        };
+        CertificatesSiteInstallOutput: {
+            /** @description the proxy serves this change now */
+            applied: boolean;
+            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
+                cloudflare_origin?: boolean;
+                /** @description the row of the diagnostics table that explains the state */
+                code?: string;
+                days_left?: number;
+                /** @description the CA's cleaned problem text for the last failure */
+                detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
+                issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
+                /** @description the ASCII name */
+                name: string;
+                not_after?: string;
+                not_before?: string;
+                obtained_at?: string;
+                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                paused_until?: string;
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
+                primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+                redirect_permanent?: boolean;
+                /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
+                redirect_to?: string;
+                /** @description when Try again now becomes available, if it is not available now */
+                retry_available_at?: string;
+                /** @description why the proxy leaves this name out */
+                route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
+                /** @description <project>/<service> the domain belongs to */
+                service: string;
+                sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
+                /** @description automatic or upload */
+                source: string;
+                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                state: string;
+                /** @description uses Let's Encrypt's test service */
+                test_certs?: boolean;
+                /** @description the Unicode form, when it differs from the ASCII one */
+                unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
+            };
+            notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
+            warnings?: string[];
+        };
+        CertificatesSiteRequestInput: {
+            /** @description the domain */
+            name: string;
+            /** @description ask again although a request is waiting: the certificate signed for the earlier one can then not be installed */
+            replace?: boolean;
+        };
+        CertificatesSiteRequestOutput: {
+            /** @description the signing request, PEM */
+            csr: string;
+            /** @description the one name ServerDock read out of the request: check that your authority signs this and no other */
+            name: string;
+            /** @description the server that holds the key, empty for this one */
+            server?: string;
         };
         CfAnalyticsListInput: Record<string, never>;
         CfAnalyticsListOutput: {
@@ -6607,7 +6943,10 @@ export interface components {
             /** @description the file's text; no secret is in it */
             workflow: string;
         };
-        CleanupPreviewInput: Record<string, never>;
+        CleanupPreviewInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         CleanupPreviewOutput: {
             images: {
                 created?: string;
@@ -6629,7 +6968,10 @@ export interface components {
             /** @description run only: images that were removed but whose removal could not be recorded; their rollback may show Ready until the next cleanup records them */
             unrecorded?: number;
         };
-        CleanupRunInput: Record<string, never>;
+        CleanupRunInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         CleanupRunOutput: {
             images: {
                 created?: string;
@@ -7689,6 +8031,12 @@ export interface components {
             }[];
             /** @description while queued: the apps (<project>/<service>) whose deploys have to succeed first */
             waits_for?: string[];
+            /** @description while queued: the running build of this app that has to end first */
+            waits_for_build?: {
+                build: number;
+                /** @description <project>/<service> */
+                service: string;
+            } | null;
         };
         DeploysListInput: {
             /** @description how many deploys, newest first (1 to 200; default 50) */
@@ -7906,6 +8254,8 @@ export interface components {
         DockerInventoryInput: {
             /** @description skip the cached answer when it is older than 10 seconds */
             fresh?: boolean;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerInventoryOutput: {
             cleanup: {
@@ -7985,6 +8335,8 @@ export interface components {
                 /** @description the page keeps the newest only */
                 truncated?: boolean;
             };
+            /** @description what that server's root lets the panel see and remove (agent --docker-page) */
+            mode?: string;
             networks: {
                 driver: string;
                 id: string;
@@ -8018,6 +8370,8 @@ export interface components {
             };
             /** Format: date-time */
             sampled_at: string;
+            /** @description the enrolled server read; absent: this server */
+            server?: string;
             volumes: {
                 anonymous?: boolean;
                 driver: string;
@@ -8059,6 +8413,8 @@ export interface components {
                 ref: string;
             }[];
             kind: string;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerPruneOutput: {
             /** @description the previewed sizes of what was removed (an estimate) */
@@ -8084,6 +8440,8 @@ export interface components {
         };
         DockerPrunePreviewInput: {
             kind: string;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerPrunePreviewOutput: {
             build_cache?: {
@@ -8122,7 +8480,10 @@ export interface components {
             /** @description the container list was cut, so each candidate's users were read one by one */
             users_checked?: boolean;
         };
-        DockerVolumeSizesInput: Record<string, never>;
+        DockerVolumeSizesInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         DockerVolumeSizesOutput: {
             /** Format: date-time */
             sampled_at: string;
@@ -8225,6 +8586,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -8502,6 +8877,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -8632,6 +9021,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -8726,6 +9129,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -8855,6 +9272,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -8982,6 +9413,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9114,6 +9559,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9242,6 +9701,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9377,6 +9850,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9504,6 +9991,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9633,6 +10134,164 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
+                /** @description automatic or upload */
+                source: string;
+                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                state: string;
+                /** @description uses Let's Encrypt's test service */
+                test_certs?: boolean;
+                /** @description the Unicode form, when it differs from the ASCII one */
+                unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
+            };
+            notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
+            warnings?: string[];
+        };
+        DomainsUseInternalCaInput: {
+            /** @description the domain */
+            name: string;
+            /** @description also when a signing request for your own authority is waiting: the certificate signed for it can then not be installed */
+            replace?: boolean;
+        };
+        DomainsUseInternalCaOutput: {
+            /** @description the proxy serves this change now */
+            applied: boolean;
+            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
+                cloudflare_origin?: boolean;
+                /** @description the row of the diagnostics table that explains the state */
+                code?: string;
+                days_left?: number;
+                /** @description the CA's cleaned problem text for the last failure */
+                detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
+                issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
+                /** @description the ASCII name */
+                name: string;
+                not_after?: string;
+                not_before?: string;
+                obtained_at?: string;
+                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                paused_until?: string;
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
+                primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+                redirect_permanent?: boolean;
+                /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
+                redirect_to?: string;
+                /** @description when Try again now becomes available, if it is not available now */
+                retry_available_at?: string;
+                /** @description why the proxy leaves this name out */
+                route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
+                /** @description <project>/<service> the domain belongs to */
+                service: string;
+                sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -10517,6 +11176,106 @@ export interface components {
             /** @description the only image repository the hook deploys from: that of the service's image */
             repository: string;
             service: string;
+        };
+        InternalCaConfirmServerInput: {
+            server: string;
+        };
+        InternalCaConfirmServerOutput: {
+            /** @description domains where that did not work; the daily run tries them again */
+            failed?: string[];
+            /** @description domains that got a new certificate now */
+            signed: string[];
+        };
+        InternalCaCreateInput: {
+            /** @description 1 to 64 characters; devices show it */
+            name: string;
+            /** @description one to ten domains, such as corp.internal: no name outside them can be signed */
+            zones: string[];
+        };
+        InternalCaCreateOutput: {
+            created_at: string;
+            /** @description SHA-256 of the root certificate */
+            fingerprint: string;
+            name: string;
+            /** @description the domains served with a certificate of it */
+            names?: string[];
+            /** @description when the root ends */
+            not_after: string;
+            /** @description the root certificate to install on devices */
+            root_pem: string;
+            /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+            state: string;
+            zones: string[];
+        };
+        InternalCaGetInput: Record<string, never>;
+        InternalCaGetOutput: {
+            /** @description the newest first; empty while none was made */
+            cas: {
+                created_at: string;
+                /** @description SHA-256 of the root certificate */
+                fingerprint: string;
+                name: string;
+                /** @description the domains served with a certificate of it */
+                names?: string[];
+                /** @description when the root ends */
+                not_after: string;
+                /** @description the root certificate to install on devices */
+                root_pem: string;
+                /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+                state: string;
+                zones: string[];
+            }[];
+            /** @description servers that were enrolled again: nothing is signed for them by itself until an admin confirms each with internal_ca.confirm_server */
+            unconfirmed_servers?: string[];
+        };
+        InternalCaRemoveInput: {
+            /** @description of its root, as internal_ca.get shows it */
+            fingerprint: string;
+            /** @description the authority */
+            name: string;
+            /** @description the root was removed from every device that had it */
+            removed_everywhere: boolean;
+        };
+        InternalCaRemoveOutput: {
+            /** @description the newest first; empty while none was made */
+            cas: {
+                created_at: string;
+                /** @description SHA-256 of the root certificate */
+                fingerprint: string;
+                name: string;
+                /** @description the domains served with a certificate of it */
+                names?: string[];
+                /** @description when the root ends */
+                not_after: string;
+                /** @description the root certificate to install on devices */
+                root_pem: string;
+                /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+                state: string;
+                zones: string[];
+            }[];
+            /** @description servers that were enrolled again: nothing is signed for them by itself until an admin confirms each with internal_ca.confirm_server */
+            unconfirmed_servers?: string[];
+        };
+        InternalCaReplaceInput: {
+            /** @description 1 to 64 characters; devices show it */
+            name: string;
+            /** @description one to ten domains, such as corp.internal: no name outside them can be signed */
+            zones: string[];
+        };
+        InternalCaReplaceOutput: {
+            created_at: string;
+            /** @description SHA-256 of the root certificate */
+            fingerprint: string;
+            name: string;
+            /** @description the domains served with a certificate of it */
+            names?: string[];
+            /** @description when the root ends */
+            not_after: string;
+            /** @description the root certificate to install on devices */
+            root_pem: string;
+            /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+            state: string;
+            zones: string[];
         };
         InvestigateChangesInput: {
             /** @description how far back, 1 to 168 (default 24) */
@@ -12522,6 +13281,13 @@ export interface components {
             /** @description the live version's file, for administrators only */
             text?: string;
         };
+        ServicesConfirmRestoredInput: {
+            /** @description the apps to confirm, each <project>/<service>, at most 200 */
+            services: string[];
+        };
+        ServicesConfirmRestoredOutput: {
+            confirmed: string[];
+        };
         ServicesCreateInput: {
             container_port?: number | null;
             /** @description true queues the service's first deploy right after it is created */
@@ -12785,6 +13551,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -12930,6 +13710,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -12969,7 +13751,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -13337,6 +14119,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -13482,6 +14278,8 @@ export interface components {
             } | null;
             /** @description about how many seconds a restart of several containers takes, one at a time */
             restart_estimate_s?: number;
+            /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+            restore_held?: boolean;
             /** @description set when the proxy could not open the public port */
             route_error?: string;
             /** @description false until the first container list has finished: no app route is served before that */
@@ -13521,7 +14319,7 @@ export interface components {
             server_status?: string;
             /** @description <project>/<service>: the name every service action takes */
             service: string;
-            /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+            /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
             state: string;
             /** @description how many seconds ago that last state was read (the server's last check) */
             state_age_s?: number | null;
@@ -13716,6 +14514,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -13861,6 +14673,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -13900,7 +14714,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -14229,6 +15043,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -14374,6 +15202,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -14413,7 +15243,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -14732,6 +15562,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -14877,6 +15721,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -14916,7 +15762,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -15200,6 +16046,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -15345,6 +16205,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -15384,7 +16246,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -15629,6 +16491,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -15774,6 +16650,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -15813,7 +16691,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -16127,6 +17005,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -16272,6 +17164,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -16311,7 +17205,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -16540,6 +17434,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -16685,6 +17593,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -16724,7 +17634,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -16996,6 +17906,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -17141,6 +18065,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -17180,7 +18106,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -17433,6 +18359,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -17578,6 +18518,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -17617,7 +18559,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -17844,6 +18786,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -17989,6 +18945,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -18028,7 +18986,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -18257,6 +19215,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -18402,6 +19374,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -18441,7 +19415,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -18678,6 +19652,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -18823,6 +19811,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -18862,7 +19852,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -19132,6 +20122,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -19277,6 +20281,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -19316,7 +20322,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -27198,6 +28204,240 @@ export interface operations {
             };
         };
     };
+    "certificates.site_install": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesSiteInstallInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesSiteInstallOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.site_request": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesSiteRequestInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesSiteRequestOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "cf_analytics.list": {
         parameters: {
             query?: never;
@@ -33994,6 +35234,123 @@ export interface operations {
             };
         };
     };
+    "domains.use_internal_ca": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainsUseInternalCaInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DomainsUseInternalCaOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "environments.create": {
         parameters: {
             query?: never;
@@ -37770,6 +39127,593 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ImageHooksGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.confirm_server": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaConfirmServerInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaConfirmServerOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.create": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaCreateOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.remove": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaRemoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.replace": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaReplaceInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaReplaceOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -45028,6 +46972,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesConfigFileOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.confirm_restored": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesConfirmRestoredInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesConfirmRestoredOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

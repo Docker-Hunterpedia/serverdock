@@ -18,9 +18,25 @@ export type PruneResult = S['DockerPruneOutput'];
 export type VolumeSizes = S['DockerVolumeSizesOutput'];
 export type Kind = 'containers' | 'images' | 'volumes' | 'networks' | 'build_cache';
 
-export const readInventory = (fresh: boolean, signal?: AbortSignal) => runAction<Inventory>('docker.inventory', fresh ? { fresh: true } : {}, signal);
-export const readPreview = (kind: Kind, signal?: AbortSignal) => runAction<Preview>('docker.prune_preview', { kind }, signal);
-export const readVolumeSizes = (signal?: AbortSignal) => runAction<VolumeSizes>('docker.volume_sizes', {}, signal);
+/** The input's `server`: an enrolled server's name; empty is this one. */
+export const on = (server: string) => (server ? { server } : {});
+export const readInventory = (fresh: boolean, server: string, signal?: AbortSignal) => runAction<Inventory>('docker.inventory', { ...(fresh ? { fresh: true } : {}), ...on(server) }, signal);
+export const readPreview = (kind: Kind, server: string, signal?: AbortSignal) => runAction<Preview>('docker.prune_preview', { kind, ...on(server) }, signal);
+export const readVolumeSizes = (server: string, signal?: AbortSignal) => runAction<VolumeSizes>('docker.volume_sizes', on(server), signal);
+
+/** Whether the panel may remove what is not ServerDock's there. */
+export const removesForeign = (server: string, mode: string | undefined) => !server || mode === 'clean';
+
+/** What an enrolled server's mode lets the panel see and remove, and who can change it. */
+export function modeText(server: string, mode: string | undefined): string {
+	const what =
+		mode === 'clean'
+			? 'everything Docker holds there is shown, and unused things that are not ServerDock’s can be removed here'
+			: mode === 'view'
+				? 'everything Docker holds there is shown, and nothing that is not ServerDock’s can be removed from here'
+				: 'only ServerDock’s own containers, volumes, networks and images there are shown, and nothing that is not ServerDock’s can be removed from here';
+	return `${server} is in the mode “${mode || 'own'}”: ${what}. Only root on ${server} can change the mode: set --docker-page to own, view or clean in /etc/serverdock-agent/agent.env there and restart the agent.`;
+}
 
 /** What is typed to confirm a prune: the same text the server builds from the items it is sent. */
 export function confirmText(kind: Kind, items: { ref: string }[]): string {
