@@ -81,6 +81,26 @@ func TestSwitchedOldAppIsOnlyReadDeletedOrGoneBackTo(t *testing.T) {
 	if refused < 20 {
 		t.Error("only", refused)
 	}
+	// Another app of the same project is not the moved one; what changes the project's apps
+	// together names the moved app and the way out.
+	mustExec(t, m.st, `INSERT INTO services(project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		SELECT project_id, 'api', image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, 'x', 'x' FROM services WHERE id = ?`, m.old)
+	for _, name := range []string{"services.restart", "services.env_set", "cron.create"} {
+		if err := d.moveGuard(context.Background(), name, map[string]any{"service": "p/api"}); err != nil {
+			t.Error(name, err)
+		}
+	}
+	for _, name := range []string{"projects.clone", "environments.create"} {
+		if err := d.moveGuard(context.Background(), name, map[string]any{"from": "p", "project": "p", "name": "staging"}); err != nil {
+			t.Error(name, err)
+		}
+	}
+	for _, name := range []string{"previews.settings_set", "environments.set", "templates.update"} {
+		err := d.moveGuard(context.Background(), name, map[string]any{"project": "p"})
+		if err == nil || !strings.Contains(err.Error(), "p/web was moved to web2 and is kept for going back: delete it or go back first") {
+			t.Error(name, err)
+		}
+	}
 	for _, name := range []string{"webhooks.create", "image_hooks.create", "services.env_set", "cron.create", "services.restart", "a.new_action"} {
 		if err := d.moveGuard(context.Background(), name, in); err == nil {
 			t.Error(name, "allowed")
