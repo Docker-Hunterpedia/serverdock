@@ -47,7 +47,7 @@ func TestCodeVariablesBesideABindMountNeedAPerson(t *testing.T) {
 	gated := []string{"PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "GCONV_PATH", "BASH_ENV", "SHELLOPTS", "PS4", "NODE_OPTIONS", "NODE_PATH",
 		"PYTHONPATH", "PYTHONHOME", "PERL5OPT", "PERL5LIB", "RUBYOPT", "RUBYLIB", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
 		"PHPRC", "PHP_INI_SCAN_DIR", "DOTNET_STARTUP_HOOKS", "CORECLR_PROFILER_PATH",
-		"LUA_INIT", "ERL_FLAGS", "ERL_AFLAGS", "ERL_ZFLAGS", "ELIXIR_ERL_OPTIONS", "OPENSSL_CONF",
+		"LUA_INIT", "LUA_INIT_5_4", "ERL_FLAGS", "ERL_AFLAGS", "ERL_ZFLAGS", "ELIXIR_ERL_OPTIONS", "OPENSSL_CONF",
 		"NPM_CONFIG_NODE_OPTIONS", "npm_config_node_options", "npm_config_script_shell", "Npm_Config_Script_Shell"}
 	c := newCfgRig(t)
 	// Without a bind mount every name is free, for a token too.
@@ -288,6 +288,7 @@ func TestRollbackAwayFromAVersionWhoseFileIsGone(t *testing.T) {
 	plain := r.run("p", "nginx:1")
 	with := r.run("p", "nginx:1", func(s *Snapshot) { s.EnvVersion, s.EnvVersionID = 1, code })
 	mustExec(t, r.st, `UPDATE git_sources SET config_path = 'serverdock.toml' WHERE service_id = ?`, r.svc)
+	lost := r.run("p", "nginx:1", func(s *Snapshot) { s.ConfigFileID = file })
 	r.run("p", "nginx:1", func(s *Snapshot) { s.ConfigFileID = file })
 	mustExec(t, r.st, `UPDATE service_config_files SET body = NULL`)
 	r.addBind("/srv/bind/x", "/x", false)
@@ -295,5 +296,9 @@ func TestRollbackAwayFromAVersionWhoseFileIsGone(t *testing.T) {
 	refusedVar(t, "to a code variable", err, "NODE_OPTIONS", "run other code")
 	if _, err := r.back(adminTok, "p", plain); err != nil {
 		t.Errorf("to a plain version: %v", err)
+	}
+	// The version to go back to must be readable: what it brings is not known otherwise.
+	if _, err := r.back(adminTok, "p", lost); err == nil {
+		t.Error("a rollback to a version whose file is gone was queued")
 	}
 }

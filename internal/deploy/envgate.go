@@ -27,9 +27,10 @@ var (
 		"JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
 		"PHPRC", "PHP_INI_SCAN_DIR",
 		"DOTNET_STARTUP_HOOKS",
-		"LUA_INIT", "ERL_FLAGS", "ERL_AFLAGS", "ERL_ZFLAGS", "ELIXIR_ERL_OPTIONS", "OPENSSL_CONF",
+		"ERL_FLAGS", "ERL_AFLAGS", "ERL_ZFLAGS", "ELIXIR_ERL_OPTIONS", "OPENSSL_CONF",
 	}
-	codeEnvPrefixes = []string{"LD_", "CORECLR_"}
+	// Lua reads LUA_INIT_5_4 and the like before LUA_INIT.
+	codeEnvPrefixes = []string{"LD_", "CORECLR_", "LUA_INIT"}
 	// npm reads its settings from the environment in any case.
 	codeEnvAnyCase = []string{"NPM_CONFIG_NODE_OPTIONS", "NPM_CONFIG_SCRIPT_SHELL"}
 )
