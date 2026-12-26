@@ -357,3 +357,30 @@ func TestDeleteResultIsBounded(t *testing.T) {
 		t.Fatalf("result of %d bytes: %v", len(res), err)
 	}
 }
+
+// A preview's service takes its volumes with it whatever was asked, and one that another
+// container holds fails the delete: a copy of data does not stay behind.
+func TestDeleteOfAPreviewsServiceLeavesNoData(t *testing.T) {
+	v := newVolumeDelRig(t)
+	makePreview(t, v.st, "p", "active")
+	v.ops.mu.Lock()
+	v.ops.volInUse[v.data] = true
+	v.ops.mu.Unlock()
+	out, err := v.deleteVolsAs(v.sess, "p/web", "p/web", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := v.wait(out.Job); s != jobs.StateFailed || !strings.Contains(v.jobError(out.Job), "in use by another container") || v.rows(`SELECT COUNT(*) FROM services`) != 1 {
+		t.Fatalf("job %s: %s", s, v.jobError(out.Job))
+	}
+	v.ops.mu.Lock()
+	v.ops.volInUse[v.data] = false
+	v.ops.mu.Unlock()
+	out, err = v.deleteVolsAs(v.sess, "p/web", "p/web", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := v.wait(out.Job); s != jobs.StateSucceeded || len(v.volumes()) != 0 {
+		t.Fatalf("job %s: %s, left %v", s, v.jobError(out.Job), v.volumes())
+	}
+}

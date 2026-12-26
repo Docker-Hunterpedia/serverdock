@@ -4,7 +4,7 @@
 	// One server (plan 0031 D12): its status and facts, what needs attention, the projects and services on it, and the actions:
 	// Check now, Re-enroll, New token and Revoke. The status line is updated only by load and Check now; nothing polls.
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import { goto } from '$app/navigation';
+	import { goto, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import AddressForm from '../../../../lib/AddressForm.svelte';
@@ -23,6 +23,7 @@
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import { removalLines, DNS_CHECK_STAYS, listZones, recordText, type Schemas, type Zones } from '../../../../lib/dns';
+	import { cpusText } from '../../../../lib/builds';
 	import { agentShape, canUpgrade, certDaysLeft, certNote, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
 	import { listServices, loadErrorMessage, servicePath, type Service } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
@@ -89,6 +90,8 @@
 		revoked = undefined;
 		void load();
 	});
+	// A confirmation that is open names this server: it goes when the page moves on.
+	beforeNavigate(() => confirmDialog?.close());
 	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
 	onDestroy(() => {
 		ctrl?.abort();
@@ -239,7 +242,8 @@
 				...(records === undefined
 					? ['ServerDock could not read the DNS records that point at this server.']
 					: [...(goes.length ? [`ServerDock's DNS records that point at it: ${goes.map(recordText).join('; ')}.`] : []), ...removalLines(records, true)]),
-				...(dns01 ? [DNS_CHECK_STAYS(n)] : [])
+				...(dns01 ? [DNS_CHECK_STAYS(n)] : []),
+				`A certificate of your own authority that was installed there stays: ${n} keeps a working key and certificate until the certificate ends. If the server was taken over, revoke the certificate at your own authority.`
 			],
 			...(records === undefined || goes.length
 				? { check: { label: 'Also delete these DNS records at Cloudflare', hint: 'Unchecked: they stay and keep sending visitors to this server. Records made by hand always stay.' } }
@@ -389,6 +393,8 @@
 					{mark?.word}{#if s.connected && s.connected_since}<span class="sl">since {absolute(s.connected_since)}</span>{/if}
 				</dd>
 				{#if !local}
+					<dt>Docker there</dt>
+					<dd><a href="/docker?server={encodeURIComponent(s.name)}">What it holds, and what the panel may remove</a></dd>
 					<dt>Checked</dt>
 					<dd>{s.last_seen_at ? absolute(s.last_seen_at) : unknown('it has not been seen yet')}</dd>
 					<dt>Agent</dt>
@@ -399,6 +405,18 @@
 					</dd>
 					{#if s.caps?.length}<dt>Role</dt><dd>{agentShape(s.caps)}</dd>{/if}
 					{#if s.last_upgrade}<dt>Last upgrade</dt><dd>{lastUpgradeText(s.last_upgrade)}</dd>{/if}
+					<dt>Processor</dt>
+					<dd>{s.arch ? s.arch : unknown('not read from it yet')}</dd>
+					<dt>Builder</dt>
+					<dd data-testid="server-builder">
+						{#if s.builder && !s.connected}
+							On when last read. It is not connected, so a build for it fails.
+						{:else if s.builder}
+							On: {s.builder.memory_mb} MB of memory, {cpusText(s.builder.cpus_milli)} CPUs, {s.builder.cache_mb} MB of build cache
+						{:else if !s.caps?.length}{unknown('not read from it yet')}
+						{:else if !s.caps.includes('image/1')}Off: its agent is too old to be a builder. Upgrade it.
+						{:else}Off. To turn it on, run on {s.name} as root: <code>serverdock-agent builder on</code>{/if}
+					</dd>
 					<dt>Docker</dt>
 					<dd>{s.docker_version ? s.docker_version : unknown(s.status === 'pending' ? 'it has not enrolled yet' : 'not read from it yet')}</dd>
 					<dt>Free disk</dt>

@@ -47,9 +47,18 @@ var heldRules = map[string]heldRef{
 	"domains.set_via":         heldDomain,
 	"domains.use_automatic":   heldDomain,
 	"domains.use_certificate": heldDomain,
+	// Plan 0046 D: they change which certificate the app's name is served with.
+	"certificates.site_request": heldDomain,
+	"certificates.site_install": heldDomain,
 
 	"services.promote": heldNone, // "from" and "to" are services
 
+	"services.confirm_restored": heldNone, // ends a restore's hold only; the resync still leaves a held app alone
+
+	// Previews (plan 0045): previews copy a project, so they are not set up on a held one.
+	// An event and a new hook secret change no service (settle asks before it copies).
+	"previews.settings_set": heldProject, "previews.hook_reset": heldNone, "previews.event": heldNone,
+	"previews.approve": heldNone, "previews.rebuild": heldNone, "previews.remove": heldNone,
 	"terminal.end":       heldNone, // it names a terminal; terminal.open names its app in "service"
 	"terminal.open_host": heldNone, // the server, no app
 	// Adoption's own actions: start makes a new project, and the others are the ways out of
@@ -64,7 +73,7 @@ var heldRules = map[string]heldRef{
 	"auth.totp_reenrol_dismiss": heldNone, "auth.totp_reenroll_begin": heldNone, "auth.totp_reenroll_confirm": heldNone,
 	"backups.target_default": heldNone, "backups.target_probe_host": heldNone, "backups.target_remove": heldNone,
 	"backups.target_set": heldNone, "backups.target_test": heldNone,
-	"builds.upload_info": heldNone, "builds.clear_cache": heldNone, "builds.settings_set": heldNone,
+	"builds.upload_info": heldNone, "builds.clear_cache": heldNone, "builds.settings_set": heldNone, "builds.set_builders": heldNone,
 	"certificates.add": heldNone, "certificates.delete": heldNone, "certificates.replace": heldNone,
 	"cf_analytics.zone_remove": heldNone, "cf_analytics.zone_set": heldNone,
 	"changes.approve": heldNone, "changes.reject": heldNone, // what is approved is asked here again

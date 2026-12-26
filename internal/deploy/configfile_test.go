@@ -469,6 +469,30 @@ func TestAnUploadedApp(t *testing.T) {
 	if _, err := openConfig(context.Background(), g.st.R, g.box, two, promoted.ConfigFileID); err != nil {
 		t.Fatal(err)
 	}
+	// A preview of an app without a Git source runs what the live version runs: the port of
+	// its file, not the saved one, and no limit above the preview's own (plan 0045).
+	goLive(t, g.svcRig, "two", 1)
+	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "three", "image_ref": "nginx:1"})
+	var three int64
+	_ = g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'three'`).Scan(&three)
+	mustExec(t, g.st, `UPDATE services SET memory_mb = 256 WHERE id = ?`, three)
+	var queued Snapshot
+	if err := g.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		d, err := (&PreviewKit{d: g.e.svc}).Deploy(context.Background(), tx, three, two)
+		if err != nil {
+			return err
+		}
+		queued, err = ParseSnapshot(string(d.Snapshot))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if queued.ContainerPort != 3000 || queued.MemoryMB != 256 || queued.ConfigFileID == 0 || queued.ConfigFileID == promoted.ConfigFileID {
+		t.Fatalf("preview %+v", queued)
+	}
+	if _, err := openConfig(context.Background(), g.st.R, g.box, three, queued.ConfigFileID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestPromotionAndTheTargetsSwitch(t *testing.T) {
@@ -582,6 +606,23 @@ func TestBuildArgumentsAndSecretsOfTheFile(t *testing.T) {
 	req := g.fb.reqs[len(g.fb.reqs)-1]
 	if req.BuildArgs["NODE_ENV"] != "production" || !reflect.DeepEqual(req.BuildSecrets, []build.BuildSecret{{Name: "NPM_TOKEN", Value: value}}) {
 		t.Fatalf("%+v", req.BuildArgs)
+	}
+}
+
+// What a Railpack build cannot take is refused in the file as in the panel.
+func TestRailpackRefusesTheFilesDockerfileSettings(t *testing.T) {
+	g := newGitRig(t)
+	mustExec(t, g.st, `UPDATE git_sources SET method = 'railpack'`)
+	for file, want := range map[string]string{
+		"dockerfile = \"docker/Dockerfile\"": "build.dockerfile: a Railpack build uses no Dockerfile: leave it out",
+		"args = { NODE_ENV = \"x\" }":        "build.args",
+	} {
+		if err := g.build("[build]\n" + file + "\n"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", file, err)
+		}
+	}
+	if g.deploys() != 0 {
+		t.Fatal("queued")
 	}
 }
 

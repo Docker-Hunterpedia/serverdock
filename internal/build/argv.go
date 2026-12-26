@@ -1,9 +1,12 @@
 package build
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
+	"io"
 	"maps"
+	"net/url"
 	"path"
 	"regexp"
 	"slices"
@@ -78,10 +81,35 @@ type Request struct {
 	BuildSecrets []BuildSecret
 	// Config, when set, has the app's serverdock.toml read before the build (plan 0044, A).
 	Config *ConfigStep
+	// Preview, when set, makes this a preview's build (plan 0045, C5): a cache of its own,
+	// and a source that is fetched in a run of its own.
+	Preview *Preview
+	// TimeoutS, when set, bounds the build's time instead of the builder's own setting: a
+	// builder server takes the panel's.
+	TimeoutS int
+	// Sink, when set, takes the image archive instead of this server's Docker: it goes to
+	// another server (plan 0045).
+	Sink Sink
+	// Method is how it is built; "" is the Dockerfile.
+	Method Method
+	// SecretsMAC is an HMAC under the install's key, for Railpack's secrets-hash. A builder
+	// has no key: it gets SecretsHash, what the panel made of it.
+	SecretsMAC  func(data []byte) string
+	SecretsHash string
+	// exported says that the source is in exportDir now.
+	exported bool
 }
 
+// Sink takes the archive of one build as it is made, and returns the image's id where it
+// went ("" when it does not know it). The archive is complete only when its read ends
+// without an error. A *Failure it returns ends the build with that reason.
+type Sink func(ctx context.Context, archive io.Reader) (imageID string, err error)
+
 // BuildSecret is one secret of a build: the name the Dockerfile mounts it by, and its value.
-type BuildSecret struct{ Name, Value string }
+type BuildSecret struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
 
 // The limits of build arguments and secrets. They keep the exec within Docker's limits here
 // (dockerapi.MaxExecArgs arguments of 4,096 bytes, 8 variables).
@@ -141,6 +169,23 @@ func (r Request) Validate() error {
 			return err
 		}
 	}
+	if err := r.checkMethod(); err != nil {
+		return err
+	}
+	if p := r.Preview; p != nil {
+		if r.Source != nil || p.Project <= 0 {
+			return errors.New("build: a preview is built from the Git repository of a project")
+		}
+		if err := r.checkPreview(); err != nil {
+			return err
+		}
+		if p.Fork && (r.Token != "" || len(r.BuildSecrets) > 0) {
+			return errors.New("build: a fork's build gets no credential and no secret")
+		}
+	}
+	if r.TimeoutS != 0 && (r.TimeoutS < 300 || r.TimeoutS > 7200) {
+		return errors.New("build: the time limit must be 300 to 7200 seconds")
+	}
 	if err := r.validateExtras(); err != nil {
 		return err
 	}
@@ -153,32 +198,108 @@ func (r Request) Validate() error {
 	return nil
 }
 
+// checkMethod keeps out of a Railpack build what only a Dockerfile takes.
+func (r Request) checkMethod() error {
+	if r.SecretsHash != "" && !secretsHashRe().MatchString(r.SecretsHash) {
+		return errors.New("build: the secrets' hash is not valid")
+	}
+	switch r.Method {
+	case "", MethodDockerfile:
+		return nil
+	case MethodRailpack:
+	default:
+		return errors.New("build: unknown build method")
+	}
+	switch {
+	case r.Source != nil:
+		return errors.New("build: Railpack builds from a Git repository")
+	case r.Folder != "":
+		return errors.New("build: a folder of ready files is not built with Railpack")
+	case len(r.BuildArgs) > 0:
+		return errors.New("build: build.args are for a Dockerfile; Railpack takes its settings from railpack.json")
+	}
+	for _, s := range r.BuildSecrets {
+		// Its own settings: the plan run has a stand-in for the value.
+		if strings.HasPrefix(strings.ToUpper(s.Name), "RAILPACK_") {
+			return errors.New("build: a RAILPACK_ name is a setting of Railpack's and cannot be a build secret")
+		}
+	}
+	return nil
+}
+
+var secretsHashRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{64}$`) })
+
 // app is "s<service id>", taken from the tag that Validate has checked.
 func (r Request) app() string {
 	name, _, _ := strings.Cut(strings.TrimPrefix(r.Tag, ImageHost+"/"), ":")
 	return name
 }
 
-// gitContext is BuildKit's git context: URL#ref[:subdir], with the URL ending in .git. The ref is the commit when
-// known, so the exact pushed commit is built.
+// gitContext is BuildKit's git context: the repository's address for the folder that is built.
 func (r Request) gitContext() string {
-	ref := r.Ref
-	if r.Commit != "" {
-		ref = r.Commit
-	}
-	base := r.Repo.FetchURL()
-	if u := testGitURL(); u != "" {
-		base = u
-	}
-	s := base + "#" + ref
 	dir := r.ContextDir
 	if r.Folder != "" {
 		dir = r.Folder
 	}
-	if d := strings.TrimSuffix(dir, "/"); d != "" {
-		s += ":" + d
+	return r.gitAddress(strings.TrimSuffix(dir, "/"))
+}
+
+// gitAddress is what BuildKit is given to fetch dir ("": all) of the repository, the URL
+// ending in .git. The build and the read of serverdock.toml share it.
+//
+// An app's is URL#ref[:dir], the ref being the commit when known, so the exact pushed commit
+// is built. A preview's names the ref and the checksum of the commit, so BuildKit refuses a
+// commit that is not the one that ref has: the commit alone would be fetched from anywhere in
+// the repository, a stranger's pull request too. Never add fetch-by-commit, which skips the
+// ref. A fork's submodules are not fetched: its .gitmodules may name any address.
+func (r Request) gitAddress(dir string) string {
+	base := r.Repo.FetchURL()
+	if u := testGitURL(); u != "" {
+		base = u
+	}
+	if p := r.Preview; p != nil {
+		s := base + "?ref=" + url.QueryEscape(p.Ref) + "&checksum=" + r.Commit
+		if dir != "" {
+			s += "&subdir=" + url.QueryEscape(dir)
+		}
+		if p.Fork {
+			s += "&submodules=false"
+		}
+		return s
+	}
+	ref := r.Ref
+	if r.Commit != "" {
+		ref = r.Commit
+	}
+	s := base + "#" + ref
+	if dir != "" {
+		s += ":" + dir
 	}
 	return s
+}
+
+// forkRef is the ref a provider keeps the head of a pull or merge request under. It is
+// compiled when first used.
+var forkRef = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^refs/(pull|merge-requests)/[1-9][0-9]*/head$`)
+})
+
+// checkPreview wants the one commit a preview is of, and the ref it must be on.
+func (r Request) checkPreview() error {
+	p := r.Preview
+	if len(r.Commit) != 40 || ValidCommit(r.Commit) != nil {
+		return errors.New("build: a preview is built from one full commit")
+	}
+	if p.Fork {
+		if !forkRef().MatchString(p.Ref) {
+			return errors.New("build: a fork's preview is built from the ref of its pull or merge request")
+		}
+		return nil
+	}
+	if branch, ok := strings.CutPrefix(p.Ref, "refs/heads/"); !ok || ValidBranch(branch) != nil {
+		return errors.New("build: a preview of the repository's own branch is built from that branch")
+	}
+	return nil
 }
 
 // Argv is the buildctl command: fixed flags, and every value that came from a user
@@ -189,12 +310,19 @@ func (r Request) Argv() ([]string, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
 	}
+	if r.Method == MethodRailpack {
+		return r.railpackArgv(), nil
+	}
 	argv := []string{
 		"buildctl", "--addr", buildkitSocket, "build",
 		"--progress", "plain",
 		"--frontend", "dockerfile.v0",
 	}
 	switch {
+	case r.exported && r.Folder != "":
+		argv = append(argv, "--local", "dockerfile="+staticSrcDir, "--local", "context="+staticSrcDir, "--local", "src="+exportDir, "--opt", "context:src=local:src")
+	case r.exported:
+		argv = append(argv, "--local", "context="+exportDir, "--local", "dockerfile="+exportDir)
 	case r.Folder != "":
 		argv = append(argv, "--local", "dockerfile="+staticSrcDir, "--local", "context="+staticSrcDir, "--opt", "context:src="+r.gitContext())
 	case r.Source != nil:
@@ -227,8 +355,8 @@ func (r Request) Argv() ([]string, error) {
 		argv = append(argv, "--opt", "filename="+r.Dockerfile)
 	}
 	argv = append(argv, "--output", "type=docker,name="+r.Tag)
-	if r.Token != "" {
-		argv = append(argv, "--secret", "id=GIT_AUTH_HEADER."+r.Repo.authority()+",env="+authEnv)
+	if r.Token != "" && !r.exported {
+		argv = append(argv, "--secret", r.gitSecret())
 	}
 	for _, n := range slices.Sorted(maps.Keys(r.BuildArgs)) {
 		argv = append(argv, "--opt", "build-arg:"+n+"="+r.BuildArgs[n])
@@ -240,10 +368,19 @@ func (r Request) Argv() ([]string, error) {
 	return argv, nil
 }
 
+// gitSecret gives buildctl the git credential, from the exec environment.
+func (r Request) gitSecret() string {
+	return "id=GIT_AUTH_HEADER." + r.Repo.authority() + ",env=" + authEnv
+}
+
 // Env is the exec environment: the git credential as an HTTP Authorization value
 // (basic, user:token), or nothing.
 func (r Request) Env() []string {
-	env := r.gitEnv()
+	var env []string
+	// The build of an exported source gets no git credential; Railpack's always is one.
+	if !r.exported && r.Method != MethodRailpack {
+		env = r.gitEnv()
+	}
 	for i, s := range r.BuildSecrets {
 		env = append(env, buildSecretEnv+strconv.Itoa(i+1)+"="+s.Value)
 	}

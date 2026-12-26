@@ -13,7 +13,7 @@
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
-	import { intField, loadErrorMessage, notDone, type ServiceChange } from '../../../../../../../lib/services';
+	import { intField, loadErrorMessage, notDone, type ServiceChange, MOVED_REASON } from '../../../../../../../lib/services';
 	import { getConfigFile, mark, overriddenNotice, type ConfigFile } from '../../../../../../../lib/configfile';
 	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
@@ -255,7 +255,8 @@
 
 {#if !ctx.service?.static}
 <Card id="jobs" title="Scheduled jobs" subpage>
-	{#snippet actions()}{#if may}<button type="button" class="primary" onclick={() => edit()}>Add job</button>{/if}{/snippet}
+	{#snippet actions()}{#if may && !ctx.moved}<button type="button" class="primary" onclick={() => edit()}>Add job</button>{/if}{/snippet}
+	{#if ctx.moved}<p class="hint" data-testid="moved-reason">{MOVED_REASON}</p>{/if}
 	{#if !may}<p class="hint">Adding and changing jobs, the commands around a deploy and one-off commands need an administrator.</p>{/if}
 	<p class="hint">Runs a command on a schedule, in its own short-lived copy of the live version, with the same variables, volumes and limits. A job never runs twice at the same time. A failure sends an alert.</p>
 	{#if loadError}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the jobs. {loadError} <button type="button" onclick={load}>Try again</button></p>{/if}
@@ -273,7 +274,7 @@
 					<span class="acts">
 						{#if j.running}
 							<button type="button" data-stop="jobs" onclick={() => act('Stopping…', 'cron.stop', { name: j.name }, `${j.name} was told to stop.`)}>Stop<span class="sr"> {j.name}</span></button>
-						{:else}
+						{:else if !ctx.noStart}
 							<button type="button" onclick={() => act('Starting…', 'cron.run', { name: j.name }, `${j.name} is running. Its result shows here when it ends.`)}>Run now<span class="sr">: {j.name}</span></button>
 						{/if}
 						{#if may}<button type="button" onclick={() => edit(j)}>Edit<span class="sr"> {j.name}</span></button>
@@ -297,7 +298,7 @@
 		<CommandField id="dc-after" label="After the new version is live" bind:line={after} error={dErrs.after} hint={`For example warming a cache. If it fails, the new version stays and you get an alert.${mark(config, 'deploy.after')}`} />
 		{#if after.text.trim()}<Field id="dc-afterS" label="Stop it after (seconds)" bind:value={afterS} inputmode="numeric" error={dErrs.afterS} />{/if}
 		<p class="hint">Leave a command empty for none. A rollback runs neither.</p>
-		<div class="actions"><button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>Save commands</button></div>
+		{#if ctx.moved}<p class="hint" data-testid="moved-reason">{MOVED_REASON}</p>{:else}<div class="actions"><button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>Save commands</button></div>{/if}
 	</form>
 </Card>
 {/if}
@@ -321,7 +322,7 @@
 	<form novalidate class="once" onsubmit={runOnce}>
 		<p class="hint">Runs in its own short-lived copy of the live version, with the same variables, volumes and limits. Nothing can be typed into it. It is stopped after one hour.</p>
 		<CommandField id="once-command" label="Command to run" bind:line={cmd} error={cmdErr} hint="For example: npm run migrate" />
-		<div class="actions"><button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>Run command</button></div>
+		{#if ctx.moved}<p class="hint" data-testid="moved-reason">{MOVED_REASON}</p>{:else}<div class="actions"><button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>Run command</button></div>{/if}
 	</form>
 	{#if once.length}
 		<ResponsiveTable caption="Commands run once in {ctx.name}" columns={runColumns('Command')} rows={once} rowKey={(r: OneOff) => r.id} rowLabel={(r: OneOff) => lineOf(r.command).text} empty="None yet.">

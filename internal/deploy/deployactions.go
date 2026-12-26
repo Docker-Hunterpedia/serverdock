@@ -347,7 +347,7 @@ func pinned(raw string, imageID, digest sql.NullString) (Snapshot, error) {
 	// runs the image id and digest it recorded instead, and never changes the image.
 	snap.PinDigest, snap.FromRef, snap.MajorOK = "", "", false
 	// A copy of a data deploy's snapshot never switches again (plan 0042).
-	snap.Switch = nil
+	snap.Switch, snap.Move = nil, 0 // nor moves one again (plan 0046)
 	snap.ImageID = imageID.String
 	if digest.Valid && digest.String != "" {
 		with := snap
@@ -766,8 +766,9 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[ServiceDeleteIn, DeleteOut]{
-		Name: "services.delete", Summary: "Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Name: "services.delete", Summary: "Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default, except a preview's, which are always deleted. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in ServiceDeleteIn) string { return in.Service },
+		AuditExtra: d.auditDelete,
 		Execute: func(ctx context.Context, c actions.Call, in ServiceDeleteIn) (DeleteOut, error) {
 			return d.delete(ctx, c, in)
 		},

@@ -34,6 +34,9 @@ type CloneIn struct {
 	From    string `json:"from" doc:"the project to copy"`
 	To      string `json:"to" doc:"the name of the new project"`
 	Secrets string `json:"secrets" doc:"copy: the secret variables and files too; names: leave them out and list them"`
+	// server, set by previews only, is where the copy is made ("" this server) instead of
+	// where its source is. A project never changes its server after that.
+	server *string
 }
 
 // Validate implements actions.Validator.
@@ -314,6 +317,9 @@ func (d *svcDeps) cloneProject(ctx context.Context, tx *sql.Tx, c actions.Call, 
 		}
 	}
 	now := d.stamp()
+	if in.server != nil {
+		server = sql.NullString{String: *in.server, Valid: *in.server != ""}
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO projects(name, created_at, server_name) VALUES (?, ?, ?)`, in.To, now, server)
 	if err != nil {
 		return out, err

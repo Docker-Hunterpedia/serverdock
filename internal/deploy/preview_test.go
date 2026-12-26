@@ -13,6 +13,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -229,4 +230,106 @@ func previewBuildJob(st *store.Store, s *jobs.Scheduler, step jobs.PreviewStep, 
 		after()
 	}
 	return out, err
+}
+
+// A build that gets no credential asks for none (security L1).
+func TestForkBuildAsksForNoGitToken(t *testing.T) {
+	for _, none := range []bool{true, false} {
+		g := newBuildRig(t)
+		sess := seedSession(t, g.svcRig, "sess-hook")
+		if _, err := g.e.gitTokenSet(context.Background(), GitTokenSetIn{Name: "ci", Host: "gitlab.example.com", Username: "u", Token: "read-token-value"}); err != nil {
+			t.Fatal(err)
+		}
+		must[any](g.svcRig, "services.create", m{"project": "p", "name": "web", "container_port": 8080,
+			"git": m{"repo_url": "https://gitlab.example.com/g/app.git", "branch": "main"}})
+		mustExec(t, g.st, `UPDATE git_sources SET credential_id = (SELECT id FROM git_credentials WHERE name = 'ci')`)
+		q, err := callAs[BuildStartOut](g.svcRig, sess, "builds.start", m{"service": "p/web", "commit": previewSHA})
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.e.Preview = &PreviewHooks{BeforeBuild: func(context.Context, int64, *build.Request) error { return nil },
+			NoGitCredential: func(context.Context, int64) (bool, error) { return none, nil }}
+		_ = g.runJob(q.Job)
+		if len(g.fb.reqs) != 1 || (g.fb.reqs[0].Token == "") != none {
+			t.Fatalf("none %t: %d requests", none, len(g.fb.reqs))
+		}
+	}
+}
+
+// Review S2: a proxy that did not take the routes is an error, not a login that was sent.
+func TestSendRoutesSaysWhenTheProxyDidNotTakeThem(t *testing.T) {
+	g := newDomRig(t)
+	g.add("app.example.com")
+	box, err := secretbox.New(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kit := &PreviewKit{d: &svcDeps{ServiceDeps: ServiceDeps{DB: g.st, Routes: g.routes, DomainStore: g.ds, Box: box, Now: g.clock, Log: slog.New(slog.DiscardHandler)}}}
+	if err := kit.SendRoutes(context.Background(), g.svc); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, g.st, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (?, 'a', 'h', 1, 1)`, g.svc)
+	g.px.mu2.Lock()
+	g.px.failWith = errors.New("refused")
+	g.px.mu2.Unlock()
+	if err := kit.SendRoutes(context.Background(), g.svc); err == nil || !strings.Contains(err.Error(), "could not apply") {
+		t.Fatal(err)
+	}
+}
+
+type readingBuilder struct {
+	fakeBuilder
+	read []build.Request
+}
+
+func (f *readingBuilder) ReadRepoFile(_ context.Context, req build.Request, _ string, _ *build.LogBuffer) ([]byte, bool, error) {
+	f.read = append(f.read, req)
+	return []byte("x"), true, nil
+}
+
+// Plan 0045, B8: the file is read with the credential a build of the preview would have,
+// from the pull request's ref at its commit; a fork gets none, whatever is named.
+func TestReadPreviewFileCredentials(t *testing.T) {
+	g := newBuildRig(t)
+	rb := &readingBuilder{}
+	g.e.Builder = rb
+	must[GitTokenOut](g.svcRig, "git_tokens.set", m{"name": "ci", "host": "git.example.com", "username": "bot", "token": "tok-read"})
+	var id int64
+	if err := g.st.R.QueryRow(`SELECT id FROM git_credentials WHERE name = 'ci'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	in := PreviewRead{Repo: "https://git.example.com/acme/app", Ref: "refs/heads/topic", Commit: previewSHA, Path: "compose.yaml", Base: 1, Credential: id}
+	if data, found, err := g.e.ReadPreviewFile(context.Background(), in); err != nil || !found || string(data) != "x" {
+		t.Fatal(err, found)
+	}
+	got := rb.read[0]
+	if got.Token != "tok-read" || got.Username != "bot" || got.Commit != previewSHA || got.Preview == nil || got.Preview.Ref != "refs/heads/topic" || got.Preview.Fork {
+		t.Fatalf("%+v %+v", got, got.Preview)
+	}
+	// Whatever is named, a fork's request has no credential.
+	fork := in
+	fork.Fork, fork.Ref, fork.Installation = true, "refs/pull/7/head", 9
+	if req, err := g.e.previewReadRequest(context.Background(), fork); err != nil || req.Token != "" || req.Username != "" || !req.Preview.Fork {
+		t.Fatalf("%+v %v", req, err)
+	}
+	// A fork's read carries no credential, and is refused here: its server is not this one.
+	in.Fork, in.Ref = true, "refs/pull/7/head"
+	if _, _, err := g.e.ReadPreviewFile(context.Background(), in); err == nil || len(rb.read) != 1 {
+		t.Fatal("a fork's file was read on this server: ", err)
+	}
+}
+
+// Security L1: the audit row of a delete says that a preview's volumes go, asked or not.
+func TestPreviewDeleteAuditSaysVolumes(t *testing.T) {
+	g := newBuildRig(t)
+	g.createGit("web", nil)
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: g.st}}
+	in := ServiceDeleteIn{Service: "p/web"}
+	if got := d.auditDelete(in); got != nil {
+		t.Fatal(got)
+	}
+	makePreview(t, g.st, "p", "active")
+	if got := d.auditDelete(in); got["preview_volumes_deleted"] != true {
+		t.Fatal(got)
+	}
 }

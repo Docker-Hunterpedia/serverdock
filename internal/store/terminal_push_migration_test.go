@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// Migration 0031 (plan 0047; the plan's 0032 until 0046 lands), on an empty database and on a
+// Migration 0032 (plan 0047), on an empty database and on a
 // filled one of the version before: what exists keeps its meaning, every CHECK refuses its
 // bad row, and a removed app, database, token, project or person takes with it what it should.
-func TestMigration0031EmptyAndFilled(t *testing.T) {
+func TestMigration0032EmptyAndFilled(t *testing.T) {
 	empty, err := openWithT(t, t.TempDir(), Options{})
 	if err != nil {
 		t.Fatal(err)
@@ -18,7 +18,7 @@ func TestMigration0031EmptyAndFilled(t *testing.T) {
 	empty.Close()
 
 	dir := t.TempDir()
-	s, err := openWithT(t, dir, Options{Migrations: builtin[:30]})
+	s, err := openWithT(t, dir, Options{Migrations: builtin[:31]})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -448,6 +448,10 @@ func testMemoryMB(engine string, raw int64) int {
 	return 256
 }
 
+// EngineMemoryMB is what an engine needs to start and load a dump of raw bytes; a preview's
+// database gets no less (plan 0045).
+func EngineMemoryMB(engine string, raw int64) int { return testMemoryMB(engine, raw) }
+
 // SweepRestoreTests removes what a test left behind when ServerDock stopped in the middle of
 // it. It runs once after a start; a test that is already running has swept by itself.
 func (r *Runner) SweepRestoreTests(ctx context.Context) {

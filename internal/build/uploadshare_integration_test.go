@@ -27,7 +27,8 @@ import (
 )
 
 // shareTool is "put TEXT": write TEXT into the cache; "use": copy what the cache holds into
-// the image, or "nothing"; "sleep": stay.
+// the image, or "nothing"; "score": the step's OOM score into the image; "secret": what is
+// mounted at /t, or "nothing"; "sleep": stay.
 const shareTool = `package main
 
 import (
@@ -44,7 +45,14 @@ func main() {
 		time.Sleep(10 * time.Minute)
 		return
 	}
-	b, err := os.ReadFile("/c/mark")
+	from := "/c/mark"
+	switch os.Args[1] {
+	case "score":
+		from = "/proc/self/oom_score_adj"
+	case "secret":
+		from = "/t"
+	}
+	b, err := os.ReadFile(from)
 	if err != nil {
 		b = []byte("nothing")
 	}
@@ -93,7 +101,7 @@ func newShareRig(t *testing.T, tag string) *shareRig {
 	t.Cleanup(docker.Close)
 	inst := tag + strings.Repeat("0", 32-len(tag))
 	r := &shareRig{t: t, ctx: ctx, tool: tool, name: "serverdock-buildkit-" + inst[:12]}
-	r.b = New(Config{Docker: docker, Instance: inst,
+	r.b = New(Config{Docker: docker, Instance: inst, Free: oneGBKept, Unpack: UnpackLayer,
 		Settings: func(context.Context) (Settings, error) {
 			s := Defaults()
 			s.CacheMB, s.MemoryMB = 1024, 512

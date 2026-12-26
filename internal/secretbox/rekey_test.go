@@ -117,6 +117,12 @@ func (r *rk) fill() {
 			if name == "hook_public_id" || name == "public_id" && c.Table == "image_hooks" {
 				v = strings.Repeat("p", 24)
 			}
+			if name == "zones_json" { // CHECK: a JSON list (plan 0046)
+				v = "[]"
+			}
+			if name == "state" && c.Table == "internal_ca" { // CHECK: active holds the key
+				v = "active"
+			}
 			// Plan 0047: CHECKed words and lengths.
 			if name == "account" && c.Table == "database_readers" {
 				v = "serverdock_reader"

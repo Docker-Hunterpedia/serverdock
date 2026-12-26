@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"path"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -112,6 +114,10 @@ type buildRow struct {
 	configID int64
 	// The folder of the repository a static site's build publishes: the source's, or the file's.
 	folder string
+	// Where the app runs, and so where its image goes.
+	server Server
+	// The build runs on a builder server: what it says of a failure stays in the panel.
+	remoteBuilder bool
 }
 
 func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildIn) (RunBuildOut, error) {
@@ -121,10 +127,11 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	var b buildRow
 	var commit, repo, provider sql.NullString
 	var inst sql.NullInt64
+	var server sql.NullString
 	err := e.DB.R.QueryRowContext(ctx, `SELECT b.id, b.service_id, b.number, b.status, b.ref, b.commit_sha, b.status_repo, b.status_installation, b.status_provider, pr.name, s.name,
-		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, ''), ifnull(b.upload_bytes, 0)
+		b.source, ifnull(b.upload_id, ''), ifnull(b.upload_sha256, ''), ifnull(b.upload_bytes, 0), pr.server_name
 		FROM builds b JOIN services s ON s.id = b.service_id JOIN projects pr ON pr.id = s.project_id WHERE b.job_id = ?`, in.Job).
-		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum, &b.uploadSize)
+		Scan(&b.id, &b.service, &b.number, &b.status, &b.ref, &commit, &repo, &inst, &provider, &b.project, &b.name, &b.source, &b.uploadID, &b.uploadSum, &b.uploadSize, &server)
 	if err != nil {
 		return RunBuildOut{}, errors.New("the build could not be read")
 	}
@@ -133,6 +140,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	}
 	b.commit, b.statusRepo, b.statusInst = commit.String, repo.String, inst.Int64
 	b.statusProvider = provider.String
+	b.server = OfProject(server.String, server.Valid)
 	// Whether the queued build already named its commit (and so already sent a status).
 	known := b.commit != ""
 	if b.status != "queued" && b.status != "running" {
@@ -141,12 +149,19 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log := build.NewLogBuffer(nil)
 	left := "" // what the builder says may still run after a stopped build
 	fail := func(code, msg string) (RunBuildOut, error) {
+		// Nobody cancelled a build that the job's own limit stopped.
+		if code == build.CodeCancelled && errors.Is(context.Cause(ctx), jobs.ErrJobTimeout) {
+			code, msg = build.CodeTimeout, "the build was stopped: it ran past its job's time limit"+left
+		}
 		status := "failed"
 		if code == build.CodeCancelled {
 			status = "cancelled"
 			if cc := (jobs.CancelCause{}); errors.As(context.Cause(ctx), &cc) && cc.Reason == jobs.ReasonSuperseded {
 				status, msg = "superseded", "superseded by a newer build"+left
 			}
+		}
+		if code == build.CodePrecheck {
+			msg = sentence(msg)
 		}
 		msg = agent.CleanText(log.Redact(msg), 480)
 		e.finish(b, status, code, msg, log)
@@ -155,12 +170,23 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			if status != "failed" {
 				state = "error"
 			}
-			e.report(b, state, statusText(msg))
+			text := publicStatus(code, msg)
+			if b.remoteBuilder {
+				text = builderStatus(code)
+			}
+			e.report(b, state, text)
 		}
 		if code == build.CodeCancelled {
 			return RunBuildOut{Build: b.number, Status: status}, ctx.Err()
 		}
 		return RunBuildOut{Build: b.number, Status: status}, errors.New(msg)
+	}
+	failWith := func(err error) (RunBuildOut, error) {
+		var f *build.Failure
+		if errors.As(err, &f) {
+			return fail(f.Code, f.Msg)
+		}
+		return fail(build.CodeBuild, err.Error())
 	}
 	// Before the source is read: without the hook, a preview's build would run with the
 	// ordinary git token, cache and secrets.
@@ -175,6 +201,10 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		// whatever is saved while the build runs.
 		g, ok, gitErr = loadGit(ctx, tx, b.service)
 		var repo, dockerfile, dir any
+		method := build.MethodDockerfile
+		if ok && gitErr == nil && b.source != "upload" && g.method == build.MethodRailpack {
+			method = build.MethodRailpack
+		}
 		// An upload records no repository: it is never shown to be the same program as another.
 		if ok && gitErr == nil && b.source != "upload" {
 			repo, dockerfile, dir = g.repoURL, g.dockerfile, g.contextDir
@@ -182,8 +212,8 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 				dockerfile, dir = nil, g.folder
 			}
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'running', started_at = COALESCE(started_at, ?), stage = ?, source_repo = ?, source_dockerfile = ?, source_dir = ? WHERE id = ? AND status IN ('queued', 'running')`,
-			e.stamp(), build.StageBuilder, repo, dockerfile, dir, b.id)
+		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'running', started_at = COALESCE(started_at, ?), stage = ?, source_repo = ?, source_dockerfile = ?, source_dir = ?, method = ? WHERE id = ? AND status IN ('queued', 'running')`,
+			e.stamp(), build.StageBuilder, repo, dockerfile, dir, string(method), b.id)
 		return err
 	}); err != nil {
 		return RunBuildOut{}, errors.New("the build could not be recorded")
@@ -212,8 +242,18 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			return fail(build.CodeBuild, "the saved repository URL is not valid any more")
 		}
 		req = build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
+		if g.method == build.MethodRailpack {
+			req.Method, req.SecretsMAC = g.method, e.secretsMAC
+		}
 		b.folder = g.folder
+		var noToken bool
+		if p := e.Preview; p != nil && p.NoGitCredential != nil {
+			if noToken, err = p.NoGitCredential(ctx, b.service); err != nil {
+				return fail(build.CodeBuild, "the preview of this build could not be read")
+			}
+		}
 		switch {
+		case noToken:
 		case g.kind == "github":
 			if e.GitHub == nil {
 				return fail(build.CodeBuild, "the GitHub App is not available on this server")
@@ -242,6 +282,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			Path: cmp.Or(g.configPath.String, path.Join(g.contextDir, appconfig.FileName)),
 			Use: func(data []byte, found bool, q *build.Request) error {
 				if !found {
+					e.notePort(ctx, b, 0)
 					return e.ownPort(ctx, b.service)
 				}
 				return e.useConfig(ctx, &b, data, q)
@@ -261,10 +302,47 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log = build.NewLogBuffer(req.Secrets())
 	e.live.Store(b.id, log)
 	defer e.live.Delete(b.id)
+	if req.Config == nil {
+		e.notePort(ctx, b, 0)
+	}
+	// Nothing is built whose image could not be sent, or for which there is no place.
+	arch := runtime.GOARCH
+	if !b.server.Local {
+		var err error
+		if arch, err = e.checkTarget(ctx, b.server); err != nil {
+			return failWith(err)
+		}
+		if upload {
+			log.Line("== A folder you send is built on this server.")
+		}
+		req.Sink = e.sendSink(b.server, req.Tag, log)
+	}
+	builder, err := e.place(ctx, b.server, arch, upload, req.Preview)
+	if err != nil {
+		return failWith(err)
+	}
 	if b.statusRepo != "" {
 		e.report(b, commitstatus.Running, "Building on ServerDock")
 	}
-	res, err := e.Builder.Run(ctx, req, log, func(stage string) {
+	run := e.Builder.Run
+	if !builder.Local {
+		log.Line("== building on the builder server " + builder.Name)
+		// An upload is built here whatever was chosen.
+		if req.Source == nil {
+			b.remoteBuilder = true
+			// The lasting record of which server made this image, should it turn out bad.
+			if err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `UPDATE builds SET builder_name = ? WHERE id = ?`, builder.Name, b.id)
+				return err
+			}); err != nil {
+				return fail(build.CodeBuilder, "where the build runs could not be recorded")
+			}
+		}
+		run = func(ctx context.Context, req build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error) {
+			return e.runOn(ctx, builder, req, log, onStage)
+		}
+	}
+	res, err := run(ctx, req, log, func(stage string) {
 		_ = e.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE builds SET stage = ? WHERE id = ? AND status = 'running'`, stage, b.id)
 			return err
@@ -291,7 +369,12 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		var bf *build.Failure
 		if errors.As(err, &bf) {
 			left = bf.Left
-			return fail(bf.Code, bf.Msg)
+			msg := bf.Msg
+			// A recorded commit may have left the repository since: the failure names it.
+			if next, nerr := e.buildNext(context.WithoutCancel(ctx), in.Job); nerr == nil && next != nil && bf.Code == build.CodeBuild && len(b.commit) >= 12 {
+				msg = "the recorded commit " + b.commit[:12] + " was not built (is it still in the repository?): " + msg
+			}
+			return fail(bf.Code, msg)
 		}
 		if ctx.Err() != nil {
 			return fail(build.CodeCancelled, "the build was stopped")
@@ -306,7 +389,8 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		// takes it, so one whose deploy is superseded, cancelled or never queued is still
 		// cleaned up. Until that deploy runs, the busy rule (the build and deploy jobs
 		// hold service:<id>) keeps cleanup away from it (plan 0026 D).
-		if strings.HasPrefix(res.ImageID, "sha256:") {
+		// An image on another server is in that agent's own list, not in this one.
+		if b.server.Local && strings.HasPrefix(res.ImageID, "sha256:") {
 			_, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO managed_images(image_id, ref, first_seen) VALUES (?, ?, ?)`, res.ImageID, res.Tag, e.now().Unix())
 			return err
 		}
@@ -317,8 +401,14 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	// Whatever else was to follow the build must never turn into an ordinary deploy.
 	if next, err := e.buildNext(ctx, in.Job); err != nil {
 		return fail("deploy_not_queued", "the image was built, but what follows it could not be read")
-	} else if next != nil {
-		return fail("deploy_not_queued", "the image was built, but what follows this build is not built yet")
+	} else if next != nil && next.Kind != NextDeploy {
+		if err := e.followUp(b, *next, res, log); errors.Is(err, errStopped) {
+			return fail(build.CodeCancelled, "the build was stopped")
+		} else if err != nil {
+			e.Log.Warn("what follows a build could not be queued", "build", b.id, "err", agent.CleanText(err.Error(), 200))
+			return fail("deploy_not_queued", "the image was built, but what follows this build could not be queued")
+		}
+		return RunBuildOut{Build: b.number, Status: "succeeded"}, nil
 	}
 	log.Line("== queuing the deploy of " + res.Tag)
 	dep, depID, err := e.svc.queueBuilt(ctx, c, b.service, res.Tag, res.ImageID, b.commit, builtFrom{config: b.configID, upload: b.source == "upload", folder: b.folder, preview: in.preview})
@@ -353,6 +443,41 @@ func (e *BuildEngine) sweepUploads() {
 	if err := s.Sweep(ctx); err != nil {
 		e.Log.Warn("the old uploads could not be swept", "err", err.Error())
 	}
+}
+
+// publicStatus is the text of a failed build's commit status, which anyone may read on a
+// public repository. What a delivery or a builder says names servers and their disks, so only
+// a fixed text of it leaves the panel.
+func publicStatus(code, msg string) string {
+	switch code {
+	case build.CodeLoad, build.CodeTransfer:
+		return "The image could not be delivered"
+	case build.CodeDiskFull: // while the build ran, or while its image was delivered
+		return "The disk is full"
+	case build.CodeBuilder, build.CodeBuilderOffline:
+		return "The builder could not run the build"
+	}
+	return statusText(msg)
+}
+
+// builderStatus is publicStatus for a build on a builder server, whose own words never leave
+// the panel: a fixed text for each code.
+func builderStatus(code string) string {
+	switch code {
+	case build.CodeLoad, build.CodeTransfer, build.CodeDiskFull, build.CodeBuilder, build.CodeBuilderOffline:
+		return publicStatus(code, "")
+	case build.CodePrecheck:
+		return "The repository could not be checked"
+	case build.CodeConfig:
+		return "serverdock.toml was not accepted"
+	case build.CodeOOM:
+		return "The build ran out of memory"
+	case build.CodeTimeout:
+		return "The build took too long"
+	case build.CodeCancelled:
+		return "The build was stopped"
+	}
+	return "The build failed"
 }
 
 func statusText(msg string) string {
@@ -529,6 +654,30 @@ func (e *BuildEngine) sendProviderStatus(buildID int64, state, desc string) {
 	})
 }
 
+// SendPreviewStatus posts one preview's commit status (plan 0045, B6): through the GitHub
+// App of installation, otherwise with the stored token credential, which is read here, used
+// once and sent only to the host it is stored for.
+func (e *BuildEngine) SendPreviewStatus(ctx context.Context, credential, installation int64, st commitstatus.Status) error {
+	if st.Provider == "github" {
+		if e.GitHub == nil || installation == 0 {
+			return errors.New("no GitHub App to send statuses with")
+		}
+		return e.GitHub.SetNamedStatus(ctx, installation, st.Repo, st.SHA, st.Context, st.State, st.Description, st.URL)
+	}
+	if e.Statuses == nil {
+		return errors.New("statuses are not wired on this server")
+	}
+	var host string
+	if err := e.DB.R.QueryRowContext(ctx, `SELECT host FROM git_credentials WHERE id = ?`, credential).Scan(&host); err != nil || host != st.Host {
+		return errors.New("no stored status token for this host")
+	}
+	var err error
+	if _, st.Token, err = e.gitToken(ctx, credential); err != nil {
+		return errors.New("the status token could not be read")
+	}
+	return e.Statuses.Send(ctx, st)
+}
+
 // DeployDone is called (from the scheduler's done hook) when a deploy job ends: if
 // the deploy came from a build that reports statuses, the final one is sent. It does
 // one indexed read and never blocks.
@@ -596,6 +745,18 @@ func (e *BuildEngine) ownPort(ctx context.Context, service int64) error {
 	return nil
 }
 
+// notePort writes into the log of a running build that PORT is not the deploy's port.
+func (e *BuildEngine) notePort(ctx context.Context, b buildRow, port int) {
+	if b.source == "upload" {
+		return
+	}
+	if log, ok := e.live.Load(b.id); ok {
+		if drift := portDrift(ctx, e.DB.R, e.Box, b.service, port); drift != "" {
+			log.(*build.LogBuffer).Line("== note: " + drift)
+		}
+	}
+}
+
 // useConfig checks the file against the service before anything is built, so that a wrong
 // one ends the build and leaves what runs alone, keeps it, and takes what it says about the
 // build. Its error is shown: it holds no value of the file.
@@ -658,6 +819,10 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 			}
 		}
 	}
+	if req.Method == build.MethodRailpack && file.Build.Dockerfile != nil {
+		return fmt.Errorf("%s: build.dockerfile: a Railpack build uses no Dockerfile: leave it out", appconfig.FileName)
+	}
+	e.notePort(ctx, *b, snap.ContainerPort)
 	// The file's folder of the repository takes the source's place, in the build and in its record.
 	folder := b.folder
 	if folder != "" && file.Static != nil {
@@ -687,7 +852,21 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	if file.Build.Dockerfile != nil {
 		req.Dockerfile = *file.Build.Dockerfile
 	}
+	if req.Method == build.MethodRailpack {
+		// Said here, in words about the file: a builder server would only refuse the request.
+		if _, err := req.Argv(); err != nil {
+			return fmt.Errorf("%s: %s", appconfig.FileName, strings.TrimPrefix(err.Error(), "build: "))
+		}
+	}
 	return nil
+}
+
+// secretsMAC makes Railpack's secrets-hash: an HMAC under the install's key.
+func (e *BuildEngine) secretsMAC(data []byte) string {
+	if e.Box == nil {
+		return ""
+	}
+	return hex.EncodeToString(e.Box.MAC("build secrets-hash", data))
 }
 
 // buildNext is what the build job's payload says follows the build, nil for the deploy.

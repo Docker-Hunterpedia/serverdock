@@ -35,6 +35,7 @@ printf '%s\n' "$SERVERDOCK_TOKEN" | serverdock app login https://203.0.113.7 --f
 | `deploy shop/web [--image nginx:1.29]` | Deploys and waits until the new version is live. An app from git is built first (`--commit SHA` for one commit) |
 | `redeploy shop/web`, `rollback shop/web --to 12` | The live version again, or an earlier one |
 | `restart shop/web` | Restarts the container, with a short outage |
+| `previews shop`, `previews shop rebuild 12` | The [previews](previews.md) of a project's pull requests; builds one again |
 | `logs shop/web [--tail 200] [--grep error]` | The newest output |
 | `run shop/web -- npm run migrate` | Runs a command once, in its own copy of the live version |
 | `jobs shop/web` | The scheduled jobs |

@@ -1,5 +1,4 @@
--- TEMPORARY NUMBER: plan 0047 names this file 0032. 0031 is reserved for plan 0046 and the runner refuses a gap: RENUMBER AT THE MERGE.
--- 0031 (plan: 0032): web terminal, data explorer, logs for AI clients, push (docs/plans/0047).
+-- 0032: web terminal, data explorer, logs for AI clients, push (docs/plans/0047).
 -- Never edited once merged. Times are INTEGER unix seconds, as in 0003 and 0023.
 
 -- One row per terminal. It is the trail: who, where, when, how it ended. Neither what was

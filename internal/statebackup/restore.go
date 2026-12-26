@@ -417,6 +417,8 @@ type Ended struct {
 	Maintenance int64 `json:"template_apps_in_maintenance,omitempty"`
 	// Unclaimed is how many apps from templates count as not claimed again.
 	Unclaimed int64 `json:"template_apps_unclaimed,omitempty"`
+	// Previews is how many open previews are removed.
+	Previews int64 `json:"previews_removed,omitempty"`
 }
 
 // RaiseNewIDs raises the counters of the tables that the migrations after the
@@ -596,6 +598,9 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 	if ended, err = endOldAccess(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("ending old sessions, tokens and jobs: %w", err)
 	}
+	if ended.Previews, err = removePreviews(ctx, tx, now); err != nil {
+		return ended, nil, fmt.Errorf("ending the previews: %w", err)
+	}
 	held, err := holdCloudflare(ctx, tx, now)
 	if err != nil {
 		return ended, nil, fmt.Errorf("holding the Cloudflare changes: %w", err)
@@ -603,6 +608,9 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 	ended.CloudflareHold = held
 	if err := KeepVolumesTx(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("keeping the volumes: %w", err)
+	}
+	if err := markRestored(ctx, tx, now); err != nil {
+		return ended, nil, fmt.Errorf("marking the copy as restored: %w", err)
 	}
 	if err := holdRestoredPorts(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("holding the public ports: %w", err)
@@ -625,6 +633,21 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 func hasTable(ctx context.Context, tx *sql.Tx, table string) (there bool, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, table).Scan(&there)
 	return there, err
+}
+
+// removePreviews sets every open preview to be removed (plan 0045): they are made to be
+// thrown away, and the archive does not say what their volumes hold by now. A push or
+// Create preview makes one again. The removal takes only what carries its services' labels.
+func removePreviews(ctx context.Context, tx *sql.Tx, now time.Time) (int64, error) {
+	if ok, err := hasTable(ctx, tx, "previews"); err != nil || !ok {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE previews SET state = 'removing', reason_code = 'restored', reason = NULL, updated_at = ?
+		WHERE state NOT IN ('closed', 'removing')`, now.UTC().Format("2006-01-02T15:04:05.000Z"))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // holdTemplateApps makes every claimed first account of an app from a template unclaimed
@@ -676,6 +699,19 @@ func KeepVolumesTx(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	// One that was being filled, or whose filling failed, may hold half the data: marked.
 	_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET error = CASE WHEN state IN ('filling', 'failed') OR error = ? THEN ? END,
 		state = 'found', reason = 'found', job_id = NULL, since = ? WHERE state IN ('filling', 'ready', 'failed')`, store.VolumeWasFilling, store.VolumeWasFilling, at)
+	return err
+}
+
+// RestoredAtKey is the meta row that a state restore writes into the copy (plan 0046). The next
+// start holds every app with a live version and ends the open moves, then removes the row, in
+// one transaction (deploy.HoldRestored), so a stop in between loses nothing.
+const RestoredAtKey = "restored_at"
+
+func markRestored(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	if ok, err := hasTable(ctx, tx, "meta"); err != nil || !ok {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, RestoredAtKey, jobs.FormatTime(now))
 	return err
 }
 

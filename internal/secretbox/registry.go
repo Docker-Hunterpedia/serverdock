@@ -123,6 +123,8 @@ func AppColumns() []Column {
 		{Table: "preview_settings", Column: "hook_secret", Class: "preview_settings", Key: []string{"hook_public_id"}, AAD: joinAAD("preview_settings/", "/hook_secret"), Match: shape("preview_settings", "/hook_secret")},
 		{Table: "previews", Column: "compose_file", Class: "previews", Key: []string{"id"}, AAD: joinAAD("previews/", "/compose_file"), Match: shape("previews", "/compose_file")},
 		{Table: "image_hooks", Column: "secret", Class: "image_hooks", Key: []string{"public_id"}, AAD: joinAAD("image_hooks/", "/secret"), Match: shape("image_hooks", "/secret")},
+		// Plan 0046: the key of the internal CA's issuer. The root's key is never stored.
+		{Table: "internal_ca", Column: "issuer_key", Class: "internal_ca", Key: []string{"id"}, AAD: joinAAD("internal_ca/", "/issuer_key"), Match: shape("internal_ca", "/issuer_key")},
 		// Plan 0047: the explorer's read-only password, the panel's push identity and what a
 		// browser gave for push messages.
 		{Table: "database_readers", Column: "password_enc", Class: "database_readers", Key: []string{"service_id"}, AAD: joinAAD("database_readers/", "/password_enc"), Match: shape("database_readers", "/password_enc")},

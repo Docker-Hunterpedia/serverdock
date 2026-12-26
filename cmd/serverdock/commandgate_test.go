@@ -43,6 +43,8 @@ var gatedActions = map[string]string{
 // exemptActions need no such question.
 var exemptActions = map[string]string{
 	"builds.log":                    "reads",
+	"ci.workflow":                   "writes the text of a file a person saves in their repository; it changes nothing",
+	"services.deploy_image":         "only the app's deploy hook runs it, for an image of the app's own repository; an app with a mounted folder is refused",
 	"cf_analytics.lookup":           "reads",
 	"compose.check":                 "reads",
 	"databases.create":              "a new service has no bind mount; needs a fresh code",
@@ -51,6 +53,8 @@ var exemptActions = map[string]string{
 	"environments.diff":             "reads",
 	"logs.search":                   "reads",
 	"notify.set":                    "from is a mail address",
+	"previews.event":                "a pull request event names its repository to be compared with the settings; it sets nothing that runs",
+	"previews.settings_set":         "a preview is a copy, and a copy gets no bind mount; needs a fresh code",
 	"push.subscribe":                "a browser's push address: it chooses nothing that runs",
 	"projects.clone":                "a copy gets no bind mount",
 	"reconciler.finish_deploy":      "system only: finishes a deploy that was already allowed",

@@ -37,7 +37,8 @@ export const ALERT_WORDS: Record<string, string> = {
 	port_refusals: 'Port refusing connections',
 	port_unconfirmed: 'Port change not confirmed',
 	port_opened_by_token: 'Port opened by a token',
-	database_access_closed: 'Database access closed'
+	database_access_closed: 'Database access closed',
+	ci_deploy: 'Deploy from a CI job'
 };
 
 /** Where a channel sends, in words (never a secret: the webhook's URL is not known to the panel, only its host). */

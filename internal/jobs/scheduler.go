@@ -550,8 +550,8 @@ func (s *Scheduler) endPick() {
 	s.mu.Unlock()
 }
 
-// errJobTimeout is the cause of a long job cut off by the scheduler's watchdog.
-var errJobTimeout = errors.New("jobs: the job ran past its time limit")
+// ErrJobTimeout is the cause of a long job cut off by the scheduler's watchdog.
+var ErrJobTimeout = errors.New("jobs: the job ran past its time limit")
 
 // watchdog is the scheduler's limit for j: the job's timeout_s for the long kinds
 // (LongKinds), 0 for the others. A deploy enforces its own watchdog only before its
@@ -570,10 +570,10 @@ func (s *Scheduler) work(ctx context.Context, cancel context.CancelCauseFunc, j 
 	limit := watchdog(j)
 	stop := context.CancelFunc(func() {})
 	if limit > 0 {
-		rctx, stop = context.WithTimeoutCause(ctx, limit, errJobTimeout)
+		rctx, stop = context.WithTimeoutCause(ctx, limit, ErrJobTimeout)
 	}
 	err := s.safeRun(rctx, j)
-	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(rctx), errJobTimeout) {
+	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(rctx), ErrJobTimeout) {
 		err = fmt.Errorf("the job ran past its time limit (%s) and was stopped", limit)
 	}
 	stop()

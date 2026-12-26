@@ -157,6 +157,15 @@ func (s *Scheduler) EnqueuePreviewBuildTx(ctx context.Context, tx *sql.Tx, step 
 	return out, func() { s.previewQueued(ReasonSuperseded, out.CancelRunning) }, nil
 }
 
+// CancelPreviewWorkTx stops the read or data copy of a preview that is being removed.
+func (s *Scheduler) CancelPreviewWorkTx(ctx context.Context, tx *sql.Tx, preview int64) (func(), error) {
+	_, running, err := s.cfg.Store.cancelServiceWork(ctx, tx, PreviewLockKey(preview))
+	if err != nil {
+		return nil, err
+	}
+	return func() { s.previewQueued(ReasonDeleted, running) }, nil
+}
+
 // EnqueuePreviewDeleteTx queues the delete of one service of a preview that is being removed,
 // with its volumes. It also stops the preview's read or data copy, which would use them.
 func (s *Scheduler) EnqueuePreviewDeleteTx(ctx context.Context, tx *sql.Tx, step PreviewStep, n NewDelete) (Deleted, func(), error) {

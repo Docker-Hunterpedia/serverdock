@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { MOVED_REASON } from './services';
 	// Service > Settings > TCP and UDP ports (plan 0043 D): a port of the app reached directly, without the proxy. A change
 	// applies at once, after a confirmation. "Open" is said only when the server says it.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
@@ -225,9 +226,10 @@
 			</div>
 		{/if}
 		<div class="actions">
-			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{editing ? 'Change port' : 'Open port'}</button>
+			{#if !ctx.moved}<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{editing ? 'Change port' : 'Open port'}</button>{/if}
 			{#if editing}<button type="button" onclick={() => change()}>Cancel change</button>{/if}
 		</div>
+		{#if ctx.moved}<p class="hint" data-testid="moved-reason">{MOVED_REASON}</p>{/if}
 	</form>
 </section>
 

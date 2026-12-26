@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -30,6 +31,13 @@ func dockerCLI(t *testing.T, args ...string) []byte {
 		t.Fatalf("docker %s: %v: %s", strings.Join(args, " "), err, errOut.String())
 	}
 	return out.Bytes()
+}
+
+// oneGBKept reads the real free space and hides the disk's size, so that the margin kept is
+// 1 GB: a developer's large, well filled disk is not what these tests are about.
+func oneGBKept(path string) (free, total uint64, err error) {
+	free, _, err = diskFree(path)
+	return free, 0, err
 }
 
 // What BuildKit really writes passes the relay and loads: its own layers, the layers of a
@@ -104,13 +112,9 @@ func TestRealBuildKitArchivesAreTaken(t *testing.T) {
 			archive := sh(from(base, "type=docker,name="+tag))
 			kinds = layerTypes(archive)
 			window = max(window, zstdWindow(t, archive))
-			var out bytes.Buffer
-			if err := relayImage(ctx, &out, bytes.NewReader(archive), tag); err != nil {
+			// The whole load: the check, ServerDock's own metadata and the id Docker reports.
+			if _, err := Load(ctx, c, bytes.NewReader(archive), LoadOptions{Ref: tag, Arch: runtime.GOARCH, Unpack: UnpackLayer, Free: oneGBKept}); err != nil {
 				t.Fatalf("base %s, step %s: %v", base, last, err)
-			}
-			loaded, err := c.ImageLoad(ctx, &out)
-			if err != nil || !loadedOK(loaded.Names, tag) {
-				t.Fatalf("base %s, step %s: load %q %v", base, last, loaded.Names, err)
 			}
 		}
 		t.Logf("base %s: taken, largest zstd window %d KiB, layers %s", filepath.Base(base), window>>10, kinds)

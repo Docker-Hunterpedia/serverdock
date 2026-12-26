@@ -94,6 +94,8 @@ const (
 	KindPortOpenedByToken = "port_opened_by_token"
 	// KindDatabaseAccessClosed: ServerDock removed the access to a database from outside.
 	KindDatabaseAccessClosed = "database_access_closed"
+	// KindCIDeploy: a CI job asked for a deploy (plan 0045).
+	KindCIDeploy = "ci_deploy"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -509,6 +511,14 @@ func (e *Engine) takeSlot(now time.Time, loud bool) bool {
 
 // raise runs on the worker: record, dedupe, cap, send.
 func (e *Engine) raise(ctx context.Context, a Alert) {
+	// A preview's app raises no alert (plan 0045); only a removal that fails does, and that
+	// one names no service.
+	if a.Service > 0 {
+		var preview bool
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN previews v ON v.project_id = s.project_id WHERE s.id = ?)`, a.Service).Scan(&preview); err == nil && preview {
+			return
+		}
+	}
 	now := e.now()
 	e.loadOpen(ctx)
 	var lastSent, lastPushed sql.NullInt64
@@ -1131,7 +1141,12 @@ type Cert struct {
 	// the alert is then one per certificate, not one per domain.
 	StoredID   int64
 	StoredName string
+	// Differs: the server serves another certificate than the recorded one; NotAfter is that of
+	// the served one (plan 0046 D).
+	Differs bool
 }
+
+const otherCert = "serves another certificate than the one ServerDock recorded, as after restoring the server or ServerDock: install the current one again."
 
 // CertKeyPrefix is the alert key prefix of a stored certificate: "cert_expiring:cert:<id>".
 const CertKeyPrefix = KindCertExpiring + ":cert:"
@@ -1192,12 +1207,17 @@ func (e *Engine) Certs(cs []Cert) {
 			}
 			key := KindCertExpiring + ":" + c.Domain
 			left := c.NotAfter.Sub(now)
-			if left >= CertDays*24*time.Hour {
+			if left >= CertDays*24*time.Hour && !c.Differs {
 				e.resolve(ctx, key)
 				continue
 			}
 			days := int(left.Hours() / 24)
 			var title, d string
+			if c.Differs && left >= CertDays*24*time.Hour {
+				e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: c.Service, Title: "Another certificate is served: " + c.Domain,
+					Detail: "The server of " + c.Domain + " " + otherCert + " It expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."})
+				continue
+			}
 			if left <= 0 {
 				title = "Certificate expired: " + c.Domain
 				d = "The certificate of " + c.Domain + " expired on " + c.NotAfter.UTC().Format("2006-01-02") + ". Browsers refuse the site."
@@ -1205,7 +1225,9 @@ func (e *Engine) Certs(cs []Cert) {
 				title = fmt.Sprintf("Certificate expires in %d days: %s", days, c.Domain)
 				d = "The certificate of " + c.Domain + " expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."
 			}
-			if c.Upload {
+			if c.Differs {
+				d += " The server " + otherCert
+			} else if c.Upload {
 				d += " It is an uploaded certificate: upload a new one in the panel."
 			} else {
 				d += " Automatic renewal has not succeeded: the domain's page in the panel says why."

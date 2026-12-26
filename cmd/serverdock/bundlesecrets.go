@@ -66,6 +66,7 @@ func bundleDecoders() map[string]bundleDecoder {
 		"preview_settings.hook_secret": text,
 		"previews.compose_file":        composeFileSecrets,
 		"image_hooks.secret":           text,
+		"internal_ca.issuer_key":       pem, // plan 0046
 		// Plan 0047: the explorer's account, the panel's push key and a browser's subscription.
 		"database_readers.password_enc": text,
 		"push_keys.private_enc": func(pt []byte) ([]string, error) { // raw or PEM
@@ -196,9 +197,20 @@ func previewEnvSecrets(pt []byte) ([]string, error) {
 // repository. A file that is not YAML is still looked for line by line.
 func composeFileSecrets(pt []byte) ([]string, error) {
 	out := redact.FileLines(string(pt))
-	var doc any
+	// The nodes, not the decoded document: an alias stays an alias, so a file that repeats a
+	// long text a million times costs what its own bytes cost.
+	var doc yaml.Node
 	if yaml.Unmarshal(pt, &doc) == nil {
-		out = append(out, stringsIn(doc)...)
+		var walk func(n *yaml.Node)
+		walk = func(n *yaml.Node) {
+			if n.Kind == yaml.ScalarNode {
+				out = append(out, redact.FileLines(n.Value)...)
+			}
+			for _, c := range n.Content {
+				walk(c)
+			}
+		}
+		walk(&doc)
 	}
 	return out, nil
 }

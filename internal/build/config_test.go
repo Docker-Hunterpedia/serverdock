@@ -219,6 +219,21 @@ func TestABadConfigBuildsNothing(t *testing.T) {
 	}
 }
 
+// The same reader serves a preview's Compose file, and does not call it serverdock.toml.
+func TestReadRepoFileNamesNoConfigFile(t *testing.T) {
+	for want, set := range map[string]func(*fakeDocker){
+		"the file is over 64 KiB": func(f *fakeDocker) { f.configTar = make([]byte, maxConfigOutput+1) },
+		"the file is not a plain file (a folder, or a link that does not lead to a file)": func(f *fakeDocker) { f.configTar = tarOf(entry{name: "out/a", body: "1"}) },
+	} {
+		f, b := configRig(nil)
+		set(f)
+		_, _, err := b.ReadRepoFile(context.Background(), req(t), "compose.yaml", NewLogBuffer(nil))
+		if err == nil || err.Error() != want {
+			t.Errorf("%v, want %q", err, want)
+		}
+	}
+}
+
 func TestAMissingFileBuildsAsBefore(t *testing.T) {
 	f, b := configRig(nil)
 	r := req(t)

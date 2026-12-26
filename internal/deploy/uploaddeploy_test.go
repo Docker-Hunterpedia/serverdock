@@ -129,6 +129,21 @@ func TestUploadInfo(t *testing.T) {
 	}
 }
 
+// An upload is built with a Dockerfile, so a Railpack app takes none, and serverdock up
+// learns it before it packs anything.
+func TestARailpackAppTakesNoUpload(t *testing.T) {
+	u := newUploadRig(t)
+	u.createGit("web", m{"project": "p", "name": "rp"})
+	mustExec(t, u.st, `UPDATE git_sources SET method = 'railpack'`)
+	_, info := callAs[UploadInfoOut](u.svcRig, adminTok, "builds.upload_info", m{"service": "p/rp"})
+	_, begin := callAs[UploadBeginOut](u.svcRig, adminTok, "builds.upload_begin", m{"service": "p/rp", "bytes": 10, "unpacked_bytes": 10})
+	for _, err := range []error{info, begin} {
+		if err == nil || !strings.Contains(err.Error(), "built with Railpack from its repository: it takes no upload") {
+			t.Error(err)
+		}
+	}
+}
+
 // Deploy of an uploaded app carries the serverdock.toml of the build whose image it runs.
 func TestDeployOfAnUploadedAppKeepsItsConfigFile(t *testing.T) {
 	g := newGitRig(t)

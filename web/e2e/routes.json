@@ -35,6 +35,7 @@
 	"(shell)/services/[project]/[name]/domains/new": {"group": "apps", "at": "/services/shop/api/domains/new"},
 	"(shell)/services/clone": {"group": "create", "at": "/services/clone"},
 	"(shell)/services/environments": {"group": "create", "at": "/services/environments"},
+	"(shell)/services/previews": {"group": "create", "at": "/services/previews"},
 	"(shell)/services/new": {"group": "create", "at": "/services/new"},
 	"(shell)/settings": {"group": "settings", "at": "/settings"},
 	"(shell)/settings/backups": {"group": "settings", "at": "/settings/backups"},

@@ -55,6 +55,9 @@ type CreateInput struct {
 	// Command is the service's stored argv (plan 0008): its $(NAME) references are
 	// expanded here from Env, and the result is the body's Cmd. Empty: the image's own.
 	Command []string
+	// ShellImage: the image's entrypoint is a shell that takes one string (Railpack), so a
+	// command replaces the entrypoint and its words stay as they are.
+	ShellImage bool
 	// Run is the service's run options (plan 0044); a container that is not the main
 	// process's takes the user and the working directory only.
 	Run *RunOptions
@@ -120,13 +123,20 @@ func BuildCreate(in CreateInput) (agentops.CreateArgs, error) {
 		}
 		spec.ExposedPorts = map[string]struct{}{strconv.Itoa(in.ContainerPort) + "/tcp": {}}
 	}
-	ex, err := in.applyM3b(&spec)
-	if err != nil {
-		return agentops.CreateArgs{}, err
-	}
 	run := in.Run
 	if in.Process != "" {
 		run = run.others()
+	}
+	if in.ShellImage && len(in.Command) > 0 && (run == nil || len(run.Entrypoint) == 0) {
+		own := RunOptions{}
+		if run != nil {
+			own = *run
+		}
+		own.Entrypoint, run, in.Command = in.Command, &own, nil
+	}
+	ex, err := in.applyM3b(&spec)
+	if err != nil {
+		return agentops.CreateArgs{}, err
 	}
 	if err := run.apply(&spec, ex, in.Env); err != nil {
 		return agentops.CreateArgs{}, err

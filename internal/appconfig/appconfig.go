@@ -764,3 +764,7 @@ var secretShapes = sync.OnceValue(func() *regexp.Regexp {
 })
 
 func secretValue(v string) bool { return secretShapes().MatchString(v) }
+
+// SecretShape reports whether a text holds what looks like a token, a key or a URL with a
+// password.
+func SecretShape(v string) bool { return secretValue(v) }

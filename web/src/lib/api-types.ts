@@ -803,6 +803,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/builds.set_builders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Choose the builder server for each processor. From the next build on, apps for that processor are fetched and built there: root on that server can read their source, Git tokens and variables, and controls every image it builds. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        post: operations["builds.set_builders"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/builds.settings_get": {
         parameters: {
             query?: never;
@@ -812,7 +829,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The build limits: memory and CPU of the build container, the build cache's size cap, how many builds run at once, and the longest a build may take. */
+        /** The build limits: memory and CPU of the build container, the build cache's size cap, how many builds run at once, and the longest a build may take; and the builder server chosen for each processor. A builder server has limits of its own. */
         post: operations["builds.settings_get"];
         delete?: never;
         options?: never;
@@ -1007,6 +1024,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/certificates.site_install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.site_install"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.site_request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Use a certificate of your own authority for a domain: its server makes a new key, which never leaves it, and answers with a signing request. The present certificate serves until the signed one is installed. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.site_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/cf_analytics.list": {
         parameters: {
             query?: never;
@@ -1126,6 +1177,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/ci.workflow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Write the GitHub Actions workflow that builds a service's image and asks ServerDock to deploy it. ServerDock changes nothing on GitHub. */
+        post: operations["ci.workflow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/cleanup.preview": {
         parameters: {
             query?: never;
@@ -1152,7 +1220,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove what cleanup.preview lists. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on. */
+        /** Remove what cleanup.preview lists. Confirm equals 'images', or 'images on <server>' for an enrolled server. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on. */
         post: operations["cleanup.run"];
         delete?: never;
         options?: never;
@@ -1696,7 +1764,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock. */
+        /** Everything Docker holds on this server, or on an enrolled one (server; what it shows there its root decides): containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock. */
         post: operations["docker.inventory"];
         delete?: never;
         options?: never;
@@ -1713,7 +1781,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes'; API tokens, MCP and webhooks are always denied, and it never runs unattended. */
+        /** Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes', each followed by ' on <server>' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended. */
         post: operations["docker.prune"];
         delete?: never;
         options?: never;
@@ -2486,6 +2554,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/image_hooks.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create (or replace) a service's deploy hook for CI jobs and show its secret once. Whoever has the secret can deploy images of the service's repository. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        post: operations["image_hooks.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/image_hooks.delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete a service's deploy hook: its URL stops working at once, and so does a deploy it queued that has not started. */
+        post: operations["image_hooks.delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/image_hooks.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** A service's deploy hook for CI jobs: whether it exists, its path and when it was last used. The secret is never returned. */
+        post: operations["image_hooks.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/investigate.changes": {
         parameters: {
             query?: never;
@@ -3030,6 +3149,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/previews.approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Allow one commit of a fork's or bot's pull request to be built and run. Needs fresh two-factor confirmation. */
+        post: operations["previews.approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/previews.compose_diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What the Compose file at a preview's commit changes: services, images, commands, ports, volumes and limits; of variables only the names. The texts are written by whoever opened the pull request. */
+        post: operations["previews.compose_diff"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/previews.hook_reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace the secret of a project's preview webhook. The old one stops working at once. */
+        post: operations["previews.hook_reset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/previews.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The previews of pull requests: number, state, fork, commit and address. */
+        post: operations["previews.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/previews.rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Build and deploy a preview's commit again. */
+        post: operations["previews.rebuild"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/previews.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a preview with its services and volumes. */
+        post: operations["previews.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/previews.settings_get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The preview settings of a project: names of variables, never their values. */
+        post: operations["previews.settings_get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/previews.settings_set": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Set up previews of a project's pull requests, or switch them off. A preview runs the code of a branch: needs fresh two-factor confirmation. */
+        post: operations["previews.settings_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/projects.clone": {
         parameters: {
             query?: never;
@@ -3506,6 +3761,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/services.confirm_restored": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** After a state restore: say that these apps, which were not running then, may run again. A stopped one is started. Make sure first that none of them was moved to another server meanwhile. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["services.confirm_restored"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/services.create": {
         parameters: {
             query?: never;
@@ -3532,7 +3804,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        /** Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default, except a preview's, which are always deleted. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
         post: operations["services.delete"];
         delete?: never;
         options?: never;
@@ -3923,7 +4195,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it. */
+        /** Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it. */
         post: operations["services.set_git_source"];
         delete?: never;
         options?: never;
@@ -6188,12 +6460,16 @@ export interface components {
         };
         BuildsGetOutput: {
             build: {
+                /** @description the builder server it was built on; absent: the panel's server */
+                builder?: string;
                 commit?: string;
                 created_at: string;
                 /** @description the number of the deploy this build queued */
                 deploy?: number | null;
                 finished_at?: string;
                 image_tag?: string;
+                /** @description how it was built; absent until the build has started */
+                method?: string;
                 number: number;
                 reason?: string;
                 reason_code?: string;
@@ -6211,6 +6487,12 @@ export interface components {
                 triggered_by: string;
             };
             cancellable: boolean;
+            /** @description while queued: the build that is running and has to end first */
+            waits_for_build?: {
+                build: number;
+                /** @description <project>/<service> */
+                service: string;
+            } | null;
         };
         BuildsListInput: {
             /** @description <project>/<service> */
@@ -6218,12 +6500,16 @@ export interface components {
         };
         BuildsListOutput: {
             builds: {
+                /** @description the builder server it was built on; absent: the panel's server */
+                builder?: string;
                 commit?: string;
                 created_at: string;
                 /** @description the number of the deploy this build queued */
                 deploy?: number | null;
                 finished_at?: string;
                 image_tag?: string;
+                /** @description how it was built; absent until the build has started */
+                method?: string;
                 number: number;
                 reason?: string;
                 reason_code?: string;
@@ -6260,10 +6546,40 @@ export interface components {
             /** @description earlier output was dropped (only the newest 256 KiB are kept) */
             truncated: boolean;
         };
+        BuildsSetBuildersInput: {
+            /** @description the builder server that builds for amd64; empty: none. Left out: unchanged */
+            server_amd64?: string | null;
+            /** @description the builder server that builds for arm64; empty: none. Left out: unchanged */
+            server_arm64?: string | null;
+        };
+        BuildsSetBuildersOutput: {
+            /** @description the pinned BuildKit image */
+            image: string;
+            /** @description the builder server for amd64; empty: none chosen */
+            server_amd64: string;
+            /** @description the builder server for arm64; empty: none chosen */
+            server_arm64: string;
+            settings: {
+                /** @description size cap of the build cache (512 to 102400, default 5120) */
+                cache_mb: number;
+                /** @description builds that may run at once: always 1 (builds share one slot with backups and restores, so a deploy or restart is never held up behind them) */
+                concurrency: number;
+                /** @description CPU of the BuildKit container in thousandths (250 to 16000, default 1000) */
+                cpus_milli: number;
+                /** @description memory of the BuildKit container, no swap (256 to 16384, default 1024) */
+                memory_mb: number;
+                /** @description the longest a build may take (300 to 7200, default 1800) */
+                timeout_s: number;
+            };
+        };
         BuildsSettingsGetInput: Record<string, never>;
         BuildsSettingsGetOutput: {
             /** @description the pinned BuildKit image */
             image: string;
+            /** @description the builder server for amd64; empty: none chosen */
+            server_amd64: string;
+            /** @description the builder server for arm64; empty: none chosen */
+            server_arm64: string;
             settings: {
                 /** @description size cap of the build cache (512 to 102400, default 5120) */
                 cache_mb: number;
@@ -6292,6 +6608,10 @@ export interface components {
         BuildsSettingsSetOutput: {
             /** @description the pinned BuildKit image */
             image: string;
+            /** @description the builder server for amd64; empty: none chosen */
+            server_amd64: string;
+            /** @description the builder server for arm64; empty: none chosen */
+            server_arm64: string;
             settings: {
                 /** @description size cap of the build cache (512 to 102400, default 5120) */
                 cache_mb: number;
@@ -6502,9 +6822,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -6604,6 +6940,169 @@ export interface components {
             /** @description replace: how many domains use the new certificate */
             switched?: number;
             warnings?: string[];
+        };
+        CertificatesSiteInstallInput: {
+            /**
+             * Format: password
+             * @description the signed certificate and any intermediates, PEM, no private key
+             */
+            chain_pem?: string;
+            /** @description the domain */
+            name: string;
+            /** @description instead of a chain: remove the certificate and its key from the server, for a domain that no longer uses it. The key cannot be brought back */
+            remove?: boolean;
+        };
+        CertificatesSiteInstallOutput: {
+            /** @description the proxy serves this change now */
+            applied: boolean;
+            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
+                cloudflare_origin?: boolean;
+                /** @description the row of the diagnostics table that explains the state */
+                code?: string;
+                days_left?: number;
+                /** @description the CA's cleaned problem text for the last failure */
+                detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
+                issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
+                /** @description the ASCII name */
+                name: string;
+                not_after?: string;
+                not_before?: string;
+                obtained_at?: string;
+                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                paused_until?: string;
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
+                primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+                redirect_permanent?: boolean;
+                /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
+                redirect_to?: string;
+                /** @description when Try again now becomes available, if it is not available now */
+                retry_available_at?: string;
+                /** @description why the proxy leaves this name out */
+                route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
+                /** @description <project>/<service> the domain belongs to */
+                service: string;
+                sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
+                /** @description automatic or upload */
+                source: string;
+                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                state: string;
+                /** @description uses Let's Encrypt's test service */
+                test_certs?: boolean;
+                /** @description the Unicode form, when it differs from the ASCII one */
+                unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
+            };
+            notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
+            warnings?: string[];
+        };
+        CertificatesSiteRequestInput: {
+            /** @description the domain */
+            name: string;
+            /** @description ask again although a request is waiting: the certificate signed for the earlier one can then not be installed */
+            replace?: boolean;
+        };
+        CertificatesSiteRequestOutput: {
+            /** @description the signing request, PEM */
+            csr: string;
+            /** @description the one name ServerDock read out of the request: check that your authority signs this and no other */
+            name: string;
+            /** @description the server that holds the key, empty for this one */
+            server?: string;
         };
         CfAnalyticsListInput: Record<string, never>;
         CfAnalyticsListOutput: {
@@ -6781,12 +7280,51 @@ export interface components {
             /** @description done (it ran; result says what that means), failed or rejected */
             state: string;
         };
-        CleanupPreviewInput: Record<string, never>;
+        CiWorkflowInput: {
+            /** @description amd64 or arm64, the processor of the app's server; needed for an app on an enrolled server */
+            arch?: string;
+            /** @description the branch whose pushes deploy */
+            branch: string;
+            /** @description the folder to build, in the repository; default . */
+            context?: string;
+            /** @description the Dockerfile's path inside the context (default Dockerfile) */
+            dockerfile?: string;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        CiWorkflowOutput: {
+            created_at?: string;
+            /** @description the GitHub environment that holds both secrets */
+            environment: string;
+            exists: boolean;
+            /** @description where to save it in the repository */
+            file: string;
+            last_used_at?: string;
+            /** @description the CI job posts here (on the panel's address) */
+            path?: string;
+            /** @description why the newest signed request was refused; a request with a wrong secret or clock is not listed */
+            refusal?: string;
+            refused_at?: string;
+            /** @description a private package is pulled only with one (registries.set) */
+            registry_credential: boolean;
+            /** @description the only image repository the hook deploys from: that of the service's image */
+            repository: string;
+            secrets: string[];
+            service: string;
+            /** @description what ServerDock cannot check; show all of them */
+            warnings: string[];
+            /** @description the file's text; no secret is in it */
+            workflow: string;
+        };
+        CleanupPreviewInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         CleanupPreviewOutput: {
             images: {
                 created?: string;
                 id: string;
-                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone */
+                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone; absent: not removed, and summary or skipped says why */
                 outcome?: string;
                 /** @description its tags, or the reference ServerDock pulled it as */
                 refs: string[];
@@ -6803,12 +7341,15 @@ export interface components {
             /** @description run only: images that were removed but whose removal could not be recorded; their rollback may show Ready until the next cleanup records them */
             unrecorded?: number;
         };
-        CleanupRunInput: Record<string, never>;
+        CleanupRunInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         CleanupRunOutput: {
             images: {
                 created?: string;
                 id: string;
-                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone */
+                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone; absent: not removed, and summary or skipped says why */
                 outcome?: string;
                 /** @description its tags, or the reference ServerDock pulled it as */
                 refs: string[];
@@ -6879,6 +7420,52 @@ export interface components {
             }[];
         };
         ComposeCheckOutput: {
+            /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
+            diff?: {
+                /** @description what of a file is never compared, a sentence to show with the view */
+                never_compared: string;
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
+                services: {
+                    /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
+                    base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
+                    fields: {
+                        /** @description added, removed, changed or not_compared */
+                        change: string;
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env */
+                        field: string;
+                        /** @description of env: values are never shown */
+                        hidden?: boolean;
+                        /** @description a port of the server, or a mount, that production gets */
+                        host?: boolean;
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
+                        name?: string;
+                        new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
+                        old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
+                    }[];
+                    /** @description the service's name */
+                    service: string;
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
+                    status: string;
+                }[];
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
+                truncated?: boolean;
+                /** @description services without a difference */
+                unchanged: string[];
+            } | null;
             /** @description of what was seen: give it to compose.deploy */
             digest?: string;
             /** @description the files the stack names; paste their lines as env_files */
@@ -7819,6 +8406,12 @@ export interface components {
             }[];
             /** @description while queued: the apps (<project>/<service>) whose deploys have to succeed first */
             waits_for?: string[];
+            /** @description while queued: the running build of this app that has to end first */
+            waits_for_build?: {
+                build: number;
+                /** @description <project>/<service> */
+                service: string;
+            } | null;
         };
         DeploysListInput: {
             /** @description how many deploys, newest first (1 to 200; default 50) */
@@ -8036,6 +8629,8 @@ export interface components {
         DockerInventoryInput: {
             /** @description skip the cached answer when it is older than 10 seconds */
             fresh?: boolean;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerInventoryOutput: {
             cleanup: {
@@ -8115,6 +8710,8 @@ export interface components {
                 /** @description the page keeps the newest only */
                 truncated?: boolean;
             };
+            /** @description what that server's root lets the panel see and remove (agent --docker-page) */
+            mode?: string;
             networks: {
                 driver: string;
                 id: string;
@@ -8148,6 +8745,8 @@ export interface components {
             };
             /** Format: date-time */
             sampled_at: string;
+            /** @description the enrolled server read; absent: this server */
+            server?: string;
             volumes: {
                 anonymous?: boolean;
                 driver: string;
@@ -8189,6 +8788,8 @@ export interface components {
                 ref: string;
             }[];
             kind: string;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerPruneOutput: {
             /** @description the previewed sizes of what was removed (an estimate) */
@@ -8214,6 +8815,8 @@ export interface components {
         };
         DockerPrunePreviewInput: {
             kind: string;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerPrunePreviewOutput: {
             build_cache?: {
@@ -8252,7 +8855,10 @@ export interface components {
             /** @description the container list was cut, so each candidate's users were read one by one */
             users_checked?: boolean;
         };
-        DockerVolumeSizesInput: Record<string, never>;
+        DockerVolumeSizesInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         DockerVolumeSizesOutput: {
             /** Format: date-time */
             sampled_at: string;
@@ -8350,9 +8956,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -8625,9 +9247,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -8753,9 +9391,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -8845,9 +9499,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -8972,9 +9642,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9097,9 +9783,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9227,9 +9929,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9353,9 +10071,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9486,9 +10220,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9611,9 +10361,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9738,9 +10504,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -10566,6 +11348,65 @@ export interface components {
             schedule: string;
             /** @description the daily run checks for newer app images; it updates only the services with an auto-update policy */
             update_check: boolean;
+        };
+        ImageHooksCreateInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ImageHooksCreateOutput: {
+            created_at?: string;
+            exists: boolean;
+            last_used_at?: string;
+            /** @description the CI job posts here (on the panel's address) */
+            path?: string;
+            /** @description why the newest signed request was refused; a request with a wrong secret or clock is not listed */
+            refusal?: string;
+            refused_at?: string;
+            /** @description a private package is pulled only with one (registries.set) */
+            registry_credential: boolean;
+            /** @description the only image repository the hook deploys from: that of the service's image */
+            repository: string;
+            /** @description shown only now: the CI secret SERVERDOCK_HOOK_SECRET */
+            secret: string;
+            service: string;
+        };
+        ImageHooksDeleteInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ImageHooksDeleteOutput: {
+            created_at?: string;
+            exists: boolean;
+            last_used_at?: string;
+            /** @description the CI job posts here (on the panel's address) */
+            path?: string;
+            /** @description why the newest signed request was refused; a request with a wrong secret or clock is not listed */
+            refusal?: string;
+            refused_at?: string;
+            /** @description a private package is pulled only with one (registries.set) */
+            registry_credential: boolean;
+            /** @description the only image repository the hook deploys from: that of the service's image */
+            repository: string;
+            service: string;
+        };
+        ImageHooksGetInput: {
+            /** @description <project>/<service> */
+            service: string;
+        };
+        ImageHooksGetOutput: {
+            created_at?: string;
+            exists: boolean;
+            last_used_at?: string;
+            /** @description the CI job posts here (on the panel's address) */
+            path?: string;
+            /** @description why the newest signed request was refused; a request with a wrong secret or clock is not listed */
+            refusal?: string;
+            refused_at?: string;
+            /** @description a private package is pulled only with one (registries.set) */
+            registry_credential: boolean;
+            /** @description the only image repository the hook deploys from: that of the service's image */
+            repository: string;
+            service: string;
         };
         InvestigateChangesInput: {
             /** @description how far back, 1 to 168 (default 24) */
@@ -11395,6 +12236,386 @@ export interface components {
                 state: string;
             };
         };
+        PreviewsApproveInput: {
+            number: number;
+            project: string;
+            /** @description the commit that was looked at; refused when it is no longer the newest */
+            sha: string;
+        };
+        PreviewsApproveOutput: {
+            addresses: string[];
+            /** @description the commit the preview's settings were made from */
+            applied_commit?: string;
+            approved_commit?: string;
+            behind_login: boolean;
+            /** @description written by whoever opened the pull request */
+            branch: string;
+            closed_at?: string;
+            /** @description the newest commit */
+            commit: string;
+            created_at: string;
+            expires_at: string;
+            /** @description from a fork or a bot: each commit needs an approval */
+            fork: boolean;
+            login_pending?: boolean;
+            needs_approval: boolean;
+            /** @description the pull or merge request */
+            number: number;
+            /** @description the preview's own project */
+            preview?: string;
+            /** @description the project that is copied */
+            project: string;
+            reason?: string;
+            reason_code?: string;
+            /** @description the server the preview is on, or will be made on; empty: this one */
+            server?: string;
+            /** @description waiting, limit, creating, active, failed, removing or closed */
+            state: string;
+            /** @description why the last commit status could not be sent */
+            status_error?: string;
+        };
+        PreviewsComposeDiffInput: {
+            number: number;
+            project: string;
+        };
+        PreviewsComposeDiffOutput: {
+            available: boolean;
+            /** @description the commit the compared file is from */
+            commit?: string;
+            diff?: {
+                /** @description what of a file is never compared, a sentence to show with the view */
+                never_compared: string;
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
+                services: {
+                    /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
+                    base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
+                    fields: {
+                        /** @description added, removed, changed or not_compared */
+                        change: string;
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env */
+                        field: string;
+                        /** @description of env: values are never shown */
+                        hidden?: boolean;
+                        /** @description a port of the server, or a mount, that production gets */
+                        host?: boolean;
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
+                        name?: string;
+                        new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
+                        old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
+                    }[];
+                    /** @description the service's name */
+                    service: string;
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
+                    status: string;
+                }[];
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
+                truncated?: boolean;
+                /** @description services without a difference */
+                unchanged: string[];
+            } | null;
+            message?: string;
+            number: number;
+            project: string;
+            /** @description when not available: no_compose_file, closed, not_approved, not_read, unreadable or refused */
+            reason?: string;
+            /** @description of a refused file: the places in it, without what stands there */
+            refused?: string[];
+            stale?: boolean;
+        };
+        PreviewsHookResetInput: {
+            project: string;
+        };
+        PreviewsHookResetOutput: {
+            path: string;
+            project: string;
+            /** Format: password */
+            secret: string;
+        };
+        PreviewsListInput: {
+            project?: string;
+        };
+        PreviewsListOutput: {
+            previews: {
+                addresses: string[];
+                /** @description the commit the preview's settings were made from */
+                applied_commit?: string;
+                approved_commit?: string;
+                behind_login: boolean;
+                /** @description written by whoever opened the pull request */
+                branch: string;
+                closed_at?: string;
+                /** @description the newest commit */
+                commit: string;
+                created_at: string;
+                expires_at: string;
+                /** @description from a fork or a bot: each commit needs an approval */
+                fork: boolean;
+                login_pending?: boolean;
+                needs_approval: boolean;
+                /** @description the pull or merge request */
+                number: number;
+                /** @description the preview's own project */
+                preview?: string;
+                /** @description the project that is copied */
+                project: string;
+                reason?: string;
+                reason_code?: string;
+                /** @description the server the preview is on, or will be made on; empty: this one */
+                server?: string;
+                /** @description waiting, limit, creating, active, failed, removing or closed */
+                state: string;
+                /** @description why the last commit status could not be sent */
+                status_error?: string;
+            }[];
+        };
+        PreviewsRebuildInput: {
+            number: number;
+            project: string;
+        };
+        PreviewsRebuildOutput: {
+            addresses: string[];
+            /** @description the commit the preview's settings were made from */
+            applied_commit?: string;
+            approved_commit?: string;
+            behind_login: boolean;
+            /** @description written by whoever opened the pull request */
+            branch: string;
+            closed_at?: string;
+            /** @description the newest commit */
+            commit: string;
+            created_at: string;
+            expires_at: string;
+            /** @description from a fork or a bot: each commit needs an approval */
+            fork: boolean;
+            login_pending?: boolean;
+            needs_approval: boolean;
+            /** @description the pull or merge request */
+            number: number;
+            /** @description the preview's own project */
+            preview?: string;
+            /** @description the project that is copied */
+            project: string;
+            reason?: string;
+            reason_code?: string;
+            /** @description the server the preview is on, or will be made on; empty: this one */
+            server?: string;
+            /** @description waiting, limit, creating, active, failed, removing or closed */
+            state: string;
+            /** @description why the last commit status could not be sent */
+            status_error?: string;
+        };
+        PreviewsRemoveInput: {
+            number: number;
+            project: string;
+        };
+        PreviewsRemoveOutput: {
+            addresses: string[];
+            /** @description the commit the preview's settings were made from */
+            applied_commit?: string;
+            approved_commit?: string;
+            behind_login: boolean;
+            /** @description written by whoever opened the pull request */
+            branch: string;
+            closed_at?: string;
+            /** @description the newest commit */
+            commit: string;
+            created_at: string;
+            expires_at: string;
+            /** @description from a fork or a bot: each commit needs an approval */
+            fork: boolean;
+            login_pending?: boolean;
+            needs_approval: boolean;
+            /** @description the pull or merge request */
+            number: number;
+            /** @description the preview's own project */
+            preview?: string;
+            /** @description the project that is copied */
+            project: string;
+            reason?: string;
+            reason_code?: string;
+            /** @description the server the preview is on, or will be made on; empty: this one */
+            server?: string;
+            /** @description waiting, limit, creating, active, failed, removing or closed */
+            state: string;
+            /** @description why the last commit status could not be sent */
+            status_error?: string;
+        };
+        PreviewsSettingsGetInput: {
+            project: string;
+        };
+        PreviewsSettingsGetOutput: {
+            base_domain?: string;
+            compose_path?: string;
+            configured: boolean;
+            cpus_milli: number;
+            credential?: string;
+            enabled: boolean;
+            forks: boolean;
+            hook?: {
+                has_secret: boolean;
+                last_used_at?: string;
+                path: string;
+            } | null;
+            login_user?: string;
+            max_age_days: number;
+            max_open: number;
+            memory_mb: number;
+            notice?: string;
+            open_previews: number;
+            /** @description what one preview may use in all: every container's limit added up, with the floor of each database */
+            preview_memory_mb?: number;
+            project: string;
+            provider?: string;
+            repository?: string;
+            seed: string[];
+            server?: string;
+            /** @description the memory of the server previews run on, when known */
+            server_memory_bytes?: number;
+            services: {
+                /** @description the engine of a database service */
+                database?: string;
+                /** @description config files, which are not copied */
+                files: string[];
+                has_address: boolean;
+                has_login: boolean;
+                name: string;
+                variables: string[];
+            }[];
+            shared_site_ok: boolean;
+            status_credential?: string;
+            use_wildcard: boolean;
+            variables: {
+                build: boolean;
+                lost?: boolean;
+                name: string;
+                secret: boolean;
+                service: string;
+            }[];
+            waiting_full: boolean;
+        };
+        PreviewsSettingsSetInput: {
+            /** @description preview.example.com */
+            base_domain?: string;
+            compose_path?: string;
+            /** @description the most a container may use, 50 to 64000 (default 500) */
+            cpus_milli?: number;
+            /** @description gitlab, gitea: the stored git token that fetches; never used for a fork */
+            credential?: string;
+            enabled: boolean;
+            /** @description previews of pull requests from forks and bots, each approved by an admin */
+            forks?: boolean;
+            /**
+             * Format: password
+             * @description empty keeps the stored password of the same user
+             */
+            login_password?: string;
+            /** @description the site login of previews whose service has none */
+            login_user?: string;
+            /** @description 1 to 90 days after the last push (default 7) */
+            max_age_days?: number;
+            /** @description 1 to 20 (default 3) */
+            max_open?: number;
+            /** @description the most a container may use, 64 to 65536 (default 512); a database gets at least what its engine needs (MySQL and MongoDB 1024) */
+            memory_mb?: number;
+            project: string;
+            /** @description github, gitlab or gitea (also Forgejo) */
+            provider?: string;
+            /** @description https://host/owner/repo; with github also owner/name */
+            repository?: string;
+            /** @description database services that start with the newest backup that was read back. Everyone who can push a branch can read this data, and the app may act on it */
+            seed?: string[];
+            /** @description the enrolled server previews run on; empty: the panel's server */
+            server?: string;
+            /** @description accept that code of a preview can read and set cookies of the panel or an app under the same domain; not with forks */
+            shared_site_ok?: boolean;
+            /** @description gitlab, gitea: another stored git token, which sends commit statuses */
+            status_credential?: string;
+            /** @description serve the names with the stored wildcard certificate *.<base_domain> */
+            use_wildcard?: boolean;
+            /** @description the complete list: what is not listed is not set */
+            variables?: {
+                /** @description a secret reaches a build only when this is true */
+                build?: boolean;
+                /** @description keep the stored value of this service and name (with no value) */
+                keep?: boolean;
+                name: string;
+                /** @description a secret is never returned and never given to a fork; at least 8 bytes */
+                secret: boolean;
+                /** @description the service of this project that gets it in a preview */
+                service: string;
+                /**
+                 * Format: password
+                 * @description may hold {{db.NAME}} for a variable of the preview's own database service db; empty: not set
+                 */
+                value?: string;
+            }[];
+        };
+        PreviewsSettingsSetOutput: {
+            base_domain?: string;
+            compose_path?: string;
+            configured: boolean;
+            cpus_milli: number;
+            credential?: string;
+            enabled: boolean;
+            forks: boolean;
+            hook?: {
+                has_secret: boolean;
+                last_used_at?: string;
+                path: string;
+            } | null;
+            /** Format: password */
+            hook_secret?: string;
+            login_user?: string;
+            max_age_days: number;
+            max_open: number;
+            memory_mb: number;
+            notice?: string;
+            open_previews: number;
+            /** @description what one preview may use in all: every container's limit added up, with the floor of each database */
+            preview_memory_mb?: number;
+            project: string;
+            provider?: string;
+            repository?: string;
+            seed: string[];
+            server?: string;
+            /** @description the memory of the server previews run on, when known */
+            server_memory_bytes?: number;
+            services: {
+                /** @description the engine of a database service */
+                database?: string;
+                /** @description config files, which are not copied */
+                files: string[];
+                has_address: boolean;
+                has_login: boolean;
+                name: string;
+                variables: string[];
+            }[];
+            shared_site_ok: boolean;
+            status_credential?: string;
+            use_wildcard: boolean;
+            variables: {
+                build: boolean;
+                lost?: boolean;
+                name: string;
+                secret: boolean;
+                service: string;
+            }[];
+            waiting_full: boolean;
+        };
         ProjectsCloneInput: {
             /** @description the project to copy */
             from: string;
@@ -11728,8 +12949,16 @@ export interface components {
                 /** @description <project>/<service> */
                 service: string;
             }[];
+            /** @description the server's processor, as it reported (text from the remote server) */
+            arch?: string;
             /** @description why the server needs attention, when it does */
             attention?: string;
+            /** @description the limits of this builder server, set on it with serverdock-agent builder on; absent: it is not a builder */
+            builder?: {
+                cache_mb: number;
+                cpus_milli: number;
+                memory_mb: number;
+            } | null;
             /** @description what the agent can do, as it reported (text from the remote server) */
             caps?: string[];
             /** @description whole days until the certificate expires, on the hub's clock (negative once it has) */
@@ -11806,8 +13035,16 @@ export interface components {
                     /** @description when on: a check of this start failed; it ends when a later start passes */
                     warning?: string;
                 } | null;
+                /** @description the server's processor, as it reported (text from the remote server) */
+                arch?: string;
                 /** @description why the server needs attention, when it does */
                 attention?: string;
+                /** @description the limits of this builder server, set on it with serverdock-agent builder on; absent: it is not a builder */
+                builder?: {
+                    cache_mb: number;
+                    cpus_milli: number;
+                    memory_mb: number;
+                } | null;
                 /** @description what the agent can do, as it reported (text from the remote server) */
                 caps?: string[];
                 /** @description whole days until the certificate expires, on the hub's clock (negative once it has) */
@@ -12248,6 +13485,13 @@ export interface components {
             /** @description the live version's file, for administrators only */
             text?: string;
         };
+        ServicesConfirmRestoredInput: {
+            /** @description the apps to confirm, each <project>/<service>, at most 200 */
+            services: string[];
+        };
+        ServicesConfirmRestoredOutput: {
+            confirmed: string[];
+        };
         ServicesCreateInput: {
             container_port?: number | null;
             /** @description true queues the service's first deploy right after it is created */
@@ -12283,6 +13527,8 @@ export interface components {
                 dockerfile?: string;
                 /** @description build through the connected GitHub App: a push to the branch builds and deploys, and commit statuses are sent. The repository must be on github.com and the app installed on it */
                 github?: boolean;
+                /** @description how it is built: dockerfile, or railpack (no Dockerfile needed; the variable PORT is added with the service's port unless there is one). Left out: unchanged, dockerfile for a new source */
+                method?: string;
                 /** @description https://host/owner/repo; no user name, token, query or fragment */
                 repo_url: string;
                 /** @description the stored git token (with write access to commit statuses) that sends them; with status_provider */
@@ -12307,7 +13553,7 @@ export interface components {
             project: string;
             /** @description needs a container port; exposes the app on this host port over plain HTTP */
             public_port?: number | null;
-            /** @description the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. Only image services can run on another server */
+            /** @description the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. A static site and a public port are for this server only; an image built here is sent to that server, whose agent has to be new enough */
             server?: string;
             /** @description makes a static site: the deploy publishes files that ServerDock's own proxy serves, with no container. dir is a folder of the image (absolute), or, for a git source without a Dockerfile, a folder of the repository (relative). Chosen at creation; a service cannot become or stop being one */
             static?: {
@@ -12508,9 +13754,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -12548,6 +13810,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -12656,6 +13920,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -12695,7 +13961,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -12727,7 +13993,7 @@ export interface components {
             };
         };
         ServicesDeleteInput: {
-            /** @description also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted */
+            /** @description also delete the service's named volumes, detached ones included, and their data (default false: they are kept; a preview's service has its volumes deleted whatever this says). A volume still in use by a container is kept. Bind mounts are never deleted */
             delete_volumes?: boolean;
             /** @description for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay) */
             forget?: boolean;
@@ -13060,9 +14326,25 @@ export interface components {
                 retry_available_at?: string;
                 /** @description why the proxy leaves this name out */
                 route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -13100,6 +14382,8 @@ export interface components {
                 github_repo?: string;
                 /** @description git (any https repository) or github (through the GitHub App) */
                 kind: string;
+                /** @description how it is built */
+                method: string;
                 repo_url: string;
                 /** @description the name of the git token that sends them */
                 status_credential?: string;
@@ -13208,6 +14492,8 @@ export interface components {
             } | null;
             /** @description about how many seconds a restart of several containers takes, one at a time */
             restart_estimate_s?: number;
+            /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+            restore_held?: boolean;
             /** @description set when the proxy could not open the public port */
             route_error?: string;
             /** @description false until the first container list has finished: no app route is served before that */
@@ -13247,7 +14533,7 @@ export interface components {
             server_status?: string;
             /** @description <project>/<service>: the name every service action takes */
             service: string;
-            /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+            /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
             state: string;
             /** @description how many seconds ago that last state was read (the server's last check) */
             state_age_s?: number | null;
@@ -13439,9 +14725,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -13479,6 +14781,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -13587,6 +14891,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -13626,7 +14932,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -13952,9 +15258,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -13992,6 +15314,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -14100,6 +15424,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -14139,7 +15465,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -14455,9 +15781,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -14495,6 +15837,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -14603,6 +15947,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -14642,7 +15988,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -14923,9 +16269,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -14963,6 +16325,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -15071,6 +16435,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -15110,7 +16476,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -15155,6 +16521,8 @@ export interface components {
                 dockerfile?: string;
                 /** @description build through the connected GitHub App: a push to the branch builds and deploys, and commit statuses are sent. The repository must be on github.com and the app installed on it */
                 github?: boolean;
+                /** @description how it is built: dockerfile, or railpack (no Dockerfile needed; the variable PORT is added with the service's port unless there is one). Left out: unchanged, dockerfile for a new source */
+                method?: string;
                 /** @description https://host/owner/repo; no user name, token, query or fragment */
                 repo_url: string;
                 /** @description the stored git token (with write access to commit statuses) that sends them; with status_provider */
@@ -15352,9 +16720,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -15392,6 +16776,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -15500,6 +16886,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -15539,7 +16927,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -15850,9 +17238,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -15890,6 +17294,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -15998,6 +17404,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -16037,7 +17445,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -16263,9 +17671,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -16303,6 +17727,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -16411,6 +17837,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -16450,7 +17878,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -16719,9 +18147,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -16759,6 +18203,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -16867,6 +18313,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -16906,7 +18354,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -17156,9 +18604,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -17196,6 +18660,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -17304,6 +18770,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -17343,7 +18811,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -17567,9 +19035,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -17607,6 +19091,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -17715,6 +19201,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -17754,7 +19242,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -17980,9 +19468,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -18020,6 +19524,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -18128,6 +19634,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -18167,7 +19675,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -18401,9 +19909,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -18441,6 +19965,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -18549,6 +20075,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -18588,7 +20116,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -18855,9 +20383,25 @@ export interface components {
                     retry_available_at?: string;
                     /** @description why the proxy leaves this name out */
                     route_error?: string;
+                    /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                    serves_names?: number;
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the names in the installed certificate, at most 100 */
+                        names?: string[];
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -18895,6 +20439,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -19003,6 +20549,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -19042,7 +20590,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -19595,6 +21143,52 @@ export interface components {
             /** @description the claim also closes sign-up, for everyone */
             closes_signup?: boolean;
             databases: string[];
+            /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
+            diff?: {
+                /** @description what of a file is never compared, a sentence to show with the view */
+                never_compared: string;
+                /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
+                services: {
+                    /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
+                    base?: string;
+                    /** @description not every variable that differs is listed */
+                    env_cut?: boolean;
+                    fields: {
+                        /** @description added, removed, changed or not_compared */
+                        change: string;
+                        /** @description it depends on a variable that is not there: new is the text as written in the file */
+                        depends_on_variable?: boolean;
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env */
+                        field: string;
+                        /** @description of env: values are never shown */
+                        hidden?: boolean;
+                        /** @description a port of the server, or a mount, that production gets */
+                        host?: boolean;
+                        /** @description of env the variable's name as the file or the app writes it, of volume the path in the container */
+                        name?: string;
+                        new?: string;
+                        /** @description new is only the start and the end of the text */
+                        new_cut?: boolean;
+                        /** @description the new text looks as if it held a password and is not shown */
+                        new_hidden?: boolean;
+                        old?: string;
+                        /** @description old is only the start and the end of the text */
+                        old_cut?: boolean;
+                        /** @description the old text may hold a password or a stored value and is not shown */
+                        old_hidden?: boolean;
+                        /** @description old and new are shown alike: they differ in characters or in a part that is not shown */
+                        unshown?: boolean;
+                    }[];
+                    /** @description the service's name */
+                    service: string;
+                    /** @description added, removed (the file no longer lists it), changed, or not_compared: nothing of it is known to differ, and not everything could be compared */
+                    status: string;
+                }[];
+                /** @description there is more than is listed: variables (see env_cut) or removed services */
+                truncated?: boolean;
+                /** @description services without a difference */
+                unchanged: string[];
+            } | null;
             /** @description of what was seen: give it to compose.deploy */
             digest?: string;
             /** @description the files the stack names; paste their lines as env_files */
@@ -26021,6 +27615,123 @@ export interface operations {
             };
         };
     };
+    "builds.set_builders": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BuildsSetBuildersInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["BuildsSetBuildersOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "builds.settings_get": {
         parameters: {
             query?: never;
@@ -27427,6 +29138,240 @@ export interface operations {
             };
         };
     };
+    "certificates.site_install": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesSiteInstallInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesSiteInstallOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.site_request": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesSiteRequestInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesSiteRequestOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "cf_analytics.list": {
         parameters: {
             query?: never;
@@ -28155,6 +30100,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ChangesRejectOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "ci.workflow": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CiWorkflowInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CiWorkflowOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
@@ -37622,6 +39684,357 @@ export interface operations {
             };
         };
     };
+    "image_hooks.create": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageHooksCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ImageHooksCreateOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "image_hooks.delete": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageHooksDeleteInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ImageHooksDeleteOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "image_hooks.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImageHooksGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ImageHooksGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "investigate.changes": {
         parameters: {
             query?: never;
@@ -41368,6 +43781,944 @@ export interface operations {
             };
         };
     };
+    "previews.approve": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewsApproveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PreviewsApproveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "previews.compose_diff": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewsComposeDiffInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PreviewsComposeDiffOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "previews.hook_reset": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewsHookResetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PreviewsHookResetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "previews.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewsListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PreviewsListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "previews.rebuild": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewsRebuildInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PreviewsRebuildOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "previews.remove": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewsRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PreviewsRemoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "previews.settings_get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewsSettingsGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PreviewsSettingsGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "previews.settings_set": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewsSettingsSetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["PreviewsSettingsSetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "projects.clone": {
         parameters: {
             query?: never;
@@ -44553,6 +47904,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesConfigFileOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.confirm_restored": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesConfirmRestoredInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesConfirmRestoredOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

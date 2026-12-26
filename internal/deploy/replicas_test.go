@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -734,5 +735,91 @@ func TestLogsOfTheContainerThatIsAskedFor(t *testing.T) {
 	}
 	if (SearchIn{Query: "x", Instance: "web.2"}).Validate() == nil || (SearchIn{Query: "x", Instance: "web.2", Services: []string{"p/web"}}).Validate() != nil {
 		t.Error("an instance needs exactly one service")
+	}
+}
+
+// An image for another processor fails the deploy before the old version is touched
+// (plan 0045, wrong_arch); an image that names none is not judged.
+func TestAWrongProcessorIsRefusedBeforeTheSwitch(t *testing.T) {
+	g := newRRig(t)
+	_, oldIDs := g.liveFour(g.svc)
+	g.ops.arch = "mips64"
+	g.start(false)
+	d, job := g.deploy(g.svc, web3, stopFirstSnap)
+	if s := g.wait(job); s != jobs.StateFailed {
+		t.Fatal(s)
+	}
+	if r := g.row(d); r.code != CodeWrongArch || !strings.Contains(r.reason, "This image is for mips64; this server is "+runtime.GOARCH+".") {
+		t.Error(r)
+	}
+	if g.ops.count("stop") != 0 || g.ops.count("create") != 0 || !g.stillRuns(oldIDs) {
+		t.Error("the old version was touched")
+	}
+	g.ops.arch = ""
+	_, job = g.deploy(g.svc, web3, stopFirstSnap)
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatal(s)
+	}
+}
+
+// The processor of a server that is not this one is what its agent last told.
+func TestServerArch(t *testing.T) {
+	g := newRRig(t)
+	if _, err := g.st.W.Exec(`INSERT INTO servers(name, state, created_at, updated_at, info_json) VALUES ('box', 'pending', 'x', 'x', '{"arch":"arm64"}')`); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"BOX": "arm64", "unknown": ""} {
+		rn := &run{r: &Runner{cfg: RunnerConfig{DB: g.st}, server: RemoteServer(name)}}
+		if got := rn.serverArch(context.Background()); got != want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+// The check refuses only what this server has never run: 32-bit images beside 64-bit ones, a
+// version that was live before, and an app that already runs through emulation go on.
+func TestTheProcessorCheckLetsWhatRunsGoOnRunning(t *testing.T) {
+	g := newRRig(t)
+	g.liveFour(g.svc)
+	g.start(false)
+	deploy := func() *drow {
+		t.Helper()
+		d, job := g.deploy(g.svc, web3, stopFirstSnap)
+		g.wait(job)
+		r := g.row(d)
+		return &r
+	}
+	detail := func() (s string) {
+		if err := g.st.R.QueryRow(`SELECT ifnull(detail, '') FROM deploy_stages WHERE stage = ? AND deploy_id = (SELECT max(id) FROM deploys)`, StageCheck).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	for image, server := range map[string]string{"386": "amd64", "arm": "arm64"} {
+		if !runsBeside(image, server) || runsBeside(server, image) {
+			t.Errorf("%s on %s", image, server)
+		}
+	}
+	// A 32-bit image that never ran here: the 64-bit processor runs it itself.
+	narrow := map[string]string{"amd64": "386", "arm64": "arm"}[runtime.GOARCH]
+	mustExec(t, g.st, `UPDATE deploys SET image_id = 'sha256:old' WHERE service_id = ?`, g.svc)
+	g.ops.archs = map[string]string{testImageID: narrow, "sha256:old": runtime.GOARCH}
+	if r := deploy(); r.code != "" {
+		t.Fatalf("%s on %s: %+v %q", narrow, runtime.GOARCH, r, detail())
+	}
+	// The live version's image is for this processor too.
+	g.ops.arch = "mips64"
+	mustExec(t, g.st, `UPDATE deploys SET image_id = 'sha256:old' WHERE id = (SELECT active_deploy_id FROM services WHERE id = ?)`, g.svc)
+	g.ops.archs = map[string]string{"sha256:old": "mips64"}
+	if r := deploy(); r.code != "" || !strings.Contains(detail(), "only through emulation") {
+		t.Fatalf("as the live version: %+v %q", r, detail())
+	}
+	// This very image ran here before, though the live one is another.
+	g.ops.archs = map[string]string{testImageID: "mips64"}
+	g.ops.arch = runtime.GOARCH
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = (SELECT min(id) FROM deploys WHERE service_id = ?1) WHERE id = ?1`, g.svc)
+	mustExec(t, g.st, `UPDATE deploys SET image_id = 'sha256:old' WHERE id = (SELECT active_deploy_id FROM services WHERE id = ?)`, g.svc)
+	if r := deploy(); r.code != "" {
+		t.Fatalf("a version of before: %+v", r)
 	}
 }

@@ -284,6 +284,7 @@ type domainRow struct {
 	redirectTo    string // the domain this one sends its visitors to
 	permanent     bool
 	static        bool // a static site: it has no container port and needs none
+	served        bool // a wildcard's certificate serves it: never automated (plan 0045)
 }
 
 // domainRows reads the app domains of this server's projects only (the panel domain is always
@@ -295,7 +296,8 @@ func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 		       COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
 		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), COALESCE(dm.cert_obtained_at, ''), COALESCE(dm.route_error, ''),
 		       COALESCE(rt.name, ''), dm.redirect_permanent, dm.challenge, dm.via, dm.proxied,
-		       s.static_json IS NOT NULL OR COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.static') IS NOT NULL END, 0)
+		       s.static_json IS NOT NULL OR COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.static') IS NOT NULL END, 0),
+		       dm.served_by_id IS NOT NULL
 		FROM domains dm LEFT JOIN domains rt ON rt.id = dm.redirect_to_id AND rt.service_id = dm.service_id JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE dm.kind = 'app' AND ifnull(p.server_name, '') = ? COLLATE NOCASE ORDER BY dm.id`, r.server)
 	if err != nil {
@@ -306,7 +308,7 @@ func (r *Routes) domainRows(ctx context.Context) ([]domainRow, error) {
 	for rs.Next() {
 		var x domainRow
 		var test, paused, permanent int
-		if err := rs.Scan(&x.name, &x.source, &test, &paused, &x.service, &x.containerPort, &x.deploy, &x.ip, &x.obtained, &x.routeErr, &x.redirectTo, &permanent, &x.challenge, &x.via, &x.proxied, &x.static); err != nil {
+		if err := rs.Scan(&x.name, &x.source, &test, &paused, &x.service, &x.containerPort, &x.deploy, &x.ip, &x.obtained, &x.routeErr, &x.redirectTo, &permanent, &x.challenge, &x.via, &x.proxied, &x.static, &x.served); err != nil {
 			return nil, err
 		}
 		x.test, x.paused, x.permanent = test == 1, paused == 1, permanent == 1
@@ -335,6 +337,10 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		containers = r.state.snapshot()
 	}
 	panelHosts := d.cfg.PanelHosts()
+	own, err := r.siteCertNames(ctx) // plan 0046 D
+	if err != nil {
+		return domainPart{}, fmt.Errorf("reading the certificates of this server: %w", err)
+	}
 	p := domainPart{source: map[string]string{}}
 	// While this server has a wildcard, a name that is left out below would be answered by the
 	// wildcard's app, so it is sent as a block row, which only says "not running" (plan 0041).
@@ -383,11 +389,11 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 			block(x.name)
 			continue
 		}
-		if r.server != "" && x.source != domainstore.SourceACME {
+		if r.server != "" && x.source != domainstore.SourceACME && !own[x.name] {
 			block(x.name)
 			continue // never send a stored certificate's key to another server
 		}
-		spec := agentops.DomainSpec{Host: x.name, Test: x.test, Paused: x.paused && x.source == domainstore.SourceACME, Proxied: x.proxied}
+		spec := agentops.DomainSpec{Host: x.name, Test: x.test, Paused: x.served || x.paused && x.source == domainstore.SourceACME, Proxied: x.proxied}
 		if x.challenge == "dns" {
 			spec.Challenge = proxyspec.ChallengeDNS
 		}
@@ -430,7 +436,10 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 	if r.server != "" {
 		// The panel domain is always this server's: an enrolled server's route list never has it,
 		// nor an uploaded certificate (an upload is refused for its domains).
-		p.uploaded = nil
+		p.uploaded = slices.DeleteFunc(p.uploaded, func(name string) bool { return !own[name] })
+	}
+	if err := r.moveNames(ctx, &p); err != nil { // plan 0046 A
+		return domainPart{}, fmt.Errorf("reading the names of the moves: %w", err)
 	}
 	if len(wild) > 0 {
 		// Names a wildcard here covers and that are not this server's to answer: the apps' of the
@@ -965,6 +974,8 @@ type DomainStatus struct {
 	IgnoredEvents int64
 	Applied       map[string]bool
 	Paused        map[string]bool
+	// Uploaded are the uploaded names of the committed part.
+	Uploaded map[string]bool
 	// Attention lists problems of the upload map the control plane could not fix.
 	Attention []string
 }
@@ -981,6 +992,7 @@ func (r *Routes) DomainStatus() DomainStatus {
 	for k := range d.applied {
 		out.Applied[k] = true
 	}
+	out.Uploaded = maps.Clone(d.committedUploaded)
 	for k := range d.appliedPaused {
 		out.Paused[k] = true
 	}
@@ -1060,6 +1072,21 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	r.statusMu.Lock()
 	r.failed = failed
 	r.statusMu.Unlock()
+	if r.server != "" && len(res.NoCert) > 0 { // plan 0046 D: it holds no certificate for these
+		// What was sent is not what the server serves: a new certificate for the same list must go out.
+		r.lastHash = ""
+		// Only names this list sent as uploaded: an agent names nothing else.
+		for _, name := range res.NoCert {
+			i := slices.Index(part.uploaded, name)
+			if i < 0 {
+				continue
+			}
+			part.uploaded = slices.Delete(slices.Clone(part.uploaded), i, i+1)
+			if err := d.cfg.Store.LoseSiteCert(context.WithoutCancel(ctx), r.server, name); err != nil {
+				r.log.Warn("a lost certificate could not be recorded", "name", name, "err", err.Error())
+			}
+		}
+	}
 	d.mu.Lock()
 	d.configErr = res.ConfigError
 	if res.ConfigError == "" {

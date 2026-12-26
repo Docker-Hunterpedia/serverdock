@@ -10,7 +10,8 @@ export const ERROR_CODES = new Set(['proxy_config_failed', 'cert_key_lost', 'cer
 /** Splits "▲ Let's Encrypt couldn't connect" into the icon (or glyph) and the words. The words are always text. */
 export function splitHeading(heading: string, code?: string): Mark {
 	const m = /^(\S+)\s+(.*)$/s.exec(heading.trim());
-	if (!m) return { symbol: '', word: heading.trim() };
+	// "Served by a wildcard" is the one heading with no glyph (internal/deploy/domainactions.go).
+	if (!m || m[1] === 'Served') return { symbol: '', word: heading.trim() };
 	const icon = Object.hasOwn(HEADING_ICONS, m[1]) ? HEADING_ICONS[m[1]] : undefined;
 	if (!icon) return { symbol: m[1], word: m[2] };
 	return { icon: code !== undefined && ERROR_CODES.has(code) ? 'error' : icon, word: m[2] };

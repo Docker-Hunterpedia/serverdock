@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -61,6 +63,7 @@ const (
 	CodeBadSnapshot   = "bad_snapshot"
 	CodeImageMismatch = "image_mismatch" // an automatic update pulled another digest than the one it was checked against
 	CodeMajorVersion  = "major_version"  // an automatic update's image says it is a new major version
+	CodeWrongArch     = "wrong_arch"     // the image is for another processor than the server's
 	CodeEnvLost       = "env_lost"       // the service's variables were lost with the master key
 	CodeEnvGone       = "env_gone"       // the env version the deploy runs with no longer exists (or is not this service's)
 	CodeEnvUnreadable = "env_unreadable" // the variables cannot be decrypted right now (the key, or the stored version)
@@ -191,9 +194,11 @@ type run struct {
 	snap        Snapshot
 	attempt     int
 
-	stage        string // the stage in progress ("" before the first)
-	ip           string // container 1's address
-	imageID      string
+	stage   string // the stage in progress ("" before the first)
+	ip      string // container 1's address
+	imageID string
+	// shellImage: the image was built by Railpack (CreateInput.ShellImage).
+	shellImage   bool
 	digest       string
 	subnet       string
 	cid          string // the container being worked on, once known (putFiles)
@@ -202,6 +207,7 @@ type run struct {
 	cands        []*member
 	failedOne    *member // the container a failure is about, nil: none in particular
 	memoryNote   string  // memoryWarning, for the check stage's detail
+	archNote     string  // that the image runs here only through emulation, for the same detail
 	started      bool
 	failedDB     bool // a database write failed (logged once)
 	stopFirst    bool // the snapshot's strategy is stop_first (stopfirst.go)
@@ -252,6 +258,9 @@ func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (ou
 			defer release()
 			out, err = rr.runDeploy(rr.leaseCtx(ctx), c, jobID)
 			rr.afterJob(ctx, service) // the job's locks are let go: the resync takes its own
+			if err == nil && out.Status == StatusSucceeded {
+				rr.removeOldBuilt(ctx, service)
+			}
 			return out, err
 		}
 	}
@@ -584,6 +593,23 @@ func (rn *run) goLive(pctx context.Context, bound time.Duration) *failure {
 		sctx, cancelS = context.WithTimeoutCause(pctx, bound, errPreSwitch)
 		defer cancelS()
 	}
+	if rn.snap.Move != 0 {
+		// Plan 0046: the copy takes as long as the data needs; the job's limit holds, not the
+		// one of the steps before a switch.
+		cancelS()
+		release, err := rn.r.cfg.Hooks.MoveTransfer(pctx, rn.dataDeploy())
+		if release != nil {
+			defer release()
+		}
+		if err != nil {
+			if pctx.Err() != nil {
+				return rn.ctxFailure(pctx)
+			}
+			return &failure{code: CodeDocker, msg: "the app could not be moved: " + rn.opText(err, "no answer")}
+		}
+		sctx, cancelS = context.WithTimeoutCause(pctx, bound, errPreSwitch)
+		defer cancelS()
+	}
 	pausePoint("start:before")
 	if f := rn.start(sctx); f != nil {
 		return f
@@ -909,7 +935,7 @@ func (rn *run) pull(ctx context.Context) *failure {
 			return &failure{code: CodePolicy, msg: "the image reference is not allowed: " + agent.CleanText(err.Error(), 200)}
 		}
 	}
-	if rn.snap.ImageID != "" && rn.r.bundled && !rn.r.server.Local && rn.snap.RepoDigest != "" {
+	if rn.snap.ImageID != "" && rn.r.bundled && rn.elsewhere() && rn.snap.RepoDigest != "" {
 		// On another server the agent creates containers only from images it pulled itself, so
 		// an image that is merely present there may be refused at create (its record of pulled
 		// ids is bounded). A pull by digest is cheap when the layers are there and records the
@@ -941,7 +967,14 @@ func (rn *run) pull(ctx context.Context) *failure {
 			return &failure{code: "image_gone", msg: "the image of the old container is no longer on this server"}
 		}
 		if rn.snap.RepoDigest == "" {
-			return &failure{code: "image_gone", msg: "the image of that deploy is no longer on this server"}
+			if rn.elsewhere() && strings.HasPrefix(rn.snap.ImageRef, build.ImageHost+"/") {
+				return &failure{code: "image_gone", msg: "the image of that build is no longer on " + rn.r.server.String() + ": build this commit again"}
+			}
+			where := "this server"
+			if rn.elsewhere() {
+				where = rn.r.server.Name
+			}
+			return &failure{code: "image_gone", msg: "the image of that deploy is no longer on " + where}
 		}
 		// By digest: the same registry rules as for the tag, now.
 		if pullRef, err = policy.ValidateImageRef(rn.snap.RepoDigest, rn.r.cfg.Policy); err != nil {
@@ -1047,6 +1080,43 @@ func nullStr(s string) any {
 
 // ---- stage 2: check ----
 
+// elsewhere reports that this run is for an enrolled server. The runner of this server's own
+// apps has no server set at all.
+func (rn *run) elsewhere() bool { return !rn.r.server.Local && rn.r.server.Name != "" }
+
+// runsBeside reports the 32-bit images a 64-bit processor runs itself.
+func runsBeside(image, server string) bool {
+	return image == "386" && server == "amd64" || image == "arm" && server == "arm64"
+}
+
+// ranHere reports that this server has run an image of this processor for the app: this very
+// image was a version once, or the live version's image is for it.
+func (rn *run) ranHere(ctx context.Context, arch string) bool {
+	var was bool
+	var live sql.NullString
+	if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM deploys WHERE service_id = s.id AND image_id = ?2 AND committed_at IS NOT NULL),
+		(SELECT image_id FROM deploys WHERE id = s.active_deploy_id) FROM services s WHERE s.id = ?1`, rn.svc.id, rn.imageID).Scan(&was, &live); err != nil {
+		return false
+	}
+	if was || !live.Valid {
+		return was
+	}
+	info, err := rn.r.cfg.Ops.ImageInspect(ctx, live.String, true)
+	return err == nil && info.Arch == arch
+}
+
+// serverArch is the processor of the server this run is for, "" when it is not known.
+func (rn *run) serverArch(ctx context.Context) string {
+	if !rn.elsewhere() {
+		return runtime.GOARCH
+	}
+	var arch string
+	// An unreadable record is "not known", like one the agent never sent.
+	_ = rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT ifnull(json_extract(info_json, '$.arch'), '') FROM servers
+		WHERE name = ? COLLATE NOCASE AND json_valid(info_json)`, rn.r.server.Name).Scan(&arch)
+	return arch
+}
+
 // judgeImage inspects the pulled image and applies the image rules, the major version guard
 // of an automatic update among them: the one judgement of an app and of a static site.
 func (rn *run) judgeImage(ctx context.Context) (policy.ImageReport, agentops.ImageInfo, *failure) {
@@ -1060,6 +1130,21 @@ func (rn *run) judgeImage(ctx context.Context) (policy.ImageReport, agentops.Ima
 		}
 		return none, noInfo, &failure{code: CodeDocker, msg: "Docker could not inspect the image: " + rn.opText(err, "no answer"), retry: rn.canRetry()}
 	}
+	// Before the old version is touched (plan 0045). An older agent names no processor, and a
+	// server that never told its own is not judged: Docker's own start says it then.
+	// It refuses only what this server has never run: an app that runs today through
+	// emulation goes on deploying, with a warning.
+	if want := rn.serverArch(ctx); info.Arch != "" && want != "" && info.Arch != want && !runsBeside(info.Arch, want) {
+		where := "this server"
+		if rn.elsewhere() {
+			where = rn.r.server.Name
+		}
+		if !rn.ranHere(ctx, info.Arch) {
+			return none, noInfo, &failure{code: CodeWrongArch, msg: fmt.Sprintf("This image is for %s; %s is %s. Deploy an image built for %s.", info.Arch, where, want, want)}
+		}
+		rn.archNote = fmt.Sprintf("warning: this image is for %s and %s is %s: it runs only through emulation, as this app's version already does", info.Arch, where, want)
+	}
+	rn.shellImage = info.Railpack
 	rep, err := policy.CheckImage(policy.ImageFacts{LabelKeys: info.ReservedLabelKeys, Volumes: info.Volumes, ExposedPorts: info.ExposedPorts})
 	if err != nil {
 		return none, noInfo, &failure{code: CodePolicy, msg: agent.CleanText(err.Error(), 240)}
@@ -1181,7 +1266,7 @@ func (rn *run) check(ctx context.Context) *failure {
 		Instance: rn.r.cfg.Instance, Env: env, FQDN: fqdn, Commit: rn.snap.Commit, Mounts: mounts, ProjectNetwork: rn.r.cfg.Projects != nil,
 		MemoryMB: rn.snap.MemoryMB, CPUsMilli: rn.snap.CPUsMilli, NoNewPrivileges: rn.snap.NoNewPrivileges,
 		NoRaw:   rn.r.dropsNetRaw(),
-		Command: rn.snap.Command, Files: files, Environment: environment, Run: rn.snap.Run,
+		Command: rn.snap.Command, Files: files, Environment: environment, Run: rn.snap.Run, ShellImage: rn.shellImage,
 	}
 	rn.cands = nil
 	ips := make([]string, len(slots))
@@ -1210,6 +1295,9 @@ func (rn *run) check(ctx context.Context) *failure {
 	}
 	if rn.memoryNote != "" {
 		detail += "; " + rn.memoryNote
+	}
+	if rn.archNote != "" {
+		detail += "; " + rn.archNote
 	}
 	return rn.leave(ctx, StageCheck, detail)
 }

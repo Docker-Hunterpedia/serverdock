@@ -1,0 +1,102 @@
+{
+ "object_kind": "merge_request",
+ "event_type": "merge_request",
+ "user": {
+  "id": 1,
+  "name": "Alex Garcia",
+  "username": "agarcia",
+  "avatar_url": "https://www.gravatar.com/avatar/1a29da0ccd099482194440fac762f5ccb4ec53227761d1859979367644a889a5?s=80&d=identicon",
+  "email": "agarcia@example.com"
+ },
+ "project": {
+  "id": 2,
+  "name": "Flight Management",
+  "description": "Flight management application for tracking aircraft status.",
+  "web_url": "http://gitlab.example.com/flightjs/flight-management",
+  "avatar_url": null,
+  "git_ssh_url": "ssh://git@gitlab.example.com:flightjs/flight-management.git",
+  "git_http_url": "http://gitlab.example.com/flightjs/flight-management.git",
+  "namespace": "Flightjs",
+  "visibility_level": 0,
+  "path_with_namespace": "flightjs/flight-management",
+  "default_branch": "main",
+  "ci_config_path": null
+ },
+ "object_attributes": {
+  "author_id": 1,
+  "created_at": "2026-01-16T05:56:22.000Z",
+  "description": "This merge request adds input validation to the booking form.",
+  "draft": false,
+  "head_pipeline_id": null,
+  "id": 93,
+  "iid": 16,
+  "last_edited_at": null,
+  "last_edited_by_id": null,
+  "merge_commit_sha": null,
+  "merged_at": null,
+  "merge_error": null,
+  "merge_params": {
+   "force_remove_source_branch": "1"
+  },
+  "merge_status": "checking",
+  "merge_user_id": null,
+  "merge_when_pipeline_succeeds": false,
+  "milestone_id": 8,
+  "source_branch": "feature/booking-validation",
+  "source_project_id": 2,
+  "squash_commit_sha": null,
+  "state_id": 1,
+  "target_branch": "main",
+  "target_branch_protected": true,
+  "target_project_id": 2,
+  "time_estimate": 0,
+  "title": "Add input validation to booking form",
+  "updated_at": "2026-01-16T05:56:25.000Z",
+  "updated_by_id": null,
+  "prepared_at": "2026-01-16T05:56:25.000Z",
+  "assignee_ids": [
+   1
+  ],
+  "blocking_discussions_resolved": true,
+  "detailed_merge_status": "checking",
+  "first_contribution": true,
+  "human_time_change": null,
+  "human_time_estimate": null,
+  "human_total_time_spent": null,
+  "last_commit": {
+   "id": "e59094b8de0f2f91abbe4760a52d9137260252d8",
+   "message": "Add email format validation",
+   "title": "Add email format validation",
+   "timestamp": "2026-01-16T05:01:10+00:00",
+   "url": "http://gitlab.example.com/flightjs/flight-management/-/commit/e59094b8de0f2f91abbe4760a52d9137260252d8",
+   "author": {
+    "name": "Alex Garcia",
+    "email": "agarcia@example.com"
+   }
+  },
+  "reviewer_ids": [
+   25
+  ],
+  "state": "opened",
+  "system": false,
+  "time_change": 0,
+  "total_time_spent": 0,
+  "url": "http://gitlab.example.com/flightjs/flight-management/-/merge_requests/16",
+  "action": "open",
+  "actioned_at": "2026-01-16T05:56:26.000Z"
+ },
+ "changes": {
+  "merge_status": {
+   "previous": "preparing",
+   "current": "checking"
+  },
+  "updated_at": {
+   "previous": "2026-01-16T05:56:22.000Z",
+   "current": "2026-01-16T05:56:25.000Z"
+  },
+  "prepared_at": {
+   "previous": null,
+   "current": "2026-01-16T05:56:25.000Z"
+  }
+ }
+}

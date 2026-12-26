@@ -95,6 +95,7 @@ func newTracks() *tracks {
 }
 
 func (t *tracks) wire(d trackDeps) {
+	deploy.WireMoves(t.Hooks) // plan 0046 A
 	t.Hooks.CheckClone = databases.CloneCheck(d.DB, nil)
 	wireVolumes(t, d)
 	wireUpgrade(t, d)

@@ -122,6 +122,7 @@ func (d Deps) fillRemote(ctx context.Context, s Server, o *ServerOut) (agent.Ser
 	}
 	if raw != "" && json.Unmarshal([]byte(raw), &info) == nil {
 		o.Caps, o.DockerVersion, o.DockerRootFreeBytes = info.Caps, info.Docker.Engine, info.DockerRootFreeBytes
+		o.Arch, o.Builder = agent.CleanText(info.Arch, 16), info.Builder
 		// A warning is a reason the server needs attention (plan 0043, E).
 		if o.AppIPv6 = appIPv6(info.IPv6); o.AppIPv6 != nil && o.AppIPv6.Warning != "" && o.Attention == "" {
 			o.Attention = o.AppIPv6.Warning

@@ -68,13 +68,15 @@ const (
 	OpFilesPut   = "files_put"
 	OpTaskCreate = "task_create"
 	OpTaskBegin  = "task_begin"
-	// Plan 0011 (M8): disk cleanup and the "update available" digest check. Local-only.
+	// Plan 0011 (M8): disk cleanup and the "update available" digest check. Local-only, but
+	// image_remove is EnrolledOK (plan 0046 C).
 	OpImageList         = "image_list"
 	OpImageRemove       = "image_remove"
 	OpImageDistribution = "image_distribution"
-	// Plan 0019: the disk-use read of Housekeeping (one /system/df). Local-only.
+	// Plan 0019: the disk-use read of Housekeeping (one /system/df). EnrolledOK (plan 0046 C).
 	OpDiskUsage = "disk_usage"
-	// Plan 0022: the Docker page. Local-only: they read Docker widely or change it.
+	// Plan 0022: the Docker page. They read Docker widely or change it; EnrolledOK under the
+	// server's mode (plan 0046 C).
 	OpDockerInventory    = "docker_inventory"
 	OpDockerVolumeSizes  = "docker_volume_sizes"
 	OpDockerPrunePreview = "docker_prune_preview"
@@ -94,8 +96,8 @@ const (
 	// volume_stream/1). The other seven are the server's own (internal/localops).
 	OpVolumeOut = "volume_out"
 	OpVolumeIn  = "volume_in"
-	// Plan 0045: building on another server, and an image sent to one. No agent serves them
-	// yet (track 45-C).
+	// Plan 0045: building on another server (build_run: an enrolled server that was made a
+	// builder), and an image sent to one.
 	OpBuildRun          = "build_run"
 	OpImageIn           = "image_in"
 	OpBuiltImagesRemove = "built_images_remove"
@@ -115,6 +117,10 @@ const (
 	OpPortsApply = "ports_apply"
 	OpPortsRead  = "ports_read"
 	OpDBCaRead   = "db_ca_read"
+	// Plan 0046 D: a certificate whose key is made on the server that uses it. EnrolledOK and
+	// local (capability site_certs/1). No key is in a request or an answer.
+	OpSiteCertRequest = "site_cert_request"
+	OpSiteCertInstall = "site_cert_install"
 	// Plan 0047, all local-only. exec_tty is one terminal, both ways on its stream; exec_end
 	// ends what a terminal left behind (at the panel's start); the two explorer ops read a
 	// database and manage its read-only account. internal/localops serves them.
@@ -260,6 +266,8 @@ var opSpecs = []OpSpec{
 	{Name: OpRequestsRead, EnrolledOK: true, MaxResult: MaxRequestsRead, Timeout: shortOpTimeout},
 	{Name: OpRequestsPrune, EnrolledOK: true, MaxResult: MaxGuardAck, Timeout: shortOpTimeout},
 	{Name: OpNetdataPut, EnrolledOK: true, MaxResult: MaxGuardAck, Timeout: shortOpTimeout},
+	{Name: OpSiteCertRequest, EnrolledOK: true, MaxResult: MaxSiteCertRequestResult, Timeout: shortOpTimeout},
+	{Name: OpSiteCertInstall, EnrolledOK: true, MaxResult: MaxSiteCertInstallResult, Timeout: shortOpTimeout},
 	// Plan 0008. A dump, its upload and its verification are bounded by BackupOpTimeout.
 	{Name: OpBackupRun, Timeout: BackupOpTimeout},
 	{Name: OpBackupVerify, Timeout: BackupOpTimeout},
@@ -270,23 +278,24 @@ var opSpecs = []OpSpec{
 	{Name: OpRestoreTestLoad, Timeout: BackupOpTimeout},
 	{Name: OpRestoreTestCheck, Timeout: BackupOpTimeout},
 	{Name: OpRestoreTestEnd, Timeout: 5 * time.Minute},
-	// Plan 0011 (M8). Local-only: removal changes Docker state, and the list and the
-	// digest check read it widely.
+	// Plan 0011 (M8): removal changes Docker state, and the list and the digest check read it
+	// widely. The removal and inventory ops of plan 0046 C are EnrolledOK: the enrolled agent itself limits
+	// them by the mode its root set (agentops/dockermode.go). The digest check stays local.
 	{Name: OpImageList, MaxResult: 1 << 20, Timeout: shortOpTimeout},
-	{Name: OpImageRemove, Timeout: shortOpTimeout},
+	{Name: OpImageRemove, EnrolledOK: true, Timeout: shortOpTimeout},
 	{Name: OpImageDistribution, Timeout: shortOpTimeout},
 	// Plan 0019 D8: at most 2,000 images at about 200 bytes each plus fixed aggregates fit
 	// in 1 MiB. Docker measures every volume, so the call may take up to a minute.
-	{Name: OpDiskUsage, MaxResult: 1 << 20, Timeout: diskUsageOpTimeout},
+	{Name: OpDiskUsage, EnrolledOK: true, MaxResult: 1 << 20, Timeout: diskUsageOpTimeout},
 	// Plan 0022 D4: four streamed lists (each bounded at 30 s by the Docker client). The
 	// worst case at the caps is measured (SD_MEASURE) to fit.
-	{Name: OpDockerInventory, MaxResult: 4 << 20, Timeout: 2 * time.Minute},
+	{Name: OpDockerInventory, EnrolledOK: true, MaxResult: 4 << 20, Timeout: 2 * time.Minute},
 	// One /system/df?type=volume (its own 2 minute deadline) plus margin.
-	{Name: OpDockerVolumeSizes, MaxResult: 512 << 10, Timeout: 150 * time.Second},
+	{Name: OpDockerVolumeSizes, EnrolledOK: true, MaxResult: 512 << 10, Timeout: 150 * time.Second},
 	// The stopped containers with sizes, the build cache records, or the per-item user reads.
-	{Name: OpDockerPrunePreview, MaxResult: 4 << 20, Timeout: 150 * time.Second},
+	{Name: OpDockerPrunePreview, EnrolledOK: true, MaxResult: 4 << 20, Timeout: 150 * time.Second},
 	// One object per call: its inspect and filtered list, and a volume removal of up to 5 min.
-	{Name: OpDockerRemove, Timeout: 6 * time.Minute},
+	{Name: OpDockerRemove, EnrolledOK: true, Timeout: 6 * time.Minute},
 	// Plan 0044, D. At most AdoptMaxRead containers: a few reads each, and one list of all.
 	{Name: OpAdoptRead, MaxResult: 2 << 20, Timeout: 2 * time.Minute},
 	// Each names one container by id and creation time. A stop is waited for, up to its grace
@@ -372,6 +381,10 @@ const (
 	// MaxDNS01Wait is how long one dns01_next stays open with nothing to do.
 	MaxDNS01Wait   = 10 * time.Minute
 	MaxDNS01Result = 1 << 10
+	// MaxSiteCertRequestResult bounds a signing request, MaxSiteCertInstallResult the answer
+	// to a chain (plan 0046 D).
+	MaxSiteCertRequestResult = 8 << 10
+	MaxSiteCertInstallResult = 1 << 10
 	// MaxTunnelResult bounds the tunnel ops' answers; applying may pull an image and waits for
 	// the new container to report ready.
 	MaxTunnelResult    = 1 << 10

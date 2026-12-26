@@ -26,6 +26,9 @@ type PreviewHooks struct {
 	// which cache and secrets the request has. It runs before serverdock.toml is read: the
 	// secrets of its [build] are added afterwards, so the hook wraps req.Config.Use.
 	BeforeBuild func(ctx context.Context, service int64, req *build.Request) error
+	// NoGitCredential says that this service's build reads its source without a token: none
+	// is then asked for, so that none is made only to be thrown away.
+	NoGitCredential func(ctx context.Context, service int64) (bool, error)
 	// NoCredential says that this service pulls ref without the stored registry credential.
 	NoCredential func(ctx context.Context, service int64, ref string) (bool, error)
 	// Deployed is told how a deploy of any service ended. The deploy's job still runs then:

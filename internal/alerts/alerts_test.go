@@ -625,3 +625,35 @@ func TestEveryIsSentEachTimeAndSparesTheReserve(t *testing.T) {
 		t.Fatal("a failed backup is not sent")
 	}
 }
+
+// A preview's app raises no alert (plan 0045).
+func TestPreviewServiceRaisesNoAlert(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	exec(t, st, `INSERT INTO previews(id, base_project, number, project_id, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
+		VALUES (1, 'web', 1, 1, 'active', 0, 'b', ?, 'x', 'gitea', 'h', 'r', 'x', 'x', 'x')`, strings.Repeat("a", 40))
+	e.BackupFinished(1, true, true)
+	e.TaskFinished("t", 1, "job", "why", true)
+	e.DeployFinished(1, 1, "failed", "", "", true)
+	e.Wait()
+	if f.count() != 0 {
+		t.Fatalf("sent %+v", f.sent)
+	}
+}
+
+// A server that serves another certificate than recorded is said, also while the served one lasts long.
+func TestCertDiffers(t *testing.T) {
+	e, f, c, _ := rig(t)
+	now := c.Now()
+	e.Certs([]Cert{{Domain: "far.example.com", Upload: true, Differs: true, NotAfter: now.Add(200 * 24 * time.Hour)}})
+	e.Wait()
+	if f.count() != 1 || !strings.Contains(f.sent[0].Title, "Another certificate is served: far.example.com") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	e.Certs([]Cert{{Domain: "old.example.com", Upload: true, Differs: true, NotAfter: now.Add(48 * time.Hour)}})
+	e.Wait()
+	last := f.sent[len(f.sent)-1]
+	if !strings.Contains(last.Title, "expires in 2 days: old.example.com") || !strings.Contains(last.Text, "another certificate") {
+		t.Fatalf("sent %+v", last)
+	}
+}

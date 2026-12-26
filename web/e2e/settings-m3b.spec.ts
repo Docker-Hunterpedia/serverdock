@@ -277,6 +277,27 @@ test.describe('Delete service with volumes', () => {
 		await expect(opener).toBeFocused();
 	});
 
+	test("a preview's volumes are deleted with the service: nothing to tick", async ({ page, server, admin }) => {
+		seedLive(server);
+		server.sql("UPDATE projects SET environment = 'pr-7', environment_of = 'base' WHERE name = 'shop'");
+		await signIn(page, server, admin);
+		await addVolume(page, server, [{ kind: 'volume', name: 'data', target: '/var/lib/data' }]);
+		const sent: Record<string, unknown>[] = [];
+		await page.route('**/api/v1/actions/services.delete', (r) => {
+			sent.push(JSON.parse(r.request().postData() ?? '{}'));
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { service: REF, job: 77, status: 'queued' } }) });
+		});
+		await openSettings(page, server);
+		await page.getByRole('button', { name: 'Delete service' }).click();
+		const d = dialog(page, 'Delete shop/api?');
+		await expect(d).toContainText('they are deleted with it');
+		await expect(d.getByRole('checkbox', { name: 'Also delete these volumes and their data' })).toHaveCount(0);
+		await d.getByLabel('Type shop/api to confirm').fill(REF);
+		await d.getByRole('button', { name: 'Delete shop/api and its volumes' }).click();
+		await expect(page).toHaveURL(/\/services$/);
+		expect(sent[0]).toEqual({ service: REF, delete_volumes: true });
+	});
+
 	test('unchecked keeps the volumes (no delete_volumes is sent); checked sends it; the Services list shows the result', async ({ page, server, admin }) => {
 		seedLive(server);
 		await signIn(page, server, admin);

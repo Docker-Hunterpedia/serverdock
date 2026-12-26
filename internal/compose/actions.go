@@ -220,6 +220,7 @@ type CheckOut struct {
 	Ports    []PortSuggestion `json:"ports" doc:"published ports that are not opened by themselves"`
 	Kept     []string         `json:"kept,omitempty" doc:"services of the project that the file does not list: compose.deploy leaves them as they are"`
 	EnvFiles []EnvFileRef     `json:"env_files" doc:"the files the stack names; paste their lines as env_files"`
+	Diff     *DiffView        `json:"diff,omitempty" doc:"what the file changes in the applied state (absent when the file is refused); of a variable only its name"`
 }
 
 // DeployedService is what compose.deploy did to one service.
@@ -323,6 +324,13 @@ func Check(ctx context.Context, d Deps, c actions.Call, in StackIn) (CheckOut, e
 	}
 	out.OK, out.Digest, out.Kept = true, sp.digest, sp.kept
 	out.Notes, out.Ports = append(out.Notes, st.Notes...), append(out.Ports, st.Suggestions...)
+	// A service the file does not touch whose variables cannot be read costs the view, not
+	// the check: no old text is shown that was not held against every value.
+	if values, err := projectValues(ctx, d, in.Project); err != nil {
+		out.Notes = append(out.Notes, Note{Path: "(view)", Text: "what the file changes is not shown: " + err.Error()})
+	} else if out.Diff, err = sp.view(ctx, values); err != nil {
+		return out, err
+	}
 	for _, s := range sp.services {
 		p := planned(in.Project, s.svc, s.exists)
 		p.Changes = append([]Change{}, s.changes...)

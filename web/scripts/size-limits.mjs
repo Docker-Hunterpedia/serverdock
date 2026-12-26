@@ -54,6 +54,24 @@
 //
 // Raised to 529 KB for plan 0044 D6 (adopting containers), as ADR 0042 sets it (the measured total plus at most 5 KB):
 // 525.2 KB measured, first load 44.9 KB.
+// Raised to 528.5 KB for plan 0045's "Build in GitHub Actions" (JS_TRACKS.ciSteps): measured 523.4 KB in all, 9.4 KB over the
+// build without it (a lazy chunk of 5.9 KB, the Builds tab, and what the shared chunks then export; first load 44.8 -> 45.4 KB).
+// Raised to 536.5 KB for plan 0045's preview screens (JS_TRACKS.previewScreens): measured 536.2 KB in all, 12.8 KB over the
+// build with "Build in GitHub Actions" (the Previews route and its settings form, lazy; the line on a preview's service
+// pages and the approval facts in the step-up dialog; first load 45.4 -> 45.5 KB). CSS stays inside its ceiling.
+// Raised to 538 KB for the review findings on those screens and on "Build in GitHub Actions" (field errors, focus kept,
+// Remove all's count, the step-up on removal): measured 537.9 KB, 1.7 KB more.
+// Raised to 539 KB for the accessibility review of the preview screens (a refusal shown at its field, Remove all naming
+// its pull requests, why a box is greyed) and the processor step: measured 538.8 KB, 0.9 KB more.
+// Raised to 540 KB with 45-B merged (its web changes on top of the preview screens) and a failed preview's build
+// reason and the guide's limit on the previews page: measured 539.8 KB.
+// Raised to 543.5 KB for "What changes in the Compose file" (JS_TRACKS.composeChanges): measured 543.1 KB, 3.3 KB more.
+// Set to 549.5 KB with 45-C4 and the screens of 45-F in one build: measured 544.9 KB, the ceiling is that plus 4.6 KB (a multiple of 500), never above
+// 620 KB (ADR 0042 point 1; maintainer approved size raises for Phase 2 on 2026-12-23).
+// Block 3 merged: 557.9 KB measured, so 562.5 KB (the measured total plus at most 5 KB, ADR 0042 point 1).
+// Raised to 572.5 KB with 46-C and 46-F (2026-12-26; JS_TRACKS.connectedServers): measured 567.7 KB in all, 9.2 KB over
+// the build before them. The ceiling is that plus 4.8 KB (ADR 0042 point 1).
+// Block 4, measured apart from the two entries above:
 // Raised to 524.5 KB for plan 0047 A, the terminal's page (measured 524.2 KB), as ADR 0042 sets it with each merged block.
 // Raised to 527 KB for plan 0047 B, the shell on the server (measured 526.9 KB), the same way.
 // Raised to 528 KB for what the reviews of 47-A and 47-B asked for on the terminal and the card (measured 527.6 KB).
@@ -63,7 +81,9 @@
 // 548.5 KB: the 547.1 KB measured after the reviews' last lines (the update dialog, the terminal's questions) plus 1 KB,
 // up to the next 500 bytes,
 // inside the maintainer's approval of up to 620 KB for everything loaded in normal use.
-export const BUDGET = 548_500;
+// Blocks 3 and 4 in one build (2026-12-26): measured 589.4 KB in all, first load 45.8 KB, the terminal chunk 82.5 KB
+// apart, CSS 34.9 KB. The ceiling is the measured total plus 4.6 KB (ADR 0042 point 1).
+export const BUDGET = 594_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
@@ -254,6 +274,29 @@ export const JS_TRACKS = {
 	// (502.9 -> 514.0 KB). Lazy route chunks. Then what the reviews asked for (a login that must be added later, a password
 	// check that has no answer yet, on three pages): measured +0.7 KB (514.0 -> 514.7 KB).
 	appTemplates: 11_900,
+	// Plan 0045 C4 (the builder servers card under Settings > Builds, the processor and builder rows of a server's page): measured
+	// +0.9 KB (515.3 -> 516.2 KB). Lazy route chunks. The plan allows +16 KB for all of 0045.
+	builderServers: 1_000,
+	// Plan 0045 F: the steps of "Build in GitHub Actions" (lazy) and the deploy hook's state, measured +9.4 KB.
+	ciSteps: 9_500,
+	// Plan 0045 F1, F2: the preview screens (see BUDGET above); 12.2 KB over the allowance without this track.
+	previewScreens: 15_200,
+	// Plan 0045: what a Compose file changes (previews, the approval dialog, the Compose page), measured +3.3 KB; the
+	// accessibility review's points (a result said aloud, the older commit's list folded, a fork's sentence) +0.5 KB.
+	composeChanges: 4_000,
+	// The tracks of 45-C4 and 45-F were measured apart; in one build they take 0.5 KB more than their sum. Then the C4 reviews
+	// (where a build was made, the build a queued one waits for, a revoked builder): +0.5 KB (544.9 -> 545.4 KB).
+	merged0045: 1_100,
+	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
+	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
+	adoptScreens: 11_100,
+	// Block 3 merged (2026-12-25): adoption and the previews, builder servers, Compose changes and Railpack in one build take
+	// 0.7 KB more than their tracks, measured 557.9 KB in all, first load 45.6 KB. With 45-B's read of a preview's Compose
+	// file: +0.5 KB (558.4 KB).
+	mergedBlock3: 1_300,
+	// Plan 0046 C and F (the Docker page and housekeeping of a connected server, the own-authority certificate of a domain,
+	// what a restore or a move holds back): measured 567.7 KB in all, 9.2 KB more; lazy route chunks, first load 45.6 KB.
+	connectedServers: 9_300,
 	// Plan 0047 A, the terminal's page: the page itself, the protocol and query handlers, its tab and the line in the update
 	// dialog, measured +9.2 KB (515.0 -> 524.2 KB, of it 1.2 KB for what the accessibility and security reviews asked for) against
 	// the plan's estimate of 4 KB, as 9,200 B. A lazily
@@ -268,15 +311,14 @@ export const JS_TRACKS = {
 	// The review's S3 then: what a database says while its terminal is open and after it, +0.2 KB (546.7 -> 546.9 KB),
 	// and the update dialog's lines and the same sentence in the terminal's two questions, +0.2 KB (547.1 KB).
 	mergeBlock4: 2_900,
-	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
-	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
-	adoptScreens: 11_100,
 	// Plan 0047 E2: web/static/sw.js, the push messages' service worker.
 	pushWorker: 1_300,
 	// Plan 0047 E4: Settings > Devices and switching alerts on in a browser, measured +4.6 KB (524.2 -> 528.8 KB), of which
 	// 4.2 KB is added here and the rest was free under the allowance before.
 	// A lazily loaded route but for the check after a sign-in.
-	pushDevices: 4_200
+	pushDevices: 4_200,
+	// Blocks 3 and 4 in one build take 0.8 KB more than their tracks, measured 589.4 KB in all.
+	mergedBlocks34: 900
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
@@ -290,4 +332,5 @@ export const CSS_BASELINE = 12_567;
 // Plus 1,500 B for xterm.js's stylesheet (plan 0047, ADR 0042).
 // 34.5 KB in all with Phase 2's screens (2026-12-25; ADR 0042; the maintainer approved higher size ceilings for Phase 2
 // on 2026-12-23): Block 3 merged measured 33.0 KB, the adoption, preview, builder and Compose-change screens.
-export const CSS_ALLOWANCE = 21_933;
+// Blocks 3 and 4 in one build: measured 34.9 KB in all, so 35.1 KB.
+export const CSS_ALLOWANCE = 22_533;

@@ -55,6 +55,7 @@ func TestAdminResetLeavesNoCiphertextOfAnyAppColumn(t *testing.T) {
 		`INSERT INTO previews(base_project, number, state, fork, head_ref, head_sha, event_at, read_sha, compose_file, provider, status_host, status_repo, expires_at, created_at, updated_at)
 			VALUES ('demo', 3, 'creating', 0, 'b', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', 'x', 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', ?, 'gitea', 'h', 'a/b', 'x', 'x', 'x')`,
 		`INSERT INTO image_hooks(public_id, service_id, secret, created_at) VALUES ('abcdefghijklmnopqrstuvwx', 1, ?, 'x')`,
+		`INSERT INTO internal_ca(name, zones_json, root_pem, issuer_pem, issuer_key, state, not_after, created_at) VALUES ('corp', '["corp.internal"]', 'r', 'i', ?, 'active', 'x', 'x')`,
 		`INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`,
 		`INSERT INTO database_readers(service_id, account, password_enc, created_at) VALUES (1, 'serverdock_reader', ?, 1)`,
 		`INSERT INTO push_keys(id, public_key, private_enc, created_at) VALUES (1, zeroblob(65), ?, 1)`,
@@ -81,13 +82,16 @@ func TestAdminResetLeavesNoCiphertextOfAnyAppColumn(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d\n%s%s", code, out, errOut)
 	}
-	for _, want := range []string{"read Compose file of demo", "CI deploy hook of demo/web", "previews of 1 project(s) switched off", "1 CI deploy hook(s) deleted"} {
+	for _, want := range []string{"read Compose file of demo", "CI deploy hook of demo/web", "previews of 1 project(s) switched off", "1 CI deploy hook(s) deleted", "key of the internal CA corp", "the key of 1 internal CA(s) deleted"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("%q is not said:\n%s", want, out)
 		}
 	}
 	if got := dbString(t, a.data, `SELECT enabled || '/' || (SELECT quote(read_sha) FROM previews) || '/' || (SELECT count(*) FROM image_hooks) FROM preview_settings`); got != "0/NULL/0" {
 		t.Errorf("previews after the reset: %s", got)
+	}
+	if got := dbString(t, a.data, `SELECT state || '/' || quote(issuer_key) FROM internal_ca`); got != "lost/NULL" {
+		t.Errorf("the internal CA after the reset: %s", got)
 	}
 	if !strings.Contains(out, "backup target nas") || dbCount(t, a.data, `SELECT count(*) FROM backup_targets`) != 1 {
 		t.Errorf("the backup target must be named and its row kept:\n%s", out)

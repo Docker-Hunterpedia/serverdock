@@ -80,6 +80,12 @@ func TestPreviewRefusals(t *testing.T) {
 		{"domains.set_redirect", m{"name": "a.example.net"}, false},
 		{"services.env_set", m{"service": "base-pr-7/web"}, false},
 		{"services.redeploy", m{"service": "base-pr-7/web"}, false},
+		{"backups.run", m{"service": "base-pr-7/web"}, true},
+		{"backups.schedule_set", m{"service": "base-pr-7/web"}, true},
+		{"backups.restore", m{"service": "base-pr-7/web"}, true},
+		{"volumes.backup", m{"service": "base-pr-7/web"}, true},
+		{"volumes.schedule_set", m{"service": "base-pr-7/web"}, true},
+		{"backups.run", m{"service": "other/web"}, false},
 		{"services.files_set", m{"service": "base-pr-7/web"}, false},
 		{"services.get", m{"service": "base-pr-7/web"}, false},
 	} {
@@ -88,7 +94,7 @@ func TestPreviewRefusals(t *testing.T) {
 		}
 	}
 	// With a copy of a database the last login stays; a second one may go.
-	mustExec(t, st, `UPDATE previews SET seeded_at = 'x'`)
+	mustExec(t, st, `UPDATE previews SET seed_started_at = 'x'`) // begun, whole or not
 	mustExec(t, st, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (1, 'a', 'h', 1, 1)`)
 	if err := guardErr(t, st, "services.remove_login", m{"service": "base-pr-7/web", "username": "a"}); err == nil {
 		t.Error("the last login of a preview with a database copy was removed")
@@ -322,7 +328,7 @@ func TestPreviewLastLoginIsCountedInTheRemoval(t *testing.T) {
 		t.Fatal(err)
 	}
 	makePreview(t, g.st, "p", "active")
-	mustExec(t, g.st, `UPDATE previews SET seeded_at = 'x'`)
+	mustExec(t, g.st, `UPDATE previews SET seed_started_at = 'x'`)
 	if _, err := callAs[SiteChangeOut](g, adminTok, "services.remove_login", m{"service": "p/web", "username": "a", "open_site": true}); !errors.Is(err, actions.ErrConflict) {
 		t.Fatalf("%v", err)
 	}
@@ -477,6 +483,23 @@ func TestPreviewRedeployByState(t *testing.T) {
 		}
 		if err := guardErr(t, st, "services.redeploy", map[string]any{"service": "other/web"}); err != nil {
 			t.Errorf("%s, another app: %v", state, err)
+		}
+	}
+}
+
+// A preview adopts nothing (plan 0044 beside plan 0045).
+func TestNothingIsAdoptedIntoAPreview(t *testing.T) {
+	st := guardFixture(t)
+	var preview string
+	if err := st.R.QueryRow(`SELECT p.name FROM previews v JOIN projects p ON p.id = v.project_id LIMIT 1`).Scan(&preview); err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []string{"adopt.plan", "adopt.start", "adopt.go_back", "adopt.close", "jobs.run_adopt"} {
+		if err := previewGuard(context.Background(), st.R, action, map[string]any{"project": preview}); !errors.Is(err, actions.ErrConflict) {
+			t.Errorf("%s: %v", action, err)
+		}
+		if err := previewGuard(context.Background(), st.R, action, map[string]any{"project": "shop"}); err != nil {
+			t.Errorf("%s of another project: %v", action, err)
 		}
 	}
 }

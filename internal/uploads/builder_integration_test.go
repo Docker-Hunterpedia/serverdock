@@ -93,7 +93,7 @@ func TestRealBuildOfAnUpload(t *testing.T) {
 	docker := dockerapi.New(sock)
 	t.Cleanup(docker.Close)
 	inst := "itestupload" + strings.Repeat("0", 21)
-	b := build.New(build.Config{Docker: docker, Instance: inst,
+	b := build.New(build.Config{Docker: docker, Unpack: build.UnpackLayer, Instance: inst,
 		Settings: func(context.Context) (build.Settings, error) {
 			s := build.Defaults()
 			s.CacheMB, s.MemoryMB = 1024, 512

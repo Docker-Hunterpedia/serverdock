@@ -271,6 +271,7 @@ func certAuditExtra(chain string) map[string]any {
 }
 
 func registerCertificateActions(r *actions.Registry, d *svcDeps) {
+	registerSiteCertActions(r, d) // plan 0046 D
 	nameTarget := func(in CertificateRefIn) string { return in.Name }
 	actions.Register(r, actions.Def[actions.None, CertificatesOut]{
 		Name: "certificates.list", Summary: "List the stored certificates: name, names covered, issuer, dates, state and the domains that use each. Public data only: never a key.",

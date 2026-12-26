@@ -77,11 +77,13 @@ func (s *Store) EnqueueDataDeploy(ctx context.Context, n NewDataDeploy) (Enqueue
 	var snap struct {
 		Strategy string          `json:"strategy"`
 		Switch   json.RawMessage `json:"switch"`
+		Move     int64           `json:"move"`
 	}
 	if len(n.Snapshot) == 0 || len(n.Snapshot) > MaxPayload || json.Unmarshal(n.Snapshot, &snap) != nil {
 		return Enqueued{}, invalid("snapshot must be JSON of at most %d bytes", MaxPayload)
 	}
-	if len(snap.Switch) == 0 || snap.Strategy != StrategyStopFirst {
+	// A move (plan 0046) switches no data of this app: the old app is another one.
+	if snap.Move == 0 && (len(snap.Switch) == 0 || snap.Strategy != StrategyStopFirst) {
 		return Enqueued{}, invalid("a data deploy switches data and stops the old version first")
 	}
 	if err := n.Actor.validate(); err != nil {

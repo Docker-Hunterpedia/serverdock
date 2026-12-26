@@ -1159,7 +1159,7 @@ func TestBuilderCreateBodyUnmasksSystemPathsTheEngineWay(t *testing.T) {
 	c, e := startEngine(t, reply(http.StatusCreated, `{"Id":"`+id64+`"}`))
 	spec := BuilderSpec{Name: "serverdock-buildkit", Image: "moby/buildkit@sha256:" + id64, Network: "serverdock-build",
 		Memory: 1 << 30, NanoCPUs: 1e9, PidsLimit: 512, VolumeName: "serverdock-buildkit-cache", VolumeTarget: "/cache",
-		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"}, UnmaskSystemPaths: true}
+		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"}, UnmaskSystemPaths: true, OomScoreAdj: 1000}
 	if _, err := c.BuilderCreate(context.Background(), spec); err != nil {
 		t.Fatal(err)
 	}
@@ -1180,6 +1180,16 @@ func TestBuilderCreateBodyUnmasksSystemPathsTheEngineWay(t *testing.T) {
 	}
 	if string(h["Privileged"]) != "false" || string(h["CapAdd"]) != "[]" || string(h["MemorySwap"]) != "1073741824" {
 		t.Errorf("isolation: Privileged %s CapAdd %s MemorySwap %s", h["Privileged"], h["CapAdd"], h["MemorySwap"])
+	}
+	if string(h["OomScoreAdj"]) != "1000" {
+		t.Errorf("OomScoreAdj = %s", h["OomScoreAdj"])
+	}
+	for _, v := range []int{-1, 1001} {
+		bad := spec
+		bad.OomScoreAdj = v
+		if _, err := c.BuilderCreate(context.Background(), bad); err == nil {
+			t.Errorf("the score %d was accepted", v)
+		}
 	}
 	// Without UnmaskSystemPaths the default masks stay: the fields are left out.
 	spec.UnmaskSystemPaths = false
@@ -1247,6 +1257,26 @@ func TestImageInspectSaysWhenVolumesAreAltered(t *testing.T) {
 		info, err := c.ImageInspect(context.Background(), "x:1")
 		if err != nil || info.VolumesAltered != altered {
 			t.Errorf("%.20s: %v %v", body, info.VolumesAltered, err)
+		}
+	}
+}
+
+// An image whose entrypoint a command must replace: Railpack's shell, told by its own
+// variable beside it.
+func TestImageInspectTellsARailpackImage(t *testing.T) {
+	for name, c := range map[string]struct {
+		config string
+		want   bool
+	}{
+		"Railpack's":           {`"Entrypoint":["/bin/bash","-c"],"Env":["PATH=/bin","RAILPACK_PACKAGES=node"]`, true},
+		"without the variable": {`"Entrypoint":["/bin/bash","-c"],"Env":["PATH=/bin"]`, false},
+		"another entrypoint":   {`"Entrypoint":["/entry.sh"],"Env":["RAILPACK_PACKAGES=node"]`, false},
+		"neither of the two":   {`"Env":[]`, false},
+	} {
+		e, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{`+c.config+`}}`))
+		info, err := e.ImageInspect(context.Background(), "x:1")
+		if err != nil || info.Railpack != c.want {
+			t.Errorf("%s: %v %v", name, info.Railpack, err)
 		}
 	}
 }

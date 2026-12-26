@@ -142,6 +142,8 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 		seal("previews/9/compose_file", "services:\n  web:\n    environment:\n      TOKEN: compose-file-sentinel\n"))
 	exec(`INSERT INTO image_hooks(public_id, service_id, secret, created_at) VALUES ('abcdefghijklmnopqrstuvwx', ?, ?, 'x')`, service,
 		seal("image_hooks/abcdefghijklmnopqrstuvwx/secret", "image-hook-sentinel"))
+	exec(`INSERT INTO internal_ca(id, name, zones_json, root_pem, issuer_pem, issuer_key, state, not_after, created_at) VALUES (7, 'corp', '["corp.internal"]', 'r', 'i', ?, 'active', 'x', 'x')`,
+		seal("internal_ca/7/issuer_key", "-----BEGIN KEY-----\nissuerkeysentinel0123456789\n-----END KEY-----\n"))
 
 	// Plan 0047.
 	exec(`INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'postgres', 'app', 'app', 'x')`, service)
@@ -159,7 +161,7 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 	if slices.Contains(vals, "preview-plain-value") {
 		t.Error("a preview variable that is not secret is looked for")
 	}
-	for _, want := range []string{"reader-password-sentinel", "push-key-sentinel", "https://push.example/push-address-sentinel", "push-auth-sentinel", "push-listed-sentinel", "preview-env-sentinel", "preview-hook-sentinel", "compose-file-sentinel", "TOKEN: compose-file-sentinel", "image-hook-sentinel", `context = "config-file-sentinel"`, "config-file-sentinel", "literal-item-sentinel", "table-item-sentinel", "stack-value-sentinel", "--key=stack-command-sentinel", "git-token-sentinel", "webhook-sentinel", "appkeysentinel0123456789", "app-hook-sentinel", "app-client-sentinel",
+	for _, want := range []string{"reader-password-sentinel", "push-key-sentinel", "https://push.example/push-address-sentinel", "push-auth-sentinel", "push-listed-sentinel", "preview-env-sentinel", "preview-hook-sentinel", "compose-file-sentinel", "TOKEN: compose-file-sentinel", "image-hook-sentinel", "issuerkeysentinel0123456789", `context = "config-file-sentinel"`, "config-file-sentinel", "literal-item-sentinel", "table-item-sentinel", "stack-value-sentinel", "--key=stack-command-sentinel", "git-token-sentinel", "webhook-sentinel", "appkeysentinel0123456789", "app-hook-sentinel", "app-client-sentinel",
 		"old-s3-sentinel", "https://h.example/notify-url-sentinel", "notify-key-sentinel",
 		base64.StdEncoding.EncodeToString([]byte("mac-key-sentinel")), auth.TOTPSecret([]byte("totp-seed-sentinel"))} {
 		if !slices.Contains(vals, want) {
@@ -172,4 +174,14 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 		t.Fatalf("a value that cannot be opened: %v", err)
 	}
 	st.Close()
+}
+
+// Security: a Compose file that repeats a long text by aliases costs what its bytes cost, and
+// the text is still looked for.
+func TestBundleComposeFileWithAliases(t *testing.T) {
+	doc := "a: &a \"" + strings.Repeat("alias-sentinel\\n", 100) + "\"\nb: &b [" + strings.Repeat("*a,", 60) + "*a]\nc: [" + strings.Repeat("*b,", 60) + "*b]\n"
+	got, err := composeFileSecrets([]byte(doc))
+	if err != nil || len(got) > 1000 || !slices.Contains(got, "alias-sentinel") {
+		t.Fatal(err, len(got))
+	}
 }

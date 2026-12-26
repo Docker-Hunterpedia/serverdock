@@ -73,7 +73,7 @@ CREATE TABLE previews (
 	number         INTEGER NOT NULL CHECK (number BETWEEN 1 AND 999999999),
 	project_id     INTEGER UNIQUE REFERENCES projects(id) ON DELETE SET NULL,
 	state          TEXT NOT NULL CHECK (state IN ('waiting', 'limit', 'creating', 'active', 'failed', 'removing', 'closed')),
-	reason_code    TEXT,                             -- removing and closed: closed | age | removed | base_gone; removing only: reopened (starts again after the last delete)
+	reason_code    TEXT,                             -- removing and closed: closed | age | removed | restored | base_gone; removing only: reopened (starts again after the last delete)
 	reason         TEXT CHECK (reason IS NULL OR length(reason) <= 512),
 	fork           INTEGER NOT NULL CHECK (fork IN (0, 1)),  -- also a bot's; set by the first event, never changed
 	head_ref       TEXT NOT NULL CHECK (length(head_ref) <= 255),   -- the branch, for display and refs/heads/
@@ -87,6 +87,9 @@ CREATE TABLE previews (
 	applied_sha    TEXT,                             -- the commit the preview's settings were made from
 	applied_at     TEXT,
 	seeded_at      TEXT,                             -- the data of all chosen databases is in place; once per project
+	login_pending  INTEGER NOT NULL DEFAULT 0,       -- a login changed and the proxy does not have it yet: counts the changes
+	seed_started_at TEXT,                            -- set before the first copy: data may be there from then on
+	seed_from      TEXT CHECK (seed_from IS NULL OR json_valid(seed_from)),  -- the backup each database's copy began with: a run after a cut one loads the same
 	retries        INTEGER NOT NULL DEFAULT 0 CHECK (retries BETWEEN 0 AND 2),  -- starts of ServerDock after which cut steps ran again, per commit
 	-- Where statuses go, frozen: changed settings cannot send them elsewhere.
 	provider            TEXT NOT NULL CHECK (provider IN ('github', 'gitlab', 'gitea')),
@@ -94,6 +97,7 @@ CREATE TABLE previews (
 	status_repo         TEXT NOT NULL,
 	status_installation INTEGER,
 	status_sent         TEXT,                        -- "<sha>:<state>", the last one accepted
+	status_error        TEXT CHECK (status_error IS NULL OR length(status_error) <= 512),  -- why the last status could not be sent
 	expires_at     TEXT NOT NULL,                    -- the last push plus max_age_days
 	created_at     TEXT NOT NULL,
 	updated_at     TEXT NOT NULL,

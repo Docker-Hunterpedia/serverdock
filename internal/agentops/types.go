@@ -115,6 +115,10 @@ type ImageInfo struct {
 	Version string `json:"version,omitempty"`
 	// Engines is what a database image says it runs, by engine (dockerapi.ImageInfo).
 	Engines map[string]string `json:"engines,omitempty"`
+	// Railpack says that the image was built by Railpack (dockerapi.ImageInfo).
+	Railpack bool `json:"railpack,omitempty"`
+	// Arch is the processor the image is for, in Docker's words; "" from an older agent.
+	Arch string `json:"arch,omitempty"`
 }
 
 // CreateArgs is the container_create request: the typed spec (Labels carry the
@@ -445,6 +449,9 @@ type ApplyResult struct {
 	// LeftOut is how many members of pools were left out as not running (remote servers
 	// only, plan 0043): the hub then sends the list again with its next change of state.
 	LeftOut int `json:"left_out,omitempty"`
+	// NoCert are uploaded names left out because this server holds no certificate for them
+	// (remote servers only, plan 0046 D).
+	NoCert []string `json:"no_cert,omitempty"`
 	// Saved and SaveReason (remote servers only, plan 0031 D7) say whether the applied
 	// state was written to DATA/proxy-state.json, and why not. Nil: no state file is kept.
 	Saved      *bool  `json:"saved,omitempty"`
@@ -568,4 +575,27 @@ type HostCertStatus struct {
 // CertStatusResult is the cert_status result.
 type CertStatusResult struct {
 	Hosts []HostCertStatus `json:"hosts"`
+}
+
+// Plan 0046 D, a certificate whose key is made where it is used. No key is in either direction.
+
+// SiteCertRequestArgs asks for a new key and a signing request for exactly Host.
+type SiteCertRequestArgs struct {
+	Host string `json:"host"`
+}
+
+// SiteCertRequestResult is the request, PEM.
+type SiteCertRequestResult struct {
+	CSR string `json:"csr"`
+}
+
+// SiteCertInstallArgs is the signed chain for Host, PEM. An empty chain removes the name.
+type SiteCertInstallArgs struct {
+	Host  string `json:"host"`
+	Chain string `json:"chain,omitempty"`
+}
+
+// SiteCertInstallResult acknowledges an install or a removal.
+type SiteCertInstallResult struct {
+	OK bool `json:"ok"`
 }

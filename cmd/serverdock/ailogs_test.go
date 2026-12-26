@@ -123,6 +123,8 @@ func sealedEveryColumn(t *testing.T, st *store.Store, box *secretbox.Box) (map[s
 		seal("previews.compose_file", "previews/9/compose_file", "services:\n  web:\n    environment:\n      TOKEN: compose-file-sentinel\n", "compose-file-sentinel"))
 	exec(`INSERT INTO image_hooks(public_id, service_id, secret, created_at) VALUES (?, 1, ?, 'x')`, hookID,
 		one("image_hooks.secret", "image_hooks/"+hookID+"/secret", "image-hook-sentinel"))
+	exec(`INSERT INTO internal_ca(id, name, zones_json, root_pem, issuer_pem, issuer_key, state, not_after, created_at) VALUES (8, 'corp', '["corp.internal"]', 'r', 'i', ?, 'active', 'x', 'x')`,
+		one("internal_ca.issuer_key", "internal_ca/8/issuer_key", "issuer-key-sentinel"))
 	exec(`INSERT INTO push_keys(id, public_key, private_enc, created_at) VALUES (1, zeroblob(65), ?, 1)`, one("push_keys.private_enc", "push_keys/1/private_enc", "push-key-sentinel"))
 	exec(`INSERT INTO push_subscriptions(public_id, user_id, session_ref, endpoint_hash, sub_enc, provider, origin, label, created_at)
 		VALUES (?, ?, 's', zeroblob(32), ?, 'google', 'o', 'phone', 1)`, hookID, user,

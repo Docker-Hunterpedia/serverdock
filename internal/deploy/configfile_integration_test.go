@@ -4,7 +4,7 @@ package deploy
 
 // A deploy from serverdock.toml, end to end (plan 0044, track A): a private Git source, the
 // pinned BuildKit with a build secret in a RUN step, the real agent and real containers.
-// Run by the integration job of ci.yml:
+// Run by the integration-packages job of ci.yml:
 //
 //	SD_TEST_APP_IMAGE=127.0.0.1:5000/sd-testapp:1 go test -tags integration -run TestRealDeployFromAConfigFile ./internal/deploy
 //
@@ -292,7 +292,7 @@ func TestRealDeployFromAConfigFile(t *testing.T) {
 	t.Cleanup(docker.Close)
 	set := build.Defaults()
 	set.CacheMB, set.MemoryMB = 1024, 512
-	builder := build.New(build.Config{Docker: docker, Instance: g.inst,
+	builder := build.New(build.Config{Docker: docker, Unpack: build.UnpackLayer, Instance: g.inst,
 		Settings: func(context.Context) (build.Settings, error) { return set, nil },
 		Policy:   func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, true, nil }})
 	// The builder's container, network and cache volume, whose names end in the install's id.

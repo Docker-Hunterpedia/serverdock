@@ -374,7 +374,10 @@ type infoFacts struct {
 	DockerRootDir     string // cleaned, for display (HostFacts)
 	// FirewallBackend is in /info from API 1.49.
 	FirewallBackend struct{ Driver string }
-	rawRoot         string // as Docker sent it: the path itself, for the bind rules
+	// DriverStatus and Containerd say whether images are in containerd's store, and where.
+	DriverStatus [][]string
+	Containerd   struct{ Address string }
+	rawRoot      string // as Docker sent it: the path itself, for the bind rules
 }
 
 // readInfo reads /info: memory, CPUs and the data root.
@@ -589,6 +592,29 @@ func (c *Client) DataRoot(ctx context.Context) (string, error) {
 	// The RAW path, never the cleaned one: cleaning removes characters, so the cleaned text
 	// can name a different directory than the daemon's, and the bind rules judge this path.
 	return i.rawRoot, nil
+}
+
+// ImageStore is where Docker keeps what it loads.
+type ImageStore struct {
+	Root string // the data root, as Docker sent it
+	// Containerd is set with the containerd image store; Socket is then containerd's.
+	Containerd bool
+	Socket     string
+}
+
+// ImageStore reads the data root and the image store from /info.
+func (c *Client) ImageStore(ctx context.Context) (ImageStore, error) {
+	i, err := c.readInfo(ctx)
+	if err != nil {
+		return ImageStore{}, err
+	}
+	s := ImageStore{Root: i.rawRoot, Socket: i.Containerd.Address}
+	for _, kv := range i.DriverStatus {
+		if len(kv) == 2 && kv[0] == "driver-type" && strings.HasPrefix(kv[1], "io.containerd.snapshotter.") {
+			s.Containerd = true
+		}
+	}
+	return s, nil
 }
 
 // HostFacts is what the control plane keeps about the Docker host (in memory):

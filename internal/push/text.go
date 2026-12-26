@@ -33,6 +33,8 @@ func text(kind string) (sentence, lead string, ok bool) {
 		return "An automatic update needs a look", "Automatic update: ", true
 	case alerts.KindAutoUpdatePolicy:
 		return "An update setting changed", "Update setting changed: ", true
+	case alerts.KindCIDeploy:
+		return "A CI job asked for a deploy", "Deploy from CI: ", true
 	case alerts.KindDiskLow:
 		return "A server is low on disk space", "", true
 	case alerts.KindUpdateAvailable:
