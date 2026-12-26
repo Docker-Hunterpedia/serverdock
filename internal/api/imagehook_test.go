@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 // The deploy hook of a CI job (plan 0045 E), through the real route, resolver and actions.
@@ -51,7 +53,14 @@ type ciRig struct {
 	url     string // the server's address
 	path    string // of the hook
 	secret  string
+	mu      sync.Mutex // the server's goroutines write notices
 	notices []alerts.Alert
+}
+
+func (g *ciRig) noticed() []alerts.Alert {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.notices)
 }
 
 func (g *ciRig) exec(q string, args ...any) {
@@ -77,11 +86,7 @@ func (g *ciRig) call(name, input string) (any, error) {
 
 func newCIRig(t *testing.T) *ciRig {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	g := &ciRig{t: t, st: st}
 	box, err := secretbox.New(bytes.Repeat([]byte{5}, 32))
 	if err != nil {
@@ -99,7 +104,11 @@ func newCIRig(t *testing.T) *ciRig {
 	builds := &deploy.BuildEngine{DB: st, Box: box}
 	deploy.RegisterServiceActions(g.reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), Exposure: stubPorts{},
 		Box: box, Builds: builds, Jobs: sched, Log: slogDiscard()})
-	builds.RegisterImageHooks(g.reg, func(a alerts.Alert) { g.notices = append(g.notices, a) })
+	builds.RegisterImageHooks(g.reg, func(a alerts.Alert) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.notices = append(g.notices, a)
+	})
 	g.exec(`INSERT INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`)
 	g.exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', 'x')`)
 	g.exec(`INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
@@ -187,8 +196,8 @@ func TestTheWorkflowsStepQueuesADeploy(t *testing.T) {
 	if kind != "webhook" || !strings.HasPrefix(id, "imagehook:") || image != a {
 		t.Errorf("job of %s %s, image %s", kind, id, image)
 	}
-	if len(g.notices) != 1 || g.notices[0].Kind != alerts.KindCIDeploy || !strings.Contains(g.notices[0].Detail, "cccccccccccc") || strings.Contains(g.notices[0].Detail, g.secret) {
-		t.Errorf("notice: %+v", g.notices)
+	if n := g.noticed(); len(n) != 1 || n[0].Kind != alerts.KindCIDeploy || !strings.Contains(n[0].Detail, "cccccccccccc") || strings.Contains(n[0].Detail, g.secret) {
+		t.Errorf("notice: %+v", n)
 	}
 	// The same run again, and another run for the same image while it waits: one deploy.
 	if out, err := g.run("1001", a); err != nil || !strings.Contains(out, `"ignored":"already received"`) {
@@ -202,8 +211,8 @@ func TestTheWorkflowsStepQueuesADeploy(t *testing.T) {
 	if out, err := g.run("1003", a); err != nil || !strings.Contains(out, `"status":"live"`) {
 		t.Fatalf("live: %v: %s", err, out)
 	}
-	if n := g.count(`SELECT COUNT(*) FROM deploys`); n != 1 || len(g.notices) != 1 {
-		t.Fatalf("%d deploys, %d notices", n, len(g.notices))
+	if n := g.count(`SELECT COUNT(*) FROM deploys`); n != 1 || len(g.noticed()) != 1 {
+		t.Fatalf("%d deploys, %d notices", n, len(g.noticed()))
 	}
 	// A newer image goes live; the earlier one is then refused.
 	if out, err := g.run("1004", b); err != nil {
