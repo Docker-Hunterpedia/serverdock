@@ -14,8 +14,8 @@
    - **The same first line is left out** of each container in the panel's and the API's `logs.search`, and of the output in a kept deploy log that does not already say it was left out.
    - **The first line of each container's read is left out,** because it can be the second half of a longer one. The answer says so, and how many lines the key filter took.
 4. **A search is plain text.** Every line is cleaned first and only then searched, past ServerDock's placeholders, so that neither an answer nor the time it takes confirms a secret. The cleaning has a deadline of 10 seconds that does not depend on the search; when it is reached no line is given.
-5. **Bounded:** 200 lines and 64 KiB out; 1,000 lines per container, 20 containers, 4 MiB and 5 seconds read; one read at a time over all tokens, 10 a minute per token. Nothing runs or is kept at idle.
-6. **The audit** holds the token, the tool, the project and the number of lines, never a line or the search text.
+5. **Bounded:** 200 lines and 64 KiB out; 1,000 lines per container, 20 containers, 4 MiB and 5 seconds read; one read at a time over all tokens, 10 a minute per token, 20 a minute over all tokens. The audit log is never pruned and one read adds two rows (about 570 bytes), so all tokens together also have 1,000 calls in any 24 hours, refused ones included: at most about 570 KB a day. One token gets at most half of them, so that one client in a loop does not stop the logs for the others. The count is read from the audit once after a start and then kept in memory (at most 1,000 times); a call over it reads nothing and writes nothing. Nothing runs at idle.
+6. **The audit** holds the token, the tool, the project and the number of lines, never a line or the search text. A read has two rows, one before anything is read and one with the number of lines: the log is append-only, so one row cannot say both. A refused call has one.
 
 **Consequences.**
 

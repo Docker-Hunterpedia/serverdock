@@ -107,7 +107,7 @@ func TestAISearchRemovesSecretsAndAddresses(t *testing.T) {
 			t.Errorf("%q left the server:\n%s", leak, got)
 		}
 	}
-	for _, kept := range []string{"web web.1 2026-12-23T14:02:00.000Z own [redacted]", "[email] from [address]:5432", "[[address]]:80", "[address]: refused", "std::fmt at 12:30:45 keeps version 1.2 and aa:bb:cc:dd:ee:ff"} {
+	for _, kept := range []string{"web web.1 2026-12-23T14:02:00.000000000Z own [redacted]", "[email] from [address]:5432", "[[address]]:80", "[address]: refused", "std::fmt at 12:30:45 keeps version 1.2 and aa:bb:cc:dd:ee:ff"} {
 		if !strings.Contains(got, kept) {
 			t.Errorf("%q is missing:\n%s", kept, got)
 		}

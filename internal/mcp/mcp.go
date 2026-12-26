@@ -94,6 +94,9 @@ type Config struct {
 	Changes Changes
 	// Logs reads logs for the tokens made for it; nil: none can.
 	Logs Logs
+	// LogCalls are the log calls the audit holds since a time, at most limit
+	// (audit.Logger.Recent). Without it the log tools read nothing.
+	LogCalls func(ctx context.Context, since time.Time, limit int, actions ...string) ([]audit.Call, error)
 }
 
 // Server answers MCP requests for one already-authenticated read token.
@@ -103,6 +106,7 @@ type Server struct {
 	logLimit *limits.Keyed
 	// allLogsLimit is over all tokens together.
 	allLogsLimit *limits.Keyed
+	day          dayCount
 }
 
 // New returns the MCP server.
@@ -114,7 +118,7 @@ func New(cfg Config) *Server {
 		cfg.Limiter = limits.NewKeyed(CallsPerMinute, CallBurst, 0, cfg.Now)
 	}
 	return &Server{cfg: cfg, rd: bundle.NewRedactor(nil), logLimit: limits.NewKeyed(logCallsPerMinute, logCallsPerMinute, 0, cfg.Now),
-		allLogsLimit: limits.NewKeyed(allLogCallsPerMinute, allLogCallsPerMinute, 1, cfg.Now)}
+		allLogsLimit: limits.NewKeyed(allLogCallsPerMinute, allLogCallsPerMinute, 1, cfg.Now), day: dayCount{limit: dayLogCalls}}
 }
 
 // Exposed reports whether an action is an MCP tool (plan 0012 scope).
