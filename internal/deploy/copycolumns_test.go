@@ -30,6 +30,8 @@ var copyColumns = map[string]map[string]string{
 		"run_json":      copied,
 		// Plan 0046: only a state restore holds an app.
 		"restore_hold": reset,
+		// Plan 0046: a push that started nothing was for the original.
+		"refused_push_at": reset, "refused_push_commit": reset, "refused_push_reason": reset,
 	},
 	"git_sources": {
 		"service_id": reset, "kind": copied, "repo_url": copied, "branch": copied, "dockerfile": copied, "context_dir": copied,
