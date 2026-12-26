@@ -365,7 +365,7 @@
 </section>
 
 <Dialog bind:this={form} title={replacing ? `Replace ${replacing.name}` : 'Make an internal CA'} onclose={clear} headingFirst={!!replacing} wide>
-	<form novalidate onsubmit={make} aria-busy={busy}>
+	<form novalidate onsubmit={make} aria-busy={busy} data-hold={busy}>
 		{#if replacing}
 			<p>A new CA is made beside {replacing.name}, which then signs no more. Its certificates work until they end. Afterwards: install the new root, switch the names, remove the old root.</p>
 			<p>The old root’s fingerprint: <span class="mono">{fingerprintPairs(replacing.fingerprint)}</span></p>
@@ -391,7 +391,7 @@
 
 <Dialog bind:this={removal} title={removing?.state === 'active' ? `Remove the internal CA ${removing.name}?` : `Remove the old root of ${removing?.name ?? ''}?`} onclose={clear} headingFirst>
 	{#if removing}
-		<form novalidate onsubmit={remove} aria-busy={busy}>
+		<form novalidate onsubmit={remove} aria-busy={busy} data-hold={busy}>
 			<p>Its fingerprint: <span class="mono">{fingerprintPairs(removing.fingerprint)}</span></p>
 			<p>Remove this root from every device that has it. ServerDock cannot do that, or see whether you did.</p>
 			<Alerts error={summary} {links} {status} bind:this={removeAlerts} />

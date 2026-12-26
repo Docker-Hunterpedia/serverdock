@@ -438,13 +438,16 @@ func stillActive(service, deploy int64) func(ctx context.Context, tx *sql.Tx, cu
 // whose snapshot copies the live deploy's, pinned to its image id, with a new
 // address and the service's current strategy. It recreates a container that went
 // missing, and does not touch the service's desired image.
-func (d *svcDeps) redeploy(ctx context.Context, c actions.Call, in ServiceRefIn) (DeployOut, error) {
+func (d *svcDeps) redeploy(ctx context.Context, c actions.Call, in RedeployIn) (DeployOut, error) {
 	r, err := d.load(ctx, d.DB.R, in.Service)
 	if err != nil {
 		return DeployOut{}, err
 	}
 	if !r.activeDeploy.Valid {
 		return DeployOut{}, actions.Conflict("%s has no live version to redeploy; deploy it first", in.Service)
+	}
+	if err := liveAsSeen(in.Service, r, in.Deploy); err != nil {
+		return DeployOut{}, err
 	}
 	src, err := d.sourceByNumber(ctx, d.DB.R, r.id, int(r.activeNumber.Int64))
 	if err != nil {
@@ -751,10 +754,10 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	refTarget := func(in ServiceRefIn) string { return in.Service }
-	actions.Register(r, actions.Def[ServiceRefIn, DeployOut]{
+	actions.Register(r, actions.Def[RedeployIn, DeployOut]{
 		Name: "services.redeploy", Summary: "Run the live version's image again without rebuilding: a new deploy with a new address and the service's strategy. It also recreates a container that went missing.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: refTarget,
-		Execute: func(ctx context.Context, c actions.Call, in ServiceRefIn) (DeployOut, error) {
+		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in RedeployIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in RedeployIn) (DeployOut, error) {
 			return d.redeploy(ctx, c, in)
 		},
 	})

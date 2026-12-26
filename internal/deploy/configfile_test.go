@@ -456,7 +456,7 @@ func TestAnUploadedApp(t *testing.T) {
 	}
 	goLive(t, g.svcRig, "one", 2)
 	// And goes with the version to another app without a Git source, kept there as its own.
-	if _, err := callAs[PromoteOut](g.svcRig, adminTok, "services.promote", m{"from": "p/one", "to": "p/two", "ack_other_image": true}); err != nil {
+	if _, err := callAs[PromoteOut](g.svcRig, adminTok, "services.promote", m{"from": "p/one", "to": "p/two", "deploy": 2, "ack_other_image": true}); err != nil {
 		t.Fatal(err)
 	}
 	promoted := snapOf(t, g.st.R, "two", 1)
@@ -503,7 +503,7 @@ func TestPromotionAndTheTargetsSwitch(t *testing.T) {
 	}
 	goLive(t, g.svcRig, "web", 1)
 	promote := func() (PromoteOut, error) {
-		return callAs[PromoteOut](g.svcRig, adminTok, "services.promote", m{"from": "p/web", "to": "p/prod", "ack_other_image": true})
+		return callAs[PromoteOut](g.svcRig, adminTok, "services.promote", m{"from": "p/web", "to": "p/prod", "deploy": 1, "ack_other_image": true})
 	}
 	mustExec(t, g.st, `UPDATE git_sources SET config_path = 'other.toml' WHERE service_id = (SELECT id FROM services WHERE name = 'prod')`)
 	if _, err := promote(); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "different places") {
@@ -886,7 +886,7 @@ func TestAnExposedAppKeepsAPort(t *testing.T) {
 	}
 	goLive(t, g.svcRig, "web", 1)
 	expose("prod")
-	_, err := callAs[PromoteOut](g.svcRig, adminTok, "services.promote", m{"from": "p/web", "to": "p/prod", "ack_other_image": true})
+	_, err := callAs[PromoteOut](g.svcRig, adminTok, "services.promote", m{"from": "p/web", "to": "p/prod", "deploy": 1, "ack_other_image": true})
 	refused("promote", err)
 	// #2 names one and is exposed.
 	if err := g.build("[app]\nport = 3000\n"); err != nil {

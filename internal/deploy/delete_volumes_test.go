@@ -20,6 +20,7 @@ func (g *rrig) deleteVolsAs(a actions.Actor, ref, confirm string, withVolumes bo
 	in := map[string]any{"service": ref}
 	if withVolumes {
 		in["delete_volumes"] = true
+		in["volumes"] = g.volumeNames(ref)
 	}
 	raw, _ := json.Marshal(in)
 	res, err := g.reg.Invoke(context.Background(), a, "services.delete", raw, actions.Options{Confirm: confirm})
@@ -27,6 +28,26 @@ func (g *rrig) deleteVolsAs(a actions.Actor, ref, confirm string, withVolumes bo
 		return DeleteOut{}, err
 	}
 	return res.Out.(DeleteOut), nil
+}
+
+// volumeNames is what a page was shown: the service's named volumes.
+func (g *rrig) volumeNames(ref string) []string {
+	g.t.Helper()
+	rows, err := g.st.R.Query(`SELECT DISTINCT v.name FROM service_volumes v JOIN services s ON s.id = v.service_id JOIN projects p ON p.id = s.project_id
+		WHERE p.name || '/' || s.name = ? AND v.kind = 'volume'`, ref)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	names := []string{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			g.t.Fatal(err)
+		}
+		names = append(names, n)
+	}
+	return names
 }
 
 // volumeDelRig has a service with a live container, two volumes (one detached), a bind

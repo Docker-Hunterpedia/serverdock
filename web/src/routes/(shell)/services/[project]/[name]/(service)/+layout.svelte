@@ -15,7 +15,7 @@
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import RestoreHold from '../../../../../../lib/RestoreHold.svelte';
 	import { partlyBack, summary } from '../../../../../../lib/processes';
-	import { ApiError, Cancelled, runAction, withStepUp } from '../../../../../../lib/api';
+	import { ApiError, Cancelled, changedSince, runAction, withStepUp } from '../../../../../../lib/api';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
 		DATABASE_OPEN,
@@ -287,7 +287,7 @@
 		void asked?.then(() => (closed = true));
 	}
 
-	async function redeploy() {
+	async function redeploy(why?: string) {
 		if (!svc || !live || !ctx.idle()) return;
 		const ref = ctx.ref;
 		const cur = svc;
@@ -295,12 +295,23 @@
 		const ok = await confirmDialog?.ask({
 			title: `Redeploy ${ref}?`,
 			lines: [
+				...(why ? [why] : []),
 				`Starts a new deploy that reuses the exact image of live deploy #${l.number} (${l.image_ref}) with its settings${cur.static ? '' : ', in a fresh container'}. Nothing is pulled again.`,
 				consequence(cur)
 			],
 			confirm: 'Redeploy'
 		});
-		if (ok && ctx.ref === ref) await act(ref, 'Redeploying…', () => runAction<QueuedDeploy>('services.redeploy', { service: ref }), (q) => queuedMessage('Redeploy', q));
+		if (!ok || ctx.ref !== ref) return;
+		let stale = '';
+		const send = () =>
+			runAction<QueuedDeploy>('services.redeploy', { service: ref, deploy: l.number }).catch((e) => {
+				stale = changedSince(e);
+				throw e;
+			});
+		await act(ref, 'Redeploying…', send, (q) => queuedMessage('Redeploy', q));
+		if (!stale || ctx.ref !== ref) return;
+		await ctx.load(false);
+		if (ctx.ref === ref) await redeploy(stale);
 	}
 
 	async function restart() {

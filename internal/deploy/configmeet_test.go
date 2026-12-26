@@ -171,7 +171,7 @@ func TestAGitVersionOfAServiceWithoutASource(t *testing.T) {
 	g := newGitRig(t)
 	g.live("[app]\nport = 3000\n")
 	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "two", "image_ref": "nginx:1", "container_port": 80})
-	if err := g.call(adminTok, "services.promote", m{"from": "p/web", "to": "p/two", "ack_other_image": true}); err != nil {
+	if err := g.call(adminTok, "services.promote", m{"from": "p/web", "to": "p/two", "deploy": 1, "ack_other_image": true}); err != nil {
 		t.Fatal(err)
 	}
 	if s := snapOf(t, g.st.R, "two", 1); s.ConfigFileID != 0 || s.ContainerPort != 80 {
@@ -198,7 +198,7 @@ func TestAPromotionAfterTheBuildRowsWent(t *testing.T) {
 	g.live("[app]\nport = 3000\n")
 	must[ServiceChangeOut](g.svcRig, "services.create", m{"project": "p", "name": "two", "image_ref": "nginx:1", "container_port": 80})
 	mustExec(t, g.st, `DELETE FROM builds`)
-	if err := g.call(adminTok, "services.promote", m{"from": "p/web", "to": "p/two", "ack_other_image": true}); err != nil {
+	if err := g.call(adminTok, "services.promote", m{"from": "p/web", "to": "p/two", "deploy": 1, "ack_other_image": true}); err != nil {
 		t.Fatal(err)
 	}
 	if s := snapOf(t, g.st.R, "two", 1); s.ConfigFileID != 0 || s.ContainerPort != 80 {

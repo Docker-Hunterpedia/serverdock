@@ -299,7 +299,15 @@ func TestConfirmOnlyFromAllowedAddress(t *testing.T) {
 	if _, err := r.acc.Confirm(ctx, netip.MustParseAddr("192.0.2.1")); err != ErrConfirmNotAllowed {
 		t.Fatalf("got %v", err)
 	}
-	active, err := r.acc.Confirm(ctx, netip.MustParseAddr("198.51.100.20"))
+	// The page named another list than the one on trial: nothing is kept.
+	if _, err := r.acc.Confirm(ctx, netip.MustParseAddr("198.51.100.20"), "203.0.113.0/24"); err != ErrPendingChanged {
+		t.Fatal(err)
+	}
+	var seen []string
+	for _, e := range r.acc.State().Pending {
+		seen = append(seen, e.CIDR)
+	}
+	active, err := r.acc.Confirm(ctx, netip.MustParseAddr("198.51.100.20"), seen...)
 	if err != nil || len(active) != 2 {
 		t.Fatalf("%v %v", active, err)
 	}

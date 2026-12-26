@@ -103,8 +103,8 @@ func movedCase(t *testing.T, state, stopped, old, new string) {
 			"services.rollback":          m{"service": app, "to": 1},
 			"services.restart":           ref,
 			"builds.start":               ref,
-			"services.promote as source": m{"from": app, "to": "p/other"},
-			"services.promote as target": m{"from": "p/other", "to": app},
+			"services.promote as source": m{"from": app, "to": "p/other", "deploy": 2},
+			"services.promote as target": m{"from": "p/other", "to": app, "deploy": 2},
 			"cron.run":                   m{"service": app, "name": "nightly"},
 			"services.run_command":       m{"service": app, "command": []string{"true"}},
 		} {

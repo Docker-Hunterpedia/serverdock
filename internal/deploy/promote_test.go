@@ -50,6 +50,9 @@ func (c *cfgRig) promote(a actions.Actor, extra m) (PromoteOut, error) {
 	for k, v := range extra {
 		in[k] = v
 	}
+	if _, said := in["deploy"]; !said {
+		in["deploy"] = c.liveNumber("p/staging")
+	}
 	out, err := c.invoke(a, "services.promote", in)
 	if err != nil {
 		return PromoteOut{}, err
@@ -104,6 +107,10 @@ func TestPromoteOfAnotherImageNeedsAnAdminWhoSaysSo(t *testing.T) {
 	var ue *actions.UserError
 	if _, err := c.promote(adminTok, nil); !errors.As(err, &ue) || ue.Code != CodeOtherImage {
 		t.Errorf("without the acknowledgement: %v", err)
+	}
+	// The refusal names what an acknowledgement would agree to.
+	if ue == nil || !strings.Contains(ue.Msg, "It would be deploy #1 of p/staging (redis:7") {
+		t.Errorf("the refusal names no version: %v", ue)
 	}
 	if c.webImage() != "nginx:1" {
 		t.Errorf("a refusal changed the image to %s", c.webImage())

@@ -3,7 +3,6 @@
 	// never leaves it. This card makes the signing request, takes the signed chain and says which
 	// state it is in. What is pasted stays in this component's memory, and a private key in the box
 	// is removed at once and never sent.
-	import { beforeNavigate } from '$app/navigation';
 	import { tick } from 'svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -28,8 +27,6 @@
 	};
 	let { domain, server, say, fail, caught, changed }: Props = $props();
 
-	// A confirmation that is open names this domain and server: it goes when the page moves on.
-	beforeNavigate(() => dialog?.close());
 	const where = $derived(server || 'this server');
 	const cert = $derived(domain.site_certificate);
 	let request: Request | undefined = $state();
@@ -235,7 +232,7 @@
 		{/if}
 	</div>
 	{#if cert}
-		<form novalidate onsubmit={install} class="cardtext">
+		<form novalidate onsubmit={install} class="cardtext" data-hold={busy}>
 			<PemField bind:this={field} bind:value={chain} id="site-chain" label="Signed certificate and intermediates" hint="PEM. No private key." maxBytes={64 * 1024} error={chainError} onproblem={(m) => void fail(m)} />
 			{#if pasted}<p data-testid="cert-names">The pasted certificate holds: {heldText(pasted)}</p>{/if}
 			<p><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Install the certificate…</button></p>

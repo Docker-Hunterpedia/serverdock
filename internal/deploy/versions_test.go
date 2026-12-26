@@ -226,9 +226,25 @@ func TestRemoveVersionsRules(t *testing.T) {
 	if g.ops.removeCalls != 0 {
 		t.Fatalf("Docker was asked %d times for refused ids", g.ops.removeCalls)
 	}
+	// all_but_live with the ids a page showed: another set now removes nothing.
+	for _, seen := range [][]string{{himg(2), himg(3)}, {himg(1), himg(2), himg(3), himg(4)}} {
+		_, err := call(m{"service": "shop/api", "all_but_live": true, "image_ids": seen})
+		var ue *actions.UserError
+		if !errors.As(err, &ue) || ue.Code != CodeVersionsChanged || g.ops.removeCalls != 0 {
+			t.Fatalf("%v, remove calls %d", err, g.ops.removeCalls)
+		}
+	}
+	// A page may have shown more than one request of chosen ids takes.
+	many := make([]string, MaxRemoveVersions+1)
+	for i := range many {
+		many[i] = himg(i + 1)
+	}
+	if err := (RemoveVersionsIn{Service: "shop/api", AllButLive: true, ImageIDs: many}).Validate(); err != nil {
+		t.Fatal(err)
+	}
 	// all_but_live removes exactly the deletable set: images 2, 3 and 4 (4 is kept by the
 	// window, but all_but_live includes kept ones); 1 is shared, 5 is live.
-	out, err := call(m{"service": "shop/api", "all_but_live": true})
+	out, err := call(m{"service": "shop/api", "all_but_live": true, "image_ids": []string{himg(4), himg(2), himg(3)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +320,6 @@ func TestRemoveVersionsDockerOutcomes(t *testing.T) {
 func TestRemoveVersionsValidate(t *testing.T) {
 	bad := []RemoveVersionsIn{
 		{Service: "shop/api"},
-		{Service: "shop/api", ImageIDs: []string{himg(1)}, AllButLive: true},
 		{Service: "shop/api", ImageIDs: []string{"sha256:short"}},
 		{Service: "shop/api", ImageIDs: []string{"nginx:latest"}},
 		{Service: "nope", AllButLive: true},

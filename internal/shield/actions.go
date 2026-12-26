@@ -137,6 +137,19 @@ type AccessSetOut struct {
 	Deadline string        `json:"deadline" doc:"RFC 3339: confirm before this, from an address on the list, or the previous list comes back"`
 }
 
+// AccessConfirmIn is the input of access.confirm.
+type AccessConfirmIn struct {
+	CIDRs []string `json:"cidrs,omitempty" doc:"the ranges of the list on trial that you were shown (access.get: pending); when another list is on trial, nothing is kept (409 pending_changed). Without them, whatever is on trial is kept"`
+}
+
+// Validate implements actions.Validator.
+func (in AccessConfirmIn) Validate() error {
+	if len(in.CIDRs) > 1000 {
+		return errors.New("too many ranges")
+	}
+	return nil
+}
+
 // AccessConfirmOut is the output of access.confirm.
 type AccessConfirmOut struct {
 	Active []AccessEntry `json:"active"`
@@ -222,12 +235,12 @@ func Register(r *actions.Registry, d Deps) {
 			return AccessSetOut{Pending: entries, Deadline: deadline.UTC().Format(time.RFC3339)}, nil
 		},
 	})
-	actions.Register(r, actions.Def[actions.None, AccessConfirmOut]{
+	actions.Register(r, actions.Def[AccessConfirmIn, AccessConfirmOut]{
 		Name: "access.confirm", Summary: "Keep the new panel IP allowlist. Run it from an address the new list allows, before its deadline.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
-		Target: func(actions.None) string { return "panel" },
-		Execute: func(ctx context.Context, c actions.Call, _ actions.None) (AccessConfirmOut, error) {
-			active, err := d.Access.Confirm(ctx, peerOf(c))
+		Target: func(AccessConfirmIn) string { return "panel" },
+		Execute: func(ctx context.Context, c actions.Call, in AccessConfirmIn) (AccessConfirmOut, error) {
+			active, err := d.Access.Confirm(ctx, peerOf(c), in.CIDRs...)
 			if err != nil {
 				return AccessConfirmOut{}, userErr(err)
 			}
@@ -261,6 +274,8 @@ func Register(r *actions.Registry, d Deps) {
 
 func userErr(err error) error {
 	switch {
+	case errors.Is(err, ErrPendingChanged):
+		return actions.ConflictCode("pending_changed", "%s", err)
 	case errors.Is(err, ErrRequesterNotOnList), errors.Is(err, ErrConfirmNotAllowed), errors.Is(err, ErrNoPending), errors.Is(err, ErrStateUnreadable), errors.Is(err, ErrPeerUnknown):
 		return actions.Conflict("%s", err.Error())
 	}

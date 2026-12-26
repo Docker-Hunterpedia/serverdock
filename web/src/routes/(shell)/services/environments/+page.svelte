@@ -15,12 +15,12 @@
 	import StateBadge from '../../../../lib/StateBadge.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
 	import { deletionRecords } from '../../../../lib/dns';
 	import { PRODUCTION, adoptable, environmentNameError, onlyChannels, type ProjectRef } from '../../../../lib/environments';
 	import { promoteFlow, type Promoted } from '../../../../lib/promote';
-	import { deployPath, listServices, loadErrorMessage, mutationMessage, servicePath, type Service } from '../../../../lib/services';
+	import { deployPath, getService, listServices, loadErrorMessage, mutationMessage, servicePath, type Service } from '../../../../lib/services';
 
 	type Schemas = components['schemas'];
 	type Info = Schemas['EnvironmentsGetOutput'];
@@ -189,6 +189,11 @@
 			image: s.image,
 			number: s.deploy,
 			toProduction: true,
+			reread: async () => {
+				await load(false);
+				const now = envs.find((e) => e.project === env.project)?.services?.find((x) => x.name === s.name);
+				return now?.deploy == null ? undefined : { image: now.image, number: now.deploy };
+			},
 			here: () => shown === p,
 			begin,
 			done: (r: Promoted) => {
@@ -302,7 +307,7 @@
 		}
 	}
 
-	async function remove(env: Env) {
+	async function remove(env: Env, why?: string) {
 		const name = env.project;
 		const list = (env.services ?? []).map((s) => s.name);
 		const p = shown;
@@ -310,9 +315,12 @@
 		if (!lock) return;
 		let after: string[];
 		let dns: Awaited<ReturnType<typeof deletionRecords>>;
+		let found: Service[];
 		try {
 			after = await channelLines(name);
 			dns = await deletionRecords(list.map((s) => `${name}/${s}`));
+			// Read now, the detached ones too (only services.get lists them): these are what may be deleted.
+			found = await Promise.all(list.map((s) => getService(`${name}/${s}`)));
 		} catch (e) {
 			return void (await failure(e, 'Nothing was deleted.'));
 		} finally {
@@ -320,20 +328,25 @@
 		}
 		if (shown !== p) return;
 		say('');
-		const volumes = list.flatMap((s) => (byRef.get(`${name}/${s}`)?.volumes ?? []).filter((v) => v.kind === 'volume').map((v) => `${s}: ${v.name}, at ${v.target}`));
+		const volumes = found.flatMap((svc, i) => {
+			const used = (svc.volumes ?? []).filter((v) => v.kind === 'volume').map((v) => ({ name: v.name ?? '', said: `at ${v.target}` }));
+			const detached = (svc.detached_volumes ?? []).filter((d) => !used.some((v) => v.name === d.name)).map((d) => ({ name: d.name, said: 'removed from the service earlier' }));
+			return [...used, ...detached].map((v) => ({ id: `${list[i]}/${v.name}`, words: `${list[i]}: ${v.name}, ${v.said}` }));
+		});
 		const r = await formDialog?.ask({
 			title: `Delete the ${env.environment} environment?`,
 			lines: [
+				...(why ? [why] : []),
 				`This deletes every service of ${name}: ${list.join(', ')}. Their containers stop, and their deploy history and logs go. Databases are deleted last. This cannot be undone.`,
 				`The environment goes with its last service. A service created in ${name} again makes a project that stands alone, with SD_ENV=production.`,
 				...dns.lines
 			],
 			option: dns.option,
-			...(volumes.length ? { list: { heading: 'Volumes of these services:', items: volumes } } : {}),
+			...(volumes.length ? { list: { heading: 'Volumes of these services:', items: volumes.map((v) => v.words) } } : {}),
 			check: {
 				label: 'Also delete their volumes and data',
-				hint: 'Unchecked: the volumes stay on the server with their data, those removed from a service earlier too.',
-				warning: 'The data in the volumes of these services is deleted and cannot be recovered. Volumes removed from a service earlier are deleted too; they are not listed here.',
+				hint: 'Unchecked: the volumes stay on the server with their data.',
+				warning: 'The data in the volumes of these services is deleted and cannot be recovered.',
 				confirmChecked: `Delete ${name} and its volumes`,
 				titleChecked: `Delete the ${env.environment} environment and its data?`
 			},
@@ -350,9 +363,10 @@
 		if (!r?.ok) return say('Cancelled. Nothing was deleted.');
 		const end = begin('Delete request sent, waiting for the answer…');
 		if (!end) return;
+		let changed = '';
 		try {
 			const out = await withStepUp(
-				() => runAction<Schemas['EnvironmentsDeleteOutput']>('environments.delete', { project: name, services: list, ...(r.checked ? { delete_volumes: true } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, name),
+				() => runAction<Schemas['EnvironmentsDeleteOutput']>('environments.delete', { project: name, services: list, ...(r.checked ? { delete_volumes: true, volumes: volumes.map((v) => v.id) } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, name),
 				`to delete ${name}`,
 				'Delete'
 			);
@@ -374,10 +388,14 @@
 			}
 			// A delete that stopped halfway says what was queued: the list is read again so it shows what is left.
 			if (e instanceof ApiError && e.status !== 401) await load(false);
+			changed = changedSince(e);
 			await failure(e, 'Nothing was deleted.');
 		} finally {
 			end();
 		}
+		// Other volumes than the dialog listed: the page was read again, and the new list is asked about.
+		const now = changed && shown === p ? info?.environments?.find((x) => x.project === name) : undefined;
+		if (now) await remove(now, changed);
 	}
 
 	const clonePath = (p: string, extra = '') => `/services/clone?project=${encodeURIComponent(p)}${extra}`;

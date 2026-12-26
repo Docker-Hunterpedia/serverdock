@@ -481,7 +481,7 @@
 			{#if servers.length === 0 && !saved.amd64 && !saved.arm64}
 				<p data-testid="builders-empty"><span aria-hidden="true">○</span> No other servers yet: builds run on this server. <a href="/servers">Add a server</a></p>
 			{:else}
-				<form novalidate onsubmit={saveBuilders} aria-busy={bbusy} class="form">
+				<form novalidate onsubmit={saveBuilders} aria-busy={bbusy} data-hold={bbusy} class="form">
 					{#each ARCHS as arch (arch)}
 						<div class="field">
 							<label for="b-builder-{arch}">Builder for {arch}</label>

@@ -30,7 +30,7 @@ test('what the target of a promote lacks is named, never a value', () => {
 test('channels that list only the project, and the server text without the field name', () => {
 	const c = (name, projects) => ({ name, projects });
 	assert.deepEqual(onlyChannels([c('a', ['x']), c('b', ['x', 'y']), c('c', []), c('d', null), c('e', ['y'])], 'x'), ['a']);
-	assert.equal(withoutApiHint('it is another image: promoting it may replace the program. Send ack_other_image to go on'), 'it is another image: promoting it may replace the program.');
+	assert.equal(withoutApiHint('it is another image: promoting it may replace the program. It would be deploy #2 of lab/web (nginx:1). Send ack_other_image with deploy 2 to go on'), 'it is another image: promoting it may replace the program. It would be deploy #2 of lab/web (nginx:1).');
 });
 
 test('environments follow their project in the Services list, production first', () => {

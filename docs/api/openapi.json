@@ -76,7 +76,15 @@
       },
       "AccessConfirmInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "cidrs": {
+            "description": "the ranges of the list on trial that you were shown (access.get: pending); when another list is on trial, nothing is kept (409 pending_changed). Without them, whatever is on trial is kept",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "AccessConfirmOutput": {
@@ -8747,7 +8755,11 @@
         "additionalProperties": false,
         "properties": {
           "service": {
-            "description": "\u003cproject\u003e/\u003cservice\u003e of a database",
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          },
+          "to": {
+            "description": "the version you were told it goes to (databases.get: undo_to); when the way back leads to another, nothing is changed (409 version_changed). Without it, whatever it leads to when the call arrives",
             "type": "string"
           }
         },
@@ -16622,6 +16634,13 @@
           },
           "services": {
             "description": "the names of its services that you saw; with one more in the project nothing is deleted",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "volumes": {
+            "description": "needed with delete_volumes: every named volume you saw as \u003cservice name\u003e/\u003cvolume name\u003e (services.get: volumes and detached_volumes); an empty list when there is none. When it is left out, or a service has others now, nothing is deleted (409 volumes_changed)",
             "items": {
               "type": "string"
             },
@@ -25281,6 +25300,10 @@
             "description": "also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation",
             "type": "boolean"
           },
+          "dns_only": {
+            "description": "with delete_dns: delete the records of a server that is revoked already and revoke nothing; when the server of this name is not revoked (enrolled again, say), nothing is done (409 not_revoked)",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           }
@@ -27964,6 +27987,13 @@
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e",
             "type": "string"
+          },
+          "volumes": {
+            "description": "with delete_volumes: the names of the volumes you saw (services.get: volumes and detached_volumes); when the service has others now, nothing is deleted (409 volumes_changed). A signed-in person has to send it; API tokens may not call this action at all",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -30893,8 +30923,12 @@
         "additionalProperties": false,
         "properties": {
           "ack_other_image": {
-            "description": "needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now",
+            "description": "needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now. It agrees to the version the refusal named: send its number as deploy",
             "type": "boolean"
+          },
+          "deploy": {
+            "description": "the number of the live deploy of from that you saw; when another version runs there now, nothing is promoted (409 live_changed). A signed-in person has to send it, and so does everybody with ack_other_image; a token that leaves out both promotes whatever runs there when the call arrives",
+            "type": "integer"
           },
           "from": {
             "description": "\u003cproject\u003e/\u003cservice\u003e whose live version is copied",
@@ -30949,6 +30983,10 @@
       "ServicesRedeployInput": {
         "additionalProperties": false,
         "properties": {
+          "deploy": {
+            "description": "the number of the live deploy you saw; when another version runs now, nothing is deployed (409 live_changed). Without it, whatever runs when the call arrives is deployed again",
+            "type": "integer"
+          },
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e",
             "type": "string"
@@ -31112,11 +31150,11 @@
         "additionalProperties": false,
         "properties": {
           "all_but_live": {
-            "description": "delete every version that can be deleted now (the live version stays). Give this or image_ids, not both",
+            "description": "delete every version that can be deleted now (the live version stays). With image_ids, those are what you were shown: when others can be deleted now, nothing is removed (409 versions_changed). Without image_ids, whatever can be deleted when the call arrives",
             "type": "boolean"
           },
           "image_ids": {
-            "description": "1 to 10 image ids (sha256:...) of the service's versions, from services.versions",
+            "description": "1 to 10 image ids (sha256:...) of the service's versions, from services.versions. With all_but_live: every id you were shown as deletable",
             "items": {
               "type": "string"
             },
@@ -49105,6 +49143,10 @@
       "TemplatesClaimedInput": {
         "additionalProperties": false,
         "properties": {
+          "address": {
+            "description": "the app's address you were shown when you confirmed (templates.status); when it has another now, nothing is changed (409 address_changed)",
+            "type": "string"
+          },
           "project": {
             "type": "string"
           }
@@ -92107,7 +92149,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation.",
+        "summary": "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation; with dns_only it does only that, for a server revoked before.",
         "tags": [
           "servers"
         ],

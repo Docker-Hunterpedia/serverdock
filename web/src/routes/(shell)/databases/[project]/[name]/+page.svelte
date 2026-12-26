@@ -319,6 +319,7 @@
 			onstatus={(s) => ((alert = null), (links = []), (status = s))}
 			onalert={showAlert}
 			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
+			onchanged={async () => void (await load())}
 		/>
 	{/if}
 
@@ -354,7 +355,7 @@
 			{#if list.target_warning}<p class="wrap"><StatusIcon name="warn" /> {list.target_warning}</p>{/if}
 		{/if}
 		{#if may && targets.length > 1}
-			<form onsubmit={saveTarget}>
+			<form onsubmit={saveTarget} data-hold={busy}>
 				<TargetSelect id="sch-target" bind:value={targetChoice} {targets} keep={list?.keep} />
 				<div class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Save target</button></div>
 			</form>
@@ -365,7 +366,7 @@
 		{:else if preview}
 			<p class="hint">A preview's database is not backed up.</p>
 		{:else}
-		<form onsubmit={saveSchedule} novalidate>
+		<form onsubmit={saveSchedule} novalidate data-hold={busy}>
 			<fieldset class="when">
 				<legend>When to back up</legend>
 				{#each PRESETS as p (p.id)}

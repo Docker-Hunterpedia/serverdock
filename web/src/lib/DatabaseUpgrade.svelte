@@ -2,7 +2,7 @@
 	// Upgrading a database to the next major version, and going back (plan 0042, D). Nothing is assumed: the check is asked
 	// for, a change is said as queued, and the deploy it queues tells how it went.
 	import { tick } from 'svelte';
-	import { ApiError, Cancelled, giveUpAfter, runAction, unknownOutcome, withStepUp } from './api';
+	import { ApiError, Cancelled, changedSince, giveUpAfter, runAction, unknownOutcome, withStepUp } from './api';
 	import type { components } from './api-types';
 	import Card from './Card.svelte';
 	import { engineLabel, type Database } from './databases';
@@ -22,8 +22,10 @@
 		onalert: (s: string, links?: { id: string; text: string }[]) => Promise<void>;
 		/** Words for the authenticator dialog. */
 		onstep: (why: string, verb: string) => void;
+		/** Reads the database again. */
+		onchanged: () => Promise<void>;
 	};
-	let { db, onstatus, onalert, onstep }: Props = $props();
+	let { db, onstatus, onalert, onstep, onchanged }: Props = $props();
 
 	let check: Check | undefined = $state();
 	/** By position in check.losses: nothing is ticked for the person. */
@@ -147,25 +149,30 @@
 		);
 	}
 
-	async function undo() {
+	async function undo(why?: string) {
 		if (busy) return onstatus('Another upgrade action is running. Try again when it ends.');
 		if (queued) return onstatus(`Deploy #${queued} is queued already: follow that deploy.`);
+		const to = db.undo_to;
 		const r = await dialog?.ask({
-			title: `Go to version ${db.undo_to} of ${ref}?`,
-			lines: [...(db.undo_notes ?? []), 'No backup is made first. The database is down while it changes over. Your next step is a fresh authenticator code.'],
+			title: `Go to version ${to} of ${ref}?`,
+			lines: [...(why ? [why] : []), ...(db.undo_notes ?? []), 'No backup is made first. The database is down while it changes over. Your next step is a fresh authenticator code.'],
 			label: `Type ${ref} to confirm`,
 			value: '',
-			confirm: `Go to version ${db.undo_to}`,
+			confirm: `Go to version ${to}`,
 			match: ref,
-			invalid: `Type ${ref} exactly as shown, then choose Go to version ${db.undo_to}.`,
+			invalid: `Type ${ref} exactly as shown, then choose Go to version ${to}.`,
 			danger: true
 		});
 		if (!r?.ok) return onstatus('Cancelled. Nothing was changed.');
-		onstep(`to change the version of ${ref}`, `Go to version ${db.undo_to}`);
+		onstep(`to change the version of ${ref}`, `Go to version ${to}`);
+		let stale = '';
 		await act(
 			'Queuing the change of version…',
 			async () => {
-				const out = await withStepUp(() => runAction<components['schemas']['DatabasesUpgradeUndoOutput']>('databases.upgrade_undo', { service: ref }, giveUpAfter(30_000), ref));
+				const out = await withStepUp(() => runAction<components['schemas']['DatabasesUpgradeUndoOutput']>('databases.upgrade_undo', { service: ref, to }, giveUpAfter(30_000), ref)).catch((e) => {
+					stale = changedSince(e);
+					throw e;
+				});
 				queued = out.deploy;
 				check = undefined;
 				notesOf = 'change';
@@ -174,6 +181,10 @@
 			},
 			'look at the deploys on the service page before trying again'
 		);
+		if (!stale) return;
+		await onchanged();
+		await tick();
+		if (db.undo_to) await undo(stale);
 	}
 </script>
 
@@ -254,7 +265,7 @@
 				<p>The volume of version {db.undo_to} is kept.</p>
 				{@render lines(db.undo_notes ?? [], 'up-since')}
 				<p id="up-first" class="hint">No backup is made first.</p>
-				<div class="actions"><button type="button" onclick={undo} aria-describedby="up-since up-first" aria-disabled={busy || queued ? 'true' : undefined}>Go to version {db.undo_to}</button></div>
+				<div class="actions"><button type="button" onclick={() => undo()} aria-describedby="up-since up-first" aria-disabled={busy || queued ? 'true' : undefined}>Go to version {db.undo_to}</button></div>
 			{/if}
 		{/if}
 
