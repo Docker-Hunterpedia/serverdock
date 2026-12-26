@@ -1131,3 +1131,27 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		else expect(traffic!.y).toBeLessThan(container!.y);
 	});
 });
+
+test.describe('Service detail: a push that was not deployed', () => {
+	const notice = (page: Page) => page.getByTestId('refused-push');
+	const api = (over: Record<string, unknown> = {}) =>
+		serviceFixture({ project: 'shop', name: 'api', refused_push: { at: '2026-12-26T14:02:11.000Z', commit: 'abcdef0123456789' }, ...over });
+
+	test('says when and which commit, and Deploy asks as the Deploy button does', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, api(), [deployFixture({ number: 1, active: true, was_live: true })]);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		await expect(notice(page)).toContainText('A push from 2026-12-26 14:02 UTC was not deployed (commit abcdef0).');
+		await expectNoAxeViolations(page, 'refused push');
+		await notice(page).getByRole('button', { name: 'Deploy what was pushed' }).click();
+		await expect(dialog(page, 'Deploy shop/api')).toBeVisible();
+	});
+
+	test('a moved app says it without a Deploy, and without the commit a push did not name', async ({ page, server, admin }) => {
+		await mockServiceDetail(page, api({ state: 'moved', refused_push: { at: '2026-12-26T14:02:11.000Z' } }), []);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		await expect(notice(page)).toHaveText(/A push from 2026-12-26 14:02 UTC was not deployed\.$/);
+		await expect(notice(page).getByRole('button')).toHaveCount(0);
+	});
+});

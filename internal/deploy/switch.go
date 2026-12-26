@@ -399,6 +399,9 @@ func (rn *run) commitTx(ctx context.Context) error {
 		}
 		// A version that goes live ends the hold: for a held app only a signed-in administrator
 		// could queue it (RestoreRefusal).
+		if err := clearRefusedPush(ctx, tx, rn.svc.id); err != nil {
+			return err
+		}
 		if err := endRestoreHold(ctx, tx, rn.svc.id); err != nil {
 			return err
 		}

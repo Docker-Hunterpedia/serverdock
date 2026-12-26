@@ -2792,6 +2792,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/moves.back_plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What going back would leave behind and what blocks it. It changes nothing. */
+        post: operations["moves.back_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/moves.go_back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a moved app back to the server it came from: the old version is deployed there on its kept data. What was changed on the new server since the move stays there. */
+        post: operations["moves.go_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/moves.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The moves of apps between servers, newest first. */
+        post: operations["moves.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/moves.move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move an app to another server: a new app is made there, the old one is stopped, its volumes are copied, and the new one takes over. The old volumes are kept. */
+        post: operations["moves.move"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/moves.plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What moving an app to another server would do and what blocks it. It changes nothing. */
+        post: operations["moves.plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/netdata.refresh": {
         parameters: {
             query?: never;
@@ -3625,6 +3710,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/services.confirm_restored": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** After a state restore: say that these apps, which were not running then, may run again. A stopped one is started. Make sure first that none of them was moved to another server meanwhile. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["services.confirm_restored"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/services.create": {
         parameters: {
             query?: never;
@@ -4263,7 +4365,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit or missing), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call. */
+        /** A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit, missing or kept_for_going_back), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call. */
         post: operations["services.versions"];
         delete?: never;
         options?: never;
@@ -11038,6 +11140,136 @@ export interface components {
             }[];
             note?: string;
         };
+        MovesBackPlanInput: {
+            /** @description <project>/<service>: the moved app, or the one it was moved from */
+            service: string;
+        };
+        MovesBackPlanOutput: {
+            blocks: string[];
+            /** @description the server that is left */
+            from?: string;
+            move?: number;
+            /** @description the app that is left */
+            moved?: string;
+            /** @description to be shown before the confirmation */
+            notes: string[];
+            /** @description nothing blocks it */
+            ready: boolean;
+            /** @description the app that gets the traffic back */
+            service?: string;
+            /** @description what moves.go_back needs in accept, by key */
+            ticks: {
+                key: string;
+                text: string;
+            }[];
+            /** @description the server it goes back to */
+            to?: string;
+        };
+        MovesGoBackInput: {
+            /** @description the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now */
+            accept?: string[];
+            /** @description <project>/<service>: the moved app, or the one it was moved from */
+            service: string;
+        };
+        MovesGoBackOutput: {
+            deploy: number;
+            job: number;
+            move: number;
+            notice: string;
+            /** @description the app that gets the traffic back: follow its deploy */
+            service: string;
+        };
+        MovesListInput: Record<string, never>;
+        MovesListOutput: {
+            moves: {
+                bytes?: number;
+                created_at: string;
+                /** @description <project>/<service> of the app it was moved from, as it is called now; empty when it is deleted */
+                from: string;
+                from_server: string;
+                from_service_id?: number;
+                /** @description history: the name when the move started. Never name an app by it */
+                from_was: string;
+                id: number;
+                /** @description which of the two apps has a live version now */
+                live?: string;
+                mode: string;
+                reason?: string;
+                /** @description restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone */
+                reason_code?: string;
+                state: string;
+                /** @description what a move or way back that runs is waiting for, such as a server */
+                step?: string;
+                /** @description when the old app was stopped for the copy */
+                stopped_at?: string;
+                /** @description the same for the app it was moved to */
+                to: string;
+                to_server: string;
+                to_service_id?: number;
+                to_was: string;
+                /** @description when the new app was switched to */
+                up_at?: string;
+            }[];
+        };
+        MovesMoveInput: {
+            /** @description the keys of the ticks that the plan asks for */
+            accept?: string[];
+            /** @description the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move */
+            keep_name?: boolean;
+            /** @description give up and go on as before after this many minutes of outage (1 to 360, default 30) */
+            max_down_min?: number;
+            /** @description the new project's name; one is chosen when absent */
+            project?: string;
+            /** @description the server to move to; "local" is this one */
+            server: string;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        MovesMoveOutput: {
+            deploy: number;
+            job: number;
+            move: number;
+            /** @description the new app: follow its deploy like any other */
+            service: string;
+        };
+        MovesPlanInput: {
+            /** @description the keys of the ticks that the plan asks for */
+            accept?: string[];
+            /** @description the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move */
+            keep_name?: boolean;
+            /** @description give up and go on as before after this many minutes of outage (1 to 360, default 30) */
+            max_down_min?: number;
+            /** @description the new project's name; one is chosen when absent */
+            project?: string;
+            /** @description the server to move to; "local" is this one */
+            server: string;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        MovesPlanOutput: {
+            blocks: string[];
+            /** @description this takes the last app of the project with it, so keep_name is possible */
+            can_keep_name: boolean;
+            /** @description the server it runs on */
+            from: string;
+            /** @description how the new server gets the image */
+            image: string;
+            outage: string;
+            /** @description the project the app will be in */
+            project: string;
+            /** @description nothing blocks it */
+            ready: boolean;
+            service: string;
+            /** @description what stays behind */
+            stays: string[];
+            ticks: {
+                key: string;
+                text: string;
+            }[];
+            to: string;
+            /** @description the volumes whose contents are copied */
+            volumes: string[];
+        };
         NetdataRefreshInput: {
             /** @description tor, country or hosting (hosting networks and Bing) */
             kind: string;
@@ -12821,6 +13053,13 @@ export interface components {
             /** @description the live version's file, for administrators only */
             text?: string;
         };
+        ServicesConfirmRestoredInput: {
+            /** @description the apps to confirm, each <project>/<service>, at most 200 */
+            services: string[];
+        };
+        ServicesConfirmRestoredOutput: {
+            confirmed: string[];
+        };
         ServicesCreateInput: {
             container_port?: number | null;
             /** @description true queues the service's first deploy right after it is created */
@@ -13183,6 +13422,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -13218,6 +13459,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -13229,6 +13477,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -13268,7 +13518,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -13735,6 +13985,8 @@ export interface components {
             memory_mb?: number;
             /** @description not_available for a service on another server: CPU and memory are not read from it yet */
             metrics?: string;
+            /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+            move_left?: string;
             name: string;
             needs_attention?: string;
             /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -13770,6 +14022,13 @@ export interface components {
             protected?: boolean;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
+            /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+            refused_push?: {
+                /** @description when the newest such push arrived */
+                at: string;
+                /** @description the commit it named; left out when it named none */
+                commit?: string;
+            } | null;
             /** @description the saved copies of the web process; left out when it is 1 */
             replicas?: number;
             /** @description set while a restart of several containers runs */
@@ -13781,6 +14040,8 @@ export interface components {
             } | null;
             /** @description about how many seconds a restart of several containers takes, one at a time */
             restart_estimate_s?: number;
+            /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+            restore_held?: boolean;
             /** @description set when the proxy could not open the public port */
             route_error?: string;
             /** @description false until the first container list has finished: no app route is served before that */
@@ -13820,7 +14081,7 @@ export interface components {
             server_status?: string;
             /** @description <project>/<service>: the name every service action takes */
             service: string;
-            /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+            /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
             state: string;
             /** @description how many seconds ago that last state was read (the server's last check) */
             state_age_s?: number | null;
@@ -14114,6 +14375,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -14149,6 +14412,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -14160,6 +14430,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -14199,7 +14471,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -14627,6 +14899,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -14662,6 +14936,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -14673,6 +14954,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -14712,7 +14995,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -15130,6 +15413,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -15165,6 +15450,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -15176,6 +15468,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -15215,7 +15509,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -15598,6 +15892,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -15633,6 +15929,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -15644,6 +15947,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -15683,7 +15988,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -16027,6 +16332,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -16062,6 +16369,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -16073,6 +16387,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -16112,7 +16428,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -16525,6 +16841,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -16560,6 +16878,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -16571,6 +16896,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -16610,7 +16937,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -16938,6 +17265,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -16973,6 +17302,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -16984,6 +17320,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -17023,7 +17361,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -17394,6 +17732,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -17429,6 +17769,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -17440,6 +17787,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -17479,7 +17828,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -17831,6 +18180,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -17866,6 +18217,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -17877,6 +18235,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -17916,7 +18276,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -18242,6 +18602,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -18277,6 +18639,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -18288,6 +18657,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -18327,7 +18698,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -18655,6 +19026,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -18690,6 +19063,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -18701,6 +19081,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -18740,7 +19122,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -19076,6 +19458,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -19111,6 +19495,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -19122,6 +19513,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -19161,7 +19554,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -19530,6 +19923,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -19565,6 +19960,13 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -19576,6 +19978,8 @@ export interface components {
                 } | null;
                 /** @description about how many seconds a restart of several containers takes, one at a time */
                 restart_estimate_s?: number;
+                /** @description ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand */
+                restore_held?: boolean;
                 /** @description set when the proxy could not open the public port */
                 route_error?: string;
                 /** @description false until the first container list has finished: no app route is served before that */
@@ -19615,7 +20019,7 @@ export interface components {
                 server_status?: string;
                 /** @description <project>/<service>: the name every service action takes */
                 service: string;
-                /** @description not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
+                /** @description not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone */
                 state: string;
                 /** @description how many seconds ago that last state was read (the server's last check) */
                 state_age_s?: number | null;
@@ -19668,7 +20072,7 @@ export interface components {
                 last_live_at?: string;
                 /** @description the image's tags, else the reference it was deployed as */
                 refs: string[];
-                /** @description the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target */
+                /** @description the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target, and for every version of an app that was moved */
                 rollback?: string;
                 /** @description how many later deploys ran a command that may have changed the database; a rollback to this version does not undo them. Left out for the live version */
                 schema_ahead?: number;
@@ -19676,7 +20080,7 @@ export interface components {
                 shared_with?: string[];
                 /** @description bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0 */
                 size?: number | null;
-                /** @description live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server) */
+                /** @description live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server); kept_for_going_back (the app was moved, and this is the version that going back deploys) */
                 state: string;
                 why_not?: string;
             }[];
@@ -40274,6 +40678,595 @@ export interface operations {
             };
         };
     };
+    "moves.back_plan": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesBackPlanInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesBackPlanOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.go_back": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesGoBackInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesGoBackOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.move": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesMoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesMoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.plan": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesPlanInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesPlanOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "netdata.refresh": {
         parameters: {
             query?: never;
@@ -45918,6 +46911,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServicesConfigFileOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "services.confirm_restored": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServicesConfirmRestoredInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServicesConfirmRestoredOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
