@@ -108,6 +108,7 @@ Not yet tried against a real Cloudflare account.
 - **`serverdock shield off` and `serverdock shield unban`** switch an app's protection off, or lift a ban, from the command line.
 
 ### Environments and members (plan 0039)
+- **An environment switcher** on an app, a database and a project: move between production, staging and the others, and add one with a suggested name.
 - **Environments.** Give a project a staging, or any other standing environment, with its own variables, secrets, domains, volumes and databases. The panel shows the environments side by side, compares the names of their variables and files, takes in an existing project as an environment and deletes one. From a terminal, `serverdock app envs` lists them and `serverdock app promote` moves a version. [Guide](docs/guides/environments.md).
 - **Promotion between environments** works without an administrator when ServerDock can show that the image is the target's own program; so does a rollback. The panel lists the variables and files the target lacks before you confirm.
 - **`SD_ENV`** is now the environment's name (`production` for every other project). Environments other than production need upgraded agents on enrolled servers.

@@ -12,6 +12,9 @@ export function environmentNameError(name: string): string {
 
 export const projectNameError = (name: string) => (/^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$/.test(name) ? '' : 'Use 1 to 30 lowercase letters, digits or -, starting with a letter and not ending in -.');
 
+/** A preview of a pull request is a project too, but it has its own page: it is not offered as an environment. */
+export const isPreview = (environment: string) => /^pr-[1-9][0-9]*$/.test(environment);
+
 export type ProjectRef = { name: string; environment: string; environment_of: string };
 
 /** The projects that can become an environment of `of`: they stand alone and have no environments of their own. */
@@ -47,3 +50,9 @@ export function onlyChannels(channels: { name: string; projects?: string[] | nul
 
 /** The server's 409 names the API field to send; a person has a button for it. */
 export const withoutApiHint = (message: string) => message.replace(/\.?\s*Send ack_other_image to go on\.?\s*$/, '.');
+
+/** The line under an environment's name; there is no description of its own. */
+export const environmentLine = (name: string) => `${name.charAt(0).toUpperCase()}${name.slice(1)} environment`;
+
+/** The names offered by a button when an environment is added. */
+export const QUICK_NAMES = ['dev', 'staging', 'test'];
