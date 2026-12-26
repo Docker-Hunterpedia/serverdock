@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -29,9 +30,14 @@ func TestADeleteThatDidNotSucceedAsksForASync(t *testing.T) {
 	}
 }
 
-type later []func()
+type later struct {
+	keys  []int64
+	waits []func()
+}
 
-func (l *later) Later(_ int64, do func()) { *l = append(*l, do) }
+func (l *later) Later(key int64, do func()) {
+	l.keys, l.waits = append(l.keys, key), append(l.waits, do)
+}
 
 func TestAFailedDeleteHereIsTriedAgainWhileItIsHeld(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
@@ -40,14 +46,15 @@ func TestAFailedDeleteHereIsTriedAgainWhileItIsHeld(t *testing.T) {
 	retry := func() (bool, error) { h, e := held[0], fails[0]; held, fails = held[1:], fails[1:]; return h, e }
 	var waits later
 	cleanupLaterHere(context.Background(), endedJob(jobs.StateSucceeded), &waits, 1, 2, retry, log)
-	if len(waits) != 0 {
+	if len(waits.waits) != 0 {
 		t.Fatal("a delete that worked is tried again")
 	}
 	cleanupLaterHere(context.Background(), endedJob(jobs.StateFailed), &waits, 1, 2, retry, log)
-	for i := 0; i < len(waits); i++ {
-		waits[i]()
+	for i := 0; i < len(waits.waits); i++ {
+		waits.waits[i]()
 	}
-	if len(waits) != 3 || len(held) != 0 {
-		t.Fatalf("%d waits, %d answers left", len(waits), len(held))
+	// Each under the clean-up's own key, the negative of the service's id.
+	if !slices.Equal(waits.keys, []int64{-2, -2, -2}) || len(held) != 0 {
+		t.Fatalf("waits under %v, %d answers left", waits.keys, len(held))
 	}
 }
