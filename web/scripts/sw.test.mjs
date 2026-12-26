@@ -1,6 +1,7 @@
 // The service worker (plan 0047, 47-E2), run against stand-ins: what it caches, what it answers and what it never does.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
@@ -101,4 +102,15 @@ test('the manifest names icons that are there, in the sizes it says', () => {
 	}
 	assert.deepEqual(m.icons.map((i) => i.purpose ?? 'any'), ['any', 'any', 'maskable']);
 	assert.match(readFileSync(new URL('../src/app.html', import.meta.url), 'utf8'), /<link rel="manifest" href="\/manifest.webmanifest"/);
+});
+
+// A device keeps the offline files until the cache has another name. So a change of one of them needs a new CACHE in
+// sw.js, and then the new name and sum here.
+test('the offline files change only together with the name of the cache', () => {
+	const sum = createHash('sha256');
+	for (const file of ['offline.html', 'offline.css', 'icon-192.png']) sum.update(readFileSync(at(file)));
+	assert.deepEqual(
+		{ cache: source.match(/const CACHE = '([^']+)'/)[1], sha256: sum.digest('hex') },
+		{ cache: 'serverdock-offline-1', sha256: 'cb91c12cda61e4454c35807ff60f070f7110de40c78e1f678cc91a4c61975e90' }
+	);
 });
