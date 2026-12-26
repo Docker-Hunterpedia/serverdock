@@ -38,7 +38,7 @@ func (g *rrig) volumeNames(ref string) []string {
 	if err != nil {
 		g.t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	names := []string{}
 	for rows.Next() {
 		var n string

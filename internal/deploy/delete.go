@@ -162,7 +162,7 @@ func volumesAsSeen(ctx context.Context, tx *sql.Tx, service int64, seen []string
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var now []string
 	for rows.Next() {
 		var n string
