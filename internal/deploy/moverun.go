@@ -861,7 +861,7 @@ func (r *Runner) moveRuns(ctx context.Context, m openMove) error {
 		JOIN services s ON s.id = a.from_service_id JOIN projects p ON p.id = s.project_id WHERE a.id = ?`, m.id).Scan(&app, &server, &mode, &keep); err != nil {
 		return err
 	}
-	judge := &svcDeps{ServiceDeps: ServiceDeps{DB: r.cfg.DB}}
+	judge := &svcDeps{ServiceDeps: ServiceDeps{DB: r.cfg.DB, Box: r.cfg.Box}}
 	out, _, err := judge.judgeMove(ctx, r.cfg.DB.R, MoveIn{Service: app, Server: serverShown(server), Mode: mode}, m.id)
 	if err != nil {
 		return err

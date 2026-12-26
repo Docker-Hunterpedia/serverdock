@@ -224,7 +224,7 @@ type moveQuerier interface {
 // it that the database knows. own is the move that asks again from its own job (0: none).
 func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own int64) (MovePlanOut, moveSubject, error) {
 	out := MovePlanOut{Service: in.Service, Blocks: []string{}, Ticks: []MoveTick{}, Volumes: []string{}, Stays: []string{
-		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules"}}
+		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules", "the token for commit statuses"}}
 	var s moveSubject
 	block := func(format string, a ...any) { out.Blocks = append(out.Blocks, fmt.Sprintf(format, a...)) }
 	s.mode, s.secrets = in.mode(), cmp.Or(in.Secrets, CloneCopySecrets)
