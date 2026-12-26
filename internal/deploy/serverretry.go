@@ -58,6 +58,14 @@ func (ss *ServerSync) arm(name string, stuck bool) {
 	}
 	ss.asks++
 	r.asked = ss.asks // a sync that is running now may have passed what this is about
+	// A new trouble, of this app or another, starts at the short waits, and so does the count
+	// towards the hourly one: that count is the server's, not the app's.
+	if !stuck && r.kept > 0 {
+		r.kept = 0
+		if r.slow {
+			r.tries = 0
+		}
+	}
 	if r.timer != nil {
 		// A new trouble is not left to the long wait of an old one.
 		if stuck || !r.slow {

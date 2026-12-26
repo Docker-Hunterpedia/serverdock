@@ -660,11 +660,15 @@ func (rc *Reconciler) tellContainer(ctx context.Context, c Container) {
 	rc.cfg.OnContainer(c.Service, c.Deploy, c.State, live)
 }
 
+// leftOpen notes a change that was not made.
+func (rc *Reconciler) leftOpen(what string) {
+	rc.retryMu.Lock() // containers are removed several at a time
+	defer rc.retryMu.Unlock()
+	rc.undone = cmp.Or(rc.undone, what)
+}
+
 // routeErr logs a route apply error that is not "not yet": Routes marks itself stale
 // and the next apply sends again, so an event never needs to retry by itself.
-// leftOpen notes a change that was not made.
-func (rc *Reconciler) leftOpen(what string) { rc.undone = cmp.Or(rc.undone, what) }
-
 func (rc *Reconciler) routeErr(err error) {
 	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
 		rc.cfg.Log.Warn("the app routes could not be applied after a container event", "err", err.Error())

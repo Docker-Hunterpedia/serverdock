@@ -1799,15 +1799,15 @@ func TestAStuckHelperIsTriedUntilItGoes(t *testing.T) {
 	}
 }
 
-// The wait doubles and stops at ten times the first one.
+// The wait doubles and stops at an hour.
 func TestHelperRetryWait(t *testing.T) {
 	var got []time.Duration
 	d := time.Duration(0)
-	for range 6 {
+	for range 8 {
 		d = nextHelperRetry(d)
 		got = append(got, d/helperRetryAfter)
 	}
-	if !slices.Equal(got, []time.Duration{1, 2, 4, 8, 10, 10}) {
+	if !slices.Equal(got, []time.Duration{1, 2, 4, 8, 16, 32, 60, 60}) {
 		t.Fatal(got)
 	}
 }
@@ -1849,5 +1849,93 @@ func TestAFailedRemovalOrStartHereIsTriedAgain(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func shortRetry(t *testing.T, d time.Duration) {
+	old := helperRetryAfter
+	helperRetryAfter = d
+	t.Cleanup(func() { helperRetryAfter = old })
+}
+
+func (g *recRig) retryOf(key int64) *helperRetry {
+	g.rec.retryMu.Lock()
+	defer g.rec.retryMu.Unlock()
+	return g.rec.retries[key]
+}
+
+// The clean-up of a failed move waits under its own key: a wait about a container of the same
+// app does not swallow it.
+func TestACleanUpDoesNotShareTheContainersWait(t *testing.T) {
+	shortRetry(t, 20*time.Millisecond)
+	g := newRecRig(t, nil)
+	g.rec.retryLater(g.svc)
+	var ran atomic.Bool
+	g.rec.Later(-g.svc, func() { ran.Store(true) })
+	eventually(t, "the clean-up is never asked for again", ran.Load)
+}
+
+// Removals that fail side by side (-race) are tried until they work, and the wait is then
+// forgotten, so the app's next trouble starts at the first one.
+func TestFailedRemovalsAreTriedAgainAndThenForgotten(t *testing.T) {
+	shortRetry(t, 20*time.Millisecond)
+	g := newRecRig(t, nil)
+	g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	failed := addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3")
+	a, b := g.put(g.svc, failed, 1, "10.250.0.3", true), g.put(g.svc, failed, 2, "10.250.0.4", true)
+	var n atomic.Int32
+	g.ops.stopErrFn = func(id string) error {
+		if (id == a || id == b) && n.Add(1) <= 4 {
+			return errors.New("Docker did not answer")
+		}
+		return nil
+	}
+	g.run()
+	g.waitUp()
+	eventually(t, "not removed", func() bool { return !g.exists(a) && !g.exists(b) })
+	eventually(t, "the wait is kept", func() bool { return g.retryOf(g.svc) == nil })
+}
+
+// Routes that fail once after a job, with the events stream up: the look is repeated, so the
+// stopped live version is started once the proxy answers.
+func TestAFailedRouteApplyHereIsTriedAgain(t *testing.T) {
+	shortRetry(t, 30*time.Millisecond)
+	g := newRecRig(t, nil)
+	g.expose(g.svc, 8000)
+	_, live := g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	g.run()
+	g.waitUp()
+	g.ops.mu.Lock()
+	g.ops.cs[live].running = false
+	g.ops.mu.Unlock()
+	fail := func(err error) { g.px.mu.Lock(); g.px.fail = err; g.px.mu.Unlock() }
+	fail(errors.New("timed out"))
+	g.rec.ResyncService(g.svc)
+	eventually(t, "nothing is due", func() bool { return g.retryOf(g.svc) != nil })
+	fail(nil)
+	eventually(t, "the live version stays stopped", func() bool { return g.runningC(live) })
+}
+
+// A due retry starts nothing that a job or a restore's hold keeps down.
+func TestADueRetryLeavesAHeldOrBusyAppDown(t *testing.T) {
+	shortRetry(t, 20*time.Millisecond)
+	g := newRecRig(t, nil)
+	_, live := g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	g.run()
+	g.waitUp()
+	mustExec(t, g.st, `INSERT INTO jobs(id, kind, state, lock_key, timeout_s, payload_json, actor_kind, actor_id, actor_blob, enqueued_at, created_at, run_after)
+		VALUES (77, 'volume_backup', 'running', ?, 60, '{}', 'user', '1', '{}', 'x', 'x', 'x')`, jobs.LockKey(g.svc))
+	g.ops.mu.Lock()
+	g.ops.cs[live].running = false
+	g.ops.mu.Unlock()
+	for _, then := range []string{`UPDATE jobs SET state = 'succeeded'; UPDATE services SET restore_hold = 1`, ``} {
+		g.rec.retryLater(g.svc)
+		time.Sleep(200 * time.Millisecond)
+		if g.runningC(live) {
+			t.Fatal("started while a job or a hold keeps it down")
+		}
+		if then != "" {
+			mustExec(t, g.st, then)
+		}
 	}
 }

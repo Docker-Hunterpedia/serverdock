@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"testing"
 
@@ -34,8 +35,9 @@ func (l *later) Later(_ int64, do func()) { *l = append(*l, do) }
 
 func TestAFailedDeleteHereIsTriedAgainWhileItIsHeld(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
-	held := []bool{true, false}
-	retry := func() (bool, error) { h := held[0]; held = held[1:]; return h, nil }
+	held := []bool{true, false, false}
+	fails := []error{nil, errors.New("database is locked"), nil}
+	retry := func() (bool, error) { h, e := held[0], fails[0]; held, fails = held[1:], fails[1:]; return h, e }
 	var waits later
 	cleanupLaterHere(context.Background(), endedJob(jobs.StateSucceeded), &waits, 1, 2, retry, log)
 	if len(waits) != 0 {
@@ -45,7 +47,7 @@ func TestAFailedDeleteHereIsTriedAgainWhileItIsHeld(t *testing.T) {
 	for i := 0; i < len(waits); i++ {
 		waits[i]()
 	}
-	if len(waits) != 2 || len(held) != 0 {
+	if len(waits) != 3 || len(held) != 0 {
 		t.Fatalf("%d waits, %d answers left", len(waits), len(held))
 	}
 }

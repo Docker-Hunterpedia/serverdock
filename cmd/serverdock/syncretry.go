@@ -35,9 +35,9 @@ func cleanupLaterHere(ctx context.Context, store interface {
 		if err != nil {
 			log.Warn("what a failed move left on this server is not removed yet", "err", err.Error())
 		}
-		if held {
-			rec.Later(service, again)
+		if held || err != nil {
+			rec.Later(-service, again) // not the wait of its containers
 		}
 	}
-	rec.Later(service, again)
+	rec.Later(-service, again) // not the wait of its containers
 }

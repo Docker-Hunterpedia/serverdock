@@ -339,7 +339,12 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 	unlock, ok := rc.cfg.Locks.TryLock(service)
 	if !ok {
 		rc.lateBusy(service)
-		return nil // another job holds it: that job's own resync follows
+		// Another job holds it: that job's own resync follows. On an enrolled server the
+		// holder can be the sync, with an older list, so it is looked at once more.
+		if rc.cfg.Server != "" {
+			rc.leftOpen("settling an app that was busy")
+		}
+		return nil
 	}
 	if rc.cfg.Server == "" { // deferred first, so it runs when the lock is free again
 		defer func() {
@@ -373,6 +378,7 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 			return ctx.Err()
 		default:
 			rc.leftOpen("applying the app routes")
+			rc.retryLater(service)
 			rc.cfg.Log.Warn("the app routes could not be applied after a service resync; nothing is removed or started yet", "service", service, "err", err.Error())
 		}
 	} else {
@@ -501,6 +507,7 @@ func (p *pass) finishLocked(sv *rsvc) {
 		}
 		return
 	}
+	defer rc.settled(sv.id)
 	if !p.orphans(sv, mine, nil) {
 		return // another version may still run: the active container is not started
 	}
@@ -650,6 +657,7 @@ func (p *pass) confirmRoutes(sv *rsvc) bool {
 		return true
 	}
 	rc.leftOpen("applying the app routes")
+	rc.retryLater(sv.id)
 	rc.cfg.Log.Warn("the proxy did not confirm the routes, so no container is removed yet", "service", sv.id, "err", err.Error())
 	return false
 }
@@ -798,11 +806,11 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 }
 
 // helperRetryAfter is the first wait before a helper that could not be removed is tried again;
-// each next one is twice as long, up to ten times it (a variable so a test can shorten it).
+// each next one is twice as long, up to an hour (a variable so a test can shorten it).
 var helperRetryAfter = time.Minute
 
 func nextHelperRetry(last time.Duration) time.Duration {
-	return min(max(2*last, helperRetryAfter), 10*helperRetryAfter)
+	return min(max(2*last, helperRetryAfter), 60*helperRetryAfter)
 }
 
 // helperRetry is one service whose helper is stuck.
@@ -847,17 +855,20 @@ func (rc *Reconciler) Later(service int64, do func()) {
 	})
 }
 
-// helperWent forgets the waits of a service whose helpers are gone.
-func (rc *Reconciler) helperWent(service int64) {
+// settled forgets the waits of a service that was looked at and asked for no other look.
+func (rc *Reconciler) settled(service int64) {
 	rc.retryMu.Lock()
 	defer rc.retryMu.Unlock()
-	delete(rc.retries, service)
+	if r := rc.retries[service]; r != nil && !r.armed {
+		delete(rc.retries, service)
+	}
 }
 
 func (rc *Reconciler) routeAfterStart(ctx context.Context, c Container) {
 	err := rc.cfg.Routes.SetContainer(ctx, c)
 	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
 		rc.leftOpen("applying the app routes")
+		rc.retryLater(c.Service)
 	}
 	rc.routeErr(err)
 }
@@ -888,7 +899,6 @@ func (p *pass) start(sv *rsvc) (ok, blocked bool) {
 		p.rc.cfg.Log.Warn("a stopped container could not be started; the next resync tries again", "service", sv.id, "err", agent.CleanText(err.Error(), 200))
 		return false, false
 	}
-	p.rc.helperWent(sv.id)
 	return true, false
 }
 

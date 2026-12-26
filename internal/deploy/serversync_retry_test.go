@@ -9,6 +9,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -333,12 +334,18 @@ func TestWhatStaysUndoneSlowsToOnceAnHour(t *testing.T) {
 		t.Error(r.wait)
 	}
 	g.ss.mu.Unlock()
-	g.ss.Unsettled("web1") // something new: not in an hour
-	g.ss.mu.Lock()
-	if r := g.ss.retries["web1"]; r.wait != time.Minute {
-		t.Error("a new trouble waits", r.wait)
+	// Something new, of another app say: not in an hour, and its own few tries after it.
+	if d := fire(g.ss.Unsettled); d != time.Minute {
+		t.Error("a new trouble waits", d)
 	}
-	g.ss.mu.Unlock()
+	for i := range stuckTries {
+		if d := fire(g.ss.stuck); d != time.Minute {
+			t.Fatal("after a new trouble", i, d)
+		}
+	}
+	if d := fire(g.ss.stuck); d != retrySlow {
+		t.Error(d)
+	}
 	g.ss.Forget("web1")
 }
 
@@ -490,5 +497,89 @@ func TestWhatAJobCannotSettleItselfIsSettledAfterIt(t *testing.T) {
 				return g.box.find(ctrID(2)) == nil && g.box.find(ctrID(1)).state == "running"
 			})
 		})
+	}
+}
+
+// Each failed apply of the routes, wherever it happens, keeps the server due: the proxy takes
+// the first calls and fails from then on. A domain is added as it takes one, so that the next
+// apply has something to send.
+func TestAFailedRouteApplyAnywhereKeepsTheServerDue(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		good  int32 // the applies that still work after things are set up
+		state string
+		old   bool // a container of a failed version is beside the live one
+		sync  bool // a whole sync, not the settling after a job
+	}{
+		{name: "settling an app after a job", good: 0, state: "exited"},
+		{name: "after an app was started", good: 1, state: "exited"},
+		{name: "confirming before a removal", good: 1, state: "running", old: true},
+		{name: "the latest routes of a sync", good: 1, state: "running", sync: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := certRig(t)
+			g.ss.cfg.RetryDelays = []time.Duration{time.Hour}
+			var good atomic.Int32
+			good.Store(1 << 20)
+			var change atomic.Bool
+			apply := g.box.handlers()[agent.OpProxyApply]
+			g.box.extra = map[string]agent.Handler{agent.OpProxyApply: func(ctx context.Context, raw json.RawMessage, o *agent.Out) (any, error) {
+				if good.Add(-1) < 0 {
+					return nil, &agent.OpError{Code: agent.CodeDocker, Msg: "the proxy did not answer"}
+				}
+				if change.CompareAndSwap(true, false) {
+					if _, err := g.DB.W.Exec(`INSERT INTO domains(name, kind, service_id, created_at) SELECT 'two.example.org', 'app', id, 'x' FROM services`); err != nil {
+						return nil, err
+					}
+				}
+				return apply(ctx, raw, o)
+			}}
+			var svc int64
+			if err := g.DB.R.QueryRow(`SELECT id FROM services`).Scan(&svc); err != nil {
+				t.Fatal(err)
+			}
+			g.start(t, "web1")
+			if g.waiting() {
+				t.Fatal("due before anything failed")
+			}
+			g.box.mu.Lock()
+			g.box.find(ctrID(1)).state = c.state
+			g.box.mu.Unlock()
+			if c.old {
+				g.addCtr(fakeCtr{id: ctrID(2), svc: svc, dep: g.deploy2(t, svc, "failed", false), att: 1, state: "running"})
+				// So that the settling has something to send before the removal asks to confirm.
+				mustExec(t, g.DB, `INSERT INTO domains(name, kind, service_id, created_at) VALUES ('one.example.org', 'app', ?, 'x')`, svc)
+			}
+			good.Store(c.good)
+			change.Store(c.good > 0)
+			if c.sync {
+				if _, err := g.ss.CheckNow(context.Background(), "web1"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				g.ss.AfterJob(context.Background(), "web1", svc)
+			}
+			if !g.waiting() {
+				t.Fatal("a failed apply is forgotten")
+			}
+		})
+	}
+}
+
+// The app's lock is taken when its job's settling comes: on an enrolled server it is looked at
+// again, since the holder may be a sync with an older list.
+func TestASettlingThatFindsTheLockTakenIsNotForgotten(t *testing.T) {
+	g := newSyncRig(t)
+	g.ss.cfg.RetryDelays = []time.Duration{time.Hour}
+	svc := g.service(t, "web1", "shop", "api")
+	g.start(t, "web1")
+	unlock, err := g.ss.cfg.Locks.Lock(context.Background(), svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	g.ss.AfterJob(context.Background(), "web1", svc)
+	if !g.waiting() {
+		t.Fatal("nothing is due")
 	}
 }
