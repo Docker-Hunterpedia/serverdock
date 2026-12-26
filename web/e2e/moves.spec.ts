@@ -41,7 +41,7 @@ test('from Settings: the plan as the server gives it, every tick, the typed name
 	await page.route('**/api/v1/actions/moves.plan', (r) => {
 		const input = r.request().postDataJSON() as Record<string, unknown>;
 		planned.push(input);
-		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: plan(input.keep_name ? { ticks: [] , blocks: ['a job of one of the two projects is running'], ready: false } : {}) }) });
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: plan({ goes: ['the token for commit statuses (it comes back when you go back)'], ...(input.keep_name ? { ticks: [], blocks: ['a job of one of the two projects is running'], ready: false } : {}) }) }) });
 	});
 	const moved: { body: unknown; confirm: string | undefined }[] = [];
 	await page.route('**/api/v1/actions/moves.move', (r) => {
@@ -60,6 +60,7 @@ test('from Settings: the plan as the server gives it, every tick, the typed name
 	await page.getByRole('button', { name: 'Show the plan' }).click();
 	const card = page.getByTestId('move-plan');
 	await expect(card).toContainText('The new app is shop-2/api.');
+	await expect(card.getByTestId('move-goes')).toHaveText('the token for commit statuses (it comes back when you go back)');
 	await expect(card).toContainText('data: 3.2 GB');
 	await expect(card).toContainText('cache: ◌ size not read');
 	await expect(card).toContainText('Free on web-2: 40 GB.');
