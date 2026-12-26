@@ -138,6 +138,7 @@ func (rn *run) ensureVolume(ctx context.Context, short, part, docker string) *fa
 		if made {
 			err = rn.r.cfg.Ops.VolumeMustExist(ctx, docker, rn.svc.id)
 		} else if err = rn.r.cfg.Ops.VolumeCreateNew(ctx, docker, rn.svc.id); err == nil {
+			pausePoint("move_volume:made") // there, and not yet recorded as the move's own
 			if _, err := rn.r.cfg.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE spare_volumes SET state = 'ready', since = ? WHERE service_id = ? AND volume = ? AND reason = 'move' AND state = 'filling'`,
 				jobs.FormatTime(time.Now()), rn.svc.id, short); err != nil {
 				return rn.dbFailure(ctx, err)

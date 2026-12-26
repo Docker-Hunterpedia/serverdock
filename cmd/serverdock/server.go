@@ -683,6 +683,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 
 	// cpCtx bounds the control plane (HTTP servers); it outlives the agent.
+	// A retried server sync that is running is waited for, after its context has ended.
+	waitSyncs := func() {}
+	defer func() { waitSyncs() }()
 	cpCtx, cpCancel := context.WithCancel(context.Background())
 	defer cpCancel()
 	// The agent, and Caddy with it, ends with ctx. With a terminal open it waits a moment
@@ -882,6 +885,22 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				log.Warn("a finished job's server could not be read; its service is not settled now", "job", j.ID, "err", agent.CleanText(err.Error(), 120))
 			case srv.Local:
 				rec.ResyncService(svc)
+				if j.Kind == jobs.KindServiceDelete {
+					// Plan 0046: what a failed move left here is queued again, also while the
+					// events stream stays up and so no full resync asks.
+					cleanupLaterHere(context.Background(), jobStore, rec, j.ID, svc, func() (bool, error) {
+						if cpCtx.Err() != nil {
+							return false, nil
+						}
+						return deploy.RetryMoveCleanup(cpCtx, st, moveSched, "")
+					}, log)
+				}
+			case j.Kind == jobs.KindServiceDelete:
+				// Plan 0046: what a failed move left is queued again after the server's next good
+				// sync (OnSynced), which nothing else would ask for while its agent stays connected.
+				if ss := serverSync.Load(); ss != nil {
+					askAfterDelete(context.Background(), jobStore, ss, j.ID, srv.Name)
+				}
 			case j.Kind == jobs.KindVolumeBackup || j.Kind == jobs.KindVolumeBackupScheduled || j.Kind == jobs.KindVolumeRestore:
 				// Plan 0042 B7. Only now: while the job's row says running, a resync starts nothing
 				// of its service. Deploys do this at their own end.
@@ -1285,7 +1304,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			// The names of a moved app that wait for this server, after a disconnect or a
 			// power cut. Apart: this call holds the sync's slot.
 			startMoveSettle(cpCtx, &bg, tr.Hooks.MoveSettle)
-			if err := deploy.RetryMoveCleanup(cpCtx, st, moveSched, server); err != nil {
+			held, err := deploy.RetryMoveCleanup(cpCtx, st, moveSched, server)
+			if held {
+				if ss := serverSync.Load(); ss != nil {
+					ss.LeftOpen(server, cleanupLeftOpen)
+				}
+			}
+			if err != nil {
 				log.Warn("what a failed move left on a server is not removed yet", "server", server, "err", err.Error())
 			}
 			if p := previewsLate.Load(); p != nil {
@@ -1296,7 +1321,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			if g := guardSync.Load(); g != nil {
 				g.AfterSync(ctx, server)
 			}
-		}, Stopping: func() bool { return cpCtx.Err() != nil }, Log: log})
+		}, Stopping: func() bool { return cpCtx.Err() != nil }, Life: cpCtx, Log: log})
+	waitSyncs = ss.Wait
 	serverSync.Store(ss)
 	afterAutoUpdate := func(context.Context) {} // set below, once the housekeeping that queues the next update exists
 	deploy.RegisterRestartActions(reg, restartWatch)
@@ -1326,7 +1352,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			resynced(ctx)
 		}
 		settleLostMoves(ctx)
-		if err := deploy.RetryMoveCleanup(ctx, st, moveSched, ""); err != nil {
+		if _, err := deploy.RetryMoveCleanup(ctx, st, moveSched, ""); err != nil {
 			log.Warn("what a failed move left on this server is not removed yet", "err", err.Error())
 		}
 	}
