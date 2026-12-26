@@ -1,7 +1,7 @@
 import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
 import { mockAction, mockServiceDetail, serviceFixture } from './seed';
 import { mockDomains } from './domains-helpers';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 
 // Plan 0046 G: the internal CA on Settings > Certificates and on a private domain. All answers
 // are mocked.
@@ -16,8 +16,9 @@ const ca = (over: Record<string, unknown> = {}) => ({ name: 'home', zones: ['cor
 const NOTE = 'A certificate that could not be signed now is signed at the next daily run.';
 const retired = ca({ name: 'old', state: 'retired', fingerprint: 'cd'.repeat(32), names: [NAME, 'nas.corp.internal'] });
 
-const alert = (page: Page) => page.getByRole('alert').filter({ hasText: /\S/ });
-const status = (page: Page) => page.getByRole('status').filter({ hasText: /\S/ });
+const WAITS = 'The internal CA waits for your confirmation.';
+const alert = (page: Page | Locator) => page.getByRole('alert').filter({ hasText: /\S/ });
+const status = (page: Page | Locator) => page.getByRole('status').filter({ hasText: /\S/ });
 const expectNoSidewaysScroll = (page: Page) => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 const ok = (data: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data }) });
 const refusal = (code: string, message: string) => ({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code, message } }) });
@@ -117,7 +118,8 @@ test('an old root: switch the names with one button, and remove it only with the
 	await expect(confirm.getByRole('button', { name: 'Cancel' })).toBeFocused();
 	await confirm.getByRole('button', { name: 'Switch' }).click();
 	await expect(alert(page)).toContainText('Switched 1 of 2. Not switched: nas.corp.internal:');
-	await expect(alert(page)).toBeFocused();
+	// Said in the section itself, under its heading: the page does not jump to its top.
+	await expect(alert(page.getByTestId('internal-ca'))).toBeFocused();
 	expect(switched.map((s) => s.body)).toEqual([{ name: NAME }, { name: 'nas.corp.internal' }]);
 
 	const opener = card.getByRole('button', { name: 'Remove the old root…' });
@@ -138,7 +140,7 @@ test('an old root: switch the names with one button, and remove it only with the
 	await expect(remove).not.toHaveAttribute('aria-disabled', 'true');
 	await remove.click();
 	await expect(status(page)).toContainText('The root of old was removed from the list.');
-	await expect(status(page)).toBeFocused();
+	await expect(status(page.getByTestId('internal-ca'))).toBeFocused();
 	expect(removed).toEqual([{ body: { name: 'old', fingerprint: 'cd'.repeat(32), removed_everywhere: true }, confirm: 'old' }]);
 });
 
@@ -152,6 +154,8 @@ test('a lost key and a server that was enrolled again', async ({ page, server, a
 	await expect(card.getByRole('button', { name: 'Remove the old root…' })).toBeVisible();
 	const held = page.getByTestId('unconfirmed');
 	await expect(held).toContainText('Confirm web-2.');
+	const top = page.getByRole('link', { name: WAITS });
+	await expect(top).toBeVisible();
 	await expect(held).toContainText('It was enrolled on 24 December 2026, 09:30 UTC from 192.0.2.7.');
 	const opener = held.getByRole('button', { name: 'Confirm web-2…' });
 	await opener.click();
@@ -166,6 +170,7 @@ test('a lost key and a server that was enrolled again', async ({ page, server, a
 	await dialog.getByRole('button', { name: 'Confirm web-2' }).click();
 	await expect(alert(page)).toContainText(`Confirmed: web-2. Signed now: ${NAME}. Not signed: nas.corp.internal. ${NOTE}`);
 	await expect(held).toHaveCount(0);
+	await expect(top).toHaveCount(0);
 	expect(confirmed.map((s) => s.body)).toEqual([{ server: 'web-2', enrolled_at: '2026-12-24T09:30:00Z' }]);
 });
 
@@ -177,6 +182,9 @@ test('after a restore the CA is confirmed by its fingerprint before it signs', a
 	await expect(held).toContainText(Array(32).fill('AB').join(' '));
 	await expectNoSidewaysScroll(page);
 	await expectNoAxeViolations(page, 'restored CA');
+	// The top of the page says that something waits further down, and leads there.
+	await page.getByRole('link', { name: WAITS }).click();
+	await expect(page.getByRole('heading', { name: 'Internal CA' })).toBeFocused();
 	const opener = held.getByRole('button', { name: 'Confirm home…' });
 	await opener.click();
 	const dialog = page.getByRole('dialog', { name: 'Is home still the CA your devices trust?' });
@@ -234,6 +242,26 @@ test('a private domain is signed by the internal CA, after a yes to replacing a 
 	await expect(card.getByTestId('ica-use')).toContainText('Signed by the internal CA. It ends on 2027-03-23.');
 	await expect(card).toContainText(REVOKE);
 	await expect(card).not.toContainText(/trusted/i);
+});
+
+test('the question about one domain does not stay open over another', async ({ page, server, admin }) => {
+	const sent = await answer(page, 'domains.use_internal_ca', ok({ domain: domain(), applied: true }));
+	await certificatePage(page, server, admin, domain());
+	const other = 'nas.corp.internal';
+	await mockDomains(page, [domain(), domain({ name: other })]);
+	await page.reload();
+	await page.getByTestId('internal-cert').getByRole('button', { name: 'Use the internal CA…' }).click();
+	const dialog = page.getByRole('dialog', { name: `Use the internal CA for ${NAME}?` });
+	await expect(dialog).toBeVisible();
+	// As Back between two certificate pages does: the page component stays.
+	await page.evaluate((to) => {
+		const a = Object.assign(document.createElement('a'), { href: to });
+		document.body.append(a);
+		a.click();
+	}, `/services/shop/web/domains/${other}/certificate`);
+	await expect(page).toHaveURL(new RegExp(`/domains/${other}/certificate$`));
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	expect(sent).toEqual([]);
 });
 
 test('what was asked for and not installed is said with its reason', async ({ page, server, admin }) => {
