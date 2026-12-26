@@ -155,6 +155,11 @@ func (r *Runner) roomForMove(ctx context.Context, d DataDeploy) (map[string]int6
 	if err := samePins(ctx, r.cfg.DB.R, m); err != nil {
 		return nil, err
 	}
+	if m.from != 0 {
+		if err := r.sameVolumes(ctx, m); err != nil {
+			return nil, err
+		}
+	}
 	vols, err := r.moveVolumes(ctx, m.from)
 	if err != nil || len(vols) == 0 {
 		return nil, err

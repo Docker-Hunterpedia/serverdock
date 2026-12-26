@@ -18578,6 +18578,7 @@
             "type": "string"
           },
           "max_down_min": {
+            "description": "of a move: how long the app may be down",
             "type": "integer"
           },
           "mode": {
@@ -18629,8 +18630,7 @@
           "from_server",
           "to_server",
           "state",
-          "created_at",
-          "max_down_min"
+          "created_at"
         ],
         "type": "object"
       },
@@ -18930,6 +18930,10 @@
             "description": "this takes the last app of the project with it, so keep_name is possible",
             "type": "boolean"
           },
+          "files": {
+            "description": "how many config files the new server will hold",
+            "type": "integer"
+          },
           "free_bytes": {
             "description": "free on the new server's Docker disk",
             "type": [
@@ -18967,6 +18971,10 @@
             "description": "nothing blocks it",
             "type": "boolean"
           },
+          "secrets": {
+            "description": "how many of them are secret",
+            "type": "integer"
+          },
           "service": {
             "type": "string"
           },
@@ -18999,6 +19007,10 @@
           "to": {
             "type": "string"
           },
+          "variables": {
+            "description": "how many variables the new server will hold",
+            "type": "integer"
+          },
           "volume_bytes": {
             "additionalProperties": {
               "type": "integer"
@@ -19028,6 +19040,9 @@
           "image",
           "outage",
           "stays",
+          "variables",
+          "secrets",
+          "files",
           "plan"
         ],
         "type": "object"

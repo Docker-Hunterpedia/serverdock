@@ -59,6 +59,7 @@ func newMoveRig(t *testing.T) *moveRig {
 	mustExec(t, g.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, m.live, m.old)
 	mustExec(t, g.st, `INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at)
 		VALUES (?, 'nightly', '0 1 * * *', 'UTC', '["true"]', 60, 1, 5, 1, 1)`, m.old)
+	m.deployed(t)
 	return m
 }
 
@@ -72,6 +73,32 @@ func (f *fakeOps) ServerInfo(context.Context) (agent.ServerInfoResult, json.RawM
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return agent.ServerInfoResult{DockerRootFreeBytes: f.diskFree, DockerRootTotalBytes: f.diskTotal}, nil, nil
+}
+
+// deployed makes the old app's live version the one its saved settings give.
+func (m *moveRig) deployed(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st}}
+	r, err := d.loadID(ctx, m.old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := loadFrozen(ctx, m.st.R, m.old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := d.snapshotOf(r, r.imageRef, f)
+	raw, err := snap.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A snapshot cannot be changed: the row is written again.
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = NULL WHERE id = ?`, m.old)
+	mustExec(t, m.st, `DELETE FROM deploys WHERE id = ?`, m.live)
+	mustExec(t, m.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, repo_digest, image_id, actor_kind, actor_id, created_at)
+		VALUES (?, ?, 1, 'deploy', ?, 'succeeded', ?, ?, 'user', '1', 'x')`, m.live, m.old, string(raw), moveDigest, "sha256:"+strings.Repeat("d", 64))
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, m.live, m.old)
 }
 
 func (m *moveRig) plan(t *testing.T) MovePlanOut {
@@ -524,6 +551,18 @@ func TestMoveGetAndCancel(t *testing.T) {
 	}
 }
 
+// ended is what the scheduler's done hook does in the server, which this rig has none of.
+func (m *moveRig) ended(t *testing.T) {
+	t.Helper()
+	var job int64
+	if err := m.st.R.QueryRow(`SELECT job_id FROM app_moves`).Scan(&job); err != nil {
+		t.Fatal(err)
+	}
+	if err := SettleMoves(context.Background(), m.st, m.sched, job, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A queued move whose person's jobs are cancelled (the session ended, the account was
 // removed) has failed at once, not only at the next start: its job never runs.
 func TestQueuedMoveEndsWithItsPersonsJobs(t *testing.T) {
@@ -540,6 +579,7 @@ func TestQueuedMoveEndsWithItsPersonsJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	after()
+	m.ended(t)
 	var state string
 	if err := m.st.R.QueryRow(`SELECT state FROM app_moves`).Scan(&state); err != nil || state != "failed" {
 		t.Fatal(state, err)
@@ -580,6 +620,7 @@ func TestQueuedMoveEndsWithItsRevokedSession(t *testing.T) {
 			if err := revoke(m); err != nil {
 				t.Fatal(err)
 			}
+			m.ended(t)
 			var state string
 			if err := m.st.R.QueryRow(`SELECT state FROM app_moves`).Scan(&state); err != nil || state != "failed" {
 				t.Fatal(state, err)
@@ -655,17 +696,8 @@ func TestPullResultTooLongToBeAReference(t *testing.T) {
 func TestMovePlanByThePinnedDigest(t *testing.T) {
 	m := newMoveRig(t)
 	pin := "nginx@sha256:" + strings.Repeat("c", 64)
-	mustExec(t, m.st, `DELETE FROM deploys`)
-	snap := baseSnap()
-	withData("")(&snap)
-	snap.ImageRef = pin
-	raw, err := snap.Marshal()
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustExec(t, m.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, repo_digest, image_id, actor_kind, actor_id, created_at)
-		VALUES (?, ?, 1, 'deploy', ?, 'succeeded', ?, ?, 'user', '1', 'x')`, m.live, m.old, string(raw), moveDigest, "sha256:"+strings.Repeat("d", 64))
-	mustExec(t, m.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, m.live, m.old)
+	mustExec(t, m.st, `UPDATE services SET image_ref = ? WHERE id = ?`, pin, m.old)
+	m.deployed(t)
 	out := m.plan(t)
 	if !out.Ready || len(out.Ticks) != 0 || !strings.Contains(out.Image, strings.Repeat("c", 64)) {
 		t.Fatalf("%+v", out)
@@ -680,9 +712,10 @@ func TestMoveStopsWhenLessThanHalfArrives(t *testing.T) {
 		accept  string
 		refused bool
 	}{
-		"all of it": {8, ``, false},
-		"a part":    {1 << 20, ``, true},
-		"accepted":  {1 << 20, `,"accept":["less_arrived"]`, false},
+		"all of it":        {8, ``, false},
+		"a part":           {64 << 20, ``, true},
+		"too small to say": {1 << 20, ``, false},
+		"accepted":         {64 << 20, `,"accept":["less_arrived"]`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMoveRig(t)
@@ -705,8 +738,15 @@ func TestMoveStopsWhenLessThanHalfArrives(t *testing.T) {
 			other.cfg.Ops, other.cfg.Instance = dst, "bbbbbbbbbbbbbbbb"
 			release, err := m.runner.cfg.Hooks.MoveTransfer(context.Background(), DataDeploy{Job: out.Job, Service: newID, Snapshot: Snapshot{Move: out.Move}, ImageID: testImageID, on: other})
 			release()
-			if (err != nil) != c.refused || c.refused && !strings.Contains(err.Error(), "only 5 bytes arrived of the 1048576") {
+			if (err != nil) != c.refused || c.refused && !strings.Contains(err.Error(), "only 5 bytes arrived of the 67108864") {
 				t.Fatal(err)
+			}
+			// Only after such an end does the next plan offer to take what arrives.
+			mustExec(t, m.st, `UPDATE app_moves SET state = 'failed'`)
+			mustExec(t, m.st, `UPDATE jobs SET state = 'failed'`)
+			offered := slices.ContainsFunc(m.plan(t).Ticks, func(k MoveTick) bool { return k.Key == tickLess })
+			if offered != c.refused {
+				t.Fatal("offered", offered)
 			}
 		})
 	}
@@ -774,5 +814,22 @@ func TestPushDuringAMoveIsShown(t *testing.T) {
 	mustExec(t, m.st, `UPDATE deploys SET created_at = '2999-01-01T00:00:00.000Z' WHERE service_id = 1`)
 	if shown("p/web") != "" || shown("p-2/web") == "" {
 		t.Fatal("not cleared by a deploy")
+	}
+}
+
+// The other apps of a project follow one that moved also after its old app was deleted,
+// which is the usual next step.
+func TestMoveTargetAfterTheOldAppWasDeleted(t *testing.T) {
+	m := newMoveRig(t)
+	m.switched(t)
+	mustExec(t, m.st, `INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at)
+		SELECT 61, project_id, 'api', image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at FROM services WHERE id = ?`, m.old)
+	mustExec(t, m.st, `DELETE FROM services WHERE id = ?`, m.old)
+	got, err := m.invoke(adminActor(), "moves.plan", MoveIn{Service: "p/api", Server: "web2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := got.(MovePlanOut); p.Project != "p-2" || slices.ContainsFunc(p.Blocks, func(b string) bool { return strings.Contains(b, "already exists") }) {
+		t.Fatal(p.Project, p.Blocks)
 	}
 }

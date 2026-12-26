@@ -141,11 +141,13 @@ func TestCopyOfLiveFiles(t *testing.T) {
 	}
 
 	mustExec(t, m.st, `UPDATE service_volumes SET detached_at = 'x'`)
+	m.deployed(t)
 	if p := planned(); !p.Ready || slices.ContainsFunc(p.Ticks, func(k MoveTick) bool { return k.Key == tickLive }) {
 		t.Fatalf("without volumes: %+v", p)
 	}
 
 	mustExec(t, m.st, `INSERT INTO databases(service_id, engine, db_name, db_user, keep, created_at) VALUES (1, 'postgres', 'app', 'app', 7, 'x')`)
+	m.deployed(t)
 	if p := planned(); p.Ready || !strings.Contains(strings.Join(p.Blocks, "; "), "not copied by its files while it runs") {
 		t.Fatalf("%+v", p)
 	}
@@ -224,7 +226,8 @@ func TestCopyRows(t *testing.T) {
 			t.Error(s, "the copy: refused", got)
 		}
 		open := s == "preparing" || s == "running"
-		for ref, refused := range map[string]bool{"p/web": false, "p-2/web": open} {
+		// What a failed one left behind can only be deleted.
+		for ref, refused := range map[string]bool{"p/web": false, "p-2/web": open || s == "failed"} {
 			err := m.reg.Guarded(ctx, "services.env_set", map[string]string{"service": ref})
 			if (err != nil) != refused {
 				t.Error(s, "a change of", ref, err)
@@ -273,6 +276,7 @@ func TestCopyWithoutSecrets(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
+		m.deployed(t)
 		in := theCopy
 		in.Secrets = secrets
 		if _, err := m.copyIt(adminActor(), in); err != nil {
@@ -364,6 +368,7 @@ func TestCopyNamesOnlyKeepsDatabasePasswords(t *testing.T) {
 		"files": []map[string]any{{"path": "/etc/app.conf", "content": "db=" + pw}}}); err != nil {
 		t.Fatal(err)
 	}
+	m.deployed(t)
 	for _, secrets := range []string{"names", "copy"} {
 		res, err := m.reg.Invoke(ctx, adminActor(), "moves.plan", []byte(`{"service":"p/web","server":"web2","mode":"copy","secrets":"`+secrets+`"}`), actions.Options{})
 		if err != nil {
@@ -476,6 +481,8 @@ func TestCopyTransfer(t *testing.T) {
 		"changed meanwhile":  {during: gone, want: "changed since the copy"},
 		"enrolled meanwhile": {during: `UPDATE servers SET cert_serial = '09' WHERE name = 'web2'`, want: "not the machine"},
 		"enrolled before":    {before: `UPDATE servers SET cert_serial = '09' WHERE name = 'web2'`, want: "not the machine"},
+		"volume detached":    {before: `UPDATE service_volumes SET detached_at = 'x' WHERE service_id = 1`, want: "volumes of p/web changed"},
+		"volume added":       {before: `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (1, 'volume', 'more', '/more', 'x')`, want: "volumes of p/web changed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -592,9 +599,59 @@ func TestCopyPlanChanged(t *testing.T) {
 		"files": []map[string]any{{"path": "/etc/key", "content": "k", "secret": true}}}); err != nil {
 		t.Fatal(err)
 	}
+	m.deployed(t)
 	refused("a new secret file", read)
 	read.Plan = m.copyPlan(theCopy)
 	if _, err := m.copyIt(adminActor(), read); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A copy takes the saved settings and the volumes of the live version, so it waits for unsaved
+// ones as a move does. Once queued its settings are its own: the original may be saved again.
+func TestCopyWaitsForDeployedSettings(t *testing.T) {
+	ctx := context.Background()
+	m := newMoveRig(t)
+	save := func(mb int) {
+		mustExec(t, m.st, `UPDATE services SET memory_mb = `+strconv.Itoa(mb)+` WHERE id = ?`, m.old)
+	}
+	save(64)
+	if _, err := m.copyIt(adminActor(), theCopy); err == nil || !strings.Contains(err.Error(), "not deployed") {
+		t.Fatal(err)
+	}
+	m.deployed(t)
+	out, err := m.copyIt(adminActor(), theCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save(128)
+	var newID int64
+	if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves WHERE id = ?`, out.Move).Scan(&newID); err != nil {
+		t.Fatal(err)
+	}
+	open, err := m.runner.moveOfDeploy(ctx, m.st.R, DataDeploy{Job: out.Job, Service: newID, Snapshot: Snapshot{Move: out.Move}}, "preparing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.runner.moveRuns(ctx, open); err != nil {
+		t.Fatal("a save on the original stopped the copy", err)
+	}
+}
+
+// A copy stops nothing, so it gets the six hours a volume copy may take, and says no time
+// the app is down for.
+func TestCopyHasTheLongestTime(t *testing.T) {
+	m := newMoveRig(t)
+	out, err := m.copyIt(adminActor(), theCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored int
+	if err := m.st.R.QueryRow(`SELECT max_hold_min FROM app_moves WHERE id = ?`, out.Move).Scan(&stored); err != nil || stored != 360 {
+		t.Fatal(stored, err)
+	}
+	got, err := m.invoke(adminActor(), "moves.get", MoveRefIn{Move: out.Move})
+	if err != nil || got.(MoveGetOut).MaxDownMin != 0 {
+		t.Fatal(got, err)
 	}
 }

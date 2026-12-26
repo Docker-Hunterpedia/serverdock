@@ -47,16 +47,33 @@ func newBuiltRig(t *testing.T, set ...func(map[string]agent.Handler)) *builtRig 
 	mustExec(t, b.st, `INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, actor_kind, actor_id, created_at, image_tag, source_repo, source_dockerfile, source_dir)
 		SELECT service_id, 1, 'succeeded', 'user', 'main', ?, 'user', '1', 'x', ?, repo_url, dockerfile, context_dir FROM git_sources WHERE service_id = ?`, builtCommit, build.ImageTag(m.old, 1), m.old)
 	mustExec(t, b.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'data', '/data', 'x')`, m.old)
-	snap := baseSnap()
-	withData("")(&snap)
-	snap.ImageRef, snap.ImageID, snap.Commit = build.ImageTag(m.old, 1), "sha256:"+strings.Repeat("a", 64), builtCommit
+	m.redeployed(t)
+	return m
+}
+
+// redeployed makes the live version the one built from builtCommit with the saved settings.
+func (m *builtRig) redeployed(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st}}
+	r, err := d.loadID(ctx, m.old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := loadFrozen(ctx, m.st.R, m.old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := d.snapshotOf(r, build.ImageTag(m.old, 1), f)
+	snap.ImageID, snap.Commit = "sha256:"+strings.Repeat("a", 64), builtCommit
 	raw, err := snap.Marshal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	live := addDeployWithSnap(t, b.st, m.old, 1, "succeeded", nil, string(raw))
-	mustExec(t, b.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, live, m.old)
-	return m
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = NULL WHERE id = ?`, m.old)
+	mustExec(t, m.st, `DELETE FROM deploys WHERE service_id = ?`, m.old)
+	live := addDeployWithSnap(t, m.st, m.old, 1, "succeeded", nil, string(raw))
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, live, m.old)
 }
 
 func (m *builtRig) plan(t *testing.T) MovePlanOut {

@@ -311,6 +311,21 @@ func (c *Cron) Stop(job int64) bool {
 	return ok
 }
 
+// HoldNew lets no run of a service start until release is called, and leaves the ones that
+// run to end.
+func (c *Cron) HoldNew(service int64) (release func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.held[service]++
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.held[service]--; c.held[service] <= 0 {
+			delete(c.held, service)
+		}
+	}
+}
+
 // Hold stops the runs of a service and lets none start until release is called.
 func (c *Cron) Hold(ctx context.Context, service int64) (release func()) {
 	c.mu.Lock()

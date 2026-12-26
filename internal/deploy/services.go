@@ -18,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
@@ -53,6 +54,8 @@ type PortLister interface {
 
 // ServiceDeps are what the service actions need.
 type ServiceDeps struct {
+	// Audit takes the rows about a move itself (RecordMove). Nil: none.
+	Audit audit.Appender
 	// PreviewKit, when set, is filled for previews (plan 0045).
 	PreviewKit *PreviewKit
 	// TemplateResets says which variables a copy of a template's project starts over with,

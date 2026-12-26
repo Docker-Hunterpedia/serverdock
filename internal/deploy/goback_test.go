@@ -135,6 +135,7 @@ func TestGoBackAsksTheNewServerAgain(t *testing.T) {
 		{"ticked, it stops", `,"accept":["server_away"]`, false, jobs.StateSucceeded},
 		{"ticked, it does not", `,"accept":["server_away"]`, true, jobs.StateSucceeded},
 		{"not ticked, it does not", ``, true, jobs.StateFailed},
+		{"ticked, a command runs in it", `,"accept":["server_away"]`, false, jobs.StateSucceeded},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := newMoveRig(t)
@@ -155,6 +156,9 @@ func TestGoBackAsksTheNewServerAgain(t *testing.T) {
 					}
 					return nil
 				}
+			}
+			if strings.Contains(c.name, "command") { // ended, not waited for
+				mustExec(t, m.st, `INSERT INTO task_runs(service_id, kind, state, started_at, command_json) VALUES (?, 'run', 'running', 1, '["true"]')`, newID)
 			}
 			out, err := m.back(adminActor(), `{"service":"p-2/web"`+c.accept+`}`)
 			if err != nil {
@@ -216,11 +220,16 @@ func TestGoBackPlanNamesWhatDiffers(t *testing.T) {
 	}
 	mustExec(t, m.st, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (?, 'guest', 'hash-of-it', 1, 1)`, newID)
 	mustExec(t, m.st, `UPDATE services SET image_ref = 'nginx:2' WHERE id = ?`, newID)
+	mustExec(t, m.st, `UPDATE services SET memory_mb = 256, command_json = '["x"]' WHERE id = ?`, newID)
+	mustExec(t, m.st, `UPDATE cron_jobs SET schedule = '0 2 * * *' WHERE service_id = ?`, newID)
+	mustExec(t, m.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'more', '/more', 'x')`, newID)
+	mustExec(t, m.st, `INSERT INTO path_redirects(service_id, path, target, permanent, created_at) VALUES (?, '/old', '/new', 0, 1)`, newID)
 	out := plan()
 	if len(out.Ticks) != 1 || out.Ticks[0].Key != tickChanged {
 		t.Fatalf("%+v", out)
 	}
-	for _, want := range []string{"variables added: API_KEY", "config files added: /etc/app.conf", "logins added: guest", "the image"} {
+	for _, want := range []string{"variables added: API_KEY", "config files added: /etc/app.conf", "logins added: guest", "the image",
+		"the settings: memory limit, command", "scheduled jobs changed: nightly", "volumes added: more", "redirects added: /old"} {
 		if !strings.Contains(out.Ticks[0].Text, want) {
 			t.Error(want, "is not named:", out.Ticks[0].Text)
 		}

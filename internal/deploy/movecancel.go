@@ -30,7 +30,7 @@ type MoveGetOut struct {
 	AppMove
 	Deploy     int    `json:"deploy,omitempty" doc:"the number of the move's deploy, of the app named by to; of the way back, of from"`
 	Build      int    `json:"build,omitempty" doc:"the number of the new app's build, of an app that is built again"`
-	MaxDownMin int    `json:"max_down_min"`
+	MaxDownMin int    `json:"max_down_min,omitempty" doc:"of a move: how long the app may be down"`
 	FinishedAt string `json:"finished_at,omitempty"`
 }
 
@@ -67,6 +67,9 @@ func (d *svcDeps) getMove(ctx context.Context, _ actions.Call, in MoveRefIn) (Mo
 		FROM app_moves x, (SELECT `+appMoveColumns+` WHERE m.id = ?1) q WHERE x.id = ?1`, in.Move).Scan(append([]any{&out.MaxDownMin, &out.FinishedAt, &out.Deploy, &out.Build}, out.fields()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, actions.NotFound("no move %d", in.Move)
+	}
+	if out.Mode == modeCopy {
+		out.MaxDownMin = 0 // nothing is down
 	}
 	return out, err
 }
