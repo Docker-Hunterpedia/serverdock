@@ -830,7 +830,7 @@ func (rc *Reconciler) retryLater(service int64) {
 	}
 }
 
-// Later runs do after the service's next wait (1 min, doubling to 10 min). While one wait
+// Later runs do after the service's next wait (1 min, doubling to an hour). While one wait
 // runs, a second do is dropped.
 func (rc *Reconciler) Later(service int64, do func()) {
 	rc.retryMu.Lock()
