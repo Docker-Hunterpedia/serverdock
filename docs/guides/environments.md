@@ -8,11 +8,13 @@ An environment is a project of its own, with its own name (usually `shop-staging
 
 ## Where to find it
 
+The button with the environment's name, on an app's page, on a database's page and under a project on **Services**, lists the project's environments. Choosing one opens the same app there, or that environment's list when it has no app of that name. Production is marked **Default**.
+
 Open **Services** and choose **Environments** under a project. The page shows what runs in each environment, side by side.
 
 ## Add an environment
 
-Choose **Add an environment…**, give it a name (1 to 20 lowercase letters, digits or `-`; `production`, `preview` and `pr-<number>` are reserved) and choose whether to copy the secret values or only list their names. You may be asked for a fresh authenticator code.
+Choose **Add an environment…** (or **New environment** in the switcher), give it a name (1 to 20 lowercase letters, digits or `-`; `production`, `preview` and `pr-<number>` are reserved) and choose whether to copy the secret values or only list their names. You may be asked for a fresh authenticator code.
 
 - The new project is `<project>-<name>`. If that is over 30 characters, you are asked for a name.
 - **Nothing is deployed.** Set what is missing, then deploy each service.

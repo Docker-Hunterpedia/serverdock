@@ -1,5 +1,6 @@
+import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, target, test, expectDialogStart } from './fixtures';
+import { AXE_TAGS, callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, target, test, expectDialogStart } from './fixtures';
 import { mockAction, mockActionError, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -7,8 +8,10 @@ import type { Admin, TestServer } from './server';
 // is checked here is what the person reads, where focus goes and what was saved.
 test.use({ storageState: { cookies: [], origins: [] } });
 
-async function sound(page: Page, what: string) {
-	await expectNoAxeViolations(page, what);
+// `within`: an open list covers part of the page on purpose, so axe reads the list only; the page under it is read closed.
+async function sound(page: Page, what: string, within?: string) {
+	if (within) expect((await new AxeBuilder({ page }).include(within).withTags(AXE_TAGS).analyze()).violations, `axe violations on ${what}`).toEqual([]);
+	else await expectNoAxeViolations(page, what);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `horizontal overflow on ${what}`).toBeLessThanOrEqual(0);
 	const small = await page.locator('main button:visible, main select:visible, main input:not([type=radio]):not([type=checkbox]):visible, main .actions a:visible, dialog[open] button:visible').evaluateAll((els, m) => els.filter((e) => e.getBoundingClientRect().height < m - 0.5).map((e) => e.textContent?.trim()), target(page));
 	expect(small, `small targets on ${what}`).toEqual([]);
@@ -514,4 +517,198 @@ test('A promotion names the version that was confirmed; another live one is aske
 	await ask.getByRole('button', { name: 'Promote' }).click();
 	await expect.poll(() => sent.length).toBe(2);
 	for (const body of sent) expect(body).toMatchObject({ from: 'shop-staging/web', to: 'shop/web', deploy: expect.any(Number) });
+});
+
+const switcher = (page: Page) => page.getByTestId('env-switcher');
+/** Every entry of the open list, focused in turn, is inside the screen and is what is drawn at its own middle. */
+async function onScreen(page: Page) {
+	for (const link of await switcher(page).getByRole('link').all()) {
+		await link.focus();
+		await expect
+			.poll(() =>
+				link.evaluate((a) => {
+					const r = a.getBoundingClientRect();
+					return r.left >= 0 && r.right <= document.documentElement.clientWidth && a.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+				})
+			)
+			.toBe(true);
+	}
+}
+const button = (page: Page, of: string) => page.getByRole('button', { name: new RegExp(`^Environment \\S+\\s*, of ${of}$`) });
+
+test('The switcher goes to the same app in another environment, or to its list when the app is not there', async ({ page, server, admin }) => {
+	shop(server);
+	seedService(server, { project: 'shop', name: 'worker', image: 'alpine:3' });
+	await open(page, server, admin, '/services/shop/web');
+	const b = button(page, 'web');
+	await expect(b).toContainText('production');
+	const deploy = page.getByRole('button', { name: 'Deploy', exact: true });
+	const before = await deploy.boundingBox();
+	await b.click();
+	await expect(b).toHaveAttribute('aria-expanded', 'true');
+	const rows = switcher(page).getByRole('listitem');
+	await expect(rows).toHaveCount(2);
+	await expect(rows.first()).toContainText('Default');
+	await expect(rows.first()).toContainText('Production environment');
+	await expect(rows.first()).toContainText('Current');
+	await expect(switcher(page).getByRole('link', { name: 'New environment' })).toBeVisible();
+	// The list floats: nothing on the page moves, the entries are equally high, and it stays on the screen.
+	expect(await deploy.boundingBox()).toEqual(before);
+	const heights = await rows.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+	expect(Math.abs(heights[0] - heights[1])).toBeLessThanOrEqual(1);
+	await onScreen(page);
+	await expect(rows.nth(1)).toContainText('Staging environment');
+	await expect(switcher(page).getByRole('link', { name: 'New environment' })).toBeVisible();
+	await sound(page, 'the open switcher', '[data-testid=env-switcher]');
+	await page.keyboard.press('Escape');
+	await expect(switcher(page)).toHaveCount(0);
+	await expect(b).toBeFocused();
+	await b.click();
+	await page.getByRole('heading', { level: 1 }).click();
+	await expect(switcher(page)).toHaveCount(0);
+	await b.click();
+	await switcher(page).getByRole('link', { name: 'New environment' }).focus();
+	await page.keyboard.press('Tab');
+	await expect(switcher(page)).toHaveCount(0);
+	// Large text: the list is still on the screen and a focused entry is not under anything.
+	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	await b.click();
+	await onScreen(page);
+	await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+	await page.keyboard.press('Escape');
+	// The current one goes nowhere: the list closes and the button keeps the focus.
+	await b.click();
+	await switcher(page).getByRole('link', { name: /Production environment/ }).click();
+	await expect(switcher(page)).toHaveCount(0);
+	await expect(b).toBeFocused();
+	await expect(page).toHaveURL(/\/services\/shop\/web$/);
+	await b.click();
+	await switcher(page).getByRole('link', { name: /Staging environment/ }).click();
+	await expect(page).toHaveURL(/\/services\/shop-staging\/web$/);
+	await expect(button(page, 'web')).toContainText('staging');
+	await expect(switcher(page)).toHaveCount(0);
+
+	await page.goto(`${server.baseURL}/services/shop/worker`);
+	await button(page, 'worker').click();
+	await expect(switcher(page)).toContainText('No app worker here');
+	await switcher(page).getByRole('link', { name: /Staging environment/ }).click();
+	await expect(page).toHaveURL(/\/services#env-shop-staging$/);
+	await expect(page.locator('details[data-project="shop-staging"] > summary')).toBeFocused();
+
+	// On Services itself: the same list at a project, and choosing one opens and focuses it.
+	await page.locator('details[data-project="shop-staging"]').getByRole('button', { name: /, of shop-staging$/ }).click();
+	await switcher(page).getByRole('link', { name: /Production environment/ }).click();
+	await expect(page.locator('details[data-project="shop"] > summary')).toBeFocused();
+	// The same choice a second time: the address does not change, the project is still shown.
+	await page.locator('details[data-project="shop"] > summary').click();
+	await expect(page.locator('details[data-project="shop"]')).not.toHaveAttribute('open');
+	await page.locator('details[data-project="shop-staging"]').getByRole('button', { name: /, of shop-staging$/ }).click();
+	await switcher(page).getByRole('link', { name: /Production environment/ }).click();
+	await expect(page.locator('details[data-project="shop"] > summary')).toBeFocused();
+	await expect(page.locator('details[data-project="shop"]')).toHaveAttribute('open');
+});
+
+test('A member switches environments and is offered no new one; a failed read is said in the list', async ({ page, server, admin }) => {
+	shop(server);
+	await signIn(page, server, admin);
+	server.sql("UPDATE users SET scope = 'write'");
+	await page.goto(`${server.baseURL}/services/shop/web`);
+	await button(page, 'web').click();
+	await expect(switcher(page)).toContainText('Staging environment');
+	await expect(switcher(page).getByRole('link', { name: 'New environment' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await mockActionError(page, 'environments.get', 409, 'conflict', 'the database is busy');
+	await button(page, 'web').click();
+	await expect(switcher(page)).toContainText('The environments could not be loaded');
+});
+
+test('A new environment from the switcher, its name chosen with a button, and the environment of a new app', async ({ page, server, admin }) => {
+	seedService(server, { project: 'shop', name: 'web', image: 'nginx:1.27', containerPort: 8080, deploys: live });
+	seedService(server, { project: 'shop-staging', name: 'web', image: 'nginx:1.27', containerPort: 8080 });
+	environment(server, 'shop-staging', 'staging', 'shop');
+	await open(page, server, admin, '/services/shop/web');
+	await button(page, 'web').click();
+	await switcher(page).getByRole('link', { name: 'New environment' }).click();
+	const quick = page.getByRole('group', { name: 'Quick choices for the name' });
+	await expect(quick.getByRole('button')).toHaveText(['dev', 'test']);
+	await quick.getByRole('button', { name: 'dev' }).click();
+	await expect(page.getByLabel('Name of the environment')).toHaveValue('dev');
+	await expect(page.getByTestId('resulting-name')).toHaveText('The new project is called shop-dev.');
+	await sound(page, 'the environment form with quick choices');
+
+	await page.goto(`${server.baseURL}/services/environments?project=shop`);
+	await expect(page.getByTestId('env-names')).toContainText('Staging environment');
+	await sound(page, 'the environments page with names');
+	await page.goto(`${server.baseURL}/services/new`);
+	await page.getByLabel('Project', { exact: true }).fill('shop');
+	await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'staging (shop-staging)' });
+	await expect(page.getByLabel('Project', { exact: true })).toHaveValue('shop-staging');
+});
+
+test('The switcher on a database page goes to the same database in another environment, or to its list', async ({ page, server, admin }) => {
+	shop(server);
+	seedService(server, { project: 'shop-dev', name: 'web' });
+	environment(server, 'shop-dev', 'dev', 'shop');
+	for (const project of ['shop', 'shop-staging']) {
+		const id = seedService(server, { project, name: 'db', image: 'postgres:17', deploys: live });
+		server.sql("INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'postgres', ?, 'app', 'x')", id, `data_of_${project.replace('-', '_')}`);
+	}
+	await open(page, server, admin, '/databases/shop/db');
+	await expect(button(page, 'db')).toContainText('production');
+	await button(page, 'db').click();
+	await expect(switcher(page).getByRole('link', { name: /Dev environment/ })).toContainText('No app db here');
+	await sound(page, 'the open switcher on a database page');
+	await switcher(page).getByRole('link', { name: /Staging environment/ }).click();
+	await expect(page).toHaveURL(/\/databases\/shop-staging\/db$/);
+	await expect(page.getByRole('heading', { level: 1, name: 'shop-staging/db' })).toBeVisible();
+	await expect(button(page, 'db')).toContainText('staging');
+	await expect(page.locator('main')).toContainText('data_of_shop_staging');
+	await button(page, 'db').click();
+	await switcher(page).getByRole('link', { name: /Dev environment/ }).click();
+	await expect(page).toHaveURL(/\/services#env-shop-dev$/);
+	await expect(page.locator('details[data-project="shop-dev"] > summary')).toBeFocused();
+});
+
+test('A preview is no environment: not in the switcher, the forms or the environments page', async ({ page, server, admin }) => {
+	shop(server);
+	seedService(server, { project: 'shop-pr-14', name: 'web' });
+	environment(server, 'shop-pr-14', 'pr-14', 'shop');
+	await open(page, server, admin, '/services/shop/web');
+	await button(page, 'web').click();
+	await expect(switcher(page).getByRole('listitem')).toHaveCount(2);
+	await page.goto(`${server.baseURL}/services/new`);
+	await page.getByLabel('Project', { exact: true }).fill('shop');
+	await expect(page.getByLabel('Environment', { exact: true }).locator('option')).toHaveText(['production (shop)', 'staging (shop-staging)']);
+	await page.goto(`${server.baseURL}/databases/new`);
+	await page.getByLabel('Project', { exact: true }).fill('shop');
+	await expect(page.getByLabel('Environment', { exact: true }).locator('option')).toHaveText(['production (shop)', 'staging (shop-staging)']);
+	await page.goto(`${server.baseURL}/services/environments?project=shop`);
+	await expect(page.getByTestId('env-names').getByRole('listitem')).toHaveCount(2);
+	await expect(page.getByTestId('envs')).not.toContainText('pr-14');
+	await expect(page.locator('#cmp-from option, #cmp-to option')).toHaveCount(4);
+	await page.goto(`${server.baseURL}/services/clone?project=shop&as=environment`);
+	await expect(page.getByLabel('Copy from').locator('option')).toHaveText([/^production/, /^staging/]);
+	await page.goto(`${server.baseURL}/services/shop-staging/web/deploys`);
+	const to = page.getByRole('region', { name: 'Promote this version' }).getByLabel('Promote to');
+	await expect(to).toHaveValue('shop/web');
+	await expect(to).not.toContainText('shop-pr-14');
+
+	// Production and staging gone: only the preview is left.
+	server.sql("DELETE FROM services WHERE project_id IN (SELECT id FROM projects WHERE name IN ('shop', 'shop-staging'))");
+	server.sql("DELETE FROM projects WHERE name = 'shop-staging'");
+	server.sql("UPDATE projects SET environment_of = 'gone' WHERE name = 'shop-pr-14'");
+	await page.goto(`${server.baseURL}/services/environments?project=shop-pr-14`);
+	await expect(page.getByTestId('production-missing')).toContainText('The project gone was deleted: only previews of its pull requests are left.');
+	await expect(page.locator('main')).not.toContainText('has only production');
+	await expect(page.locator('main')).not.toContainText('as a separate project');
+	await sound(page, 'the environments page with only previews left');
+});
+
+test('A 30-character app name does not widen its page at 320 px', async ({ page, server, admin }) => {
+	const name = 'a'.repeat(30);
+	seedService(server, { project: 'shop', name });
+	await page.setViewportSize({ width: 320, height: 640 });
+	await open(page, server, admin, `/services/shop/${name}`);
+	await expect(page.getByRole('button', { name: new RegExp(`, of ${name}$`) })).toBeVisible();
+	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 });

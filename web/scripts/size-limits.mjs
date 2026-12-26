@@ -295,7 +295,10 @@ export const JS_TRACKS = {
 	// Plan 0046 G's accessibility points (the internal CA page): measured 594.9 KB in all, 0.3 KB more.
 	internalCAAccess: 300,
 	// Plan 0045 B (previews from a Compose file): measured 595.0 KB in all, 0.1 KB more.
-	previewsFromCompose: 100
+	previewsFromCompose: 100,
+	// Plan 0039 (the menu between a project's environments, and the short way to add one): measured 598.1 KB in all,
+	// 3.1 KB more; the menu's module and its lines on the service, database and new-service pages.
+	environmentMenu: 3_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
@@ -308,4 +311,6 @@ export const CSS_BASELINE = 12_567;
 // The maintainer approved both and set the CSS allowance to 20 KB in writing (2026-12-12): a ceiling, not the running sum.
 // 34.5 KB in all with Phase 2's screens (2026-12-25; ADR 0042; the maintainer approved higher size ceilings for Phase 2
 // on 2026-12-23): Block 3 merged measured 33.0 KB, the adoption, preview, builder and Compose-change screens.
-export const CSS_ALLOWANCE = 21_933;
+// 36.0 KB in all for the merge of blocks 3 and 4 (2026-12-26; ADR 0042): the environment menu's floating list (0.4 KB) and
+// block 4's terminal and explorer (a trial merge measured 35.2 KB without the menu).
+export const CSS_ALLOWANCE = 23_433;
