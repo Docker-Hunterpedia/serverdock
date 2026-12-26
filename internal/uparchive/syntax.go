@@ -6,13 +6,16 @@ import (
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"sync"
 )
 
 // SyntaxHead is how much of a Dockerfile is looked at for its "# syntax=" line.
 const SyntaxHead = 4096
 
 // A parser directive: "# name=value", only in the lines at the top of a Dockerfile.
-var directive = regexp.MustCompile(`^#[ \t]*([A-Za-z][A-Za-z0-9]*)[ \t]*=[ \t]*(.*[^ \t\r])[ \t\r]*$`)
+var directive = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^#[ \t]*([A-Za-z][A-Za-z0-9]*)[ \t]*=[ \t]*(.*[^ \t\r])[ \t\r]*$`)
+})
 
 // SyntaxLine is the "# syntax=" line of a Dockerfile that starts with head, or "". An
 // upload's build does not follow it (build.Request.Argv), so the person is told. The line
@@ -23,7 +26,7 @@ func SyntaxLine(head []byte) string {
 		if i == 0 && strings.HasPrefix(line, "#!") {
 			continue
 		}
-		m := directive.FindStringSubmatch(line)
+		m := directive().FindStringSubmatch(line)
 		if m == nil {
 			return ""
 		}
