@@ -45,6 +45,10 @@ background. If ServerDock cannot confirm that, it says that a process **may stil
 the app to be sure. A program started as another user (with `su`, for example), or one that
 cleared its environment and left the session, may go on.
 
+When you remove an account because the person is no longer trusted, restart or redeploy the apps
+whose terminal they could open. That ends processes somebody hid, whatever the page said. Files and
+database changes they left are not undone.
+
 At most two terminals per person and four in all are open at once.
 
 ## What is recorded
