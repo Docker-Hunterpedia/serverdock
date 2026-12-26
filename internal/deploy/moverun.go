@@ -303,6 +303,9 @@ func (d *svcDeps) moveBuilt(ctx context.Context, tx *sql.Tx, next jobs.BuildNext
 	snap.ImageID, snap.Commit, snap.Move = built.ImageID, built.Commit, next.ID
 	// As an ordinary deploy of a build takes its serverdock.toml and folder (queueBuilt).
 	if built.Config != 0 && f.configOn(false) {
+		if err := d.builtFileHolds(ctx, tx, next.ID, built.Service, built.Config); err != nil {
+			return err
+		}
 		if err := d.applyFile(ctx, built.Service, built.Config, &snap, f, false); err != nil {
 			return err
 		}
@@ -603,6 +606,9 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 	// The new server answers the names before anything stops, and can order what is proved
 	// over DNS.
 	d.on.serveArriving(ctx, m.toServer)
+	if err := certsHeld(ctx, r.cfg.DB.R, m.from, m.toServer); err != nil {
+		return release, err
+	}
 	vols, err := r.moveVolumes(ctx, m.from)
 	if err != nil {
 		return release, err
@@ -1117,25 +1123,26 @@ func handOver(ctx context.Context, tx *sql.Tx, from, to int64) error {
 
 // AppMove is one move.
 type AppMove struct {
-	ID         int64  `json:"id"`
-	Mode       string `json:"mode" enum:"move,copy"`
-	From       string `json:"from" doc:"<project>/<service> of the app it was moved from, as it is called now; empty when it is deleted"`
-	To         string `json:"to" doc:"the same for the app it was moved to"`
-	FromID     int64  `json:"from_service_id,omitempty"`
-	ToID       int64  `json:"to_service_id,omitempty"`
-	Live       string `json:"live,omitempty" enum:"from,to,both" doc:"which of the two apps has a live version now"`
-	FromWas    string `json:"from_was" doc:"history: the name when the move started. Never name an app by it"`
-	ToWas      string `json:"to_was"`
-	FromServer string `json:"from_server"`
-	ToServer   string `json:"to_server"`
-	State      string `json:"state" enum:"preparing,running,switched,returning,returned,done,failed"`
-	Step       string `json:"step,omitempty" doc:"what a move or way back that runs is waiting for, such as a server"`
-	ReasonCode string `json:"reason_code,omitempty" doc:"restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone"`
-	Reason     string `json:"reason,omitempty"`
-	CreatedAt  string `json:"created_at"`
-	StoppedAt  string `json:"stopped_at,omitempty" doc:"when the old app was stopped for the copy"`
-	UpAt       string `json:"up_at,omitempty" doc:"when the new app was switched to"`
-	Bytes      int64  `json:"bytes,omitempty"`
+	ID            int64  `json:"id"`
+	Mode          string `json:"mode" enum:"move,copy"`
+	From          string `json:"from" doc:"<project>/<service> of the app it was moved from, as it is called now; empty when it is deleted"`
+	To            string `json:"to" doc:"the same for the app it was moved to"`
+	FromID        int64  `json:"from_service_id,omitempty"`
+	ToID          int64  `json:"to_service_id,omitempty"`
+	Live          string `json:"live,omitempty" enum:"from,to,both" doc:"which of the two apps has a live version now"`
+	FromWas       string `json:"from_was" doc:"history: the name when the move started. Never name an app by it"`
+	ToWas         string `json:"to_was"`
+	FromServer    string `json:"from_server"`
+	ToServer      string `json:"to_server"`
+	State         string `json:"state" enum:"preparing,running,switched,returning,returned,done,failed"`
+	Step          string `json:"step,omitempty" doc:"what a move or way back that runs is waiting for, such as a server"`
+	ReasonCode    string `json:"reason_code,omitempty" doc:"restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone"`
+	Reason        string `json:"reason,omitempty"`
+	CreatedAt     string `json:"created_at"`
+	StoppedAt     string `json:"stopped_at,omitempty" doc:"when the old app was stopped for the copy"`
+	UpAt          string `json:"up_at,omitempty" doc:"when the new app was switched to"`
+	Bytes         int64  `json:"bytes,omitempty"`
+	WaitingReason string `json:"waiting_reason,omitempty" doc:"why a waiting name could not be finished at the last look: name: reason"`
 	// Waiting are the moved names that nothing has seen at the new server yet.
 	Waiting []string `json:"waiting_names,omitempty" doc:"domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page"`
 	waiting string   // Waiting as read
@@ -1145,6 +1152,15 @@ type AppMove struct {
 type AppMovesOut struct {
 	Moves []AppMove `json:"moves"`
 }
+
+// waitingColumns are waiting_names and, raw, its reason, of app_moves m: the moved names that
+// the server it left still answers. ?1 is leavingSince(). A name that
+// was removed, or moved on, is none: it must not be pointed at that server any more.
+const waitingColumns = `(SELECT json_group_array(value) FROM json_each(m.choices_json, '$.domains') WHERE m.state IN ('switched', 'returned')
+		AND value NOT IN (SELECT value FROM json_each(m.choices_json, '$.left'))
+		AND (m.finished_at > ?1 OR value IN (SELECT value FROM json_each(m.choices_json, '$.unpointed')))
+		AND EXISTS (SELECT 1 FROM domains dm WHERE dm.name = value AND dm.service_id = ` + wentApp + `)),
+	COALESCE(json_extract(m.choices_json, '$.why'), '')`
 
 func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None) (AppMovesOut, error) {
 	out := AppMovesOut{Moves: []AppMove{}}
@@ -1160,6 +1176,9 @@ func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None)
 		}
 		if err := m.readWaiting(); err != nil {
 			return out, err
+		}
+		if len(m.Waiting) == 0 {
+			m.WaitingReason = ""
 		}
 		out.Moves = append(out.Moves, m)
 	}

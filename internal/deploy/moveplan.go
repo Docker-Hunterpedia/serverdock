@@ -13,6 +13,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -51,13 +52,12 @@ const (
 
 // MoveIn is the input of moves.plan and moves.move.
 type MoveIn struct {
-	Service string   `json:"service" doc:"<project>/<service>"`
-	Server  string   `json:"server" doc:"the server to move to; \"local\" is this one"`
-	Project string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
-	MaxMin  int      `json:"max_down_min,omitempty" doc:"give up and go on as before after this many minutes of outage (1 to 360, default 30)"`
-	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
-	Plan    string   `json:"plan,omitempty" doc:"moves.move: the plan value of the moves.plan answer that was read"`
-	// KeepName swaps the two projects' names in the commit (the last app of its project only).
+	Service     string   `json:"service" doc:"<project>/<service>"`
+	Server      string   `json:"server" doc:"the server to move to; \"local\" is this one"`
+	Project     string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
+	MaxMin      int      `json:"max_down_min,omitempty" doc:"give up and go on as before after this many minutes of outage (1 to 360, default 30)"`
+	Accept      []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
+	Plan        string   `json:"plan,omitempty" doc:"moves.move: the plan value of the moves.plan answer that was read"`
 	AcceptNames []string `json:"accept_names,omitempty" doc:"the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them"`
 	KeepName    bool     `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
 	// Mode is what moves.plan is asked about; moves.move and moves.copy are one each.
@@ -101,6 +101,9 @@ func (in MoveIn) Validate() error {
 		if err := policy.ValidateName(in.Project); err != nil {
 			return fmt.Errorf("project: %w", err)
 		}
+	}
+	if len(in.AcceptNames) > domains.MaxTotal {
+		return errors.New("accept_names holds more names than there can be")
 	}
 	if in.MaxMin < 0 || in.MaxMin > maxHoldMin {
 		return errors.New("max_down_min must be 1 to 360")
@@ -476,7 +479,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		out.Outage = "First " + out.To + " gets a new build. The app keeps running meanwhile. " + out.Outage
 	}
 	if len(out.Domains) > 0 {
-		out.Outage += " After that, visitors see the maintenance page until DNS has changed."
+		out.Outage += " After that, visitors see the maintenance page until DNS has changed and, where one has to be ordered, the certificate is there."
 	}
 	// The job of the move asks only what speaks against the app: the rest is about making the
 	// new one, which is there.
@@ -557,6 +560,14 @@ func (d *svcDeps) copyContents(ctx context.Context, tx *sql.Tx, out *MovePlanOut
 		if err := d.copyFile(ctx, tx, out, s, vars, swaps); err != nil {
 			return err
 		}
+	} else if s.commit != "" {
+		var reads bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM git_sources WHERE service_id = ? AND config_path IS NOT NULL)`, s.app).Scan(&reads); err != nil {
+			return err
+		}
+		if reads {
+			out.Goes = append(out.Goes, "serverdock.toml of the new build, if the repository has one, with the values it sets")
+		}
 	}
 	out.Variables, out.Secrets, out.Files = len(vars), 0, len(files)
 	for _, v := range vars {
@@ -603,18 +614,8 @@ func (d *svcDeps) copyFile(ctx context.Context, tx *sql.Tx, out *MovePlanOut, s 
 	if err != nil {
 		return actions.Conflict("%v", err)
 	}
-	var holding []string
-	for name, value := range file.Env {
-		if len(holders(value, swaps)) > 0 {
-			holding = append(holding, name)
-		}
-	}
-	slices.Sort(holding)
-	switch {
-	case len(holding) > 0:
-		out.Blocks = append(out.Blocks, fmt.Sprintf("serverdock.toml sets %s with a database password, and the file goes along: copy with the secrets, or take the password out of the file", strings.Join(holding, ", ")))
-	case len(holders(string(data), swaps)) > 0:
-		out.Blocks = append(out.Blocks, "serverdock.toml holds a database password, and the file goes along: copy with the secrets, or take the password out of the file")
+	if why := fileHolds(file, data, swaps); why != "" {
+		out.Blocks = append(out.Blocks, why)
 	}
 	have := map[string]bool{}
 	for _, v := range vars {
@@ -628,6 +629,54 @@ func (d *svcDeps) copyFile(ctx context.Context, tx *sql.Tx, out *MovePlanOut, s 
 	}
 	if len(missing) > 0 {
 		out.Blocks = append(out.Blocks, fmt.Sprintf("serverdock.toml requires %s, which stays behind: copy with the secrets", strings.Join(missing, ", ")))
+	}
+	return nil
+}
+
+// fileHolds says that a serverdock.toml that goes along holds a database password, or "".
+func fileHolds(file appconfig.File, data []byte, swaps []swap) string {
+	var holding []string
+	for name, value := range file.Env {
+		if len(holders(value, swaps)) > 0 {
+			holding = append(holding, name)
+		}
+	}
+	slices.Sort(holding)
+	switch {
+	case len(holding) > 0:
+		return fmt.Sprintf("serverdock.toml sets %s with a database password, and the file goes along: copy with the secrets, or take the password out of the file", strings.Join(holding, ", "))
+	case len(holders(string(data), swaps)) > 0:
+		return "serverdock.toml holds a database password, and the file goes along: copy with the secrets, or take the password out of the file"
+	}
+	return ""
+}
+
+// builtFileHolds is fileHolds for the file of a copy's new build: it can be another one than
+// that of the version that runs, which the plan looked at.
+func (d *svcDeps) builtFileHolds(ctx context.Context, tx *sql.Tx, move, service, config int64) error {
+	var project int64
+	err := tx.QueryRowContext(ctx, `SELECT p.id FROM app_moves m JOIN projects p ON p.id = json_extract(m.choices_json, '$.from_project')
+		WHERE m.id = ? AND m.mode = 'copy' AND json_extract(m.choices_json, '$.secrets') = ?`, move, CloneSecretNames).Scan(&project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, swaps, err := d.cloneSources(ctx, tx, project, "the original")
+	if err != nil {
+		return err
+	}
+	data, err := openConfig(ctx, tx, d.Box, service, config)
+	if err != nil {
+		return err
+	}
+	file, err := appconfig.Read(data, appconfig.Options{Stored: true})
+	if err != nil {
+		return actions.Conflict("%v", err)
+	}
+	if why := fileHolds(file, data, swaps); why != "" {
+		return actions.Conflict("%s", why)
 	}
 	return nil
 }
@@ -948,6 +997,11 @@ func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubj
 func (d *svcDeps) siteGate(ctx context.Context, server string, names []MoveDomain) string {
 	if server == "" || d.Gate == nil {
 		return ""
+	}
+	for _, m := range names {
+		if len(m.caps) > 0 && errors.Is(d.Gate.Check(ctx, RemoteServer(server), m.caps...), ErrAgentTooOld) {
+			return m.Name + ": the agent of " + agent.CleanText(server, 64) + " cannot serve it (it needs " + strings.Join(m.caps, ", ") + "): upgrade it, or start it with --proxy"
+		}
 	}
 	i := slices.IndexFunc(names, func(m MoveDomain) bool { return m.site })
 	if i < 0 || !errors.Is(d.Gate.Check(ctx, RemoteServer(server), agent.CapSiteCerts), ErrAgentTooOld) {

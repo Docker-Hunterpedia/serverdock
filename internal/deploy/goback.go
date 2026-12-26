@@ -12,6 +12,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -37,6 +38,9 @@ type GoBackIn struct {
 func (in GoBackIn) Validate() error {
 	if len(in.Plan) > 64 {
 		return errors.New("plan is the value that moves.back_plan answered")
+	}
+	if len(in.AcceptNames) > domains.MaxTotal {
+		return errors.New("accept_names holds more names than there can be")
 	}
 	if len(in.Accept) > 3 {
 		return errors.New("too many ticks")
@@ -94,6 +98,9 @@ func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func()
 		old.serveArriving(ctx, m.fromServer)
 	}
 	oldDone()
+	if err := certsHeld(ctx, r.cfg.DB.R, m.to, m.fromServer); err != nil {
+		return release, err
+	}
 	if m.to == 0 {
 		return release, nil
 	}

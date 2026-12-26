@@ -50,7 +50,7 @@ func coveredPanelName(base string, panel []string) string {
 
 // checkPanelName refuses a panel domain that a DNS check of an enrolled server covers.
 func checkPanelName(ctx context.Context, tx *sql.Tx, name string) error {
-	names, err := domainstore.NamesByServer(ctx, tx)
+	names, err := domainstore.TrustByServer(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func checkTrustTx(ctx context.Context, tx *sql.Tx, name, server string, dns bool
 				name, agent.CleanText(server, 64), agent.CleanText(p, 253), dnsBase(name))
 		}
 	}
-	all, err := domainstore.NamesByServer(ctx, tx)
+	all, err := domainstore.TrustByServer(ctx, tx)
 	if err != nil {
 		return err
 	}

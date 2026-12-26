@@ -692,6 +692,12 @@ func (s *DNS) point(ctx context.Context, name, server string) error {
 	if err != nil {
 		return err
 	}
+	// The server too: a caller that read it before a way back must not point the name there.
+	if _, at, live, err := domainstore.LiveDomain(ctx, s.DB.R, name); err != nil {
+		return err
+	} else if live && !strings.EqualFold(at, server) {
+		return actions.Conflict("the app of %s is on another server by now", name)
+	}
 	z, ok, err := s.ZoneFor(ctx, name)
 	if err != nil {
 		return err
@@ -739,7 +745,7 @@ func (d *svcDeps) moveSeen(ctx context.Context, s *DNS, name, server string, way
 	if err != nil || len(res.Addrs) == 0 {
 		return false
 	}
-	if way.ViaTo == proxyspec.ViaTunnel || way.Proxied {
+	if way.ViaTo == proxyspec.ViaTunnel || way.Via == proxyspec.ViaTunnel || way.Proxied {
 		return !slices.ContainsFunc(res.Addrs, func(a domaincheck.AddrResult) bool { return a.Verdict != domaincheck.VerdictCloudflare })
 	}
 	v4, v6, err := domainstore.ServerAddress(ctx, s.DB.R, server)

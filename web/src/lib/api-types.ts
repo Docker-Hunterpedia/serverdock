@@ -12123,6 +12123,8 @@ export interface components {
             up_at?: string;
             /** @description domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page */
             waiting_names?: string[];
+            /** @description why a waiting name could not be finished at the last look: name: reason */
+            waiting_reason?: string;
         };
         MovesGoBackInput: {
             /** @description the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now */
@@ -12174,6 +12176,8 @@ export interface components {
                 up_at?: string;
                 /** @description domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page */
                 waiting_names?: string[];
+                /** @description why a waiting name could not be finished at the last look: name: reason */
+                waiting_reason?: string;
             }[];
         };
         MovesMoveInput: {

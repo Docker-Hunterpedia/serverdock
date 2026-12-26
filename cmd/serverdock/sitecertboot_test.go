@@ -80,7 +80,7 @@ func TestAnAgentServesItsOwnCertificateWithoutThePanel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v (logs: %s)", err, logs.String())
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if got := conn.ConnectionState().PeerCertificates[0].SerialNumber.Int64(); got != 77 {
 		t.Fatalf("serial %d", got)
 	}
