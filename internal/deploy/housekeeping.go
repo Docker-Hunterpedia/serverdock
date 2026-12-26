@@ -80,6 +80,8 @@ type Housekeeping struct {
 	// Daily, if set, is called by each daily run before the cleanup and the update check
 	// (the certificate check and the alert pruning, wired by the server).
 	Daily func(ctx context.Context)
+	// SignBudget is internalCADaily's time per server; zero means signBudget.
+	SignBudget time.Duration
 	// ServerCerts, if set, is the servers' certificate part of the daily run (plan 0033): it clears
 	// unused renewals, warns, and renews what is due, and returns one sentence for the summary.
 	ServerCerts func(ctx context.Context) string

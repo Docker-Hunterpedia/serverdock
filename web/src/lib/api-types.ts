@@ -2648,7 +2648,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept a server that was enrolled again for the internal CA: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Accept a server for the internal CA after it was enrolled again or ServerDock was restored: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied. */
         post: operations["internal_ca.confirm_server"];
         delete?: never;
         options?: never;
@@ -11613,7 +11613,7 @@ export interface components {
                 unconfirmed?: boolean;
                 zones: string[];
             }[];
-            /** @description servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server */
+            /** @description servers that wait for a confirmation (enrolled again, or known from a restored state): nothing is signed for them until an admin confirms each with internal_ca.confirm_server */
             unconfirmed_servers?: {
                 /** @description send it with the confirmation */
                 enrolled_at: string;
@@ -11649,7 +11649,7 @@ export interface components {
                 unconfirmed?: boolean;
                 zones: string[];
             }[];
-            /** @description servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server */
+            /** @description servers that wait for a confirmation (enrolled again, or known from a restored state): nothing is signed for them until an admin confirms each with internal_ca.confirm_server */
             unconfirmed_servers?: {
                 /** @description send it with the confirmation */
                 enrolled_at: string;

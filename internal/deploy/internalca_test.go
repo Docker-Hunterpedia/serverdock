@@ -243,8 +243,8 @@ func TestInternalCAWaitsForAnAdminAfterANewEnrollment(t *testing.T) {
 	// of that server, and also not after the authority was replaced.
 	const other = "nas.corp.internal"
 	g.must(t, "domains.add", m{"service": "shop/api", "name": other})
-	g.refused(t, "domains.use_internal_ca", m{"name": other}, "confirm it")
-	g.refused(t, "domains.use_internal_ca", m{"name": host}, "confirm it")
+	g.refused(t, "domains.use_internal_ca", m{"name": other}, "Confirm web1")
+	g.refused(t, "domains.use_internal_ca", m{"name": host}, "Confirm web1")
 	g.must(t, "domains.remove", m{"name": other})
 
 	// As the server writes it: an enrollment in the past of what is signed from now on.
@@ -285,10 +285,10 @@ func TestInternalCAHoldsTheServerAndReportsWhatFailed(t *testing.T) {
 
 	g.must(t, "internal_ca.replace", m{"name": "next", "zones": []string{"corp.internal"}})
 	mustExec(t, g.DB, `UPDATE servers SET enrolled_at = ? WHERE name = 'web1'`, time.Now().Add(time.Minute).UTC().Format(time.RFC3339))
-	g.refused(t, "domains.use_internal_ca", m{"name": host}, "confirm it")
+	g.refused(t, "domains.use_internal_ca", m{"name": host}, "Confirm web1")
 	g.must(t, "domains.remove", m{"name": host})
 	g.must(t, "domains.add", m{"service": "shop/api", "name": "nas.corp.internal"})
-	g.refused(t, "domains.use_internal_ca", m{"name": "nas.corp.internal"}, "confirm it")
+	g.refused(t, "domains.use_internal_ca", m{"name": "nas.corp.internal"}, "Confirm web1")
 	if got := g.must(t, "internal_ca.get", m{}).(InternalCAsOut); len(got.Unconfirmed) != 1 {
 		t.Fatalf("%+v", got.Unconfirmed)
 	}

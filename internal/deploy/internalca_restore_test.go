@@ -146,8 +146,14 @@ func TestInternalCAWaitsForAnAdminAfterARestore(t *testing.T) {
 		t.Fatalf("%+v", got.CAs)
 	}
 	g.refused(t, "internal_ca.confirm", m{"name": "home", "fingerprint": strings.Repeat("0", 64)}, "no active internal CA")
+	// The authority's confirmation releases no server: each one is asked about on its own.
 	out := g.must(t, "internal_ca.confirm", confirm).(InternalCAServerOut)
-	if !slices.Equal(out.Signed, []string{host}) || len(out.Failed) != 0 || !strings.Contains(out.Note, "next daily run") || !sites.Has(host) {
+	if len(out.Signed) != 0 || len(out.Failed) != 0 || !strings.Contains(out.Note, "next daily run") {
+		t.Fatalf("%+v", out)
+	}
+	g.refused(t, "domains.use_internal_ca", m{"name": host}, "Confirm web1. It was enrolled on ")
+	out = confirmWeb1(t, g)
+	if !slices.Equal(out.Signed, []string{host}) || len(out.Failed) != 0 || !sites.Has(host) {
 		t.Fatalf("%+v", out)
 	}
 	if got := g.must(t, "internal_ca.get", m{}).(InternalCAsOut); got.CAs[0].Unconfirmed {
@@ -160,7 +166,49 @@ func TestInternalCAWaitsForAnAdminAfterARestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.must(t, "internal_ca.replace", m{"name": "next", "zones": []string{"corp.internal"}})
+	confirmWeb1(t, g)
 	g.must(t, "domains.use_internal_ca", m{"name": host})
+}
+
+func confirmWeb1(t *testing.T, g *remoteDomRig) InternalCAServerOut {
+	t.Helper()
+	held := g.must(t, "internal_ca.get", m{}).(InternalCAsOut).Unconfirmed
+	if len(held) != 1 || held[0].Server != "web1" {
+		t.Fatalf("%+v", held)
+	}
+	return g.must(t, "internal_ca.confirm_server", m{"server": "web1", "enrolled_at": held[0].EnrolledAt}).(InternalCAServerOut)
+}
+
+// A server that takes long gets a minute of the daily run; what is left over is the first the
+// next day, because it is what ends first.
+func TestInternalCASpendsOnlySoLongOnOneServer(t *testing.T) {
+	g, _ := caRig(t)
+	ctx := context.Background()
+	const first, second = "b.corp.internal", "a.corp.internal"
+	g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"corp.internal"}})
+	for _, host := range []string{first, second} {
+		g.must(t, "domains.add", m{"service": "shop/api", "name": host})
+		g.must(t, "domains.use_internal_ca", m{"name": host})
+	}
+	mustExec(t, g.DB, `UPDATE site_certificates SET not_after = '2027-01-01T00:00:00.000Z' WHERE domain_id = (SELECT id FROM domains WHERE name = ?)`, first)
+	serial := func(host string) string {
+		c, _, err := g.ds.GetSiteCert(ctx, host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.SHA256
+	}
+	a, b := serial(first), serial(second)
+	h := &Housekeeping{DB: g.DB, Run: g.reg.SystemInvoker(), SignBudget: time.Nanosecond,
+		Now: func() time.Time { return time.Now().Add(61 * 24 * time.Hour) }}
+	n, err := h.internalCADaily(ctx)
+	if n != 1 || err == nil || !strings.Contains(err.Error(), "1 certificate") || serial(first) == a || serial(second) != b {
+		t.Fatal("not one, the first to end:", n, err)
+	}
+	// Now the other one ends first.
+	if n, err = h.internalCADaily(ctx); n != 1 || serial(second) == b {
+		t.Fatal("the one left over was not first:", n, err)
+	}
 }
 
 // A request the admin made after the daily list was read keeps its key, and a certificate
