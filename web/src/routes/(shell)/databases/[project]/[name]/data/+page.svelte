@@ -220,7 +220,7 @@
 	const full = (t: Table) => (view?.engine === 'postgres' || t.schema !== page.params.name ? `${t.schema}.${t.name}` : t.name);
 	const why = (t: Table) =>
 		t.reason === 'owner'
-			? 'not opened: it, or something it reads, belongs to a database role that is not a superuser, and reading it could run that role’s code with the right to read everything'
+			? 'not opened: it, its schema or something it reads belongs to a database role that is not a superuser, and reading it could run that role’s code with the right to read everything'
 			: 'not opened: it reads from another server';
 	const about = (n: number) => (n < 0 ? '' : `about ${n.toLocaleString('en')} rows`);
 </script>
@@ -242,7 +242,7 @@
 	<p class="sr" role="status">{status}</p>
 
 	{#if problem?.at === 'page'}<p class="banner" use:inSight><StatusIcon name="warn" /> {problem.text}</p>{/if}
-	{#if view?.old_account_kept}<p class="banner" data-testid="old-account"><StatusIcon name="warn" /> The old read-only account was not removed, because it owns something or has rights in a database that takes no connections. It cannot sign in. Turning the explorer on names what it owns.</p>{/if}
+	{#if view?.old_account_kept && (!view.enabled || view.account_missing)}<p class="banner" data-testid="old-account"><StatusIcon name="warn" /> The old read-only account was not removed, because it owns something or has rights in a database that takes no connections. It cannot sign in. Turning the explorer on names what it owns.</p>{/if}
 
 	{#if !view}
 		{#if !problem}<p>Loading…</p>{:else}<p><button type="button" onclick={() => void load()}>Try again</button></p>{/if}

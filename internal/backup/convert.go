@@ -115,14 +115,12 @@ func (d *Deps) BeforeStart(ctx context.Context, dd deploy.DataDeploy) (err error
 	if res.ReaderKept {
 		d.Log.Warn("the data explorer's account serverdock_reader was not removed, because it owns something or has rights in a database that takes no connections; it can no longer sign in", "service", dd.Service)
 	}
-	// Plan 0047: the helper removed the explorer's account from this volume, or shut it, so
-	// its record goes too and the page offers to turn it on again. An account that was only
-	// shut is remembered, for the page to say.
+	// Plan 0047: the helper removed the explorer's account from this volume, or shut it. An
+	// account that was only shut is remembered, for the page to say. The record of the
+	// account stays: if the switch fails, the volume of before starts again with its account,
+	// and after a good one the page says that the account is missing.
 	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE databases SET reader_kept = ? WHERE service_id = ?`, res.ReaderKept, dd.Service); err != nil {
-			return err
-		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM database_readers WHERE service_id = ?`, dd.Service)
+		_, err := tx.ExecContext(ctx, `UPDATE databases SET reader_kept = ? WHERE service_id = ?`, res.ReaderKept, dd.Service)
 		return err
 	})
 }
@@ -155,6 +153,13 @@ func (d *Deps) CommitUpgrade(ctx context.Context, tx *sql.Tx, dd deploy.DataDepl
 	if err := tx.QueryRowContext(ctx, `SELECT json_extract(snapshot_json, '$.image_ref') FROM deploys WHERE service_id = ? AND id <> ? AND committed_at IS NOT NULL
 		ORDER BY committed_at DESC, id DESC LIMIT 1`, dd.Service, dd.Deploy).Scan(&oldImage); err != nil {
 		return err
+	}
+	// An upgrade's new volume has no old account of the explorer; an undo keeps what
+	// BeforeStart found in the volume it goes back to.
+	if sw.Reason == deploy.SwitchUpgrade {
+		if _, err := tx.ExecContext(ctx, `UPDATE databases SET reader_kept = 0 WHERE service_id = ?`, dd.Service); err != nil {
+			return err
+		}
 	}
 	for _, q := range []struct {
 		query string

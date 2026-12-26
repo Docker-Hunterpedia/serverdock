@@ -26,6 +26,7 @@ type fake struct {
 	read     func(agentops.ExplorerReadArgs) (agentops.ExplorerReadResult, error)
 	fail     error
 	kept     bool
+	holds    string
 	during   func() // runs while the account is made or removed
 }
 
@@ -40,7 +41,7 @@ func (f *fake) ExplorerAccount(ctx context.Context, a agentops.ExplorerAccountAr
 		return agentops.ExplorerAccountResult{}, err
 	}
 	f.accounts = append(f.accounts, a)
-	return agentops.ExplorerAccountResult{Kept: f.kept}, f.fail
+	return agentops.ExplorerAccountResult{Kept: f.kept, Holds: f.holds}, f.fail
 }
 
 func (f *fake) ExplorerRead(_ context.Context, a agentops.ExplorerReadArgs) (agentops.ExplorerReadResult, error) {
@@ -453,5 +454,32 @@ func TestAMissingVariableChangesNothing(t *testing.T) {
 	var created int64
 	if err := r.st.R.QueryRow(`SELECT created_at FROM database_readers WHERE service_id = 2`).Scan(&created); err != nil || created != 7 {
 		t.Errorf("the record changed: %d %v", created, err)
+	}
+}
+
+// What the person who turns it off is told about an account that stays.
+func TestTurningOffSaysWhyTheAccountStays(t *testing.T) {
+	r := newRig(t)
+	sink, err := audit.New(r.st, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := actions.New(sink, slog.New(slog.DiscardHandler))
+	RegisterActions(reg, r.e)
+	r.sql(`INSERT INTO users(id, username, created_at) VALUES (1, 'admin', 1)`)
+	admin := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Minute))
+	r.agent.kept = true
+	for holds, want := range map[string]string{
+		"tables or views in app: 2": "it owns something (tables or views in app: 2), which stays its own",
+		"":                          "it has rights in a database that takes no connections",
+	} {
+		r.agent.holds = holds
+		res, err := reg.Invoke(ctx, admin, "explorer.disable", []byte(`{"service":"shop/pg"}`), actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if note := res.Out.(EnabledOut).Note; !strings.Contains(note, "was not removed") || !strings.Contains(note, want) {
+			t.Errorf("%q: %q", holds, note)
+		}
 	}
 }

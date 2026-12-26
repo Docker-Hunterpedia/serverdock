@@ -308,6 +308,8 @@ func explorerPostgres(t *testing.T, image string) {
 	pgCancel(t, r, sql)
 	pgOthersCode(t, r, sql, read)
 	pgLargeCompressed(t, r, sql, read)
+	pgSchemaOwners(t, r, sql, read)
+	pgLongNumbers(t, r, sql, read)
 	pgOwner(t, r, sql)
 	pgRemoval(t, r, sql)
 
@@ -388,6 +390,11 @@ func pgCancel(t *testing.T, r *rig, sql func(string) string) {
 	}
 	time.Sleep(2 * time.Second)
 	r.noClient(t, "psql")
+	// A statement that was given up runs on until the database's own time limit, and holds
+	// one of the reader's two connections until then.
+	until(t, "the reader's connections to end", func() bool {
+		return sql(`SELECT count(*) FROM pg_stat_activity WHERE usename = 'serverdock_reader'`) == "0"
+	})
 	logs, err := exec.Command("docker", "logs", r.container).CombinedOutput()
 	if err != nil || strings.Contains(string(logs), "reinitializing") || sql(`SELECT pg_postmaster_start_time()`) != started {
 		t.Errorf("the database was restarted: %v", err)
@@ -486,13 +493,100 @@ done; echo $max`
 	sql(`DROP TABLE packed`)
 }
 
+// The owner of a schema may drop a superuser's table in it and put its own in its place
+// between check and read, so such a table is not opened. public is the database owner's.
+func pgSchemaOwners(t *testing.T, r *rig, sql func(string) string, read func(string, string, string, int) (agentops.ExplorerReadResult, error)) {
+	t.Helper()
+	sql(`CREATE SCHEMA team AUTHORIZATION low; CREATE TABLE team.t (a int); INSERT INTO team.t VALUES (1);
+		CREATE VIEW over_team AS SELECT * FROM team.t; CREATE DATABASE theirs OWNER low`)
+	list, err := read("tables", "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"t", "over_team"} {
+		i := slices.IndexFunc(list.Tables, func(x agentops.ExplorerTable) bool {
+			return x.Name == name && (x.Schema == "team" || name == "over_team")
+		})
+		if i < 0 || list.Tables[i].Openable || list.Tables[i].Reason != "owner" {
+			t.Errorf("%s: %+v", name, list.Tables)
+			continue
+		}
+		_, err := read("rows", list.Tables[i].Schema, name, 0)
+		wantOp(t, err, agent.CodeNotFound, "no such table")
+	}
+	if out, failed := r.sh(t, `psql -X -q -v ON_ERROR_STOP=1 -U app -d theirs -c 'CREATE TABLE public.x (a int)'`); failed {
+		t.Fatal(out)
+	}
+	their := map[string]any{"engine": "postgres", "database": "theirs", "what": "tables"}
+	got, err := r.read(their)
+	if x := tableNamed(got.Tables, "x"); err != nil || x == nil || x.Openable || x.Reason != "owner" {
+		t.Errorf("public of a database that low owns: %+v %v", x, err)
+	}
+	sql(`DROP DATABASE theirs; DROP VIEW over_team; DROP SCHEMA team CASCADE`)
+}
+
+// A few stored bytes can be a very long text: a number of 131,000 digits takes a dozen
+// bytes. The database is held to 1 GB, as on a small server.
+func pgLongNumbers(t *testing.T, r *rig, sql func(string) string, read func(string, string, string, int) (agentops.ExplorerReadResult, error)) {
+	t.Helper()
+	if out, err := exec.Command("docker", "update", "--memory", "1g", "--memory-swap", "1g", r.container).CombinedOutput(); err != nil {
+		t.Fatalf("%s", out)
+	}
+	const many = `(SELECT pg_catalog.jsonb_agg(1e131000::numeric) FROM pg_catalog.generate_series(1, 2000))`
+	sql(`CREATE DOMAIN doc AS jsonb; CREATE TYPE pair AS (a jsonb, n numeric);
+		CREATE TABLE numbers (a int PRIMARY KEY, j jsonb, d doc, c pair, ns numeric[], z jsonb, zn numeric[], p pair, rg numrange, n numeric, ok jsonb, list int[], words text[]);
+		INSERT INTO numbers SELECT 1, ` + many + `, ` + many + `, ROW(` + many + `, 1)::pair,
+			(SELECT pg_catalog.array_agg(1e131000::numeric) FROM pg_catalog.generate_series(1, 2000)),
+			'[0e-16000]'::jsonb, ARRAY['0e-16000'::numeric], ROW('1'::jsonb, 1e131000)::pair, pg_catalog.numrange(1, 1e131000), 1e131000,
+			'{"a": [1, 2.5, 1e99]}'::jsonb, ARRAY[1, 2, 3], ARRAY['a', 'b'];`)
+	const sample = `rm -f /tmp/sd_stop; max=0; n=0
+while [ ! -e /tmp/sd_stop ] && [ $n -lt 100000 ]; do
+	n=$((n+1))
+	for p in /proc/[0-9]*; do
+		case "$(tr '\0' ' ' <$p/cmdline 2>/dev/null)" in "postgres: serverdock_reader "*)
+			v=0; while read -r k x _; do [ "$k" = RssAnon: ] && v=$x; done <$p/status; [ "$v" -gt $max ] && max=$v ;;
+		esac
+	done 2>/dev/null
+done; echo $max`
+	started := sql(`SELECT pg_postmaster_start_time()`)
+	peak := make(chan string, 1)
+	go func() {
+		out, _ := exec.Command("docker", "exec", r.container, "sh", "-c", sample).Output()
+		peak <- strings.TrimSpace(string(out))
+	}()
+	time.Sleep(time.Second)
+	got, err := read("rows", "public", "numbers", 0)
+	for range 4 {
+		if _, again := read("rows", "public", "numbers", 0); err == nil {
+			err = again
+		}
+	}
+	_, _ = r.sh(t, "touch /tmp/sd_stop")
+	kb, perr := strconv.Atoi(<-peak)
+	t.Logf("the reader's peak with long numbers: %d kB", kb)
+	if perr != nil || kb == 0 || kb > 100<<10 {
+		t.Errorf("the reader's memory reached %d kB (0: it was not seen): %v", kb, perr)
+	}
+	if err != nil || len(got.Rows) != 1 || sql(`SELECT pg_postmaster_start_time()`) != started {
+		t.Fatalf("%d rows: %v", len(got.Rows), err)
+	}
+	large, text := agentops.CellLarge, agentops.CellText
+	want := []string{text, large, large, large, large, large, large, text, text, text, text, text, text}
+	for i, c := range got.Rows[0] {
+		if c == nil || c.Kind != want[i] {
+			t.Errorf("column %s: %+v, want %s", got.Columns[i].Name, c, want[i])
+		}
+	}
+	sql(`DROP TABLE numbers; DROP DOMAIN doc; DROP TYPE pair`)
+}
+
 // What the reader came to own is never given to another role: the account is shut and keeps
 // it (an index of somebody's function on a superuser's table would run as that superuser).
 func pgOwner(t *testing.T, r *rig, sql func(string) string) {
 	t.Helper()
 	sql(`SET ROLE low; CREATE FUNCTION public.lifted(int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $f$ BEGIN
 			IF (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user) THEN ALTER ROLE low SUPERUSER; END IF; RETURN $1; END $f$; RESET ROLE;
-		CREATE TABLE owned (a int); CREATE INDEX ON owned (public.lifted(a)); GRANT INSERT ON owned TO low; ALTER TABLE owned OWNER TO serverdock_reader;
+		CREATE TABLE owned (a int); CREATE INDEX ON owned (public.lifted(a)); ALTER FUNCTION public.lifted(int) VOLATILE; GRANT INSERT ON owned TO low; ALTER TABLE owned OWNER TO serverdock_reader;
 		CREATE TABLE guarded (a int); CREATE VIEW ruled AS SELECT * FROM guarded; CREATE RULE r AS ON INSERT TO ruled DO INSTEAD NOTHING; ALTER VIEW ruled OWNER TO serverdock_reader;
 		CREATE ROLE wr; CREATE ROLE granter; GRANT wr TO granter WITH ADMIN OPTION; SET ROLE granter; GRANT wr TO serverdock_reader; RESET ROLE;
 		GRANT serverdock_reader TO low;`)
@@ -582,6 +676,31 @@ func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
 		t.Fatalf("again: %v, %s", err, roles())
 	}
 	sql(`DROP TABLE held`)
+
+	// A held membership stops the removal after the login is gone: that is said, not "nothing
+	// was changed".
+	if err := r.account("postgres", "app", "app", "", true); err != nil {
+		t.Fatal(err)
+	}
+	sql(`CREATE ROLE held_role; GRANT held_role TO serverdock_reader`)
+	revoker := exec.Command("docker", "exec", "-e", "PGDATABASE=app", r.container, "psql", "-X", "-q", "-U", "app", "-c", "BEGIN", "-c", "REVOKE held_role FROM serverdock_reader", "-c", "SELECT pg_sleep(600)")
+	if err := revoker.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = revoker.Process.Kill() })
+	until(t, "the held membership", func() bool {
+		return in("app", `SELECT count(*) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(600)%' AND wait_event = 'PgSleep'`) == "1"
+	})
+	wantOp(t, r.account("postgres", "app", "app", "", false), agent.CodeConflict, "try again")
+	if got := sql(`SELECT rolcanlogin::int FROM pg_roles WHERE rolname = 'serverdock_reader'`); got != "0" {
+		t.Errorf("can log in: %q", got)
+	}
+	sql(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(600)%' AND pid <> pg_backend_pid()`)
+	_ = revoker.Wait()
+	if err := r.account("postgres", "app", "app", "", false); err != nil || roles() != "0" {
+		t.Fatalf("again: %v, %s", err, roles())
+	}
+	sql(`DROP ROLE held_role`)
 
 	// Rights in a database that takes no connections: it is shut, not removed, and the
 	// database stays closed.

@@ -52,6 +52,10 @@ func (h *handlers) myAccount(ctx context.Context, a agentops.ExplorerAccountArgs
 		return err
 	}
 	if run.code != 0 {
+		// 2006 and 2013: the connection went away, so the statement may have run.
+		if a.Enable && (strings.Contains(run.errText, "ERROR 2006") || strings.Contains(run.errText, "ERROR 2013")) {
+			return lostAccount()
+		}
 		return opErr(agent.CodeConflict, "the database did not change the read-only account")
 	}
 	return nil

@@ -153,7 +153,8 @@ func (e explored) back() {
 	if e.engine == "redis" {
 		e.read()
 	} else {
-		e.state(false, false)
+		// The record stays, so the page says that the account is missing.
+		e.state(true, true)
 		e.enable()
 		e.read()
 	}
