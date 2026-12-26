@@ -32,7 +32,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | One-click rollback to any previous deploy using a **per-deploy config snapshot** (image + env + compose + routes); a deleted version's image is pulled again by digest, or rollback says it is unavailable | P1 | Openship |
 | Auto-cancel superseded deploys; per-app deploy lock | P1 | Coolify |
 | Pre/post-deploy commands (migrations) — **built, plan 0037** | P2 | Dokploy request |
-| PR preview deployments, **including Compose** (**built, plan 0045**; [guide](guides/previews.md); Bitbucket and a pull request comment are open) | P2 | Coolify, Dokploy #2028 |
+| PR preview deployments, **including Compose** (**built, plan 0045**; [guide](guides/previews.md); Bitbucket and a pull request comment are open; not yet tried with a real GitHub App update or GitLab merge request) | P2 | Coolify, Dokploy #2028 |
 | Compose change review: diff before apply (**built, plan 0044**; [guide](guides/first-deploy.md#applying-a-file-again)) | P2 | Openship |
 | Environment variables & secrets, encrypted at rest, reveal is explicit and audited; shared variables | P1 | ours |
 | Environments (prod / staging) per project (**built, plan 0039**; [guide](guides/environments.md)) | P2 | Dokploy |
@@ -46,8 +46,8 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Feature | Phase | From / note |
 |---|---|---|
 | Local build with cgroup memory/CPU caps so builds can't OOM your apps | P1 | ours |
-| Dedicated **builder server** (agent role `builder`, BuildKit started on demand) (**built, plan 0045**; [guide](guides/builds-elsewhere.md)) | P2 | Komodo, Coolify, Dokploy |
-| Build in CI (generated GitHub Actions workflow → registry → deploy) (**built, plan 0045**; [guide](guides/builds-elsewhere.md#github-actions)) | P2 | ours |
+| Dedicated **builder server** (agent role `builder`, BuildKit started on demand) (**built, plan 0045**; [guide](guides/builds-elsewhere.md); not yet tried with an arm64 server and an amd64 panel) | P2 | Komodo, Coolify, Dokploy |
+| Build in CI (generated GitHub Actions workflow → registry → deploy) (**built, plan 0045**; [guide](guides/builds-elsewhere.md#github-actions); not yet run in a real repository) | P2 | ours |
 | Registry cache; optional built-in registry (Zot) | P3+ | |
 
 ## 4. Domains, proxy, TLS
@@ -112,9 +112,9 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 |---|---|---|
 | **One typed action registry** behind UI, REST, CLI, MCP and the later built-in AI — AI can never do more than the caller | P1 | research/03 |
 | MCP endpoint, **read-only**, scoped `read` tokens, secret redaction, tool output treated as untrusted | P1 | ours, Coolify, Dokploy |
-| MCP investigation tools: failing services, explain deploy failure, what changed (**built, plan 0038**); search logs, logs around a time, trace request (**built, plan 0047**; [guide](guides/mcp.md)), audit trail (open) | P2 | ours |
+| MCP investigation tools: failing services, explain deploy failure, what changed (**built, plan 0038**); search logs, logs around a time, trace request (**built, plan 0047**; [guide](guides/mcp.md); no run with a real AI client yet), audit trail (open) | P2 | ours |
 | MCP write actions: a client asks → `pending_approval` → approve in the panel → execute; destructive needs typed confirmation — **built, plan 0038** | P2 | research/03 |
-| Claude Code skills (`/serverdock:investigate` and `/serverdock:change`; **built, plan 0047**; [guide](guides/mcp.md#skills-for-claude-code)) | P2 | Temps |
+| Claude Code skills (`/serverdock:investigate` and `/serverdock:change`; **built, plan 0047**; [guide](guides/mcp.md#skills-for-claude-code); no run with a real AI client yet) | P2 | Temps |
 | Light built-in AI, BYO key (encrypted), model per job: Haiku 5.5 triage, Sonnet 5.5 chat, Opus 5.5 deep diagnosis, Fable 5.2 opt-in | P3 | |
 | Automatic alert / failed-deploy explanations ("restarted 5×, OOM at 512 MB limit") | P3 | MCP can't do this |
 | "Explain this" button; in-panel chat for users without an AI client | P3 | Dokploy has log-AI only |
@@ -210,7 +210,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | **Auto-update policies for apps/templates** (patch/minor, time window) through the health gate + rollback, backup first. **Built for registry-image services in [plan 0021](plans/0021-auto-update-policies.md) ([ADR 0024](decisions/0024-unattended-app-updates.md)):** an admin turns it on per service with a fresh code; patch or minor only, never a major version; a 24-hour settle period, pull by digest, backup first, the health gate and rollback; a failure pauses it. Templates and floating tags (`follow`) are later | P2 | Komodo #314, #979; Cloudron |
 | Minimal multi-user (admin + member) before full RBAC (**built, plan 0039**; [guide](guides/people.md)) | P2 | Dokploy #707 (58) |
 | Per-repo config as code (`serverdock.toml`) (**built, plan 0044**; [guide](guides/config-file.md)) | P2 | Dokploy #4008 |
-| **Adopt existing Compose stacks/containers**; import `.env` files (**import built, plan 0037**) | P2 | Portainer #1857, Komodo #377 |
+| **Adopt existing Compose stacks/containers**; import `.env` files (**import built, plan 0037**; adopting what runs **built, plan 0044**; [guide](guides/adopting.md)) | P2 | Portainer #1857, Komodo #377 |
 | Config files edited in the panel and written into the container before it starts (**built, plan 0038**); Compose with repo-relative files (policy-checked) | P2 | Portainer #6390 |
 | **One-off run commands** (`serverdock app run shop/web -- cmd`) in a fresh container, audited — **built, plan 0038** | P2 | Heroku |
 | **Release phase**: migrations run once on the new image before handover; failure aborts; rollback warns if the schema is ahead (**built, plan 0043**; [guide](guides/migrations.md)) | P2 | Heroku |
@@ -220,7 +220,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | Preview lifecycle: auto-delete on PR close/TTL, per-server cap, DB seed per preview, previews from CI images, fork PRs need approval (**built, plan 0045, without previews from CI images**) | P2 | Dokploy #2462, #2386 |
 | DB major-version upgrade (guided, old volume kept; **built, plan 0042**; [guide](guides/database-upgrades.md)); optional PgBouncer (**built, plan 0042**; [guide](guides/databases.md#connection-pooler-for-postgres)) | P2 | pg_upgrade |
 | Backup targets: local disk, SFTP (**built, plan 0042**; [guide](guides/volume-backups.md)) | P2 | Dokploy #416 |
-| Build for the target server's CPU architecture; templates tested on arm64 | P2 | Hetzner CAX, Oracle free tier |
+| Build for the target server's CPU architecture; templates tested on arm64 (**built, plan 0045**; not yet tried with an arm64 server and an amd64 panel) | P2 | Hetzner CAX, Oracle free tier |
 | Master key re-key; agent cert renewal/revocation; server decommission | P2 | security. **Server decommission built (plan 0047 F2):** a revoked server can be removed from the list on its page, after a check that nothing still points to it; [guide](guides/add-a-server.md). Nothing is sent to the machine |
 | Bring-your-own TLS certificate (uploaded chain + key, e.g. a Cloudflare Origin CA certificate for "Full (strict)"). **Stored certificates (plan 0027, [ADR 0026](decisions/0026-stored-certificates.md)):** upload once under Settings › Certificates, then any domain whose names (a wildcard covers one label) the certificate covers can choose it; Replace switches every domain at once, Delete is refused while in use, one expiry alert per certificate | **P1** | Dokploy; pulled forward into M4a by the maintainer 2026-12-01 ([plan 0006](plans/0006-m4a-domains-https.md)); stored certificates 2026-12-11 ([plan 0027](plans/0027-settings-home-and-certificates.md)) |
 | Internal CA for private names (**built, plan 0046**; [guide](guides/internal-ca.md)) | P2 | companies |

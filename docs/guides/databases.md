@@ -66,7 +66,7 @@ The card shows a **direct** and a **pooled** address. Only the host differs. Ser
 
 ## Looking at the data
 
-An admin can turn on **Data** on a database's page (PostgreSQL, MySQL and Redis 7 or later, on the panel's own server). ServerDock then adds an account named `serverdock_reader` to the database. Turning it off removes the account.
+An admin can turn on **Data** on a database's page (PostgreSQL, MySQL and Redis 7 or later, on the panel's own server). ServerDock then adds an account named `serverdock_reader` to the database. Turning it off removes the account, or only locks it when it owns something.
 
 It cannot change your app's tables. ServerDock writes every query itself and runs it in a read-only transaction; the account alone could still make temporary tables, large objects and notifications.
 
