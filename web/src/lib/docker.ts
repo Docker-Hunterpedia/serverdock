@@ -39,7 +39,11 @@ export function modeText(server: string, mode: string | undefined): string {
 }
 
 /** What is typed to confirm a prune: the same text the server builds from the items it is sent. */
-export function confirmText(kind: Kind, items: { ref: string }[]): string {
+export function confirmText(kind: Kind, items: { ref: string }[], server = ''): string {
+	// For an enrolled server the words name it, as the server requires.
+	return confirmWords(kind, items) + (server ? ` on ${server}` : '');
+}
+function confirmWords(kind: Kind, items: { ref: string }[]): string {
 	const n = items.length;
 	if (kind === 'build_cache') return 'prune build cache';
 	if (kind === 'volumes') return n === 1 ? items[0].ref : `delete ${n} volumes`;

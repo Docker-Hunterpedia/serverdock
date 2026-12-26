@@ -175,6 +175,7 @@ test('what is in use and what became of the last request are said apart', async 
 	await dialog.getByRole('button', { name: 'Remove' }).click();
 	await expect(status(page)).toContainText('The certificate and its key were removed from web-2.');
 	await expect(use).toHaveCount(0);
+	await expect(page.getByRole('button', { name: 'Make a signing request…' })).toBeFocused();
 	expect(sent).toEqual([{ name: NAME, remove: true }]);
 });
 

@@ -66,8 +66,12 @@ test('each server has its own lists and says its mode; nothing is removed where 
 	const select = page.getByLabel('Server', { exact: true });
 	// A server that was never connected, or is revoked, has nothing to answer.
 	await expect(select.locator('option')).toHaveText(['This server', 'web-1', 'web-2', 'away']);
+	await select.focus();
 	await select.selectOption('web-1');
 	await expect(rows).toContainText(['web-1-image:1']);
+	// The choice stays focused, and what is shown now is said.
+	await expect(select).toBeFocused();
+	await expect(page.getByRole('status').filter({ hasText: 'Showing Docker on web-1.' })).toHaveCount(1);
 	await expect(page.getByText('panel-image:1')).toHaveCount(0);
 	await expect(page.getByTestId('docker-mode')).toContainText('web-1 is in the mode “view”: everything Docker holds there is shown, and nothing that is not ServerDock’s can be removed from here.');
 	await expect(page.getByTestId('docker-mode')).toContainText('/etc/serverdock-agent/agent.env');
@@ -99,9 +103,13 @@ test('the clean-up and the disk use of a server: its name is sent, and what is n
 	await page.goto(`${server.baseURL}/settings/housekeeping`);
 	await expect(page.getByTestId('cleanup-summary')).toHaveText('1 image of this server can be removed.');
 	sent.length = 0;
-	await page.getByLabel('Server', { exact: true }).selectOption('web-1');
+	const which = page.getByLabel('Server', { exact: true });
+	await which.focus();
+	await which.selectOption('web-1');
 	await expect(page.getByTestId('cleanup-summary')).toHaveText('1 image of web-1 can be removed.');
 	await expect(page.getByRole('heading', { name: 'Disk cleanup on web-1' })).toBeVisible();
+	await expect(which).toBeFocused();
+	await expect(page.getByRole('status').filter({ hasText: 'Disk use of web-1 read.' })).toHaveCount(1);
 	const disk = page.getByTestId('disk-use');
 	await expect(disk).toContainText("Not worked out: the size and free space of web-1's disk are not read.");
 	await expect(disk.getByRole('button', { name: 'Empty build cache' })).toHaveCount(0);
@@ -114,9 +122,15 @@ test('the clean-up and the disk use of a server: its name is sent, and what is n
 	await byServer(page, 'cleanup.run', () => [200, preview('web-1')], runs);
 	await page.getByTestId('cleanup').getByRole('button', { name: 'Clean up now' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Clean up the disk of web-1 now?' });
-	await dialog.getByLabel('Type images to confirm').fill('images');
+	// For an enrolled server the word alone is not enough.
+	await dialog.getByLabel('Type images on web-1 to confirm').fill('images');
+	await expect(dialog.getByRole('button', { name: 'Clean up' })).toHaveAttribute('aria-disabled', 'true');
+	await dialog.getByLabel('Type images on web-1 to confirm').fill('images on web-1');
+	const confirm: string[] = [];
+	page.on('request', (r) => r.url().endsWith('cleanup.run') && confirm.push(r.headers()['sd-confirm']));
 	await dialog.getByRole('button', { name: 'Clean up' }).click();
 	await expect.poll(() => runs).toEqual([{ server: 'web-1' }]);
+	expect(confirm).toEqual(['images on web-1']);
 });
 
 test('the links to the Docker of a server open that server, not this one', async ({ page, server, admin }) => {
@@ -168,7 +182,7 @@ test('the code is asked for the named server, the repeat goes there, and a late 
 	await expect(page.getByTestId('cleanup-summary')).toHaveText('1 image of web-1 can be removed.');
 	await page.getByTestId('cleanup').getByRole('button', { name: 'Clean up now' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Clean up the disk of web-1 now?' });
-	await dialog.getByLabel('Type images to confirm').fill('images');
+	await dialog.getByLabel('Type images on web-1 to confirm').fill('images on web-1');
 	await dialog.getByRole('button', { name: 'Clean up' }).click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 	await expect(step).toContainText('to clean up the disk of web-1');
@@ -189,7 +203,7 @@ test('the code is asked for the named server, the repeat goes there, and a late 
 	await byServer(page, 'cleanup.run', () => [503, 'web-2 is not connected.'], []);
 	await page.getByTestId('cleanup').getByRole('button', { name: 'Clean up now' }).click();
 	const again = page.getByRole('dialog', { name: 'Clean up the disk of web-2 now?' });
-	await again.getByLabel('Type images to confirm').fill('images');
+	await again.getByLabel('Type images on web-2 to confirm').fill('images on web-2');
 	await again.getByRole('button', { name: 'Clean up' }).click();
 	await expect(page.getByRole('alert').filter({ hasText: 'The cleanup on web-2 failed: web-2 is not connected.' })).toBeVisible();
 	await expect.poll(() => reads).toEqual([{ server: 'web-2' }]);
@@ -216,6 +230,9 @@ test('a Docker removal is of the server its dialog named', async ({ page, server
 
 	await select.selectOption('web-1');
 	await review.click();
+	await expect(dialog.locator('label[for^="pd-t-"]')).toHaveText('Type prune 1 images on web-1 to confirm');
+	const confirm: string[] = [];
+	page.on('request', (r) => r.url().endsWith('docker.prune') && confirm.push(r.headers()['sd-confirm']));
 	await dialog.getByRole('textbox').fill((await dialog.locator('label[for^="pd-t-"]').innerText()).replace(/^Type (.*) to confirm$/, '$1'));
 	await dialog.getByRole('button', { name: 'Remove 1 image' }).click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
@@ -226,4 +243,32 @@ test('a Docker removal is of the server its dialog named', async ({ page, server
 	await step.getByRole('button', { name: 'Remove' }).click();
 	await expect(dialog.getByRole('heading', { name: 'Removed 1 image.' })).toBeVisible();
 	expect(sent.map((s) => s.server)).toEqual(['web-1', 'web-1']);
+	expect(confirm).toEqual(['prune 1 images on web-1', 'prune 1 images on web-1']);
+});
+
+test('an agent that is too old is said, with the way to upgrade it; a clean-up that stopped early is not called done', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await housekeeping(page);
+	const old = { error: { code: 'server_agent_old', message: 'the agent on web-1 is older than this feature: upgrade it on the Servers page, then try again' } };
+	for (const action of ['docker.inventory', 'cleanup.preview'])
+		await page.route(`**/api/v1/actions/${action}`, (r) => {
+			const at = (r.request().postDataJSON() as { server?: string }).server;
+			return at === 'web-1' ? r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify(old) }) : r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: action === 'docker.inventory' ? inv(at, 'view') : preview(at) }) });
+		});
+	await signIn(page, server, admin);
+	for (const path of ['/docker/containers?server=web-1', '/settings/housekeeping?server=web-1']) {
+		await page.goto(`${server.baseURL}${path}`);
+		await expect(page.getByRole('main')).toContainText('the agent on web-1 is older than this feature');
+		await expect(page.getByRole('link', { name: 'Upgrade the agent on web-1' })).toHaveAttribute('href', '/servers/web-1');
+		await noSideways(page);
+	}
+	await byServer(page, 'cleanup.run', () => [200, { ...preview('web-2'), skipped: 'a deploy started', summary: '0 images removed (up to 0 B); a deploy started.' }]);
+	await page.getByLabel('Server', { exact: true }).selectOption('web-2');
+	await expect(page.getByTestId('cleanup-summary')).toHaveText('1 image of web-2 can be removed.');
+	await expect(page.getByRole('link', { name: /^Upgrade the agent/ })).toHaveCount(0);
+	await page.getByTestId('cleanup').getByRole('button', { name: 'Clean up now' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Clean up the disk of web-2 now?' });
+	await dialog.getByLabel('Type images on web-2 to confirm').fill('images on web-2');
+	await dialog.getByRole('button', { name: 'Clean up' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Not finished on web-2: 0 images removed' })).toBeVisible();
 });

@@ -4,6 +4,7 @@
 	// state it is in. What is pasted stays in this component's memory, and a private key in the box
 	// is removed at once and never sent.
 	import { beforeNavigate } from '$app/navigation';
+	import { tick } from 'svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Mark from './Mark.svelte';
@@ -35,6 +36,7 @@
 	let chain = $state('');
 	let chainError: string | undefined = $state();
 	let busy = $state(false);
+	let makeButton: HTMLButtonElement | undefined = $state();
 	let dialog: ConfirmDialog | undefined = $state();
 	let field: PemField | undefined = $state();
 
@@ -192,6 +194,9 @@
 			request = undefined;
 			await changed();
 			say(`The certificate and its key were removed from ${on}.`);
+			// The button that was pressed is gone with the certificate.
+			await tick();
+			makeButton?.focus();
 		} catch (err) {
 			await changed();
 			await caught(err, 'Not removed: ');
@@ -213,7 +218,7 @@
 		{#if asked}
 			<p data-testid="site-state"><strong><Mark symbol={asked.symbol} icon={asked.icon} /> {asked.word}.</strong> {asked.text}</p>
 		{/if}
-		<p><button type="button" onclick={makeRequest} aria-disabled={busy ? 'true' : undefined}>{cert ? 'Make a new signing request…' : 'Make a signing request…'}</button></p>
+		<p><button type="button" bind:this={makeButton} onclick={makeRequest} aria-disabled={busy ? 'true' : undefined}>{cert ? 'Make a new signing request…' : 'Make a signing request…'}</button></p>
 		{#if request}
 			<div data-testid="csr">
 				<p>ServerDock read one name out of this request: <strong>{request.name}</strong>. Check that your authority signs this name and no other.</p>
