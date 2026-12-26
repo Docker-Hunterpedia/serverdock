@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/testbin"
 )
 
 // Plan 0046 A, "Crash points": an app with a volume moves between the panel's server and enrolled
@@ -673,4 +675,112 @@ func TestIntegrationMoveKeepsAVolumeThatWasThere(t *testing.T) {
 			m.holds(m.volume(m.route.from, m.oldSvc), moveMarker, "after the failed move")
 		})
 	}
+}
+
+// enrollAgain enrolls the server anew while its agent is stopped, and starts the agent: the same
+// machine (its data directory, so its instance id stays, with a new certificate) or another one
+// under the same name (an empty data directory).
+func (m *moveRig) enrollAgain(name string, sameMachine bool) {
+	m.t.Helper()
+	a := m.side[name]
+	a.proc.Stop()
+	m.waitDisconnected(name)
+	m.admin.reauth()
+	got := m.admin.must("servers.add", map[string]any{"name": name, "reenroll": true})
+	tok, _ := got["token"].(string)
+	if tok == "" {
+		m.t.Fatalf("servers.add gave no token (keys: %v)", keysOf(got))
+	}
+	m.addSecret("second enrollment token "+name, tok)
+	before := a.instance
+	if !sameMachine {
+		// The first machine's containers and volumes stay, and are removed with the rest.
+		m.agents = append(m.agents, &rigAgent{name: name + "-before", instance: before})
+		a.data += "-other"
+	}
+	file := filepath.Join(m.dir, "token-again-"+name)
+	if err := os.WriteFile(file, []byte(tok), 0o600); err != nil {
+		m.t.Fatal(err)
+	}
+	args := []string{"agent", "enroll", "--data", a.data, "--server", m.agentURL(), "--ca-fingerprint", m.fp, "--enroll-token-file", file}
+	if sameMachine {
+		args = append(args, "--force")
+	}
+	res := testbin.Run(m.t, testbin.Options{Args: args})
+	_ = os.Remove(file)
+	if res.Code != 0 {
+		m.t.Fatalf("agent enroll exited %d:\n%s%s", res.Code, m.redact(res.Stdout), m.redact(res.Stderr))
+	}
+	m.startAgent(a)
+	m.waitSynced(name, 2*time.Minute)
+	if (a.instance == before) != sameMachine {
+		m.t.Fatalf("the instance id is the same: %v, want %v", a.instance == before, sameMachine)
+	}
+}
+
+// TestIntegrationMoveEnrolledAgain: a server is enrolled again during a move, or between the
+// move and the way back.
+func TestIntegrationMoveEnrolledAgain(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		route moveRoute
+		point string
+	}{
+		{"new-before-the-commit", outward, "commit:before"},
+		{"old-in-the-copy", inward, "move_copy:during"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newMoveRig(t, c.route)
+			m.arm(c.point)
+			m.move()
+			m.waitPaused(c.point, 4*time.Minute)
+			m.enrollAgain("web1", true)
+			m.release(c.point)
+			// The confirmed certificate is not the one that answers: the move stops.
+			m.after("failed")
+		})
+	}
+	switched := func(t *testing.T, route moveRoute) *moveRig {
+		m := newMoveRig(t, route)
+		m.move()
+		m.settled()
+		m.isSwitched()
+		m.exec(m.only(route.to, m.newSvc), "printf %s "+newMarker+" > /data/file")
+		return m
+	}
+	t.Run("way-back/old-same-machine", func(t *testing.T) {
+		m := switched(t, inward)
+		m.enrollAgain("web1", true)
+		m.goBack()
+		m.settled()
+		m.isReturned()
+	})
+	t.Run("way-back/old-another-machine", func(t *testing.T) {
+		m := switched(t, inward)
+		m.enrollAgain("web1", false)
+		ref := m.refOf(m.newSvc)
+		plan := m.admin.must("moves.back_plan", map[string]any{"service": ref})
+		if ready, _ := plan["ready"].(bool); ready {
+			t.Error("going back to another machine under the old name is offered")
+		}
+		m.oneRuns(false)
+		m.holds(m.volume(inward.to, m.newSvc), newMarker, "with the old server replaced")
+	})
+	t.Run("way-back/new-another-machine", func(t *testing.T) {
+		m := switched(t, outward)
+		first := m.instance(outward.to)
+		m.enrollAgain("web1", false)
+		m.goBack()
+		if st := m.settled(); st != "returned" {
+			_, reason, _ := m.row()
+			t.Fatalf("the move is %q %q, want returned", st, reason)
+		}
+		ctr := m.only(outward.from, m.oldSvc)
+		m.exec(ctr, `test "$(cat /data/file)" = `+moveMarker)
+		// Nothing is sent to what is not the confirmed machine: its app and data are as they were.
+		if n := len(m.runningOf(first, m.newSvc)); n != 1 {
+			t.Errorf("%d containers run on the machine that was replaced, want the 1 that did", n)
+		}
+		m.holds("sd-"+first[:8]+"-s"+i64s(m.newSvc)+"-data", newMarker, "on the machine that was replaced")
+	})
 }
