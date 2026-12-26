@@ -743,10 +743,11 @@ func (d *domainRoutes) scheduleResume(ctx context.Context) {
 
 // budget runs D10a's restart budget for a load that is about to happen. It commits
 // before the load and returns the part with any newly paused names marked, and the
-// names whose restart was recorded.
-func (d *domainRoutes) budget(ctx context.Context, p domainPart) (domainPart, []string, error) {
+// names whose restart was recorded. With count false it only asks for the certificates, so
+// that nothing is sent to a server that cannot say which it has.
+func (d *domainRoutes) budget(ctx context.Context, p domainPart, count bool) (domainPart, []string, error) {
 	need, err := d.needing(ctx, p.autoNames(), false)
-	if err != nil {
+	if err != nil || !count {
 		return p, nil, err
 	}
 	res, err := d.cfg.Store.RunBudget(ctx, need)
@@ -1028,10 +1029,15 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	// A load happens only for a new port set, a new TLS part, or a retry of something
 	// that failed (the agent's own rule, D3). The budget runs once before it.
 	mayLoad := ports != d.lastPorts || part.tlsKey() != d.lastTLS || (retry && troubled)
+	// The first list this process sends to an enrolled server: ServerDock's restart is none of
+	// that server's proxy, which may run exactly this list with an order under way. A pause
+	// here would make the load that cancels it, so no name is counted or paused before, and a
+	// load the server reports is counted after.
+	first := r.server != "" && d.lastTLS == ""
 	var recorded []string
 	if mayLoad {
 		d.reconcile(ctx, setOf(part.uploaded))
-		part, recorded, err = d.budget(ctx, part)
+		part, recorded, err = d.budget(ctx, part, !first)
 		if err != nil {
 			// Nothing was sent: an unrecorded restart must not be taken.
 			return err
@@ -1106,7 +1112,7 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	// The loads the call made beyond the one the budget recorded (bind-isolation
 	// retries, the fallback, the restore load) are restarts too (D10a, amended).
 	extra := res.Loads
-	if mayLoad {
+	if mayLoad && !first {
 		extra--
 	}
 	if extra > 0 {
