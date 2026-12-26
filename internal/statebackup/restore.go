@@ -817,7 +817,9 @@ const idGap = 1 << 31
 
 // nextID is where a counter goes on. Normally that is the time. A counter or an
 // archive that is ahead of the clock (a fast clock made it) would give the same value
-// on every restore, so it goes on from there by a random step.
+// on every restore, so it goes on from there by a random step. Ids could repeat only if
+// the clock at a second restore of the same archive is set back to within seconds of the
+// first one's.
 func nextID(seq, now, created int64) (int64, error) {
 	high := max(seq, created)
 	if high < now {

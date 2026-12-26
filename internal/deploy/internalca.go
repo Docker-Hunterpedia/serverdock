@@ -712,6 +712,15 @@ func (h *Housekeeping) internalCADaily(ctx context.Context) (signed int, err err
 		_, err = h.Run.Invoke(ctx, "certificates.renew_internal", raw, actions.Options{})
 		spent[server] += time.Since(started)
 		if err != nil {
+			// A domain that an admin removed, switched or made a request for meanwhile is no
+			// longer due: nothing is left to sign, so nothing failed.
+			after, rerr := st.InternalRows(ctx, now.Add(internalca.RenewBefore))
+			if rerr != nil {
+				return signed, rerr
+			}
+			if !slices.ContainsFunc(after, func(r domainstore.InternalRow) bool { return r.Name == name && r.Due }) {
+				continue
+			}
 			var ue *actions.UserError
 			if h.Notice != nil && errors.As(err, &ue) && ue.Code == codeServedDiffers {
 				a := alerts.InternalCAServedDiffers(name)

@@ -627,7 +627,7 @@ func TestBuiltCopySearchesTheFileOfTheNewBuild(t *testing.T) {
 			out := res.Out.(MoveOut)
 			m.fb.file = []byte(c.file)
 			mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
-			m.runJob(out.Job)
+			_ = m.runJob(out.Job)
 			var why string
 			var queued int
 			if err := m.st.R.QueryRow(`SELECT ifnull(reason, '') FROM builds WHERE job_id = ?`, out.Job).Scan(&why); err != nil {

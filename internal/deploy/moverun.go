@@ -1159,7 +1159,7 @@ type AppMovesOut struct {
 }
 
 // waitingColumns are waiting_names and, raw, its reason, of app_moves m: the moved names that
-// the server it left still answers. ?1 is leavingSince(). A name that
+// the server it left still answers. Their one parameter, ?1, is leavingSince(). A name that
 // was removed, or moved on, is none: it must not be pointed at that server any more.
 const waitingColumns = `(SELECT json_group_array(value) FROM json_each(m.choices_json, '$.domains') WHERE m.state IN ('switched', 'returned')
 		AND value NOT IN (SELECT value FROM json_each(m.choices_json, '$.left'))

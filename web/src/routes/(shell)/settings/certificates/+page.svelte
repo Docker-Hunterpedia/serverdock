@@ -3,7 +3,7 @@
 	// names cover it. Let's Encrypt certificates are made on each domain and are not listed. The private key is write-only: no
 	// page here can show or download it.
 	import { goto } from '$app/navigation';
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import CertDialog from '../../../../lib/CertDialog.svelte';
 	import InternalCA from '../../../../lib/InternalCA.svelte';
@@ -18,7 +18,6 @@
 	let certs: Cert[] | undefined = $state();
 	let error: string | null = $state(null);
 	let status = $state('');
-	let alerts: Alerts | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	let add: CertDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
@@ -55,25 +54,19 @@
 	}
 	const shown = (c: Cert) => c.covers.slice(0, 3);
 
-	// What the internal CA's section says goes to the page's own two regions, and takes focus:
-	// the button that asked may be gone.
-	let problem: string | null = $state(null);
-	async function say(text: string) {
-		problem = null;
-		status = text;
-		await tick();
-		alerts?.focusStatus();
-	}
-	async function fail(text: string) {
-		status = '';
-		problem = text;
-		await tick();
-		alerts?.focus();
+	// The internal CA's section is below the stored certificates, so what waits there is said up here.
+	let caWaits = $state(false);
+	function toCA(e: MouseEvent) {
+		e.preventDefault();
+		document.getElementById('ica-title')?.focus();
 	}
 </script>
 
 <SettingsSection section="Certificates" description="Certificates you upload yourself. A domain can use any certificate whose names cover it. Let's Encrypt certificates are made and renewed on each domain, so they aren't listed here." />
-<Alerts error={error ?? problem} {status} bind:this={alerts} />
+<Alerts {error} {status} />
+{#if caWaits}
+	<p class="strip"><StatusIcon name="warn" /> <a href="#ica-title" onclick={toCA}>The internal CA waits for your confirmation.</a></p>
+{/if}
 <StepUpDialog bind:this={stepUp} />
 <CertDialog bind:this={add} onsaved={saved} onsignedout={signedOut} />
 
@@ -123,7 +116,7 @@
 		</ResponsiveTable>
 	{/if}
 {/if}
-<InternalCA {say} {fail} {signedOut} />
+<InternalCA {signedOut} bind:waiting={caWaits} />
 
 <style>
 	.toolbar {

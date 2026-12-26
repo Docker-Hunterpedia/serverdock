@@ -7,7 +7,7 @@ import { getContext, setContext, tick } from 'svelte';
 import { ApiError, Cancelled, runAction, signedOutReason, withStepUp } from './api';
 import type { components } from './api-types';
 import { restartNews } from './processes';
-import { listDeploys, getService, loadErrorMessage, mutationMessage, type DeployItem, type QueuedDeploy, type Service, cannotStart } from './services';
+import { listDeploys, getService, loadErrorMessage, mutationMessage, type DeployItem, type QueuedDeploy, type Service, cannotStart, MOVED_REASON, LEFT_REASON } from './services';
 import { isAdmin } from './me.svelte';
 
 const KEY = Symbol('service-detail');
@@ -165,8 +165,10 @@ export class ServiceCtx {
 	 * "Deploy now" after a save (variables, limits, storage): a redeploy when something is live (it reuses the live image with
 	 * the saved settings), the first deploy otherwise. It is queued, not done: the message says so.
 	 */
-	get moved() {
-		return this.service?.state === 'moved';
+	/** Why nothing of the app is changed to run here: it was moved away, or a failed move left it; '' when it may be. */
+	get changeRefusal() {
+		if (this.service?.state === 'moved') return MOVED_REASON;
+		return this.service?.move_left ? LEFT_REASON : '';
 	}
 
 	get noStart() {
