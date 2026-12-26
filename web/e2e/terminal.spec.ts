@@ -229,10 +229,10 @@ test('A database says what can make it restart, before and while the terminal is
 	await open(page, server);
 	await openButton(page).click();
 	await expect.poll(() => f.sent.some((s) => s.type === RESIZE)).toBe(true);
-	await expect(page.getByTestId('terminal-keep')).toHaveText('Stop what you started before you leave: PostgreSQL restarts if a script, a loop or a background program is still running.');
+	await expect(page.getByTestId('terminal-keep')).toHaveText('Quit what you started before you leave: PostgreSQL usually restarts if a program, psql included, still runs here when the terminal ends.');
 	await page.getByRole('button', { name: 'End terminal' }).click();
 	const confirm = page.getByRole('dialog', { name: 'End the terminal in shop/api?' });
-	await expect(confirm).toContainText('PostgreSQL restarts if a script');
+	await expect(confirm).toContainText('PostgreSQL usually restarts if a program');
 	await confirm.getByRole('button', { name: 'Cancel' }).click();
 	f.say(END, JSON.stringify({ reason: 'exited', may_still_run: false }));
 	await expect(page.getByTestId('terminal-end')).toHaveText('The shell exited. If a program was still running, the database may have restarted.');

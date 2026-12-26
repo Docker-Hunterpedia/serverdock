@@ -27,14 +27,9 @@ more into a file.
 
 ## In a database's terminal
 
-Ending a terminal while a program still runs in it can restart a PostgreSQL database for a moment, and every connection to it drops. PostgreSQL is the first process of its container: when a process that was left to it ends by a signal, it restarts itself. **End terminal**, leaving the page and a lost connection end what runs. These can restart it:
+Ending a terminal while a program still runs in it usually restarts a PostgreSQL database for a moment, and every connection to it drops. PostgreSQL is the first process of its container: when a process that was left to it ends by a signal, it restarts itself. **End terminal**, leaving the page and a lost connection end what runs. One ordinary program is enough: an open `psql`, a `sleep`, a script or a loop, and also a program left in the background.
 
-- a loop typed at the prompt, or a script with a loop;
-- a script that runs several programs one after another;
-- a program started to run on its own (`setsid`);
-- `exit` while a program is still running in the background (`sleep 100 &`, `psql ... &`).
-
-Stop what you started before you leave. This is also so for a `postgres` image run as an ordinary app. Nothing of your line or script runs after the program that was running when the terminal ended.
+Quit what you started before you leave (`\q` in `psql`). This is also so for a `postgres` image run as an ordinary app. Nothing of your line or script runs after the program that was running when the terminal ended.
 
 ## How it ends
 

@@ -82,7 +82,7 @@ Open the app `shop/api`, then "Terminal". On C and D there may be no keyboard: u
 | 33 | Copy two lines, paste them into the terminal | A dialog that asks to paste 2 lines into shop/api, with the lines. Escape: nothing was run, you are back in the terminal |
 | 34 | Wait without typing until the warning | That the terminal ends soon, said once, without you moving there |
 | 35 | "End terminal", confirm | The dialog's question; then "The terminal ended. You ended the terminal." You are on the heading "The terminal ended" |
-| 36 | Open the terminal of the database `db` | Before it opens and while it is open: that PostgreSQL restarts if something is still running. The same sentence in the "End terminal" question |
+| 36 | Open the terminal of the database `db` | Before it opens and while it is open: that PostgreSQL usually restarts if a program is still running. The same sentence in the "End terminal" question |
 
 ## Part 7: the shell on the server
 
