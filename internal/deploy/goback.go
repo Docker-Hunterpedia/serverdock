@@ -97,21 +97,26 @@ func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func()
 		if m.toServer == "" {
 			return release, nil
 		}
-		bounded, cancel := context.WithTimeout(ctx, awayStopWait)
+		var grace int
+		if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT stop_grace_s FROM services WHERE id = ?`, m.to).Scan(&grace); err != nil {
+			return release, err
+		}
+		bounded, cancel := context.WithTimeout(ctx, awayStopWait+time.Duration(grace)*time.Second)
 		undo = append(undo, cancel)
 		if samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin) == nil {
 			r.awaitServer(bounded, m.id, m.toServer)
 		}
-		if err := r.stopMoved(bounded, m, &undo); err != nil {
+		if err := r.stopMoved(bounded, m, true, &undo); err != nil {
 			r.cfg.Log.Warn("going back without stopping the moved app", "service", m.to, "err", err.Error())
 		}
 		return release, ctx.Err()
 	}
-	err = r.stopMoved(ctx, m, &undo)
-	if err != nil && m.toServer != "" {
+	err = r.stopMoved(ctx, m, false, &undo)
+	if err != nil && m.toServer != "" && !errors.As(err, &commandRuns{}) {
 		// The list then says that this server can be left alone on the next try.
-		if werr := r.cfg.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET reason_code = ? WHERE id = ? AND state = 'returning'`, CodeServerAway, m.id)
+		wctx := context.WithoutCancel(ctx)
+		if werr := r.cfg.DB.WriteTx(wctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(wctx, `UPDATE app_moves SET reason_code = ? WHERE id = ? AND state = 'returning'`, CodeServerAway, m.id)
 			return err
 		}); werr != nil {
 			err = errors.Join(err, werr)
@@ -125,8 +130,8 @@ func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func()
 // awayStopWait bounds the try to stop the moved app on a server the person gave up on.
 const awayStopWait = time.Minute
 
-// stopMoved stops the moved app where it is. What it takes is given back by undo.
-func (r *Runner) stopMoved(ctx context.Context, m openMove, undo *[]func()) error {
+// stopMoved stops the moved app where it is; endRunning ends its commands and does not wait. What it takes is given back by undo.
+func (r *Runner) stopMoved(ctx context.Context, m openMove, endRunning bool, undo *[]func()) error {
 	if err := samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin); err != nil {
 		return err
 	}
@@ -135,7 +140,7 @@ func (r *Runner) stopMoved(ctx context.Context, m openMove, undo *[]func()) erro
 	if dst.pickErr != nil {
 		return dst.pickErr
 	}
-	unlock, err := r.cfg.Locks.Lock(ctx, m.to)
+	unlock, err := r.cfg.Locks.LockAfter(ctx, m.from, m.to) // the job holds the old app's
 	if err != nil {
 		return err
 	}
@@ -143,7 +148,7 @@ func (r *Runner) stopMoved(ctx context.Context, m openMove, undo *[]func()) erro
 	if err := samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin); err != nil {
 		return err
 	}
-	if err := dst.holdForMove(ctx, m.to, undo); err != nil {
+	if err := dst.holdForMove(ctx, m.to, endRunning, undo); err != nil {
 		return err
 	}
 	var live sql.NullInt64
@@ -237,6 +242,9 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key IN ('service:' || ?, 'service:' || ?) AND state IN ('queued', 'running'))`, []any{m.from, m.to}, "a job of one of the two apps is queued or running"},
 		// Domains do not change hands yet (plan 0046 A6): a name added since would be left without an app.
 		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, []any{m.to}, "remove the domains of the moved app first: going back does not take them along yet"},
+		// Handed over, it would serve nothing on an enrolled server and stay taken.
+		{`SELECT ?2 <> '' AND ?3 = '' AND EXISTS (SELECT 1 FROM services WHERE id = ?1 AND public_port IS NOT NULL)`, []any{m.to, m.fromServer, m.toServer},
+			"remove the public port of the moved app first: an app on another server has none"},
 	} {
 		var yes bool
 		if err := q.QueryRowContext(ctx, c.query, c.args...).Scan(&yes); err != nil {

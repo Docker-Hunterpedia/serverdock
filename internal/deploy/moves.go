@@ -17,7 +17,8 @@ import (
 // Plan 0046 A: moving an app to another server. A move makes a new app there, copies the data
 // while the old app is stopped, and switches in the new app's first deploy commit. The rows of
 // app_moves alone decide which of the two may run (mayRunMove). moveplan.go judges a move,
-// moverun.go runs it. Domains, the names swap, the way back and copies are not built yet.
+// moverun.go runs it, goback.go
+// goes back. Domains and copies are not built yet.
 
 // WireMoves sets what a move needs of the deploy side's hooks: DataHooks.MayRun here, and
 // WireMoveRunner the two stages once there is a runner.
@@ -329,6 +330,40 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 		logs = l.Logs()
 	}
 	return errors.Join(errs, ForgetRevokedMoves(ctx, db, logs, now))
+}
+
+// SettleLostMoves settles the moves whose job is over and whose end was not written, and
+// answers the apps to resync. It runs when a server is synced, this one or an enrolled one.
+func SettleLostMoves(ctx context.Context, db *store.Store, del MoveDeleter, now time.Time) ([]MovedApp, error) {
+	rows, err := db.R.QueryContext(ctx, `SELECT m.job_id FROM app_moves m WHERE m.state IN ('preparing', 'running', 'returning') AND m.job_id IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = m.job_id AND j.state IN ('queued', 'running'))`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var lost []int64
+	for rows.Next() {
+		var job int64
+		if err := rows.Scan(&job); err != nil {
+			return nil, err
+		}
+		lost = append(lost, job)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	var apps []MovedApp
+	var errs error
+	for _, job := range lost {
+		if err := SettleMoves(ctx, db, del, job, now); err != nil {
+			errs = errors.Join(errs, err)
+			continue
+		}
+		a, err := MoveAppsOfJob(ctx, db, job)
+		errs = errors.Join(errs, err)
+		apps = append(apps, a...)
+	}
+	return apps, errs
 }
 
 // registerMoveActions adds moves.plan, list, get, move, go_back and cancel; copy is not built

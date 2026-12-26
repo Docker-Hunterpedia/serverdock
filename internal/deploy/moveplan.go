@@ -183,6 +183,12 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		return out, s, err
 	}
 	s.from, s.live = fromServer.String, live.Int64
+	switch saved, err := notDeployed(ctx, d, q, app); {
+	case err != nil:
+		return out, s, err
+	case saved:
+		block("the app has saved changes that are not deployed: deploy them first, or undo them")
+	}
 	out.From = serverShown(s.from)
 	if strings.EqualFold(s.from, s.to) {
 		block("the app already runs on %s", out.To)
@@ -347,7 +353,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	}
 	s.volumes = len(out.Volumes)
 	if s.volumes > 0 {
-		out.Outage = fmt.Sprintf("The app is down while its data goes from %s to %s. We don't know how long that takes. If it is not done after %d minutes, ServerDock gives up and starts the app on %s again, once %s is connected.",
+		out.Outage = fmt.Sprintf("The app is down while its data goes from %s to %s. We don't know how long that takes. If the copy is not done after %d minutes, ServerDock gives up and starts the app on %s again, once %s is connected.",
 			out.From, out.To, in.holdMin(), out.From, out.From)
 	} else {
 		out.Outage = "The old app runs until the new one is healthy."
@@ -480,9 +486,10 @@ func namesHost(value, app string) bool {
 func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanOut, s *moveSubject) error {
 	var earlier sql.NullString
 	// By the project's id: a name swap gives a name to another project.
-	err := q.QueryRowContext(ctx, `SELECT p.name FROM app_moves m JOIN services f ON f.id = m.from_service_id
-		JOIN services t ON t.id = m.to_service_id JOIN projects p ON p.id = t.project_id
-		WHERE m.state = 'switched' AND f.project_id = ?1 AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.projectID, s.to).Scan(&earlier)
+	// Also when that old app was deleted since: the row keeps its project.
+	err := q.QueryRowContext(ctx, `SELECT p.name FROM app_moves m JOIN services t ON t.id = m.to_service_id JOIN projects p ON p.id = t.project_id
+		WHERE m.mode = 'move' AND m.state IN ('switched', 'done') AND json_extract(m.choices_json, '$.from_project') = ?1
+		AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.projectID, s.to).Scan(&earlier)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}

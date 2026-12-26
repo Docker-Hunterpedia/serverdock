@@ -664,11 +664,12 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 		if err != nil {
 			err = f()
 		}
-		if j.Kind != KindAdopt && j.Kind != KindAdoptReturn {
+		// A move's job (a data deploy) is one too: its row stays open while the job says running.
+		if j.Kind != KindAdopt && j.Kind != KindAdoptReturn && j.Kind != KindDataDeploy {
 			return err
 		}
 		for wait := 100 * time.Millisecond; err != nil; wait = min(2*wait, 30*time.Second) {
-			s.cfg.Log.Error("jobs: the end of an adoption's job cannot be written; trying again", "job", j.ID, "err", err.Error())
+			s.cfg.Log.Error("jobs: the end of a job cannot be written; trying again", "job", j.ID, "err", err.Error())
 			select {
 			case <-s.stopped:
 				return err // the next start sees a job that is still running

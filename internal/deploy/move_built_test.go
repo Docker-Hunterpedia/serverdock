@@ -42,8 +42,17 @@ func newBuiltRig(t *testing.T, set ...func(map[string]agent.Handler)) *builtRig 
 	mustExec(t, b.st, `DELETE FROM builds`)
 	mustExec(t, b.st, `INSERT INTO builds(service_id, number, status, trigger, ref, commit_sha, actor_kind, actor_id, created_at) VALUES (?, 1, 'succeeded', 'user', 'main', ?, 'user', '1', 'x')`, m.old, builtCommit)
 	mustExec(t, b.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'data', '/data', 'x')`, m.old)
-	snap := baseSnap()
-	withData("")(&snap)
+	// What runs is what is saved: a move is refused while it is not.
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: b.st}}
+	r, err := d.loadID(context.Background(), m.old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	frozen, err := loadFrozen(context.Background(), b.st.R, m.old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := d.snapshotOf(r, r.imageRef, frozen)
 	snap.ImageRef, snap.ImageID, snap.Commit = build.ImageTag(m.old, 1), "sha256:"+strings.Repeat("a", 64), builtCommit
 	raw, err := snap.Marshal()
 	if err != nil {

@@ -22,6 +22,9 @@ func TestFailedMoveDeletesOnlyWhatItMade(t *testing.T) {
 	m := newMoveRig(t)
 	ctx := context.Background()
 	mustExec(t, m.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'logs', '/logs', 'x')`, m.old)
+	m.sized("logs")
+	m.deployed(t)
+	m.deployed(t)
 	res, err := m.move()
 	if err != nil {
 		t.Fatal(err)
