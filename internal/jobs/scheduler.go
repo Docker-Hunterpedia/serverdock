@@ -239,6 +239,7 @@ func (s *Scheduler) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, e
 	for _, id := range out.CancelRunning {
 		s.cancelRunning(id, "superseded")
 	}
+	s.ended(ctx, out.Superseded...)
 	s.Notify()
 	return out, nil
 }
