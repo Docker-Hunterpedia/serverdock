@@ -669,8 +669,8 @@ func (h *Housekeeping) settingsMatchLive(ctx context.Context, next Snapshot, svc
 func sameSettings(a, b Snapshot) bool {
 	for _, s := range []*Snapshot{&a, &b} {
 		s.V, s.ImageRef, s.ImageID, s.RepoDigest, s.Commit, s.PinDigest, s.FromRef = 0, "", "", "", "", "", ""
-		s.MajorOK = false // a template's update must not stop automatic updates for good
-		s.Move = 0
+		s.MajorOK = false         // a template's update must not stop automatic updates for good
+		s.Move, s.Switch = 0, nil // Switch: the volume was switched by that deploy
 		s.withoutCommands()
 	}
 	x, _ := json.Marshal(a)
@@ -697,5 +697,13 @@ func notDeployed(ctx context.Context, d *svcDeps, q moveQuerier, r svcRow) (bool
 	if err != nil {
 		return false, err
 	}
-	return !sameSettings(live, d.snapshotOf(r, r.imageRef, f)), nil
+	want := d.snapshotOf(r, r.imageRef, f)
+	if live.ConfigFileID != 0 {
+		// The version's serverdock.toml is laid over the settings, as a redeploy does it.
+		want.ImageID, want.ConfigFileID = live.ImageID, live.ConfigFileID
+		if err := d.again(ctx, r, &want, f, false); err != nil {
+			return false, err
+		}
+	}
+	return !sameSettings(live, want), nil
 }

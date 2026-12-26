@@ -196,6 +196,8 @@ func TestGoBackPlanNamesWhatDiffers(t *testing.T) {
 	RegisterEnvActions(m.reg, EnvDeps{DB: m.st, Box: testBox(t, 1)})
 	m.runner.cfg.Box = testBox(t, 1)
 	newID := m.switched(t)
+	// The old app's volume was restored once: it has a part, the new app's has none.
+	mustExec(t, m.st, `UPDATE service_volumes SET part = 'abcdefgh' WHERE service_id = ?`, m.old)
 	plan := func() GoBackPlanOut {
 		t.Helper()
 		res, err := m.invoke(adminActor(), "moves.back_plan", map[string]any{"service": "p-2/web"})

@@ -9,6 +9,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -325,8 +326,9 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 }
 
 // SettleLostMoves settles the moves whose job is over and whose end was not written, and
-// answers the apps to resync. It runs when a server is synced, this one or an enrolled one.
-func SettleLostMoves(ctx context.Context, db *store.Store, del MoveDeleter, now time.Time) ([]MovedApp, error) {
+// answers the apps to resync. It runs at the start and when a server is synced, this one or an
+// enrolled one.
+func SettleLostMoves(ctx context.Context, db *store.Store, del MoveDeleter, log audit.Appender, now time.Time) ([]MovedApp, error) {
 	rows, err := db.R.QueryContext(ctx, `SELECT m.job_id FROM app_moves m WHERE m.state IN ('preparing', 'running', 'returning') AND m.job_id IS NOT NULL
 		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = m.job_id AND j.state IN ('queued', 'running'))`)
 	if err != nil {
@@ -351,6 +353,7 @@ func SettleLostMoves(ctx context.Context, db *store.Store, del MoveDeleter, now 
 			errs = errors.Join(errs, err)
 			continue
 		}
+		errs = errors.Join(errs, RecordMove(ctx, db, log, job, false))
 		a, err := MoveAppsOfJob(ctx, db, job)
 		errs = errors.Join(errs, err)
 		apps = append(apps, a...)

@@ -34,5 +34,5 @@ func shortHash(parts ...any) string {
 func movePlanHash(out MovePlanOut, s moveSubject, keepName bool) string {
 	return shortHash(s.app, out.Service, s.to, s.newName, keepName, out.CanKeepName, s.ref, out.Image,
 		s.fromPin.instance, s.fromPin.serial, s.toPin.instance, s.toPin.serial, out.Blocks, out.Ticks,
-		out.Volumes, out.Outage, out.Stays)
+		out.Volumes, out.Outage, out.Stays, out.Variables, out.Secrets, out.Files)
 }
