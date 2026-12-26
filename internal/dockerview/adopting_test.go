@@ -67,7 +67,7 @@ func TestPruneKeepsWhatAnAdoptionNeeds(t *testing.T) {
 	}
 
 	// And the lists do not offer it.
-	facts, err := loadFacts(context.Background(), p.st, install, func(context.Context) (map[string]string, error) { return nil, nil })
+	facts, err := loadFacts(context.Background(), p.st, install, func(context.Context) (map[string]string, error) { return nil, nil }, "")
 	if err != nil {
 		t.Fatal(err)
 	}
