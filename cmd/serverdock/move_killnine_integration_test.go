@@ -91,7 +91,12 @@ func startCable(t *testing.T, network, listen, target string) *cable {
 			wg.Add(2)
 			pipe := func(dst, src net.Conn) {
 				defer wg.Done()
-				_, _ = io.Copy(dst, src)
+				if _, err := io.Copy(dst, src); err != nil {
+					// Nobody takes what src sends: left open, Docker would go on holding an
+					// archive that its reader has closed, and the container it reads from.
+					_, _ = dst.Close(), src.Close()
+					return
+				}
 				// A stream that ends one way still has an answer to come the other way.
 				if h, ok := dst.(interface{ CloseWrite() error }); ok {
 					_ = h.CloseWrite()
@@ -157,6 +162,13 @@ func newMoveRigWith(t *testing.T, route moveRoute, gitURL string, proxy bool) *m
 	t.Helper()
 	m := &moveRig{remoteRig: newRemoteRig(t, rigOpts{armed: true, gitURL: gitURL}), route: route, side: map[string]*rigAgent{},
 		agentCable: map[string]*cable{}, dockerCable: map[string]*cable{}}
+	// A case that did not get where it waits says what became of the move.
+	t.Cleanup(func() {
+		if t.Failed() && m.job != 0 {
+			state, reason, _ := m.row()
+			t.Logf("the move's row: %q %q", state, reason)
+		}
+	})
 	for _, name := range []string{route.from, route.to} {
 		if name == "" {
 			continue
@@ -834,7 +846,11 @@ func (m *moveRig) removeBuildObjects() {
 	for _, id := range strings.Fields(m.docker("volume", "ls", "-q", "--filter", label)) {
 		_ = exec.Command("docker", "volume", "rm", "-f", id).Run()
 	}
-	for _, svc := range []int64{m.oldSvc, m.newSvc} {
+	// Every app the rig made, a failed one that is deleted by now too: an image left under its
+	// number is one that the next rig's server "did not load", and its copy fails on it.
+	var last int64
+	m.scan(`SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'services'), 0)`, nil, &last)
+	for svc := int64(1); svc <= last; svc++ {
 		for _, ref := range strings.Fields(m.docker("images", "--format", "{{.Repository}}:{{.Tag}}", "serverdock.invalid/s"+i64s(svc))) {
 			_ = exec.Command("docker", "image", "rm", "-f", ref).Run()
 		}
