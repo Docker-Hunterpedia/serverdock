@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net"
 	"net/url"
@@ -88,7 +89,8 @@ func TestCreateAndSign(t *testing.T) {
 			}
 		}
 		if !constraints || !c.IsCA || c.KeyUsage != x509.KeyUsageCertSign || !slices.Equal(c.ExtKeyUsage, []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}) ||
-			len(c.ExcludedIPRanges) != 2 || !slices.Equal(c.ExcludedEmailAddresses, []string{""}) || !slices.Equal(c.ExcludedURIDomains, []string{""}) {
+			len(c.ExcludedIPRanges) != 2 || !slices.Equal(c.PermittedEmailAddresses, []string{"invalid"}) || !slices.Equal(c.PermittedURIDomains, []string{"invalid"}) ||
+			len(c.ExcludedEmailAddresses)+len(c.ExcludedURIDomains) != 0 {
 			t.Errorf("%s: the limits are not all there", c.Subject.CommonName)
 		}
 		if !c.NotAfter.Equal(ca.NotAfter) || c.NotAfter.Sub(now) < CALifetime-time.Minute {
@@ -145,7 +147,7 @@ func TestCreateAndSign(t *testing.T) {
 	}
 }
 
-// What a stolen issuer key could try: Go's verifier and OpenSSL refuse each.
+// What a stolen issuer key could try, asked of Go, OpenSSL and Java.
 func TestTheLimitsHoldForOtherSigners(t *testing.T) {
 	now := time.Now()
 	ca, err := New("home", []string{"corp.internal"}, now)
@@ -180,27 +182,34 @@ func TestTheLimitsHoldForOtherSigners(t *testing.T) {
 	sub := issue(issuer, parsed.(*ecdsa.PrivateKey), &subKey.PublicKey, &x509.Certificate{Subject: pkix.Name{CommonName: "another"}, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign})
 	uri, _ := url.Parse("spiffe://evil.example.com/x")
 	server := x509.ExtKeyUsageServerAuth
+	inside := func(c *x509.Certificate) { c.DNSNames = []string{"wiki.corp.internal"} }
+	// openssl is the error numbers that count as this refusal; none means OpenSSL accepts.
+	const notPermitted, excluded, tooLong = "47", "48", "25"
 	cases := []struct {
 		name    string
 		chain   []*x509.Certificate // the leaf first, then the authorities below the root
 		eku     x509.ExtKeyUsage
 		purpose string
-		refused bool
+		goWant  string // a part of Go's error; empty: accepted
+		openssl []string
 	}{
-		{"a name inside", leaf(server, func(c *x509.Certificate) { c.DNSNames = []string{"wiki.corp.internal"} }), server, "sslserver", false},
-		{"a name outside the zones", leaf(server, func(c *x509.Certificate) { c.DNSNames = []string{"bank.example.com"} }), server, "sslserver", true},
-		{"a second name outside", leaf(server, func(c *x509.Certificate) { c.DNSNames = []string{"wiki.corp.internal", "bank.example.com"} }), server, "sslserver", true},
-		{"an IPv4 address", leaf(server, func(c *x509.Certificate) { c.IPAddresses = []net.IP{net.IPv4(192, 0, 2, 1)} }), server, "sslserver", true},
-		{"an IPv6 address", leaf(server, func(c *x509.Certificate) { c.IPAddresses = []net.IP{net.ParseIP("2001:db8::1")} }), server, "sslserver", true},
-		// An e-mail and a URI name go with their own purpose, which the authorities do not carry.
-		{"an e-mail address", leaf(x509.ExtKeyUsageEmailProtection, func(c *x509.Certificate) { c.EmailAddresses = []string{"boss@example.com"} }), x509.ExtKeyUsageEmailProtection, "smimesign", true},
-		{"a URI", leaf(x509.ExtKeyUsageClientAuth, func(c *x509.Certificate) { c.URIs = []*url.URL{uri} }), x509.ExtKeyUsageClientAuth, "sslclient", true},
-		{"a code-signing certificate", leaf(x509.ExtKeyUsageCodeSigning, func(c *x509.Certificate) { c.Subject = pkix.Name{CommonName: "tool"} }), x509.ExtKeyUsageCodeSigning, "codesign", true},
-		{"another CA below it", []*x509.Certificate{issue(sub, subKey, &newKey(t).PublicKey, &x509.Certificate{DNSNames: []string{"wiki.corp.internal"}, ExtKeyUsage: []x509.ExtKeyUsage{server}}), sub, issuer}, server, "sslserver", true},
+		{"a name inside", leaf(server, inside), server, "sslserver", "", nil},
+		{"a name outside the zones", leaf(server, func(c *x509.Certificate) { c.DNSNames = []string{"bank.example.com"} }), server, "sslserver", "not permitted", []string{notPermitted}},
+		{"a second name outside", leaf(server, func(c *x509.Certificate) { c.DNSNames = []string{"wiki.corp.internal", "bank.example.com"} }), server, "sslserver", "not permitted", []string{notPermitted}},
+		{"an IPv4 address", leaf(server, func(c *x509.Certificate) { inside(c); c.IPAddresses = []net.IP{net.IPv4(192, 0, 2, 1)} }), server, "sslserver", "excluded", []string{excluded}},
+		{"an IPv6 address", leaf(server, func(c *x509.Certificate) { inside(c); c.IPAddresses = []net.IP{net.ParseIP("2001:db8::1")} }), server, "sslserver", "excluded", []string{excluded}},
+		{"an e-mail address", leaf(server, func(c *x509.Certificate) { inside(c); c.EmailAddresses = []string{"boss@example.com"} }), server, "sslserver", "not permitted", []string{notPermitted}},
+		{"a URI", leaf(server, func(c *x509.Certificate) { inside(c); c.URIs = []*url.URL{uri} }), server, "sslserver", "not permitted", []string{notPermitted}},
+		// OpenSSL and Java do not check the authorities' purpose, only the last certificate's:
+		// docs/security.md, row 14, says so.
+		// Its common name has spaces: Java holds one that reads as a host name to the DNS zones,
+		// which a signer need not choose.
+		{"a code-signing certificate", leaf(x509.ExtKeyUsageCodeSigning, func(c *x509.Certificate) { c.Subject = pkix.Name{CommonName: "A Signed Tool"} }), x509.ExtKeyUsageCodeSigning, "codesign", "incompatible key usage", nil},
+		{"another CA below it", []*x509.Certificate{issue(sub, subKey, &newKey(t).PublicKey, &x509.Certificate{DNSNames: []string{"wiki.corp.internal"}, ExtKeyUsage: []x509.ExtKeyUsage{server}}), sub, issuer}, server, "sslserver", "too many intermediates", []string{tooLong}},
 	}
-	openssl, _ := exec.LookPath("openssl")
 	dir := t.TempDir()
 	write := func(name string, certs ...*x509.Certificate) string {
+		t.Helper()
 		var b []byte
 		for _, c := range certs {
 			b = append(b, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.Raw})...)
@@ -212,6 +221,7 @@ func TestTheLimitsHoldForOtherSigners(t *testing.T) {
 		return p
 	}
 	rootFile := write("root.pem", root)
+
 	for _, c := range cases {
 		roots, inter := x509.NewCertPool(), x509.NewCertPool()
 		roots.AddCert(root)
@@ -219,19 +229,121 @@ func TestTheLimitsHoldForOtherSigners(t *testing.T) {
 			inter.AddCert(x)
 		}
 		_, err := c.chain[0].Verify(x509.VerifyOptions{Roots: roots, Intermediates: inter, KeyUsages: []x509.ExtKeyUsage{c.eku}})
-		if (err != nil) != c.refused {
-			t.Errorf("Go, %s: refused %v (%v), want %v", c.name, err != nil, err, c.refused)
-		}
-		if openssl == "" {
-			continue
-		}
-		args := []string{"verify", "-x509_strict", "-CAfile", rootFile, "-untrusted", write("inter.pem", c.chain[1:]...), "-purpose", c.purpose, write("leaf.pem", c.chain[0])}
-		out, err := exec.Command(openssl, args...).CombinedOutput()
-		if (err != nil) != c.refused {
-			t.Errorf("OpenSSL, %s: refused %v, want %v:\n%s", c.name, err != nil, c.refused, out)
+		if c.goWant == "" && err != nil || c.goWant != "" && (err == nil || !strings.Contains(err.Error(), c.goWant)) {
+			t.Errorf("Go, %s: %v, want %q", c.name, err, c.goWant)
 		}
 	}
-	if openssl == "" {
-		t.Skip("no openssl: only Go's verifier was asked")
-	}
+
+	t.Run("OpenSSL", func(t *testing.T) {
+		openssl, err := exec.LookPath("openssl")
+		if err != nil {
+			t.Skip("no openssl")
+		}
+		for _, c := range cases {
+			args := []string{"verify", "-x509_strict", "-CAfile", rootFile, "-untrusted", write("inter.pem", c.chain[1:]...), "-purpose", c.purpose, write("leaf.pem", c.chain[0])}
+			out, err := exec.Command(openssl, args...).CombinedOutput()
+			// An older OpenSSL does not know every purpose; that case is then not asked.
+			if strings.Contains(strings.ToLower(string(out)), "invalid purpose") {
+				t.Logf("%s: not asked, this openssl has no purpose %s", c.name, c.purpose)
+				continue
+			}
+			if c.openssl == nil {
+				if err != nil {
+					t.Errorf("%s: refused, want accepted:\n%s", c.name, out)
+				}
+				continue
+			}
+			reason := slices.ContainsFunc(c.openssl, func(n string) bool { return strings.Contains(string(out), "error "+n+" at ") })
+			if err == nil || !reason {
+				t.Errorf("%s: %v, want error %v:\n%s", c.name, err, c.openssl, out)
+			}
+		}
+	})
+
+	t.Run("Java", func(t *testing.T) {
+		keytool, err := exec.LookPath("keytool")
+		if err != nil {
+			t.Skip("no keytool")
+		}
+		java, err := exec.LookPath("java")
+		if err != nil {
+			t.Skip("no java")
+		}
+		store := filepath.Join(dir, "trust.p12")
+		if out, err := exec.Command(keytool, "-importcert", "-noprompt", "-alias", "root", "-file", rootFile, "-keystore", store, "-storetype", "PKCS12", "-storepass", "changeit").CombinedOutput(); err != nil {
+			t.Fatalf("keytool does not take the root: %v\n%s", err, out)
+		}
+		source := filepath.Join(dir, "Verify.java")
+		if err := os.WriteFile(source, []byte(javaVerify), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args := []string{source, store}
+		for i, c := range cases {
+			kind := "server"
+			if c.eku == x509.ExtKeyUsageCodeSigning {
+				kind = "code"
+			}
+			args = append(args, kind, write(fmt.Sprintf("chain%d.pem", i), c.chain...))
+		}
+		out, err := exec.Command(java, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("java: %v\n%s", err, out)
+		}
+		var lines []string
+		for l := range strings.Lines(string(out)) {
+			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "result "); ok {
+				lines = append(lines, v)
+			}
+		}
+		if len(lines) != len(cases) {
+			t.Fatalf("java answered %d of %d:\n%s", len(lines), len(cases), out)
+		}
+		for i, c := range cases {
+			accepted := c.openssl == nil // Java accepts and refuses what OpenSSL does.
+			if accepted && lines[i] != "accepted" || !accepted && !strings.HasPrefix(lines[i], javaReason(c.openssl[0])) {
+				t.Errorf("%s: %s", c.name, lines[i])
+			}
+		}
+	})
 }
+
+// javaReason is Java's name for the refusal that OpenSSL numbers.
+func javaReason(opensslError string) string {
+	if opensslError == "25" {
+		return "PATH_TOO_LONG:"
+	}
+	return "INVALID_NAME:"
+}
+
+// javaVerify checks each chain (leaf first) against the trust store with Java's PKIX validator
+// and prints one result line for each.
+const javaVerify = `import java.io.*;
+import java.security.*;
+import java.security.cert.*;
+import java.security.cert.Certificate;
+import java.util.*;
+
+public class Verify {
+    public static void main(String[] args) throws Exception {
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        try (InputStream in = new FileInputStream(args[0])) {
+            store.load(in, "changeit".toCharArray());
+        }
+        CertificateFactory factory = CertificateFactory.getInstance("X.509");
+        for (int i = 1; i < args.length; i += 2) {
+            try (InputStream in = new FileInputStream(args[i + 1])) {
+                List<Certificate> chain = new ArrayList<>(factory.generateCertificates(in));
+                PKIXParameters parameters = new PKIXParameters(store);
+                parameters.setRevocationEnabled(false);
+                X509CertSelector leaf = new X509CertSelector();
+                leaf.setExtendedKeyUsage(Set.of(args[i].equals("code") ? "1.3.6.1.5.5.7.3.3" : "1.3.6.1.5.5.7.3.1"));
+                parameters.setTargetCertConstraints(leaf);
+                CertPathValidator.getInstance("PKIX").validate(factory.generateCertPath(chain), parameters);
+                System.out.println("result accepted");
+            } catch (CertPathValidatorException e) {
+                System.out.println("result " + e.getReason() + ": " + e.getMessage());
+            }
+        }
+    }
+}
+`

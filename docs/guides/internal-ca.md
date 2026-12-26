@@ -48,6 +48,7 @@ Making the CA and signing need a signed-in session with a fresh two-factor code.
 - Installing the root means trusting this panel as it was when the CA was made. Nobody can check afterwards that the root's key was really thrown away.
 - **These certificates cannot be revoked.** If the panel's server was taken over, **remove the root from every device**. If a server holding one of the certificates was taken over, its key keeps working for that name until the certificate ends, and removing the root is the only way to stop it sooner.
 - The key that signs is stored encrypted on the panel's server, and is part of its state backups.
+- **Trust the root for websites only, where the device lets you choose.** If the panel's server was taken over, its key could also sign programs. Some tools, such as Java's `jarsigner` and scripts that use OpenSSL, would accept that signature if they trust this root. Do not add it to a list of authorities used to check software or updates.
 
 ## Renewal
 
