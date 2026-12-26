@@ -139,10 +139,12 @@ unset GH_FAILS
 # A red run proves the suites that passed in it, and only those that passed whole.
 printf '%s\n' 'integration (kill)' integration-db integration-db-upgrades 'integration-moves-kill' >"$tmp/jobs.7"
 printf 'e2e-ui (%s)\n' 1 2 3 4 5 6 >>"$tmp/jobs.7"
+{ cat "$tmp/jobs.7"; echo e2e; } >"$tmp/jobs.8"
 RED="7 $C2 failure main|2 $C1 success main"
 base "red run: the suite that passed" "$C2" $PR "$RED" topic BASE_KILL
 base "red run: its own name only" "$C2" $PR "$RED" topic BASE_DB
-base "red run: every shard passed" "$C2" $PR "$RED" topic BASE_LAYOUTS
+base "red run: every shard passed, and e2e" "$C2" $PR "8 $C2 failure main|2 $C1 success main" topic BASE_LAYOUTS
+base "red run: every shard passed, too many of them flaky" "$C1" $PR "$RED" topic BASE_LAYOUTS
 base "red run: the suite that did not pass" "$C1" $PR "$RED" topic BASE_REMOTE
 base "red run: half of a suite" "$C1" $PR "$RED" topic BASE_MOVES
 base "red run: the required checks go by the green one" "$C1" $PR "$RED"
@@ -152,6 +154,17 @@ wf=$root/.github/workflows/ci.yml
 for j in integration integration-packages integration-db integration-adopt e2e-ui; do grep -qx "  $j:" "$wf" || bad "ci.yml has no job $j"; done
 grep -qF 'shard: [1, 2, 3, 4, 5, 6]' "$wf" || bad "tested-base.sh counts six shards of e2e-ui"
 grep -q '^run-name: .*into {0}: {1}.*github.base_ref' "$wf" || bad "ci.yml's run-name does not say into which branch"
+
+# Another workflow is asked for its own runs, and says it in its name too.
+export WORKFLOW=templates.yml
+base "templates.yml: its own green run" "$C2" $PR "3 $C2 success main"
+base "templates.yml: no suites" "" $PR "$RED" topic BASE_KILL
+grep -qF /workflows/templates.yml/runs "$tmp/args" || bad "templates.yml asked for the runs of another workflow"
+unset WORKFLOW
+grep -q '^run-name: .*into {0}: {1}.*github.base_ref' "$root/.github/workflows/templates.yml" || bad "templates.yml's run-name does not say into which branch"
+# Its job looks at the paths that start it.
+paths() { sed -n "$1" "$root/.github/workflows/templates.yml" | sed -E 's/^ *(- )?//; s/["'"'"']//g; s/:\(glob\)//; s/ .$//; s/[*][*]$//' | grep / | sort; }
+[ "$(paths '/^    paths:/,/^  schedule:/p')" = "$(paths '/# the paths above/,/; then/p' | sed 's/; then$//')" ] || bad "templates.yml: the paths and the list of the job changes differ"
 
 # A suite's own commit is used for it: the kill suite passed on the commit that changed deploy.
 git checkout -q "$BASE" && mkdir -p internal/deploy && echo y >internal/deploy/z.go && git add -A && git commit -qm z && Z=$(git rev-parse HEAD)

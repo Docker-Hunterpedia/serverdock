@@ -22,12 +22,15 @@
 #   BASE      pull request base sha, or push "before"
 #   AFTER     the pull request's head sha
 #   HEAD_REF  github.head_ref, BASE_REF  github.base_ref (untrusted text: only ever one argument)
+#   WORKFLOW  another workflow's file name, for its own runs: then only the line BASE (ci.yml)
 #   GH_TOKEN and GITHUB_REPOSITORY (used by gh)
 # Output: the lines above on stdout, the reason on stderr.
 set -uf
 
 # suite, and the names of its jobs in ci.yml as an extended regular expression, with their number
+WORKFLOW=${WORKFLOW:-ci.yml}
 SUITES='KILL REMOTE PACKAGES DB ADOPT MOVES LAYOUTS'
+[ "$WORKFLOW" = ci.yml ] || SUITES=
 jobs_of() {
 	case $1 in
 	KILL) echo '1 integration \(kill\)' ;;
@@ -36,7 +39,7 @@ jobs_of() {
 	DB) echo '1 integration-db' ;;
 	ADOPT) echo '1 integration-adopt' ;;
 	MOVES) echo '2 integration-moves-(kill|servers)' ;;
-	LAYOUTS) echo '6 e2e-ui \([0-9]+\)' ;;
+	LAYOUTS) echo '7 e2e|e2e-ui \([0-9]+\)' ;; # e2e is red after too many flaky tests, which leave the shards green
 	esac
 }
 
@@ -56,7 +59,7 @@ finish() { # reason
 [ -n "${AFTER:-}" ] && [ -n "${HEAD_REF:-}" ] && [ -n "${BASE_REF:-}" ] || finish "a name is missing: compared with $base"
 repo="repos/${GITHUB_REPOSITORY:-}"
 export INTO="into $BASE_REF: "
-runs=$(gh api -X GET "$repo/actions/workflows/ci.yml/runs" -f event=pull_request -f status=completed \
+runs=$(gh api -X GET "$repo/actions/workflows/$WORKFLOW/runs" -f event=pull_request -f status=completed \
 	-f branch="$HEAD_REF" -f per_page=50 \
 	--jq '.workflow_runs[] | select(.display_title | startswith(env.INTO)) | "\(.id) \(.head_sha) \(.conclusion)"' 2>/dev/null) ||
 	finish "the earlier runs could not be read: compared with $base"
