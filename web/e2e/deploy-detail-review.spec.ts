@@ -162,9 +162,9 @@ test.describe('focus and "Status unknown"', () => {
 		await mockDeployLog(page, { text: logText(['up'], { number: 3 }) });
 		await signIn(page, server, admin);
 		await page.goto(url(server.baseURL));
-		await page.getByRole('main').getByRole('link', { name: 'Services', exact: true }).first().focus();
+		await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Projects' }).focus();
 		await pollOnce(page, calls);
-		await expect(page.getByRole('main').getByRole('link', { name: 'Services', exact: true }).first()).toBeFocused();
+		await expect(page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Projects' })).toBeFocused();
 	});
 
 	test('"Try again" for a busy log has focus: it goes to the heading when the log loads', async ({ page, server, admin, allow5xx }) => {

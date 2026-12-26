@@ -76,7 +76,7 @@ test('a preview of an own branch: made, ready, on its own pages, rebuilt and rem
 		const project = uniqueProject();
 		// A preview copies what runs, so the original is deployed first.
 		await page.goto(`${server.baseURL}/services/new`);
-		await page.getByLabel('Project').fill(project);
+		await page.getByLabel('Project', { exact: true }).fill(project);
 		await page.getByLabel('Name', { exact: true }).fill('web');
 		await page.getByLabel('Image', { exact: true }).fill(TEST_APP_IMAGE);
 		await page.getByLabel('Port your app listens on (optional)').fill('8080');

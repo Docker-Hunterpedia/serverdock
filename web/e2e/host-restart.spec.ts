@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, signIn, test, target } from './fixtures';
+import { expect, homeLoaded, expectNoAxeViolations, signIn, test, target } from './fixtures';
 import { attentionKind, mockAction, mockActivity, mockExposure, mockServices } from './seed';
 
 // Host update awareness (plan 0023 D2, D4, D7, D10): the Restart needed row, its guide link, the Overview entry,
@@ -31,7 +31,8 @@ async function setup(page: import('@playwright/test').Page, s: unknown) {
 
 test.describe('Restart needed', () => {
 	test('E1, E3: the row has its word, glyph and detail, a guide link that is told apart, and commands as code', async ({ page, server, admin }) => {
-		await setup(page, status(check('restart-needed', 'warning', 'Restart needed', RESTART, true)));
+		// Only a row that needs something carries its links: the updates row is a warning here, so it has its guide.
+		await setup(page, status(check('restart-needed', 'warning', 'Restart needed', RESTART, true), check('updates', 'warning', 'System updates', '3 updates are pending. Install them with: sudo apt upgrade', true)));
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/shield`);
 		const card = page.getByTestId('host-checks');
@@ -47,7 +48,9 @@ test.describe('Restart needed', () => {
 		await expect(guide).toHaveAttribute('href', GUIDE);
 		await expect(guide).toHaveAttribute('target', '_blank');
 		await expect(guide).toHaveAttribute('rel', 'noopener noreferrer');
-		await expect(row.getByRole('link', { name: 'Read about restart needed (opens GitHub)' })).toHaveAttribute('href', `${DOCS}#restart-needed`);
+		// A row with a guide links to it alone; what each check means is one link under the list.
+		await expect(row.getByRole('link')).toHaveCount(1);
+		await expect(card.getByRole('link', { name: 'What each check means (opens GitHub)' })).toHaveAttribute('href', `${DOCS}#host-checks`);
 		// The System updates row has its own guide link, and its command is code.
 		const upd = card.locator('li[data-shield-check="updates"]');
 		await expect(upd.getByRole('link', { name: 'How to update the server safely (opens GitHub) : System updates', exact: true })).toHaveAttribute('href', GUIDE);
@@ -93,7 +96,7 @@ test.describe('Restart needed', () => {
 			await page.unroute('**/api/v1/actions/shield.status');
 			await mockAction(page, 'shield.status', status(check('restart-needed', state, 'Restart needed', 'x', true)));
 			await page.goto(`${server.baseURL}/`);
-			await expect(page.getByRole('heading', { name: 'CPU', level: 3 })).toBeVisible();
+			await homeLoaded(page);
 			await expect(attentionKind(page, 'shield')).toHaveCount(0);
 		}
 	});
@@ -113,7 +116,7 @@ test.describe('Restart needed', () => {
 			{ kind: 'restart_docker_down', at: '2026-12-11T09:59:00Z', by: 'serverdock', result: 'failed' }
 		]);
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/`);
+		await page.goto(`${server.baseURL}/infrastructure`);
 		const act = page.getByTestId('activity-card');
 		await expect(act.locator('li')).toHaveCount(10);
 		const text = await act.innerText();

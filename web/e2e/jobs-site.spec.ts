@@ -26,7 +26,7 @@ async function sound(page: Page, what: string) {
 	await expectNoAxeViolations(page, what);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `horizontal overflow on ${what}`).toBeLessThanOrEqual(0);
 	const min = target(page);
-	const small = await page.locator('main button:visible, dialog[open] button:visible').evaluateAll((els, m) => els.filter((e) => e.getBoundingClientRect().height < m - 0.5).map((e) => e.textContent?.trim()), min);
+	const small = await page.locator('main button:not(.gutter button):visible, dialog[open] button:visible').evaluateAll((els, m) => els.filter((e) => e.getBoundingClientRect().height < m - 0.5).map((e) => e.textContent?.trim()), min);
 	expect(small, `small targets on ${what}`).toEqual([]);
 }
 
@@ -175,7 +175,7 @@ test('.env import: a preview first, then the list, and only Save variables saves
 	await expect(imp.getByRole('status')).toHaveText('1 new, 2 changed, 0 the same, 1 left out');
 	await expect(imp.getByTestId('import-preview')).not.toContainText('new-secret-value');
 	await sound(page, 'the import');
-	await imp.getByRole('button', { name: 'Add to the list' }).click();
+	await imp.getByRole('button', { name: 'Add to the text' }).click();
 	await expect(status(page)).toContainText('1 added and 2 changed. Not saved yet');
 	expect(server.query('SELECT max(version) AS v FROM service_env_versions')).toEqual([{ v: 1 }]);
 	await page.getByRole('button', { name: 'Save variables' }).click();

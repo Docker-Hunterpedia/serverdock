@@ -29,9 +29,10 @@ const bodies = (page: Page, name: string) => {
 
 test('ShieldDock leads to the protection of the apps: attack, rules for all, log settings', async ({ page, server, admin }) => {
 	await open(page, server, admin, '/shield');
-	await expect(page.getByTestId('shield-state')).toContainText('App protection: no app is protected.');
-	await page.getByRole('link', { name: 'Protected apps' }).click();
-	await expect(page.getByTestId('protected-apps')).toContainText('No app is protected.');
+	const apps = page.locator('li[data-layer="apps"]');
+	await expect(apps.locator('.now')).toHaveText(/Off: no app is protected/);
+	await apps.getByRole('link', { name: 'Protect an app' }).click();
+	await expect(page.getByTestId('protected-apps')).toContainText('No app has a domain or a public port yet, so there is nothing to protect.');
 	await expect(page.getByTestId('rules-state')).toHaveAttribute('data-state', 'off');
 	await sound(page, 'the app protection page');
 

@@ -53,9 +53,16 @@ async function healthy(page: Page, over: Over = {}) {
 	await mockTop(page, [{ service: 'shop/api', cpu_pct: 1.4, mem_bytes: 412 * 1024 ** 2 }]);
 	await mockDomains(page, []);
 }
-async function open(page: Page, server: { baseURL: string }) {
+// The old Overview is two pages now: what needs doing is on the home page (Projects), the figures of the server are on
+// Infrastructure > Monitoring.
+async function openHome(page: Page, server: { baseURL: string }) {
 	await page.goto(`${server.baseURL}/`);
-	await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
+	await expect(page.locator('dl [data-fact="services"]')).toBeVisible();
+}
+async function openMonitoring(page: Page, server: { baseURL: string }) {
+	await page.goto(`${server.baseURL}/infrastructure`);
+	await expect(page.getByRole('heading', { level: 1, name: 'This server' })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'CPU', level: 3 })).toBeVisible();
 }
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -66,7 +73,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 	test('with text at 200% every figure stays inside its card, also when all of them are high', async ({ page, server, admin }) => {
 		await healthy(page, { host: { ...HOST, cpu_count: 128, cpu_used_pct: 100, mem_total_bytes: 512 * GIB, mem_available_bytes: GIB, disk_total_bytes: 9000 * GIB, disk_free_bytes: 10 * GIB, swap_total_bytes: 64 * GIB, swap_free_bytes: 0 } });
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		await expect(ring(page, 'swap').locator('.pct')).toHaveText('100%');
 		await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
 		const outside = () =>
@@ -83,7 +90,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 	test('four images with their names, text beside them, under a hidden "Server usage" heading', async ({ page, server, admin }) => {
 		await healthy(page);
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		await expect(page.getByRole('img', { name: 'CPU: 12 percent used, average over 15 s' })).toBeVisible();
 		await expect(page.getByRole('img', { name: 'Memory: 30 percent used' })).toBeVisible();
 		await expect(page.getByRole('img', { name: "Disk holding ServerDock's data: 41 percent used" })).toBeVisible();
@@ -110,7 +117,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 		test(`absent or impossible fields say "◌" and never 0: ${name}`, async ({ page, server, admin }) => {
 			await healthy(page, { host });
 			await signIn(page, server, admin);
-			await open(page, server);
+			await openMonitoring(page, server);
 			for (const [k, label] of [['cpu', 'CPU'], ['memory', 'Memory'], ['disk', "Disk holding ServerDock's data"], ['swap', 'Swap']] as const) {
 				await expect(ring(page, k).getByRole('img', { name: `${label}: unknown` })).toBeVisible();
 				await expect(ring(page, k).locator('.pct')).toHaveText('◌');
@@ -126,7 +133,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 		await healthy(page);
 		await fail503(page, 'system.host');
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		for (const k of ['cpu', 'memory', 'disk', 'swap']) await expect(ring(page, k)).toContainText('Could not read the host details.');
 		await expect(page.locator('.sub')).toContainText(/^Loaded \d\d:\d\d UTC$/);
 		await expect(page.getByTestId('busiest-card')).toBeVisible();
@@ -137,7 +144,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 	test('a swap total of 0 is "No swap set up", not unknown and not 0 %', async ({ page, server, admin }) => {
 		await healthy(page, { host: { ...HOST, swap_total_bytes: 0, swap_free_bytes: 0 } });
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		await expect(ring(page, 'swap').getByRole('img', { name: 'Swap: no swap set up' })).toBeVisible();
 		await expect(ring(page, 'swap')).toContainText('No swap set up');
 		await expect(ring(page, 'swap').locator('rect.arc')).toHaveCount(0);
@@ -147,7 +154,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 	test('High: a word, a label ending ", high" and a taller bar, announced once; 89 % has none of it', async ({ page, server, admin }) => {
 		await healthy(page, { host: { ...HOST, cpu_used_pct: 92, mem_available_bytes: 0.3 * GIB } });
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		const cpu = ring(page, 'cpu');
 		await expect(cpu.getByRole('img', { name: 'CPU: 92 percent used, average over 15 s, high' })).toBeVisible();
 		const hi = cpu.locator('.hi');
@@ -172,7 +179,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 	test('below 90 % there is no word and no ", high"', async ({ page, server, admin }) => {
 		await healthy(page, { host: { ...HOST, cpu_used_pct: 89.4 } });
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		await expect(page.locator('.hi')).toHaveCount(0);
 		await expect(ring(page, 'cpu').getByRole('img', { name: 'CPU: 89 percent used, average over 15 s' })).toBeVisible();
 	});
@@ -180,7 +187,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 	test('geometry: a nearly full bar stays inside its track, and the layout is 4, 2x2 or one column', async ({ page, server, admin }) => {
 		await healthy(page, { host: { ...HOST, cpu_used_pct: 99, mem_available_bytes: 0.1 * GIB, disk_free_bytes: 2 * GIB, swap_free_bytes: 0.01 * GIB } });
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		for (const k of ['cpu', 'memory', 'disk', 'swap']) {
 			const track = (await ring(page, k).locator('rect.track').boundingBox())!;
 			const bar = (await ring(page, k).locator('rect.arc').boundingBox())!;
@@ -202,7 +209,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 		test.skip(info.project.name !== 'forced-colors', 'forced colours only');
 		await healthy(page, { host: { ...HOST, cpu_used_pct: 95 } });
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		expect(await ring(page, 'cpu').locator('rect.arc').evaluate((c) => getComputedStyle(c).fill)).not.toBe('none');
 		await expect(ring(page, 'cpu').locator('.hi')).toBeVisible();
 	});
@@ -212,7 +219,7 @@ test.describe('Header and facts (plan 0017 D5)', () => {
 	test('the subtitle is built from sampled_at; unknown parts are left out', async ({ page, server, admin }) => {
 		await healthy(page);
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		await expect(page.locator('.sub')).toHaveText('srv · Ubuntu 24.04 · up 3 days 4 h · updated 12:23 UTC');
 		await expect(page.locator('.sub time')).toHaveAttribute('datetime', SAMPLED);
 		await healthy(page, { host: { sampled_at: SAMPLED } });
@@ -226,7 +233,7 @@ test.describe('Header and facts (plan 0017 D5)', () => {
 		await mockAction(page, 'databases.list', { databases: [{ name: 'a', last_backup_at: '2026-12-11T10:04:00Z' }, { name: 'b', last_backup_at: '2026-12-10T09:00:00Z' }, { name: 'c' }] });
 		await mockAction(page, 'panel.status', { ...PANEL_IDLE, domain: 'panel.example.com', trusted: true, state: 'secure', not_after: '2026-12-30T00:00:00Z' });
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		const f = (k: string) => page.locator(`[data-fact="${k}"]`);
 		await expect(f('services')).toContainText('3 of 4 running');
 		await expect(f('services')).toContainText('1 not deployed');
@@ -251,7 +258,7 @@ test.describe('Header and facts (plan 0017 D5)', () => {
 		const dbs = (t: string) => mockAction(page, 'databases.list', { databases: [{ name: 'a', last_backup_at: t }] });
 		await dbs('2026-12-10T10:04:00Z');
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		await expect(page.locator('[data-fact="databases"]')).toContainText('Last backup 10 Dec, 10:04');
 		await dbs('2025-12-08T10:04:00Z');
 		await page.getByRole('button', { name: 'Refresh' }).click();
@@ -267,7 +274,7 @@ test.describe('Header and facts (plan 0017 D5)', () => {
 		await healthy(page);
 		for (const a of ['databases.list', 'system.docker', 'panel.status']) await fail503(page, a);
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		for (const k of ['databases', 'docker', 'panel']) await expect(page.locator(`[data-fact="${k}"]`)).toContainText('◌ Unknown');
 		await expect(page.locator('[data-fact="services"]')).toContainText('1 of 1 running');
 	});
@@ -277,14 +284,18 @@ test.describe('Overview structure', () => {
 	test('nothing needs attention: no Needs attention heading; with no services "No services yet" and no Busiest card', async ({ page, server, admin }) => {
 		await healthy(page);
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		await expect(page.getByRole('heading', { name: 'Needs attention' })).toHaveCount(0);
 		await expect(page.getByText(/nothing needs attention/i)).toHaveCount(0);
-		await expectNoAxeViolations(page, 'Overview, nothing needs attention');
+		await expectNoAxeViolations(page, 'Projects, nothing needs attention');
 		await healthy(page, { services: [] });
 		await page.getByRole('button', { name: 'Refresh' }).click();
 		await expect(page.getByRole('heading', { name: 'No services yet' })).toBeVisible();
 		await expect(page.getByRole('heading', { name: 'Busiest services' })).toHaveCount(0);
+		// Monitoring keeps its Busiest card with no services: it says there is nothing to show.
+		await mockTop(page, []);
+		await openMonitoring(page, server);
+		await expect(page.getByTestId('busiest-card')).toContainText('No samples yet');
 		await expect(page.getByRole('heading', { name: 'Recent activity', level: 2 })).toBeVisible();
 	});
 
@@ -292,18 +303,28 @@ test.describe('Overview structure', () => {
 		await healthy(page, { services: [serviceFixture({ project: 'shop', name: 'api', state: 'exited', active_deploy: 1 })] });
 		await mockDomains(page, [{ name: 'new.example.com', state: 'setting_up' }]);
 		await signIn(page, server, admin);
-		await open(page, server);
+		const outline = async () => {
+			const levels = await page.locator('main :is(h1,h2,h3,h4)').evaluateAll((hs) => hs.map((h) => [Number(h.tagName[1]), h.textContent?.trim() ?? '']));
+			expect(levels.filter((l) => l[0] === 1)).toHaveLength(1);
+			let prev = 0;
+			for (const [n] of levels) {
+				expect(n, 'heading level jump').toBeLessThanOrEqual(prev + 1);
+				prev = n as number;
+			}
+			return levels.map((l) => l[1]);
+		};
+		const gone = async () => {
+			for (const id of ['services-card', 'server-card', 'checks-card', 'shield-card', 'setting-up']) await expect(page.getByTestId(id)).toHaveCount(0);
+			for (const h of ['Services', 'Server checks', 'ShieldDock', 'Domains setting up']) await expect(page.getByRole('heading', { name: h, exact: true })).toHaveCount(0);
+		};
+		await openHome(page, server);
 		await expect(page.getByRole('heading', { name: 'Needs attention' })).toBeVisible();
-		const levels = await page.locator('main :is(h1,h2,h3,h4)').evaluateAll((hs) => hs.map((h) => [Number(h.tagName[1]), h.textContent?.trim() ?? '']));
-		expect(levels.map((l) => l[1])).toEqual(['Overview', 'Server usage', 'CPU', 'Memory', 'Disk', 'Swap', 'Needs attention', 'Busiest services', 'Recent activity']);
-		expect(levels.filter((l) => l[0] === 1)).toHaveLength(1);
-		let prev = 0;
-		for (const [n] of levels) {
-			expect(n, 'heading level jump').toBeLessThanOrEqual(prev + 1);
-			prev = n as number;
-		}
-		for (const id of ['services-card', 'server-card', 'checks-card', 'shield-card', 'setting-up']) await expect(page.getByTestId(id)).toHaveCount(0);
-		for (const h of ['Services', 'This server', 'Server checks', 'ShieldDock', 'Domains setting up']) await expect(page.getByRole('heading', { name: h, exact: true })).toHaveCount(0);
+		expect(await outline()).toEqual(['Your projects', 'Needs attention', 'shop']);
+		await gone();
+		await openMonitoring(page, server);
+		await expect(page.getByRole('heading', { name: 'Recent activity' })).toBeVisible();
+		expect(await outline()).toEqual(['This server', 'Server usage', 'CPU', 'Memory', 'Disk', 'Swap', 'Busiest services', 'Recent activity']);
+		await gone();
 	});
 
 	test('Needs attention has one entry per cause, and Refresh counts them', async ({ page, server, admin }) => {
@@ -313,7 +334,7 @@ test.describe('Overview structure', () => {
 		await mockAction(page, 'system.docker', { ...DOCKER, changed: true, acknowledged: '27.5.1', pre_28: true, engine: '27.9.0' });
 		await mockDomains(page, [{ name: 'blog.example.com', state: 'paused', code: 'acme_paused', message: msg('acme_paused', '⏸ Paused', 'Several attempts failed recently.', 'Wait.') }]);
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		await expect(page.getByRole('region', { name: 'Needs attention' })).toBeVisible();
 		for (const kind of ['service', 'docker', 'engine', 'check', 'exposure', 'domain']) await expect(attentionKind(page, kind), kind).toHaveCount(1);
 		await expect(attentionKind(page, 'service')).toContainText('The live version has exited');
@@ -337,7 +358,7 @@ test.describe('Overview structure', () => {
 			alerts: [{ source: 'a', key: '1', title: 'x', opened_at: SAMPLED, needs_action: true, handled: false }, { source: 'a', key: '2', title: 'y', opened_at: SAMPLED, needs_action: true, handled: false }, { source: 'a', key: '3', title: 'z', opened_at: SAMPLED, needs_action: false, handled: true }]
 		});
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		const entries = attentionKind(page, 'shield');
 		await expect(entries).toHaveCount(3);
 		await expect(entries.nth(0)).toContainText('Warning: SSH password sign-in.');
@@ -356,14 +377,14 @@ test.describe('Overview structure', () => {
 		await mockChecks(page, 'clock_unknown');
 		await fail503(page, 'shield.status');
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		await expect(page.getByRole('heading', { name: 'Needs attention' })).toHaveCount(0);
 	});
 
 	test('Refresh says one item, and nothing, in words', async ({ page, server, admin }) => {
 		await healthy(page, { services: [serviceFixture({ project: 'shop', name: 'api', state: 'exited', active_deploy: 1 })] });
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		await page.getByRole('button', { name: 'Refresh' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Updated. 1 service, 1 item needs attention.' })).toBeVisible();
 		await healthy(page);
@@ -384,7 +405,7 @@ test.describe('Busiest services (plan 0017 D5)', () => {
 			{ service: 'six/six', cpu_pct: 0 }
 		]);
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		const card = page.getByTestId('busiest-card');
 		const rows = card.locator('[data-row]:visible');
 		await expect(rows).toHaveCount(5);
@@ -406,7 +427,7 @@ test.describe('Busiest services (plan 0017 D5)', () => {
 		await healthy(page);
 		await mockTop(page, [], false);
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		const card = page.getByTestId('busiest-card');
 		await expect(card).toContainText('Not collected on this server.');
 		await mockTop(page, []);
@@ -424,7 +445,7 @@ test.describe('Busiest services (plan 0017 D5)', () => {
 		await healthy(page, { services: FOUR() });
 		await mockTop(page, [{ service: 'shop/api', cpu_pct: 1.4, mem_bytes: 1024 ** 2 }, { service: 'blog/web', cpu_pct: 0.2, mem_bytes: 1024 ** 2 }]);
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		const cards = page.getByTestId('busiest-card').locator('ul.cards li:visible');
 		await expect(cards).toHaveCount(2);
 		for (const li of await cards.all()) await expect(li.getByRole('term')).toHaveText(['Status', 'CPU', 'Memory']);
@@ -485,7 +506,7 @@ test.describe('Recent activity (D15 to D17, R14)', () => {
 		let text = '';
 		for (let i = 0; i < KINDS.length; i += ACTIVITY_LINES) {
 			shown = KINDS.slice(i, i + ACTIVITY_LINES);
-			await open(page, server);
+			await openMonitoring(page, server);
 			await expect(act.locator('li')).toHaveCount(shown.length);
 			text += await act.innerText();
 			if (i === 0) {
@@ -555,7 +576,7 @@ test.describe('Recent activity (D15 to D17, R14)', () => {
 			{ kind: 'signed_in', at: at(140) }
 		]);
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		const act = page.getByTestId('activity-card');
 		await expect(act.locator('li')).toHaveCount(3);
 		const first = act.locator('li').first();
@@ -571,7 +592,7 @@ test.describe('Recent activity (D15 to D17, R14)', () => {
 		await healthy(page);
 		await page.route('**/api/v1/actions/activity.recent', (r) => r.fulfill({ status: 503, contentType: 'application/json', body: '{"error":{"code":"unavailable","message":"x"}}' }));
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		await expect(page.getByTestId('activity-card')).toContainText('Status unknown: could not read the recent activity.');
 		await expect(page.getByTestId('busiest-card')).toBeVisible();
 		await expectNoAxeViolations(page, 'Overview, activity failed');
@@ -579,7 +600,7 @@ test.describe('Recent activity (D15 to D17, R14)', () => {
 
 	test('the real server: a sign-in appears, newest first, and no address', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openMonitoring(page, server);
 		const act = page.getByTestId('activity-card');
 		await expect(act.getByRole('heading', { name: 'Recent activity', level: 2 })).toBeVisible();
 		const text = await act.innerText();
@@ -593,21 +614,23 @@ test.describe('Requests, reflow and the unmocked server', () => {
 		await healthy(page);
 		await signIn(page, server, admin);
 		const reqs = countApiRequests(page);
-		await open(page, server);
-		await page.waitForLoadState('networkidle');
 		const once = (name: string) => reqs.seen.filter((p) => p.endsWith(`/actions/${name}`)).length;
-		expect(once('system.host')).toBe(1);
-		expect(once('activity.recent')).toBe(1);
-		for (const a of ['metrics.top', 'databases.list', 'shield.status']) expect(once(a), a).toBe(1);
-		reqs.reset();
-		await page.getByRole('button', { name: 'Refresh' }).click();
-		await expect(page.getByRole('status').filter({ hasText: 'Updated.' })).toBeVisible();
-		expect(once('system.host')).toBe(1);
-		expect(once('activity.recent')).toBe(1);
-		for (const a of ['metrics.top', 'databases.list', 'shield.status']) expect(once(a), a).toBe(1);
-		reqs.reset();
-		await page.waitForTimeout(3000);
-		expect(reqs.seen.filter((p) => !p.endsWith('/actions/system.info'))).toEqual([]);
+		for (const [open, actions] of [
+			[openHome, ['services.list', 'shield.status', 'system.checks', 'system.exposure', 'system.maintenance']],
+			[openMonitoring, ['services.list', 'system.host', 'activity.recent', 'metrics.top', 'databases.list']]
+		] as const) {
+			reqs.reset();
+			await open(page, server);
+			await page.waitForLoadState('networkidle');
+			for (const a of actions) expect(once(a), a).toBe(1);
+			reqs.reset();
+			await page.getByRole('button', { name: 'Refresh' }).click();
+			await expect(page.getByRole('status').filter({ hasText: 'Updated.' })).toBeVisible();
+			for (const a of actions) expect(once(a), a).toBe(1);
+			reqs.reset();
+			await page.waitForTimeout(3000);
+			expect(reqs.seen.filter((p) => !p.endsWith('/actions/system.info'))).toEqual([]);
+		}
 	});
 
 	test('no horizontal scroll, with every card full', async ({ page, server, admin }) => {
@@ -618,16 +641,20 @@ test.describe('Requests, reflow and the unmocked server', () => {
 		await mockAction(page, 'system.docker', { ...DOCKER, pre_28: true });
 		await mockExposure(page, [{ name: 'grafana', ports: [[3000, 'tcp']] }]);
 		await signIn(page, server, admin);
-		await open(page, server);
-		expect(await overflow(page)).toBeLessThanOrEqual(0);
-		await expectNoAxeViolations(page, 'Overview, everything shown');
+		for (const open of [openHome, openMonitoring]) {
+			await open(page, server);
+			expect(await overflow(page)).toBeLessThanOrEqual(0);
+			await expectNoAxeViolations(page, 'Overview, everything shown');
+		}
 	});
 
 	test('the real server with no mocks: loads, axe clean', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
+		await expectNoAxeViolations(page, 'Projects, real server');
+		await openMonitoring(page, server);
 		await expect(page.getByRole('heading', { name: 'Recent activity', level: 2 })).toBeVisible();
-		await expectNoAxeViolations(page, 'Overview, real server');
+		await expectNoAxeViolations(page, 'Monitoring, real server');
 	});
 });
 
@@ -644,7 +671,7 @@ test.describe('Dismiss for notices, plan 0020 D7', () => {
 		await healthy(page);
 		await mockMaint(page, [warning, notice1, notice2]);
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		const list = page.getByTestId('needs-attention');
 		await expect(list.locator('li')).toHaveCount(3);
 		await expect(list.getByText('Notice', { exact: true })).toHaveCount(2);
@@ -663,11 +690,11 @@ test.describe('Dismiss for notices, plan 0020 D7', () => {
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { dismissed: sent.length } }) });
 		});
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		const list = page.getByTestId('needs-attention');
 		await list.getByRole('button', { name: 'Dismiss' }).first().click();
 		expect(sent).toEqual([{ key: 'update_rolled_back:0.2.3:2026-12-09T09:14:00Z' }]);
-		await expect(page.getByRole('status')).toContainText(`Dismissed: "${NOTICE_TEXT}" It stays hidden in every browser. Show it again in Settings › Backups.`);
+		await expect(page.getByRole('status').filter({ hasText: 'Dismissed' })).toContainText(`Dismissed: "${NOTICE_TEXT}" It stays hidden in every browser. Show it again in Settings › Backups.`);
 		await expect(list.locator('li')).toHaveCount(2);
 		await expect(list.getByRole('button', { name: 'Dismiss' })).toBeFocused();
 		await list.getByRole('button', { name: 'Dismiss' }).click();
@@ -680,7 +707,7 @@ test.describe('Dismiss for notices, plan 0020 D7', () => {
 		await mockMaint(page, [notice1]);
 		await page.route('**/api/v1/actions/attention.dismiss', (r) => r.abort());
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		await page.getByRole('button', { name: 'Dismiss' }).click();
 		await expect(page.getByRole('alert')).toContainText('The request may or may not have gone through');
 		await expect(page.getByRole('alert')).not.toContainText('Not dismissed:');
@@ -691,7 +718,7 @@ test.describe('Dismiss for notices, plan 0020 D7', () => {
 		await healthy(page);
 		await mockMaint(page, [notice1]);
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		expect((await page.getByRole('button', { name: 'Dismiss' }).boundingBox())!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
 		expect(await overflow(page)).toBeLessThanOrEqual(0);
 	});
@@ -709,7 +736,7 @@ test.describe('Getting started, plan 0020 D8', () => {
 		await healthy(page);
 		await mockAction(page, 'overview.setup', SETUP([true, false, false, false, true]));
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		const card = page.getByTestId('getting-started');
 		await expect(card.getByRole('heading', { name: 'Getting started: 2 of 6 done' })).toBeVisible();
 		await expect(card.locator('li')).toHaveCount(6);
@@ -731,7 +758,7 @@ test.describe('Getting started, plan 0020 D8', () => {
 		await mockAction(page, 'overview.setup', SETUP([true, true, true, true, true]));
 		await mockAction(page, 'auth.passkeys_list', { passkeys: [], available: true, panel_domain: 'panel.example.com' });
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		const card = page.getByTestId('getting-started');
 		await expect(card.getByRole('heading', { name: 'Getting started: 5 of 6 done' })).toBeVisible();
 		await expect(card.locator('li').nth(2)).toContainText('Secure sign-in with a passkey');
@@ -748,7 +775,7 @@ test.describe('Getting started, plan 0020 D8', () => {
 		await mockAction(page, 'overview.setup', SETUP([true, true, true, true, true]));
 		await mockAction(page, 'auth.passkeys_list', { passkeys: [{ id: 'p1' }], available: true, panel_domain: 'panel.example.com' });
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		await expect(page.getByTestId('getting-started')).toHaveCount(0);
 		await mockAction(page, 'overview.setup', SETUP([false, false, false, false, false], { hidden: true }));
 		await page.getByRole('button', { name: 'Refresh' }).click();
@@ -764,11 +791,11 @@ test.describe('Getting started, plan 0020 D8', () => {
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { dismissed: 1 } }) });
 		});
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		await page.getByRole('button', { name: 'Hide this checklist' }).click();
 		expect(sent).toEqual([{ key: 'getting_started' }]);
 		await expect(page.getByTestId('getting-started')).toHaveCount(0);
-		await expect(page.getByRole('status')).toContainText('Checklist hidden.');
+		await expect(page.getByRole('status').filter({ hasText: 'Checklist hidden.' })).toBeVisible();
 		await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 	});
 
@@ -776,16 +803,16 @@ test.describe('Getting started, plan 0020 D8', () => {
 		await healthy(page);
 		await page.route('**/api/v1/actions/overview.setup', (r) => r.abort());
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		await expect(page.getByTestId('getting-started')).toHaveCount(0);
-		await expect(page.getByRole('heading', { name: 'Recent activity' })).toBeVisible();
+		await expect(page.getByTestId('projects')).toBeVisible();
 	});
 
 	test('on a phone the steps stack without sideways scroll', async ({ page, server, admin }) => {
 		await healthy(page);
 		await mockAction(page, 'overview.setup', SETUP([true, false, false, false, true]));
 		await signIn(page, server, admin);
-		await open(page, server);
+		await openHome(page, server);
 		expect(await overflow(page)).toBeLessThanOrEqual(0);
 		for (const l of await page.getByTestId('getting-started').getByRole('link').all()) expect((await l.boundingBox())!.height).toBeGreaterThanOrEqual(target(page) - 0.5);
 	});

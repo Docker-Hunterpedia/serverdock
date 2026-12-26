@@ -1,5 +1,5 @@
 // What was submitted is what is sent, also after the code dialog, and no late answer overwrites what a person typed.
-import { expect, nextCode, signIn, test } from './fixtures';
+import { expect, nextCode, signIn, test, envBox } from './fixtures';
 import { mockAction, seedService, serviceFixture } from './seed';
 
 test.use({ storageState: { cookies: [], origins: [] } });
@@ -61,20 +61,18 @@ test('variables cannot be typed over while they are saved', async ({ page, serve
 	});
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/api/environment`);
-	await page.getByRole('button', { name: 'Add variable' }).first().click();
-	await page.getByRole('textbox', { name: /^Name/ }).fill('MODE');
-	const value = page.getByRole('textbox', { name: /^Value/ });
-	await value.fill('one');
+	const value = envBox(page);
+	await value.fill('MODE=one');
 	await page.getByRole('button', { name: 'Save variables' }).click();
 	await expect.poll(() => asked).toBe(true);
 	await value.focus();
 	await page.keyboard.type('two');
-	await expect(value).toHaveValue('one');
+	await expect(value).toHaveValue('MODE=one');
 	save.open();
 	await expect(page.getByRole('button', { name: 'Save variables' })).toBeVisible();
 	await value.press('End');
 	await page.keyboard.type('!');
-	await expect(value).toHaveValue('one!');
+	await expect(value).toHaveValue('MODE=one!');
 });
 
 test("a phone keyboard's composing does not get into a held form", async ({ page, browserName, server, admin, allow5xx }) => {
@@ -89,10 +87,8 @@ test("a phone keyboard's composing does not get into a held form", async ({ page
 	});
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/api/environment`);
-	await page.getByRole('button', { name: 'Add variable' }).first().click();
-	await page.getByRole('textbox', { name: /^Name/ }).fill('MODE');
-	const value = page.getByRole('textbox', { name: /^Value/ });
-	await value.fill('old');
+	const value = envBox(page);
+	await value.fill('MODE=old');
 	await page.getByRole('button', { name: 'Save variables' }).click();
 	await expect.poll(() => asked).toBe(true);
 	await value.focus();
@@ -102,7 +98,7 @@ test("a phone keyboard's composing does not get into a held form", async ({ page
 		await cdp.send('Input.imeSetComposition', { text: 'new', selectionStart: 3, selectionEnd: 3 });
 	} else {
 		// Only Chromium lets a test compose for real: elsewhere the same events, in the order a keyboard sends them.
-		await value.evaluate((el: HTMLInputElement) => {
+		await value.evaluate((el: HTMLTextAreaElement) => {
 			const sent = { data: 'new', inputType: 'insertCompositionText', bubbles: true, cancelable: false };
 			el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
 			el.dispatchEvent(new InputEvent('beforeinput', sent));
@@ -110,7 +106,7 @@ test("a phone keyboard's composing does not get into a held form", async ({ page
 			el.dispatchEvent(new InputEvent('input', sent));
 		});
 	}
-	await expect(value).toHaveValue('old');
+	await expect(value).toHaveValue('MODE=old');
 	save.open();
 });
 

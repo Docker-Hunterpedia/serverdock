@@ -8,7 +8,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 test.setTimeout(120_000);
 
 const seedApi = (server: Parameters<typeof seedService>[0]) => seedService(server, { project: 'shop', name: 'api', containerPort: 80, deploys: [{ number: 1, live: true }] });
-const status = (page: Page) => page.getByRole('status').first();
+const status = (page: Page) => page.getByRole('main').getByRole('status').first(); // the sidebar has a status of its own on Settings pages
 const DETAIL = (n: string) => `/services/shop/api/domains/${n}`;
 const body = (pem: string) => pem.split('\n').filter((l) => l && !l.startsWith('-----'))[1] ?? pem.split('\n')[1];
 

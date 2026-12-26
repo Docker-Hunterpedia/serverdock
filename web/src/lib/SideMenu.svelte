@@ -55,22 +55,24 @@
 		border-color: var(--line-2);
 		color: var(--text);
 	}
-	@media (max-width: 56.24rem) {
-		nav {
-			margin: 0 0 1rem;
-		}
+	nav {
+		margin: 0 0 1rem;
 	}
+	/* Beside the page where the page has room for both: the container's rem follows the reader's text size, the screen's does not. */
 	@media (min-width: 56.25rem) {
-		nav {
-			position: sticky;
-			top: calc(var(--bar-height) + 1.5rem);
-			align-self: start;
-		}
-		ul {
-			display: grid;
-		}
-		a {
-			white-space: normal;
+		@container (min-width: 35rem) {
+			nav {
+				position: sticky;
+				top: calc(var(--bar-height) + 1.5rem);
+				align-self: start;
+				margin: 0;
+			}
+			ul {
+				display: grid;
+			}
+			a {
+				white-space: normal;
+			}
 		}
 	}
 	@media (forced-colors: active) {

@@ -29,10 +29,10 @@ test.describe('Databases', () => {
 
 		await page.getByRole('button', { name: 'Create database' }).click();
 		await expect(page.getByRole('alert').filter({ hasText: '2 problems. Nothing was created.' })).toBeFocused();
-		await expect(page.getByLabel('Project')).toHaveAttribute('aria-invalid', 'true');
+		await expect(page.getByLabel('Project', { exact: true })).toHaveAttribute('aria-invalid', 'true');
 		await expectNoAxeViolations(page, 'databases, errors');
 
-		await page.getByLabel('Project').fill('shop');
+		await page.getByLabel('Project', { exact: true }).fill('shop');
 		await page.getByLabel('Name', { exact: true }).fill('db');
 		await page.getByRole('radio', { name: 'PostgreSQL' }).check();
 		await page.getByRole('checkbox', { name: /Start it now/ }).uncheck();

@@ -601,8 +601,9 @@ button:disabled:hover {
 	border: 1px solid var(--field);
 	border-radius: 0.5rem;
 }
-.field select {
-	padding-block: 0.25rem;
+.field select,
+.field input:not([type='checkbox'], [type='radio'], [type='file']) {
+	padding-block: 0.25rem; /* both are as high as a button */
 }
 .hint {
 	/* An example address is one long word: at twice the text on a phone it would widen the page. */
@@ -735,6 +736,21 @@ input[type='file']::file-selector-button,
 [role='button'],
 [role='tab'] {
 	cursor: pointer;
+}
+/* A select is as wide as its longest option, for example the name of a variable: never wider than the page. */
+select {
+	max-width: 100%;
+}
+/* The arrow of a select stands as far from the edge as its text; the browser's own touches the border. */
+@media (forced-colors: none) {
+	select:not([multiple]):not([size]) {
+		appearance: none;
+		padding-inline-end: 2.25rem;
+		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23858585' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
+		background-repeat: no-repeat;
+		background-position: right 0.75rem center;
+		background-size: 1rem;
+	}
 }
 :disabled,
 input:disabled,
@@ -996,8 +1012,40 @@ h2[tabindex='-1']:focus {
 }
 .settings [data-part] > section:not(.panel),
 .setmain > section {
-	padding: 1rem min(1.125rem, 6vw) 1.125rem;
+	padding: 1rem min(1.25rem, 6.25vw) 1.125rem;
 	margin: 0 0 1.125rem;
+}
+/* Its heading looks like the head of a Card, which can stand above or under it. */
+.settings [data-part] > section:not(.panel) > h2:first-child,
+.setmain > section:not(.panel, .sgroup) > h2:first-child {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	min-height: 3.25rem;
+	margin: -1rem calc(-1 * min(1.25rem, 6.25vw)) 1rem;
+	padding: 0.5rem min(1.25rem, 6.25vw);
+	border-bottom: 1px solid var(--line);
+	font-size: 0.9375rem;
+	font-weight: 600;
+}
+.settings [data-part] > .panel,
+.setmain > .panel {
+	margin-bottom: 1.125rem;
+}
+.settings [data-part] > section > :last-child {
+	margin-bottom: 0;
+}
+/* What a button does, and the button at the end of the line. */
+.textrow {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem 1.5rem;
+}
+.textrow .note {
+	flex: 1 1 20rem;
+	margin: 0;
 }
 .stack {
 	margin: 0 0 1.125rem;
@@ -1006,6 +1054,7 @@ h2[tabindex='-1']:focus {
    in a .stack. Cards side by side in a .row get theirs from the row's gap. */
 .panel ~ .panel,
 .panel ~ .stack,
+.panel ~ .duo,
 .panel ~ .row {
 	margin-top: 1.125rem;
 }

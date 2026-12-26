@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, nextCode, signIn, tabToElement, test, expectDialogStart } from './fixtures';
+import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, nextCode, signIn, tabToElement, test, expectDialogStart, homeLoaded } from './fixtures';
 import { attentionKind, deployFixture, deployGetFixture, mockAction, mockChecks, mockServiceDetail, mockServices, seedHistory, seedService, serviceFixture, stageRows } from './seed';
 import { startServer, type TestServer } from './server';
 
@@ -15,9 +15,11 @@ const DOCKER = { available: true, engine: '28.0.1', api: '1.48', mem_total_mb: 1
 function seedLive(server: TestServer) {
 	seedService(server, { project: 'shop', name: 'api', containerPort: 8080, deploys: [{ number: 1, live: true, wasLive: true }] });
 }
-async function openSettings(page: Page, server: TestServer) {
-	await page.goto(`${server.baseURL}/services/${REF}/settings`);
-	await expect(page.getByRole('heading', { name: 'Resources', level: 2 })).toBeVisible();
+/** Settings shows one part at a time (?part=): each test opens the part it is about. */
+const PART_HEADING = { general: 'Service settings', resources: 'Resources', storage: 'Storage', network: 'Public port', delete: 'Danger zone' };
+async function openSettings(page: Page, server: TestServer, part: keyof typeof PART_HEADING = 'resources') {
+	await page.goto(`${server.baseURL}/services/${REF}/settings?part=${part}`);
+	await expect(page.getByRole('heading', { name: PART_HEADING[part], level: 2, exact: true })).toBeVisible();
 }
 /** Saves one volume through the API (a fresh code is needed: the session just signed in has one). */
 const addVolume = (page: Page, server: TestServer, vols: object[]) => callAction(page, server, 'services.set_volumes', { service: REF, volumes: vols });
@@ -112,7 +114,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 	test('Network names the service and the project', async ({ page, server, admin }) => {
 		seedLive(server);
 		await signIn(page, server, admin);
-		await openSettings(page, server);
+		await openSettings(page, server, 'network');
 		await expect(page.getByTestId('network-text')).toContainText('Other services in project shop reach this service at api.');
 		await expect(page.getByTestId('network-text')).toContainText('During a blue-green deploy, the name also answers from the new version until the old one stops.');
 	});
@@ -120,7 +122,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 	test('Storage empty; an added volume is "Added, not saved"; Save asks for a code; then it applies at the next deploy and stop-first is forced', async ({ page, server, admin }) => {
 		seedService(server, { project: 'shop', name: 'api', containerPort: 8080 }); // not deployed yet: a saved mount "applies at next deploy"
 		await signIn(page, server, admin);
-		await openSettings(page, server);
+		await openSettings(page, server, 'storage');
 		await expect(page.getByTestId('storage-empty')).toContainText('No mounts');
 		await expect(page.getByTestId('storage-notices')).toContainText('A volume is copied only when you back it up, by hand or on a schedule, under Volume backups on this page');
 		await expectNoAxeViolations(page, 'settings, storage empty');
@@ -158,6 +160,8 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await expect(page.getByTestId('storage-forces')).toHaveText('◆ data is writable, so deploys run stop-first.');
 		await expect(page.getByRole('button', { name: 'Deploy now' })).toBeVisible();
 		await expect(page.getByTestId('storage-unsaved')).toHaveCount(0);
+		const settings = page.getByRole('navigation', { name: 'Settings of api' });
+		await settings.getByRole('link', { name: 'General' }).click();
 		// Strategy: blue-green is aria-disabled with its reason; a click or an arrow key that checks it is undone.
 		const bg = page.getByRole('radio', { name: 'Blue-green' });
 		const sf = page.getByRole('radio', { name: 'Stop-first' });
@@ -172,6 +176,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await expect(sf).toBeChecked();
 		await expect(bg).not.toBeChecked();
 		await expectNoAxeViolations(page, 'settings, strategy forced');
+		await settings.getByRole('link', { name: 'Storage and backups' }).click();
 		// Removing the volume: "Removed, not saved", undone, and a saved removal leaves it detached with its data kept.
 		await r.getByRole('button', { name: 'Remove data' }).click();
 		await expect(r).toContainText('Removed, not saved');
@@ -184,14 +189,16 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await page.getByRole('button', { name: /Save storage/ }).click();
 		await expect(r).toContainText('⊘ Detached, data kept');
 		await expect(r.getByRole('button', { name: 'Reattach data' })).toBeVisible();
+		await settings.getByRole('link', { name: 'General' }).click();
 		await expect(page.getByRole('radio', { name: 'Blue-green' })).not.toHaveAttribute('aria-disabled', 'true');
+		await settings.getByRole('link', { name: 'Storage and backups' }).click();
 		await expectNoAxeViolations(page, 'settings, storage detached');
 	});
 
 	test('leaving with unsaved storage rows asks first; Cancel has the focus and keeps the rows', async ({ page, server, admin }) => {
 		seedLive(server);
 		await signIn(page, server, admin);
-		await openSettings(page, server);
+		await openSettings(page, server, 'storage');
 		await page.getByLabel('Volume name').fill('data');
 		await page.getByLabel('Path in the container').first().fill('/data');
 		await page.getByRole('button', { name: 'Add volume' }).click();
@@ -213,7 +220,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await mockAction(page, 'system.docker', { ...DOCKER, binds_enabled: true });
 		await page.route('**/api/v1/actions/services.set_volumes', (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'Bind mounts are off on this server: start ServerDock with --bind-root DIR' } }) }));
 		await signIn(page, server, admin);
-		await openSettings(page, server);
+		await openSettings(page, server, 'storage');
 		await page.getByLabel('Folder on this server').fill('/srv/serverdock/binds/site');
 		await page.getByLabel('Path in the container').last().fill('/usr/share/site');
 		await page.getByRole('button', { name: 'Add bind mount' }).click();
@@ -229,7 +236,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 	test('add errors name the field and keep what was typed', async ({ page, server, admin }) => {
 		seedLive(server);
 		await signIn(page, server, admin);
-		await openSettings(page, server);
+		await openSettings(page, server, 'storage');
 		await page.getByLabel('Volume name').fill('Bad Name');
 		await page.getByLabel('Path in the container').first().fill('data');
 		await page.getByRole('button', { name: 'Add volume' }).click();
@@ -245,7 +252,7 @@ test.describe('Delete service with volumes', () => {
 	test('without volumes the dialog is as before, with the danger button; with volumes it lists them and names the consequence', async ({ page, server, admin }) => {
 		seedLive(server);
 		await signIn(page, server, admin);
-		await openSettings(page, server);
+		await openSettings(page, server, 'delete');
 		await page.getByRole('button', { name: 'Delete service' }).click();
 		const plain = dialog(page, 'Delete shop/api?');
 		await expect(plain).not.toContainText('This service has volumes');
@@ -256,7 +263,7 @@ test.describe('Delete service with volumes', () => {
 
 		await addVolume(page, server, [{ kind: 'volume', name: 'data', target: '/var/lib/data' }]);
 		await page.reload();
-		await expect(page.getByRole('heading', { name: 'Resources', level: 2 })).toBeVisible();
+		await expect(page.getByRole('heading', { name: 'Danger zone', level: 2 })).toBeVisible();
 		const opener = page.getByRole('button', { name: 'Delete service' });
 		await opener.click();
 		const d = dialog(page, 'Delete shop/api?');
@@ -287,7 +294,7 @@ test.describe('Delete service with volumes', () => {
 			sent.push(JSON.parse(r.request().postData() ?? '{}'));
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { service: REF, job: 77, status: 'queued' } }) });
 		});
-		await openSettings(page, server);
+		await openSettings(page, server, 'delete');
 		await page.getByRole('button', { name: 'Delete service' }).click();
 		const d = dialog(page, 'Delete shop/api?');
 		await expect(d).toContainText('they are deleted with it');
@@ -310,7 +317,7 @@ test.describe('Delete service with volumes', () => {
 		await mockAction(page, 'services.delete_result', { service: REF, state: 'succeeded', volumes: ['data: kept (delete_volumes was off)'] });
 		for (const checked of [false, true]) {
 			sent.length = 0;
-			await openSettings(page, server);
+			await openSettings(page, server, 'delete');
 			await page.getByRole('button', { name: 'Delete service' }).click();
 			const d = dialog(page, /^Delete shop\/api/);
 			if (checked) await d.getByRole('checkbox', { name: 'Also delete these volumes and their data' }).check();
@@ -426,10 +433,13 @@ test.describe('Overview: the Docker fact, its entries and the bind warnings on S
 		await mockAction(page, 'system.docker', DOCKER);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
+		await homeLoaded(page);
+		await expect(attentionKind(page, 'engine')).toHaveCount(0);
+		await expectNoAxeViolations(page, 'projects, docker 28');
+		await page.goto(`${server.baseURL}/infrastructure`);
 		await expect(page.locator('[data-fact="docker"]')).toContainText('28.0.1');
 		await expect(page.locator('main')).not.toContainText('1,024'); // Docker's own memory figure is not mixed into the host's
-		await expect(attentionKind(page, 'engine')).toHaveCount(0);
-		await expectNoAxeViolations(page, 'overview, docker 28');
+		await expectNoAxeViolations(page, 'monitoring, docker 28');
 	});
 
 	test('pre-28 is a standing warning with a link; a version change has Acknowledge, which moves focus to the heading and clears the entry', async ({ page, server, admin }) => {
@@ -598,7 +608,7 @@ test.describe('Review fixes', () => {
 		await signIn(page, server, admin);
 		await addVolume(page, server, [{ kind: 'volume', name: 'data', target: '/var/lib/data' }]);
 		await addVolume(page, server, []); // detached: its data is kept
-		await openSettings(page, server);
+		await openSettings(page, server, 'delete');
 		const r = page.locator('tr[data-mount="data"]');
 		await expect(r).toContainText('⊘ Detached, data kept');
 		await page.getByRole('button', { name: 'Delete service' }).click();
@@ -613,7 +623,7 @@ test.describe('Review fixes', () => {
 		seedLive(server);
 		await mockAction(page, 'system.docker', { ...DOCKER, binds_enabled: false });
 		await signIn(page, server, admin);
-		await openSettings(page, server);
+		await openSettings(page, server, 'storage');
 		await expect(page.getByTestId('binds-off')).toContainText('Bind mounts are off on this server.');
 		await expect(page.getByRole('button', { name: 'Add bind mount' })).toHaveCount(0);
 		await page.unroute('**/api/v1/actions/system.docker');
@@ -632,7 +642,7 @@ test.describe('Review fixes', () => {
 		);
 		await page.route('**/api/v1/actions/deploys.get', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":{"code":"internal","message":"x"}}' }));
 		await signIn(page, server, admin);
-		await page.goto(`${server.baseURL}/services/${REF}/settings`);
+		await page.goto(`${server.baseURL}/services/${REF}/settings?part=storage`);
 		await expect(page.locator('tr[data-mount="data"]')).toContainText('◌ Unknown');
 	});
 
@@ -653,7 +663,7 @@ test.describe('Review fixes', () => {
 		seedService(server, { project: 'shop', name: 'api', containerPort: 8080 });
 		await signIn(page, server, admin);
 		await addVolume(page, server, [{ kind: 'volume', name: 'data', target: '/data' }]);
-		await openSettings(page, server);
+		await openSettings(page, server, 'general');
 		await page.getByRole('radio', { name: 'Blue-green' }).click({ force: true });
 		await expect(page.getByRole('status').filter({ hasText: 'Blue-green is not available: a writable mount forces stop-first.' })).toBeVisible();
 		await expect(page.getByRole('radio', { name: 'Stop-first' })).toBeChecked();
@@ -673,7 +683,7 @@ test.describe('Review fixes', () => {
 		await signIn(page, server, admin);
 		await page.route('**/api/v1/actions/services.delete', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { service: REF, job: 5, status: 'queued' } }) }));
 		await mockAction(page, 'services.delete_result', { service: REF, state: 'failed', volumes: ['data: unknown (timed out)'] });
-		await openSettings(page, server);
+		await openSettings(page, server, 'delete');
 		await page.getByRole('button', { name: 'Delete service' }).click();
 		const d = dialog(page, 'Delete shop/api?');
 		await d.getByLabel('Type shop/api to confirm').fill(REF);

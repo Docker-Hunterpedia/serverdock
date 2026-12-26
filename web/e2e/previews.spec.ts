@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { components } from '../src/lib/api-types';
-import { expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tab, test } from './fixtures';
+import { expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tab, test, isPhone } from './fixtures';
 import { dom, mockDomains, msg } from './domains-helpers';
 import { seedService } from './seed';
 import type { Admin, TestServer } from './server';
@@ -68,6 +68,9 @@ const goto = async (page: Page, server: TestServer) => {
 	await expect(page.getByRole('heading', { level: 1, name: 'Previews of shop' })).toBeVisible();
 };
 
+/** A link of the page's own top that leaves it inside the app: the crumb on a phone, the name of the product on a wide screen. */
+const toHome = (page: Page) => (isPhone(page) ? page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Projects' }) : page.getByRole('banner').getByRole('link', { name: 'ServerDock' }));
+
 test('empty state, set up through the real server, the webhook secret once, switch off', async ({ page, server, admin }) => {
 	await open(page, server, admin);
 	await page.goto(`${server.baseURL}/services`);
@@ -116,7 +119,7 @@ test('empty state, set up through the real server, the webhook secret once, swit
 	await expect(box.getByRole('heading', { name: 'Webhook secret' })).toBeFocused();
 	const secret = (await box.locator('code').innerText()).trim();
 	expect(secret.length).toBeGreaterThan(20);
-	await page.getByRole('link', { name: 'Services', exact: true }).first().click();
+	await toHome(page).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Tick "I have saved the secret"' })).toBeVisible();
 	await expectNoAxeViolations(page, 'previews, secret shown');
 	await noHScroll(page);
@@ -640,9 +643,14 @@ async function twoProjects(page: Page, server: TestServer, admin: Admin) {
 	});
 	await page.goto(`${server.baseURL}/services`);
 	for (const name of ['beta', 'shop']) {
-		await page.getByRole('link', { name: `Previews of ${name}`, exact: true }).click();
+		if (name === 'beta') await page.getByRole('link', { name: 'Previews of beta', exact: true }).click();
+		else {
+			await page.getByRole('button', { name: 'More for shop' }).click();
+			await page.locator('[data-project="shop"]').getByRole('link', { name: 'Previews' }).click();
+		}
 		await expect(page.getByTestId('card-previews')).toBeVisible();
-		if (name === 'beta') await page.getByRole('link', { name: 'Services', exact: true }).first().click();
+		// To the other project inside the app (history.go(-2) must come back here): the home page, then its card's menu.
+		if (name === 'beta') await toHome(page).click();
 	}
 	return sent;
 }

@@ -1,4 +1,4 @@
-import { countApiRequests, expect, expectNoAxeViolations, signIn, callAction, test } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, homeLoaded, signIn, callAction, test } from './fixtures';
 import { attentionKind, mockAction, CHECKS_DOCS, checksFixture, mockChecks, mockExposure, mockServices, serviceFixture, type CheckKind } from './seed';
 
 // Plan 0009 step 12 (D16a, Revision 11): the server checks. The list lives on the ShieldDock page (plan 0017 D7); Needs attention on the Overview still
@@ -34,7 +34,7 @@ test.describe('Server checks', () => {
 			await mockChecks(page, ...c.kinds);
 			await signIn(page, server, admin);
 			await page.goto(`${server.baseURL}/`);
-			await expect(page.getByRole('heading', { name: 'CPU', level: 3 })).toBeVisible();
+			await homeLoaded(page);
 			await expect(page.getByTestId('checks-card')).toHaveCount(0); // the list is on ShieldDock now
 			const list = attentionKind(page, 'check');
 			await expect(list).toHaveCount(c.items);
@@ -171,7 +171,7 @@ test.describe('Server checks', () => {
 		await mockChecks(page, 'clock_unknown');
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		await expect(page.locator('main')).toContainText(/updated \d\d:\d\d UTC/); // loaded: only now does "no card" say something
+		await homeLoaded(page); // loaded: only now does "no card" say something
 		await expect(page.getByRole('heading', { name: 'Needs attention' })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Overview, no services, clock unknown');
 		await page.goto(`${server.baseURL}/shield`);

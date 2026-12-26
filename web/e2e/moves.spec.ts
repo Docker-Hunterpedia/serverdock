@@ -50,7 +50,7 @@ test('from Settings: the plan as the server gives it, every tick, the typed name
 	});
 	await mockAction(page, 'moves.get', move('preparing', { deploy: 1 }));
 	await signIn(page, server, admin);
-	await page.goto(`${server.baseURL}/services/shop/api/settings`);
+	await page.goto(`${server.baseURL}/services/shop/api/settings?part=delete`);
 	await page.getByTestId('move-section').getByRole('link', { name: 'Move to another server…' }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Move shop/api' })).toBeVisible();
 	await page.getByRole('button', { name: 'Show the plan' }).click();
@@ -178,7 +178,7 @@ test('an app a failed move left behind says so and offers no deploy', async ({ p
 	await page.goto(`${server.baseURL}/services/shop-2/api/environment`);
 	await expect(page.getByTestId('kept-gone')).toContainText('a move that failed left it behind');
 	await expect(page.getByTestId('kept-gone')).toBeFocused();
-	await page.goto(`${server.baseURL}/services/shop-2/api/settings`);
+	await page.goto(`${server.baseURL}/services/shop-2/api/settings?part=delete`);
 	await expect(page.getByRole('button', { name: 'Delete service' })).toBeVisible();
 });
 

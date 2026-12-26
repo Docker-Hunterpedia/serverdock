@@ -9,7 +9,7 @@ import { attentionKind, mockServices, seedService, serviceFixture } from './seed
 test.use({ storageState: { cookies: [], origins: [] } });
 test.setTimeout(90_000);
 
-const status = (page: Page) => page.getByRole('status').first();
+const status = (page: Page) => page.getByRole('main').getByRole('status').first(); // the sidebar has a status of its own on Settings pages
 const ACME_CONN = msg('acme_connection', "▲ Let's Encrypt couldn't connect", "Let's Encrypt couldn't reach 198.51.100.20 on port 80 or 443.", 'Open ports 80 and 443 to the internet.');
 
 

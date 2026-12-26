@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test, isPhone } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockActivity, mockServiceDetail, mockServices, seedService, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
@@ -177,7 +177,7 @@ function seeded(server: TestServer, project: string, number = 1) {
 test('Settings: copies and a worker are saved for the next deploy, with the errors at their fields', async ({ page, server, admin }) => {
 	seeded(server, 'shop');
 	await signIn(page, server, admin);
-	await open(page, server, '/settings');
+	await open(page, server, '/settings?part=resources');
 	const card = page.getByRole('region', { name: 'Copies and workers' });
 	await expect(card).toContainText('A copy is one more container running the same app');
 	await expect(card).toContainText('A worker is a second program');
@@ -234,7 +234,7 @@ test("Rollback says today's set runs the old image, and Promote says the differe
 test('Recent activity names a change of copies and workers', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await mockActivity(page, [{ kind: 'processes_changed', at: AT, subject: 'shop/api' }]);
-	await page.goto(`${server.baseURL}/`);
+	await page.goto(`${server.baseURL}/infrastructure`);
 	await expect(page.locator('main')).toContainText('processes changed');
 });
 
@@ -243,7 +243,7 @@ test('A command that needs a fresh code: asked with the reason, what was typed s
 	// A folder of the server: a new or changed command there needs a fresh code.
 	server.sql("INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')", id);
 	await signIn(page, server, admin);
-	await open(page, server, '/settings');
+	await open(page, server, '/settings?part=resources');
 	const card = page.getByRole('region', { name: 'Copies and workers' });
 	await card.getByRole('button', { name: 'Add a worker' }).click();
 	await card.getByLabel('Name', { exact: true }).fill('worker');
@@ -286,7 +286,7 @@ test('A member sees the containers and the saved set, and is offered no change',
 test("A refusal that names a worker is at that worker's field, in the form's words", async ({ page, server, admin }) => {
 	seeded(server, 'shop');
 	await signIn(page, server, admin);
-	await open(page, server, '/settings');
+	await open(page, server, '/settings?part=resources');
 	const card = page.getByRole('region', { name: 'Copies and workers' });
 	await card.getByRole('button', { name: 'Add a worker' }).click();
 	await card.getByLabel('Name', { exact: true }).fill('worker');
@@ -310,7 +310,8 @@ test('Long names: the phone bar keeps the app name readable, and nothing overflo
 	await page.goto(`${server.baseURL}/services/shop/${long}`);
 	await expect(page.locator('h1')).toContainText('Web is down');
 	const bar = page.locator('header.bar');
-	if (await bar.isVisible()) {
+	// Only the phone's top bar names the service: the wide one is there for search and the account.
+	if (isPhone(page)) {
 		await expect(bar).toContainText('Web down');
 		await expect(bar).not.toContainText('Web is down');
 		const title = (await bar.locator('.bar-title').boundingBox())!;

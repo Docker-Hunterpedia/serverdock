@@ -399,6 +399,7 @@
 		if (now) await remove(now, changed);
 	}
 
+	const canAdd = $derived(!!info && !gone && !loadFailed && !info.production_missing && isAdmin());
 	const clonePath = (p: string, extra = '') => `/services/clone?project=${encodeURIComponent(p)}${extra}`;
 </script>
 
@@ -417,8 +418,11 @@
 	</ol>
 </nav>
 <div class="head">
-	<div><PageHeading>Environments of {info?.project ?? (project || 'a project')}</PageHeading></div>
-	{#if project}<div class="actions"><button type="button" onclick={() => !busy && load(true)} aria-disabled={busy ? 'true' : undefined}>Refresh</button></div>{/if}
+	<div>
+		<PageHeading>Environments of {info?.project ?? (project || 'a project')}</PageHeading>
+		<p class="sub">An environment is a separate copy of this project, such as staging, for trying a version before production.</p>
+	</div>
+	{#if project}<div class="actions">{#if canAdd && info}<a class="button primary" href={clonePath(info.project, '&as=environment')}>Add an environment…</a>{/if}<button type="button" onclick={() => !busy && load(true)} aria-disabled={busy ? 'true' : undefined}>Refresh</button></div>{/if}
 </div>
 
 <Alerts {error} {links} {status} bind:this={alerts} />
@@ -463,11 +467,13 @@
 		</div>
 	{/if}
 
-	<ul class="names" role="list" aria-label="Environments" data-testid="env-names">
-		{#each envs as e (e.project)}
-			<li><EnvironmentName name={e.environment} /><span class="small wrap">{e.project}</span></li>
-		{/each}
-	</ul>
+	{#if others.length}
+		<ul class="names" role="list" aria-label="Environments" data-testid="env-names">
+			{#each envs as e (e.project)}
+				<li><EnvironmentName name={e.environment} /><span class="small wrap">{e.project}</span></li>
+			{/each}
+		</ul>
+	{/if}
 
 	<Card id="compare-table" title="What runs where" testid="envs">
 		<div class="envtable">
@@ -500,14 +506,13 @@
 				<p class="hint">{e.environment} runs on {e.server === 'local' ? 'this server' : e.server} and production on {production.server === 'local' ? 'this server' : production.server}: a version can be promoted on one server only.</p>
 			{/each}
 		{/if}
-		{#if others.length === 0 && production}<p class="hint">{info.project} has only production. {isAdmin() ? 'Add an environment such as staging to try a version before it goes live.' : ''}</p>{/if}
+		{#if others.length === 0 && production}<p class="hint">{info.project} has only production. {isAdmin() ? 'Add an environment to compare versions here and promote one to production.' : ''}</p>{/if}
 	</Card>
 
-	<div class="duo">
 	{#if envs.length > 1}
-		<Card id="compare" wide title="Compare variables and files">
+		<Card id="compare" title="Compare variables and files">
 			<p class="note">Which names of variables, paths of config files and services only one of two environments has. Values are never compared or shown.</p>
-			<form novalidate onsubmit={compare} class="form">
+			<form novalidate onsubmit={compare} class="inrow">
 				<div class="field">
 					<label for="cmp-from">Compare</label>
 					<select id="cmp-from" value={from?.project} onchange={(e) => ((cmpFrom = e.currentTarget.value), (diff = undefined), (sameChosen = false))}>
@@ -521,7 +526,7 @@
 					</select>
 					{#if sameChosen}<p id="cmp-to-error" class="error">Choose another environment than the first one.</p>{/if}
 				</div>
-				<button type="submit" aria-disabled={busy ? 'true' : undefined}>Compare</button>
+				<div class="go"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Compare</button></div>
 			</form>
 			{#if diff}
 				<div class="diff" data-testid="diff">
@@ -543,20 +548,15 @@
 	{/if}
 
 	{#if !isAdmin()}
-		<p class="note wide">Adding, adopting, cloning and deleting environments needs an administrator.</p>
+		<p class="note after">Adding, adopting, cloning and deleting environments needs an administrator.</p>
 	{:else}
 	{#if !info.production_missing}
-		<Card id="add" title="Add an environment">
-			<p class="note">An environment is a separate copy of this project, such as staging, for trying a version before production.</p>
-			<p><a class="button" href={clonePath(info.project, '&as=environment')}>Add an environment…</a></p>
-		</Card>
-
 		<Card id="adopt" title="Use an existing project as an environment">
 			{#if candidates.length === 0}
 				<p class="note">There is no other project that can be one: it has to stand alone and have no environments of its own.</p>
 			{:else}
 				<p class="note">For example a copy you cloned earlier. Nothing in it is copied, stopped or deleted.</p>
-				<form novalidate onsubmit={adopt} class="narrow">
+				<form novalidate onsubmit={adopt} class="inrow">
 					<div class="field">
 						<label for="adopt-project">Project</label>
 						<select id="adopt-project" bind:value={adoptName} aria-invalid={adoptNameError ? 'true' : undefined} aria-describedby={adoptNameError ? 'adopt-project-error' : undefined}>
@@ -566,7 +566,7 @@
 						{#if adoptNameError}<p id="adopt-project-error" class="error">{adoptNameError}</p>{/if}
 					</div>
 					<Field id="adopt-env" label="Name of the environment" bind:value={adoptEnv} autocomplete="off" maxlength={20} error={adoptEnvError} hint="For example staging." />
-					<button type="submit" aria-disabled={busy ? 'true' : undefined}>Use as environment…</button>
+					<div class="go"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Use as environment…</button></div>
 				</form>
 			{/if}
 		</Card>
@@ -574,8 +574,10 @@
 
 	{#if envs.length}
 		<Card id="separate" title="Clone as a separate project">
+			<div class="textrow">
 			<p class="note">An independent copy that is not an environment: nothing can be compared or promoted to production from this page.</p>
-			<p><a class="button" href={clonePath(production?.project ?? others[0]?.project ?? project)}>Clone {production?.project ?? others[0]?.project} as a separate project…</a></p>
+			<a class="button" href={clonePath(production?.project ?? others[0]?.project ?? project)}>Clone {production?.project ?? others[0]?.project} as a separate project…</a>
+			</div>
 		</Card>
 	{/if}
 
@@ -593,23 +595,23 @@
 		</Card>
 	{/if}
 	{/if}
-	</div>
 {/if}
 
 <style>
 	.names {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.75rem;
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+		gap: 1.125rem;
 		list-style: none;
-		margin: 0 0 1rem;
+		margin: 0 0 1.125rem;
 		padding: 0;
 	}
 	.names li {
 		min-width: 0;
-		padding: 0.5rem 0.75rem;
-		border: 1px solid var(--line-2);
-		border-radius: 0.5rem;
+		padding: 0.875rem min(1.25rem, 6.25vw);
+		background: var(--surface);
+		border: 1px solid var(--line);
+		border-radius: 0.75rem;
 	}
 	.names .small {
 		display: block;
@@ -636,15 +638,31 @@
 		font-weight: 600;
 		overflow-wrap: anywhere;
 	}
-	.form {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.75rem;
-		align-items: end;
+	/* The fields of a short form and its button on one line; under each other on a phone. An error or a hint under a field
+	   does not move the button. */
+	.inrow {
+		display: grid;
+		gap: 1rem;
+		margin-top: 1rem;
 	}
-	.form .field {
+	.inrow :global(.field) {
 		margin: 0;
-		min-width: min(100%, 14rem);
+		min-width: 0;
+	}
+	.envtable ~ .hint {
+		margin: 0.875rem 0 0;
+	}
+	.after {
+		margin-top: 1.125rem;
+	}
+	@media (min-width: 56.25rem) {
+		.inrow {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+			align-items: start;
+		}
+		.go {
+			padding-top: 1.5625rem; /* the label's line and the space under it */
+		}
 	}
 	.line {
 		display: flex;

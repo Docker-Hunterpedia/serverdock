@@ -508,9 +508,11 @@
 		<!-- On every tab: Environment and Settings are where a change is saved. -->
 		{#if pending && !kept}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 
-		<div class:two={!!setItems}>
-			{#if setItems}<SideMenu label="Settings of {ctx.name}" items={setItems} current={section === 'jobs' ? sectionHref('jobs') : `${sectionHref('settings')}?part=${partOf(page.url, partsOf(svc))}`} />{/if}
-			<div class="pagebody">{#if !goneHere}{@render children()}{/if}</div>
+		<div class:split={!!setItems}>
+			<div class:two={!!setItems}>
+				{#if setItems}<SideMenu label="Settings of {ctx.name}" items={setItems} current={section === 'jobs' ? sectionHref('jobs') : `${sectionHref('settings')}?part=${partOf(page.url, partsOf(svc))}`} />{/if}
+				<div class="pagebody">{#if !goneHere}{@render children()}{/if}</div>
+			</div>
 		</div>
 	{/if}
 {/if}
@@ -519,11 +521,16 @@
 	.pagebody {
 		min-width: 0;
 	}
+	.split {
+		container-type: inline-size;
+	}
 	@media (min-width: 56.25rem) {
-		.two {
-			display: grid;
-			grid-template-columns: 13rem minmax(0, 1fr);
-			gap: 2rem;
+		@container (min-width: 35rem) {
+			.two {
+				display: grid;
+				grid-template-columns: 13rem minmax(0, 1fr);
+				gap: 2rem;
+			}
 		}
 	}
 </style>

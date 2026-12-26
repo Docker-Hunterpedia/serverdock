@@ -436,6 +436,10 @@
 		padding: 0;
 	}
 	/* What can be done with a saved secret, on one line under the text. */
+	.reveal .acts {
+		min-width: 0;
+		max-width: 100%;
+	}
 	.reveal {
 		display: flex;
 		flex-wrap: wrap;

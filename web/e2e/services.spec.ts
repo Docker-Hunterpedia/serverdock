@@ -10,10 +10,10 @@ test('Overview and Services are empty on a new server', async ({ page, server, a
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/`);
 	await expect(page.getByRole('heading', { name: 'No services yet' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Deploy an image' })).toBeVisible();
-	await expectNoAxeViolations(page, 'Overview, empty');
-	if ((page.viewportSize()?.width ?? 1280) < 768) await page.getByRole('button', { name: 'Menu' }).click();
-	await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Services' }).click();
+	await expect(page.getByRole('button', { name: 'Create your first project' })).toBeVisible();
+	await expect(page.getByTestId('empty-card').getByRole('link', { name: 'an image' })).toHaveAttribute('href', '/services/new');
+	await expectNoAxeViolations(page, 'Projects, empty');
+	await page.goto(`${server.baseURL}/services`);
 	await expect(page.getByRole('heading', { name: 'Services', level: 1 })).toBeVisible();
 	await expect(page.getByRole('heading', { name: 'No services yet' })).toBeVisible();
 	await expectNoAxeViolations(page, 'Services, empty');
@@ -257,14 +257,14 @@ test.describe('New service screen states', () => {
 	test('empty form, no axe violations', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await openNew(page, server);
-		await expect(page.getByLabel('Project')).toHaveValue('default');
+		await expect(page.getByLabel('Project', { exact: true })).toHaveValue('default');
 		await expectNoAxeViolations(page, 'New service, empty');
 	});
 
 	test('field errors and the error summary: focus, links to the fields, no axe violations', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await openNew(page, server, true);
-		await page.getByLabel('Project').fill('Bad Project');
+		await page.getByLabel('Project', { exact: true }).fill('Bad Project');
 		await page.getByLabel('Name', { exact: true }).fill('Bad Name');
 		await page.getByLabel('Public port (optional)').fill('80');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
@@ -351,7 +351,7 @@ test.describe('New service screen states', () => {
 		seedService(server, { project: 'shop', name: 'api', containerPort: 8080 });
 		await signIn(page, server, admin);
 		await openNew(page, server, true);
-		await page.getByLabel('Project').fill('shop');
+		await page.getByLabel('Project', { exact: true }).fill('shop');
 		await page.getByLabel('Name', { exact: true }).fill('Bad Name');
 		await page.getByLabel('Image', { exact: true }).fill('registry.example.com/shop/api:2.4.1');
 		await page.getByLabel('Port your app listens on (optional)').fill('8080');
@@ -362,7 +362,7 @@ test.describe('New service screen states', () => {
 		await page.getByLabel('Health passes').fill('4');
 		await page.getByLabel('Drain time (seconds)').fill('30');
 		const kept = async (name: string) => {
-			await expect(page.getByLabel('Project')).toHaveValue('shop');
+			await expect(page.getByLabel('Project', { exact: true })).toHaveValue('shop');
 			await expect(page.getByLabel('Name', { exact: true })).toHaveValue(name);
 			await expect(page.getByLabel('Image', { exact: true })).toHaveValue('registry.example.com/shop/api:2.4.1');
 			await expect(page.getByLabel('Port your app listens on (optional)')).toHaveValue('8080');
@@ -412,13 +412,15 @@ test.describe('Overview screen states', () => {
 		await mockActivity(page, [{ kind: 'deploy', at: '2026-11-22T14:02:00Z', subject: 'shop/worker', number: 3, deploy_kind: 'deploy', status: 'failed', result: 'failed', reason_code: 'health_timeout', active_number: 2, by: 'you' }]);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
-		// The Services table left the Overview: its fact counts the fleet, and the Services page lists every state.
+		// Monitoring counts the fleet, and the Services page lists every state.
+		await expect(page.locator('[data-fact="services"]')).toContainText('1 running in');
+		await page.goto(`${server.baseURL}/infrastructure`);
 		await expect(page.locator('[data-fact="services"]')).toContainText('1 of 4 running');
 		await page.goto(`${server.baseURL}/services`);
 		for (const [svc, word] of [['shop/api', 'Running'], ['shop/worker', 'Exited'], ['blog/web', 'Missing'], ['blog/cache', 'Unknown']] as const) {
 			await expect(page.locator(`[data-row="${svc}"]:visible`), svc).toContainText(word);
 		}
-		await page.goto(`${server.baseURL}/`);
+		await page.goto(`${server.baseURL}/infrastructure`);
 		const act = page.getByTestId('activity-card');
 		await expect(act.getByRole('heading', { name: 'Recent activity', level: 2 })).toBeVisible();
 		await expect(act.getByRole('link', { name: 'deploy #3 failed' })).toHaveAttribute('href', '/services/shop/worker/deploys/3');
@@ -538,28 +540,34 @@ test.describe('idle', () => {
 	// A real 30 s window, not a fake clock: a timer that survives would be missed by a
 	// stubbed one. The Services list and the Overview run in two tabs of one context at
 	// the same time, so a project costs 30 s, not 60 s.
-	test('the Services list and Overview send no requests for 30 s', async ({ page, context, server, admin }) => {
+	test('the Services list, Projects and Monitoring send no requests for 30 s', async ({ page, context, server, admin }) => {
 		test.setTimeout(90_000);
 		seedThreeServices(server);
 		await signIn(page, server, admin);
 		const other = await context.newPage();
+		const home = await context.newPage();
 		await page.goto(`${server.baseURL}/services`);
-		await other.goto(`${server.baseURL}/`);
+		await other.goto(`${server.baseURL}/infrastructure`);
+		await home.goto(`${server.baseURL}/`);
 		await expect(page.locator('[data-row]:visible')).toHaveCount(3);
 		await expect(other.getByTestId('busiest-card')).toBeVisible();
+		await expect(home.locator('[data-fact="services"]')).toBeVisible();
 		await page.waitForLoadState('networkidle');
+		await home.waitForLoadState('networkidle');
 		const a = countApiRequests(page);
 		const b = countApiRequests(other);
+		const c = countApiRequests(home);
 		const t0 = Date.now();
 		await page.waitForTimeout(30_000);
 		const secs = (Date.now() - t0) / 1000;
-		console.log(`idle window ${secs.toFixed(1)} s: Services ${a.seen.length} requests, Overview ${b.seen.length} requests`);
+		console.log(`idle window ${secs.toFixed(1)} s: Services ${a.seen.length} requests, Monitoring ${b.seen.length}, Projects ${c.seen.length}`);
 		expect(secs).toBeGreaterThanOrEqual(30);
 		// The shell's footer status polls system.info every 15 s (src/lib/status.ts, M2, visible
 		// pages only). It is not the page's own traffic: the pages send nothing else.
 		const own = (seen: string[]) => seen.filter((p) => !p.endsWith('/actions/system.info'));
 		expect(own(a.seen), 'Services list requests while idle').toEqual([]);
-		expect(own(b.seen), 'Overview requests while idle').toEqual([]);
+		expect(own(b.seen), 'Monitoring requests while idle').toEqual([]);
+		expect(own(c.seen), 'Projects requests while idle').toEqual([]);
 		expect(a.seen.length, 'footer status polls only').toBeLessThanOrEqual(3);
 		// and the pages still work afterwards: Refresh is the one way to ask again
 		await page.getByRole('button', { name: 'Refresh' }).click();
@@ -645,9 +653,12 @@ test.describe('keyboard and targets', () => {
 		await big(page.getByRole('button', { name: 'Refresh' }), 'Refresh');
 		await big(page.locator('[data-row="shop/api"]:visible').getByRole('link', { name: 'api' }), 'service name link');
 		await page.goto(`${server.baseURL}/`);
+		await expect(page.locator('[data-fact="services"]')).toBeVisible();
+		await big(page.getByRole('button', { name: 'Create project' }), 'Projects Create project');
+		await big(page.getByRole('button', { name: 'Refresh' }), 'Projects Refresh');
+		await page.goto(`${server.baseURL}/infrastructure`);
 		await expect(page.getByTestId('busiest-card')).toBeVisible();
-		await big(page.getByRole('main').getByRole('link', { name: 'New service' }), 'Overview New service');
-		await big(page.getByRole('button', { name: 'Refresh' }), 'Overview Refresh');
+		await big(page.getByRole('button', { name: 'Refresh' }), 'Monitoring Refresh');
 		await big(page.getByRole('link', { name: 'All 3 services' }), 'All services link');
 		await page.goto(`${server.baseURL}/services/new`);
 		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');

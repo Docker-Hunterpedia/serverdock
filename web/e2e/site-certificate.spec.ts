@@ -196,7 +196,7 @@ test('deleting the app says that the key stays; a lost key is not said to be on 
 	await page.goto(`${server.baseURL}/services/shop/web/domains/${NAME}`);
 	await expect(page.getByText('Your own authority (no certificate is installed)')).toBeVisible();
 	await expect(page.getByText('the key is on the server of the app')).toHaveCount(0);
-	await page.goto(`${server.baseURL}/services/shop/web/settings`);
+	await page.goto(`${server.baseURL}/services/shop/web/settings?part=delete`);
 	await page.getByRole('button', { name: 'Delete service' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Delete shop/web?' });
 	await expect(dialog).toContainText(`The server of ${NAME} keeps the key it made for your own authority, and any certificate installed with it.`);

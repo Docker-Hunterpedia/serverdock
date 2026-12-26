@@ -189,7 +189,7 @@
 </script>
 
 {#snippet link(it: NavItem, current: boolean)}
-	<li><a href={it.href} aria-current={current ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name={it.icon} /><span>{it.label}</span></a></li>
+	<li><a href={it.href} aria-current={current ? (path === it.href ? 'page' : 'true') : undefined} onclick={() => closeMenu(false)}><Icon name={it.icon} /><span>{it.label}</span></a></li>
 {/snippet}
 
 <svelte:window onkeydown={onKeydown} onclick={onWindowClick} />
@@ -397,7 +397,7 @@
 	main {
 		width: 100%;
 		min-width: 0;
-		padding: 2.25rem 2rem 3rem;
+		padding: 2.25rem 1.5rem 3rem; /* the sides line up with the bars above and below */
 	}
 	main:focus {
 		outline: none;
@@ -410,6 +410,15 @@
 	.status {
 		padding: 0 1.5rem;
 		border-top: 1px solid var(--line);
+	}
+	/* What ServerDock itself uses stays in view on a desktop; on a low window (or with large text) it ends the page. */
+	@media (min-width: 56.25rem) and (min-height: 37.5rem) {
+		.status {
+			position: sticky;
+			bottom: 0;
+			z-index: 5;
+			background: var(--bg);
+		}
 	}
 	.skip {
 		position: absolute;

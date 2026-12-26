@@ -31,7 +31,7 @@ test('what each engine needs is said; one that cannot run here is shown with why
 	await expect(page.locator('main')).toContainText('MongoDB 8.0 cannot run here: MongoDB 8 does not start on Linux 7.0.5.');
 	const sent: Record<string, unknown>[] = [];
 	page.on('request', (r) => r.url().endsWith('/actions/databases.create') && sent.push(r.postDataJSON()));
-	await page.getByLabel('Project').fill('shop');
+	await page.getByLabel('Project', { exact: true }).fill('shop');
 	await page.getByLabel('Name', { exact: true }).fill('db');
 
 	// each radio says its own facts before it is chosen; a refused one says why, not what it would get

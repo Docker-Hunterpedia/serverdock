@@ -17,6 +17,25 @@ export const OWN_FIGURES = process.platform === 'linux' ? /\d+ MB RAM/ : /RAM �
 /** The self figures after a failed or paused poll: only "unknown", no RAM or CPU. */
 export const OWN_FIGURES_UNKNOWN = /^ServerDock itself\s*◌ unknown$/;
 
+/**
+ * The home page (Projects) has loaded: its figures are there. Needs attention and Getting started are on it; the
+ * server's rings, facts, busiest services and recent activity are on Infrastructure > Monitoring.
+ */
+export const homeLoaded = (page: Page) => expect(page.locator('dl [data-fact="services"]')).toBeVisible();
+
+/** Signs out as a person does: the account menu at the end of the top bar. */
+export async function signOut(page: Page) {
+	await page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
+	await page.getByRole('banner').getByRole('button', { name: 'Sign out' }).click();
+}
+
+/** The variables of a service are one text, NAME=value on each line (Service > Environment and New service). */
+export const envBox = (page: Page) => page.getByRole('textbox', { name: /^Environment variables of / });
+/** The lock beside a line of that text: pressed when the variable is a secret. */
+export const secretLock = (page: Page, name: string) => page.getByRole('button', { name: `Secret: ${name}`, exact: true });
+/** What stands in that text for the value of a saved secret. */
+export const KEPT = '••••••••';
+
 export const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice'];
 
 /** Zero axe violations under the A5 tags, with a readable failure message. */

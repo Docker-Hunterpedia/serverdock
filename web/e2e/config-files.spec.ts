@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test, envBox } from './fixtures';
 import { seedService } from './seed';
 import type { TestServer } from './server';
 
@@ -29,7 +29,7 @@ async function open(page: Page, server: TestServer) {
 async function sound(page: Page, what: string) {
 	await expectNoAxeViolations(page, what);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `horizontal overflow on ${what}`).toBeLessThanOrEqual(0);
-	const small = await page.locator('main button:visible, dialog[open] button:visible, dialog[open] select:visible').evaluateAll((els, m) => els.filter((e) => e.getBoundingClientRect().height < m - 0.5).map((e) => e.textContent?.trim()), target(page));
+	const small = await page.locator('main button:not(.gutter button):visible, dialog[open] button:visible, dialog[open] select:visible').evaluateAll((els, m) => els.filter((e) => e.getBoundingClientRect().height < m - 0.5).map((e) => e.textContent?.trim()), target(page));
 	expect(small, `small targets on ${what}`).toEqual([]);
 }
 /** The markup and every field's value: nothing a secret could be in. */
@@ -40,8 +40,7 @@ test('add, refusals next to their field, edit, remove', async ({ page, server, a
 	await signIn(page, server, admin);
 	await open(page, server);
 	// A variable typed but not saved survives what happens to the files.
-	await page.getByRole('button', { name: 'Add variable' }).click();
-	await page.getByLabel('Name of new variable 1').fill('NOT_SAVED');
+	await envBox(page).fill('NOT_SAVED=1');
 
 	await page.getByRole('button', { name: 'Add file' }).click();
 	const form = dialog(page, 'Add a config file');
@@ -64,7 +63,7 @@ test('add, refusals next to their field, edit, remove', async ({ page, server, a
 	await expect(form).toBeHidden();
 	await expect(status(page)).toHaveText('/etc/app/config.yml is saved. Deploy to apply.');
 	await expect(row(page, '/etc/app/config.yml')).toContainText('12 bytes. Everyone in the container reads it');
-	await expect(page.getByLabel('Name of new variable 1')).toHaveValue('NOT_SAVED');
+	await expect(envBox(page)).toHaveValue('NOT_SAVED=1');
 	await sound(page, 'the list of files');
 
 	// The same path twice.

@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { request } from '@playwright/test';
-import { CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, tab, test, target } from './fixtures';
+import { CUE, expect, expectKeyboardScrollableTable, expectNoAxeViolations, isPhone, tab, test, target, signOut } from './fixtures';
 import { PASSWORD, signInWithRecoveryCode, totp, type Admin, type TestServer } from './server';
 import { seedService } from './seed';
 
@@ -205,12 +205,11 @@ test.describe('sessions', () => {
 		await expect(page.locator('#why')).toContainText('You signed out.');
 	});
 
-	test('the Sign out button in the navigation ends the session', async ({ page, server, admin }) => {
+	test('the Sign out button in the account menu ends the session', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(url(server, '/'));
-		await expect(h1(page, 'Overview')).toBeVisible();
-		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
-		await page.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'Sign out' }).click();
+		await expect(h1(page, 'Your projects')).toBeVisible();
+		await signOut(page);
 		await expect(page).toHaveURL(/\/signed-out\?reason=signed_out$/);
 		await page.goto(url(server, '/'));
 		await expect(page).toHaveURL(/\/signed-out\?reason=ended$/); // the cookie is gone

@@ -351,6 +351,7 @@ test('Needs attention links to the ports and the database, one line per port; ac
 	await expect(attention.getByRole('link', { name: 'Open Services' })).toHaveAttribute('href', '/services');
 	await expect(attention.getByRole('link', { name: 'Open the database' })).toHaveAttribute('href', '/databases/shop/db#access');
 	await expect(attention.getByRole('link', { name: 'Open Databases' })).toHaveAttribute('href', '/databases');
+	await page.goto(`${server.baseURL}/infrastructure`);
 	await expect(page.locator('main')).toContainText('access from outside set up for a database');
 	await expect(page.locator('main')).toContainText('public TCP or UDP port saved');
 });

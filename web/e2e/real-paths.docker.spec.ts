@@ -73,7 +73,7 @@ test('a database made with Create database is backed up to a folder, checked for
 		const project = uniqueProject();
 		await page.goto(`${server.baseURL}/databases/new`);
 		await page.getByRole('radio', { name: 'PostgreSQL' }).check();
-		await page.locator('#f-project').or(page.getByLabel('Project')).first().fill(project);
+		await page.locator('#f-project').or(page.getByLabel('Project', { exact: true })).first().fill(project);
 		await page.getByLabel('Name', { exact: true }).fill('db');
 		await page.getByLabel(/Start it now/).check();
 		await page.getByRole('button', { name: 'Create database' }).click();
@@ -117,7 +117,9 @@ test('an app with a volume, a worker and two copies: its volume is backed up to 
 		await page.getByRole('button', { name: 'Create and deploy' }).click();
 		await expect.poll(latest(server, 'deploys', 'reason'), { timeout: 180_000 }).toBe('succeeded');
 
-		const url = `${server.baseURL}/services/${project}/web/settings`;
+		// Settings shows one part at a time: copies and workers are under Resources, volumes under Storage.
+		const url = `${server.baseURL}/services/${project}/web/settings?part=resources`;
+		const storage = `${server.baseURL}/services/${project}/web/settings?part=storage`;
 		const redeploy = async (live: number) => {
 			await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
 			const ask = page.getByRole('dialog', { name: `Redeploy ${project}/web?` });
@@ -144,6 +146,7 @@ test('an app with a volume, a worker and two copies: its volume is backed up to 
 		await page.getByLabel('Copies of the app (web)').fill('1');
 		await page.getByRole('button', { name: 'Save copies and workers' }).click();
 		await confirm(page, admin, page.getByRole('status').filter({ hasText: 'Saved for the next deploy' }));
+		await page.goto(storage);
 		await page.getByLabel('Volume name').fill('data');
 		await page.locator('form').filter({ hasText: 'Add volume' }).getByLabel('Path in the container').fill('/data');
 		await page.getByRole('button', { name: 'Add volume' }).click();
@@ -154,11 +157,11 @@ test('an app with a volume, a worker and two copies: its volume is backed up to 
 		await expect(page.locator('main')).toContainText('2 of 2 running', { timeout: 90_000 });
 
 		await folderTarget(page, server, admin);
-		await page.goto(url);
+		await page.goto(storage);
 		const backups = page.getByTestId('volume-backups');
 		await backups.getByRole('button', { name: /^Back up now, keeping it running/ }).click();
 		await expect.poll(latest(server, 'volume_backups', 'error'), { timeout: 120_000 }).toBe('verified');
-		await page.goto(url);
+		await page.goto(storage);
 		await backups.getByRole('button', { name: /^Copies/ }).click();
 		await backups.getByRole('button', { name: /^Restore/ }).click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Restore into a new volume' }).click();

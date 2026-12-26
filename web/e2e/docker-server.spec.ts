@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, isPhone } from './fixtures';
 import { mockAction, mockServices } from './seed';
 import type { Page } from '@playwright/test';
 
@@ -64,13 +64,21 @@ test('each server has its own lists and says its mode; nothing is removed where 
 	await expect(rows).toContainText(['panel-image:1']);
 	await expect(page.getByTestId('docker-mode')).toHaveCount(0);
 	const select = page.getByLabel('Server', { exact: true });
-	// A server that was never connected, or is revoked, has nothing to answer.
-	await expect(select.locator('option')).toHaveText(['This server', 'web-1', 'web-2', 'away']);
-	await select.focus();
-	await select.selectOption('web-1');
+	const servers = page.getByRole('navigation', { name: 'Servers' });
+	/** Beside a wide screen's page the servers are a list of links; on a phone, a choice on the page. */
+	const pick = async (name: string) => {
+		if (isPhone(page)) await select.selectOption(name);
+		else await servers.getByRole('link', { name: new RegExp(`^${name || 'This server'} `) }).click();
+	};
+	// A server that was never connected, or is revoked, has nothing to answer: no link of theirs asks it for its Docker.
+	if (isPhone(page)) await expect(select.locator('option')).toHaveText(['This server', 'web-1', 'web-2', 'away']);
+	else for (const name of ['new-one', 'gone']) await expect(servers.getByRole('link', { name: new RegExp(`^${name} `) })).toHaveAttribute('href', `/servers/${name}`);
+	if (isPhone(page)) await select.focus();
+	await pick('web-1');
 	await expect(rows).toContainText(['web-1-image:1']);
-	// The choice stays focused, and what is shown now is said.
-	await expect(select).toBeFocused();
+	// The choice stays focused (or is marked as the current one), and what is shown now is said.
+	if (isPhone(page)) await expect(select).toBeFocused();
+	else await expect(servers.getByRole('link', { name: /^web-1 / })).toHaveAttribute('aria-current', 'true');
 	await expect(page.getByRole('status').filter({ hasText: 'Showing Docker on web-1.' })).toHaveCount(1);
 	await expect(page.getByText('panel-image:1')).toHaveCount(0);
 	await expect(page.getByTestId('docker-mode')).toContainText('web-1 is in the mode “view”: everything Docker holds there is shown, and nothing that is not ServerDock’s can be removed from here.');
@@ -79,17 +87,17 @@ test('each server has its own lists and says its mode; nothing is removed where 
 	await expect(page.getByRole('link', { name: 'Volumes (0)' })).toHaveAttribute('href', '/docker/volumes?server=web-1');
 	await noSideways(page);
 	await expectNoAxeViolations(page, 'Docker of a server in view');
-	await select.selectOption('web-2');
+	await pick('web-2');
 	await expect(page.getByTestId('docker-mode')).toContainText('unused things that are not ServerDock’s can be removed here');
 	await page.getByRole('button', { name: 'Review unused images (1)' }).click();
 	await expect(page.getByRole('dialog', { name: 'Remove unused images on web-2' })).toContainText('Nothing to clean up here.');
 	expect(previews).toEqual([{ kind: 'images', server: 'web-2' }]);
 	await page.keyboard.press('Escape');
 	// A server that cannot be asked: its sentence, and no list of the server before.
-	await select.selectOption('away');
+	await pick('away');
 	await expect(page.getByRole('alert').filter({ hasText: 'away is not connected. Its Docker objects are not known now.' })).toBeVisible();
 	await expect(rows).toHaveCount(0);
-	await select.selectOption('');
+	await pick('');
 	await expect(rows).toContainText(['panel-image:1']);
 });
 
@@ -218,17 +226,20 @@ test('a Docker removal is of the server its dialog named', async ({ page, server
 	await stepUpFirst(page, 'docker.prune', { summary: 'Removed 1 image.', outcomes: [] }, sent);
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/docker/images`);
-	const select = page.getByLabel('Server', { exact: true });
+	const pick = async (name: string) => {
+		if (isPhone(page)) await page.getByLabel('Server', { exact: true }).selectOption(name);
+		else await page.getByRole('navigation', { name: 'Servers' }).getByRole('link', { name: new RegExp(`^${name} `) }).click();
+	};
 	const review = page.getByRole('button', { name: 'Review unused images (1)' });
 	const dialog = page.getByRole('dialog', { name: 'Remove unused images on web-1' });
-	await select.selectOption('web-1');
+	await pick('web-1');
 	await review.click();
 	await expect(dialog).toBeVisible();
 	await page.goBack();
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	expect(sent).toEqual([]);
 
-	await select.selectOption('web-1');
+	await pick('web-1');
 	await review.click();
 	await expect(dialog.locator('label[for^="pd-t-"]')).toHaveText('Type prune 1 images on web-1 to confirm');
 	const confirm: string[] = [];

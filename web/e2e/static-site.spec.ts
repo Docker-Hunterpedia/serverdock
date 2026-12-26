@@ -61,12 +61,15 @@ test('a static site shows its files, not a container, and its settings change th
 	const tabs = page.getByRole('navigation', { name: 'Service sections' });
 	await expect(tabs.getByRole('link', { name: 'Logs' })).toHaveCount(0);
 	await expect(tabs.getByRole('link', { name: 'Terminal' })).toHaveCount(0);
-	await expect(tabs.getByRole('link', { name: 'Jobs' })).toBeVisible();
 	await sound(page, 'a published static site');
 
 	await tabs.getByRole('link', { name: 'Settings' }).click();
-	for (const name of ['Network', 'TCP and UDP ports', 'Copies and workers', 'Service settings']) await expect(page.getByRole('heading', { name, exact: true })).toHaveCount(0);
+	const parts = page.getByRole('navigation', { name: 'Settings of docs' });
+	await expect(parts.getByRole('link', { name: 'Jobs and commands' })).toBeVisible();
+	for (const name of ['Network', 'TCP and UDP ports', 'Copies and workers', 'Service settings']) await expect(page.getByRole('heading', { name, exact: true, includeHidden: true })).toHaveCount(0);
+	await page.getByRole('navigation', { name: 'Settings of docs' }).getByRole('link', { name: 'Network and ports' }).click();
 	await expect(page.getByRole('heading', { name: 'Public port' })).toBeVisible();
+	await page.getByRole('navigation', { name: 'Settings of docs' }).getByRole('link', { name: 'General' }).click();
 	let sent: unknown;
 	await page.route('**/api/v1/actions/services.set_static', (route) => {
 		sent = route.request().postDataJSON();
@@ -87,7 +90,10 @@ test('missing files are said, with Redeploy', async ({ page, server, admin }) =>
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/docs`);
 	await expect(page.getByTestId('card-site')).toContainText('The files of the live version are gone.');
-	await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Jobs' })).toHaveCount(0);
+	await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Settings' }).click();
+	await expect(page.getByRole('navigation', { name: 'Settings of docs' })).toBeVisible();
+	await expect(page.getByRole('navigation', { name: 'Settings of docs' }).getByRole('link', { name: 'Jobs and commands' })).toHaveCount(0);
+	await page.goBack();
 	await page.getByRole('button', { name: 'Redeploy the site' }).click();
 	await expect(page.getByRole('dialog', { name: 'Redeploy shop/docs?' })).toContainText('The old files keep being served');
 	await sound(page, 'a static site with missing files');

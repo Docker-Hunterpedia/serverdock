@@ -281,7 +281,7 @@ test.describe('Deploy detail: announcements', () => {
 			await signIn(page, server, admin);
 			await page.goto(url(server.baseURL));
 			await expect(page.getByTestId('pull-progress')).toBeVisible();
-			await page.getByRole('main').getByRole('link', { name: 'Services', exact: true }).first().focus();
+			await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Projects' }).focus();
 			await page.evaluate(() => ((window as unknown as { __f: Element | null }).__f = document.activeElement));
 			await pollOnce(page, calls);
 			await pollOnce(page, calls);

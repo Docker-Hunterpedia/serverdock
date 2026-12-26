@@ -16,7 +16,9 @@
 
 {#if others || (server && server !== 'local')}
 	<Card id="move" title="Another server" testid="move-section">
-		<p><a href="/services/{encodeURIComponent(project)}/{encodeURIComponent(name)}/move">Move to another server…</a></p>
-		<p class="hint">First it shows what would go along, what stays behind and what blocks it. Nothing changes until you confirm.</p>
+		<div class="textrow">
+			<p class="note">First it shows what would go along, what stays behind and what blocks it. Nothing changes until you confirm.</p>
+			<a class="button" href="/services/{encodeURIComponent(project)}/{encodeURIComponent(name)}/move">Move to another server…</a>
+		</div>
 	</Card>
 {/if}

@@ -197,7 +197,8 @@ test('logs: nothing is read until Start; live lines arrive; search; axe', async 
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/api/logs`);
 	await expect(page.getByRole('heading', { level: 2, name: 'Live output' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
+	await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'true');
+	await expect(page.getByRole('navigation', { name: 'Logs pages' }).getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
 	await page.waitForTimeout(500);
 	expect(opened, 'no stream before Start').toBe(0);
 	await expectNoAxeViolations(page, 'logs, idle');
@@ -263,7 +264,7 @@ test('notifications: saving asks for a fresh code, says it may take 10 s, and a 
 	await page.getByRole('button', { name: 'Save changes' }).click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 	await expect(step).toContainText('to change the channel ops');
-	await expect(page.getByRole('status').first()).toContainText('10 seconds');
+	await expect(page.getByRole('status').filter({ hasText: '10 seconds' })).toBeVisible();
 	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
 	await step.getByRole('button', { name: 'Confirm' }).click();
 	const edit = page.getByRole('dialog', { name: 'Edit ops' });
@@ -286,7 +287,7 @@ test('notifications: deleting a channel asks for a fresh code and says it may ta
 	await page.getByRole('dialog').getByRole('button', { name: 'Delete ops' }).click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 	await expect(step).toContainText('to delete the channel ops');
-	await expect(page.getByRole('status').first()).toContainText('10 seconds');
+	await expect(page.getByRole('status').filter({ hasText: '10 seconds' })).toBeVisible();
 	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
 	await step.getByRole('button', { name: 'Confirm' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Deleted ops.' })).toBeVisible();

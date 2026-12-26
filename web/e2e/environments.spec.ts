@@ -278,11 +278,13 @@ test('The service page: production chosen already, the breadcrumb and SD_ENV nam
 	await expect(page.getByRole('navigation', { name: 'Breadcrumb' })).toContainText('shop-staging (staging of shop)');
 	await sound(page, 'the promote card in staging');
 	await page.goto(`${server.baseURL}/services/shop-staging/web/environment`);
+	await page.locator('#env-ctx > summary').click();
 	const context = page.locator('main').getByText('Running containers keep the old value until their next deploy.').locator('visible=true');
 	await expect(context).toHaveCount(1);
 	await expect(context.locator('xpath=..').locator('code')).toHaveText('staging');
 	await sound(page, 'SD_ENV on a staging service');
 	await page.goto(`${server.baseURL}/services/shop/web/environment`);
+	await page.locator('#env-ctx > summary').click();
 	await expect(page.locator('main').getByText('Running containers keep the old value').locator('visible=true').locator('xpath=..').locator('code')).toHaveText('production');
 	await page.goto(`${server.baseURL}/services/shop/web/deploys`);
 	await expect(page.getByRole('region', { name: 'Promote this version' }).getByLabel('Promote to')).toHaveValue('');
@@ -566,7 +568,9 @@ test('The switcher goes to the same app in another environment, or to its list w
 	await expect(switcher(page)).toHaveCount(0);
 	await expect(b).toBeFocused();
 	await b.click();
-	await page.getByRole('heading', { level: 1 }).click();
+	// A press elsewhere on the page (its bottom corner, where nothing is) closes it.
+	const size = page.viewportSize()!;
+	await page.mouse.click(size.width - 3, size.height - 3);
 	await expect(switcher(page)).toHaveCount(0);
 	await b.click();
 	await switcher(page).getByRole('link', { name: 'New environment' }).focus();
@@ -594,20 +598,14 @@ test('The switcher goes to the same app in another environment, or to its list w
 	await button(page, 'worker').click();
 	await expect(switcher(page)).toContainText('No app worker here');
 	await switcher(page).getByRole('link', { name: /Staging environment/ }).click();
-	await expect(page).toHaveURL(/\/services#env-shop-staging$/);
-	await expect(page.locator('details[data-project="shop-staging"] > summary')).toBeFocused();
+	await expect(page).toHaveURL(/\/projects\/shop-staging$/);
+	await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
 
-	// On Services itself: the same list at a project, and choosing one opens and focuses it.
-	await page.locator('details[data-project="shop-staging"]').getByRole('button', { name: /, of shop-staging$/ }).click();
+	// On a project's own page: the same list at the project, and choosing one opens it.
+	await page.getByRole('button', { name: /, of shop-staging$/ }).click();
 	await switcher(page).getByRole('link', { name: /Production environment/ }).click();
-	await expect(page.locator('details[data-project="shop"] > summary')).toBeFocused();
-	// The same choice a second time: the address does not change, the project is still shown.
-	await page.locator('details[data-project="shop"] > summary').click();
-	await expect(page.locator('details[data-project="shop"]')).not.toHaveAttribute('open');
-	await page.locator('details[data-project="shop-staging"]').getByRole('button', { name: /, of shop-staging$/ }).click();
-	await switcher(page).getByRole('link', { name: /Production environment/ }).click();
-	await expect(page.locator('details[data-project="shop"] > summary')).toBeFocused();
-	await expect(page.locator('details[data-project="shop"]')).toHaveAttribute('open');
+	await expect(page).toHaveURL(/\/projects\/shop$/);
+	await expect(page.getByRole('heading', { level: 1, name: 'shop', exact: true })).toBeFocused();
 });
 
 test('A member switches environments and is offered no new one; a failed read is said in the list', async ({ page, server, admin }) => {
@@ -667,8 +665,8 @@ test('The switcher on a database page goes to the same database in another envir
 	await expect(page.locator('main')).toContainText('data_of_shop_staging');
 	await button(page, 'db').click();
 	await switcher(page).getByRole('link', { name: /Dev environment/ }).click();
-	await expect(page).toHaveURL(/\/services#env-shop-dev$/);
-	await expect(page.locator('details[data-project="shop-dev"] > summary')).toBeFocused();
+	await expect(page).toHaveURL(/\/projects\/shop-dev$/);
+	await expect(page.getByRole('heading', { level: 1, name: 'shop-dev' })).toBeFocused();
 });
 
 test('A preview is no environment: not in the switcher, the forms or the environments page', async ({ page, server, admin }) => {

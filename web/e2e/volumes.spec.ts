@@ -32,7 +32,7 @@ async function open(page: Page, server: TestServer, admin: Admin, out: object = 
 	await page.goto(`${server.baseURL}/settings`);
 	await page.waitForLoadState('networkidle');
 	await callAction(page, server, 'services.set_volumes', { service: 'shop/web', volumes: [{ kind: 'volume', name: 'data', target: '/data' }] });
-	await page.goto(`${server.baseURL}/services/shop/web/settings`);
+	await page.goto(`${server.baseURL}/services/shop/web/settings?part=storage`);
 }
 const section = (page: Page) => page.getByTestId('volume-backups');
 const status = (page: Page) => page.locator('main .alerts [role="status"]').first();
@@ -224,7 +224,7 @@ test('against the real server: a schedule is saved and read back, and a copy wit
 	await page.goto(`${server.baseURL}/settings`);
 	await page.waitForLoadState('networkidle');
 	await callAction(page, server, 'services.set_volumes', { service: 'shop/web', volumes: [{ kind: 'volume', name: 'data', target: '/data' }] });
-	await page.goto(`${server.baseURL}/services/shop/web/settings`);
+	await page.goto(`${server.baseURL}/services/shop/web/settings?part=storage`);
 	await expect(section(page)).toContainText('No backup target is saved');
 	await page.getByRole('button', { name: 'Schedule of data' }).click();
 	await page.getByLabel('Keep it running', { exact: true }).check();
@@ -265,7 +265,7 @@ test('a member is told that this needs an administrator, and is offered no butto
 	});
 	const asked: string[] = [];
 	page.on('request', (r) => r.url().includes('/actions/volumes.') && asked.push(r.url()));
-	await page.goto(`${server.baseURL}/services/shop/web/settings`);
+	await page.goto(`${server.baseURL}/services/shop/web/settings?part=storage`);
 	await page.waitForLoadState('networkidle');
 	const own = page.getByTestId('volume-backups');
 	if (await own.count()) {

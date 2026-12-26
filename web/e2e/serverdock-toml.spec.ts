@@ -11,7 +11,7 @@ const live = { commit: '3f2a91c0000000000000000000000000000000aa', keys: ['app.p
 test('the switch is saved, and what the live file set is marked beside the saved values', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await callAction(page, server, 'services.create', { project: 'shop', name: 'web', image_ref: '', container_port: 8080, git: { repo_url: 'https://github.com/example/app', branch: 'main' }, deploy: false });
-	await page.goto(`${server.baseURL}/services/shop/web/settings`);
+	await page.goto(`${server.baseURL}/services/shop/web/settings?part=source`);
 	const card = page.getByRole('region', { name: 'Config file (serverdock.toml)' });
 	const on = card.getByRole('switch', { name: /Read the file at each build/ });
 	await expect(on).toBeChecked();
@@ -30,9 +30,11 @@ test('the switch is saved, and what the live file set is marked beside the saved
 	await expect(on).not.toBeChecked();
 
 	await mockAction(page, 'services.config_file', { service: 'shop/web', git: true, enabled: true, path: '', read_at: 'serverdock.toml', live, live_values: liveValues, text: '[app]\nport = 3000\nmemory = "1GB"\n' });
-	await page.reload();
+	await page.goto(`${server.baseURL}/services/shop/web/settings`);
 	await expect(page.getByLabel('Port your app listens on')).toHaveAccessibleDescription(/The live version uses 3000, from serverdock\.toml in 3f2a91c\. To change it, edit serverdock\.toml in the repository and build again\./);
 	await expect(page.getByLabel('Memory limit (MB)')).toHaveAccessibleDescription(/uses 128 MB.*asks for more, so the saved value is used/);
+	await expectNoAxeViolations(page, 'settings with serverdock.toml');
+	await page.goto(`${server.baseURL}/services/shop/web/settings?part=source`);
 	await expect(card.getByTestId('config-live')).toContainText('Port (app.port): 3000');
 	await expect(card.getByTestId('config-live')).toContainText('app.memory: the file asks for 1024 MB, lowered to 128 MB.');
 	await card.getByText('Show the file').click();
@@ -67,6 +69,8 @@ test('the marks on the health check, a worker, the commands around a deploy, the
 	const health = page.getByRole('group', { name: 'Health check' });
 	await expect(health.getByRole('radio', { name: /TCP/ })).toBeChecked();
 	await expect(health).toHaveAccessibleDescription(/The config file sets an HTTP check\. The live version uses \/up, from serverdock\.toml in 3f2a91c\. To change it, edit ops\/app\.toml/);
+	await expectNoAxeViolations(page, 'settings with every mark');
+	await page.goto(`${server.baseURL}/services/shop/web/settings?part=resources`);
 	await expect(page.getByRole('group', { name: /Worker 1/ }).getByLabel('Command', { exact: true })).toHaveAccessibleDescription(/takes this from serverdock\.toml/);
 	await expectNoAxeViolations(page, 'settings with every mark');
 

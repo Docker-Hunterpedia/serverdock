@@ -22,7 +22,8 @@
 	const docker = $derived(path.startsWith('/docker'));
 	function to(s: ServerRow) {
 		const local = s.kind === 'local';
-		if (docker) return local ? path : `${path}?server=${encodeURIComponent(s.name)}`;
+		// A server that was never connected, or is revoked, has no Docker to ask: its own page says which it is.
+		if (docker && s.status !== 'pending' && s.status !== 'revoked') return local ? path : `${path}?server=${encodeURIComponent(s.name)}`;
 		return local ? '/infrastructure' : serverPath(s.name);
 	}
 	const on = (s: ServerRow) => (s.kind === 'local' ? 'local' : s.name) === server;

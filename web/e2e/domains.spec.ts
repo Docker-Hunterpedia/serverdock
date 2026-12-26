@@ -39,7 +39,8 @@ test.describe('Service > Domains', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/shop/api/domains`);
 		await expect(page.getByRole('heading', { name: 'No domains yet' })).toBeVisible();
-		await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link')).toHaveText(['General', 'Deploys', 'Logs', 'Terminal', 'Environment', 'Domains', 'Jobs', 'Protection', 'Requests', 'Builds', 'Settings']);
+		await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link')).toHaveText(['General', 'Deploys', 'Logs', 'Environment', 'Domains', 'Settings']);
+		await expect(page.getByRole('navigation', { name: 'Domains pages' }).getByRole('link')).toHaveText(['Domains', 'Protection']);
 		await expect(page.getByRole('link', { name: 'Domains' }).and(page.locator('[aria-current=page]'))).toBeVisible();
 		await expectNoAxeViolations(page, 'Domains, empty');
 		await page.getByRole('link', { name: 'Add domain' }).first().click();
@@ -139,7 +140,7 @@ test.describe('Service > Domains', () => {
 		await btn.focus(); // WebKit does not focus a button on click; the keyboard path is the one that keeps focus
 		await page.keyboard.press('Enter');
 		await expect(page.getByTestId('dns-result')).toContainText('Nothing to do. We can');
-		await expect(page.getByRole('status').first()).toContainText('DNS points here');
+		await expect(page.getByRole('status').filter({ hasText: 'DNS points here' })).toBeVisible();
 		await expect(page.getByRole("status")).toHaveCount(1); // one status region on the page
 		await expect(btn).toBeFocused();
 		await expect(page.getByLabel('Domain name')).toHaveAccessibleDescription(/an A record to 203\.0\.113\.7 .* AAAA record to 2001:db8::7/);

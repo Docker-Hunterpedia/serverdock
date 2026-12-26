@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, test, waitForDeploy } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, test, waitForDeploy, envBox, secretLock } from './fixtures';
 import { DOCKER_SOCKET, TEST_APP_IMAGE, startServer, uniqueProject, type TestServer } from './server';
 
 // Plan 0005 steps 13 and 14 with real containers: a saved variable reaches the app, a memory limit and a volume
@@ -41,13 +41,8 @@ test.describe('Variables, limits and storage with real Docker', () => {
 			expect(await env('GREETING')).toBe('');
 			await page.goto(`${server.baseURL}/services/${ref}/environment`);
 			await expect(page.getByTestId('env-intro')).toBeVisible();
-			await page.getByRole('button', { name: 'Add variable' }).click();
-			await page.getByLabel('Name of new variable 1').fill('GREETING');
-			await page.getByLabel('Value of GREETING').fill('hello');
-			await page.getByRole('button', { name: 'Add variable' }).click();
-			await page.getByLabel('Name of new variable 2').fill('TOKEN_X');
-			await page.getByRole('checkbox', { name: 'Secret: TOKEN_X' }).check();
-			await page.getByLabel('Value of TOKEN_X').fill(SECRET);
+			await envBox(page).fill(`GREETING=hello\nTOKEN_X=${SECRET}`);
+			await expect(secretLock(page, 'TOKEN_X')).toHaveAttribute('aria-pressed', 'true');
 			await page.getByRole('button', { name: 'Save variables' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'Saved as version 1. Deploy to apply.' })).toBeVisible();
 			expect(await page.evaluate(() => document.documentElement.outerHTML + document.body.innerText)).not.toContain(SECRET);
@@ -77,7 +72,7 @@ test.describe('Variables, limits and storage with real Docker', () => {
 		allow5xx();
 		const { server, admin, ref } = await realService(page);
 		try {
-			await page.goto(`${server.baseURL}/services/${ref}/settings`);
+			await page.goto(`${server.baseURL}/services/${ref}/settings?part=resources`);
 			await expect(page.getByRole('heading', { name: 'Resources', level: 2 })).toBeVisible();
 			await expect(page.getByLabel('Memory limit (MB)')).toHaveAccessibleDescription(/This server has [\d,]+ MB in total\./);
 			await page.getByLabel('Memory limit (MB)').fill('64');
@@ -96,7 +91,7 @@ test.describe('Variables, limits and storage with real Docker', () => {
 			await expect(page.getByTestId('deploy-cpus')).toHaveText('0.5 CPUs');
 
 			// A volume: saved with a fresh code, and the next deploy is stop-first.
-			await page.goto(`${server.baseURL}/services/${ref}/settings`);
+			await page.goto(`${server.baseURL}/services/${ref}/settings?part=storage`);
 			await page.getByLabel('Volume name').fill('data');
 			await page.getByLabel('Path in the container').first().fill('/data');
 			await page.getByRole('button', { name: 'Add volume' }).click();
@@ -108,13 +103,15 @@ test.describe('Variables, limits and storage with real Docker', () => {
 			await step.getByRole('button', { name: 'Confirm' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'the next deploy runs stop-first' })).toBeVisible();
 			await expect(page.locator('tr[data-mount="data"]')).toContainText('◆ Saved, applies at next deploy');
+			const settings = page.getByRole('navigation', { name: 'Settings of web' });
+			await settings.getByRole('link', { name: 'General' }).click();
 			await expect(page.getByRole('radio', { name: 'Blue-green' })).toHaveAttribute('aria-disabled', 'true');
 			await page.getByRole('button', { name: 'Deploy now' }).first().click();
 			await waitForDeploy(server, ref, 3);
 			await page.goto(`${server.baseURL}/services/${ref}/deploys/3`);
 			await expect(page.getByTestId('this-deploy')).toContainText('Stop-first (forced by a writable mount)');
 			await expect(page.getByTestId('deploy-mounts')).toContainText('data at /data, read-write');
-			await page.goto(`${server.baseURL}/services/${ref}/settings`);
+			await page.goto(`${server.baseURL}/services/${ref}/settings?part=storage`);
 			await expect(page.locator('tr[data-mount="data"]')).toContainText('● Attached');
 			const volumes = () => leftoverVolumes(server);
 			const before = volumes();
@@ -124,6 +121,7 @@ test.describe('Variables, limits and storage with real Docker', () => {
 			expireStepUp(server);
 			// A code works once: wait for the next 30-second window before asking for another.
 			while (Math.floor(Date.now() / 30_000) === usedWindow) await page.waitForTimeout(1000);
+			await page.getByRole('navigation', { name: 'Settings of web' }).getByRole('link', { name: 'Move or delete' }).click();
 			await page.getByRole('button', { name: 'Delete service' }).click();
 			const d = dialog(page, `Delete ${ref}?`);
 			await expect(d).toContainText('data, at /data');

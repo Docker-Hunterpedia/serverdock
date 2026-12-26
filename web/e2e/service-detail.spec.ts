@@ -8,6 +8,9 @@ import { deployFixture, mockAction, mockActionError, mockServiceDetail, seedHist
 test.use({ storageState: { cookies: [], origins: [] } });
 
 const dialog = (page: Page, name: string | RegExp) => page.getByRole('dialog', { name });
+/** The tabs of a service, and the pages of those that have more than one (Settings lists its own beside the page). */
+const MAIN = ['General', 'Deploys', 'Logs', 'Environment', 'Domains', 'Settings'];
+const GROUPS = { Deploys: ['Deploys', 'Builds'], Logs: ['Logs', 'Requests', 'Terminal'], Domains: ['Domains', 'Protection'] };
 
 /** Opens a service's page; `sub` is "" (Deploys) or "/settings". */
 async function open(page: Page, baseURL: string, ref: string, sub = '') {
@@ -21,15 +24,34 @@ test.describe('Service detail: seeded history', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		await expect(nav.getByRole('link')).toHaveText(['General', 'Deploys', 'Logs', 'Terminal', 'Environment', 'Domains', 'Jobs', 'Protection', 'Requests', 'Builds', 'Settings']);
-		const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
-		await expect(crumbs.getByRole('listitem')).toHaveText(['Services', 'shop', 'api']);
-		await expect(crumbs.locator('[aria-current="page"]')).toHaveText('api');
+		await expect(nav.getByRole('link')).toHaveText(MAIN);
+		// Where this is: the crumbs on a phone, the path under the top bar on a wide screen.
+		if (isPhone(page)) {
+			const crumbs = page.getByRole('navigation', { name: 'Breadcrumb' });
+			await expect(crumbs.getByRole('listitem')).toHaveText(['Projects', 'shop', 'api']);
+			await expect(crumbs.locator('[aria-current="page"]')).toHaveText('api');
+		} else {
+			const path = page.getByRole('navigation', { name: 'Where you are' });
+			await expect(path.getByRole('button', { name: 'Project shop' })).toBeVisible();
+			await expect(path.getByRole('link', { name: 'api', exact: true })).toHaveAttribute('href', '/services/shop/api');
+		}
 		await expect(page.getByRole('tab')).toHaveCount(0);
 		await expect(page.getByRole('tablist')).toHaveCount(0);
 		await expect(nav.locator('[aria-current="page"]')).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
 		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Live version', 'Traffic', 'Container', 'Image updates', 'Usage']);
+		// The other sections are pages of their tab, or behind the "⋯" button: none is lost.
+		for (const [tab, pages] of Object.entries(GROUPS)) {
+			await nav.getByRole('link', { name: tab, exact: true }).click();
+			const sub = page.getByRole('navigation', { name: `${tab} pages` });
+			await expect(sub.getByRole('link')).toHaveText(pages);
+			await expect(sub.locator('[aria-current="page"]')).toHaveText(tab);
+			await expect(nav.getByRole('link', { name: tab, exact: true })).toHaveAttribute('aria-current', 'true');
+		}
+		await nav.getByRole('link', { name: 'Settings', exact: true }).click();
+		await expect(page.getByRole('navigation', { name: 'Settings of api' }).getByRole('link')).toHaveText(['General', 'Source and updates', 'Resources and copies', 'Storage and backups', 'Network and ports', 'Move or delete', 'Jobs and commands']);
+		await page.getByRole('button', { name: 'More for shop/api' }).click();
+		for (const [name, href] of [['Open a terminal', '/services/shop/api/terminal'], ['Jobs and commands', '/services/shop/api/jobs'], ['Move to another server', '/services/shop/api/move'], ['Delete service', '/services/shop/api/settings?part=delete']]) await expect(page.locator('.more-menu').getByRole('link', { name })).toHaveAttribute('href', href);
 	});
 
 	test('a focused tab and its outline lie fully inside the tab strip (R7); the current tab keeps its underline in forced colours', async ({ page, server, admin }) => {
@@ -37,8 +59,9 @@ test.describe('Service detail: seeded history', () => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/deploys');
 		const nav = page.getByRole('navigation', { name: 'Service sections' });
-		for (const name of ['General', 'Deploys', 'Logs', 'Terminal', 'Environment', 'Domains', 'Jobs', 'Protection', 'Requests', 'Builds', 'Settings']) {
-			const link = nav.getByRole('link', { name, exact: true });
+		const pages = page.getByRole('navigation', { name: 'Deploys pages' });
+		for (const [strip, name] of [...MAIN.map((n) => [nav, n] as const), ...GROUPS.Deploys.map((n) => [pages, n] as const)]) {
+			const link = strip.getByRole('link', { name, exact: true });
 			// Focusing a tab brings it fully into the strip (WebKit on macOS does not tab to links, so focus() is used).
 			await link.focus();
 			await expect(link).toBeFocused();
@@ -123,7 +146,7 @@ test.describe('Service detail: seeded history', () => {
 	test('the page reflows: no horizontal scrolling on Deploys or Settings, and the 44 px targets hold', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
-		for (const sub of ['', '/deploys', '/settings']) {
+		for (const sub of ['', '/deploys', '/settings', ...['source', 'resources', 'storage', 'network', 'delete'].map((p) => `/settings?part=${p}`)]) {
 			await open(page, server.baseURL, 'shop/api', sub);
 			await expect(page.getByRole('navigation', { name: 'Service sections' })).toBeVisible();
 			const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
@@ -256,7 +279,7 @@ test.describe('Service detail: cards for states that need no containers', () => 
 		await open(page, server.baseURL, 'shop/api');
 		await expect(page.locator('main')).toContainText('Not exposed: the app has no public port. ');
 		await expect(page.locator('main')).not.toContainText('listens on no port');
-		await page.goto(`${server.baseURL}/services/shop/api/settings`);
+		await page.goto(`${server.baseURL}/services/shop/api/settings?part=network`);
 		await page.getByRole('textbox', { name: 'Public port' }).fill('8081');
 		await page.getByRole('button', { name: 'Expose on this port' }).click();
 		// The confirm dialog: the server decides whether the live version has a port.
@@ -299,7 +322,8 @@ test.describe('Service detail: Settings', () => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/settings');
-		await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
+		await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-current', 'true');
+		await expect(page.getByRole('navigation', { name: 'Settings of api' }).getByRole('link', { name: 'General' })).toHaveAttribute('aria-current', 'page');
 		await page.getByLabel('Drain time (seconds)').fill('20');
 		await page.getByRole('button', { name: 'Save settings' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Saved. Deploy to apply.' }).first()).toBeVisible();
@@ -308,16 +332,21 @@ test.describe('Service detail: Settings', () => {
 		await page.getByRole('button', { name: 'Save settings' }).click();
 		await expect(page.getByRole('alert').filter({ hasText: 'needs fixing' })).toBeVisible();
 		await expect(page.getByLabel('Drain time (seconds)')).toHaveValue('5'); // typed input kept
+		// What was typed stays while another part is looked at.
+		const parts = page.getByRole('navigation', { name: 'Settings of api' });
+		await parts.getByRole('link', { name: 'Source and updates' }).click();
 		await page.getByLabel('Image', { exact: true }).fill('registry.example.com/shop/api-v2:1');
 		await page.getByRole('button', { name: 'Change image repository' }).click();
-		await expect(page.getByRole('status').filter({ hasText: 'Saved. Deploy to apply.' }).last()).toBeVisible();
+		await expect(page.getByRole('status').filter({ hasText: 'Saved. Deploy to apply.' }).filter({ visible: true })).toBeVisible();
 		await expectNoAxeViolations(page, 'settings, saved');
+		await parts.getByRole('link', { name: 'General' }).click();
+		await expect(page.getByLabel('Drain time (seconds)')).toHaveValue('5');
 	});
 
 	test('the public-port dialogs state what is applied now; Cancel changes nothing', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=network');
 		await page.getByRole('textbox', { name: 'Public port' }).fill('8090');
 		await page.getByRole('button', { name: 'Change public port' }).click();
 		const d = dialog(page, 'Change the public port of shop/api to 8090?');
@@ -348,7 +377,7 @@ test.describe('Service detail: Settings', () => {
 				body: JSON.stringify({ audit: 'not_audited', data: { service: serviceFixture({ project: 'shop', name: 'api', public_port: 8081 }), applied: false, notice: 'Saved, but port 8081 is in use by another program. Use Try again once it is free.' } })
 			});
 		});
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=network');
 		await expect(page.getByTestId('port-route-error')).toContainText('in use by another program');
 		await page.getByRole('button', { name: 'Try again' }).click();
 		await expect(page.getByTestId('port-notice')).toContainText('Use Try again once it is free');
@@ -362,7 +391,7 @@ test.describe('Service detail: Settings', () => {
 		expireStepUp(server);
 		// The server refuses both tries: the window passed again. (The real job-level refusal is a unit test in plan 0004 step 9.)
 		await mockActionError(page, 'services.delete', 403, 'mfa_required', 'fresh two-factor confirmation required');
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=delete');
 		const opener = page.getByRole('button', { name: 'Delete service' });
 		await opener.click();
 		const d = dialog(page, 'Delete shop/api?');
@@ -389,7 +418,7 @@ test.describe('Service detail: Settings', () => {
 	test('a service whose delete did not finish offers Delete again', async ({ page, server, admin }) => {
 		seedService(server, { project: 'shop', name: 'api', containerPort: 8080, needsAttention: 'delete_interrupted', deploys: [{ number: 1, live: true }] });
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=delete');
 		await expect(page.getByRole('button', { name: 'Delete again' })).toBeVisible();
 		await expect(page.getByTestId('needs-attention')).toContainText('did not finish');
 	});
@@ -486,7 +515,7 @@ test.describe('Service detail: each screen state, with zero axe violations', () 
 	test('the Settings page of a service with a route error', async ({ page, server, admin }) => {
 		await mockServiceDetail(page, running({ route_error: 'port 8081 is in use by another program' }), runningHistory());
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=network');
 		await expect(page.getByTestId('port-route-error')).toBeVisible();
 		await expectNoAxeViolations(page, 'settings with a route error');
 	});
@@ -494,7 +523,7 @@ test.describe('Service detail: each screen state, with zero axe violations', () 
 	test('the Delete dialog with the right target, before the step-up', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=delete');
 		await page.getByRole('button', { name: 'Delete service' }).click();
 		const d = dialog(page, 'Delete shop/api?');
 		await d.getByLabel('Type shop/api to confirm').fill('shop/api');
@@ -511,10 +540,10 @@ test.describe('Service detail: every dialog', () => {
 		{ name: 'Redeploy', sub: '', open: (p) => p.getByRole('button', { name: 'Redeploy', exact: true }), title: 'Redeploy shop/api?', says: [/live deploy #8/, /Nothing is pulled again/], confirm: 'Redeploy' },
 		{ name: 'Restart', sub: '', open: (p) => p.getByRole('button', { name: 'Restart', exact: true }), title: 'Restart shop/api?', says: [/down while its container restarts/], confirm: 'Restart now' },
 		{ name: 'Roll back', sub: '/deploys', open: (p) => p.locator('[data-row="7"]:visible').getByRole('button', { name: 'Roll back to #7' }), title: 'Roll back shop/api to #7?', says: [/deploy #7/, /registry\.example\.com\/shop\/api:2\.4\.1/, /once live/], confirm: 'Roll back to #7' },
-		{ name: 'Public port, change', sub: '/settings', open: (p) => p.getByRole('button', { name: 'Change public port' }), title: 'Change the public port of shop/api to 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090/, /no longer reachable at http:\/\/127\.0\.0\.1:8081/], confirm: 'Change to port 8090' },
-		{ name: 'Public port, expose', sub: '/settings', seed: 'plain', open: (p) => p.getByRole('button', { name: 'Expose on this port' }), title: 'Expose shop/api on port 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090, unless your host's firewall blocks the port/], confirm: 'Expose on port 8090' },
-		{ name: 'Public port, stop exposing', sub: '/settings', open: (p) => p.getByRole('button', { name: 'Stop exposing' }), title: 'Stop exposing shop/api?', says: [/Applied now: the app is no longer reachable at http:\/\/127\.0\.0\.1:8081/], confirm: 'Stop exposing' },
-		{ name: 'Delete', sub: '/settings', open: (p) => p.getByRole('button', { name: 'Delete service' }), title: 'Delete shop/api?', says: [/cannot be undone/, /stops and removes the containers of shop\/api/, /fresh authenticator code/], confirm: 'Delete service' }
+		{ name: 'Public port, change', sub: '/settings?part=network', open: (p) => p.getByRole('button', { name: 'Change public port' }), title: 'Change the public port of shop/api to 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090/, /no longer reachable at http:\/\/127\.0\.0\.1:8081/], confirm: 'Change to port 8090' },
+		{ name: 'Public port, expose', sub: '/settings?part=network', seed: 'plain', open: (p) => p.getByRole('button', { name: 'Expose on this port' }), title: 'Expose shop/api on port 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090, unless your host's firewall blocks the port/], confirm: 'Expose on port 8090' },
+		{ name: 'Public port, stop exposing', sub: '/settings?part=network', open: (p) => p.getByRole('button', { name: 'Stop exposing' }), title: 'Stop exposing shop/api?', says: [/Applied now: the app is no longer reachable at http:\/\/127\.0\.0\.1:8081/], confirm: 'Stop exposing' },
+		{ name: 'Delete', sub: '/settings?part=delete', open: (p) => p.getByRole('button', { name: 'Delete service' }), title: 'Delete shop/api?', says: [/cannot be undone/, /stops and removes the containers of shop\/api/, /fresh authenticator code/], confirm: 'Delete service' }
 	];
 	for (const c of cases) {
 		test(`${c.name}: names the target and the consequence, Cancel has the focus, Escape and Cancel give focus back to the opener`, async ({ page, server, admin }) => {
@@ -627,7 +656,7 @@ test.describe('Service detail: refusals and errors', () => {
 				body: JSON.stringify({ audit: 'not_audited', data: { service: running(), applied: ok, ...(ok ? {} : { notice: 'Saved, but port 8081 is in use by another program. Use Try again once it is free.' }) } })
 			});
 		});
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=network');
 		await page.getByRole('button', { name: 'Try again' }).click();
 		await expect(page.getByTestId('port-notice')).toContainText('Use Try again once it is free');
 		await expectNoAxeViolations(page, 'retry_port, still blocked');
@@ -726,7 +755,7 @@ test.describe('Service detail: keyboard only', () => {
 			if (seen.length === 1) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'fresh two-factor confirmation required' } }) });
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'audited', data: { cancelled: 0, flagged: 0 } }) });
 		});
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=delete');
 		await expect(page.getByRole('button', { name: 'Delete service' })).toBeEnabled();
 		await page.getByRole('button', { name: 'Delete service' }).focus();
 		await page.keyboard.press('Enter');
@@ -753,7 +782,7 @@ test.describe('Service detail: keyboard only', () => {
 		await signIn(page, server, admin);
 		expireStepUp(server);
 		const reqs = countApiRequests(page);
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=delete');
 		const opener = page.getByRole('button', { name: 'Delete service' });
 		await opener.click();
 		await expect(dialog(page, 'Delete shop/api?')).toBeVisible();
@@ -786,7 +815,7 @@ test.describe('Service detail: keyboard only', () => {
 			server.sql("INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at) SELECT id, 'volume', 'uploads', '/up', 0, 'x' FROM services WHERE name = 'api'");
 			return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'volumes_changed', message: "The service's volumes are not the ones you were shown" } }) });
 		});
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=delete');
 		await page.getByRole('button', { name: 'Delete service' }).click();
 		const d = dialog(page, /Delete shop\/api/);
 		await d.getByLabel('Also delete these volumes and their data').check();
@@ -801,7 +830,7 @@ test.describe('Service detail: keyboard only', () => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		const reqs = countApiRequests(page);
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=delete');
 		await page.getByRole('button', { name: 'Delete service' }).click();
 		const d = dialog(page, 'Delete shop/api?');
 		for (const wrong of ['', 'shop/ap', 'Shop/api', 'shop/api2', 'api']) {
@@ -881,6 +910,7 @@ test.describe('Service detail: review fixes', () => {
 		await expect(page.getByTestId('needs-attention')).toContainText('were cancelled');
 		await expectNoAxeViolations(page, 'service detail, delete_confirm_again');
 		await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Settings' }).click();
+		await page.getByRole('navigation', { name: 'Settings of api' }).getByRole('link', { name: 'Move or delete' }).click();
 		await expect(page.getByRole('button', { name: 'Delete again' })).toBeVisible();
 		await page.getByRole('button', { name: 'Delete again' }).click();
 		const d = dialog(page, 'Delete shop/api?');
@@ -943,7 +973,7 @@ test.describe('Service detail: review fixes', () => {
 		const answer = (service: object) => ({ audit: 'not_audited', data: { service, applied: true } });
 		await page.route('**/api/v1/actions/services.retry_port', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(answer(serviceFixture(base))) }));
 		await page.route('**/api/v1/actions/services.set_public_port', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(answer(serviceFixture({ ...base, public_port: null }))) }));
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=network');
 		await page.getByRole('button', { name: 'Try again' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Applied now' })).toBeVisible();
 		await expect(page.getByRole('textbox', { name: 'Public port' })).toBeFocused();
@@ -957,7 +987,7 @@ test.describe('Service detail: review fixes', () => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		await page.route('**/api/v1/actions/services.set_public_port', (r) => r.abort('connectionreset'));
-		await open(page, server.baseURL, 'shop/api', '/settings');
+		await open(page, server.baseURL, 'shop/api', '/settings?part=network');
 		await page.getByRole('textbox', { name: 'Public port' }).fill('8090');
 		await page.getByRole('button', { name: 'Change public port' }).click();
 		await dialog(page, 'Change the public port of shop/api to 8090?').getByRole('button', { name: 'Change to port 8090' }).click();

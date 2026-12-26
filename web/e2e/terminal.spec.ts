@@ -326,7 +326,7 @@ test('Back during the paste question answers it with no, and the next paste is a
 	const sections = page.getByRole('navigation', { name: 'Service sections' });
 	await sections.getByRole('link', { name: 'Logs' }).click();
 	await expect(page).toHaveURL(/\/logs$/);
-	await sections.getByRole('link', { name: 'Terminal' }).click();
+	await page.getByRole('navigation', { name: 'Logs pages' }).getByRole('link', { name: 'Terminal' }).click();
 	await openButton(page).click();
 	await expect.poll(() => f.sent.some((s) => s.type === RESIZE)).toBe(true);
 	f.say(DATA, 'ready$ ');
@@ -365,7 +365,7 @@ test('Another page is asked about, and the focus returns to Open terminal after 
 	await expect(page).toHaveURL(/\/logs$/);
 	await expect.poll(() => f.sent.some((s) => s.type === END)).toBe(true);
 
-	await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Terminal' }).click();
+	await page.getByRole('navigation', { name: 'Logs pages' }).getByRole('link', { name: 'Terminal' }).click();
 	await mockActionError(page, 'terminal.open', 409, 'conflict', 'The container is not running');
 	await openButton(page).click();
 	await expect(page.getByTestId('terminal').getByRole('alert').filter({ hasText: /./ })).toContainText('The container is not running');

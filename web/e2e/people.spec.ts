@@ -184,7 +184,7 @@ test('Join by keyboard: the token leaves the address at once, and the member lan
 	const go = page.getByRole('button', { name: /Continue|Finish|Go to/ }).last();
 	await tabToElement(page, go, 'the last button');
 	await page.keyboard.press('Enter');
-	await expect(h1(page, 'Overview')).toBeVisible();
+	await expect(h1(page, 'Your projects')).toBeVisible();
 	expect(server.query<{ scope: string }>('SELECT scope FROM users WHERE username = ?', 'carol')[0].scope).toBe('write');
 });
 
@@ -318,7 +318,7 @@ test('Activity names who did it', async ({ page, server, admin }) => {
 		{ at: new Date().toISOString(), kind: 'person_joined', subject: 'bob', by: 'user', by_name: 'carol' },
 		{ at: new Date().toISOString(), kind: 'role_changed', subject: 'dave', by: 'api_token', by_name: 'alice, token ci' }
 	]);
-	await asAdmin(page, server, admin, '/');
+	await asAdmin(page, server, admin, '/infrastructure');
 	await expect(page.locator('main')).toContainText('by carol');
 	await expect(page.locator('main')).toContainText('by alice, token ci');
 });
@@ -495,7 +495,7 @@ test('A token’s name cannot reorder the text of an activity line or of a chang
 		requests: [{ id: 1, action: 'services.deploy', token: name, owner: 'bob', owner_role: 'member', status: 'pending', created_at: new Date().toISOString(), expires_at: new Date().toISOString(), plan: { title: 'Deploy shop/web', lines: [] } }, { id: 2, action: 'services.restart', token: `old ${name}`, owner: 'bob', owner_role: 'member', target: 'shop/web', status: 'rejected', created_at: new Date().toISOString(), expires_at: new Date().toISOString() }]
 	});
 	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'web' }), [deployFixture({ number: 1, triggered_by: 'token', by: name })]);
-	await asAdmin(page, server, admin, '/');
+	await asAdmin(page, server, admin, '/infrastructure');
 	await expect(page.locator('main')).toContainText('by cignp');
 	await page.goto(`${server.baseURL}/services/shop/web/deploys`);
 	await expect(page.locator('main [data-row="1"]:visible')).toContainText('by cignp');

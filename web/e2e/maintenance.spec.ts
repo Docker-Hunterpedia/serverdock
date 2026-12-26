@@ -234,7 +234,7 @@ test.describe('Backups and updates', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/backups`);
 		await page.getByRole('button', { name: 'Show dismissed notices' }).click();
-		await expect(page.getByRole('status')).toContainText('shown again');
+		await expect(page.getByRole('status').filter({ hasText: 'shown again' })).toBeVisible();
 		expect(sent).toEqual([{ clear: true }]);
 	});
 });

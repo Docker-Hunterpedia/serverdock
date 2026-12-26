@@ -20,20 +20,20 @@ test('the catalog, an install and an update; axe', async ({ page, server, admin 
 
 	await page.getByRole('link', { name: 'listmonk' }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'Install listmonk' })).toBeVisible();
-	await expect(page.getByRole('region', { name: 'What is installed' })).toContainText('ADMIN_PASSWORD');
+	await expect(page.getByRole('region', { name: 'What you get' })).toContainText('ADMIN_PASSWORD');
 	await page.getByLabel("New project's name").fill('Blog!');
 	await expectNoAxeViolations(page, 'templates, install form');
 	if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${test.info().project.name}-install-form.png`, fullPage: true });
 	await noHorizontalScroll(page);
 
 	// A name ServerDock would refuse: nothing is sent, and the summary has the focus.
-	await page.getByRole('button', { name: 'Install', exact: true }).click();
+	await page.getByRole('button', { name: /^Install / }).click();
 	await expect(page.getByRole('alert')).toContainText('1 problem. Nothing was installed.');
 	await expectNoAxeViolations(page, 'templates, install refused');
 
 	await page.getByLabel("New project's name").fill('blog');
 	await page.getByRole('checkbox', { name: 'Deploy now' }).uncheck();
-	await page.getByRole('button', { name: 'Install', exact: true }).click();
+	await page.getByRole('button', { name: /^Install / }).click();
 
 	await expect(page).toHaveURL(`${server.baseURL}/templates/installed/blog`);
 	await expect(page.getByRole('heading', { level: 1, name: 'blog' })).toBeVisible();
@@ -76,7 +76,7 @@ test('an address before the first account is claimed asks for a site login, with
 	await expect(page.getByRole('status').filter({ hasText: 'Password generated' })).toBeVisible();
 	await expectNoAxeViolations(page, 'templates, site login');
 	await noHorizontalScroll(page);
-	await page.getByRole('button', { name: 'Install', exact: true }).click();
+	await page.getByRole('button', { name: /^Install / }).click();
 	await expect(page.getByRole('alert')).toContainText('did not finish');
 	await expect(page.getByRole('link', { name: 'Open vaultwarden' })).toBeVisible();
 	expect(sent).toMatchObject({ template: 'vaultwarden', project: 'vaultwarden', domain: 'vault.example.com', login_user: 'owner', deploy: true });
@@ -90,7 +90,7 @@ test('the first account: no claim without an address, numbered steps and a confi
 	await page.goto(`${server.baseURL}/templates/wordpress`);
 	await page.getByLabel("New project's name").fill('press');
 	await page.getByRole('checkbox', { name: 'Deploy now' }).uncheck();
-	await page.getByRole('button', { name: 'Install', exact: true }).click();
+	await page.getByRole('button', { name: /^Install / }).click();
 	const account = page.getByRole('region', { name: 'The first account' });
 	await expect(account).toContainText('Not claimed yet.');
 	await expect(account.getByRole('link', { name: 'add a domain' })).toBeVisible();
@@ -134,7 +134,7 @@ test('an app with a published password: no domain at install and no claim button
 	await page.goto(`${server.baseURL}/templates/umami`);
 	await expect(page.getByLabel('Domain', { exact: true })).toHaveCount(0);
 	await page.getByRole('checkbox', { name: 'Deploy now' }).uncheck();
-	await page.getByRole('button', { name: 'Install', exact: true }).click();
+	await page.getByRole('button', { name: /^Install / }).click();
 	const account = page.getByRole('region', { name: 'The first account' });
 	await expect(account).toContainText('ServerDock is changing the default password.');
 	await expect(account).toContainText('after the first healthy deploy');
@@ -146,12 +146,12 @@ test('an app with a published password: no domain at install and no claim button
 test('the memory an app needs, another build of an image, and what a template project loses as a Compose stack', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/templates/wordpress`);
-	await expect(page.getByRole('region', { name: 'What is installed' })).toContainText('About 520 MB when we tried it');
+	await expect(page.getByRole('region', { name: 'What you get' })).toContainText('About 520 MB when we tried it');
 	await noHorizontalScroll(page);
 
 	await page.getByLabel("New project's name").fill('site');
 	await page.getByRole('checkbox', { name: 'Deploy now' }).uncheck();
-	await page.getByRole('button', { name: 'Install', exact: true }).click();
+	await page.getByRole('button', { name: /^Install / }).click();
 	await expect(page.getByRole('heading', { level: 1, name: 'site' })).toBeVisible();
 
 	await page.route('**/api/v1/actions/templates.status', async (route) => {

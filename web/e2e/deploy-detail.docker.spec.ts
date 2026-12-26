@@ -17,7 +17,7 @@ test('a real deploy is followed live to Live, then Redeploy opens the next deplo
 		await signIn(page, server, admin);
 		const project = uniqueProject();
 		await page.goto(`${server.baseURL}/services/new`);
-		await page.getByLabel('Project').fill(project);
+		await page.getByLabel('Project', { exact: true }).fill(project);
 		await page.getByLabel('Name', { exact: true }).fill('web');
 		await page.getByLabel('Image', { exact: true }).fill(TEST_APP_IMAGE);
 		await page.getByLabel('Port your app listens on (optional)').fill('8080');
@@ -97,7 +97,7 @@ test('Cancel works while a real image is pulling from a slow registry, and the p
 		await signIn(page, server, admin);
 		const project = uniqueProject();
 		await page.goto(`${server.baseURL}/services/new`);
-		await page.getByLabel('Project').fill(project);
+		await page.getByLabel('Project', { exact: true }).fill(project);
 		await page.getByLabel('Name', { exact: true }).fill('slow');
 		await page.getByLabel('Image', { exact: true }).fill(registry.image);
 		await page.getByLabel('Port your app listens on (optional)').fill('8080');

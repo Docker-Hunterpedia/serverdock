@@ -25,7 +25,7 @@ test('Delete service: the records are named, and kept when chosen', async ({ pag
 	await signIn(page, server, admin);
 	await mockDomains(page, records('shop/api'));
 	const sent = await capture(page, 'services.delete', { cancelled: 0, flagged: false });
-	await page.goto(`${server.baseURL}/services/shop/api/settings`);
+	await page.goto(`${server.baseURL}/services/shop/api/settings?part=delete`);
 	await page.getByRole('button', { name: 'Delete service' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Delete shop/api?' });
 	await expect(dialog).toContainText('A shop.example.com to 93.184.216.34');

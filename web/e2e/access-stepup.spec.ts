@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expireStepUp, nextCode, signIn, test } from './fixtures';
+import { callAction, expect, expireStepUp, nextCode, signIn, test, envBox } from './fixtures';
 import { mockAction, mockServiceDetail, serviceFixture } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -36,14 +36,13 @@ test('saving variables asks for a code, and a declined code keeps what was typed
 	const sent = await wantsCode(page, 'services.env_set', { version: 2, applied: false });
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/api/environment`);
-	await page.getByRole('button', { name: 'Add variable' }).click();
-	const added = page.locator('main [id^="env-name-"]').last();
-	await added.fill('TYPED_HERE');
+	const box = envBox(page);
+	await box.fill('DB_HOST=db\nTYPED_HERE=1');
 	await page.getByRole('button', { name: 'Save variables' }).click();
 	await expect(code(page)).toContainText('to save the variables of shop/api');
 	await code(page).getByRole('button', { name: 'Cancel' }).click();
 	await expect(page.locator('main .alerts [role="status"]').first()).toHaveText('Cancelled. Nothing was saved. What you typed is still here.');
-	await expect(added).toHaveValue('TYPED_HERE');
+	await expect(box).toHaveValue('DB_HOST=db\nTYPED_HERE=1');
 	expect(sent).toHaveLength(1);
 });
 
@@ -75,7 +74,7 @@ test('changing the image on Settings asks for a code and then saves', async ({ p
 	await mockServiceDetail(page, site(), []);
 	const sent = await wantsCode(page, 'services.set_source', { service: site(), notice: 'Saved. Deploy to apply.' });
 	await signIn(page, server, admin);
-	await page.goto(`${server.baseURL}/services/shop/api/settings`);
+	await page.goto(`${server.baseURL}/services/shop/api/settings?part=source`);
 	await page.locator('#s-image').fill('ghcr.io/x/other:1');
 	await page.locator('form:has(#s-image) button[type="submit"]').click();
 	await expect(code(page)).toContainText('to change the image of shop/api');
@@ -164,8 +163,7 @@ const flows: Flow[] = [
 			await gitService(page, server);
 			await mockAction(page, 'services.env_set', { version: 1, applied: false });
 			await page.goto(`${server.baseURL}/services/shop/web/environment`);
-			await page.getByRole('button', { name: 'Add variable' }).click();
-			await page.locator('main [id^="env-name-"]').last().fill('A');
+			await envBox(page).fill('A=1');
 			await page.getByRole('button', { name: 'Save variables' }).click();
 			await page.getByRole('button', { name: 'Deploy now' }).click();
 		},

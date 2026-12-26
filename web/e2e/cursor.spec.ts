@@ -28,7 +28,8 @@ test('usable controls show a pointer, disabled ones do not', async ({ page, serv
 	expect(await cursor(page.locator('select').first())).toBe('pointer');
 	await page.keyboard.press('Escape');
 
-	// the theme switch
+	// the theme switch, in the account menu
+	await page.getByRole('button', { name: 'Account menu' }).click();
 	expect(await cursor(page.getByRole('radio', { name: 'Dark' }))).toBe('pointer');
 
 	// an aria-disabled button and a disabled input
