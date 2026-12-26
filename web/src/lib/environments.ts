@@ -12,6 +12,9 @@ export function environmentNameError(name: string): string {
 
 export const projectNameError = (name: string) => (/^[a-z]([a-z0-9-]{0,28}[a-z0-9])?$/.test(name) ? '' : 'Use 1 to 30 lowercase letters, digits or -, starting with a letter and not ending in -.');
 
+/** A preview of a pull request is a project too, but it has its own page: it is not offered as an environment. */
+export const isPreview = (environment: string) => /^pr-[1-9][0-9]*$/.test(environment);
+
 export type ProjectRef = { name: string; environment: string; environment_of: string };
 
 /** The projects that can become an environment of `of`: they stand alone and have no environments of their own. */

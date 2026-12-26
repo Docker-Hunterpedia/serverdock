@@ -19,7 +19,7 @@
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
 	import { deletionRecords } from '../../../../lib/dns';
-	import { PRODUCTION, adoptable, environmentNameError, onlyChannels, type ProjectRef } from '../../../../lib/environments';
+	import { PRODUCTION, adoptable, environmentNameError, isPreview, onlyChannels, type ProjectRef } from '../../../../lib/environments';
 	import { promoteFlow, type Promoted } from '../../../../lib/promote';
 	import { deployPath, listServices, loadErrorMessage, mutationMessage, servicePath, type Service } from '../../../../lib/services';
 
@@ -156,7 +156,7 @@
 		return () => (busy = false);
 	}
 
-	const envs = $derived(info?.environments ?? []);
+	const envs = $derived((info?.environments ?? []).filter((e) => !isPreview(e.environment)));
 	const production = $derived(envs.find((e) => e.environment === PRODUCTION));
 	const others = $derived(envs.filter((e) => e.environment !== PRODUCTION));
 	const byRef = $derived(new Map(services.map((s) => [s.service, s])));
@@ -417,7 +417,7 @@
 {:else}
 	{#if info.production_missing}
 		<div class="banner" data-testid="production-missing">
-			<p><StatusIcon name="warn" /> The project {info.project} was deleted: {others.map((e) => e.environment).join(', ')} {others.length === 1 ? 'is' : 'are'} left. No version can be promoted and no environment added until {info.project} exists again. {isAdmin() ? 'Either way below makes it production again:' : ''}</p>
+			<p><StatusIcon name="warn" /> The project {info.project} was deleted: {#if others.length}{others.map((e) => e.environment).join(', ')} {others.length === 1 ? 'is' : 'are'} left.{:else}only <a href="/services/previews?project={encodeURIComponent(info.project)}">previews of its pull requests</a> are left.{/if} No version can be promoted and no environment added until {info.project} exists again. {isAdmin() ? 'Either way below makes it production again:' : ''}</p>
 			{#if !isAdmin()}<p>Making it production again needs an administrator.</p>{/if}
 			{#if isAdmin()}<p class="acts">
 				<a href="/services/new">Create a service in the project {info.project}</a>
@@ -482,7 +482,7 @@
 				<p class="hint">{e.environment} runs on {e.server === 'local' ? 'this server' : e.server} and production on {production.server === 'local' ? 'this server' : production.server}: a version can be promoted on one server only.</p>
 			{/each}
 		{/if}
-		{#if others.length === 0}<p class="hint">{info.project} has only production. {isAdmin() ? 'Add an environment such as staging to try a version before it goes live.' : ''}</p>{/if}
+		{#if others.length === 0 && production}<p class="hint">{info.project} has only production. {isAdmin() ? 'Add an environment such as staging to try a version before it goes live.' : ''}</p>{/if}
 	</Card>
 
 	{#if envs.length > 1}
@@ -553,10 +553,12 @@
 		</Card>
 	{/if}
 
-	<Card id="separate" title="Clone as a separate project">
-		<p class="note">An independent copy that is not an environment: nothing can be compared or promoted to production from this page.</p>
-		<p><a class="button" href={clonePath(production?.project ?? others[0]?.project ?? project)}>Clone {production?.project ?? others[0]?.project} as a separate project…</a></p>
-	</Card>
+	{#if envs.length}
+		<Card id="separate" title="Clone as a separate project">
+			<p class="note">An independent copy that is not an environment: nothing can be compared or promoted to production from this page.</p>
+			<p><a class="button" href={clonePath(production?.project ?? others[0]?.project ?? project)}>Clone {production?.project ?? others[0]?.project} as a separate project…</a></p>
+		</Card>
+	{/if}
 
 	{#if others.length}
 		<Card id="delete" title="Delete an environment">

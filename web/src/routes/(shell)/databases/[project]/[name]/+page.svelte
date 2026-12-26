@@ -275,8 +275,10 @@
 <div class="head">
 	<div>
 		<PageHeading>{ref}</PageHeading>
-		{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a> · times are UTC</p>{/if}
-		{#if db && !preview}<EnvironmentSwitcher project={page.params.project ?? ''} app={page.params.name ?? ''} current={environment} database />{/if}
+		<div class="subline">
+			{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a> · times are UTC</p>{/if}
+			{#if db && environment && !preview}<EnvironmentSwitcher project={page.params.project ?? ''} app={page.params.name ?? ''} current={environment} database />{/if}
+		</div>
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => (void pooler?.load(), void access?.load(), void load(true))}>Refresh</button>

@@ -356,8 +356,10 @@
 	<div class="head">
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
-			{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.effective_strategy ?? svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
-			{#if svc && !previewNo}<EnvironmentSwitcher project={ctx.project} app={ctx.name} current={svc.environment ?? ''} />{/if}
+			<div class="subline">
+				{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.effective_strategy ?? svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
+				{#if svc && !previewNo}<EnvironmentSwitcher project={ctx.project} app={ctx.name} current={svc.environment ?? ''} />{/if}
+			</div>
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {

@@ -89,8 +89,7 @@
 		if (c === ctrl && !announce) void showAsked();
 	}
 	/** `#env-<project>` (the environment switcher): that project is opened and gets the focus. */
-	async function showAsked() {
-		const name = location.hash.startsWith('#env-') ? location.hash.slice(5) : '';
+	async function showAsked(name = location.hash.startsWith('#env-') ? location.hash.slice(5) : '') {
 		if (!name || !services?.some((s) => s.project === name)) return;
 		clearFilter();
 		collapsed = new Set([...collapsed].filter((p) => p !== name));
@@ -355,7 +354,7 @@
 					{/snippet}
 				</ResponsiveTable>
 			</div>
-			{#if !previewNumber(all[0]?.environment)}<div class="pswitch"><EnvironmentSwitcher {project} current={all[0]?.environment ?? ''} /></div>{/if}
+			{#if !previewNumber(all[0]?.environment)}<div class="pswitch"><EnvironmentSwitcher {project} current={all[0]?.environment ?? ''} onpick={(p) => void showAsked(p)} /></div>{/if}
 			<p class="pfoot"><a href="/services/environments?project={encodeURIComponent(all[0]?.environment_of || project)}">Environments<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a>{' · '}<a href="/services/previews?project={encodeURIComponent(all[0]?.environment_of || project)}">Previews<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a></p>
 		</details>
 	{/each}

@@ -3,21 +3,33 @@
 	// project on Services when it has no app of that name. Read each time the list is opened; no polling.
 	import { onDestroy, tick, untrack } from 'svelte';
 	import EnvironmentName from './EnvironmentName.svelte';
+	import Icon from './Icon.svelte';
 	import { runAction } from './api';
 	import type { components } from './api-types';
+	import { isPreview } from './environments';
 	import { isAdmin } from './me.svelte';
 	import { loadErrorMessage, servicePath } from './services';
 
 	type Info = components['schemas']['EnvironmentsGetOutput'];
-	type Props = { project: string; app?: string; current: string; database?: boolean };
-	let { project, app, current, database = false }: Props = $props();
+	type Props = { project: string; app?: string; current: string; database?: boolean; onpick?: (project: string) => void };
+	let { project, app, current, database = false, onpick }: Props = $props();
 
 	let open = $state(false);
 	let info: Info | undefined = $state();
 	let failed = $state('');
 	let button: HTMLButtonElement | undefined = $state();
 	let root: HTMLElement | undefined = $state();
+	let panel: HTMLElement | undefined = $state();
 	let ctrl: AbortController | undefined;
+
+	// The list hangs under the button; where that would pass the right edge, it moves left.
+	$effect(() => {
+		void info;
+		void failed;
+		if (!panel) return;
+		panel.style.left = '0';
+		panel.style.left = `${Math.min(0, document.documentElement.clientWidth - 8 - panel.getBoundingClientRect().right)}px`;
+	});
 
 	function close() {
 		ctrl?.abort();
@@ -55,6 +67,14 @@
 		await tick();
 		button?.focus();
 	}
+	// The current one goes nowhere: the list closes and the place is kept.
+	function pick(e: MouseEvent, to: string) {
+		close();
+		if (to !== project) return onpick?.(to);
+		if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+		e.preventDefault();
+		button?.focus();
+	}
 	// Tab out of the list closes it. A click elsewhere is seen on the window: Safari gives a clicked link no focus.
 	function focusout(e: FocusEvent) {
 		if (e.relatedTarget && !root?.contains(e.relatedTarget as Node)) close();
@@ -78,29 +98,28 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions (Escape and focus leaving, of the button and links inside) -->
 <div class="envswitch" bind:this={root} onkeydown={keydown} onfocusout={focusout}>
-	<button type="button" bind:this={button} aria-expanded={open} onclick={toggle}><span class="sr">Environment of {app ?? project}: </span>{current || 'Environment'} <span aria-hidden="true">▾</span></button>
+	<button type="button" bind:this={button} aria-expanded={open} onclick={toggle}><span class="face"><span class="label">Environment</span> {current}<span class="sr">, of {app ?? project}</span> <Icon name="chevron" /></span></button>
 	{#if open}
-		<div class="panel" data-testid="env-switcher">
+		<div class="panel" bind:this={panel} data-testid="env-switcher">
 			{#if failed}
 				<p role="alert">The environments could not be loaded: {failed}</p>
 			{:else if !info}
 				<p role="status">Loading the environments…</p>
 			{:else}
 				<ul role="list">
-					{#each info.environments ?? [] as env (env.project)}
+					{#each (info.environments ?? []).filter((e) => !isPreview(e.environment)) as env (env.project)}
 						{@const r = rowOf(env)}
 						<li>
 							<!-- A database page is not loaded again for another address of its own route. -->
-							<a href={r.href} data-sveltekit-reload={database && r.has ? '' : undefined} aria-current={env.project === project ? 'true' : undefined} onclick={close}>
-								<EnvironmentName name={env.environment} />
-								{#if env.project === project}<span class="note">Current environment</span>
-								{:else if app && !r.has}<span class="note">No app {app} here: opens its list of services</span>{/if}
+							<a href={r.href} data-sveltekit-reload={database && r.has ? '' : undefined} aria-current={env.project === project ? 'true' : undefined} onclick={(e) => pick(e, env.project)}>
+								<EnvironmentName name={env.environment} current={env.project === project} />
+								{#if env.project !== project && app && !r.has}<span class="why">No app {app} here: opens its list of services</span>{/if}
 							</a>
 						</li>
 					{/each}
 				</ul>
 				{#if isAdmin() && !info.production_missing}
-					<a class="add" href="/services/clone?project={encodeURIComponent(info.project)}&as=environment" onclick={close}>New environment</a>
+					<a class="add" href="/services/clone?project={encodeURIComponent(info.project)}&as=environment" onclick={close}><Icon name="plus" /> New environment</a>
 				{/if}
 			{/if}
 		</div>
@@ -109,20 +128,51 @@
 
 <style>
 	.envswitch {
-		margin: 0.375rem 0;
+		position: relative;
 		min-width: 0;
+		max-width: 100%;
 	}
+	/* The button keeps the panel's target height; what is drawn inside it is smaller than the page's actions. */
 	.envswitch > button {
 		max-width: 100%;
+		padding: 0;
+		border: 0;
+		background: none;
 		overflow-wrap: anywhere;
 	}
-	.panel {
-		margin-top: 0.25rem;
-		max-width: 22rem;
+	.face {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0 0.375rem;
+		padding: 0.1875rem 0.625rem;
 		border: 1px solid var(--line-2);
+		border-radius: 0.5rem;
+		background: var(--surface-soft);
+		font-size: 0.875rem;
+	}
+	button:hover .face {
+		background: var(--surface-2);
+	}
+	.label {
+		color: var(--muted);
+		font-weight: 400;
+	}
+	.panel {
+		position: absolute;
+		top: 100%;
+		left: 0;
+		z-index: 5;
+		width: max-content;
+		min-width: min(15rem, calc(100vw - 2rem));
+		max-width: min(22rem, calc(100vw - 2rem));
+		max-height: min(24rem, 60vh);
+		overflow-y: auto;
+		border: 1px solid var(--field);
 		border-radius: 0.5rem;
 		background: var(--surface);
 		text-align: left;
+		font-size: 1rem;
 		font-weight: 400;
 	}
 	p {
@@ -134,14 +184,21 @@
 		margin: 0;
 		padding: 0;
 	}
+	li + li,
+	.add {
+		border-top: 1px solid var(--line);
+	}
 	a {
 		display: block;
 		min-height: var(--target);
 		padding: 0.5rem 0.75rem;
-		border-bottom: 1px solid var(--line);
 		color: var(--text);
 		text-decoration: none;
 		overflow-wrap: anywhere;
+	}
+	/* Inside the scrolling list the ring is drawn inward, so it is never cut off. */
+	a:focus-visible {
+		outline-offset: -3px;
 	}
 	a[aria-current] {
 		box-shadow: inset 3px 0 0 var(--text);
@@ -151,10 +208,12 @@
 		text-decoration: underline;
 	}
 	.add {
-		border-bottom: 0;
-		text-decoration: underline;
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		font-weight: 600;
 	}
-	.note {
+	.why {
 		display: block;
 		font-size: 0.875rem;
 		font-weight: 600;

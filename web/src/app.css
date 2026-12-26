@@ -896,6 +896,14 @@ h2[tabindex='-1']:focus {
 .head .actions {
 	gap: 0.5rem;
 }
+/* A long name with no space wraps inside the heading's column instead of widening the page. */
+.head > div:not(.actions) {
+	min-width: 0;
+}
+.head > div:not(.actions),
+.head > div:not(.actions) h1 {
+	overflow-wrap: anywhere;
+}
 .head h1 {
 	display: flex;
 	flex-wrap: wrap;
@@ -906,6 +914,13 @@ h2[tabindex='-1']:focus {
 	margin: 0.125rem 0 0;
 	color: var(--faint);
 	font-size: 0.875rem;
+}
+/* A page's sub line with the environment switcher beside it, where there is room. */
+.subline {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 0.75rem;
 }
 .small {
 	display: block;
