@@ -153,6 +153,7 @@ type Reconciler struct {
 	connected   bool  // a connection has reached the end of its resync before (OnConnected's first)
 	dockerEnded bool  // sticky: a session ended on the events call returning, until the next OnConnected
 	applyErr    error // why serverSync could not apply an enrolled server's routes
+	undone      bool  // a change on an enrolled server was not made (its reconciler is used once)
 
 	retryMu sync.Mutex
 	retries map[int64]*helperRetry // services whose helper is stuck (retryLater)

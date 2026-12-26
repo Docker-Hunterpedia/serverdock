@@ -250,8 +250,12 @@ func (ss *ServerSync) AfterJob(ctx context.Context, server string, service int64
 		return
 	}
 	rc := ss.reconciler(server, f.Instance, lease.Ops, b, f.HasCap(agent.CapProxy))
-	if err := rc.serviceResync(ctx, service); err != nil && ctx.Err() == nil {
+	err = rc.serviceResync(ctx, service)
+	if err != nil && ctx.Err() == nil {
 		ss.cfg.Log.Warn("a server's service could not be settled after a job", "server", server, "service", service, "err", agent.CleanText(err.Error(), 200))
+	}
+	if err != nil || rc.undone {
+		ss.Unsettled(server)
 	}
 	// A renewal that was due and skipped today (the server was busy) is tried once now, with the
 	// gate given back first (plan 0033 D1, trigger 2).

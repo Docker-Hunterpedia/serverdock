@@ -106,6 +106,7 @@ func (rc *Reconciler) cleanSpares(p *pass, ids []int64) {
 	// and another server's row would be forgotten on this one's word.
 	clean := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return p.svcs[id] == nil || p.unrecorded[id] })
 	if err := CleanSpares(p.ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, clean, mounted, rc.cfg.Log); err != nil {
+		rc.undone = true
 		rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", agent.CleanText(err.Error(), 200))
 	}
 }
@@ -371,6 +372,7 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		default:
+			rc.undone = true
 			rc.cfg.Log.Warn("the app routes could not be applied after a service resync; nothing is removed or started yet", "service", service, "err", err.Error())
 		}
 	} else {
@@ -642,6 +644,7 @@ func (p *pass) confirmRoutes(sv *rsvc) bool {
 	if err == nil || errors.Is(err, ErrRoutesNotReady) {
 		return true
 	}
+	rc.undone = true
 	rc.cfg.Log.Warn("the proxy did not confirm the routes, so no container is removed yet", "service", sv.id, "err", err.Error())
 	return false
 }
@@ -676,6 +679,7 @@ func (p *pass) remove(it *rcItem, grace int) bool {
 	raw, _ := json.Marshal(RemoveContainerIn{Container: it.listed.ID, Service: it.svc, Deploy: it.deploy, Grace: grace})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionRemoveContainer, raw, actions.Options{}); err != nil {
 		p.noteErr(it.svc, err)
+		p.rc.undone = true
 		p.rc.cfg.Log.Warn("an orphan container could not be removed; the next resync tries again", "service", it.svc, "deploy", it.deploy, "err", agent.CleanText(err.Error(), 200))
 		return false
 	}
@@ -843,6 +847,7 @@ func (rc *Reconciler) routeAfterStart(ctx context.Context, c Container) {
 func (p *pass) start(sv *rsvc) (ok, blocked bool) {
 	// Nothing is started beside a database helper that may have the data open (plan 0042).
 	if err := p.rc.cfg.Hooks.helpersGone(p.ctx, sv.id); err != nil {
+		p.rc.undone = true
 		p.rc.cfg.Log.Warn("an upgrade's helper could not be stopped; the service is not started", "service", sv.id, "err", agent.CleanText(err.Error(), 160))
 		if err := p.rc.cfg.DB.WriteTx(p.ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(p.ctx, `UPDATE services SET needs_attention = ? WHERE id = ? AND (needs_attention IS NULL OR needs_attention = ?)`,
@@ -859,6 +864,7 @@ func (p *pass) start(sv *rsvc) (ok, blocked bool) {
 	raw, _ := json.Marshal(FinishDeployIn{Service: sv.id, Deploy: sv.active})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionFinishDeploy, raw, actions.Options{}); err != nil {
 		p.noteErr(sv.id, err)
+		p.rc.undone = true
 		p.rc.cfg.Log.Warn("a stopped container could not be started; the next resync tries again", "service", sv.id, "err", agent.CleanText(err.Error(), 200))
 		return false, false
 	}
