@@ -155,7 +155,7 @@
 			<h3>Before you go back</h3>
 			<ul data-testid="back-notes">{#each plan.notes as n, i (i)}<li>{n}</li>{/each}</ul>
 		{/if}
-		{#if plan.domains?.length}<MoveDomains domains={plan.domains} from={serverWord(plan.from ?? '')} to={serverWord(plan.to ?? '')} />{/if}
+		{#if plan.domains?.length}<MoveDomains domains={plan.domains} from={serverWord(plan.from ?? '')} to={serverWord(plan.to ?? '')} away={plan.ticks.some((t) => t.key === 'server_away')} />{/if}
 		{#if plan.ready && (plan.ticks.length || plan.covered_names?.length)}
 			<fieldset aria-describedby={tickError ? 'back-tick-error' : undefined}>
 				<legend>Say yes to these</legend>

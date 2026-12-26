@@ -66,7 +66,7 @@
 		<ul role="list">
 			{#each moves as m (m.id)}
 				<li>
-					<a class="line" href={movePath(m.id)}>Move #{m.id}: {appName(m.from, m.from_was)} to {appName(m.to, m.to_was)}</a>
+					<a class="line" href={movePath(m.id)}>{m.mode === 'copy' ? 'Copy' : 'Move'} #{m.id}: {appName(m.from, m.from_was)} to {appName(m.to, m.to_was)}</a>
 					<p><strong>{stateWords(m).word}.</strong> {serverWord(m.from_server)} to {serverWord(m.to_server)}, started {absolute(m.created_at)}.</p>
 					{#if m.step}<p>{m.step}.</p>{/if}
 					{#if m.reason}<p>{m.reason}</p>{/if}

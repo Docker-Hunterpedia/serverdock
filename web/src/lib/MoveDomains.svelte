@@ -4,7 +4,8 @@
 	import type { MoveDomain } from './moves';
 	import ResponsiveTable from './ResponsiveTable.svelte';
 
-	let { domains, from, to }: { domains: MoveDomain[]; from: string; to: string } = $props();
+	/** away: `from` cannot be asked, so it cannot be given the maintenance page either. */
+	let { domains, from, to, away = false }: { domains: MoveDomain[]; from: string; to: string; away?: boolean } = $props();
 
 	const columns = [
 		{ key: 'name', label: 'Domain' },
@@ -25,7 +26,11 @@
 			{:else}{capital(d.certificate)}{/if}
 		{/snippet}
 	</ResponsiveTable>
-	<p>Until DNS has changed, visitors whose DNS still leads to {from} get the maintenance page there, not the app. For a record that you made yourself that lasts 48 hours at most, so change it soon after the switch.</p>
+	{#if away}
+		<p>{from} cannot be told now: visitors whose DNS still leads there may still reach the app on it. Change the records at once.</p>
+	{:else}
+		<p>Until DNS has changed, visitors whose DNS still leads to {from} get the maintenance page there, not the app. For a record that you made yourself that lasts 48 hours at most, so change it soon after the switch.</p>
+	{/if}
 {:else}
 	<p>The app has no domain.</p>
 {/if}

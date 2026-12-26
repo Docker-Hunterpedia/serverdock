@@ -525,3 +525,80 @@ test('a plan of the way back that is about another move cannot be confirmed', as
 	await expect(alert(page)).toContainText('the answer is about move #9, not this one');
 	await expect(page.getByRole('button', { name: 'Go back…' })).toHaveCount(0);
 });
+
+test('a copy: its own settings, plan, question and words; the original is not moved', async ({ page, server, admin }) => {
+	await mockMoveForm(page);
+	const planned: unknown[] = [];
+	await page.route('**/api/v1/actions/moves.plan', (r) => {
+		planned.push(r.request().postDataJSON());
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: plan({ can_copy: true, goes: ['API_KEY'], variables: 3, secrets: 1, files: 0, ticks: [{ key: 'runs_twice', text: 'The copy runs beside the original.' }], outage: 'shop/api keeps running on local.' }) }) });
+	});
+	const sent: unknown[] = [];
+	await page.route('**/api/v1/actions/moves.copy', (r) => {
+		sent.push(r.request().postDataJSON());
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { move: 7, service: 'shop-2/api', deploy: 1, job: 3 } }) });
+	});
+	await mockAction(page, 'moves.get', move('done', { mode: 'copy' }));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/move`);
+	await page.getByRole('radio', { name: 'Copy it there; this one keeps running' }).check();
+	await expect(page.getByLabel('Give up after (minutes of outage)')).toHaveCount(0);
+	await page.getByRole('radio', { name: 'Leave them out, and list their names' }).check();
+	await page.getByLabel('Server', { exact: true }).selectOption('web-2');
+	await page.getByRole('button', { name: 'Show the plan' }).click();
+	const card = page.getByTestId('move-plan');
+	await expect(card.getByTestId('move-counts')).toHaveText('Variables: 3, of them secret: 1. Config files: 0.');
+	await expect(card.getByTestId('move-goes')).toHaveText('API_KEY');
+	await expect(card.getByRole('checkbox', { name: /Keep the name/ })).toHaveCount(0);
+	await noSideways(page);
+	await expectNoAxeViolations(page, 'copy plan');
+	await card.getByRole('checkbox', { name: 'The copy runs beside the original.' }).check();
+	await card.getByRole('button', { name: 'Copy the app…' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Copy shop/api to web-2?' });
+	await expect(dialog).toContainText('Secret variables and files are left out.');
+	await dialog.getByRole('button', { name: 'Copy', exact: true }).click();
+	await expect(page).toHaveURL(/\/moves\/7$/);
+	await expect(page.getByRole('heading', { level: 1, name: 'Copy of an app' })).toBeVisible();
+	await expect(page.getByTestId('move-state')).toContainText('Copied. A copy was made on web-2. The original on this server was not stopped or changed.');
+	await expect(page.getByTestId('go-back')).toHaveCount(0);
+	expect(planned).toEqual([{ service: 'shop/api', server: 'web-2', mode: 'copy', secrets: 'names' }]);
+	expect(sent).toEqual([{ service: 'shop/api', server: 'web-2', secrets: 'names', plan: 'p1', accept: ['runs_twice'] }]);
+});
+
+test('where copying is not possible the choice goes and says why', async ({ page, server, admin }) => {
+	await mockMoveForm(page);
+	await mockAction(page, 'moves.plan', plan({ can_copy: false }));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/move`);
+	await page.getByRole('radio', { name: 'Copy it there; this one keeps running' }).check();
+	await page.getByLabel('Server', { exact: true }).selectOption('web-2');
+	await page.getByRole('button', { name: 'Show the plan' }).click();
+	await expect(alert(page)).toContainText('This ServerDock cannot copy apps, only move them.');
+	await expect(page.getByRole('radio', { name: /there/ })).toHaveCount(0);
+	await expect(page.getByTestId('move-plan')).toHaveCount(0);
+});
+
+test('going back with the new server away: no maintenance page is promised, covered names are sent', async ({ page, server, admin }) => {
+	await mockAction(page, 'moves.get', move('switched'));
+	await mockAction(page, 'moves.back_plan', { plan: 'b1', move: 7, service: 'shop/api', from: 'web-2', to: 'local', ready: true, blocks: [], notes: [], ticks: [{ key: 'server_away', text: 'web-2 cannot be asked to stop the app.' }], domains: [{ name: 'shop.example.com', certificate: 'the stored certificate', record: 'change it yourself after the switch' }], covered_names: ['other.example.com'] });
+	const sent: unknown[] = [];
+	await page.route('**/api/v1/actions/moves.go_back', (r) => {
+		sent.push(r.request().postDataJSON());
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { move: 7, service: 'shop/api', deploy: 2, job: 4, notice: '' } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/moves/7`);
+	const card = page.getByTestId('go-back');
+	await card.getByRole('button', { name: 'Show what going back would do' }).click();
+	await expect(card).toContainText('web-2 cannot be told now');
+	await expect(card).not.toContainText('get the maintenance page');
+	await noSideways(page);
+	await expectNoAxeViolations(page, 'go back with domains');
+	await card.getByRole('checkbox', { name: 'web-2 cannot be asked to stop the app.' }).check();
+	await card.getByRole('checkbox', { name: /names on other servers: other\.example\.com/ }).check();
+	await card.getByRole('button', { name: 'Go back…' }).click();
+	const dialog = page.getByRole('dialog');
+	await dialog.getByLabel('Type shop/api to confirm').fill('shop/api');
+	await dialog.getByRole('button', { name: 'Go back', exact: true }).click();
+	await expect.poll(() => sent).toEqual([{ service: 'shop/api', plan: 'b1', accept: ['server_away'], accept_names: ['other.example.com'] }]);
+});

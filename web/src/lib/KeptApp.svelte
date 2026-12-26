@@ -68,10 +68,10 @@
 	}
 </script>
 
-<Card landmark={false} subpage id="c-kept" title={moved ? 'This app was moved' : 'Left by a move that failed'} testid="card-kept">
+<Card landmark={false} subpage id="c-kept" title={moved ? 'This app was moved' : move?.mode === 'copy' ? 'Left by a copy that failed' : 'Left by a move that failed'} testid="card-kept">
 	<div class="cardtext">
 		<p data-testid="moved-card">
-			{#if !moved}The move that made this app did not finish, so it starts nothing.
+			{#if !moved}The {move?.mode === 'copy' ? 'copy' : 'move'} that made this app did not finish, so it starts nothing.
 			{:else if sure}Nothing of it runs on {where}: the app was moved to another server.
 			{:else}The app was moved to another server. {Where} is not connected or not checked yet: a container may still run there until it is back.{/if}
 		</p>
@@ -80,13 +80,13 @@
 			{#if !isAdmin()}An administrator can see where the move went.
 			{:else if move}
 				{#if !moved}
-					Move #{move.id} did not switch: the app stayed {#if move.from}<a href="/services/{move.from}">{move.from}</a>{:else}an app that was deleted since{/if} on {serverWord(move.from_server)}.
+					{move.mode === 'copy' ? `Copy #${move.id} did not finish: the original is` : `Move #${move.id} did not switch: the app stayed`} {#if move.from}<a href="/services/{move.from}">{move.from}</a>{:else}an app that was deleted since{/if} on {serverWord(move.from_server)}.
 				{:else if move.to}
 					Move #{move.id} moved it to {serverWord(move.to_server)}, where it is <a href="/services/{move.to}">{move.to}</a>.
 				{:else}
 					Move #{move.id} moved it to {serverWord(move.to_server)}. The app there was deleted since.
 				{/if}
-				<a class="line" href={movePath(move.id)}>{move.state === 'switched' && move.mode === 'move' ? `See move #${move.id}, or go back` : `See move #${move.id}`}</a>
+				<a class="line" href={movePath(move.id)}>{move.state === 'switched' && move.mode === 'move' ? `See move #${move.id}, or go back` : `See ${move.mode === 'copy' ? 'copy' : 'move'} #${move.id}`}</a>
 			{:else if move === null}No move of it is recorded, so that is not known here.
 			{:else if moveFailed}The move could not be read just now. Use Refresh to try again.
 			{:else}Reading the move…{/if}

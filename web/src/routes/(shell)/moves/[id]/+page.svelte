@@ -100,10 +100,17 @@
 		// The move the question is about, whatever the address says by the time it is answered.
 		const of = move.id;
 		const back = move.state === 'returning';
+		const stop = back ? 'Stop going back' : copy ? 'Stop the copy' : 'Stop the move';
 		const ok = await dialog?.ask({
-			title: back ? 'Stop going back?' : 'Stop the move?',
-			lines: [back ? `The app stays switched to ${serverWord(move.to_server)}.` : `Nothing is switched. If the app was stopped, it is started on ${serverWord(move.from_server)} again, once that server is connected.`],
-			confirm: back ? 'Stop going back' : 'Stop the move'
+			title: `${stop}?`,
+			lines: [
+				back
+					? `The app stays switched to ${serverWord(move.to_server)}.`
+					: copy
+						? `The original is not touched. The new app is deleted again; if ${serverWord(move.to_server)} is away, at its next sync.`
+						: `Nothing is switched. If the app was stopped, it is started on ${serverWord(move.from_server)} again, once that server is connected.`
+			],
+			confirm: stop
 		});
 		if (!ok) return;
 		busy = true;
@@ -140,6 +147,7 @@
 		heading?.focus();
 	}
 
+	const copy = $derived(move?.mode === 'copy');
 	const words = $derived(move ? stateWords(move) : undefined);
 	const follow = $derived(move && (move.state === 'preparing' || move.state === 'running') && move.to ? move.to.split('/') : undefined);
 </script>
@@ -150,7 +158,7 @@
 
 <div class="head">
 	<div>
-		<PageHeading>Move of an app</PageHeading>
+		<PageHeading>{copy ? 'Copy' : 'Move'} of an app</PageHeading>
 		{#if move}<p class="sub"><a href="/moves">All moves</a> · Started {absolute(move.created_at)}: <code>{move.from || `${move.from_was} (deleted)`}</code> on {serverWord(move.from_server)} to <code>{move.to || `${move.to_was} (deleted)`}</code> on {serverWord(move.to_server)}</p>{/if}
 	</div>
 	<div class="actions"><button type="button" onclick={() => load()}>Refresh</button></div>
@@ -167,7 +175,7 @@
 		<p><strong tabindex="-1" bind:this={heading}>{words.word}.</strong> {words.text}</p>
 		{#if move.step}<p data-testid="move-step">{move.step}.</p>{/if}
 		{#if move.reason}<p data-testid="move-reason">{move.reason}</p>{/if}
-		{#if move.state === 'failed' && move.reason_code !== 'restored'}
+		{#if move.state === 'failed' && move.reason_code !== 'restored' && !copy}
 			<!-- What matters most after a failed move: whether the app comes back, and where. -->
 			<p data-testid="move-after">
 				{move.stopped_at ? `It was stopped for the copy. ServerDock starts it on ${serverWord(move.from_server)} again, once that server is connected.` : 'The move did not stop it.'}
@@ -178,8 +186,8 @@
 			{#if move.stopped_at}<dt>Stopped</dt><dd>{absolute(move.stopped_at)}</dd>{/if}
 			{#if downFor(move)}<dt>Was down for</dt><dd>{downFor(move)}</dd>{/if}
 			{#if move.bytes}<dt>Data read</dt><dd>{bytes(move.bytes)}</dd>{/if}
-			<dt>Gives up after</dt>
-			<dd>{move.max_down_min} minutes of outage</dd>
+			{#if !copy && move.max_down_min}<dt>Gives up after</dt>
+				<dd>{move.max_down_min} minutes of outage</dd>{/if}
 		</dl>
 		{#if follow && move.build && !move.deploy}
 			<p><a href="/services/{encodeURIComponent(follow[0])}/{encodeURIComponent(follow[1])}/builds">Follow build #{move.build} of the new app</a></p>
@@ -188,8 +196,8 @@
 			<p><a href={deployPath(follow[0], follow[1], move.deploy)}>Follow deploy #{move.deploy} of the new app</a></p>
 		{/if}
 		{#if isOpen(move.state)}
-			<p><button type="button" onclick={cancel} aria-disabled={busy || cancelling ? 'true' : undefined}>{cancelling ? 'Stopping…' : move.state === 'returning' ? 'Stop going back…' : 'Stop the move…'}</button></p>
-			<p class="hint">You can leave this page; the move goes on.</p>
+			<p><button type="button" onclick={cancel} aria-disabled={busy || cancelling ? 'true' : undefined}>{cancelling ? 'Stopping…' : move.state === 'returning' ? 'Stop going back…' : copy ? 'Stop the copy…' : 'Stop the move…'}</button></p>
+			<p class="hint">You can leave this page; the {copy ? 'copy' : 'move'} goes on.</p>
 		{/if}
 	</Card>
 	{#if (move.state === 'switched' || move.state === 'returned') && move.waiting_names?.length}
@@ -199,7 +207,7 @@
 		<Card id="waiting" title="Still open: DNS" testid="move-waiting">
 			<p>ServerDock has not seen these domains lead to {went} yet:</p>
 			<ul>{#each move.waiting_names as n (n)}<li><code>{n}</code></li>{/each}</ul>
-			<p>Change each record that you made yourself. ServerDock changes the records it made. Visitors whose DNS still leads to {left} get the maintenance page there; for a record of yours, for 48 hours at most.</p>
+			<p>Change each record that you made yourself. ServerDock changes the records it made. Visitors whose DNS still leads to {left} get the maintenance page there once that server is connected; until then the app may still answer there. A name whose record is yours leaves this list after 48 hours, changed or not: check it on the app's Domains page.</p>
 			<p>While a record that ServerDock made does not lead to {went}, neither of the two apps can be deleted.</p>
 			<p class="hint">ServerDock looks after the move, once a day and when you check a domain. Use Refresh to read this again.</p>
 		</Card>

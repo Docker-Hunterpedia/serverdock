@@ -11,11 +11,15 @@ type S = components['schemas'];
 export type MoveDomain = { name: string; certificate: string; record: string };
 /** Written out until the generated types have them (w3/0046-a6). */
 type Names = { domains?: MoveDomain[]; covered_names?: string[] };
-export type MovePlan = S['MovesPlanOutput'] & Names;
+/** Written out until the generated types have them (w3/0046-a2). */
+export type Secrets = 'copy' | 'names';
+export type MovePlan = S['MovesPlanOutput'] & Names & { can_copy?: boolean; goes?: string[] };
 export type MoveStarted = S['MovesMoveOutput'];
 /** waiting_names: the domains whose DNS has not been seen at the server the app went to. */
 export type Move = S['MovesGetOutput'] & { waiting_names?: string[] };
-export type MoveInput = S['MovesPlanInput'] & { accept_names?: string[] };
+export type MoveInput = S['MovesPlanInput'] & { accept_names?: string[]; mode?: 'move' | 'copy'; secrets?: Secrets };
+/** moves.copy has no mode: it is one. */
+export type CopyInput = Omit<MoveInput, 'mode' | 'max_down_min' | 'keep_name' | 'accept_names'>;
 export type BackInput = S['MovesGoBackInput'] & { accept_names?: string[] };
 /** A move as the list has it: less than one move read by itself. */
 export type ListedMove = NonNullable<S['MovesListOutput']['moves']>[number];
@@ -24,6 +28,8 @@ export type BackPlan = S['MovesBackPlanOutput'] & Names;
 export const planMove = (input: MoveInput, signal?: AbortSignal) => runAction<MovePlan>('moves.plan', input, signal);
 /** `typed`: the <project>/<service> the person typed. */
 export const startMove = (input: MoveInput, typed: string) => withStepUp(() => runAction<MoveStarted>('moves.move', input, undefined, typed), `to move ${input.service}`, 'Move');
+// The name is not in the generated types yet (w3/0046-a2).
+export const startCopy = (input: CopyInput) => withStepUp(() => runAction<MoveStarted>('moves.copy' as 'settings.summary', input), `to copy ${input.service}`, 'Copy');
 export const getMove = (move: number, signal?: AbortSignal) => runAction<Move>('moves.get', { move }, signal);
 export const listMoves = (signal?: AbortSignal) => runAction<S['MovesListOutput']>('moves.list', {}, signal);
 export const cancelMove = (move: number) => runAction<S['MovesCancelOutput']>('moves.cancel', { move });
@@ -45,13 +51,26 @@ export const serverWord = (server: string) => (server === 'local' ? 'this server
 export const isOpen = (state: Move['state']) => state === 'preparing' || state === 'running' || state === 'returning';
 
 /** Where it stands, in one heading word and one sentence that claims no more than the state says. */
-export function stateWords(m: Pick<Move, 'state' | 'from_server' | 'to_server' | 'stopped_at' | 'reason_code'>): { word: string; text: string } {
+export function stateWords(m: Pick<Move, 'state' | 'from_server' | 'to_server' | 'stopped_at' | 'reason_code'> & { mode?: string }): { word: string; text: string } {
 	const from = serverWord(m.from_server);
 	const to = serverWord(m.to_server);
 	// A restore brought back older records: where the app runs now is not recorded in them.
 	if (m.reason_code === 'restored') {
+		if (m.mode === 'copy') return { word: 'Not known', text: `ServerDock was restored while this copy was under way. Whether there is a copy on ${to} is not known: check there.` };
 		const where = m.state === 'failed' ? `The app may run on ${to} with newer data: check there first.` : `The app may run on ${to} or on ${from}: check both first.`;
 		return { word: 'Not known', text: `ServerDock was restored while this move was under way. ${where}` };
+	}
+	if (m.mode === 'copy') {
+		switch (m.state) {
+			case 'preparing':
+				return { word: 'Getting ready', text: `The original keeps running on ${from}.` };
+			case 'running':
+				return { word: 'Copying', text: `The original keeps running on ${from} while ${to} gets a copy.` };
+			case 'done':
+				return { word: 'Copied', text: `A copy was made on ${to}. The original on ${from} was not stopped or changed.` };
+			case 'failed':
+				return { word: 'Not copied', text: `The copy ended without finishing. The original on ${from} was not stopped or changed.` };
+		}
 	}
 	switch (m.state) {
 		case 'preparing':
