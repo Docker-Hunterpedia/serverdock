@@ -598,3 +598,72 @@ func TestComposeDependsOnALaterDatabase(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// What settling needs of the file is kept when it is applied: it is not read again, so a
+// variable removed since counts only after a Rebuild.
+func TestComposeAppliedFileIsNotReadAgain(t *testing.T) {
+	s := newSettleRig(t, nil)
+	settings := func(vars ...m) {
+		s.save(m{"compose_path": "compose.yaml", "variables": vars})
+	}
+	token := m{"service": "web", "name": "TOKEN", "value": "sentinel", "secret": true}
+	settings(token)
+	s.serve("services:\n  web: {build: ., environment: {A: \"${TOKEN:?needed}\", B: \"${LATER}\"}}\n")
+	s.open()
+	s.apply(shaA)
+	s.end("deploy", ok)
+	s.settle()
+	s.built(shaA)
+	s.settle()
+	const want = "active: no value for LATER"
+	if got := s.state(); got != want {
+		t.Fatal(got, " ", s.pending())
+	}
+	kept := s.text(`SELECT applied_file FROM previews`)
+	if kept != `{"services":[{"name":"web"}],"notes":["no value for LATER"]}` {
+		t.Error(kept)
+	}
+	settings(m{"service": "web", "name": "LATER", "value": "x"})
+	s.exec(`UPDATE previews SET compose_file = x'00'`) // read again, it would say so
+	s.p.Daily(context.Background())
+	s.settle()
+	s.boot()
+	if got := s.state(); got != want || s.pending() != "" {
+		t.Error(got, " ", s.pending())
+	}
+	// Made before the column: it settles all the same.
+	s.exec(`UPDATE previews SET applied_file = NULL`)
+	s.settle()
+	if got := s.state(); got != "active" || s.pending() != "" {
+		t.Error("without it: ", got, " ", s.pending())
+	}
+	if _, err := call[PreviewOut](s.rig, admin(), "previews.rebuild", m{"project": "shop", "number": 1}); err != nil {
+		t.Fatal(err)
+	}
+	s.settle()
+	s.apply(shaA)
+	if got := s.state(); !strings.HasPrefix(got, "failed: ") || !strings.Contains(got, "TOKEN") {
+		t.Error("after a Rebuild: ", got)
+	}
+}
+
+// The order is kept too: a start of ServerDock while one service waits for another.
+func TestComposeRestartWhileOneWaits(t *testing.T) {
+	s := composeRig(t, "services:\n  web: {build: ., depends_on: [aaa]}\n  aaa: {image: nginx}\n")
+	s.end("deploy", ok) // the database
+	s.settle()
+	before := s.state() + " | " + s.pending()
+	if before != "creating: web waits for aaa | deploy shop-pr-1/aaa" {
+		t.Fatal(before)
+	}
+	s.exec(`UPDATE previews SET compose_file = x'00'`)
+	s.boot()
+	if got := s.state() + " | " + s.pending(); got != before {
+		t.Error(got)
+	}
+	s.end("deploy", ok)
+	s.settle()
+	if got := s.pending(); got != "build shop-pr-1/web" {
+		t.Error(got, " ", s.state())
+	}
+}

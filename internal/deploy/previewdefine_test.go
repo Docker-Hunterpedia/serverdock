@@ -168,6 +168,12 @@ func TestDefineAndRestorePreviewService(t *testing.T) {
 		t.Error("not the project's definition again")
 	}
 
+	// A health check of the file that no gate could wait for is refused here as when saved.
+	slow := PreviewService{Name: "other", Image: "nginx:1", StopGraceS: -1, Run: RunOptions{Healthcheck: &policy.HealthCheck{Command: []string{"true"}, IntervalS: policy.MaxHealthTimeoutS, TimeoutS: 10}}}
+	if err := define(slow); err == nil || !strings.Contains(err.Error(), "needs a gate") {
+		t.Error(err)
+	}
+
 	// The install's limit on services counts here too.
 	mustExec(t, g.st, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO services(project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
 		SELECT 1, 'fill' || i, 'nginx', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x' FROM n`, policy.MaxServices)

@@ -17,7 +17,6 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
-	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -658,10 +657,17 @@ func (s *settling) writeProject(want string) error {
 			}
 		}
 	}
+	var kept any // of the file, for the settles after this one
 	if s.compose != "" {
-		if err := s.fileServices(file, base, listed, databases); err != nil {
+		stack, err := s.fileServices(file, base, listed, databases)
+		if err != nil {
 			return err
 		}
+		data, err := json.Marshal(applied(stack))
+		if err != nil {
+			return err
+		}
+		kept = string(data)
 	}
 	// Copied data is never left without a password: the savepoint keeps the old login. A
 	// copy that was only begun counts, as some of the data may be there.
@@ -673,7 +679,7 @@ func (s *settling) writeProject(want string) error {
 		}
 	}
 	at := s.stamp()
-	_, err = s.tx.ExecContext(s.ctx, `UPDATE previews SET applied_sha = ?, applied_at = ? WHERE id = ?`, want, at, s.id)
+	_, err = s.tx.ExecContext(s.ctx, `UPDATE previews SET applied_sha = ?, applied_at = ?, applied_file = ? WHERE id = ?`, want, at, kept, s.id)
 	s.applied, s.appliedAt = want, at
 	return err
 }
@@ -923,22 +929,25 @@ func (s *settling) deploy(want string) error {
 	var inFile, notes []string
 	var deps map[string][]string // of the file: who waits for whom
 	if s.compose != "" {
-		var file []byte
-		var stack *compose.Stack
-		if file, inFile, err = s.keptFile(want); err == nil {
-			stack, notes, err = s.readApplied(file, services)
-		}
-		if err != nil {
-			if text, ok := refusal(err); ok {
-				return s.set("failed", text)
-			}
+		var kept appliedFile
+		var data string
+		if err := s.tx.QueryRowContext(s.ctx, `SELECT ifnull(applied_file, '') FROM previews WHERE id = ?`, s.id).Scan(&data); err != nil {
 			return err
 		}
+		if data == "" {
+			// Applied before this was kept: every service counts as the file's, with no order.
+			for _, x := range services {
+				kept.Services = append(kept.Services, appliedService{Name: x.name})
+			}
+		} else if err := json.Unmarshal([]byte(data), &kept); err != nil {
+			return err
+		}
+		notes = kept.Notes
 		// Databases first, then each after what it depends on (the reader's order).
 		deps = map[string][]string{}
 		at := map[string]int{}
-		for i, svc := range stack.Services {
-			at[svc.Name] = i
+		for i, svc := range kept.Services {
+			inFile, at[svc.Name] = append(inFile, svc.Name), i
 			// A database waits for nothing: every app waits for it.
 			if slices.ContainsFunc(services, func(x service) bool { return x.name == svc.Name && x.engine == "" }) {
 				deps[svc.Name] = svc.DependsOn
