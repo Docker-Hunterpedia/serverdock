@@ -1897,8 +1897,7 @@ func TestFailedRemovalsAreTriedAgainAndThenForgotten(t *testing.T) {
 }
 
 // A retry that falls due while something that is no job holds the app's lock (the data
-// explorer) waits again, with a longer wait, until the lock is free. A busy app that owes no
-// retry gets none.
+// explorer) waits again, with a longer wait, until the lock is free.
 func TestADueRetryOfABusyAppWaitsAgain(t *testing.T) {
 	const first = 300 * time.Millisecond
 	shortRetry(t, first)
@@ -1915,17 +1914,10 @@ func TestADueRetryOfABusyAppWaitsAgain(t *testing.T) {
 	g.run()
 	g.waitUp()
 	eventually(t, "nothing is due", func() bool { return g.retryOf(g.svc) != nil })
-	var unlock func()
-	eventually(t, "the lock is never free", func() bool {
-		u, ok := g.rec.cfg.Locks.TryLock(g.svc)
-		unlock = u
-		return ok
-	})
+	unlock := g.takeLock(t)
 	eventually(t, "the retry that found the app busy is lost", func() bool {
-		g.rec.retryMu.Lock()
-		defer g.rec.retryMu.Unlock()
-		r := g.rec.retries[g.svc]
-		return r != nil && r.armed && r.wait >= 2*first
+		wait, armed := g.retryState(g.svc)
+		return armed && wait >= 2*first
 	})
 	if !g.exists(old) {
 		t.Fatal("removed while the app's lock was held")
@@ -1933,16 +1925,50 @@ func TestADueRetryOfABusyAppWaitsAgain(t *testing.T) {
 	unlock()
 	eventually(t, "not removed after the lock is free", func() bool { return !g.exists(old) })
 	eventually(t, "the wait is kept", func() bool { return g.retryOf(g.svc) == nil })
+}
 
+// The look after a job finds the lock already taken by something that is no job, with no retry
+// before it: it is asked again after the first wait, and ends once the lock is free.
+func TestAJobsLookThatFindsTheAppBusyIsAskedAgain(t *testing.T) {
+	const first = 300 * time.Millisecond
+	shortRetry(t, first)
+	g := newRecRig(t, nil)
+	g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	g.run()
+	g.waitUp()
+	left := g.put(g.svc, addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3"), 1, "10.250.0.3", true)
+	unlock := g.takeLock(t)
+	g.rec.ResyncService(g.svc) // what the job's end asks for
+	eventually(t, "the job's look is lost", func() bool {
+		wait, armed := g.retryState(g.svc)
+		return armed && wait == first
+	})
+	if !g.exists(left) {
+		t.Fatal("removed while the app's lock was held")
+	}
+	unlock()
+	eventually(t, "not removed after the lock is free", func() bool { return !g.exists(left) })
+	eventually(t, "the wait is kept", func() bool { return g.retryOf(g.svc) == nil })
+}
+
+// takeLock holds the app's lock as the data explorer does: with no job.
+func (g *recRig) takeLock(t *testing.T) (unlock func()) {
+	t.Helper()
 	eventually(t, "the lock is never free", func() bool {
 		u, ok := g.rec.cfg.Locks.TryLock(g.svc)
 		unlock = u
 		return ok
 	})
-	defer unlock()
-	if err := g.rec.serviceResync(context.Background(), g.svc); err != nil || g.retryOf(g.svc) != nil {
-		t.Fatalf("a busy app that owes no retry got one (%v)", err)
+	return unlock
+}
+
+func (g *recRig) retryState(key int64) (time.Duration, bool) {
+	g.rec.retryMu.Lock()
+	defer g.rec.retryMu.Unlock()
+	if r := g.rec.retries[key]; r != nil {
+		return r.wait, r.armed
 	}
+	return 0, false
 }
 
 // Routes that fail once after a job, with the events stream up: the look is repeated, so the
