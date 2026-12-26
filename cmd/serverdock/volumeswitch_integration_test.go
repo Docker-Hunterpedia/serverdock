@@ -85,7 +85,8 @@ type volRig struct {
 	bucket   *s3test.Fake
 	endpoint string
 	// front, when set, sees each request to the bucket before the bucket does.
-	front atomic.Value
+	front  atomic.Value
+	authed time.Time // the last stepUp
 }
 
 func TestKillNineVolumeRestoreAndSwitch(t *testing.T) {
@@ -350,14 +351,18 @@ func (g *volRig) seedService() {
 	g.enqueueSession(ctx, s, strconv.FormatInt(user, 10), session, 1)
 }
 
-// stepUp is a fresh second factor: the next code that was not used yet.
+// stepUp is a second factor given less than stepUpFor ago: the next code that was not used yet.
 func (g *volRig) stepUp() {
 	g.t.Helper()
+	if time.Since(g.authed) < stepUpFor {
+		return
+	}
 	g.counter = max(g.counter+1, auth.TOTPCounter(time.Now())-1)
 	waitForCounter(g.counter - 1)
 	if code, out := g.c.do("POST", "/api/v1/auth/reauth", map[string]string{"code": auth.TOTPCode(g.seed, g.counter)}, nil, nil); code != 200 {
 		g.t.Fatalf("reauth: %d %v", code, out)
 	}
+	g.authed = time.Now()
 }
 
 func (g *volRig) invoke(action string, in any) (int, map[string]any) {

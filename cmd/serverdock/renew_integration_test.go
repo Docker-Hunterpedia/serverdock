@@ -32,7 +32,7 @@ import (
 )
 
 // renewStableForTest is the hub's stable time in these tests.
-const renewStableForTest = 15 * time.Second
+const renewStableForTest = 10 * time.Second
 
 // relayFrom is where the relay's connections to the hub start: the hub compares IP addresses only, so
 // this is a second machine as far as it can tell. TLS passes through unchanged.

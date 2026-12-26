@@ -813,7 +813,7 @@ jobs:
           fi
       - name: go test -race -tags integration
         # Only packages that have integration-tagged tests; add new ones here.
-        # internal/deploy: its Docker tests run first, alone and in order; the others in parts after them.
+        # internal/deploy: its Docker tests alone, one after another; go-test (deploy) runs the others.
         run: |
           go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/uploads ./internal/siteops
       - name: go test -race -tags integration, uploads share nothing in the builder
@@ -837,7 +837,7 @@ jobs:
         # Also TestRealDeployFromAConfigFile (plan 0044): a deploy from serverdock.toml on the real
         # BuildKit, with the profile loaded above.
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
-        run: .github/scripts/split-tests.sh ./internal/deploy 4 integration
+        run: .github/scripts/split-tests.sh ./internal/deploy 0 integration
       - name: adoption on real containers, checked to have run (plan 0044)
         if: ${{ !cancelled() }}
         run: |
@@ -1332,7 +1332,7 @@ jobs:
           .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds TestRealCancelledGitBuildStops TestRealPreviewCachesAndSource TestRealPreviewBuildsOnlyItsRefsCommit
       - name: go test -race -tags integration, internal/deploy
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
-        run: .github/scripts/split-tests.sh ./internal/deploy 4 integration
+        run: .github/scripts/split-tests.sh ./internal/deploy 0 integration
       - name: app network isolation over IPv6, checked to have run (plan 0043)
         # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
         if: ${{ !cancelled() }}

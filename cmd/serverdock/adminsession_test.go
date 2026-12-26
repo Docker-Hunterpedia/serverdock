@@ -33,8 +33,9 @@ type adminSession struct {
 	seed    []byte
 	b32     string
 	pass    string
-	confirm string // the SD-Confirm header of the next request (mustConfirm)
-	lastCtr int64  // the last TOTP step used (a step is accepted once: replay protection)
+	confirm string    // the SD-Confirm header of the next request (mustConfirm)
+	lastCtr int64     // the last TOTP step used (a step is accepted once: replay protection)
+	authed  time.Time // the last reauth
 }
 
 const adminSessionCookie = "__Host-sd_session"
@@ -164,6 +165,19 @@ func (a *adminSession) reauth() {
 	code, out := a.post("/api/v1/auth/reauth", map[string]string{"code": auth.TOTPCode(a.seed, next)})
 	a.lastCtr = next
 	a.mustOK("auth/reauth", code, out)
+	a.authed = time.Now()
+}
+
+// stepUpFor is how long one code is relied on: the server takes a step-up for auth.MFAFresh, five
+// minutes, and every new code waits for the next 30 s of the clock.
+const stepUpFor = 3 * time.Minute
+
+// fresh steps the session up unless that was done a moment ago.
+func (a *adminSession) fresh() {
+	a.t.Helper()
+	if time.Since(a.authed) > stepUpFor {
+		a.reauth()
+	}
 }
 
 // action runs one action and returns the HTTP status and the answer's data object (empty for an error answer).
