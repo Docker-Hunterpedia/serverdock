@@ -283,7 +283,7 @@ func TestAnAccountThatWasOnlyShutIsSaid(t *testing.T) {
 }
 
 // A browser that goes away while the account is made changes nothing. The record is written
-// before the account: only a refusal of the database takes it away again.
+// before the account: only a refusal of the database takes a new one away again.
 func TestTurningOnIsRecordedFirst(t *testing.T) {
 	r := newRig(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -304,7 +304,9 @@ func TestTurningOnIsRecordedFirst(t *testing.T) {
 		t.Errorf("an account that may be there lost its record: %v, %d rows", err, r.rows())
 	}
 	r.agent.fail = &agent.OpError{Code: agent.CodeConflict, Msg: "no"}
-	if err := r.e.enable(context.Background(), actions.Actor{}, "shop/pg"); err == nil || r.rows() != 0 {
+	// There was a record before: a refusal does not take it (TestEnableThatFailsRecordsNothing
+	// is the case without one).
+	if err := r.e.enable(context.Background(), actions.Actor{}, "shop/pg"); err == nil || r.rows() != 1 {
 		t.Errorf("after a refusal: %v, %d rows", err, r.rows())
 	}
 }
@@ -414,5 +416,25 @@ func TestEveryActionAsASignedInAdmin(t *testing.T) {
 	}
 	if out := must("explorer.disable", `{"service":"shop/pg"}`).(EnabledOut); out.Enabled || out.Note != "" || r.rows() != 0 {
 		t.Errorf("%+v", out)
+	}
+}
+
+// A refusal while the explorer was on keeps the record of the account that may still be
+// there, with its password; an old account that was only shut is remembered until turning
+// on has worked.
+func TestARefusalKeepsWhatWasThere(t *testing.T) {
+	r := newRig(t)
+	r.on("shop/pg")
+	first := r.agent.accounts[0].Password.Get()
+	r.sql(`UPDATE databases SET reader_kept = 1 WHERE service_id = 1`)
+	r.agent.fail = &agent.OpError{Code: agent.CodeConflict, Msg: "no"}
+	if err := r.e.enable(ctx, actions.Actor{}, "shop/pg"); err == nil {
+		t.Fatal("not refused")
+	}
+	if password, on, err := r.e.password(ctx, 1); err != nil || !on || password != first {
+		t.Errorf("the record of before: on %v, the same %v, %v", on, password == first, err)
+	}
+	if _, d, _, err := r.e.read(ctx, "shop/pg", agentops.ExplorerReadArgs{What: agentops.ExplorerTables}); err != nil || !d.kept {
+		t.Errorf("the old account is forgotten: %v", err)
 	}
 }

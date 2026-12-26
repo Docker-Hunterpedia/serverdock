@@ -25,8 +25,8 @@ import (
 const (
 	// explorerWait is the limit outside the database, whose own is 10 seconds.
 	explorerWait = 15 * time.Second
-	// accountWait is the limit of making and removing the account: every statement there has a
-	// limit of the database's own, which ends first.
+	// accountWait is how long making and removing the account are waited for: every statement
+	// there has a limit of the database's own, which ends first.
 	accountWait = 4 * time.Minute
 	// explorerOutput bounds what of a client program is kept.
 	explorerOutput = 4 << 20
@@ -107,7 +107,10 @@ func splitScript(env []string) ([]string, bool) {
 	return out, true
 }
 
-// unhurried marks a context whose client programs may take accountWait.
+// unhurried marks a context whose client programs make or remove the account: they may
+// take accountWait, and are never ended. Their scripts have processes below a shell, which
+// ending would hand to the container's process 1 (see sqlDoc), and each of their statements
+// ends by itself.
 type unhurried struct{}
 
 // client runs a database's own client program in its container, marked, so that it can be
@@ -120,8 +123,8 @@ func (h *handlers) client(ctx context.Context, container string, argv, env []str
 	if !fits {
 		return clientRun{}, opErr(agent.CodeConflict, "too long to ask about")
 	}
-	wait := explorerWait
-	if ctx.Value(unhurried{}) != nil {
+	wait, account := explorerWait, ctx.Value(unhurried{}) != nil
+	if account {
 		wait = accountWait
 	}
 	run, cancel := context.WithTimeout(ctx, wait)
@@ -134,7 +137,9 @@ func (h *handlers) client(ctx context.Context, container string, argv, env []str
 	var o, e limited
 	code, err := h.Docker.ExecStart(run, exec, &o, &e)
 	if err != nil {
-		EndMarked(ctx, h.Docker, container, id, exec, time.Since(started))
+		if !account {
+			EndMarked(ctx, h.Docker, container, id, exec, time.Since(started))
+		}
 		if run.Err() != nil {
 			return clientRun{}, opErr(agent.CodeTimeout, explorerCut)
 		}
@@ -161,10 +166,9 @@ func (h *handlers) explorerAccount(ctx context.Context, raw json.RawMessage, _ *
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
-	// Ending a removal half way would leave the account half removed, and the scripts of it
-	// have processes below a shell: a browser that goes away changes nothing here.
-	ctx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), unhurried{}, true), accountWait)
-	defer cancel()
+	// The panel asks on a context that a browser cannot end. This one ends when ServerDock
+	// stops, which must not wait for a database: what runs in the container goes on by itself.
+	ctx = context.WithValue(ctx, unhurried{}, true)
 	if _, err := h.container(ctx, a.Container, a.Service); err != nil {
 		return nil, err
 	}

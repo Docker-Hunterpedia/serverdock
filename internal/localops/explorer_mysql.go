@@ -30,12 +30,15 @@ func myValue(variable, value string) string {
 
 const myDrop = "DROP USER IF EXISTS 'serverdock_reader'@'localhost';\n"
 
-const myCreate = `SET @q = CONCAT('CREATE USER ''serverdock_reader''@''localhost'' IDENTIFIED BY ', QUOTE(@pw), ' WITH MAX_USER_CONNECTIONS 2');
+// The account is locked until it has its one right: a script that stops half way leaves
+// one that cannot sign in.
+const myCreate = `SET @q = CONCAT('CREATE USER ''serverdock_reader''@''localhost'' IDENTIFIED BY ', QUOTE(@pw), ' WITH MAX_USER_CONNECTIONS 2 ACCOUNT LOCK');
 PREPARE s FROM @q;
 EXECUTE s;
 SET @q = CONCAT('GRANT SELECT ON ` + "`" + `', REPLACE(REPLACE(REPLACE(@db, '` + "`" + `', '` + "``" + `'), '_', '\\_'), '%', '\\%'), '` + "`" + `.* TO ''serverdock_reader''@''localhost''');
 PREPARE g FROM @q;
 EXECUTE g;
+ALTER USER 'serverdock_reader'@'localhost' ACCOUNT UNLOCK;
 `
 
 func (h *handlers) myAccount(ctx context.Context, a agentops.ExplorerAccountArgs) error {
@@ -114,7 +117,8 @@ func (h *handlers) myRead(ctx context.Context, a agentops.ExplorerReadArgs, res 
 	if run.code != 0 {
 		switch {
 		// 1524: MySQL 8.4 answers some unknown accounts as if they used a plugin it lacks.
-		case strings.Contains(run.errText, "ERROR 1045") || strings.Contains(run.errText, "ERROR 1524"):
+		// 3118: the account is locked, so turning on did not finish.
+		case slices.ContainsFunc([]string{"ERROR 1045", "ERROR 1524", "ERROR 3118"}, func(code string) bool { return strings.Contains(run.errText, code) }):
 			res.NoAccount = true
 			return nil
 		case strings.Contains(run.errText, "ERROR 3024") || strings.Contains(run.errText, "ERROR 1205"):

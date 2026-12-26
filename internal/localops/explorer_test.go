@@ -106,6 +106,7 @@ func TestExplorerRefusalsAreSaid(t *testing.T) {
 	}{
 		{myRead, "", "ERROR 1045 (28000): Access denied", true, ""},
 		{myRead, "", "ERROR 1524 (HY000): Plugin 'mysql_native_password' is not loaded", true, ""},
+		{myRead, "", "ERROR 3118 (HY000): Access denied for user. Account is locked.", true, ""},
 		{myRead, "", "ERROR 1040 (HY000): Too many connections", false, "busy"},
 		{myRead, "", "ERROR 1226 (42000): User has exceeded", false, "busy"},
 		{pgRead, "", `FATAL:  role "serverdock_reader" is not permitted to log in`, true, ""},
@@ -209,5 +210,30 @@ func TestRedisAnswersAreBounded(t *testing.T) {
 	key, err := readWith(f, map[string]any{"engine": "redis", "what": "key", "key": []byte("k")})
 	if err != nil || key.Value == nil || len(key.Value.Items) != agentops.ExplorerPage || key.Value.Count != 80 {
 		t.Errorf("%+v %v", key.Value, err)
+	}
+}
+
+// Making or removing the account is never ended in the container, and ends here when
+// ServerDock stops.
+func TestAnAccountScriptIsNeverEnded(t *testing.T) {
+	f := &scripted{fakeDocker: newFake()}
+	stopped, stop := context.WithCancel(context.Background())
+	f.answer = func(string) (string, string, int, error) {
+		stop()
+		return "", "", 0, errors.New("the stream broke")
+	}
+	raw, _ := json.Marshal(map[string]any{"container": testContainer, "service": 7, "engine": "postgres", "database": "app", "admin": "app",
+		"enable": false, "password": "", "admin_password": ""})
+	_, err := Handlers(Deps{Docker: f, Instance: "me"})[agent.OpExplorerAccount](stopped, raw, nil)
+	if err == nil || f.markers != 0 {
+		t.Errorf("%d marker scripts: %v", f.markers, err)
+	}
+}
+
+// A MySQL account is locked until it has its right.
+func TestTheMySQLAccountIsUnlockedLast(t *testing.T) {
+	create, grant, unlock := strings.Index(myCreate, "ACCOUNT LOCK"), strings.Index(myCreate, "EXECUTE g;"), strings.Index(myCreate, "ACCOUNT UNLOCK")
+	if create < 0 || grant < create || unlock < grant {
+		t.Error(create, grant, unlock)
 	}
 }

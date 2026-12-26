@@ -220,10 +220,12 @@ func (e *Explorer) enable(ctx context.Context, actor actions.Actor, ref string) 
 	// can sign in.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), enableWait)
 	defer cancel()
+	// The record of before, if there is one: a refusal puts it back.
+	var before []byte
+	if err := e.c.DB.R.QueryRowContext(ctx, `SELECT password_enc FROM database_readers WHERE service_id = ?`, d.service).Scan(&before); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
 	if err := e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE databases SET reader_kept = 0 WHERE service_id = ?`, d.service); err != nil {
-			return err
-		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO database_readers(service_id, account, password_enc, created_by, created_at)
 			VALUES (?, 'serverdock_reader', ?, ?, ?) ON CONFLICT(service_id) DO UPDATE SET password_enc = excluded.password_enc,
 			created_by = excluded.created_by, created_at = excluded.created_at`, d.service, sealed, user, time.Now().Unix())
@@ -232,10 +234,18 @@ func (e *Explorer) enable(ctx context.Context, actor actions.Actor, ref string) 
 		return err
 	}
 	_, refused, err := e.account(ctx, d, password)
-	// Only a refusal takes the record away: after any other failure the account may be there.
-	if refused {
+	// Only a refusal takes the record back: after any other failure the account may be there.
+	// An account of before may still be there after a refusal, so its record stays.
+	if err == nil || refused {
+		q, args := `UPDATE databases SET reader_kept = 0 WHERE service_id = ?`, []any{d.service}
+		switch {
+		case refused && before == nil:
+			q = `DELETE FROM database_readers WHERE service_id = ?`
+		case refused:
+			q, args = `UPDATE database_readers SET password_enc = ? WHERE service_id = ?`, []any{before, d.service}
+		}
 		if werr := e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `DELETE FROM database_readers WHERE service_id = ?`, d.service)
+			_, err := tx.ExecContext(ctx, q, args...)
 			return err
 		}); werr != nil {
 			return werr
