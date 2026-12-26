@@ -106,6 +106,7 @@ func (rc *Reconciler) cleanSpares(p *pass, ids []int64) {
 	// and another server's row would be forgotten on this one's word.
 	clean := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return p.svcs[id] == nil || p.unrecorded[id] })
 	if err := CleanSpares(p.ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, clean, mounted, rc.cfg.Log); err != nil {
+		rc.leftOpen("cleaning up after failed restores")
 		rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", agent.CleanText(err.Error(), 200))
 	}
 }
@@ -338,7 +339,12 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 	unlock, ok := rc.cfg.Locks.TryLock(service)
 	if !ok {
 		rc.lateBusy(service)
-		return nil // another job holds it: that job's own resync follows
+		// Another job holds it: that job's own resync follows. On an enrolled server the
+		// holder can be the sync, with an older list, so it is looked at once more.
+		if rc.cfg.Server != "" {
+			rc.leftOpen("settling an app that was busy")
+		}
+		return nil
 	}
 	if rc.cfg.Server == "" { // deferred first, so it runs when the lock is free again
 		defer func() {
@@ -371,6 +377,8 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		default:
+			rc.leftOpen("applying the app routes")
+			rc.retryLater(service)
 			rc.cfg.Log.Warn("the app routes could not be applied after a service resync; nothing is removed or started yet", "service", service, "err", err.Error())
 		}
 	} else {
@@ -492,8 +500,14 @@ func (p *pass) finishLocked(sv *rsvc) {
 		// A job is running in the database although its lock was free (it was picked
 		// and has not taken the lock yet): only older attempts are orphans, and nothing is started.
 		p.orphans(sv, mine, &busy)
+		// An enrolled server's job is settled by the job itself, while its row still says
+		// running: nothing else would look there again.
+		if rc.cfg.Server != "" && (p.startPending(sv, mine) || slices.ContainsFunc(mine, func(it *rcItem) bool { return !it.gone && it.deploy != sv.active })) {
+			rc.leftOpen("settling an app whose job is just ending")
+		}
 		return
 	}
+	defer rc.settled(sv.id)
 	if !p.orphans(sv, mine, nil) {
 		return // another version may still run: the active container is not started
 	}
@@ -642,6 +656,8 @@ func (p *pass) confirmRoutes(sv *rsvc) bool {
 	if err == nil || errors.Is(err, ErrRoutesNotReady) {
 		return true
 	}
+	rc.leftOpen("applying the app routes")
+	rc.retryLater(sv.id)
 	rc.cfg.Log.Warn("the proxy did not confirm the routes, so no container is removed yet", "service", sv.id, "err", err.Error())
 	return false
 }
@@ -676,6 +692,8 @@ func (p *pass) remove(it *rcItem, grace int) bool {
 	raw, _ := json.Marshal(RemoveContainerIn{Container: it.listed.ID, Service: it.svc, Deploy: it.deploy, Grace: grace})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionRemoveContainer, raw, actions.Options{}); err != nil {
 		p.noteErr(it.svc, err)
+		p.rc.leftOpen("removing an old container")
+		p.rc.retryLater(it.svc)
 		p.rc.cfg.Log.Warn("an orphan container could not be removed; the next resync tries again", "service", it.svc, "deploy", it.deploy, "err", agent.CleanText(err.Error(), 200))
 		return false
 	}
@@ -788,11 +806,11 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 }
 
 // helperRetryAfter is the first wait before a helper that could not be removed is tried again;
-// each next one is twice as long, up to ten times it (a variable so a test can shorten it).
+// each next one is twice as long, up to an hour (a variable so a test can shorten it).
 var helperRetryAfter = time.Minute
 
 func nextHelperRetry(last time.Duration) time.Duration {
-	return min(max(2*last, helperRetryAfter), 10*helperRetryAfter)
+	return min(max(2*last, helperRetryAfter), 60*helperRetryAfter)
 }
 
 // helperRetry is one service whose helper is stuck.
@@ -801,10 +819,20 @@ type helperRetry struct {
 	armed bool // a timer is running
 }
 
-// retryLater asks for another resync of a service whose helper is stuck: deploys and restarts
-// are refused meanwhile, so often no job would ask. One timer per service, only while it is
-// stuck.
+// retryLater asks for another resync of a service of this server with something that did not
+// work: a helper that is stuck (deploys and restarts are refused meanwhile, so often no job
+// would ask), a container that could not be removed or started. Nothing else asks while the
+// events stream stays up. One timer per service, only while it is stuck. An enrolled server is
+// synced again instead (ServerSync.Unsettled).
 func (rc *Reconciler) retryLater(service int64) {
+	if rc.cfg.Server == "" {
+		rc.Later(service, func() { rc.ResyncService(service) })
+	}
+}
+
+// Later runs do after the service's next wait (1 min, doubling to 10 min). While one wait
+// runs, a second do is dropped.
+func (rc *Reconciler) Later(service int64, do func()) {
 	rc.retryMu.Lock()
 	defer rc.retryMu.Unlock()
 	r := rc.retries[service]
@@ -823,19 +851,26 @@ func (rc *Reconciler) retryLater(service int64) {
 		rc.retryMu.Lock()
 		r.armed = false
 		rc.retryMu.Unlock()
-		rc.ResyncService(service)
+		do()
 	})
 }
 
-// helperWent forgets the waits of a service whose helpers are gone.
-func (rc *Reconciler) helperWent(service int64) {
+// settled forgets the waits of a service that was looked at and asked for no other look.
+func (rc *Reconciler) settled(service int64) {
 	rc.retryMu.Lock()
 	defer rc.retryMu.Unlock()
-	delete(rc.retries, service)
+	if r := rc.retries[service]; r != nil && !r.armed {
+		delete(rc.retries, service)
+	}
 }
 
 func (rc *Reconciler) routeAfterStart(ctx context.Context, c Container) {
-	rc.routeErr(rc.cfg.Routes.SetContainer(ctx, c))
+	err := rc.cfg.Routes.SetContainer(ctx, c)
+	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
+		rc.leftOpen("applying the app routes")
+		rc.retryLater(c.Service)
+	}
+	rc.routeErr(err)
 }
 
 // start runs reconciler.finish_deploy for the service's active deploy. blocked: nothing
@@ -843,6 +878,7 @@ func (rc *Reconciler) routeAfterStart(ctx context.Context, c Container) {
 func (p *pass) start(sv *rsvc) (ok, blocked bool) {
 	// Nothing is started beside a database helper that may have the data open (plan 0042).
 	if err := p.rc.cfg.Hooks.helpersGone(p.ctx, sv.id); err != nil {
+		p.rc.leftOpen("stopping an upgrade's helper")
 		p.rc.cfg.Log.Warn("an upgrade's helper could not be stopped; the service is not started", "service", sv.id, "err", agent.CleanText(err.Error(), 160))
 		if err := p.rc.cfg.DB.WriteTx(p.ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(p.ctx, `UPDATE services SET needs_attention = ? WHERE id = ? AND (needs_attention IS NULL OR needs_attention = ?)`,
@@ -855,10 +891,11 @@ func (p *pass) start(sv *rsvc) (ok, blocked bool) {
 		sv.attention = "" // the caller must not replace the flag just written
 		return false, true
 	}
-	p.rc.helperWent(sv.id)
 	raw, _ := json.Marshal(FinishDeployIn{Service: sv.id, Deploy: sv.active})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionFinishDeploy, raw, actions.Options{}); err != nil {
 		p.noteErr(sv.id, err)
+		p.rc.leftOpen("starting a stopped app")
+		p.rc.retryLater(sv.id)
 		p.rc.cfg.Log.Warn("a stopped container could not be started; the next resync tries again", "service", sv.id, "err", agent.CleanText(err.Error(), 200))
 		return false, false
 	}
@@ -994,6 +1031,13 @@ func (rc *Reconciler) serverSync(ctx context.Context, readOnly bool) (applied bo
 		}
 		p.settle(id)
 	}
+	// A job that settled its service since the list was read knows more than the list: the
+	// load keeps its entries, and it is settled once more below.
+	if rc.ended != nil {
+		for id := range rc.ended() {
+			p.skipped[id] = true
+		}
+	}
 	all := p.containers(0)
 	if rc.cfg.Proxy {
 		err = rc.cfg.Routes.Load(ctx, all, false, p.skipped)
@@ -1011,6 +1055,13 @@ func (rc *Reconciler) serverSync(ctx context.Context, readOnly bool) (applied bo
 		return false, nil
 	}
 	p.applied = true
+	if rc.ended != nil {
+		for id := range rc.ended() {
+			if err := rc.serviceResync(ctx, id); err != nil {
+				return false, err
+			}
+		}
+	}
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return false, ctx.Err()

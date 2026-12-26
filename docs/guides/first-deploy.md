@@ -124,7 +124,10 @@ What a file may hold is on [the support page](../compose-support.md). The rules 
 ## Next steps
 
 - **Roll back:** every deploy is a snapshot; **Roll back to #N** runs an earlier one again.
-- **API and AI clients:** create a token in Settings › Security › API tokens. Scripts use the [REST API](../api/openapi.json); AI clients use the read-only [MCP endpoint](mcp.md).
+- **API and AI clients:** create a token in Settings › Security › API tokens. Scripts use the [REST API](../api/openapi.json); AI clients use the [MCP endpoint](mcp.md): they read, and ask a person to approve a change.
+- **Look inside:** a [terminal in an app's container](terminal.md), a [shell on the server](server-shell.md), and the [data explorer](databases.md#looking-at-the-data) for a database.
+- **More than one server or app:** [add a server](add-a-server.md), [move an app](moving-apps.md), [build elsewhere](builds-elsewhere.md), [previews of pull requests](previews.md), [take over apps that already run](adopting.md).
+- **On your phone:** [alerts as notifications](phone-app.md).
 - **Updating the server:** [Safely update the server](safe-server-updates.md) (apt, Docker and restarts).
 - **Updating ServerDock:** Settings › Updates › **Update now**. `sudo serverdock update` on the server shows the update state.
 - **Restoring ServerDock itself:** state backups are copied to your S3 target; see [Restore from S3](restore-from-s3.md).

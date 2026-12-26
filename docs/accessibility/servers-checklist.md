@@ -33,7 +33,7 @@ A panel with `web-1` connected, `web-2` stopped and enrolled before, and one app
 | 19 | Overview, with `web-2` offline | One entry for the server, with a link "Open web-2" |
 | 20 | Zoom to 400%, or 320 px wide | Nothing above needs scrolling in two directions, except a table's own area |
 
-Part 2 (Docker on enrolled servers, moving an app, certificates) is added together with those screens.
+Docker on connected servers, moving an app and certificates are in the [Phase 2 checklist](phase2-screen-reader-checklist.md), parts 12 to 15.
 
 ## Results
 

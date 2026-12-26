@@ -363,6 +363,10 @@ func (rn *run) revert(f *failure) *failure {
 	f.appSafe = rn.appSafe(nil)
 	if rn.gap {
 		f.msg += "; the maintenance page is back"
+	} else if rn.snap.Move != 0 && rn.moveBack {
+		f.msg += "; the app stays on the server it was moved to"
+	} else if rn.snap.Move != 0 {
+		f.msg += "; the original app is kept" // the new app of a move or a copy never had a version
 	} else if rn.svc.hasActive {
 		f.msg += "; the previous version keeps serving"
 	} else {
@@ -418,6 +422,7 @@ func (rn *run) commitTx(ctx context.Context) error {
 			if err := rn.r.cfg.Hooks.MoveCommit(ctx, tx, rn.dataDeploy()); err != nil {
 				return err
 			}
+			pausePoint("move_commit:inside") // nothing of it is written yet
 		}
 		if rn.snap.Switch != nil { // checkData refused a data deploy without this hook
 			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,

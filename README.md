@@ -103,7 +103,10 @@ Phase 2, multi-server and builds, is under way. Remote servers are in v0.1.1. Bu
 - **Traffic:** Cloudflare DNS, wildcard domains and Tunnel, protection and a request log for each app.
 - **People and tools:** a second user, push to deploy from GitLab, Gitea and Bitbucket, more alert channels, and changes that an AI client asks for and you approve in the panel.
 
-Still planned: a web terminal, PR previews, builder servers, moving an app to another server, and an installable phone app. After that: light built-in AI (Phase 3), teams (Phase 4), and company scale (Phase 5).
+- **Builds and servers:** builder servers, Railpack, deploys from GitHub Actions, previews of pull requests, and moving an app to another server.
+- **Looking inside:** a web terminal, a shell on the server, a read-only data explorer, logs for AI clients if you allow it, and alerts on your phone.
+
+Much of this has not yet been tried against the real services or on real devices; the [roadmap](docs/roadmap.md) says what is open. After that: light built-in AI (Phase 3), teams (Phase 4), and company scale (Phase 5).
 
 ```mermaid
 flowchart LR
