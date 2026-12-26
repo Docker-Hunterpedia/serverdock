@@ -75,7 +75,7 @@ func (d *svcDeps) judgeDomains(ctx context.Context, q moveQuerier, service int64
 	for rows.Next() {
 		var x row
 		if err := rows.Scan(&x.name, &x.source, &x.challenge, &x.via, &x.managed, &x.unfinished, &x.stored, &x.site, &x.wait, &x.signed); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, nil, err
 		}
 		all = append(all, x)
@@ -194,7 +194,7 @@ func (d *svcDeps) coveredByMove(ctx context.Context, q moveQuerier, service int6
 		var name string
 		var dns bool
 		if err := rows.Scan(&name, &dns); err != nil {
-			rows.Close()
+			_ = rows.Close()
 			return nil, err
 		}
 		moving[name] = dns
@@ -317,7 +317,7 @@ func (r *Routes) moveNames(ctx context.Context, p *domainPart) error {
 		for held.Next() {
 			var n string
 			if err := held.Scan(&n); err != nil {
-				held.Close()
+				_ = held.Close()
 				return err
 			}
 			own[n] = true
