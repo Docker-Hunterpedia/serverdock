@@ -468,12 +468,13 @@ test('an own certificate that cannot go blocks the move, with the way out', asyn
 });
 
 test('after the switch the domains whose DNS has not changed are named', async ({ page, server, admin }) => {
-	await mockAction(page, 'moves.get', move('switched', { waiting_names: ['shop.example.com'] }));
+	await mockAction(page, 'moves.get', move('switched', { waiting_names: ['shop.example.com'], waiting_reason: 'shop.example.com: the DNS account refused the change' }));
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/moves/7`);
 	const card = page.getByTestId('move-waiting');
 	await expect(card).toContainText('not seen these domains lead to web-2 yet');
 	await expect(card.getByRole('listitem')).toHaveText(['shop.example.com']);
+	await expect(card.getByTestId('waiting-reason')).toHaveText('shop.example.com: the DNS account refused the change');
 	await expect(card).toContainText('neither of the two apps can be deleted');
 	await noSideways(page);
 	await expectNoAxeViolations(page, 'DNS still open');

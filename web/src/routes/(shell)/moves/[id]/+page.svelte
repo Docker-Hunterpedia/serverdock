@@ -212,6 +212,7 @@
 		<Card id="waiting" title="Still open: DNS" testid="move-waiting">
 			<p>ServerDock has not seen these domains lead to {went} yet:</p>
 			<ul>{#each move.waiting_names as n (n)}<li><code>{n}</code></li>{/each}</ul>
+			{#if move.waiting_reason}<p data-testid="waiting-reason">{move.waiting_reason}</p>{/if}
 			<p>Change each record that you made yourself. ServerDock changes the records it made. Visitors whose DNS still leads to {left} get the maintenance page there once that server is connected; until then the app may still answer there. A name whose record is yours leaves this list after 48 hours, changed or not: check it on the app's Domains page.</p>
 			<p>While a record that ServerDock made does not lead to {went}, neither of the two apps can be deleted.</p>
 			<p class="hint">ServerDock looks after the move, once a day and when you check a domain. Use Refresh to read this again.</p>
