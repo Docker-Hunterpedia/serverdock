@@ -210,7 +210,8 @@ COMMIT;`
 // The head, the columns, and the statement of the rows, which the database writes itself from
 // its catalogue (format's %I quotes every name) and psql runs with \gexec. The relation is
 // locked first and every later statement checks it again, so that what was checked is what is
-// read (a materialized view cannot be locked).
+// read (a materialized view takes no LOCK TABLE: preparing a statement on it holds it, and
+// plans nothing).
 //
 // A value is cut and measured in the database, and its text is made once. What it may cost
 // depends on its type, because a few stored bytes can be a very long text (a number is
@@ -218,12 +219,14 @@ COMMIT;`
 //   - text, json, xml: not over 1 MiB as stored, nor over 64 KiB that is stored compressed;
 //   - bytea: not over 1 MiB (only its head is unpacked);
 //   - types of fixed length: always;
-//   - arrays of those, jsonb and numeric[]: not over 1 MiB, nor over 8 KiB compressed; jsonb
-//     and numeric[] also hold no number of 1e100 or more, or with over 100 decimals;
+//   - arrays of those (of fixed length, or text), jsonb and numeric[]: not over 1 MiB, nor over
+//     8 KiB compressed, and an array not over 10,000 elements (NULLs are stored in a few
+//     bytes); jsonb and numeric[] also hold no number of 1e100 or more, or with over 100
+//     decimals;
 //   - everything else (composite, range, other arrays): not over 256 bytes, nor compressed.
 const pgRows = `BEGIN READ ONLY;
-SELECT pg_catalog.format('LOCK TABLE %I.%I IN ACCESS SHARE MODE', n.nspname, c.relname)
-FROM ` + pgFrom + ` WHERE ` + pgTable + ` AND c.relkind <> 'm'
+SELECT pg_catalog.format(CASE c.relkind WHEN 'm' THEN 'PREPARE sd_hold AS SELECT 1 FROM %I.%I' ELSE 'LOCK TABLE %I.%I IN ACCESS SHARE MODE' END, n.nspname, c.relname)
+FROM ` + pgFrom + ` WHERE ` + pgTable + `
 \gexec
 SELECT pg_catalog.json_build_object('head', 1, 'n', c.reltuples::bigint,
 	'columns', (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped),
@@ -244,9 +247,10 @@ SELECT pg_catalog.format('SELECT pg_catalog.array_to_json(ARRAY[%1$s]::json[]) F
 				WHEN 'bytea' THEN '1048576'
 				ELSE '1048576 OR pg_catalog.pg_column_compression(%1$I) IS NOT NULL AND pg_catalog.pg_column_size(%1$I) > ' ||
 					CASE k.kind WHEN 'text' THEN '65536' ELSE '8192' END END ||
+			CASE WHEN k.kind IN ('array', 'numerics') THEN ' OR pg_catalog.cardinality(%1$I) > 10000' ELSE '' END ||
 			CASE k.kind
 				WHEN 'jsonb' THEN $q$ OR EXISTS (SELECT 1 FROM pg_catalog.jsonb_path_query(%1$I, 'strict $.** ? (@.type() == "number")') AS sd(v) WHERE pg_catalog.abs(sd.v::numeric) >= 1e100 OR pg_catalog.scale(sd.v::numeric) > 100)$q$
-				WHEN 'numerics' THEN ' OR EXISTS (SELECT 1 FROM pg_catalog.unnest(%1$I) AS sd(v) WHERE pg_catalog.abs(sd.v) >= 1e100 OR pg_catalog.scale(sd.v) > 100)'
+				WHEN 'numerics' THEN ' OR EXISTS (SELECT 1 FROM pg_catalog.unnest(%1$I) AS sd(v) WHERE pg_catalog.abs(sd.v) >= 1e100 AND sd.v NOT IN (''NaN'', ''Infinity'', ''-Infinity'') OR pg_catalog.scale(sd.v) > 100)'
 				ELSE '' END ||
 			$q$ THEN pg_catalog.json_build_array('large', '', pg_catalog.pg_column_size(%1$I)) $q$ END ||
 		CASE k.kind WHEN 'bytea' THEN $q$ELSE pg_catalog.json_build_array('binary', pg_catalog.encode(pg_catalog.substring(%1$I, 1, 32), 'hex'), pg_catalog.octet_length(%1$I)) END$q$
@@ -260,7 +264,7 @@ SELECT pg_catalog.format('SELECT pg_catalog.array_to_json(ARRAY[%1$s]::json[]) F
 			WHEN t.oid = 'pg_catalog.numeric[]'::pg_catalog.regtype THEN 'numerics'
 			WHEN t.typlen > 0 THEN 'fixed'
 			WHEN t.typcategory = 'S' OR t.oid IN ('pg_catalog.json'::pg_catalog.regtype, 'pg_catalog.xml'::pg_catalog.regtype) THEN 'text'
-			WHEN t.typcategory = 'A' AND EXISTS (SELECT 1 FROM pg_catalog.pg_type el WHERE el.oid = t.typelem AND el.typlen > 0) THEN 'array'
+			WHEN t.typcategory = 'A' AND EXISTS (SELECT 1 FROM pg_catalog.pg_type el WHERE el.oid = t.typelem AND (el.typlen > 0 OR el.typcategory = 'S')) THEN 'array'
 			ELSE 'other' END AS kind
 		FROM y JOIN pg_catalog.pg_type t ON t.oid = y.oid WHERE t.typbasetype = 0) k),
 	n.nspname, c.relname,
@@ -275,7 +279,10 @@ COMMIT;`
 
 func (h *handlers) pgRead(ctx context.Context, a agentops.ExplorerReadArgs, res *agentops.ExplorerReadResult) error {
 	env := []string{"PGPASSWORD=" + a.Password.Get(),
-		"PGOPTIONS=-c statement_timeout=10000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=15000 -c default_transaction_read_only=on -c search_path=pg_catalog"}
+		"PGOPTIONS=-c statement_timeout=10000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=15000 -c default_transaction_read_only=on -c search_path=pg_catalog " +
+			// A read that is given up (a closed tab) ends in the database within a second, not at
+			// its time limit: until then it holds one of the two connections.
+			"-c client_connection_check_interval=1000"}
 	script, vars := pgTables, []string(nil)
 	if a.What == agentops.ExplorerRows {
 		script, vars = pgRows, []string{"s=" + a.Schema, "t=" + a.Table, "off=" + strconv.Itoa(a.Offset)}

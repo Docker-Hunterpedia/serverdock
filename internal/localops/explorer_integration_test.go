@@ -239,6 +239,9 @@ func explorerPostgres(t *testing.T, image string) {
 		t.Errorf("a view wrote %s rows", n)
 	}
 	// Rows the database's rules hide are not an empty table.
+	if p, err := read("rows", "public", "mv", 0); err != nil || len(p.Rows) != 2 {
+		t.Errorf("a materialized view: %d rows, %v", len(p.Rows), err)
+	}
 	for _, name := range []string{"hidden", "hidden_view"} {
 		if p, err := read("rows", "public", name, 0); err != nil || len(p.Rows) != 0 || !p.RowSecurity {
 			t.Errorf("%s: %d rows, rules %v, %v", name, len(p.Rows), p.RowSecurity, err)
@@ -384,17 +387,21 @@ func pgCancel(t *testing.T, r *rig, sql func(string) string) {
 			"what": "rows", "schema": "public", "table": "slow", "cursor": "0"})
 		_, err := r.h[agent.OpExplorerRead](ctx, raw, nil)
 		cancel()
-		if err == nil {
-			t.Fatal("the read was not cancelled")
+		var oe *agent.OpError
+		if err == nil || errors.As(err, &oe) && oe.Code == agent.CodeConflict {
+			t.Fatalf("the read was not cancelled: %v", err)
 		}
 	}
 	time.Sleep(2 * time.Second)
 	r.noClient(t, "psql")
-	// A statement that was given up runs on until the database's own time limit, and holds
-	// one of the reader's two connections until then.
-	until(t, "the reader's connections to end", func() bool {
-		return sql(`SELECT count(*) FROM pg_stat_activity WHERE usename = 'serverdock_reader'`) == "0"
-	})
+	// The database ends a statement that was given up within a second, well before its own
+	// time limit of 10 seconds.
+	for end := time.Now().Add(5 * time.Second); sql(`SELECT count(*) FROM pg_stat_activity WHERE usename = 'serverdock_reader'`) != "0"; time.Sleep(200 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Error("a statement that was given up still runs")
+			break
+		}
+	}
 	logs, err := exec.Command("docker", "logs", r.container).CombinedOutput()
 	if err != nil || strings.Contains(string(logs), "reinitializing") || sql(`SELECT pg_postmaster_start_time()`) != started {
 		t.Errorf("the database was restarted: %v", err)
@@ -534,11 +541,13 @@ func pgLongNumbers(t *testing.T, r *rig, sql func(string) string, read func(stri
 	}
 	const many = `(SELECT pg_catalog.jsonb_agg(1e131000::numeric) FROM pg_catalog.generate_series(1, 2000))`
 	sql(`CREATE DOMAIN doc AS jsonb; CREATE TYPE pair AS (a jsonb, n numeric);
-		CREATE TABLE numbers (a int PRIMARY KEY, j jsonb, d doc, c pair, ns numeric[], z jsonb, zn numeric[], p pair, rg numrange, n numeric, ok jsonb, list int[], words text[]);
+		CREATE TABLE numbers (a int PRIMARY KEY, j jsonb, d doc, c pair, ns numeric[], z jsonb, zn numeric[], p pair, rg numrange, n numeric, ok jsonb, list int[], words text[], tags varchar(20)[], nulls int[], nan numeric[]);
 		INSERT INTO numbers SELECT 1, ` + many + `, ` + many + `, ROW(` + many + `, 1)::pair,
 			(SELECT pg_catalog.array_agg(1e131000::numeric) FROM pg_catalog.generate_series(1, 2000)),
 			'[0e-16000]'::jsonb, ARRAY['0e-16000'::numeric], ROW('1'::jsonb, 1e131000)::pair, pg_catalog.numrange(1, 1e131000), 1e131000,
-			'{"a": [1, 2.5, 1e99]}'::jsonb, ARRAY[1, 2, 3], ARRAY['a', 'b'];`)
+			'{"a": [1, 2.5, 1e99]}'::jsonb, ARRAY[1, 2, 3], ARRAY['a', 'b'],
+			(SELECT pg_catalog.array_agg(('tag ' || g)::varchar(20)) FROM pg_catalog.generate_series(1, 100) g),
+			pg_catalog.array_fill(NULL::int, ARRAY[5000000]), ARRAY['NaN'::numeric, 'Infinity', 1.5];`)
 	const sample = `rm -f /tmp/sd_stop; max=0; n=0
 while [ ! -e /tmp/sd_stop ] && [ $n -lt 100000 ]; do
 	n=$((n+1))
@@ -571,7 +580,7 @@ done; echo $max`
 		t.Fatalf("%d rows: %v", len(got.Rows), err)
 	}
 	large, text := agentops.CellLarge, agentops.CellText
-	want := []string{text, large, large, large, large, large, large, text, text, text, text, text, text}
+	want := []string{text, large, large, large, large, large, large, text, text, text, text, text, text, text, large, text}
 	for i, c := range got.Rows[0] {
 		if c == nil || c.Kind != want[i] {
 			t.Errorf("column %s: %+v, want %s", got.Columns[i].Name, c, want[i])
@@ -721,19 +730,20 @@ func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
 		t.Fatalf("%+v %v", res, err)
 	}
 	shut()
-	// Made again in its place, and the old volume's helper removes it the same way.
+	// Made again in its place, and the old volume's helper removes it the same way. Its
+	// answer is a line of its own; what psql says of errors can arrive before or after it.
 	if err := r.account("postgres", "app", "app", "", true); err != nil {
 		t.Fatal(err)
 	}
 	if got := sql(`SELECT rolcanlogin::int FROM pg_authid WHERE rolname = 'serverdock_reader'`); got != "1" {
 		t.Errorf("can log in: %q", got)
 	}
-	if out, failed := r.sh(t, pgRemoveReader, "POSTGRES_USER=app"); failed || !strings.HasSuffix(strings.TrimSpace(out), "kept") {
+	if out, failed := r.sh(t, pgRemoveReader, "POSTGRES_USER=app"); failed || !slices.Contains(strings.Split(out, "\n"), "kept") {
 		t.Fatalf("the helper: %v %s", failed, out)
 	}
 	shut()
 	sql(`ALTER DATABASE closed ALLOW_CONNECTIONS true`)
-	if out, failed := r.sh(t, pgRemoveReader, "POSTGRES_USER=app"); failed || !strings.HasSuffix(strings.TrimSpace(out), "gone") {
+	if out, failed := r.sh(t, pgRemoveReader, "POSTGRES_USER=app"); failed || !slices.Contains(strings.Split(out, "\n"), "gone") {
 		t.Fatalf("the helper: %v %s", failed, out)
 	}
 	if roles() != "0" {
