@@ -7,7 +7,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { gzipSync, constants } from 'node:zlib';
 import { join, relative } from 'node:path';
-import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE } from './size-limits.mjs';
+import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE, FIRST_LOAD } from './size-limits.mjs';
 
 const root = process.env.SIZE_ROOT ?? new URL('../build', import.meta.url).pathname;
 
@@ -38,6 +38,10 @@ console.log(`js size: ${js.length} files, first load ${kb(firstLoad)} gzip, tota
 console.log(`css size: ${css.length} files, total ${kb(cssTotal)} gzip (baseline ${kb(CSS_BASELINE)} + ${kb(CSS_ALLOWANCE)})`);
 
 let failed = false;
+if (firstLoad > FIRST_LOAD) {
+	console.error(`js size: the first load is over its limit of ${kb(FIRST_LOAD)} by ${kb(firstLoad - FIRST_LOAD)}`);
+	failed = true;
+}
 if (total > BUDGET) {
 	console.error(`js size: over the budget by ${kb(total - BUDGET)}`);
 	failed = true;

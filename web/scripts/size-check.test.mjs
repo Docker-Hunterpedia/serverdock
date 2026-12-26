@@ -7,22 +7,24 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE, JS_TRACKS } from './size-limits.mjs';
+import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, FIRST_LOAD, JS_ALLOWANCE, JS_BASELINE, JS_TRACKS } from './size-limits.mjs';
 
 const script = new URL('./size-check.mjs', import.meta.url).pathname;
 
 // Random bytes do not compress, so n bytes of file are about n bytes of gzip.
-function fixtureBuild(jsBytes, cssBytes) {
+// preloadedBytes of a second script are in index.html's preloads: the first load.
+function fixtureBuild(jsBytes, cssBytes, preloadedBytes = 0) {
 	const dir = mkdtempSync(join(tmpdir(), 'size-check-'));
 	const imm = join(dir, '_app', 'immutable');
 	mkdirSync(imm, { recursive: true });
-	writeFileSync(join(dir, 'index.html'), '<!doctype html>');
+	writeFileSync(join(dir, 'index.html'), '<!doctype html><link rel="modulepreload" href="/_app/immutable/first.js">');
+	writeFileSync(join(imm, 'first.js'), randomBytes(preloadedBytes));
 	writeFileSync(join(imm, 'a.js'), randomBytes(jsBytes));
 	writeFileSync(join(imm, 'a.css'), randomBytes(cssBytes));
 	return dir;
 }
-function run(jsBytes, cssBytes) {
-	const dir = fixtureBuild(jsBytes, cssBytes);
+function run(jsBytes, cssBytes, preloadedBytes = 0) {
+	const dir = fixtureBuild(jsBytes, cssBytes, preloadedBytes);
 	try {
 		const r = spawnSync(process.execPath, [script], { env: { ...process.env, SIZE_ROOT: dir }, encoding: 'utf8' });
 		return { code: r.status, out: r.stdout + r.stderr };
@@ -51,6 +53,14 @@ test('a build over the CSS baseline allowance fails', () => {
 	const r = run(JS_BASELINE, CSS_BASELINE + CSS_ALLOWANCE + 2000);
 	assert.equal(r.code, 1, r.out);
 	assert.match(r.out, /css size: over the baseline allowance/);
+});
+
+test('a first load over its limit fails, although the total is inside its own', () => {
+	const over = run(0, CSS_BASELINE, FIRST_LOAD + 1000);
+	assert.equal(over.code, 1, over.out);
+	assert.match(over.out, /the first load is over its limit/);
+	const inside = run(0, CSS_BASELINE, FIRST_LOAD - 1000);
+	assert.equal(inside.code, 0, inside.out);
 });
 
 test('a build over the JS budget fails', () => {

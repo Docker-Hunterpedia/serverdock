@@ -77,6 +77,10 @@
 // 620 KB of ADR 0042), so that the later merges need no new number. Measured with the move and copy pages: 594.6 KB.
 export const BUDGET = 603_000;
 
+// The first load: the scripts index.html preloads, which every page needs before it shows anything. 50 KB gzip (ADR 0042
+// point 2; the footprint ceiling of plan 0042), measured 46.2 KB (2026-12-26).
+export const FIRST_LOAD = 50_000;
+
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
 
