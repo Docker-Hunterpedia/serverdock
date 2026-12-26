@@ -202,7 +202,7 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 	var from sql.NullInt64
 	err := q.QueryRowContext(ctx, `SELECT id, from_service_id, to_service_id, from_ref, to_ref, COALESCE(from_server, ''), COALESCE(to_server, ''),
 			COALESCE(from_instance, ''), COALESCE(from_cert_serial, ''), COALESCE(to_instance, ''), COALESCE(to_cert_serial, ''), from_deploy_id, COALESCE(up_at, '')
-		FROM app_moves WHERE mode = 'move' AND state = 'switched' AND (to_service_id = ?1 OR from_service_id = ?1) ORDER BY to_service_id = ?1 DESC, id DESC LIMIT 1`, service).
+		FROM app_moves WHERE mode = 'move' AND state = 'switched' AND (to_service_id = ?1 OR from_service_id = ?1) ORDER BY id DESC LIMIT 1`, service).
 		Scan(&m.id, &from, &to, &m.fromRef, &m.toRef, &m.fromServer, &m.toServer, &m.fromPin.instance, &m.fromPin.serial, &m.toPin.instance, &m.toPin.serial, &dep, &m.upAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, actions.Conflict("this app has not been moved, so there is nothing to go back to")
