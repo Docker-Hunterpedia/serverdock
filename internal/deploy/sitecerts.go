@@ -256,6 +256,9 @@ func (d *svcDeps) useInstalled(ctx context.Context, cur domainstore.Domain, serv
 	// The server holds it now: record that first, so that the next update of its proxy sends it
 	// even when the one below does not happen.
 	if err := d.DomainStore.DB.WriteTx(ctx, record); err != nil {
+		if errors.Is(err, domainstore.ErrDomainChanged) {
+			return none, actions.Conflict("%s was changed or removed meanwhile, so the new certificate is not used", cur.Name)
+		}
 		return none, actions.Unavailable(siteNotInUse + " ServerDock could not record it. Install the same chain again.")
 	}
 	d.resolveAlert("cert_expiring:" + cur.Name)

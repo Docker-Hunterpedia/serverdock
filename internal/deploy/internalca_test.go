@@ -3,8 +3,10 @@ package deploy
 import (
 	"context"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"slices"
@@ -15,6 +17,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 )
 
@@ -102,11 +106,13 @@ func TestInternalCA(t *testing.T) {
 	g.refused(t, "domains.add", m{"service": "shop/api", "name": "wiki.other.internal"}, "internal CA")
 	g.refused(t, "domains.add", m{"service": "shop/api", "name": host, "source": "automatic"}, "private name")
 	g.refused(t, "domains.add", m{"service": "shop/api", "name": host, "test_certs": true}, "private name")
+	g.refused(t, "domains.add", m{"service": "shop/api", "name": host, "challenge": "dns"}, "")
 	out := g.must(t, "domains.add", add).(DomainChangeOut)
 	if out.Domain.Source != "upload" {
 		t.Fatalf("%+v", out.Domain)
 	}
 	g.refused(t, "domains.use_automatic", m{"name": host}, "internal CA")
+	g.refused(t, "domains.set_via", m{"name": host, "via": "tunnel"}, "private")
 
 	got := g.must(t, "domains.use_internal_ca", m{"name": host}).(DomainChangeOut)
 	if !got.Applied || got.Domain.NotAfter == "" || !slices.Equal(lastUploaded(g), []string{host}) || !sites.Has(host) {
@@ -307,5 +313,106 @@ func TestInternalCAZonesAndThePanelsName(t *testing.T) {
 		if ca, err := g.ds.ZoneOverName(context.Background(), n); err != nil || ca != "home" {
 			t.Errorf("%q: %q %v", n, ca, err)
 		}
+	}
+}
+
+// What an admin chose while the server was signing stands.
+func TestInternalCADoesNotUndoAChoiceMadeMeanwhile(t *testing.T) {
+	const host = "wiki.example.org"
+	var meanwhile func()
+	g, _ := caRig(t, func(h map[string]agent.Handler) {
+		install := h[agent.OpSiteCertInstall]
+		h[agent.OpSiteCertInstall] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+			if meanwhile != nil {
+				meanwhile()
+			}
+			return install(ctx, raw, out)
+		}
+	})
+	g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"example.org"}})
+	g.must(t, "domains.add", m{"service": "shop/api", "name": host})
+	before, err := g.ds.Get(context.Background(), host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meanwhile = func() { mustExec(t, g.DB, `UPDATE domains SET cert_source = 'upload' WHERE name = ?`, host) }
+	g.refused(t, "domains.use_internal_ca", m{"name": host}, "changed or removed meanwhile")
+	if now, _ := g.ds.Get(context.Background(), host); now.CertSource != "upload" || before.CertSource != "acme" {
+		t.Fatal(before.CertSource, now.CertSource)
+	}
+	if c, ok, _ := g.ds.GetSiteCert(context.Background(), host); ok && c.State == "installed" {
+		t.Fatalf("recorded anyway: %+v", c)
+	}
+
+	// The certificate of the admin's own authority is recorded by the same rule.
+	for why, change := range map[string]func(*domainstore.Domain){
+		"removed and added again": func(d *domainstore.Domain) { d.ID++ },
+		"moved to another app":    func(d *domainstore.Domain) { d.ServiceID++ },
+		"another source":          func(d *domainstore.Domain) { d.CertSource = "acme" },
+		"another certificate":     func(d *domainstore.Domain) { d.CertificateID = 7 },
+		"removed":                 func(d *domainstore.Domain) { d.Name = "gone.example.org" },
+	} {
+		stale, err := g.ds.Get(context.Background(), host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		change(&stale)
+		err = g.DB.WriteTx(context.Background(), func(tx *sql.Tx) error {
+			return g.ds.UseSiteCertTx(context.Background(), tx, stale, "web1", &domains.SiteChain{})
+		})
+		if !errors.Is(err, domainstore.ErrDomainChanged) {
+			t.Error(why, err)
+		}
+	}
+}
+
+// Removing an authority keeps a signing request of the admin's own that still waits: its key
+// is on the server.
+func TestRemovingTheInternalCAKeepsAWaitingRequest(t *testing.T) {
+	g, _ := caRig(t)
+	const host = "wiki.example.org"
+	ca := g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"example.org"}}).(InternalCAOut)
+	g.must(t, "domains.add", m{"service": "shop/api", "name": host})
+	g.must(t, "domains.use_internal_ca", m{"name": host})
+	g.must(t, "domains.use_automatic", m{"name": host})
+	g.must(t, "certificates.site_request", m{"name": host})
+	g.must(t, "internal_ca.remove", m{"name": "home", "fingerprint": ca.Fingerprint, "removed_everywhere": true})
+	c, ok, err := g.ds.GetSiteCert(context.Background(), host)
+	if err != nil || !ok || c.State != "requested" || c.Source != domainstore.SiteOwn || c.Chain != "" {
+		t.Fatalf("%+v %v %v", c, ok, err)
+	}
+}
+
+// Another zone list may not leave out a name that the authority serves.
+func TestReplacingTheInternalCAKeepsItsNamesInside(t *testing.T) {
+	g, _ := caRig(t)
+	const host = "wiki.example.org"
+	g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"example.org"}})
+	g.must(t, "domains.add", m{"service": "shop/api", "name": host})
+	g.must(t, "domains.use_internal_ca", m{"name": host})
+	g.refused(t, "internal_ca.replace", m{"name": "next", "zones": []string{"corp.internal"}}, host+" is served with the internal CA")
+}
+
+// The alert of a server that no longer waits ends with the daily run.
+func TestInternalCAEndsTheAlertOfARevokedServer(t *testing.T) {
+	g, _ := caRig(t)
+	mustExec(t, g.DB, `INSERT INTO meta(key, value) VALUES ('internal_ca_signed:web1', ''), ('internal_ca_signed:gone', '')`)
+	var resolved []string
+	h := &Housekeeping{DB: g.DB, Resolve: func(k string) { resolved = append(resolved, k) }}
+	daily := func() []string {
+		resolved = nil
+		if _, err := h.internalCADaily(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(resolved)
+		return resolved
+	}
+	key := func(name string) string { return alerts.KindInternalCAConfirm + ":" + name }
+	if got := daily(); !slices.Equal(got, []string{key("gone")}) {
+		t.Fatal(got)
+	}
+	mustExec(t, g.DB, `UPDATE servers SET state = 'revoked', cert_serial = NULL, cert_sha256 = NULL, cert_not_after = NULL WHERE name = 'web1'`)
+	if got := daily(); !slices.Equal(got, []string{key("gone"), key("web1")}) {
+		t.Fatal(got)
 	}
 }
