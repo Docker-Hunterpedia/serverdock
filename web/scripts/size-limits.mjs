@@ -329,7 +329,7 @@ export const JS_TRACKS = {
 	// A lazily loaded route but for the check after a sign-in.
 	pushDevices: 4_200,
 	// Blocks 3 and 4 in one build take 0.8 KB more than their tracks, measured 589.4 KB in all.
-	mergedBlocks34: 2_900,
+	mergedBlocks34: 1_500,
 	// Plan 0046 G (the internal certificate authority's page and the confirmations on a domain and a server): measured
 	// 576.3 KB in all, 8.6 KB more; lazy route chunks, first load 45.6 KB.
 	internalCA: 8_600,
@@ -349,7 +349,10 @@ export const JS_TRACKS = {
 	// Plan 0047 C4, the data explorer page: the page, its cell component and the link to it, measured +6.1 KB (524.5 -> 530.6 KB)
 	// against the plan's estimate of 5 KB. A lazily loaded route.
 	// With what the reviews asked for (turning off asks first, the page locks while it switches): 530.8 KB, and 1 KB beside it.
-	explorerPage: 7_100
+	explorerPage: 7_100,
+	// Plan 0039 and w3/confirm (what a person confirms is what is sent: held forms, dialogs closed on leaving a page):
+	// measured 600.4 KB in all, 2.3 KB more; first load 46.2 KB.
+	confirmWhatIsSent: 2_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

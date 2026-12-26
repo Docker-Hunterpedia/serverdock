@@ -69,10 +69,10 @@ function announcerWithoutInlineStyle(): Plugin {
 // covers them). For the same files, gzip on the CI's x64 machines gives about 1 KB more than on an arm64 Mac: leave that much room
 // under the limit.
 //
-// src/lib/terminal and @xterm/ stay out of both groups (plan 0047): xterm.js loads only where a terminal is used.
+// src/lib/leave.ts and frozen.ts stay out too: the root layout imports them, and in the group they would put the whole shared
+// chunk in the first load (45.7 -> 134.7 KB).
 //
-// lib/frozen.ts and lib/leave.ts stay out too: the root layout imports them, and in the group they took the whole lib
-// chunk into the first load (45.8 -> 137.6 KB, measured at the merge of blocks 3 and 4).
+// src/lib/terminal and @xterm/ stay out of both groups (plan 0047): xterm.js loads only where a terminal is used.
 //
 // includeDependenciesRecursively
 // needs preserveEntrySignatures other than SvelteKit's 'strict'; 'allow-extension' lets a route
@@ -84,7 +84,7 @@ const clientChunks = {
 			groups: [
 				// The protection screens' modules (plan 0040): in a chunk of their own, so that the other signed-in pages do not load it.
 				{ name: 'guard', test: /\/src\/lib\/(Guard[A-Za-z]*\.svelte|guard(rules|form\.svelte)?\.ts|CfLookup\.svelte|Cut\.svelte)/, priority: 1, minShareCount: 2, includeDependenciesRecursively: false },
-				{ name: 'lib', test: /\/src\/lib\/(?!terminal\/|(?:frozen|leave)\.ts)/, minShareCount: 2, includeDependenciesRecursively: false },
+				{ name: 'lib', test: /\/src\/lib\/(?!terminal\/|(leave|frozen)\.ts)/, minShareCount: 2, includeDependenciesRecursively: false },
 				{ name: 'vendor', test: /\/node_modules\/(?!@xterm\/)(?!.*\/runtime\/client\/(payload|entry)\.js)/, minShareCount: 2, includeDependenciesRecursively: false }
 			]
 		}
