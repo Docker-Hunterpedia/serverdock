@@ -146,6 +146,29 @@ for (const reload of ['slow', 'failing'] as const) {
 	});
 }
 
+test('"Delete its DNS records" of a name that is enrolled again deletes nothing and reads the server again', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await signIn(page, server, admin);
+	await mockAction(page, 'servers.get', SERVER);
+	await mockAction(page, 'services.list', { services: [] });
+	await mockDomains(page, []);
+	await mockAction(page, 'dns.zones_list', zones());
+	await page.goto(`${server.baseURL}/servers/web-2`);
+	await mockAction(page, 'servers.revoke', { name: 'web-2', disconnected: true, dns_records: ['A shop.example.com 93.184.216.50'], dns_notice: 'These DNS records still point to the server.' });
+	await page.getByRole('button', { name: 'Revoke web-2' }).click();
+	await mockAction(page, 'servers.get', { ...SERVER, state: 'revoked', status: 'revoked', connected: false });
+	await page.getByRole('dialog', { name: 'Revoke web-2?' }).getByRole('button', { name: 'Revoke web-2' }).click();
+	const del = page.getByRole('button', { name: 'Delete its DNS records of web-2' });
+	await del.click();
+	// Somebody enrolled the name again meanwhile.
+	await mockAction(page, 'servers.get', SERVER);
+	await page.route('**/api/v1/actions/servers.revoke', (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify(refusal('not_revoked', 'web-2 is enrolled again')) }));
+	await page.getByRole('dialog', { name: 'Delete the DNS records of web-2?' }).getByRole('button', { name: 'Delete the records' }).click();
+	await expect(page.getByRole('alert')).toContainText('web-2 is enrolled again');
+	await expect(page.getByRole('button', { name: 'Revoke web-2' })).toBeVisible();
+	await expect(del).toHaveCount(0);
+});
+
 // Security review of round 2: a record changed outside ServerDock stays, so no dialog offers to delete it.
 test('Revoke and "Delete its DNS records" do not list a changed record as one that goes', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);

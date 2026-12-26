@@ -77,6 +77,32 @@ test('variables cannot be typed over while they are saved', async ({ page, serve
 	await expect(value).toHaveValue('one!');
 });
 
+test("a phone keyboard's composing does not get into a held form", async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	seedService(server, { project: 'shop', name: 'api' });
+	const save = gate();
+	let asked = false;
+	await page.route('**/api/v1/actions/services.env_set', async (r) => {
+		asked = true;
+		await save.wait;
+		return r.fulfill(json({ error: { code: 'conflict', message: 'not now' } }, 409));
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/environment`);
+	await page.getByRole('button', { name: 'Add variable' }).first().click();
+	await page.getByRole('textbox', { name: /^Name/ }).fill('MODE');
+	const value = page.getByRole('textbox', { name: /^Value/ });
+	await value.fill('old');
+	await page.getByRole('button', { name: 'Save variables' }).click();
+	await expect.poll(() => asked).toBe(true);
+	await value.focus();
+	await value.press('End');
+	const cdp = await page.context().newCDPSession(page);
+	await cdp.send('Input.imeSetComposition', { text: 'new', selectionStart: 3, selectionEnd: 3 });
+	await expect(value).toHaveValue('old');
+	save.open();
+});
+
 test('a poll of a domain that is setting up does not take back what is being chosen', async ({ page, server, admin }) => {
 	seedService(server, { project: 'shop', name: 'api' });
 	let reads = 0;

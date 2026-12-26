@@ -65,9 +65,50 @@ func TestPromoteAndRedeployTakeOnlyTheLiveDeploySeen(t *testing.T) {
 	wantConflictCode(t, promote(adminActor(), n+1), CodeLiveChanged)
 	wantConflictCode(t, promote(adminTok, n+1), CodeLiveChanged)
 	wantConflictCode(t, promote(adminActor(), 0), CodeLiveChanged) // a page that does not say
+	wantConflictCode(t, promote(adminTok, 0), CodeLiveChanged)     // an acknowledgement of no version
 	_, err := r.do(rigWrite, "services.redeploy", m{"service": "p-staging/web", "deploy": n + 1})
 	wantConflictCode(t, err, CodeLiveChanged)
 	if err := promote(adminActor(), n); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An environment's delete takes only the volumes its dialog listed, the detached ones too, and
+// a difference at any service leaves every service where it was.
+func TestEnvironmentDeleteTakesOnlyTheVolumesSeen(t *testing.T) {
+	g := newSvcRig(t, withJobs, func(d *ServiceDeps) { d.Box = testBox(t, 7) })
+	open(t, g.r)
+	g.create("shop", "web", nil)
+	g.create("shop", "worker", nil)
+	if _, err := g.newEnvironment(nil); err != nil {
+		t.Fatal(err)
+	}
+	volume := func(service, name string, detached any) {
+		mustExec(t, g.st, `INSERT INTO service_volumes(service_id, kind, name, target, read_only, detached_at, created_at)
+			SELECT s.id, 'volume', ?, '/' || ?, 0, ?, 'x' FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = 'shop-staging' AND s.name = ?`, name, name, detached, service)
+	}
+	volume("worker", "data", nil)
+	volume("worker", "old", "x")
+	del := func(volumes []string) error {
+		in := m{"project": "shop-staging", "services": []string{"web", "worker"}, "delete_volumes": true}
+		if volumes != nil {
+			in["volumes"] = volumes
+		}
+		raw, _ := json.Marshal(in)
+		_, err := g.reg.Invoke(context.Background(), adminActor(), "environments.delete", raw, actions.Options{Confirm: "shop-staging"})
+		return err
+	}
+	wantConflictCode(t, del(nil), CodeVolumesChanged)                     // a page that does not say
+	wantConflictCode(t, del([]string{}), CodeVolumesChanged)              // the second service's are missing
+	wantConflictCode(t, del([]string{"worker/data"}), CodeVolumesChanged) // the detached one
+	wantConflictCode(t, del([]string{"web/x", "worker/data", "worker/old"}), CodeVolumesChanged)
+	if n := countRows(t, g.st, "jobs"); n != 0 {
+		t.Fatalf("a refused delete queued %d jobs", n)
+	}
+	if err := del([]string{"worker/old", "worker/data"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(t, g.st, "jobs"); n != 2 {
+		t.Fatalf("%d jobs", n)
 	}
 }

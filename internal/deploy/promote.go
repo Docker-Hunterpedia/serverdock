@@ -22,8 +22,8 @@ const CodeOtherImage = "other_image"
 type PromoteIn struct {
 	From          string `json:"from" doc:"<project>/<service> whose live version is copied"`
 	To            string `json:"to" doc:"<project>/<service> that gets it"`
-	Deploy        int    `json:"deploy,omitempty" doc:"the number of the live deploy of from that you saw; when another version runs there now, nothing is promoted (409 live_changed). A signed-in person has to send it; a token that leaves it out promotes whatever runs there when the call arrives"`
-	AckOtherImage bool   `json:"ack_other_image,omitempty" doc:"needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now"`
+	Deploy        int    `json:"deploy,omitempty" doc:"the number of the live deploy of from that you saw; when another version runs there now, nothing is promoted (409 live_changed). A signed-in person has to send it, and so does everybody with ack_other_image; a token that leaves out both promotes whatever runs there when the call arrives"`
+	AckOtherImage bool   `json:"ack_other_image,omitempty" doc:"needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now. It agrees to the version the refusal named: send its number as deploy"`
 }
 
 // Validate implements actions.Validator.
@@ -77,8 +77,9 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 	if !from.activeDeploy.Valid {
 		return PromoteOut{}, actions.Conflict("%s has no live version to promote; deploy it first", in.From)
 	}
-	// A person confirms one version in a dialog: no other one is promoted for them.
-	if c.Actor.Kind() == actions.KindUser && in.Deploy == 0 {
+	// A person confirms one version in a dialog, and an acknowledgement agrees to the one version
+	// that was named: no other one is promoted for them.
+	if (c.Actor.Kind() == actions.KindUser || in.AckOtherImage) && in.Deploy == 0 {
 		return PromoteOut{}, actions.ConflictCode(CodeLiveChanged, "say which live deploy of %s you were shown (deploy), or reload the page: nothing was promoted", in.From)
 	}
 	if err := liveAsSeen(in.From, from, in.Deploy); err != nil {
@@ -132,7 +133,8 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 			return true, &actions.DeniedError{Reason: why + again + " promoting it needs an administrator"}
 		}
 		if !in.AckOtherImage {
-			return true, actions.ConflictCode(CodeOtherImage, "%s: promoting it may replace the program. Send ack_other_image to go on", why)
+			return true, actions.ConflictCode(CodeOtherImage, "%s: promoting it may replace the program. It would be deploy #%d of %s (%s). Send ack_other_image with deploy %d to go on",
+				why, from.activeNumber.Int64, in.From, live.ImageRef, from.activeNumber.Int64)
 		}
 		return true, nil
 	}

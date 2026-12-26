@@ -123,7 +123,7 @@ type ServiceDeleteIn struct {
 	// a refusal asks again. A volume that a container still uses is kept.
 	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted"`
 	// Volumes is what the caller was shown, so that delete_volumes takes no volume nobody saw.
-	Volumes []string `json:"volumes,omitempty" doc:"with delete_volumes: the names of the volumes you saw (services.get: volumes and detached_volumes); when the service has others now, nothing is deleted (409 volumes_changed). A signed-in person has to send it; a token that leaves it out deletes whatever volumes the service has when the delete runs"`
+	Volumes []string `json:"volumes,omitempty" doc:"with delete_volumes: the names of the volumes you saw (services.get: volumes and detached_volumes); when the service has others now, nothing is deleted (409 volumes_changed). A signed-in person has to send it; API tokens may not call this action at all"`
 	// Forget removes the service's rows of a REVOKED server without touching that server: its
 	// containers and volumes there are left as they are. Refused in any other state.
 	Forget bool `json:"forget,omitempty" doc:"for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay)"`

@@ -9664,6 +9664,8 @@ export interface components {
             project: string;
             /** @description the names of its services that you saw; with one more in the project nothing is deleted */
             services: string[];
+            /** @description needed with delete_volumes: every named volume you saw as <service name>/<volume name> (services.get: volumes and detached_volumes); an empty list when there is none. When it is left out, or a service has others now, nothing is deleted (409 volumes_changed) */
+            volumes?: string[];
         };
         EnvironmentsDeleteOutput: {
             project: string;
@@ -12497,7 +12499,7 @@ export interface components {
             keep_dns?: boolean;
             /** @description <project>/<service> */
             service: string;
-            /** @description with delete_volumes: the names of the volumes you saw (services.get: volumes and detached_volumes); when the service has others now, nothing is deleted (409 volumes_changed). A signed-in person has to send it; a token that leaves it out deletes whatever volumes the service has when the delete runs */
+            /** @description with delete_volumes: the names of the volumes you saw (services.get: volumes and detached_volumes); when the service has others now, nothing is deleted (409 volumes_changed). A signed-in person has to send it; API tokens may not call this action at all */
             volumes?: string[];
         };
         ServicesDeleteOutput: {
@@ -13418,9 +13420,9 @@ export interface components {
             }[];
         };
         ServicesPromoteInput: {
-            /** @description needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now */
+            /** @description needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now. It agrees to the version the refusal named: send its number as deploy */
             ack_other_image?: boolean;
-            /** @description the number of the live deploy of from that you saw; when another version runs there now, nothing is promoted (409 live_changed). A signed-in person has to send it; a token that leaves it out promotes whatever runs there when the call arrives */
+            /** @description the number of the live deploy of from that you saw; when another version runs there now, nothing is promoted (409 live_changed). A signed-in person has to send it, and so does everybody with ack_other_image; a token that leaves out both promotes whatever runs there when the call arrives */
             deploy?: number;
             /** @description <project>/<service> whose live version is copied */
             from: string;

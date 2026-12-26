@@ -10,6 +10,7 @@
 	import StatusIcon from './StatusIcon.svelte';
 	import { ApiError, Cancelled, runAction, signedOutReason, withStepUp } from './api';
 	import { copyText } from './copy';
+	import { holdWhile } from './leave';
 	import { sshCommand } from './servers';
 	import type { Registry } from './services';
 	import { absolute } from './time';
@@ -31,6 +32,10 @@
 	let errors: Record<string, string> = $state({});
 	let added: Added | undefined = $state();
 	let busy = $state(false);
+	holdWhile(
+		() => busy && !added,
+		() => (dlgStatus = 'Wait for the token: it is shown once.')
+	);
 	// How the command is shown: over SSH from a Linux machine with serverdock (the default), or typed on the server itself.
 	let how = $state('ssh');
 	let edge = $state(false);

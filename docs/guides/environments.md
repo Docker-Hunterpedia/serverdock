@@ -60,7 +60,7 @@ The program has a rule too. Rolling back to the service's **own** earlier build 
 
 ## Delete an environment
 
-Choose **Delete this environment…**, type the project's name and confirm with a fresh code. Volumes are kept unless you tick the box. Databases are deleted last. Production is not deleted this way.
+Choose **Delete this environment…**, type the project's name and confirm with a fresh code. Volumes are kept unless you tick the box; the dialog lists them, and if a service has others by then nothing is deleted and you are asked again. Databases are deleted last. Production is not deleted this way.
 
 - The delete is queued; services leave the page as each one finishes. Use **Refresh**.
 - If it stops halfway, the message lists what was queued. Delete again for the rest; what is already being deleted is left alone.
