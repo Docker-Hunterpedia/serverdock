@@ -60,6 +60,8 @@ test('from Settings: the plan as the server gives it, every tick, the typed name
 	await page.getByRole('button', { name: 'Show the plan' }).click();
 	const card = page.getByTestId('move-plan');
 	await expect(card).toContainText('The new app is shop-2/api.');
+	await expect(card).toContainText('Also handed over to the new app:');
+	await expect(card).not.toContainText('Secrets that go to');
 	await expect(card.getByTestId('move-goes')).toHaveText('the token for commit statuses (it comes back when you go back)');
 	await expect(card).toContainText('data: 3.2 GB');
 	await expect(card).toContainText('cache: ◌ size not read');
@@ -549,6 +551,7 @@ test('a copy: its own settings, plan, question and words; the original is not mo
 	await page.getByRole('button', { name: 'Show the plan' }).click();
 	const card = page.getByTestId('move-plan');
 	await expect(card.getByTestId('move-counts')).toHaveText('Variables: 3, of them secret: 1. Config files: 0.');
+	await expect(card).toContainText('Secrets that go to web-2, and what else holds some:');
 	await expect(card.getByTestId('move-goes')).toHaveText('API_KEY');
 	await expect(card.getByRole('checkbox', { name: /Keep the name/ })).toHaveCount(0);
 	await noSideways(page);
@@ -602,4 +605,22 @@ test('going back with the new server away: no maintenance page is promised, cove
 	await dialog.getByLabel('Type shop/api to confirm').fill('shop/api');
 	await dialog.getByRole('button', { name: 'Go back', exact: true }).click();
 	await expect.poll(() => sent).toEqual([{ service: 'shop/api', plan: 'b1', accept: ['server_away'], accept_names: ['other.example.com'] }]);
+});
+
+test('a lost answer speaks of what was sent, also when the choice was changed meanwhile', async ({ page, server, admin }) => {
+	await mockMoveForm(page);
+	await mockAction(page, 'moves.plan', plan({ can_copy: true, ticks: [] }));
+	let drop = () => {};
+	await page.route('**/api/v1/actions/moves.copy', (r) => void (drop = () => void r.abort()));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/move`);
+	await page.getByRole('radio', { name: 'Copy it there; this one keeps running' }).check();
+	await page.getByLabel('Server', { exact: true }).selectOption('web-2');
+	await page.getByRole('button', { name: 'Show the plan' }).click();
+	await page.getByRole('button', { name: 'Copy the app…' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Copy', exact: true }).click();
+	await expect(status(page)).toContainText('Asking for the copy…');
+	await page.getByRole('radio', { name: 'Move the app there' }).check();
+	drop();
+	await expect(alert(page)).toContainText('The copy may or may not have started');
 });

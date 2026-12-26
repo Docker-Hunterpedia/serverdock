@@ -31,6 +31,8 @@
 	/** False once a plan said that this ServerDock cannot copy. */
 	let canCopy = $state(true);
 	const copying = $derived(mode === 'copy');
+	/** What was last asked for: the radio buttons can be changed while the request runs. */
+	let sending: 'move' | 'copy' = 'move';
 	let ask: ConfirmDialog | undefined = $state();
 	let server = $state('');
 	let newProject = $state('');
@@ -59,7 +61,7 @@
 	const ctrl = new AbortController();
 
 	onMount(async () => {
-		setStepUpHandler(() => stepUp!.ask(`to ${mode} ${ref}`, copying ? 'Copy' : 'Move'));
+		setStepUpHandler(() => stepUp!.ask(`to ${sending} ${ref}`, sending === 'copy' ? 'Copy' : 'Move'));
 		try {
 			const [app, servers] = await Promise.all([getService(ref), listServers(ctrl.signal)]);
 			const here = app.server || 'local';
@@ -100,16 +102,16 @@
 		changed = '';
 	}
 
-	async function fail(e: unknown, prefix: string) {
+	async function fail(e: unknown, prefix: string, what: 'move' | 'copy' = mode) {
 		status = '';
 		if (e instanceof Cancelled) {
-			status = `Cancelled. Nothing was ${copying ? 'copied' : 'moved'}.`;
+			status = `Cancelled. Nothing was ${what === 'copy' ? 'copied' : 'moved'}.`;
 			return;
 		}
 		if (!(e instanceof ApiError)) throw e;
 		const msg = await mutationMessage(e);
 		if (msg === undefined) return;
-		alert = e.code === 'network' ? `The connection was lost. The ${mode} may or may not have started: open the app again to see.` : `${prefix}${msg}`;
+		alert = e.code === 'network' ? `The connection was lost. The ${what} may or may not have started: open the app again to see.` : `${prefix}${msg}`;
 		await tick();
 		alerts?.focus();
 	}
@@ -178,10 +180,11 @@
 			return;
 		}
 		tickError = '';
+		const what = planned.mode === 'copy' ? 'copy' : 'move';
 		const accept = ticks.map((t) => t.key);
 		const to = serverWord(plan.to);
 		let start: () => ReturnType<typeof startMove>;
-		if (planned.mode === 'copy') {
+		if (what === 'copy') {
 			const { mode: _, ...input } = planned;
 			const sent = { ...input, plan: plan.plan, accept };
 			const ok = await ask?.ask({
@@ -217,9 +220,10 @@
 			}
 			start = () => startMove(sent, asked.value);
 		}
+		sending = what;
 		busy = true;
 		alert = null;
-		status = `Asking for the ${mode}…`;
+		status = `Asking for the ${what}…`;
 		try {
 			const out = await start();
 			// Somebody who left the page is not taken back to it.
@@ -232,7 +236,7 @@
 				await readPlan();
 				// Said only when there is a plan below; otherwise the alert says why there is none.
 				if (plan) {
-					changed = `Nothing was ${copying ? 'copied' : 'moved'}: ${err.message}. The plan below was read again; read it and say yes again.`;
+					changed = `Nothing was ${what === 'copy' ? 'copied' : 'moved'}: ${err.message}. The plan below was read again; read it and say yes again.`;
 					status = '';
 					await tick();
 					changedNote?.focus();
@@ -240,7 +244,7 @@
 				}
 				if (alert) return;
 			}
-			await fail(err, copying ? 'Not copied: ' : 'Not moved: ');
+			await fail(err, what === 'copy' ? 'Not copied: ' : 'Not moved: ', what);
 		} finally {
 			busy = false;
 		}
@@ -316,7 +320,7 @@
 				<p>{namesAfter(!!planned?.keep_name, plan)}</p>
 				{#if plan.variables !== undefined}<p data-testid="move-counts">Variables: {plan.variables}, of them secret: {plan.secrets}. Config files: {plan.files}.</p>{/if}
 				{#if plan.goes?.length}
-					<p>Secrets that go to {serverWord(plan.to)}, and what else holds some:</p>
+					<p>{planned?.mode === 'copy' ? `Secrets that go to ${serverWord(plan.to)}, and what else holds some:` : 'Also handed over to the new app:'}</p>
 					<ul data-testid="move-goes">{#each plan.goes as g, i (i)}<li>{g}</li>{/each}</ul>
 				{/if}
 				{#if plan.image}<p>{plan.image}</p>{/if}
