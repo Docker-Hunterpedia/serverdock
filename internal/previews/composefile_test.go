@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
@@ -114,7 +115,7 @@ func TestComposeServiceNoLongerListed(t *testing.T) {
 	s.end("deploy", ok) // the added one
 	s.built(shaA)
 	s.settle()
-	if got := s.state(); got != "active" {
+	if got := s.state(); got != "active: no port of the server is published" {
 		t.Fatal(got, s.pending())
 	}
 	image := s.column("cache", "image_ref")
@@ -155,7 +156,7 @@ func TestComposeProjectServiceNoLongerListed(t *testing.T) {
 			s.settle()
 		}
 	}
-	if got := s.state(); got != "active: web: not in the project or its Compose file, and left as it is" || s.pending() != "" {
+	if got := s.state(); got != "active: web: no longer in the Compose file, and left as it is" || s.pending() != "" {
 		t.Fatal(got, s.pending())
 	}
 	if s.column("web", "env_version_id") != env {
@@ -389,5 +390,95 @@ func TestPreviewMemoryCountsAddedServices(t *testing.T) {
 	with := g.save(m{"compose_path": "compose.yaml"}).PreviewMemoryMB
 	if with != without+extraServices*defaultMemory {
 		t.Error(without, with)
+	}
+}
+
+// A service starts after those it names in depends_on run, and not at all when one fails.
+func TestComposeDependsOn(t *testing.T) {
+	const file = "services:\n  aaa: {image: nginx, depends_on: [bbb]}\n  bbb: {image: nginx, depends_on: [zzz]}\n  zzz: {image: nginx}\n"
+	start := func() *settleRig {
+		s := newSettleRig(t, nil)
+		s.exec(`UPDATE preview_settings SET compose_path = 'compose.yaml'`)
+		s.exec(`DELETE FROM services WHERE id = 1`)
+		s.serve("services:\n  one: {image: nginx}\n")
+		s.exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			SELECT 8, project_id, 'aaa', 'nginx', 'running', 60, 3, 'blue_green', 10, 10, 'x', 'x' FROM services WHERE id = 2`)
+		s.serve(file)
+		s.open()
+		s.apply(shaA)
+		s.end("deploy", ok) // the database
+		s.settle()
+		return s
+	}
+	s := start()
+	if got := s.pending() + "|" + s.state(); got != "deploy shop-pr-1/zzz|creating: bbb waits for zzz; aaa waits for bbb" {
+		t.Fatal(got)
+	}
+	s.end("deploy", ok)
+	s.settle()
+	if got := s.pending(); got != "deploy shop-pr-1/bbb" {
+		t.Fatal(got, s.state())
+	}
+	s.end("deploy", ok)
+	s.settle()
+	if got := s.pending(); got != "deploy shop-pr-1/aaa" {
+		t.Fatal(got, s.state())
+	}
+
+	s = start()
+	s.end("deploy", failed)
+	s.settle()
+	if got := s.pending() + "|" + s.state(); got != "|failed: zzz: the deploy failed" {
+		t.Error(got)
+	}
+}
+
+// Names without a value are said, never a value; a name with two values has none.
+func TestComposeVariablesWithoutAValue(t *testing.T) {
+	s := newSettleRig(t, nil)
+	s.exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		SELECT 8, project_id, 'api', 'nginx', 'running', 60, 3, 'blue_green', 10, 10, 'x', 'x' FROM services WHERE id = 2`)
+	s.save(m{"compose_path": "compose.yaml", "variables": []m{
+		{"service": "web", "name": "BOTH", "value": "sentinel-one", "secret": true},
+		{"service": "api", "name": "BOTH", "value": "sentinel-two", "secret": true},
+	}})
+	s.serve("services:\n  api: {image: nginx, environment: {GOT: \"${BOTH}\", URL: \"${API_URL}\"}}\n  web: {build: .}\n")
+	s.open()
+	s.apply(shaA)
+	s.end("deploy", ok) // the database
+	s.settle()
+	s.end("deploy", ok)
+	s.end("build", ok)
+	s.queueDeploy(s.id("web"), shaA)
+	s.end("deploy", ok)
+	s.settle()
+	if got := s.state(); got != "active: no value for API_URL, BOTH" {
+		t.Error(got, " ", s.pending())
+	}
+}
+
+// A service the file lists runs within the preview's limits, behind its login and at its
+// address, with the project's protection.
+func TestComposeServiceIsConfined(t *testing.T) {
+	s := newSettleRig(t, m{"login_user": "look", "login_password": "a-long-password-1", "memory_mb": 256, "cpus_milli": 250})
+	s.exec(`UPDATE preview_settings SET compose_path = 'compose.yaml'`)
+	s.exec(`UPDATE services SET no_new_privileges = 1 WHERE id = 1`)
+	s.serve("services:\n  web:\n    build: .\n    mem_limit: 4g\n    cpus: 4\n")
+	s.open()
+	s.apply(shaA)
+	got := s.text(`SELECT memory_mb || ' ' || cpus_milli || ' ' || no_new_privileges || ' ' ||
+		(SELECT group_concat(username) FROM site_logins l WHERE l.service_id = v.id) || ' ' ||
+		(SELECT COUNT(*) FROM domains d WHERE d.service_id = v.id) FROM services v WHERE id = ?`, s.id("web"))
+	if got != "256 250 1 look 1" {
+		t.Error(got, " ", s.state())
+	}
+}
+
+// Both folders of a build stay inside the repository.
+func TestComposeBuildPaths(t *testing.T) {
+	for _, b := range []compose.Build{{Context: "/etc"}, {Context: "../.."}, {Context: ".", Dockerfile: "../Dockerfile"}, {Context: ".", Dockerfile: "/Dockerfile"}} {
+		if c, d, err := buildPaths("deploy/compose.yaml", &b); err == nil {
+			t.Errorf("%+v: %q %q", b, c, d)
+		}
 	}
 }

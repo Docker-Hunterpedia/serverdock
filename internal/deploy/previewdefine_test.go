@@ -122,3 +122,57 @@ func TestDefinePreviewService(t *testing.T) {
 		t.Fatal(err, snap)
 	}
 }
+
+// A service of the file starts from a clean shape, within the install's limits; and once the
+// file no longer defines a service, the project's definition is whole again.
+func TestDefineAndRestorePreviewService(t *testing.T) {
+	b := newBuildRig(t)
+	b.createGit("web", nil)
+	g := b.svcRig
+	mustExec(t, g.st, `UPDATE services SET no_new_privileges = 1, run_json = '{"user":"10001"}' WHERE name = 'web'`)
+	mustExec(t, g.st, `UPDATE git_sources SET method = 'railpack', config_path = 'ops'`)
+	mustExec(t, g.st, `INSERT INTO projects(name, created_at) VALUES ('pr', 'x')`)
+	kit := &PreviewKit{d: b.e.svc}
+	ctx := context.Background()
+	num := func(q string, args ...any) (n int64) {
+		t.Helper()
+		if err := g.st.R.QueryRow(q, args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	project, base := num(`SELECT id FROM projects WHERE name = 'pr'`), num(`SELECT id FROM services WHERE name = 'web'`)
+	var id int64
+	tx := func(fn func(*sql.Tx) error) error { return g.st.WriteTx(ctx, fn) }
+	define := func(in PreviewService) error {
+		return tx(func(x *sql.Tx) (err error) {
+			id, err = kit.Define(ctx, x, project, base, in)
+			return err
+		})
+	}
+	if err := define(PreviewService{Name: "web", Image: "nginx:1", StopGraceS: -1}); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, g.st, `UPDATE services SET static_json = '{}', processes_json = '[{"name":"w"}]', run_json = '{"user":"0"}', no_new_privileges = 0 WHERE id = ?`, id)
+	if err := define(PreviewService{Name: "web", ContextDir: "app", Dockerfile: "Dockerfile", StopGraceS: -1}); err != nil {
+		t.Fatal(err)
+	}
+	if n := num(`SELECT static_json IS NULL AND processes_json IS NULL AND run_json IS NULL AND no_new_privileges = 1 FROM services WHERE id = ?`, id); n != 1 {
+		t.Error("the shape of before, or the project's protection is gone")
+	}
+	if err := tx(func(x *sql.Tx) error { return kit.Restore(ctx, x, id, base) }); err != nil {
+		t.Fatal(err)
+	}
+	if n := num(`SELECT s.run_json = '{"user":"10001"}' AND s.no_new_privileges = 1 AND g.method = 'railpack' AND g.config_path = 'ops' AND ifnull(g.context_dir, '') <> 'app'
+		FROM services s JOIN git_sources g ON g.service_id = s.id WHERE s.id = ?`, id); n != 1 {
+		t.Error("not the project's definition again")
+	}
+
+	// The install's limit on services counts here too.
+	mustExec(t, g.st, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) INSERT INTO services(project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		SELECT 1, 'fill' || i, 'nginx', 'tcp', 60, 3, 'blue_green', 10, 10, 'x', 'x' FROM n`, policy.MaxServices)
+	err := define(PreviewService{Name: "other", Image: "nginx:1", StopGraceS: -1})
+	if err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Error(err)
+	}
+}

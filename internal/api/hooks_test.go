@@ -89,11 +89,16 @@ func TestHookPreviewEventThatFailed(t *testing.T) {
 	}
 	// A refusal (the quota, a time in the future) does not get better by sending it again at
 	// once: it is answered as before.
-	for _, err := range []error{actions.Unavailable("too many pull request events; try again later"), actions.InvalidInput("the pull request's time is in the future")} {
+	for _, err := range []error{actions.RateLimited("too many pull request events; try again later"), actions.InvalidInput("the pull request's time is in the future")} {
 		fail.err = err
 		if rec := send(); rec.Code != 202 {
 			t.Errorf("%v: %d", err, rec.Code)
 		}
+	}
+	// ServerDock itself refusing changes, during its own update, is not such a refusal.
+	fail.err = actions.Unavailable(actions.ErrWritesClosed)
+	if rec := send(); rec.Code != 503 {
+		t.Errorf("while updating: %d", rec.Code)
 	}
 	forgot = 1
 	fail.err = nil

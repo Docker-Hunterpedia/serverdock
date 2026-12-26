@@ -116,7 +116,8 @@ func (s *Server) hookHandler(github bool) http.Handler {
 func refused(err error) bool {
 	var ue *actions.UserError
 	var de *actions.DeniedError
-	return errors.As(err, &ue) || errors.As(err, &de) || errors.Is(err, actions.ErrInvalidInput)
+	// "Unavailable" is not one: ServerDock was not able to, for instance while it updates.
+	return errors.As(err, &ue) && !errors.Is(err, actions.ErrUnavailable) || errors.As(err, &de) || errors.Is(err, actions.ErrInvalidInput)
 }
 
 // webhookErrorText is what a sender is told about a call that did not run: the

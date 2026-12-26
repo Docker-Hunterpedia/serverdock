@@ -45,18 +45,16 @@ func (s *settling) keptFile(want string) ([]byte, []string, error) {
 	return file, names, nil
 }
 
-// fileServices writes the services of the file into the preview's project. base are the
-// project's, listed the preview variables, databases the filled ones of each database.
-func (s *settling) fileServices(file []byte, base []baseService, listed map[string][]envVar, databases map[string][]deploy.PreviewVar) error {
-	// The preview variables are the only values the file is read with. A name that two
-	// services give two values has none.
+// fileValues are the only values the file is read with: the preview variables. A name that
+// two services give two values has none.
+func fileValues(listed map[string][]envVar, databases map[string][]deploy.PreviewVar, fork bool) []compose.Var {
 	values := map[string]compose.Var{}
 	twice := map[string]bool{}
 	for _, service := range slices.Sorted(maps.Keys(listed)) {
 		if databases[service] != nil {
 			continue
 		}
-		for _, v := range serviceVars(listed[service], databases, s.fork) {
+		for _, v := range serviceVars(listed[service], databases, fork) {
 			if had, ok := values[v.Name]; ok && had.Value != v.Value {
 				twice[v.Name] = true
 			}
@@ -66,7 +64,53 @@ func (s *settling) fileServices(file []byte, base []baseService, listed map[stri
 	for name := range twice {
 		delete(values, name)
 	}
-	stack, err := compose.LoadPreview(file, s.base, slices.Collect(maps.Values(values)))
+	return slices.Collect(maps.Values(values))
+}
+
+// readApplied reads the applied file again, for what each step needs of it: who depends on whom,
+// and what was left out of it, to be said (names only, never a value).
+func (s *settling) readApplied(file []byte, services []service) (*compose.Stack, []string, error) {
+	listed, err := (Deps{Box: s.p.Box}).openEnv(s.ctx, s.tx, s.baseID)
+	if err != nil {
+		return nil, nil, err
+	}
+	databases := map[string][]deploy.PreviewVar{}
+	for _, x := range services {
+		if x.engine == "" {
+			continue
+		}
+		own, err := s.p.Kit.Env(s.ctx, s.tx, x.id)
+		if err != nil {
+			return nil, nil, err
+		}
+		databases[x.name] = databaseVars(own, x.engine, listed[x.name], s.fork)
+	}
+	stack, err := compose.LoadPreview(file, s.base, fileValues(listed, databases, s.fork))
+	if err != nil {
+		return nil, nil, actions.Conflict("%v", err)
+	}
+	var unset []string
+	ports := false
+	for _, n := range stack.Notes {
+		if name, ok := strings.CutPrefix(n.Path, "variables."); ok {
+			unset = append(unset, name)
+		}
+		ports = ports || strings.Contains(n.Path, ".ports[")
+	}
+	var notes []string
+	if len(unset) > 0 {
+		notes = append(notes, "no value for "+strings.Join(unset, ", "))
+	}
+	if ports {
+		notes = append(notes, "no port of the server is published")
+	}
+	return stack, notes, nil
+}
+
+// fileServices writes the services of the file into the preview's project. base are the
+// project's, listed the preview variables, databases the filled ones of each database.
+func (s *settling) fileServices(file []byte, base []baseService, listed map[string][]envVar, databases map[string][]deploy.PreviewVar) error {
+	stack, err := compose.LoadPreview(file, s.base, fileValues(listed, databases, s.fork))
 	if err != nil {
 		return actions.Conflict("%v", err)
 	}

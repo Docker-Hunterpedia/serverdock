@@ -327,7 +327,11 @@
 			<p>This code is a stranger's. While it builds and runs it can reach:</p>
 			<ul>
 				<li>the preview variables that are not secret: {plain.length ? plain.join(', ') : 'none are set'};</li>
-				<li>the start commands of its services, copied from the project;</li>
+				{#if composed}
+					<li>the images and commands of its services, which the Compose file at this commit sets: its author chooses them, and a command runs in the app's own container;</li>
+				{:else}
+					<li>the start commands of its services, copied from the project;</li>
+				{/if}
 				<li>the other previews on that server, which run beside it;</li>
 				<li>the internet;</li>
 				<li>the local network of {where}, and its metadata address (169.254.169.254);</li>
