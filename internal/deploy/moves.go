@@ -180,7 +180,7 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 	if moveFree(name) {
 		return nil
 	}
-	if name == "services.delete" || name == "projects.delete" {
+	if name == "services.delete" || name == "projects.delete" || name == "environments.delete" {
 		ids, err := d.actionServices(ctx, name, in)
 		if err != nil {
 			return err
@@ -390,13 +390,13 @@ func SettleLostMoves(ctx context.Context, db *store.Store, del MoveDeleter, log 
 func registerMoveActions(r *actions.Registry, d *svcDeps) {
 	if d.Hooks != nil {
 		// The records and the old servers' pages: after a job of a move and after a resync.
-		d.Hooks.MoveSettle = d.settleDomains
+		d.Hooks.MoveSettle = d.afterMoveSync
 		prev := d.Hooks.Resynced
 		d.Hooks.Resynced = func(ctx context.Context) {
 			if prev != nil {
 				prev(ctx)
 			}
-			d.settleDomains(ctx)
+			d.afterMoveSync(ctx)
 		}
 	}
 	if e := d.Builds; e != nil {

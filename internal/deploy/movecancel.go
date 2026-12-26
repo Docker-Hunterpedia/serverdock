@@ -51,22 +51,27 @@ const appMoveColumns = `m.id, m.mode, COALESCE(fp.name || '/' || f.name, ''), CO
 			WHEN f.active_deploy_id IS NOT NULL THEN 'from' WHEN t.active_deploy_id IS NOT NULL THEN 'to' ELSE '' END,
 		m.from_ref, m.to_ref, COALESCE(m.from_server, 'local'), COALESCE(m.to_server, 'local'), m.state, m.step,
 		COALESCE(m.reason_code, ''), COALESCE(m.reason, ''), m.created_at, COALESCE(m.stopped_at, ''), COALESCE(m.up_at, ''), COALESCE(m.raw_bytes, 0),
-		(SELECT json_group_array(value) FROM json_each(m.choices_json, '$.domains') WHERE m.state IN ('switched', 'returned')
-			AND value NOT IN (SELECT value FROM json_each(m.choices_json, '$.left'))
-			AND (m.finished_at > ?1 OR value IN (SELECT value FROM json_each(m.choices_json, '$.unpointed'))))
+		` + waitingColumns + `
 		FROM app_moves m LEFT JOIN services f ON f.id = m.from_service_id LEFT JOIN projects fp ON fp.id = f.project_id
 		LEFT JOIN services t ON t.id = m.to_service_id LEFT JOIN projects tp ON tp.id = t.project_id`
 
 func (m *AppMove) fields() []any {
 	return []any{&m.ID, &m.Mode, &m.From, &m.To, &m.FromID, &m.ToID, &m.Live, &m.FromWas, &m.ToWas, &m.FromServer, &m.ToServer,
-		&m.State, &m.Step, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes, &m.waiting}
+		&m.State, &m.Step, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes, &m.waiting, &m.WaitingReason}
 }
 
 // leavingSince is when a move must have ended at the latest for its names still to be listed
 // as waiting, pointed or not.
 func leavingSince() string { return jobs.FormatTime(time.Now().Add(-leavingFor)) }
 
-func (m *AppMove) readWaiting() error { return json.Unmarshal([]byte(m.waiting), &m.Waiting) }
+// readWaiting takes what fields() read of waiting_names; a reason is said only with one.
+func (m *AppMove) readWaiting() error {
+	err := json.Unmarshal([]byte(m.waiting), &m.Waiting)
+	if len(m.Waiting) == 0 {
+		m.WaitingReason = ""
+	}
+	return err
+}
 
 func (d *svcDeps) getMove(ctx context.Context, _ actions.Call, in MoveRefIn) (MoveGetOut, error) {
 	var out MoveGetOut

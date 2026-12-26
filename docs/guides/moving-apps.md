@@ -26,7 +26,7 @@ The exception is a server that still holds a usable certificate for the name, as
 
 **DNS check on a connected server.** It lets that server get certificates for every name below the checked one, and a server keeps a certificate even if the move fails. The move lists the names of apps on other servers that this covers, and you send the list back (`accept_names`).
 
-**DNS records.** ServerDock changes a record it made itself, after the new server answers the name. Enter the new server's address in Settings > DNS first. A record you made yourself is never touched: change it after the switch. The old server answers such a name until ServerDock sees the change, at most 48 hours. A name behind Cloudflare whose record is yours keeps the full 48 hours, because nothing shows when it changed.
+**DNS records.** ServerDock changes a record it made itself, after the new server answers the name. Enter the new server's address in Settings > DNS first. A record you made yourself is never touched: change it after the switch, then press Check on the domain. The old server answers such a name until ServerDock sees the change, at most 48 hours; its page is taken down at the next look after that, at the latest with the daily run. A name behind Cloudflare whose record is yours keeps the full 48 hours, because nothing shows when it changed.
 
 ServerDock looks at the records after the move, after a restart of its own server's apps, once a day, and when you check the domain. It has no timer of its own for this.
 
