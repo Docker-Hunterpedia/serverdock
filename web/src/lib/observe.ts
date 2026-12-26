@@ -23,6 +23,8 @@ export const ALERT_WORDS: Record<string, string> = {
 	high_cpu: 'High CPU',
 	disk_low: 'Disk space low',
 	cert_expiring: 'Certificate expiring',
+	internal_ca_ending: 'Internal CA ending',
+	internal_ca_confirm: 'Server to confirm for the internal CA',
 	cleanup_failed: 'Cleanup failed',
 	update_available: 'Update available',
 	auto_update: 'Auto-update',

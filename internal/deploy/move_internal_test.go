@@ -75,11 +75,6 @@ func (f *fakeOps) ServerInfo(context.Context) (agent.ServerInfoResult, json.RawM
 	return agent.ServerInfoResult{DockerRootFreeBytes: f.diskFree, DockerRootTotalBytes: f.diskTotal}, nil, nil
 }
 
-// sized gives one more volume of the old app a size that can be read.
-func (m *moveRig) sized(volume string) {
-	m.ops.volSizes = append(m.ops.volSizes, dockerapi.VolumeSize{Name: volumeName(instance, m.old, volume, ""), Size: 100, SizeKnown: true})
-}
-
 // deployed makes the old app's live version the one its saved settings give.
 func (m *moveRig) deployed(t *testing.T) {
 	t.Helper()
@@ -116,6 +111,7 @@ func (m *moveRig) plan(t *testing.T) MovePlanOut {
 }
 
 // move is moves.move as an admin with a fresh code and the typed name.
+// plannedOn, and planned, add to in the plan value that reading the plan now would give.
 func (m *moveRig) planned(plan, in string) string { return plannedOn(m.t, m.reg, plan, in) }
 
 func plannedOn(t *testing.T, reg *actions.Registry, plan, in string) string {
@@ -165,7 +161,9 @@ func TestMovePlanRefusals(t *testing.T) {
 		{`UPDATE services SET needs_attention = 'x'`, "attention"},
 		{`UPDATE services SET static_json = '{}'`, "static"},
 		{`INSERT INTO service_volumes(service_id, kind, name, host_path, target, created_at) VALUES (1, 'bind', NULL, '/srv/a', '/a', 'x')`, "folder of the server"},
-		{`INSERT INTO domains(name, kind, service_id, created_at) VALUES ('a.example.com', 'app', 1, 'x')`, "domains"},
+		{`INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES ('a.example.com', 'app', 1, 'upload', 'x')`, "a.example.com: its certificate's key"},
+		{`INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES ('*.example.com', 'app', 1, 'upload', 'x')`, "wildcard"},
+		{`INSERT INTO domains(name, kind, service_id, created_at, via) VALUES ('a.example.com', 'app', 1, 'x', 'tunnel')`, "tunnel"},
 		{`UPDATE deploys SET repo_digest = NULL`, "no registry digest"},
 		{`UPDATE deploys SET repo_digest = 'registry.example.net/other/thing@sha256:` + strings.Repeat("b", 64) + `'`, "is not of the app's image"},
 		{`UPDATE services SET active_deploy_id = NULL`, "not deployed"},
@@ -200,6 +198,11 @@ type moveOpsFake struct {
 	*fakeOps
 	vols map[string][]byte
 	cut  bool // the stream out ends early
+	// What a copy sees: how volumes were asked for, what changed while they were read, and
+	// what happens meanwhile.
+	asked   []agentops.VolumeOutArgs
+	changed int64
+	during  func()
 }
 
 func (f *moveOpsFake) VolumeOut(ctx context.Context, a agentops.VolumeOutArgs, consume func(io.Reader) error) (agentops.VolumeStreamResult, error) {
@@ -208,7 +211,11 @@ func (f *moveOpsFake) VolumeOut(ctx context.Context, a agentops.VolumeOutArgs, c
 	if f.cut {
 		b = b[:700]
 	}
-	return agentops.VolumeStreamResult{}, consume(bytes.NewReader(b))
+	f.asked = append(f.asked, a)
+	if f.during != nil {
+		f.during()
+	}
+	return agentops.VolumeStreamResult{Changed: f.changed}, consume(bytes.NewReader(b))
 }
 
 func (f *moveOpsFake) VolumeIn(ctx context.Context, a agentops.VolumeInArgs, produce func(io.Writer) error) (agentops.VolumeStreamResult, error) {
@@ -293,7 +300,7 @@ func TestMoveToTheSwitch(t *testing.T) {
 
 	// A stream that ends early ends the transfer, and the old volume is as it was.
 	src.cut = true
-	release, err := m.runner.moveTransfer(ctx, d)
+	release, err := m.runner.moveTransfer(ctx, d, nil)
 	release()
 	if err == nil {
 		t.Fatal("a cut copy arrived")
@@ -307,7 +314,7 @@ func TestMoveToTheSwitch(t *testing.T) {
 	}
 	mustExec(t, m.st, `UPDATE app_moves SET state = 'preparing', stopped_at = NULL`)
 	src.cut = false
-	release, err = m.runner.moveTransfer(ctx, d)
+	release, err = m.runner.moveTransfer(ctx, d, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +359,7 @@ func TestMoveRefusesAnotherMachine(t *testing.T) {
 	}
 	mustExec(t, m.st, `UPDATE servers SET cert_serial = '03'`)
 	d := DataDeploy{Job: out.Job, Service: newID, Snapshot: Snapshot{Move: out.Move}, on: m.runner}
-	release, err := m.runner.moveTransfer(context.Background(), d)
+	release, err := m.runner.moveTransfer(context.Background(), d, nil)
 	release()
 	if err == nil || !strings.Contains(err.Error(), "not the machine") || indexOf(m.ops.names(), "list:") >= 0 {
 		t.Fatal(err)
@@ -546,6 +553,18 @@ func TestMoveGetAndCancel(t *testing.T) {
 	}
 }
 
+// ended is what the scheduler's done hook does in the server, which this rig has none of.
+func (m *moveRig) ended(t *testing.T) {
+	t.Helper()
+	var job int64
+	if err := m.st.R.QueryRow(`SELECT job_id FROM app_moves`).Scan(&job); err != nil {
+		t.Fatal(err)
+	}
+	if err := SettleMoves(context.Background(), m.st, m.sched, job, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // A queued move whose person's jobs are cancelled (the session ended, the account was
 // removed) has failed at once, not only at the next start: its job never runs.
 func TestQueuedMoveEndsWithItsPersonsJobs(t *testing.T) {
@@ -562,12 +581,53 @@ func TestQueuedMoveEndsWithItsPersonsJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	after()
+	m.ended(t)
 	var state string
 	if err := m.st.R.QueryRow(`SELECT state FROM app_moves`).Scan(&state); err != nil || state != "failed" {
 		t.Fatal(state, err)
 	}
 	if err := mayRunMove(ctx, m.st.R, m.old, 0); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A sign-out everywhere, or a revoke of one session, ends a queued move as well.
+func TestQueuedMoveEndsWithItsRevokedSession(t *testing.T) {
+	for name, revoke := range map[string]func(m *moveRig) error{
+		"in the revoke's transaction": func(m *moveRig) error {
+			var after func()
+			err := m.st.WriteTx(context.Background(), func(tx *sql.Tx) (err error) {
+				after, err = m.sched.CancelSessionJobsTx(context.Background(), tx, []string{"sess-m"}, "revoked")
+				return err
+			})
+			if err == nil {
+				after()
+			}
+			return err
+		},
+		"on its own": func(m *moveRig) error {
+			_, err := m.sched.CancelSessionJobs(context.Background(), []string{"sess-m"}, "revoked")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMoveRig(t)
+			mustExec(t, m.st, `INSERT OR IGNORE INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`)
+			mustExec(t, m.st, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
+				VALUES (x'01', 'sess-m', 1, 1, 1, 9, 9, 9, 'ip', 'ua')`)
+			sess := actions.UserSessionActor("1", "sess-m", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+			if _, err := m.reg.Invoke(context.Background(), sess, "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := revoke(m); err != nil {
+				t.Fatal(err)
+			}
+			m.ended(t)
+			var state string
+			if err := m.st.R.QueryRow(`SELECT state FROM app_moves`).Scan(&state); err != nil || state != "failed" {
+				t.Fatal(state, err)
+			}
+		})
 	}
 }
 
@@ -643,5 +703,135 @@ func TestMovePlanByThePinnedDigest(t *testing.T) {
 	out := m.plan(t)
 	if !out.Ready || len(out.Ticks) != 0 || !strings.Contains(out.Image, strings.Repeat("c", 64)) {
 		t.Fatalf("%+v", out)
+	}
+}
+
+// Docker goes on past a file it cannot read: less than half of the measured size stops the
+// move before the new app starts, unless the person accepted that on a new try.
+func TestMoveStopsWhenLessThanHalfArrives(t *testing.T) {
+	for name, c := range map[string]struct {
+		size    int64
+		accept  string
+		refused bool
+	}{
+		"all of it":        {8, ``, false},
+		"a part":           {64 << 20, ``, true},
+		"too small to say": {1 << 20, ``, false},
+		"accepted":         {64 << 20, `,"accept":["less_arrived"]`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMoveRig(t)
+			m.ops.volSizes[0].Size = c.size
+			res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"`+c.accept+`}`)), actions.Options{Confirm: "p/web"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := res.Out.(MoveOut)
+			var newID int64
+			if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves WHERE id = ?`, out.Move).Scan(&newID); err != nil {
+				t.Fatal(err)
+			}
+			mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+			src := &moveOpsFake{fakeOps: m.ops, vols: map[string][]byte{volumeName(instance, m.old, "data", ""): volumeTar()}}
+			m.runner.cfg.Ops = src
+			dst := &moveOpsFake{fakeOps: newFakeOps(), vols: map[string][]byte{}}
+			dst.diskFree, dst.diskTotal = 100<<30, 200<<30
+			other := &Runner{cfg: m.runner.cfg}
+			other.cfg.Ops, other.cfg.Instance = dst, "bbbbbbbbbbbbbbbb"
+			release, err := m.runner.cfg.Hooks.MoveTransfer(context.Background(), DataDeploy{Job: out.Job, Service: newID, Snapshot: Snapshot{Move: out.Move}, ImageID: testImageID, on: other})
+			release()
+			if (err != nil) != c.refused || c.refused && !strings.Contains(err.Error(), "only 5 bytes arrived of the 67108864") {
+				t.Fatal(err)
+			}
+			// Only after such an end does the next plan offer to take what arrives.
+			mustExec(t, m.st, `UPDATE app_moves SET state = 'failed'`)
+			mustExec(t, m.st, `UPDATE jobs SET state = 'failed'`)
+			offered := slices.ContainsFunc(m.plan(t).Ticks, func(k MoveTick) bool { return k.Key == tickLess })
+			if offered != c.refused {
+				t.Fatal("offered", offered)
+			}
+		})
+	}
+}
+
+// endsFirst is a queue whose job ends between being read and being cancelled.
+type endsFirst struct {
+	DeployQueue
+	end func()
+}
+
+func (q endsFirst) CancelDeploy(context.Context, int64, string, []string) (string, error) {
+	q.end()
+	return "", jobs.ErrNotCancellable
+}
+
+// moves.cancel never says "cancelled" of a move that switched, or went back, meanwhile.
+func TestCancelOfAMoveThatEndedMeanwhile(t *testing.T) {
+	for _, c := range []struct{ was, became, want string }{
+		{"running", "switched", "use Go back"},
+		{"returning", "returned", "gone back already"},
+		{"returning", "switched", ""}, // the way back ended without going back
+	} {
+		m := newMoveRig(t)
+		if _, err := m.move(); err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, m.st, `UPDATE app_moves SET state = '`+c.was+`'`)
+		d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st, Jobs: endsFirst{m.sched, func() {
+			mustExec(t, m.st, `UPDATE app_moves SET state = '`+c.became+`'`)
+		}}}}
+		out, err := d.cancelMove(context.Background(), actions.Call{}, MoveRefIn{Move: 1})
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Error(c.was, c.became, out, err)
+		}
+	}
+}
+
+// A push that arrives while the app is being moved is noted on the move and shown on both
+// apps until the next deploy.
+func TestPushDuringAMoveIsShown(t *testing.T) {
+	ctx := context.Background()
+	m := newMoveRig(t)
+	shown := func(ref string) string {
+		t.Helper()
+		res, err := m.reg.Invoke(ctx, adminActor(), "services.get", []byte(`{"service":"`+ref+`"}`), actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Out.(ServiceOut).PushMissedAt
+	}
+	mustExec(t, m.st, `UPDATE deploys SET created_at = '2000-01-01T00:00:00.000Z'`)
+	if err := NotePushMissed(ctx, m.st, "p/web", time.Now()); err != nil || shown("p/web") != "" {
+		t.Fatal(err, "noted without a move")
+	}
+	if _, err := m.move(); err != nil {
+		t.Fatal(err)
+	}
+	if err := NotePushMissed(ctx, m.st, "p/web", time.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if shown("p/web") == "" || shown("p-2/web") == "" {
+		t.Fatal("not shown")
+	}
+	mustExec(t, m.st, `UPDATE deploys SET created_at = '2999-01-01T00:00:00.000Z' WHERE service_id = 1`)
+	if shown("p/web") != "" || shown("p-2/web") == "" {
+		t.Fatal("not cleared by a deploy")
+	}
+}
+
+// The other apps of a project follow one that moved also after its old app was deleted,
+// which is the usual next step.
+func TestMoveTargetAfterTheOldAppWasDeleted(t *testing.T) {
+	m := newMoveRig(t)
+	m.switched(t)
+	mustExec(t, m.st, `INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at)
+		SELECT 61, project_id, 'api', image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at FROM services WHERE id = ?`, m.old)
+	mustExec(t, m.st, `DELETE FROM services WHERE id = ?`, m.old)
+	got, err := m.invoke(adminActor(), "moves.plan", MoveIn{Service: "p/api", Server: "web2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := got.(MovePlanOut); p.Project != "p-2" || slices.ContainsFunc(p.Blocks, func(b string) bool { return strings.Contains(b, "already exists") }) {
+		t.Fatal(p.Project, p.Blocks)
 	}
 }

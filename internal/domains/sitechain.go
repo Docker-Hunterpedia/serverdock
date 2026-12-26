@@ -9,11 +9,9 @@ import (
 
 // SiteChain is a chain that was signed for a key made on a server (plan 0046 D).
 type SiteChain struct {
-	PEM       []byte // the leaf first, re-encoded
-	SHA256    string // of the leaf
-	Issuer    string
-	NotBefore time.Time
-	NotAfter  time.Time
+	PEM      []byte // the leaf first, re-encoded
+	SHA256   string // of the leaf
+	NotAfter time.Time
 }
 
 // CheckSiteChain checks the pasted certificate for exactly the name host: certificates only,
@@ -44,7 +42,7 @@ func CheckSiteChain(host string, chainPEM []byte, now time.Time) (*SiteChain, er
 	if len(out) > MaxChainPEM {
 		return nil, refuse(CodeChainTooLarge, "The certificate chain is too large (the limit is %d KiB).", MaxChainPEM>>10)
 	}
-	return &SiteChain{PEM: out, SHA256: fingerprint(leaf), Issuer: issuerName(leaf), NotBefore: leaf.NotBefore.UTC(), NotAfter: leaf.NotAfter.UTC()}, nil
+	return &SiteChain{PEM: out, SHA256: fingerprint(leaf), NotAfter: leaf.NotAfter.UTC()}, nil
 }
 
 // IssuerOf is the issuer of a chain's first certificate as it is shown, "" when it cannot
@@ -89,4 +87,13 @@ func LeafNames(chainPEM []byte) []string {
 		names[i] = n[:min(len(n), maxShownName)]
 	}
 	return names
+}
+
+// FingerprintOf is the SHA-256 of a chain's first certificate, "" when it cannot be read.
+func FingerprintOf(chainPEM []byte) string {
+	certs, err := parseChain(chainPEM)
+	if err != nil {
+		return ""
+	}
+	return fingerprint(certs[0])
 }

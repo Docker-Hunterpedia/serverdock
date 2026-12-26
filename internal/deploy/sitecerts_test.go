@@ -393,6 +393,26 @@ func TestSiteCertificateLostOnItsServer(t *testing.T) {
 	if err != nil || !ok || c.State != "failed" || c.Chain != "" || c.Reason == "" {
 		t.Fatalf("%+v %v", c, err)
 	}
+	// The site is down, and the page says that, not that a certificate waits to be uploaded.
+	listed, err := g.call("domains.list", m{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(listed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Domains []DomainOut `json:"domains"`
+	}
+	if err := json.Unmarshal(b, &list); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(list.Domains, func(d DomainOut) bool { return d.Name == host })
+	if i < 0 || list.Domains[i].State != "needs_action" || list.Domains[i].Code != "site_cert_failed" || list.Domains[i].Message == nil ||
+		list.Domains[i].Message.Happened != c.Reason || !strings.Contains(list.Domains[i].Message.ToDo, "new signing request") {
+		t.Fatalf("%s", b)
+	}
 	// The way out the row names: a new request and its certificate. The list is the one sent before the
 	// loss was known, and it must go out again.
 	lost.Store(false)
@@ -465,8 +485,36 @@ func TestSiteCertificateAfterANewEnrollment(t *testing.T) {
 			if newMachine {
 				want = "failed"
 			}
-			if err != nil || !ok || c.State != want || (c.Chain == "") != newMachine {
+			if err != nil || !ok || c.State != want || (c.Chain == "") != newMachine || (c.Reason != "") != newMachine {
 				t.Fatalf("%+v %v %v", c, ok, err)
+			}
+			// A request that waits when the server is enrolled again stays waiting; on a new machine the
+			// certificate signed for it is refused, and only then does the row say so.
+			const third = "third.example.org"
+			if _, err := g.call("domains.add", m{"service": "shop/api", "name": third}); err != nil {
+				t.Fatal(err)
+			}
+			out, err = g.call("certificates.site_request", m{"name": third})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if newMachine {
+				held.Store(proxy.OpenSiteCerts(t.TempDir(), log))
+			}
+			if _, err := g.call("domains.add", m{"service": "shop/api", "name": "fourth.example.org"}); err != nil {
+				t.Fatal(err)
+			}
+			if c, _, err := g.ds.GetSiteCert(context.Background(), third); err != nil || c.State != "requested" || c.Reason != "" {
+				t.Fatalf("a waiting request: %+v %v", c, err)
+			}
+			// The same machine still gets the first name; a new one does not, it holds nothing for it.
+			if slices.Contains(lastUploaded(g), host) == newMachine {
+				t.Fatal(lastUploaded(g))
+			}
+			_, err = g.call("certificates.site_install", m{"name": third, "chain_pem": signSite(t, out.(SiteCertRequestOut).CSR, time.Now(), nil)})
+			c, _, _ = g.ds.GetSiteCert(context.Background(), third)
+			if (err != nil) != newMachine || (c.State == "installed") == newMachine || (c.Reason != "") != newMachine {
+				t.Fatalf("installing it: %v %+v", err, c)
 			}
 		})
 	}

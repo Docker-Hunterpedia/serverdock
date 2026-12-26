@@ -67,6 +67,8 @@ serverdock agent --server 'wss://hub.example.com:7443/agent/connect' --ca-finger
 
 Settings › Servers shows it as **Connected**.
 
+To move an app between servers, see [Move an app to another server](moving-apps.md).
+
 ## Upgrade the agent
 
 **Upgrade the hub first, then the agents.** An older agent keeps working for what it can do.
@@ -87,6 +89,7 @@ Settings › Servers shows it as **Connected**.
 - Certificates last one year and **renew by themselves**: the hub checks once a day and, at 120 days or less (and not before), asks a connected agent for a new key pair, signs it and installs it. The private key never leaves the server. The server page shows the expiry, the last renewal and, when a renewal did not happen, why (busy, paused, failed).
 - **Renew certificate** on the server page renews at any time, not only when one is due, as long as the server is connected, idle and has a stable connection; otherwise it says why in plain words. It is not a way to rotate a key you think was stolen: for that, **revoke and enroll again**.
 - An expired certificate is never renewed (that would let a stolen key renew itself): enroll the server again with a new token.
+- Enrolling a server again keeps its domains’ certificates of your own authority: the server goes on using its old keys for certificates of your own authority. If it was taken over, revoke them there and make a new signing request.
 - A **takeover alert** (two live connections with one certificate, or a certificate that was replaced still in use) pauses renewals for that server for 24 hours. Treat it as a possible stolen key; if in doubt, revoke the server.
 - A new connection from a new address is shown on the page as information only.
 

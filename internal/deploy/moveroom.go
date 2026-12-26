@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -37,6 +39,25 @@ func (r *Runner) moveRoom(ctx context.Context, service int64, from, to string) M
 	dst, doneDst := r.pick(ctx, OfProject(to, to != ""))
 	defer doneDst()
 	return r.readRoom(ctx, service, src, dst)
+}
+
+// moveEngines is DataHooks.MoveEngines. It only words a warning: what cannot be asked
+// names nothing.
+func (r *Runner) moveEngines(ctx context.Context, deploy int64, from string) []string {
+	var image string
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT COALESCE(image_id, '') FROM deploys WHERE id = ?`, deploy).Scan(&image); err != nil || image == "" {
+		return nil
+	}
+	src, done := r.pick(ctx, OfProject(from, from != ""))
+	defer done()
+	if src.pickErr != nil {
+		return nil
+	}
+	info, err := src.cfg.Ops.ImageInspect(src.leaseCtx(ctx), image, true)
+	if err != nil {
+		return nil
+	}
+	return slices.Sorted(maps.Keys(info.Engines))
 }
 
 // readRoom asks src for the volumes' sizes and dst for its free space.
@@ -124,18 +145,24 @@ func roomBlocks(volumes []string, room MoveRoom, from, to string) []string {
 	return out
 }
 
-// roomForMove is the job's own look, before the transfer stage stops anything.
-func (r *Runner) roomForMove(ctx context.Context, d DataDeploy) error {
+// roomForMove is the job's own look, before the transfer stage stops anything. It answers the
+// sizes it read, which the transfer compares what arrives with.
+func (r *Runner) roomForMove(ctx context.Context, d DataDeploy) (map[string]int64, error) {
 	m, err := r.moveOfDeploy(ctx, r.cfg.DB.R, d, "preparing")
 	if err != nil {
-		return nil // a way back copies nothing, and the transfer says what else is wrong
+		return nil, nil // a way back copies nothing, and the transfer says what else is wrong
 	}
 	if err := samePins(ctx, r.cfg.DB.R, m); err != nil {
-		return err
+		return nil, err
+	}
+	if m.from != 0 {
+		if err := r.sameVolumes(ctx, m); err != nil {
+			return nil, err
+		}
 	}
 	vols, err := r.moveVolumes(ctx, m.from)
 	if err != nil || len(vols) == 0 {
-		return err
+		return nil, err
 	}
 	names := make([]string, len(vols))
 	for i, v := range vols {
@@ -143,8 +170,9 @@ func (r *Runner) roomForMove(ctx context.Context, d DataDeploy) error {
 	}
 	src, done := r.pick(ctx, OfProject(m.fromServer, m.fromServer != ""))
 	defer done()
-	if blocks := roomBlocks(names, r.readRoom(ctx, m.from, src, d.on), serverShown(m.fromServer), serverShown(m.toServer)); len(blocks) > 0 {
-		return actions.Conflict("%s", blocks[0])
+	room := r.readRoom(ctx, m.from, src, d.on)
+	if blocks := roomBlocks(names, room, serverShown(m.fromServer), serverShown(m.toServer)); len(blocks) > 0 {
+		return nil, actions.Conflict("%s", blocks[0])
 	}
-	return nil
+	return room.Sizes, nil
 }

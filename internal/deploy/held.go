@@ -50,6 +50,14 @@ var heldRules = map[string]heldRef{
 	// Plan 0046 D: they change which certificate the app's name is served with.
 	"certificates.site_request": heldDomain,
 	"certificates.site_install": heldDomain,
+	// Plan 0046 G.
+	"domains.use_internal_ca":     heldDomain,
+	"certificates.renew_internal": heldDomain,
+	"internal_ca.create":          heldNone,
+	"internal_ca.replace":         heldNone,
+	"internal_ca.remove":          heldNone,
+	"internal_ca.confirm_server":  heldNone,
+	"internal_ca.confirm":         heldNone,
 
 	"services.promote": heldNone, // "from" and "to" are services
 

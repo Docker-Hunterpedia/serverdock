@@ -22,15 +22,16 @@ func RecordMove(ctx context.Context, db *store.Store, log audit.Appender, job in
 	}
 	var id, from, to, bytes int64
 	var state, fromWas, toWas, fromNow, toNow, fromServer, toServer, reason, kind, actor string
+	var mode string
 	var back, swapped bool
 	err := db.R.QueryRowContext(ctx, `SELECT m.id, COALESCE(m.from_service_id, 0), COALESCE(m.to_service_id, 0), COALESCE(m.raw_bytes, 0), m.state,
 			m.from_ref, m.to_ref, COALESCE(fp.name || '/' || f.name, ''), COALESCE(tp.name || '/' || t.name, ''),
 			COALESCE(m.from_server, 'local'), COALESCE(m.to_server, 'local'), COALESCE(m.reason, ''), j.actor_kind, j.actor_id,
-			json_type(m.choices_json, '$.back') IS NOT NULL, m.swapped
+			json_type(m.choices_json, '$.back') IS NOT NULL, m.swapped, m.mode
 		FROM app_moves m JOIN jobs j ON j.id = m.job_id
 		LEFT JOIN services f ON f.id = m.from_service_id LEFT JOIN projects fp ON fp.id = f.project_id
 		LEFT JOIN services t ON t.id = m.to_service_id LEFT JOIN projects tp ON tp.id = t.project_id
-		WHERE m.job_id = ?`, job).Scan(&id, &from, &to, &bytes, &state, &fromWas, &toWas, &fromNow, &toNow, &fromServer, &toServer, &reason, &kind, &actor, &back, &swapped)
+		WHERE m.job_id = ?`, job).Scan(&id, &from, &to, &bytes, &state, &fromWas, &toWas, &fromNow, &toNow, &fromServer, &toServer, &reason, &kind, &actor, &back, &swapped, &mode)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -47,6 +48,8 @@ func RecordMove(ctx context.Context, db *store.Store, log audit.Appender, job in
 		action, result = "moves.back_failed", audit.ResultError
 	case state == "switched":
 		action = "moves.switched"
+	case state == "done" && mode == modeCopy:
+		action = "moves.copied"
 	case state == "returned":
 		action = "moves.returned"
 	case state == "failed":

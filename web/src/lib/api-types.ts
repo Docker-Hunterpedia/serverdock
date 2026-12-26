@@ -2044,6 +2044,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/domains.use_internal_ca": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Serve a domain with a certificate of the internal CA: its server makes a new key, which never leaves it, and ServerDock signs for that one name. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["domains.use_internal_ca"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/environments.create": {
         parameters: {
             query?: never;
@@ -2605,6 +2622,108 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/internal_ca.confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** After ServerDock was restored from a backup: confirm that the internal CA is still the authority your devices trust, and sign what is due or lost. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.confirm_server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept a server for the internal CA after it was enrolled again or ServerDock was restored: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.confirm_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a certificate authority for private names: a root, whose key is thrown away, and an issuer that can sign only server certificates for names inside the zones. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The internal certificate authorities: names, zones, dates and the root certificate to install on devices. */
+        post: operations["internal_ca.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a certificate authority that no domain uses, after its root was removed from every device. The name is typed to confirm; API tokens are always denied. */
+        post: operations["internal_ca.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a new certificate authority beside the present one, which then signs no more. Install the new root on the devices, switch the names, then remove the old root. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.replace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/investigate.changes": {
         parameters: {
             query?: never;
@@ -2854,6 +2973,23 @@ export interface paths {
         put?: never;
         /** Cancel a move, or a way back, before it has switched. The app that ran before goes on. */
         post: operations["moves.cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/moves.copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy an app to another server: a new app with its settings, variables and volumes, without domains, webhooks or switched-on jobs. The original keeps running. */
+        post: operations["moves.copy"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5548,7 +5684,7 @@ export interface components {
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, internal_ca_created, internal_ca_replaced, internal_ca_removed, internal_ca_server_confirmed, internal_ca_confirmed, internal_ca_used, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -5787,7 +5923,7 @@ export interface components {
                 first_at: string;
                 /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
                 handled: boolean;
-                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
+                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
@@ -6776,6 +6912,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -6971,6 +7109,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -8906,6 +9046,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -9197,6 +9339,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -9341,6 +9485,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -9449,6 +9595,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -9592,6 +9740,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -9733,6 +9883,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -9879,6 +10031,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -10021,6 +10175,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -10170,6 +10326,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -10311,6 +10469,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -10454,6 +10614,154 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description the names in the installed certificate, at most 100 */
+                    names?: string[];
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
+                /** @description automatic or upload */
+                source: string;
+                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                state: string;
+                /** @description uses Let's Encrypt's test service */
+                test_certs?: boolean;
+                /** @description the Unicode form, when it differs from the ASCII one */
+                unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
+            };
+            notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
+            warnings?: string[];
+        };
+        DomainsUseInternalCaInput: {
+            /** @description the domain */
+            name: string;
+            /** @description also when a signing request for your own authority is waiting: the certificate signed for it can then not be installed */
+            replace?: boolean;
+        };
+        DomainsUseInternalCaOutput: {
+            /** @description the proxy serves this change now */
+            applied: boolean;
+            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
+                cloudflare_origin?: boolean;
+                /** @description the row of the diagnostics table that explains the state */
+                code?: string;
+                days_left?: number;
+                /** @description the CA's cleaned problem text for the last failure */
+                detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
+                issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
+                /** @description the ASCII name */
+                name: string;
+                not_after?: string;
+                not_before?: string;
+                obtained_at?: string;
+                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                paused_until?: string;
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
+                primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+                redirect_permanent?: boolean;
+                /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
+                redirect_to?: string;
+                /** @description when Try again now becomes available, if it is not available now */
+                retry_available_at?: string;
+                /** @description why the proxy leaves this name out */
+                route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
+                /** @description <project>/<service> the domain belongs to */
+                service: string;
+                sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -11349,6 +11657,142 @@ export interface components {
             repository: string;
             service: string;
         };
+        InternalCaConfirmInput: {
+            /** @description of its root, as internal_ca.get shows it */
+            fingerprint: string;
+            /** @description the authority */
+            name: string;
+        };
+        InternalCaConfirmOutput: {
+            /** @description domains where that did not work; the daily run tries them again */
+            failed?: string[];
+            note: string;
+            /** @description domains that got a new certificate now */
+            signed: string[];
+        };
+        InternalCaConfirmServerInput: {
+            /** @description of the enrollment that is confirmed, as internal_ca.get shows it */
+            enrolled_at: string;
+            server: string;
+        };
+        InternalCaConfirmServerOutput: {
+            /** @description domains where that did not work; the daily run tries them again */
+            failed?: string[];
+            note: string;
+            /** @description domains that got a new certificate now */
+            signed: string[];
+        };
+        InternalCaCreateInput: {
+            /** @description 1 to 64 characters; devices show it */
+            name: string;
+            /** @description one to ten domains, such as corp.internal: no name outside them can be signed */
+            zones: string[];
+        };
+        InternalCaCreateOutput: {
+            created_at: string;
+            /** @description SHA-256 of the root certificate */
+            fingerprint: string;
+            name: string;
+            /** @description the domains served with a certificate of it */
+            names?: string[];
+            /** @description when the root ends */
+            not_after: string;
+            /** @description the root certificate to install on devices */
+            root_pem: string;
+            /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+            state: string;
+            /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+            unconfirmed?: boolean;
+            zones: string[];
+        };
+        InternalCaGetInput: Record<string, never>;
+        InternalCaGetOutput: {
+            /** @description the newest first; empty while none was made */
+            cas: {
+                created_at: string;
+                /** @description SHA-256 of the root certificate */
+                fingerprint: string;
+                name: string;
+                /** @description the domains served with a certificate of it */
+                names?: string[];
+                /** @description when the root ends */
+                not_after: string;
+                /** @description the root certificate to install on devices */
+                root_pem: string;
+                /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+                state: string;
+                /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+                unconfirmed?: boolean;
+                zones: string[];
+            }[];
+            /** @description servers that wait for a confirmation (enrolled again, or known from a restored state): nothing is signed for them until an admin confirms each with internal_ca.confirm_server */
+            unconfirmed_servers?: {
+                /** @description send it with the confirmation */
+                enrolled_at: string;
+                /** @description the address the enrollment came from */
+                enrolled_from?: string;
+                server: string;
+            }[];
+        };
+        InternalCaRemoveInput: {
+            /** @description of its root, as internal_ca.get shows it */
+            fingerprint: string;
+            /** @description the authority */
+            name: string;
+            /** @description the root was removed from every device that had it */
+            removed_everywhere: boolean;
+        };
+        InternalCaRemoveOutput: {
+            /** @description the newest first; empty while none was made */
+            cas: {
+                created_at: string;
+                /** @description SHA-256 of the root certificate */
+                fingerprint: string;
+                name: string;
+                /** @description the domains served with a certificate of it */
+                names?: string[];
+                /** @description when the root ends */
+                not_after: string;
+                /** @description the root certificate to install on devices */
+                root_pem: string;
+                /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+                state: string;
+                /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+                unconfirmed?: boolean;
+                zones: string[];
+            }[];
+            /** @description servers that wait for a confirmation (enrolled again, or known from a restored state): nothing is signed for them until an admin confirms each with internal_ca.confirm_server */
+            unconfirmed_servers?: {
+                /** @description send it with the confirmation */
+                enrolled_at: string;
+                /** @description the address the enrollment came from */
+                enrolled_from?: string;
+                server: string;
+            }[];
+        };
+        InternalCaReplaceInput: {
+            /** @description 1 to 64 characters; devices show it */
+            name: string;
+            /** @description one to ten domains, such as corp.internal: no name outside them can be signed */
+            zones: string[];
+        };
+        InternalCaReplaceOutput: {
+            created_at: string;
+            /** @description SHA-256 of the root certificate */
+            fingerprint: string;
+            name: string;
+            /** @description the domains served with a certificate of it */
+            names?: string[];
+            /** @description when the root ends */
+            not_after: string;
+            /** @description the root certificate to install on devices */
+            root_pem: string;
+            /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+            state: string;
+            /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+            unconfirmed?: boolean;
+            zones: string[];
+        };
         InvestigateChangesInput: {
             /** @description how far back, 1 to 168 (default 24) */
             hours?: number;
@@ -11576,6 +12020,16 @@ export interface components {
         };
         MovesBackPlanOutput: {
             blocks: string[];
+            /** @description names of apps on other servers that the old server could then get certificates for: send them back in accept_names */
+            covered_names: string[];
+            /** @description each domain that goes back: how the old server has its certificate and what happens to its DNS record */
+            domains: {
+                /** @description how the new server comes to have one */
+                certificate: string;
+                name: string;
+                /** @description what happens to its DNS record */
+                record: string;
+            }[];
             /** @description the server that is left */
             from?: string;
             move?: number;
@@ -11605,6 +12059,29 @@ export interface components {
             move: number;
             status: string;
         };
+        MovesCopyInput: {
+            /** @description the keys of the ticks that the plan asks for */
+            accept?: string[];
+            /** @description the plan value of the moves.plan answer (mode copy) that was read */
+            plan?: string;
+            /** @description the new project's name; one is chosen when absent */
+            project?: string;
+            /** @description copy (the default) takes the secret variables and files, names leaves them out */
+            secrets?: string;
+            /** @description the server to copy to; "local" is this one */
+            server: string;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        MovesCopyOutput: {
+            /** @description an app that is built again: the new app's build, whose end queues the deploy */
+            build?: number;
+            deploy?: number;
+            job: number;
+            move: number;
+            /** @description the new app: follow its deploy like any other */
+            service: string;
+        };
         MovesGetInput: {
             /** @description the move's id, as moves.list shows it */
             move: number;
@@ -11626,7 +12103,8 @@ export interface components {
             id: number;
             /** @description which of the two apps has a live version now */
             live?: string;
-            max_down_min: number;
+            /** @description of a move: how long the app may be down */
+            max_down_min?: number;
             mode: string;
             reason?: string;
             /** @description restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone */
@@ -11643,10 +12121,14 @@ export interface components {
             to_was: string;
             /** @description when the new app was switched to */
             up_at?: string;
+            /** @description domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page */
+            waiting_names?: string[];
         };
         MovesGoBackInput: {
             /** @description the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now */
             accept?: string[];
+            /** @description the names on other servers that a DNS check on the old server covers again, as moves.back_plan listed them in covered_names */
+            accept_names?: string[];
             /** @description the plan value of the moves.back_plan answer that was read */
             plan?: string;
             /** @description <project>/<service>: the moved app, or the one it was moved from */
@@ -11690,19 +12172,27 @@ export interface components {
                 to_was: string;
                 /** @description when the new app was switched to */
                 up_at?: string;
+                /** @description domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page */
+                waiting_names?: string[];
             }[];
         };
         MovesMoveInput: {
             /** @description the keys of the ticks that the plan asks for */
             accept?: string[];
+            /** @description the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them */
+            accept_names?: string[];
             /** @description the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move */
             keep_name?: boolean;
             /** @description give up and go on as before after this many minutes of outage (1 to 360, default 30) */
             max_down_min?: number;
+            /** @description moves.plan only: move (the default) or copy */
+            mode?: string;
             /** @description moves.move: the plan value of the moves.plan answer that was read */
             plan?: string;
             /** @description the new project's name; one is chosen when absent */
             project?: string;
+            /** @description of a copy: copy (the default) takes the secret variables and files, names leaves them out */
+            secrets?: string;
             /** @description the server to move to; "local" is this one */
             server: string;
             /** @description <project>/<service> */
@@ -11720,14 +12210,20 @@ export interface components {
         MovesPlanInput: {
             /** @description the keys of the ticks that the plan asks for */
             accept?: string[];
+            /** @description the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them */
+            accept_names?: string[];
             /** @description the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move */
             keep_name?: boolean;
             /** @description give up and go on as before after this many minutes of outage (1 to 360, default 30) */
             max_down_min?: number;
+            /** @description moves.plan only: move (the default) or copy */
+            mode?: string;
             /** @description moves.move: the plan value of the moves.plan answer that was read */
             plan?: string;
             /** @description the new project's name; one is chosen when absent */
             project?: string;
+            /** @description of a copy: copy (the default) takes the secret variables and files, names leaves them out */
+            secrets?: string;
             /** @description the server to move to; "local" is this one */
             server: string;
             /** @description <project>/<service> */
@@ -11735,18 +12231,32 @@ export interface components {
         };
         MovesPlanOutput: {
             blocks: string[];
+            /** @description whether this ServerDock can copy an app (moves.copy), in either mode */
+            can_copy: boolean;
             /** @description this takes the last app of the project with it, so keep_name is possible */
             can_keep_name: boolean;
+            /** @description names of apps on other servers that the new server could then get certificates for: send them back in accept_names */
+            covered_names: string[];
+            /** @description each domain: how the new server has its certificate and what happens to its DNS record */
+            domains: {
+                /** @description how the new server comes to have one */
+                certificate: string;
+                name: string;
+                /** @description what happens to its DNS record */
+                record: string;
+            }[];
             /** @description how many config files the new server will hold */
             files: number;
             /** @description free on the new server's Docker disk */
             free_bytes?: number | null;
             /** @description the server it runs on */
             from: string;
+            /** @description for a copy: the names of the secrets and what else holds some that go to the other server */
+            goes?: string[];
             /** @description how the new server gets the image */
             image: string;
             outage: string;
-            /** @description give it to moves.move: it is refused with plan_changed when the plan is another one by then */
+            /** @description give it to moves.move or moves.copy: it is refused with plan_changed when the plan is another one by then */
             plan: string;
             /** @description the project the app will be in */
             project: string;
@@ -13828,6 +14338,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -13976,6 +14488,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -14400,6 +14914,8 @@ export interface components {
                 site_certificate?: {
                     /** @description the server holds a certificate for this name */
                     installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
                     /** @description the names in the installed certificate, at most 100 */
                     names?: string[];
                     /** @description when the installed one ends */
@@ -14548,6 +15064,8 @@ export interface components {
             protected?: boolean;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
+            /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+            push_missed_at?: string;
             /** @description the saved copies of the web process; left out when it is 1 */
             replicas?: number;
             /** @description set while a restart of several containers runs */
@@ -14799,6 +15317,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -14947,6 +15467,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -15332,6 +15854,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -15480,6 +16004,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -15855,6 +16381,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -16003,6 +16531,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -16343,6 +16873,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -16491,6 +17023,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -16792,6 +17326,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -16940,6 +17476,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -17310,6 +17848,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -17458,6 +17998,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -17743,6 +18285,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -17891,6 +18435,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -18219,6 +18765,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -18367,6 +18915,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -18676,6 +19226,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -18824,6 +19376,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -19107,6 +19661,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -19255,6 +19811,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -19540,6 +20098,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -19688,6 +20248,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -19981,6 +20543,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -20129,6 +20693,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -20455,6 +21021,8 @@ export interface components {
                     site_certificate?: {
                         /** @description the server holds a certificate for this name */
                         installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
                         /** @description the names in the installed certificate, at most 100 */
                         names?: string[];
                         /** @description when the installed one ends */
@@ -20603,6 +21171,8 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
+                push_missed_at?: string;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -36158,6 +36728,123 @@ export interface operations {
             };
         };
     };
+    "domains.use_internal_ca": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainsUseInternalCaInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DomainsUseInternalCaOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "environments.create": {
         parameters: {
             query?: never;
@@ -40025,6 +40712,710 @@ export interface operations {
             };
         };
     };
+    "internal_ca.confirm": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaConfirmInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaConfirmOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.confirm_server": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaConfirmServerInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaConfirmServerOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.create": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaCreateOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.remove": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaRemoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.replace": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaReplaceInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaReplaceOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "investigate.changes": {
         parameters: {
             query?: never;
@@ -41691,6 +43082,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["MovesCancelOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.copy": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesCopyInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesCopyOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

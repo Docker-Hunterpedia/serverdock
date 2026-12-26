@@ -38,7 +38,7 @@ var previewRules = map[string]previewRule{
 	"databases.upgrade": previewRefused, "databases.upgrade_try": previewRefused, "databases.upgrade_undo": previewRefused,
 	"templates.install": previewRefused, "templates.update": previewRefused, "templates.claimed": previewRefused,
 	"projects.clone": previewRefused, "services.promote": previewRefused,
-	"moves.move": previewRefused, "moves.go_back": previewRefused,
+	"moves.move": previewRefused, "moves.copy": previewRefused, "moves.go_back": previewRefused,
 	"environments.create": previewRefused, "environments.set": previewRefused, "environments.delete": previewRefused,
 	// The source, and builds and deploys by hand: ServerDock does them, from the pull request.
 	"services.set_source": previewRefused, "services.set_git_source": previewRefused, "services.set_static": previewRefused,

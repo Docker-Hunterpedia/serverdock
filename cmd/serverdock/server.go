@@ -846,6 +846,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			for _, a := range moved {
 				resyncApp(a.Server, a.Service)
 			}
+			if len(moved) > 0 && tr.Hooks.MoveSettle != nil {
+				go tr.Hooks.MoveSettle(context.Background())
+			}
 			if j.Kind == jobs.KindAdoptReturn {
 				sendAdoptionAlerts(context.WithoutCancel(ctx), alertEngine, log)
 			}
@@ -1451,6 +1454,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine)}),
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
+		PushMissed: func(ctx context.Context, target string) {
+			if err := deploy.NotePushMissed(ctx, st, target, time.Now()); err != nil {
+				log.Warn("a push that a move refused could not be noted", "err", err.Error())
+			}
+		},
 		MCP:      mcp.New(mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked}),
 		LiveLogs: liveLogs, Uploads: ups,
 	})

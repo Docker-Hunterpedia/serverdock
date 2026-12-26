@@ -8,6 +8,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 )
@@ -80,6 +81,7 @@ type SiteCertOut struct {
 	Names       []string `json:"names,omitempty" doc:"the names in the installed certificate, at most 100"`
 	Reason      string   `json:"reason,omitempty" doc:"why the last one was not installed"`
 	RequestedAt string   `json:"requested_at"`
+	InternalCA  bool     `json:"internal_ca,omitempty" doc:"the installed or lost one was signed by the internal CA of this panel"`
 }
 
 func registerSiteCertActions(r *actions.Registry, d *svcDeps) {
@@ -249,15 +251,25 @@ func (d *svcDeps) siteInstall(ctx context.Context, in SiteCertInstallIn) (Domain
 		out, err := d.oneDomainOut(ctx, cur.Name)
 		return DomainChangeOut{Domain: out, Applied: true}, err
 	}
+	return d.useInstalled(ctx, cur, server, func(tx *sql.Tx) error { return d.DomainStore.UseSiteCertTx(ctx, tx, cur, server, chain) })
+}
+
+// useInstalled records a certificate its server holds now and has the proxy serve it.
+func (d *svcDeps) useInstalled(ctx context.Context, cur domainstore.Domain, server string, record func(*sql.Tx) error) (DomainChangeOut, error) {
+	var none DomainChangeOut
 	if server != "" {
 		ctx = withDomainServer(ctx, server)
 	}
 	// The server holds it now: record that first, so that the next update of its proxy sends it
 	// even when the one below does not happen.
-	if err := d.DomainStore.DB.WriteTx(ctx, func(tx *sql.Tx) error { return d.DomainStore.UseSiteCertTx(ctx, tx, cur, server, chain) }); err != nil {
+	if err := d.DomainStore.DB.WriteTx(ctx, record); err != nil {
+		if errors.Is(err, domainstore.ErrDomainChanged) {
+			return none, actions.Conflict("%s was changed or removed meanwhile, so the new certificate is not used", cur.Name)
+		}
 		return none, actions.Unavailable(siteNotInUse + " ServerDock could not record it. Install the same chain again.")
 	}
 	d.resolveAlert("cert_expiring:" + cur.Name)
+	d.resolveAlert(alerts.InternalCAServedDiffers(cur.Name).Key)
 	d.resolveIfUnused(ctx, cur.CertificateID)
 	applied, notice, err := d.applyDomainChange(ctx, func() error { return nil }, "")
 	if err != nil {
@@ -302,7 +314,7 @@ func (d *svcDeps) siteCertOut(ctx context.Context, name string) (*SiteCertOut, e
 	if err != nil || !ok {
 		return nil, err
 	}
-	out := &SiteCertOut{State: c.State, Installed: c.Chain != "", Reason: c.Reason, RequestedAt: c.Requested, Names: domains.LeafNames([]byte(c.Chain))}
+	out := &SiteCertOut{State: c.State, Installed: c.Chain != "", Reason: c.Reason, RequestedAt: c.Requested, InternalCA: c.Source == domainstore.SiteInternal && (c.Chain != "" || c.State == "failed"), Names: domains.LeafNames([]byte(c.Chain))}
 	if t, err := time.Parse(time.RFC3339Nano, c.NotAfter); err == nil {
 		out.NotAfter = t.UTC().Format(time.RFC3339)
 	}

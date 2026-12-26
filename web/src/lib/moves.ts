@@ -7,29 +7,22 @@ import { howLong } from './volumes';
 
 type S = components['schemas'];
 
-/** One domain in a plan: the server's words for its certificate and its DNS record. */
-export type MoveDomain = { name: string; certificate: string; record: string };
-/** Written out until the generated types have them (w3/0046-a6). */
-type Names = { domains?: MoveDomain[]; covered_names?: string[] };
-/** Written out until the generated types have them (w3/0046-a2). */
+export type MoveDomain = NonNullable<S['MovesPlanOutput']['domains']>[number];
 export type Secrets = 'copy' | 'names';
-export type MovePlan = S['MovesPlanOutput'] & Names & { can_copy?: boolean; goes?: string[] };
+export type MovePlan = S['MovesPlanOutput'];
+export type BackPlan = S['MovesBackPlanOutput'];
 export type MoveStarted = S['MovesMoveOutput'];
-/** waiting_names: the domains whose DNS has not been seen at the server the app went to. */
-export type Move = S['MovesGetOutput'] & { waiting_names?: string[] };
-export type MoveInput = S['MovesPlanInput'] & { accept_names?: string[]; mode?: 'move' | 'copy'; secrets?: Secrets };
-/** moves.copy has no mode: it is one. */
-export type CopyInput = Omit<MoveInput, 'mode' | 'max_down_min' | 'keep_name' | 'accept_names'>;
-export type BackInput = S['MovesGoBackInput'] & { accept_names?: string[] };
+export type Move = S['MovesGetOutput'];
 /** A move as the list has it: less than one move read by itself. */
 export type ListedMove = NonNullable<S['MovesListOutput']['moves']>[number];
-export type BackPlan = S['MovesBackPlanOutput'] & Names;
+export type MoveInput = S['MovesPlanInput'];
+export type BackInput = S['MovesGoBackInput'];
+export type CopyInput = S['MovesCopyInput'];
 
 export const planMove = (input: MoveInput, signal?: AbortSignal) => runAction<MovePlan>('moves.plan', input, signal);
 /** `typed`: the <project>/<service> the person typed. */
 export const startMove = (input: MoveInput, typed: string) => withStepUp(() => runAction<MoveStarted>('moves.move', input, undefined, typed), `to move ${input.service}`, 'Move');
-// The name is not in the generated types yet (w3/0046-a2).
-export const startCopy = (input: CopyInput) => withStepUp(() => runAction<MoveStarted>('moves.copy' as 'settings.summary', input), `to copy ${input.service}`, 'Copy');
+export const startCopy = (input: CopyInput) => withStepUp(() => runAction<MoveStarted>('moves.copy', input), `to copy ${input.service}`, 'Copy');
 export const getMove = (move: number, signal?: AbortSignal) => runAction<Move>('moves.get', { move }, signal);
 export const listMoves = (signal?: AbortSignal) => runAction<S['MovesListOutput']>('moves.list', {}, signal);
 export const cancelMove = (move: number) => runAction<S['MovesCancelOutput']>('moves.cancel', { move });

@@ -43,12 +43,15 @@ type GoBackPlanOut struct {
 	Blocks  []string   `json:"blocks"`
 	Ticks   []MoveTick `json:"ticks" doc:"what moves.go_back needs in accept, by key"`
 	Notes   []string   `json:"notes" doc:"to be shown before the confirmation"`
-	Plan    string     `json:"plan,omitempty" doc:"give it to moves.go_back: it is refused with plan_changed when the plan is another one by then"`
+	// Domains and Covered are as in moves.plan, for the server the app goes back to.
+	Domains []MoveDomain `json:"domains" doc:"each domain that goes back: how the old server has its certificate and what happens to its DNS record"`
+	Covered []string     `json:"covered_names" doc:"names of apps on other servers that the old server could then get certificates for: send them back in accept_names"`
+	Plan    string       `json:"plan,omitempty" doc:"give it to moves.go_back: it is refused with plan_changed when the plan is another one by then"`
 }
 
 // planBack is moves.back_plan.
 func (d *svcDeps) planBack(ctx context.Context, _ actions.Call, in GoBackPlanIn) (GoBackPlanOut, error) {
-	out := GoBackPlanOut{Blocks: []string{}, Ticks: []MoveTick{}, Notes: []string{}}
+	out := GoBackPlanOut{Blocks: []string{}, Ticks: []MoveTick{}, Notes: []string{}, Domains: []MoveDomain{}, Covered: []string{}}
 	app, err := d.load(ctx, d.DB.R, in.Service)
 	if err != nil {
 		return out, err
@@ -69,13 +72,21 @@ func (d *svcDeps) planBack(ctx context.Context, _ actions.Call, in GoBackPlanIn)
 		}
 		gate = []string{blocked.Msg}
 	}
-	return d.backPlan(ctx, d.DB.R, m, d.serverAway(ctx, m), gate)
+	out, err = d.backPlan(ctx, d.DB.R, m, d.serverAway(ctx, m), gate)
+	if err != nil {
+		return out, err
+	}
+	// What only the old server can say is not part of the value: go_back asks it again.
+	if why := d.siteGate(ctx, m.fromServer, out.Domains); why != "" {
+		out.Blocks, out.Ready = append(out.Blocks, why), false
+	}
+	return out, nil
 }
 
 // backPlan is the plan of the way back that m is. moves.go_back makes it again in its own
 // transaction and compares the hash.
 func (d *svcDeps) backPlan(ctx context.Context, q moveQuerier, m backMove, away bool, blocks []string) (GoBackPlanOut, error) {
-	out := GoBackPlanOut{Blocks: append([]string{}, blocks...), Ticks: []MoveTick{}, Notes: []string{}}
+	out := GoBackPlanOut{Blocks: append([]string{}, blocks...), Ticks: []MoveTick{}, Notes: []string{}, Domains: []MoveDomain{}, Covered: []string{}}
 	server := serverShown(m.toServer)
 	out.Move, out.Service, out.Moved, out.From, out.To = m.id, m.fromRef, m.toRef, server, serverShown(m.fromServer)
 	if away {
@@ -98,13 +109,29 @@ func (d *svcDeps) backPlan(ctx context.Context, q moveQuerier, m backMove, away 
 	if away {
 		out.Notes = append(out.Notes, agent.CleanText(server, 64)+" still holds the app's variables and files: change the secrets in them.")
 	}
+	// The names go back with the app, under the same rules as on the way there.
+	if m.to != 0 {
+		names, why, err := d.judgeDomains(ctx, q, m.to, m.toServer, m.fromServer, true)
+		if err != nil {
+			return out, err
+		}
+		out.Domains = append(out.Domains, names...)
+		out.Blocks = append(out.Blocks, why...)
+		covered, err := d.coveredByMove(ctx, q, m.to, m.fromServer)
+		if ue := (*actions.UserError)(nil); errors.As(err, &ue) {
+			out.Blocks = append(out.Blocks, ue.Msg)
+		} else if err != nil {
+			return out, err
+		}
+		out.Covered = append(out.Covered, covered...)
+	}
 	var digest string
 	if err := q.QueryRowContext(ctx, `SELECT COALESCE(repo_digest, '') FROM deploys WHERE id = ?`, m.fromDeploy).Scan(&digest); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}
 	out.Ready = len(out.Blocks) == 0
 	out.Plan = shortHash(m.id, out.Service, out.Moved, m.fromServer, m.toServer, digest,
-		m.fromPin.instance, m.fromPin.serial, m.toPin.instance, m.toPin.serial, out.Blocks, out.Ticks)
+		m.fromPin.instance, m.fromPin.serial, m.toPin.instance, m.toPin.serial, out.Blocks, out.Ticks, out.Domains, out.Covered)
 	return out, nil
 }
 

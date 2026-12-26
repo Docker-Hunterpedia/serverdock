@@ -456,6 +456,23 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	}
 	if exists {
 		notes, ferr := r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)
+		// What a failed move or copy made can still be held for a while by the agent's
+		// helper of the cut transfer: looked for a few times before the delete gives up.
+		_, left, err := madeByMove(ctx, r.cfg.DB.R, p.Service)
+		if err != nil {
+			return fail("the service could not be read")
+		}
+		held := func() bool {
+			return p.DeleteVolumes && slices.ContainsFunc(notes, func(n string) bool { return strings.HasSuffix(n, volumeInUse) })
+		}
+		for try := 1; left && ferr == nil && held() && try < leftTries; try++ {
+			select {
+			case <-ctx.Done():
+				return fail("the delete was interrupted")
+			case <-time.After(leftWait):
+			}
+			notes, ferr = r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)
+		}
 		out.Volumes = notes
 		if ferr != nil {
 			return fail(ferr.Error())
@@ -465,6 +482,9 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 			return fail("the service could not be read")
 		} else if preview && slices.ContainsFunc(notes, func(n string) bool { return strings.HasSuffix(n, volumeInUse) }) {
 			return fail("a volume of the preview is in use by another container, so its data is still there")
+		} else if left && held() {
+			// The rows stay, so it is tried again when the server is next synced.
+			return fail("a volume that the move made is still in use, so its data is still there")
 		}
 	}
 
@@ -800,6 +820,12 @@ func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) 
 }
 
 const volumeInUse = " kept: in use by another container"
+
+// About two minutes: as long as the agent gives itself to remove the helper of a cut copy.
+var (
+	leftTries = 9
+	leftWait  = 15 * time.Second
+)
 
 // previewService reports whether the service is in a preview's project.
 func previewService(ctx context.Context, q rowQuerier, service int64) (yes bool, err error) {
