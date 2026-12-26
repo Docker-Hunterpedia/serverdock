@@ -15,6 +15,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 var ctx = context.Background()
@@ -34,11 +35,7 @@ func (c *clock) Add(d time.Duration) {
 
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(ctx, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	return st
 }
 

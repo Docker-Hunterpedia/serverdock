@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"runtime/pprof"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
@@ -26,6 +28,8 @@ const (
 	// SetupOpen: no credential; the setup token travels in the POST body, and the
 	// route answers 404 once an admin exists.
 	SetupOpen
+	// JoinOpen: no credential; an invitation's token travels in the POST body (plan 0039).
+	JoinOpen
 	// Pending2FA: only the __Host-sd_pending cookie.
 	Pending2FA
 	// Session: only the __Host-sd_session cookie (an Authorization header is a 400).
@@ -43,7 +47,7 @@ const (
 )
 
 func (k AuthKind) String() string {
-	return [...]string{"Public", "SetupOpen", "Pending2FA", "Session", "SessionOrToken", "DebugSocket", "Signature"}[k]
+	return [...]string{"Public", "SetupOpen", "JoinOpen", "Pending2FA", "Session", "SessionOrToken", "DebugSocket", "Signature"}[k]
 }
 
 // Route is one entry of the route table. Every route of the control plane and of
@@ -94,11 +98,25 @@ type Config struct {
 	DebugExtra []func(*http.ServeMux)
 	// Hooks verifies webhook deliveries (plan 0007); nil makes the webhook routes 404.
 	Hooks Hooks
+	// RefusedPush records a delivery's call that was refused on its app, with the commit it
+	// named (deploy.NoteRefusedPush decides whether there is something to record); nil records nothing.
+	RefusedPush func(ctx context.Context, service, commit string) error
 	// MCP is the read-only MCP endpoint (plan 0012); nil means POST /mcp answers 404.
 	MCP *mcp.Server
 	// LiveLogs opens a service's live output for the WebSocket route (plan 0011); nil
 	// means the route does not exist.
 	LiveLogs LiveLogOpener
+	// TerminalAttach is the terminal's WebSocket (plan 0047); nil means the route does not
+	// exist.
+	TerminalAttach http.HandlerFunc
+	// Uploads receives the archives of "serverdock up" (plan 0044); nil means the route
+	// does not exist.
+	Uploads UploadReceiver
+	// UploadStall and UploadTotal bound a transfer; 0 is uploads.Stall and uploads.Total.
+	UploadStall, UploadTotal time.Duration
+	// TemplateLogo is the picture of a template of the catalog, by its id; nil means there
+	// is none.
+	TemplateLogo func(id string) (webp []byte, ok bool, err error)
 	// ExtraRoutes are added to the table (tests: a SessionOrToken route and a
 	// WebSocket route, until the real ones exist).
 	ExtraRoutes []Route
@@ -117,8 +135,12 @@ type AccessGate interface {
 // AuthHandlers are the pre-session endpoints.
 type AuthHandlers struct {
 	SetupStatus, SetupEnroll, SetupComplete, Login, TwoFA, SessionInfo, Reauth, Logout http.Handler
+	JoinBegin, JoinComplete                                                            http.Handler
 	// Passkey sign-in (plan 0013).
 	PasskeyBegin, PasskeyLogin, TwoFAPasskeyBegin http.Handler
+	// CodeTry puts an action that takes a one-time code of its own under the limiters of
+	// auth/reauth. ok false: it has answered 429. report is told how the action ended.
+	CodeTry func(w http.ResponseWriter, r *http.Request, user int64) (report func(error), ok bool)
 }
 
 // Server is the control-plane handler plus the debug handler.
@@ -133,11 +155,17 @@ type Server struct {
 	verifyLimiter *limits.Keyed
 	// liveSlots bounds the live log streams open at once (MaxLiveStreams).
 	liveSlots chan struct{}
+	// bodyTime is how long a request body may take (a test shortens it).
+	bodyTime time.Duration
+	// openBodies and largeDeliveries bound what clients without a credential occupy (body.go).
+	openBodies, largeDeliveries *places
+	deliveryLogged              atomic.Int64 // when a lost delivery was last logged
 }
 
 // New builds the route table and the servers' muxes from it.
 func New(cfg Config) *Server {
-	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens, liveSlots: make(chan struct{}, MaxLiveStreams)}
+	s := &Server{cfg: cfg, hosts: map[string]bool{}, log: cfg.Log, badTokens: cfg.BadTokens, liveSlots: make(chan struct{}, MaxLiveStreams), bodyTime: bodyTime,
+		openBodies: newPlaces(openBodies, openBodiesPerClient), largeDeliveries: newPlaces(largeDeliveries, largeDeliveriesPerClient)}
 	if s.badTokens == nil {
 		s.badTokens = limits.NewKeyed(5, 10, 0, nil)
 	}
@@ -182,6 +210,8 @@ func (s *Server) table() []Route {
 		{Method: "GET", Pattern: "/api/v1/setup/status", Auth: Public, Handler: or(a.SetupStatus)},
 		{Method: "POST", Pattern: "/api/v1/setup/enroll", Auth: SetupOpen, Handler: or(a.SetupEnroll)},
 		{Method: "POST", Pattern: "/api/v1/setup/complete", Auth: SetupOpen, Handler: or(a.SetupComplete)},
+		{Method: "POST", Pattern: "/api/v1/join/begin", Auth: JoinOpen, Handler: or(a.JoinBegin)},
+		{Method: "POST", Pattern: "/api/v1/join/complete", Auth: JoinOpen, Handler: or(a.JoinComplete)},
 		{Method: "POST", Pattern: "/api/v1/auth/login", Auth: Public, Handler: or(a.Login)},
 		{Method: "POST", Pattern: "/api/v1/auth/2fa", Auth: Pending2FA, Handler: or(a.TwoFA)},
 		{Method: "POST", Pattern: "/api/v1/auth/2fa/passkey/begin", Auth: Pending2FA, Handler: or(a.TwoFAPasskeyBegin)},
@@ -190,6 +220,7 @@ func (s *Server) table() []Route {
 		{Method: "GET", Pattern: "/api/v1/auth/session", Auth: Session, Handler: or(a.SessionInfo)},
 		{Method: "POST", Pattern: "/api/v1/auth/reauth", Auth: Session, Handler: or(a.Reauth)},
 		{Method: "POST", Pattern: "/api/v1/auth/logout", Auth: Session, Handler: or(a.Logout)},
+		{Method: "GET", Pattern: templateLogoPattern, Auth: Session, Handler: http.HandlerFunc(s.templateLogo)},
 		// Webhooks (plan 0007): the signature is the credential.
 		{Method: "POST", Pattern: "/api/v1/hooks/github", Auth: Signature, Handler: s.hookHandler(true)},
 		{Method: "POST", Pattern: "/api/v1/hooks/{id}", Auth: Signature, Handler: s.hookHandler(false)},
@@ -206,6 +237,10 @@ func (s *Server) table() []Route {
 	}
 	rs = append(rs, s.restRoutes()...)
 	rs = append(rs, s.liveRoutes()...)
+	rs = append(rs, s.uploadRoutes()...)
+	if s.cfg.TerminalAttach != nil {
+		rs = append(rs, Route{Method: "GET", Pattern: "/api/v1/terminals/{id}/attach", Auth: Session, Upgrade: true, Handler: s.cfg.TerminalAttach})
+	}
 	return append(rs, s.cfg.ExtraRoutes...)
 }
 
@@ -270,5 +305,5 @@ func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request) {
 		WriteError(w, http.StatusNotFound, "not_found", "no such route")
 		return
 	}
-	s.cfg.MCP.ServeHTTP(w, r, p.Token.ID)
+	s.cfg.MCP.ServeHTTP(w, r, p.Token.ID, p.Token.Role)
 }

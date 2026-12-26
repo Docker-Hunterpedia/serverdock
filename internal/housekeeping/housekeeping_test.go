@@ -9,15 +9,12 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 func testDB(t *testing.T) DB {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	return DB{R: st.R, W: st.W}
 }
 
@@ -111,11 +108,7 @@ func TestDigestTaskSwitchable(t *testing.T) {
 
 func testStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	return st
 }
 
@@ -170,13 +163,13 @@ func TestSetTaskIsSensitive(t *testing.T) {
 	if !ok || !info.Sensitive {
 		t.Fatalf("housekeeping.set_task: %+v", info)
 	}
-	for name, actor := range map[string]actions.Actor{"token": actions.TokenActor("t", actions.ScopeAdmin), "mcp": actions.MCPActor("m")} {
+	for name, actor := range map[string]actions.Actor{"token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "mcp": actions.MCPActor("m", actions.RoleAdmin)} {
 		_, err := reg.Invoke(context.Background(), actor, "housekeeping.set_task", []byte(`{"task":"shield_digest","on":false}`), actions.Options{})
 		if !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Hour))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Hour))
 	_, err := reg.Invoke(context.Background(), stale, "housekeeping.set_task", []byte(`{"task":"shield_digest","on":false}`), actions.Options{})
 	var de *actions.DeniedError
 	if !errors.As(err, &de) || de.Code != "mfa_required" {

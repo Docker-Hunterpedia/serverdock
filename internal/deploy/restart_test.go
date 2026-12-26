@@ -23,12 +23,12 @@ func (g *rrig) services() {
 	if g.sched == nil {
 		g.t.Fatal("start the scheduler first")
 	}
-	RegisterServiceActions(g.reg, ServiceDeps{DB: g.st, Routes: g.routes, Jobs: g.sched, Host: g.host, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	RegisterServiceActions(g.reg, ServiceDeps{DB: g.st, Routes: g.routes, Jobs: g.sched, Host: g.host, Box: g.runner.cfg.Box, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 }
 
 var (
-	rigWrite = actions.TokenActor("1", actions.ScopeWrite)
-	rigRead  = actions.TokenActor("2", actions.ScopeRead)
+	rigWrite = actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite)
+	rigRead  = actions.TokenActor("2", actions.RoleAdmin, actions.ScopeRead)
 )
 
 func (g *rrig) invoke(a actions.Actor, name string, in any) (any, error) {
@@ -158,6 +158,35 @@ func TestRollbackToADeployThatWasNeverLiveIsRefused(t *testing.T) {
 	_ = d2
 }
 
+// While the image is still on this server, a rollback and a redeploy need no registry: they work
+// while it is down.
+func TestRollbackWithTheImagePresentPullsNothing(t *testing.T) {
+	g := newRRig(t)
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{ImageID: testImageID, RepoDigest: "nginx@sha256:" + strings.Repeat("b", 64)}, nil
+	}
+	g.start(false)
+	g.services()
+	g.liveVia()
+	g.liveVia()
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{}, opErr("network", "the registry does not answer")
+	}
+	pulls := g.ops.pullN.Load()
+	for _, in := range []m{{"service": "p/web", "to": 1}, {"service": "p/web", "to": 2}} {
+		out := g.deployOut(g.invoke(rigWrite, "services.rollback", in))
+		if snap, _, _ := g.snapOf(g.deployID(out.Job)); snap.ImageID == "" || snap.RepoDigest == "" {
+			t.Fatalf("the snapshot is not pinned: %+v", snap)
+		}
+		if s := g.wait(out.Job); s != jobs.StateSucceeded {
+			t.Fatalf("job %s: %+v", s, g.row(g.deployID(out.Job)))
+		}
+	}
+	if n := g.ops.pullN.Load(); n != pulls {
+		t.Errorf("%d pulls with the image on this server", n-pulls)
+	}
+}
+
 // With the local image removed, a rollback pulls the pinned digest; with no digest
 // to pull by, the deploy fails image_gone and the live version keeps serving.
 func TestRollbackWithTheLocalImageRemovedPullsByDigest(t *testing.T) {
@@ -200,6 +229,10 @@ func TestRollbackWhenTheImageIsGoneFailsImageGone(t *testing.T) {
 	g := newRRig(t)
 	g.start(false)
 	g.services()
+	// An image with no registry digest: nothing can be pulled by it again.
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{ImageID: testImageID}, nil
+	}
 	g.liveVia()
 	d2 := g.liveVia()
 	g.ops.imagesGone.Store(true)
@@ -376,7 +409,7 @@ func TestRestartRedeployRollbackScopesAndJobOnly(t *testing.T) {
 			t.Errorf("%s as a read token: %v", a.name, err)
 		}
 	}
-	admin := actions.UserSessionActor("1", "sess-a", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	admin := actions.UserSessionActor("1", "sess-a", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	if _, err := g.reg.Invoke(context.Background(), admin, "jobs.run_restart", []byte(`{"job":1}`), actions.Options{}); !errors.Is(err, actions.ErrDenied) {
 		t.Errorf("a direct jobs.run_restart: %v", err)
 	}
@@ -476,7 +509,7 @@ func TestRollbackNeedsAdminForAnotherRepositoryOrPort(t *testing.T) {
 	g := newRRig(t)
 	g.start(false)
 	g.services()
-	adminTok := actions.TokenActor("3", actions.ScopeAdmin)
+	adminTok := actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin)
 	g.liveVia(func(s *Snapshot) { s.ImageRef = "redis:7" })                            // #1: a repository since retired
 	g.liveVia(func(s *Snapshot) { s.ContainerPort = 9090; s.Health.Kind = "running" }) // #2: another port
 	g.liveVia()                                                                        // #3: the current one

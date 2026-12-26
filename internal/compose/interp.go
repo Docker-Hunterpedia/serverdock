@@ -19,7 +19,23 @@ type Var struct {
 // It never reads the process environment (plan 0002: interpolation reads only the
 // service's own variables). It records whether a secret variable was used.
 type interpolator struct {
-	vars map[string]Var
+	vars  map[string]Var
+	spent int // bytes read and written by every expansion, against maxText
+	depth int // ${ within ${, against maxNesting
+	// missing are the names used with no value and no default, once per use.
+	missing []string
+	// lenient: a variable without a value or default stands as "1", so that the file can still
+	// be read, and a required one is only missing (loadStack's review). What it went into is
+	// known from missing and is never compared or shown.
+	lenient bool
+}
+
+// lacking is what a variable without a value stands as.
+func (ip *interpolator) lacking() string {
+	if ip.lenient {
+		return "1"
+	}
+	return ""
 }
 
 func newInterpolator(vars []Var) *interpolator {
@@ -39,6 +55,12 @@ const maxExpanded = 64 << 10
 func (ip *interpolator) expand(s string) (string, bool, error) {
 	if !strings.Contains(s, "$") {
 		return s, false, nil
+	}
+	if ip.depth >= maxNesting {
+		return "", false, fmt.Errorf("${} references are nested more than %d deep", maxNesting)
+	}
+	if ip.spent += len(s); ip.spent > maxText {
+		return "", false, errTooMuch
 	}
 	var b strings.Builder
 	secret := false
@@ -63,7 +85,9 @@ func (ip *interpolator) expand(s string) (string, bool, error) {
 			if end < 0 {
 				return "", false, errors.New("a ${ reference is not closed")
 			}
+			ip.depth++
 			val, sec, err := ip.braced(s[i+2 : end])
+			ip.depth--
 			if err != nil {
 				return "", false, err
 			}
@@ -79,6 +103,9 @@ func (ip *interpolator) expand(s string) (string, bool, error) {
 			if ok {
 				b.WriteString(v.Value)
 				secret = secret || v.Secret
+			} else {
+				ip.missing = append(ip.missing, s[i+1:j])
+				b.WriteString(ip.lacking())
 			}
 			i = j
 		default:
@@ -90,8 +117,13 @@ func (ip *interpolator) expand(s string) (string, bool, error) {
 			return "", false, errors.New("a value is too long after interpolation")
 		}
 	}
+	if ip.spent += b.Len(); ip.spent > maxText {
+		return "", false, errTooMuch
+	}
 	return b.String(), secret, nil
 }
+
+var errTooMuch = errors.New("interpolated, the file holds too much text")
 
 // matchBrace finds the "}" that closes a ${ opened before start, allowing nested ${}
 // in a default.
@@ -137,11 +169,15 @@ func (ip *interpolator) braced(expr string) (string, bool, error) {
 	switch op {
 	case "":
 		if !set {
-			return "", false, nil
+			ip.missing = append(ip.missing, name)
+			return ip.lacking(), false, nil
 		}
 		return v.Value, v.Secret, nil
 	case ":-", "-":
 		if (op == ":-" && empty) || (op == "-" && !set) {
+			if ip.lenient && !set { // what stands there depends on a variable that is not there
+				ip.missing = append(ip.missing, name)
+			}
 			return ip.expand(rest)
 		}
 		return v.Value, v.Secret, nil
@@ -149,9 +185,16 @@ func (ip *interpolator) braced(expr string) (string, bool, error) {
 		if (op == ":+" && !empty) || (op == "+" && set) {
 			return ip.expand(rest)
 		}
+		if ip.lenient && !set {
+			ip.missing = append(ip.missing, name)
+		}
 		return "", false, nil
 	default: // ":?", "?"
 		if (op == ":?" && empty) || (op == "?" && !set) {
+			if ip.lenient {
+				ip.missing = append(ip.missing, name)
+				return ip.lacking(), false, nil
+			}
 			msg, sec, _ := ip.expand(rest)
 			if msg == "" || sec { // a message built from a secret is never shown
 				msg = "it is required"

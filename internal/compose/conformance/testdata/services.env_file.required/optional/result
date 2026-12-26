@@ -1,0 +1,2 @@
+works
+services.web.env_file: a.env was not pasted: it is optional, so nothing comes from it

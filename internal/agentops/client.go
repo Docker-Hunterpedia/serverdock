@@ -30,7 +30,12 @@ var ErrBadReply = errors.New("agentops: malformed reply from the agent")
 // Client is the typed control-plane side of the local agent ops. Every reply is
 // decoded with agent.DecodeArgs (unknown and duplicate keys refused) and its
 // text cleaned before it is returned.
-type Client struct{ c Caller }
+type Client struct {
+	c Caller
+	// buildIdle is how long a build_run may go on after its image was delivered; 0: the
+	// default.
+	buildIdle time.Duration
+}
 
 // NewClient returns a Client over c.
 func NewClient(c Caller) *Client { return &Client{c: c} }
@@ -70,6 +75,9 @@ func bad(op string, why string) error { return fmt.Errorf("%w: %s: %s", ErrBadRe
 
 // call runs op and decodes its result into dst.
 func (c *Client) call(ctx context.Context, op string, args, dst any, onLine func(agent.Line)) error {
+	if w, ok := args.(interface{ wire() any }); ok {
+		args = w.wire() // the only place a Hidden secret is written out
+	}
 	raw, err := c.c.Call(ctx, op, args, onLine)
 	if err != nil {
 		return err
@@ -160,6 +168,13 @@ func (c *Client) ImageInspect(ctx context.Context, refOrID string, byID bool) (I
 	r.Volumes = cleanAll(r.Volumes, 256)
 	r.ReservedLabelKeys = cleanAll(r.ReservedLabelKeys, 256)
 	r.Version = agent.CleanText(r.Version, 64)
+	r.Arch = agent.CleanText(r.Arch, 16)
+	if len(r.Engines) > 8 {
+		return ImageInfo{}, bad(agent.OpImageInspect, "image info")
+	}
+	for k, v := range r.Engines {
+		r.Engines[k] = agent.CleanText(v, 32)
+	}
 	return r, nil
 }
 
@@ -219,7 +234,7 @@ func (c *Client) ContainerInspect(ctx context.Context, id string) (ContainerStat
 		return ContainerState{}, errors.New("agentops: id must be a full 64-character hex container id")
 	}
 	var r ContainerState
-	if err := c.call(ctx, agent.OpContainerInspect, IDArgs{ID: id}, &r, nil); err != nil {
+	if err := c.call(ctx, agent.OpContainerInspect, InspectArgs{ID: id, Volumes: c.ReportsVolumes()}, &r, nil); err != nil {
 		return ContainerState{}, err
 	}
 	if r.ID != id || !stateWord().MatchString(r.State) || !okAddr(r.IP) || !okAddr(r.ConfiguredIP) ||
@@ -240,6 +255,13 @@ func cleanLabels(in map[string]string) map[string]string {
 		out[agent.CleanText(k, 64)] = agent.CleanText(v, 256)
 	}
 	return out
+}
+
+// ReportsVolumes is true for an enrolled server whose agent says which volumes a container
+// mounts.
+func (c *Client) ReportsVolumes() bool {
+	w, ok := c.c.(interface{ WantsVolumes() bool })
+	return ok && w.WantsVolumes()
 }
 
 // ContainerList lists this install's containers in every state.
@@ -349,6 +371,19 @@ func (c *Client) HealthCheck(ctx context.Context, a HealthArgs) (HealthResult, e
 	return r, nil
 }
 
+// AppPassword replaces the published password of one app (app_password).
+func (c *Client) AppPassword(ctx context.Context, a AppPasswordArgs) (AppPasswordResult, error) {
+	var r AppPasswordResult
+	if err := c.call(ctx, agent.OpAppPassword, a, &r, nil); err != nil {
+		return AppPasswordResult{}, err
+	}
+	if r.State != PasswordOurs && r.State != PasswordOther && r.State != PasswordUnclear {
+		return AppPasswordResult{}, bad(agent.OpAppPassword, "result")
+	}
+	r.Err = agent.CleanText(r.Err, 128)
+	return r, nil
+}
+
 // Events streams this install's container events to fn until ctx ends, the
 // stream ends (nil: the caller resyncs and reconnects) or fn returns an error
 // (which stops the stream and is returned). onReady (may be nil) is called once
@@ -386,6 +421,39 @@ func (c *Client) Events(ctx context.Context, onReady func(), fn func(Event) erro
 		return fnErr
 	}
 	return err
+}
+
+// PortsApply makes forwards the complete set of public ports.
+func (c *Client) PortsApply(ctx context.Context, forwards []PortForward, retry bool) ([]PortStatus, error) {
+	var r PortsApplyResult
+	if err := c.call(ctx, agent.OpPortsApply, PortsApplyArgs{Forwards: forwards, Retry: retry}, &r, nil); err != nil {
+		return nil, err
+	}
+	if len(r.Ports) != len(forwards) {
+		return nil, bad(agent.OpPortsApply, "result")
+	}
+	for i, p := range r.Ports {
+		if p.Proto != forwards[i].Proto || p.Port != forwards[i].Port {
+			return nil, bad(agent.OpPortsApply, "port")
+		}
+		r.Ports[i].Error = agent.CleanText(p.Error, 200)
+	}
+	return r.Ports, nil
+}
+
+// PortsRead is the state and activity of the public ports.
+func (c *Client) PortsRead(ctx context.Context) ([]PortTrace, error) {
+	var r PortsReadResult
+	if err := c.call(ctx, agent.OpPortsRead, struct{}{}, &r, nil); err != nil {
+		return nil, err
+	}
+	if len(r.Ports) > MaxPortForwards {
+		return nil, bad(agent.OpPortsRead, "result")
+	}
+	for i := range r.Ports {
+		r.Ports[i].Error = agent.CleanText(r.Ports[i].Error, 200)
+	}
+	return r.Ports, nil
 }
 
 // ProxyApply makes routes the complete set of app routes. The result's
@@ -439,6 +507,32 @@ func (c *Client) VolumeEnsure(ctx context.Context, name string, service int64) (
 		return VolumeResult{}, bad(agent.OpVolumeEnsure, "volume name")
 	}
 	return r, nil
+}
+
+// VolumeMustExist checks that the volume is there and is this service's; it never creates it
+// (plan 0042: a switch, an undo, a backup and a deploy with a hidden volume part).
+func (c *Client) VolumeMustExist(ctx context.Context, name string, service int64) error {
+	var r VolumeResult
+	if err := c.call(ctx, agent.OpVolumeEnsure, VolumeArgs{Name: name, Service: service, MustExist: true}, &r, nil); err != nil {
+		return err
+	}
+	if r.Name != name || r.Created {
+		return bad(agent.OpVolumeEnsure, "volume")
+	}
+	return nil
+}
+
+// VolumeCreateNew creates a volume whose name must not exist yet (plan 0042: a restore or a
+// convert fills only a volume it made).
+func (c *Client) VolumeCreateNew(ctx context.Context, name string, service int64) error {
+	var r VolumeResult
+	if err := c.call(ctx, agent.OpVolumeEnsure, VolumeArgs{Name: name, Service: service, MustBeNew: true}, &r, nil); err != nil {
+		return err
+	}
+	if r.Name != name || !r.Created {
+		return bad(agent.OpVolumeEnsure, "volume")
+	}
+	return nil
 }
 
 // VolumeRemove removes a service's volume without force. A volume in use is a
@@ -511,8 +605,19 @@ func (c *Client) CertList(ctx context.Context) ([]CertListed, error) {
 
 // CertStatus reads the certificate state of hosts (at most MaxDomains).
 func (c *Client) CertStatus(ctx context.Context, hostNames []string) ([]HostCertStatus, error) {
+	return c.certStatus(ctx, CertStatusArgs{Hosts: hostNames})
+}
+
+// CertStatusFailures is CertStatus with each name's last failure. Only for an agent with
+// agent.CapDNS01.
+func (c *Client) CertStatusFailures(ctx context.Context, hostNames []string) ([]HostCertStatus, error) {
+	return c.certStatus(ctx, CertStatusArgs{Hosts: hostNames, Failures: true})
+}
+
+func (c *Client) certStatus(ctx context.Context, args CertStatusArgs) ([]HostCertStatus, error) {
+	hostNames := args.Hosts
 	var r CertStatusResult
-	if err := c.call(ctx, agent.OpCertStatus, CertStatusArgs{Hosts: hostNames}, &r, nil); err != nil {
+	if err := c.call(ctx, agent.OpCertStatus, args, &r, nil); err != nil {
 		return nil, err
 	}
 	asked := map[string]bool{}
@@ -528,6 +633,7 @@ func (c *Client) CertStatus(ctx context.Context, hostNames []string) ([]HostCert
 			return nil, bad(agent.OpCertStatus, "host")
 		}
 		e.Issuer = agent.CleanText(e.Issuer, 128)
+		e.CoveredBy, e.FailCode, e.FailedAt = agent.CleanText(e.CoveredBy, 253), agent.CleanText(e.FailCode, 32), agent.CleanText(e.FailedAt, 40)
 	}
 	return r.Hosts, nil
 }
@@ -541,6 +647,69 @@ func isLowerHex(s string) bool {
 	return true
 }
 
+// DNS01Next asks an enrolled agent for the next DNS-01 record (plan 0041). Only the answer's
+// shape is checked here; whether the server may have that record is the hub's own check.
+func (c *Client) DNS01Next(ctx context.Context, args DNS01NextArgs) (proxyspec.DNS01Request, error) {
+	var r proxyspec.DNS01Request
+	if err := c.call(ctx, agent.OpDNS01Next, args, &r, nil); err != nil {
+		return proxyspec.DNS01Request{}, err
+	}
+	if r == (proxyspec.DNS01Request{}) {
+		return r, nil
+	}
+	if r.ID <= 0 || (r.Op != proxyspec.DNS01Present && r.Op != proxyspec.DNS01Cleanup) || len(r.Name) > 253 ||
+		!isDNS01Name(r.Name) || !isDNS01Value(r.Value) {
+		return proxyspec.DNS01Request{}, bad(agent.OpDNS01Next, "request")
+	}
+	return r, nil
+}
+
+// isDNS01Name reports whether s is a challenge record's name: _acme-challenge. and then the
+// characters of a lowercase host name.
+func isDNS01Name(s string) bool {
+	rest, ok := strings.CutPrefix(s, "_acme-challenge.")
+	if !ok || rest == "" {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		if c := rest[i]; !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+// isDNS01Value reports whether s is 43 base64url characters: a SHA-256, unpadded.
+func isDNS01Value(s string) bool {
+	if len(s) != 43 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// TunnelApply sends the wanted tunnel of an enrolled server (nil: none).
+func (c *Client) TunnelApply(ctx context.Context, wanted *TunnelWanted) error {
+	return c.call(ctx, agent.OpTunnelApply, TunnelApplyArgs{Wanted: wanted}, &Empty{}, nil)
+}
+
+// TunnelStatus asks an enrolled server how its tunnel is.
+func (c *Client) TunnelStatus(ctx context.Context) (TunnelStatusResult, error) {
+	var r TunnelStatusResult
+	if err := c.call(ctx, agent.OpTunnelStatus, Empty{}, &r, nil); err != nil {
+		return TunnelStatusResult{}, err
+	}
+	if r.State != TunnelConnected && r.State != TunnelStarting && r.State != TunnelNotConnected {
+		return TunnelStatusResult{}, bad(agent.OpTunnelStatus, "state")
+	}
+	r.Reason, r.Version = agent.CleanText(r.Reason, 200), agent.CleanText(r.Version, 32)
+	return r, nil
+}
+
 // ServerInfo asks an enrolled agent for its facts (plan 0031 D2): strictly decoded, every
 // field range-checked, text cleaned. raw is the result as received (at most 4 KiB), for the
 // registry to keep. An agent older than M10b answers "unknown op": IsTooOld reports that.
@@ -550,6 +719,13 @@ func (c *Client) ServerInfo(ctx context.Context) (info agent.ServerInfoResult, r
 		return agent.ServerInfoResult{}, nil, err
 	}
 	info, err = agent.DecodeServerInfo(raw)
+	if args := (agent.ServerInfoArgs{IPv6: info.HasCap(agent.CapIPv6), DockerID: info.HasCap(agent.CapDockerID), DiskSize: info.HasCap(agent.CapImage), Builder: info.HasCap(agent.CapBuild)}); err == nil && args != (agent.ServerInfoArgs{}) {
+		// Asked again: only an agent that listed the capability knows the argument.
+		if raw, err = c.c.Call(ctx, agent.OpServerInfo, args, nil); err != nil {
+			return agent.ServerInfoResult{}, nil, err
+		}
+		info, err = agent.DecodeServerInfo(raw)
+	}
 	if err != nil {
 		return agent.ServerInfoResult{}, nil, bad(agent.OpServerInfo, err.Error())
 	}

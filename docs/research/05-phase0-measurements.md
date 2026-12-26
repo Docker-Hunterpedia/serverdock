@@ -263,3 +263,16 @@ Backup ops: the plan moved them behind a server-registered hook so the slim agen
 ## M10b: the worker agent's live heap (plan 0036 D8)
 
 `TestIntegrationTwoInstancesOnOneHost` starts a worker agent (no `--proxy`) with `GODEBUG=gctrace=1`, runs a deploy, a redeploy, a sync, a log read and a delete through it, then takes the largest third number of the `A->B->C MB` lines in its log (the live heap after a collection). It prints `M10B AGENTHEAP live_max_mb=<n>` and fails at 16 MiB (80% of the agent's 20 MiB soft limit) or with no GC line at all. The measured value is written here after the first green run: _not measured yet_.
+
+## v0.2.0 measurements
+
+CI, 2026-12-26, commit `46bb6140` ([run 51939354268](https://github.com/Docker-Hunterpedia/serverdock/actions/runs/51939354268)): amd64 runner, a container with 1 GB and 1 CPU, 300 s idle window, median of 3 runs (`VmRSS`). All gates pass.
+
+| Scenario | Idle RAM | Idle CPU | Before |
+|---|---|---|---|
+| Whole stack with the proxy, v0.2.0 (CI) | 76.8 MB | 0.01% | 54.0 MB (2026-11-28) |
+| Edge server: agent and proxy, v0.2.0 (CI) | 54.2 MB | 0.00% | 46.5 MB (2026-11-28) |
+| Worker server: slim agent, v0.2.0 (CI) | 12.8 MB | 0.00% | 12.0 MB (v0.1.1) |
+| Program amd64, gzip -9, v0.2.0 (CI) | 27.5 MB | | 21.9 MB (2026-12-11) |
+
+About 57 MB of the 76.8 MB are pages of the program file (`RssFile`), which the kernel can drop when memory is short; 18 to 21 MB are its own memory (`RssAnon`). The edge server is 4.2 MB above its 50 MB warning line and well under its gate of 105 MB.

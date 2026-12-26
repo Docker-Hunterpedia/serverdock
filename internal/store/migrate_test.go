@@ -728,12 +728,12 @@ func TestAuthMigrationColumns(t *testing.T) {
 	}
 	defer s.Close()
 	want := map[string]string{
-		"users":          "id username password_hash totp_seed totp_pending_seed totp_pending_expires_at totp_pending_enrollment_hash totp_pending_tries totp_confirmed_at totp_last_counter totp_enrolled_host scope setup_ip setup_at password_changed_at totp_fail_since_login totp_fail_last_at totp_fail_last_ip created_at",
+		"users":          "id username password_hash totp_seed totp_pending_seed totp_pending_expires_at totp_pending_enrollment_hash totp_pending_tries totp_confirmed_at totp_last_counter totp_enrolled_host scope setup_ip setup_at password_changed_at totp_fail_since_login totp_fail_last_at totp_fail_last_ip created_at removed_at removed_name",
 		"recovery_codes": "user_id hash used_at",
 		"sessions":       "id_hash public_id user_id created_at last_seen_at idle_expires_at abs_expires_at mfa_fresh_until reauth_failures ip_key user_agent notice_json",
 		"auth_pending":   "id_hash user_id expires_at tries_left ip_key created_at",
 		"auth_known_ips": "user_id ip_key last_ok_at",
-		"api_tokens":     "id user_id name prefix hash scope created_at expires_at last_used_at revoked_at",
+		"api_tokens":     "id user_id name prefix hash scope created_at expires_at last_used_at revoked_at can_propose upload_only upload_service_id can_read_logs",
 		"setup_state":    "id token_hash expires_at enrollment_hash pending_seed created_at",
 	}
 	for table, cols := range want {

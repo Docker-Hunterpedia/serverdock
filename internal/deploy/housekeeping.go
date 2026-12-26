@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -15,12 +16,14 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -50,7 +53,7 @@ const (
 )
 
 // CleanupReason is the written reason the daily run may remove images unattended
-// (docs/security.md, "Unattended destructive actions").
+// (docs/security-unattended.md, "Unattended destructive actions").
 const CleanupReason = "daily housekeeping: remove images that only ServerDock pulled, that no live, queued, running or kept rollback version (each service's Versions kept setting) uses (never forced)"
 
 // UpdateCheckReason is the reason the daily run may ask registries for digests.
@@ -66,19 +69,34 @@ type HousekeepingOps interface {
 
 // Housekeeping holds the cleanup, the update check and the daily run.
 type Housekeeping struct {
-	DB         *store.Store
-	Ops        HousekeepingOps
+	DB  *store.Store
+	Ops HousekeepingOps
+	// Servers reaches the enrolled servers and Gate is the df gate (plan 0046 C); nil: only
+	// this server is cleaned.
+	Servers    ServerLeases
+	Gate       *DFGate
 	Registries PullAuther
 	Log        *slog.Logger
 	Now        func() time.Time
 	// Run invokes an action as the system actor (the daily run): *actions.SystemInvoker.
 	Run ActionRunner
+	// Hooks are plan 0042's (the automatic updates queue deploys).
+	Hooks *DataHooks
 	// Daily, if set, is called by each daily run before the cleanup and the update check
 	// (the certificate check and the alert pruning, wired by the server).
 	Daily func(ctx context.Context)
+	// SignBudget is internalCADaily's time per server; zero means signBudget.
+	SignBudget time.Duration
 	// ServerCerts, if set, is the servers' certificate part of the daily run (plan 0033): it clears
 	// unused renewals, warns, and renews what is due, and returns one sentence for the summary.
 	ServerCerts func(ctx context.Context) string
+	// DNS is the DNS provider side (plan 0041) for the daily retries; nil does nothing.
+	DNS *DNS
+	// SiteCerts asks another server for its certificates (the daily task of plan 0041).
+	SiteCerts ServerCertStatus
+	// Guard reaches the request logs of every server (plan 0040) for their daily prune, and
+	// queues the downloads of network data that are due.
+	Guard *GuardDeps
 	// Notice, if set, reports a daily outcome worth an alert (a failed cleanup, updates).
 	Notice func(kind, key, title, detail string)
 	// Tags lists a repository's tags for the services with an auto-update policy
@@ -110,9 +128,38 @@ type Housekeeping struct {
 	// docker.prune's own path): the Docker page drops its cached answers there.
 	OnRemoved func()
 
-	mu    sync.Mutex
-	parts []string // the summary of the daily run under way
-	ok    bool
+	mu sync.Mutex
+	// disks is the last complete disk use of each enrolled server; diskGen counts removals.
+	disks   map[string]serverDiskAnswer
+	diskGen int
+	// lastServer is where the last daily run of the enrolled servers got to.
+	lastServer string
+	parts      []string // the summary of the daily run under way
+	ok         bool
+	// asked is how each server answered the certificate check of this run, so that
+	// SiteCertsTask does not ask it again.
+	asked map[string]error
+}
+
+// DailyCertStatus is SiteCerts for the daily certificate check, noting how the server answered.
+func (h *Housekeeping) DailyCertStatus(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error) {
+	sts, err := h.SiteCerts(ctx, server, hosts)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.asked == nil {
+		h.asked = map[string]error{}
+	}
+	h.asked[server] = err
+	return sts, err
+}
+
+// takeAsked is what DailyCertStatus noted for server, once.
+func (h *Housekeeping) takeAsked(server string) (error, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	err, ok := h.asked[server]
+	delete(h.asked, server)
+	return err, ok
 }
 
 func (h *Housekeeping) now() time.Time {
@@ -202,10 +249,13 @@ func plural(n int, one, many string) string {
 // old alert rows (Daily). It is the first M8 task of the housekeeping job.
 func (h *Housekeeping) CertificatesTask(ctx context.Context) (string, error) {
 	h.mu.Lock()
-	h.parts, h.ok = nil, true
+	h.parts, h.ok, h.asked = nil, true, nil
 	h.mu.Unlock()
 	if h.Daily != nil {
 		h.Daily(ctx)
+	}
+	if h.Guard != nil {
+		h.Guard.NetdataDaily(ctx) // plan 0040: queue what is due
 	}
 	summary := "Certificate expiry checked; old alerts pruned."
 	if h.ServerCerts != nil {
@@ -217,13 +267,16 @@ func (h *Housekeeping) CertificatesTask(ctx context.Context) (string, error) {
 }
 
 // CleanupTask runs cleanup.run as the system when automatic cleanup is on; off, it is
-// skipped (housekeeping.ErrSkipped).
+// skipped (housekeeping.ErrSkipped). The connected enrolled servers follow this one.
 func (h *Housekeeping) CleanupTask(ctx context.Context) (string, error) {
 	if !h.flag(ctx, metaAutoCleanup) || h.Run == nil {
 		h.note(ctx, "automatic cleanup is off", true)
 		return "Automatic cleanup is off.", housekeeping.ErrSkipped
 	}
 	res, err := h.Run.Invoke(ctx, "cleanup.run", json.RawMessage(`{}`), actions.Options{})
+	if err == nil || !errors.Is(err, actions.ErrConflict) {
+		defer h.cleanupServers(ctx)
+	}
 	if err != nil && errors.Is(err, actions.ErrConflict) && strings.Contains(err.Error(), RemovalBusy) {
 		// Another removal holds the slot: the daily run does not wait for it. Not a failure,
 		// so no alert; written on a context a shutdown cannot cancel.
@@ -335,7 +388,7 @@ type CleanupImage struct {
 	Refs    []string `json:"refs" doc:"its tags, or the reference ServerDock pulled it as"`
 	Size    int64    `json:"size" doc:"bytes; layers shared with kept images are not freed, so the total is an upper bound"`
 	Created string   `json:"created,omitempty"`
-	Outcome string   `json:"outcome,omitempty" doc:"run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone"`
+	Outcome string   `json:"outcome,omitempty" doc:"run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone; absent: not removed, and summary or skipped says why"`
 }
 
 // CleanupOut is the output of cleanup.preview and cleanup.run.
@@ -349,11 +402,21 @@ type CleanupOut struct {
 	Summary    string `json:"summary"`
 }
 
-// CleanupIn is the input of cleanup.run (nothing to choose: the rules decide).
-type CleanupIn struct{}
+// CleanupIn is the input of cleanup.preview and cleanup.run (the rules decide what goes).
+type CleanupIn struct {
+	Server string `json:"server,omitempty" doc:"an enrolled server; absent: this server"`
+}
 
 // Validate implements actions.Validator.
-func (CleanupIn) Validate() error { return nil }
+func (in CleanupIn) Validate() error { return ValidServerName(in.Server) }
+
+// DiskIn is the input of housekeeping.disk.
+type DiskIn struct {
+	Server string `json:"server,omitempty" doc:"an enrolled server; absent: this server"`
+}
+
+// Validate implements actions.Validator.
+func (in DiskIn) Validate() error { return ValidServerName(in.Server) }
 
 // planState is what plan read besides the images to remove: the repair pass of
 // cleanup.run uses it. plan itself writes nothing.
@@ -371,21 +434,38 @@ type planState struct {
 	// listedAt is when the list was asked for (the store's time format): a deploy created
 	// after it may have put an image back.
 	listedAt string
+	// remove takes one image and mark records it; release ends the server's lease.
+	remove  func(ctx context.Context, id string) error
+	mark    func(ctx context.Context, id string) error
+	release func()
+	// there asks an enrolled server whether it has an image its list does not show.
+	there func(ctx context.Context, id string) bool
 }
 
-// busySQL counts the service jobs that make image removal unsafe.
-const busySQL = `SELECT count(*) FROM jobs WHERE state IN ('queued', 'running') AND lock_key LIKE 'service:%'`
+// busySQL counts the service jobs that make image removal unsafe. A scheduled backup counts
+// only while it runs: with a schedule the next one is always queued, often for tomorrow, and
+// counting it would switch the clean-up off for good.
+const busySQL = `SELECT count(*) FROM jobs WHERE state IN ('queued', 'running') AND lock_key LIKE 'service:%'
+	AND NOT (state = 'queued' AND kind IN ('` + jobs.KindBackupScheduled + `', '` + jobs.KindVolumeBackupScheduled + `'))`
 
 // busyQuerier is *sql.DB or *sql.Tx.
 type busyQuerier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// busyJobs is the one busy rule (plan 0019 R4): queued or running work of any service.
+// busyJobs is the one busy rule (plan 0019 R4): queued or running work of any service, except a
+// scheduled backup that waits for its time.
 func busyJobs(ctx context.Context, q busyQuerier) (int, error) {
 	var n int
 	err := q.QueryRowContext(ctx, busySQL).Scan(&n)
 	return n, err
+}
+
+// agentAnswered reports that the agent said the op failed. Without that (the connection is gone,
+// or the op ran out of time) Docker may have done it.
+func agentAnswered(err error) bool {
+	var oe *agent.OpError
+	return errors.As(err, &oe) && oe.Code != agent.CodeTimeout && oe.Code != agent.CodeStalled && oe.Code != agent.CodeCancelled
 }
 
 // RemovalBusy is the 409 text of a removal that finds another one running.
@@ -422,6 +502,9 @@ func (h *Housekeeping) LockRemovals(ctx context.Context, wait bool) (unlock func
 // page's caches are stale then.
 func (h *Housekeeping) removed() {
 	h.Disk.Invalidate()
+	h.mu.Lock()
+	h.disks, h.diskGen = nil, h.diskGen+1
+	h.mu.Unlock()
 	if h.OnRemoved != nil {
 		h.OnRemoved()
 	}
@@ -479,9 +562,12 @@ func (h *Housekeeping) readImages(ctx context.Context) (planState, agentops.Imag
 }
 
 // plan works out what cleanup would remove. It reads only (cleanup.preview shares it).
-func (h *Housekeeping) plan(ctx context.Context) (CleanupOut, planState, error) {
+func (h *Housekeeping) plan(ctx context.Context, server string) (CleanupOut, planState, error) {
+	if server != "" {
+		return h.planServer(ctx, server)
+	}
 	out := CleanupOut{Images: []CleanupImage{}}
-	var ps planState
+	ps := planState{release: func() {}}
 	if h.Ops == nil {
 		return out, ps, actions.Unavailable("disk cleanup needs the local agent")
 	}
@@ -498,6 +584,7 @@ func (h *Housekeeping) plan(ctx context.Context) (CleanupOut, planState, error) 
 		return out, ps, err
 	}
 	ps, list, err := h.readImages(ctx)
+	ps.release, ps.remove, ps.mark = func() {}, h.Ops.ImageRemove, h.markRemoved
 	if err != nil {
 		return out, ps, err
 	}
@@ -527,8 +614,9 @@ func (h *Housekeeping) plan(ctx context.Context) (CleanupOut, planState, error) 
 	return out, ps, nil
 }
 
-// markRemoved records that ServerDock removed an image (or found it gone): every deploy
-// row of the image gets image_removed_at, and its managed_images row goes, in one
+// markRemoved records that ServerDock removed an image (or found it gone) on this server:
+// every deploy row of the image here (not on an enrolled server, whose Docker is another
+// one) gets image_removed_at, and its managed_images row goes, in one
 // transaction. It runs on a detached context with a 5 s bound, so a request that was
 // cancelled after Docker removed the image still records it (plan 0019 R3). The error is
 // returned: a caller must never drop it.
@@ -537,7 +625,7 @@ func (h *Housekeeping) markRemoved(ctx context.Context, imageID string) error {
 	defer cancel()
 	at := h.now().Unix()
 	return h.DB.WriteTx(wctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(wctx, `UPDATE deploys SET image_removed_at = ? WHERE image_id = ? AND image_removed_at IS NULL`, at, imageID); err != nil {
+		if _, err := tx.ExecContext(wctx, `UPDATE deploys SET image_removed_at = ? WHERE image_id = ? AND image_removed_at IS NULL AND server_name IS NULL`, at, imageID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(wctx, `DELETE FROM managed_images WHERE image_id = ?`, imageID)
@@ -592,14 +680,14 @@ func (h *Housekeeping) markRepair(ctx context.Context, ps planState, imageID str
 		if n > 0 {
 			return errRepairBusy
 		}
-		res, err := tx.ExecContext(wctx, `UPDATE deploys SET image_removed_at = ? WHERE image_id = ? AND image_removed_at IS NULL
-			AND NOT EXISTS (SELECT 1 FROM deploys d2 WHERE d2.image_id = ? AND d2.created_at >= ?)`, h.now().Unix(), imageID, imageID, ps.listedAt)
+		res, err := tx.ExecContext(wctx, `UPDATE deploys SET image_removed_at = ? WHERE image_id = ? AND image_removed_at IS NULL AND server_name IS NULL
+			AND NOT EXISTS (SELECT 1 FROM deploys d2 WHERE d2.image_id = ? AND d2.server_name IS NULL AND d2.created_at >= ?)`, h.now().Unix(), imageID, imageID, ps.listedAt)
 		if err != nil {
 			return err
 		}
 		c, _ := res.RowsAffected()
 		changed = c > 0
-		_, err = tx.ExecContext(wctx, `DELETE FROM managed_images WHERE image_id = ? AND NOT EXISTS (SELECT 1 FROM deploys WHERE image_id = ?)`, imageID, imageID)
+		_, err = tx.ExecContext(wctx, `DELETE FROM managed_images WHERE image_id = ? AND NOT EXISTS (SELECT 1 FROM deploys WHERE image_id = ? AND server_name IS NULL)`, imageID, imageID)
 		return err
 	})
 	return changed, err
@@ -653,8 +741,9 @@ func sizeText(b int64) string {
 	return fmt.Sprintf("%d bytes", b)
 }
 
-func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
-	out, _, err := h.plan(ctx)
+func (h *Housekeeping) preview(ctx context.Context, server string) (CleanupOut, error) {
+	out, ps, err := h.plan(ctx, server)
+	defer ps.release()
 	if err != nil {
 		return out, err
 	}
@@ -670,7 +759,7 @@ func (h *Housekeeping) preview(ctx context.Context) (CleanupOut, error) {
 const SkippedRemoval = "skipped: a removal was running"
 
 // run removes what the plan lists.
-func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
+func (h *Housekeeping) run(ctx context.Context, server string) (CleanupOut, error) {
 	// Never waits, for a user or for the daily job: a prune can hold the slot for minutes.
 	unlock, err := h.LockRemovals(ctx, false)
 	if err != nil {
@@ -678,7 +767,13 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 	}
 	defer unlock()
 	defer h.removed()
-	out, ps, err := h.plan(ctx)
+	if server != "" { // one slow server must not keep the removal slot
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, serverRemovalBound)
+		defer cancel()
+	}
+	out, ps, err := h.plan(ctx, server)
+	defer ps.release()
 	if err != nil {
 		return out, err
 	}
@@ -687,13 +782,23 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 	// later failure of a removal must not lose it.
 	var rep repairResult
 	if !planSkipped {
-		rep = h.repairRemoved(ctx, ps)
+		if server == "" {
+			rep = h.repairRemoved(ctx, ps)
+		} else {
+			rep = h.repairServer(ctx, ps, server)
+		}
 	}
 	removed, inUse, unrecorded := 0, 0, rep.failed
+	var kept []string // why the agent kept images that are not in use
+	notRemoved := 0
 	var freed int64
 	stopped := ""
 	for i := range out.Images {
 		if planSkipped || rep.stopped {
+			break
+		}
+		if server != "" && ctx.Err() != nil {
+			stopped = fmt.Sprintf(serverTimeUp, removed)
 			break
 		}
 		// The busy rule before EACH removal: a deploy may have started since the plan.
@@ -706,24 +811,43 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 			break
 		}
 		img := &out.Images[i]
-		err := h.Ops.ImageRemove(ctx, img.ID)
+		err := ps.remove(ctx, img.ID)
 		switch {
 		case err == nil:
 			img.Outcome, removed, freed = "removed", removed+1, freed+img.Size
 		case agentops.IsCode(err, agent.CodeNotFound):
 			img.Outcome = "gone"
+		case agentops.KeptReason(err) != "":
+			// Kept, but not because a container uses it: no outcome, the summary says why.
+			why := agentops.KeptReason(err)
+			if !slices.Contains(kept, why) {
+				kept = append(kept, why)
+			}
+			notRemoved++
+			continue
 		case agentops.IsCode(err, agent.CodeConflict):
 			img.Outcome, inUse = "in_use", inUse+1
 			continue
 		default:
+			if server != "" && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				// Whether this one went is not known, so it gets no outcome: the next run finds out.
+				stopped = fmt.Sprintf(serverTimeUp, removed)
+				break // of the switch: the loop ends below
+			}
 			if ctx.Err() != nil {
 				return out, ctx.Err()
 			}
+			if server != "" && !agentAnswered(err) {
+				return out, actions.Unavailable("no answer from %s: it is not known whether image %s was removed there; %d removed before it, the rest were not tried", server, shortImageID(img.ID), removed)
+			}
 			return out, actions.Unavailable("Docker did not remove image %s; %d removed before it", shortImageID(img.ID), removed)
+		}
+		if img.Outcome == "" { // no answer within the bound
+			break
 		}
 		// Right after its own removal, so a later failure cannot lose it. A failed write
 		// is never ignored: the image is gone from Docker, so say so.
-		if err := h.markRemoved(ctx, img.ID); err != nil {
+		if err := ps.mark(ctx, img.ID); err != nil {
 			h.log().Warn("housekeeping: a removed image could not be recorded", "image", shortImageID(img.ID), "err", agent.CleanText(err.Error(), 200))
 			img.Outcome = "removed_unrecorded"
 			unrecorded++
@@ -737,7 +861,7 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 	if stopped != "" {
 		out.Skipped = stopped
 	}
-	if removed == 0 && inUse == 0 && rep.marked == 0 && unrecorded == 0 && out.Skipped == "" && !rep.incomplete {
+	if removed == 0 && inUse == 0 && notRemoved == 0 && rep.marked == 0 && unrecorded == 0 && out.Skipped == "" && !rep.incomplete {
 		out.Summary = "Nothing to remove."
 		return out, nil
 	}
@@ -749,8 +873,15 @@ func (h *Housekeeping) run(ctx context.Context) (CleanupOut, error) {
 	if inUse > 0 {
 		s += fmt.Sprintf(", %d kept because a container uses them", inUse)
 	}
+	if notRemoved > 0 {
+		s += fmt.Sprintf(", %d kept: %s", notRemoved, strings.Join(kept, "; "))
+	}
 	if rep.marked > 0 {
-		s += fmt.Sprintf("; %s no longer on this server recorded", plural(rep.marked, "image", "images"))
+		where := "this server"
+		if server != "" {
+			where = server
+		}
+		s += fmt.Sprintf("; %s no longer on %s recorded", plural(rep.marked, "image", "images"), where)
 	}
 	if rep.incomplete {
 		s += "; " + repairIncompleteNote
@@ -1064,17 +1195,25 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 	if h == nil || h.DB == nil {
 		panic("deploy: RegisterHousekeepingActions needs a database")
 	}
-	actions.Register(r, actions.Def[actions.None, CleanupOut]{
+	actions.Register(r, actions.Def[CleanupIn, CleanupOut]{
 		Name: "cleanup.preview", Summary: "What disk cleanup would remove now: images only ServerDock pulled that no live, queued, running or kept rollback version (each service's Versions kept setting) uses. Changes nothing.",
 		Risk: actions.RiskRead, Scope: actions.ScopeWrite,
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (CleanupOut, error) { return h.preview(ctx) },
+		Execute: func(ctx context.Context, _ actions.Call, in CleanupIn) (CleanupOut, error) {
+			return h.preview(ctx, in.Server)
+		},
 	})
 	actions.Register(r, actions.Def[CleanupIn, CleanupOut]{
-		Name: "cleanup.run", Summary: "Remove what cleanup.preview lists. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on.",
+		Name: "cleanup.run", Summary: "Remove what cleanup.preview lists. Confirm equals 'images', or 'images on <server>' for an enrolled server. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, System: CleanupReason,
-		Target: func(CleanupIn) string { return "images" },
-		DryRun: func(ctx context.Context, _ actions.Call, _ CleanupIn) (actions.Plan, error) {
-			p, err := h.preview(ctx)
+		Target: func(in CleanupIn) string {
+			if in.Server != "" {
+				return "images on " + in.Server
+			}
+			return "images"
+		},
+		AuditExtra: func(in CleanupIn) map[string]any { return map[string]any{"server": in.Server} },
+		DryRun: func(ctx context.Context, _ actions.Call, in CleanupIn) (actions.Plan, error) {
+			p, err := h.preview(ctx, in.Server)
 			if err != nil {
 				return actions.Plan{}, err
 			}
@@ -1084,17 +1223,24 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 			}
 			return plan, nil
 		},
-		Execute: func(ctx context.Context, _ actions.Call, _ CleanupIn) (CleanupOut, error) { return h.run(ctx) },
+		Execute: func(ctx context.Context, _ actions.Call, in CleanupIn) (CleanupOut, error) {
+			return h.run(ctx, in.Server)
+		},
 	})
 	if h.Disk != nil {
-		actions.Register(r, actions.Def[actions.None, DiskUseOut]{
+		actions.Register(r, actions.Def[DiskIn, DiskUseOut]{
 			Name: "housekeeping.disk", Summary: "What uses the disk holding ServerDock's data: the disk's size and use, ServerDock's data and build cache, the images, containers and volumes of Docker (this install's and others), the system journal and the remainder. A figure that cannot be read is left out with its reason, never 0. Kept for 60 seconds (complete answers only); a miss asks Docker once and walks two directories (bounded). Only ServerDock's own build cache and old images can be freed from ServerDock; everything else is shown, never removed.",
 			Risk: actions.RiskRead, Scope: actions.ScopeWrite,
-			Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (DiskUseOut, error) { return h.Disk.Read(ctx) },
+			Execute: func(ctx context.Context, _ actions.Call, in DiskIn) (DiskUseOut, error) {
+				if in.Server != "" {
+					return h.serverDisk(ctx, in.Server)
+				}
+				return h.Disk.Read(ctx)
+			},
 		})
 	}
 	actions.Register(r, actions.Def[ServiceRefIn, VersionsOut]{
-		Name: "services.versions", Summary: "A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit or missing), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call.",
+		Name: "services.versions", Summary: "A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit, missing or kept_for_going_back), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, in ServiceRefIn) (VersionsOut, error) {
 			return h.versionsAction(ctx, in)
@@ -1174,29 +1320,39 @@ type CertExpiry struct {
 	// StoredID and StoredName: the stored certificate the domain uses (plan 0027), 0 for none.
 	StoredID   int64
 	StoredName string
+	// Differs: the server serves another certificate of its own than the recorded one.
+	Differs bool
+	// Site: its key was made on its server; Internal: and the internal CA signed it, under
+	// the name Replaced if that authority signs no more.
+	Site, Internal bool
+	Replaced       string
 }
 
 // UploadLister is the uploaded certificates' summary: *domainstore.Store.
 type UploadLister interface {
-	Uploads(ctx context.Context) (map[string]domainstore.UploadSummary, error)
+	ShownUploads(ctx context.Context) (map[string]domainstore.UploadSummary, error)
 }
 
 // CertExpiries lists the app and panel domains with their certificate's end date: an
-// uploaded certificate's from the database, an automatic one's from the agent
-// (cert_status, one call; test certificates are left out). A name whose state the agent
-// does not report has a zero NotAfter (no alert, never "expired").
-func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLister) ([]CertExpiry, error) {
-	rows, err := db.R.QueryContext(ctx, `SELECT name, COALESCE(service_id, 0), cert_source, test_certs FROM domains ORDER BY name`)
+// uploaded certificate's from the database, an automatic one's from the server it is
+// served on (cert_status, one call each; remote asks another server; test certificates are
+// left out). A name whose state its server does not report has a zero NotAfter (no alert,
+// never "expired").
+func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLister, remote ServerCertStatus) ([]CertExpiry, error) {
+	rows, err := db.R.QueryContext(ctx, `SELECT d.name, COALESCE(d.service_id, 0), d.cert_source, d.test_certs, COALESCE(p.server_name, '')
+		FROM domains d LEFT JOIN services s ON s.id = d.service_id LEFT JOIN projects p ON p.id = s.project_id
+		WHERE d.via <> 'tunnel' AND d.served_by_id IS NULL ORDER BY d.name`)
 	if err != nil {
 		return nil, err
 	}
 	var out []CertExpiry
-	var auto []string
+	ask := map[string][]string{}    // the names to ask about, by server, "" for this one
+	onServer := map[string]string{} // by name
 	for rows.Next() {
 		var c CertExpiry
-		var src string
+		var src, server string
 		var test int
-		if err := rows.Scan(&c.Domain, &c.Service, &src, &test); err != nil {
+		if err := rows.Scan(&c.Domain, &c.Service, &src, &test, &server); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -1204,8 +1360,9 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 			continue
 		}
 		c.Upload = src == domainstore.SourceUpload
+		onServer[c.Domain] = server
 		if !c.Upload {
-			auto = append(auto, c.Domain)
+			ask[server] = append(ask[server], c.Domain)
 		}
 		out = append(out, c)
 	}
@@ -1217,14 +1374,34 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 	}
 	ups := map[string]domainstore.UploadSummary{}
 	if ds != nil {
-		if ups, err = ds.Uploads(ctx); err != nil {
+		if ups, err = ds.ShownUploads(ctx); err != nil {
 			return nil, err
 		}
 	}
+	// A certificate whose key is on its server is read there too: a server or a panel that was
+	// restored holds another one than the record says.
+	for name, u := range ups {
+		if server, ok := onServer[name]; ok && u.Site {
+			ask[server] = append(ask[server], name)
+		}
+	}
 	st := map[string]agentops.HostCertStatus{}
-	if len(auto) > 0 && r != nil && r.dom != nil && r.dom.cfg.Status != nil {
-		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if sts, err := r.dom.cfg.Status(cctx, auto); err == nil {
+	for server, names := range ask {
+		sort.Strings(names)
+		status := remote
+		if server == "" {
+			status = nil
+			if r != nil && r.dom != nil && r.dom.cfg.Status != nil {
+				status = func(ctx context.Context, _ string, hosts []string) ([]agentops.HostCertStatus, error) {
+					return r.dom.cfg.Status(ctx, hosts)
+				}
+			}
+		}
+		if status == nil {
+			continue
+		}
+		cctx, cancel := context.WithTimeout(ctx, certAskTimeout)
+		if sts, err := status(cctx, server, names); err == nil {
 			for _, s := range sts {
 				st[s.Host] = s
 			}
@@ -1237,6 +1414,13 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 			if u, ok := ups[c.Domain]; ok {
 				c.NotAfter = u.NotAfter
 				c.StoredID, c.StoredName = u.CertID, u.CertName
+				c.Site, c.Internal, c.Replaced = u.Site, u.Internal, u.Replaced
+				if s, ok := st[c.Domain]; u.Site && ok && s.Present && s.Source == proxyspec.SourceUpload {
+					if t, err := time.Parse(time.RFC3339, s.NotAfter); err == nil {
+						c.NotAfter = t
+					}
+					c.Differs = s.SHA256 != "" && s.SHA256 != u.SHA256
+				}
 			}
 			continue
 		}
@@ -1247,4 +1431,166 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 		}
 	}
 	return out, nil
+}
+
+// ServerCertStatus asks one server for the certificates of names: (*ServerSync).CertStatus.
+type ServerCertStatus func(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error)
+
+const (
+	certAskTimeout = 10 * time.Second
+	// certUncheckedAfter is how long a server may stay unasked before it is listed.
+	certUncheckedAfter = 7 * 24 * time.Hour
+	metaCertsAsked     = "certs_checked:" // + the server's name: when it last answered
+)
+
+// SiteCertsTask is the daily certificate state of each connected server (plan 0041): the
+// left-over records of DNS checks are removed, and a server with certificates that has not
+// answered for seven days is listed in Needs attention. Skipped while no other server has a
+// certificate to ask about.
+func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
+	h.DNS.SweepChallenges(ctx)
+	if h.DB == nil {
+		return "", housekeeping.ErrSkipped
+	}
+	// Plan 0046 G. A certificate that could not be signed again fails the task, after the rest.
+	signed, renewErr := h.internalCADaily(ctx)
+	names, err := h.serverCertNames(ctx)
+	if err != nil {
+		return "", err
+	}
+	late := map[string]bool{} // alert keys that stay open
+	var silent []string
+	for server, hosts := range names {
+		askErr, asked := h.takeAsked(server)
+		switch {
+		case asked:
+		case h.SiteCerts == nil:
+			askErr = ErrAgentTooOld
+		default:
+			cctx, cancel := context.WithTimeout(ctx, certAskTimeout)
+			_, askErr = h.SiteCerts(cctx, server, hosts)
+			cancel()
+		}
+		key := metaCertsAsked + strings.ToLower(server)
+		now := h.now()
+		var since time.Time
+		if err := h.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			var v string
+			err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, key).Scan(&v)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			since, err = time.Parse(time.RFC3339, v)
+			// A server never asked before counts from its first silence.
+			if askErr != nil && err == nil {
+				return nil
+			}
+			since = now
+			return h.metaSet(ctx, tx, key, now.UTC().Format(time.RFC3339))
+		}); err != nil {
+			return "", err
+		}
+		if askErr == nil {
+			continue
+		}
+		silent = append(silent, server)
+		if away := now.Sub(since); away >= certUncheckedAfter {
+			a := alerts.ServerCertsUnchecked(server, int(away/(24*time.Hour)))
+			late[a.Key] = true
+			if h.Notice != nil {
+				h.Notice(a.Kind, a.Key, a.Title, a.Detail)
+			}
+		}
+	}
+	if err := h.forgetServerCerts(ctx, names, late); err != nil {
+		return "", err
+	}
+	if len(names) == 0 {
+		if renewErr != nil {
+			return "", renewErr
+		}
+		if signed > 0 {
+			return fmt.Sprintf("Signed %d certificates of the internal CA again.", signed), nil
+		}
+		return "", housekeeping.ErrSkipped
+	}
+	summary := fmt.Sprintf("Asked %d other servers about their certificates.", len(names))
+	if len(silent) > 0 {
+		sort.Strings(silent)
+		summary += " No answer from " + agent.CleanText(strings.Join(silent, ", "), 200) + "."
+	}
+	return summary, renewErr
+}
+
+// serverCertNames are the names with certificates that each other server holds: the automatic
+// ones with real certificates, and those whose key was made there (plan 0046 D).
+func (h *Housekeeping) serverCertNames(ctx context.Context) (map[string][]string, error) {
+	rows, err := h.DB.R.QueryContext(ctx, `SELECT p.server_name, d.name FROM domains d
+		JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id
+		WHERE COALESCE(p.server_name, '') <> '' AND d.via <> 'tunnel' AND ((d.cert_source = ? AND d.test_certs = 0)
+			OR (d.cert_source = 'upload' AND d.certificate_id IS NULL AND EXISTS(SELECT 1 FROM site_certificates c
+				WHERE c.domain_id = d.id AND c.server_name = p.server_name COLLATE NOCASE AND c.chain_pem IS NOT NULL)))
+		ORDER BY d.name`, domainstore.SourceACME)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var server, name string
+		if err := rows.Scan(&server, &name); err != nil {
+			return nil, err
+		}
+		out[server] = append(out[server], name)
+	}
+	return out, rows.Err()
+}
+
+// forgetServerCerts drops the times of servers that have nothing to ask about any more, and
+// closes the lines that are not in late.
+func (h *Housekeeping) forgetServerCerts(ctx context.Context, names map[string][]string, late map[string]bool) error {
+	keepKeys := map[string]bool{}
+	for server := range names {
+		keepKeys[metaCertsAsked+strings.ToLower(server)] = true
+	}
+	list := func(q string, args ...any) ([]string, error) {
+		rows, err := h.DB.R.QueryContext(ctx, q, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+		}
+		return out, rows.Err()
+	}
+	keys, err := list(`SELECT key FROM meta WHERE key LIKE 'certs!_checked:%' ESCAPE '!'`)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		if !keepKeys[k] {
+			if err := h.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, k)
+				return err
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	open, err := list(`SELECT key FROM alerts WHERE kind = ? AND resolved_at IS NULL`, alerts.KindServerCertsUnknown)
+	if err != nil {
+		return err
+	}
+	for _, k := range open {
+		if !late[k] && h.Resolve != nil {
+			h.Resolve(k)
+		}
+	}
+	return nil
 }

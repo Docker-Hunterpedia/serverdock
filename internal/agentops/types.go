@@ -41,6 +41,7 @@ const (
 	LabelService  = policy.LabelService
 	LabelDeploy   = policy.LabelDeploy
 	LabelAttempt  = policy.LabelAttempt
+	LabelProcess  = policy.LabelProcess
 )
 
 // CreateExpect is what the agent hands the create check (see policy).
@@ -112,6 +113,12 @@ type ImageInfo struct {
 	// bytes): the one label value that leaves the agent, for the auto-update
 	// major-version check.
 	Version string `json:"version,omitempty"`
+	// Engines is what a database image says it runs, by engine (dockerapi.ImageInfo).
+	Engines map[string]string `json:"engines,omitempty"`
+	// Railpack says that the image was built by Railpack (dockerapi.ImageInfo).
+	Railpack bool `json:"railpack,omitempty"`
+	// Arch is the processor the image is for, in Docker's words; "" from an older agent.
+	Arch string `json:"arch,omitempty"`
 }
 
 // CreateArgs is the container_create request: the typed spec (Labels carry the
@@ -146,6 +153,13 @@ type GraceArgs struct {
 // Empty is a result with no fields.
 type Empty struct{}
 
+// InspectArgs is the request of container_inspect. Volumes asks an enrolled server's agent for
+// the volumes the container mounts (only one that lists volume_stream/1 knows the field).
+type InspectArgs struct {
+	ID      string `json:"id"`
+	Volumes bool   `json:"volumes,omitempty"`
+}
+
 // ContainerState is the container_inspect result. Labels are ours only.
 type ContainerState struct {
 	ID           string `json:"id"`
@@ -166,6 +180,23 @@ type ContainerState struct {
 	// Owned is true when the container passes the ownership rule: exactly our
 	// six labels and nothing dropped.
 	Owned bool `json:"owned"`
+	// Volumes are the named volumes an owned container mounts (plan 0042), from the local
+	// agent, and from an enrolled one that is asked only: ServerDock looks for data its records do not know.
+	Volumes []StateVolume `json:"volumes,omitempty"`
+}
+
+// LabelConvert (the deploy) and LabelConvertService (the service) mark a database helper of an
+// upgrade or a password reset (plan 0042). Neither is a service label, so nothing takes a helper
+// for the live database.
+const (
+	LabelConvert        = policy.LabelConvert
+	LabelConvertService = policy.LabelConvertService
+)
+
+// StateVolume is one named volume of a container.
+type StateVolume struct {
+	Name   string `json:"name"`
+	Target string `json:"target"`
 }
 
 // ListedLabels are the four labels of a listed container that vary.
@@ -264,7 +295,16 @@ type EventsOpen = Empty
 const (
 	KindHTTP = "http"
 	KindTCP  = "tcp"
+	// KindContainer asks what Docker's own health check says; Target is the container's id
+	// (run/1).
+	KindContainer = "container"
+	// HealthStarting begins the answer for a container whose own check has not passed or
+	// failed yet.
+	HealthStarting = "Docker's health check has not passed yet"
 )
+
+// NoHealthCheck is the answer for a container that has no health check of Docker's.
+const NoHealthCheck = "the container has no health check"
 
 // HealthArgs is the health_check request. TimeoutMS 0 means MaxHealthMS.
 type HealthArgs struct {
@@ -299,11 +339,25 @@ type Route struct {
 	Port     int    `json:"port"`
 	Upstream string `json:"upstream,omitempty"`
 	Page     string `json:"page,omitempty"`
+	// Site, Pool and ApplyArgs.Pools are plan 0043's. Pool is the index in Pools of the
+	// addresses to share requests between (Upstream stays the first); nil: only Upstream.
+	// An agent without instances/1 gets neither Pools nor Pool.
+	Site *proxyspec.SiteRef `json:"site,omitempty"`
+	Pool *int               `json:"pool,omitempty"`
+	// Rules is the 1-based place of the app's site rules in ApplyArgs.Rules; 0: none.
+	Rules int `json:"rules,omitempty"`
+	// Guard is the service whose protection applies (plan 0040); 0: none. Closed: that policy
+	// restricts who may visit, so without it the app answers 503. Only for an agent with
+	// agent.CapGuard.
+	Guard  int64 `json:"guard,omitempty"`
+	Closed bool  `json:"closed,omitempty"`
 }
 
 // ApplyArgs is the proxy_apply request: the complete route list.
 type ApplyArgs struct {
 	Routes []Route `json:"routes"`
+	// Pools are the address lists that a route or a domain names (plan 0043).
+	Pools [][]string `json:"pools,omitempty"`
 	// RetryFailed asks the agent to try again the ports it could not bind. Without
 	// it a route change that keeps the same set of ports (plus the failed ones)
 	// swaps the agent's route table and loads nothing (plan 0004 step 6b). Additive:
@@ -315,6 +369,22 @@ type ApplyArgs struct {
 	Panel    *PanelSpec   `json:"panel,omitempty"`
 	ACME     *ACMESpec    `json:"acme,omitempty"`
 	Uploaded []string     `json:"uploaded,omitempty"`
+	// Rules are the site rules of the apps that have any (plan 0037), each once however many
+	// domains the app has. Sent only to an agent with agent.CapRules: an older one refuses
+	// the field.
+	Rules []proxyspec.SiteRules `json:"rules,omitempty"`
+	// Tunnel: this server has a tunnel (plan 0041). Only for an agent with agent.CapTunnel.
+	Tunnel bool `json:"tunnel,omitempty"`
+}
+
+// protects reports whether any rule asks for a login.
+func (a ApplyArgs) protects() bool {
+	for _, r := range a.Rules {
+		if len(r.Logins) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // MaxDomains is the most domains one proxy_apply carries (D16).
@@ -329,6 +399,20 @@ type DomainSpec struct {
 	Page     string `json:"page,omitempty"`
 	Test     bool   `json:"test,omitempty"`
 	Paused   bool   `json:"paused,omitempty"`
+	// As in Route.
+	Site *proxyspec.SiteRef `json:"site,omitempty"`
+	Pool *int               `json:"pool,omitempty"`
+	// Rules is as in Route. Redirect sends the whole name to another one instead.
+	Rules    int                     `json:"rules,omitempty"`
+	Redirect *proxyspec.HostRedirect `json:"redirect,omitempty"`
+	// Plan 0041, as in proxyspec.Domain. An agent without dns01/1 gets none of them.
+	Challenge string `json:"challenge,omitempty"`
+	Via       string `json:"via,omitempty"`
+	Proxied   bool   `json:"proxied,omitempty"`
+	Block     bool   `json:"block,omitempty"`
+	// Plan 0040, as in Route.
+	Guard  int64 `json:"guard,omitempty"`
+	Closed bool  `json:"closed,omitempty"`
 }
 
 // PanelSpec is the panel's own domain and the break-glass switch.
@@ -362,6 +446,12 @@ type ApplyResult struct {
 	// loads the apply made.
 	ConfigError string `json:"config_error,omitempty"`
 	Loads       int    `json:"loads,omitempty"`
+	// LeftOut is how many members of pools were left out as not running (remote servers
+	// only, plan 0043): the hub then sends the list again with its next change of state.
+	LeftOut int `json:"left_out,omitempty"`
+	// NoCert are uploaded names left out because this server holds no certificate for them
+	// (remote servers only, plan 0046 D).
+	NoCert []string `json:"no_cert,omitempty"`
 	// Saved and SaveReason (remote servers only, plan 0031 D7) say whether the applied
 	// state was written to DATA/proxy-state.json, and why not. Nil: no state file is kept.
 	Saved      *bool  `json:"saved,omitempty"`
@@ -374,6 +464,11 @@ type ApplyResult struct {
 type VolumeArgs struct {
 	Name    string `json:"name"`
 	Service int64  `json:"service"`
+	// MustExist: never create; a missing volume is not_found. MustBeNew: the name must not
+	// exist yet. Only volume_ensure takes them, at most one, and each is sent only when true
+	// (plan 0042), so an older agent is asked nothing it does not know.
+	MustExist bool `json:"must_exist,omitempty"`
+	MustBeNew bool `json:"must_be_new,omitempty"`
 }
 
 // VolumeResult is the volume_ensure result. Created is false when the volume
@@ -382,6 +477,11 @@ type VolumeArgs struct {
 // Created is ADVISORY (for a log line, say): the agent inspects first and then
 // creates, so another creator may have won in between and the flag can be wrong.
 // It must never drive cleanup or rollback (never "remove what we created").
+//
+// One accepted exception (plan 0046): the clean-up of a failed move removes a volume of the
+// app that move made only if ensure said Created. The other creator would have to make the
+// same name with our three labels, for an app that is seconds old, within the milliseconds
+// between the inspect and the create, and only the move itself asks for it.
 type VolumeResult struct {
 	Name    string `json:"name"`
 	Created bool   `json:"created"`
@@ -454,6 +554,9 @@ type CertListResult struct {
 // CertStatusArgs is the cert_status request (at most MaxDomains hosts).
 type CertStatusArgs struct {
 	Hosts []string `json:"hosts"`
+	// Failures asks for each name's covering wildcard and last failure too (plan 0041). Sent only to an agent with
+	// agent.CapDNS01: an older one refuses the field.
+	Failures bool `json:"failures,omitempty"`
 }
 
 // HostCertStatus is one cert_status entry: public data only.
@@ -466,9 +569,38 @@ type HostCertStatus struct {
 	NotAfter  string `json:"not_after,omitempty"`
 	Issuer    string `json:"issuer,omitempty"`
 	SHA256    string `json:"sha256,omitempty"`
+	// CoveredBy is the wildcard whose certificate serves the name while it has none of its
+	// own (plan 0041).
+	CoveredBy string `json:"covered_by,omitempty"`
+	// FailCode and FailedAt (RFC 3339) are the last failed order, only when asked for.
+	FailCode string `json:"fail_code,omitempty"`
+	FailedAt string `json:"failed_at,omitempty"`
 }
 
 // CertStatusResult is the cert_status result.
 type CertStatusResult struct {
 	Hosts []HostCertStatus `json:"hosts"`
+}
+
+// Plan 0046 D, a certificate whose key is made where it is used. No key is in either direction.
+
+// SiteCertRequestArgs asks for a new key and a signing request for exactly Host.
+type SiteCertRequestArgs struct {
+	Host string `json:"host"`
+}
+
+// SiteCertRequestResult is the request, PEM.
+type SiteCertRequestResult struct {
+	CSR string `json:"csr"`
+}
+
+// SiteCertInstallArgs is the signed chain for Host, PEM. An empty chain removes the name.
+type SiteCertInstallArgs struct {
+	Host  string `json:"host"`
+	Chain string `json:"chain,omitempty"`
+}
+
+// SiteCertInstallResult acknowledges an install or a removal.
+type SiteCertInstallResult struct {
+	OK bool `json:"ok"`
 }

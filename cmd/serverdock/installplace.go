@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -161,7 +162,9 @@ func (e *installEnv) acquireLock() (release func(), r *refusal) {
 
 // ---- the Docker group (security conditions C1 and C2) ----
 
-var dockerGroupRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+var dockerGroupRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
+})
 
 // validDockerGroup is the group name the unit may carry: a plain name, and not a group
 // that grants more than Docker access.
@@ -170,7 +173,7 @@ func validDockerGroup(g string) bool {
 	case "root", "sudo", "wheel", "adm":
 		return false
 	}
-	return dockerGroupRe.MatchString(g)
+	return dockerGroupRe().MatchString(g)
 }
 
 // groupFromChecks runs the install checks (again, each call) and returns the group the
@@ -204,6 +207,9 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 	}
 	// The Go side removes the staging directory when it finishes, on every way out (SEC L7).
 	defer e.removeStage(o.Stage)
+	if refusedInHostShell(e.Out, e.p("/proc"), "install") {
+		return 1
+	}
 	if o.Data != "" && o.Data != instData {
 		e.say("serverdock install: the service always uses %s; --data cannot name another directory. Nothing was changed.", instData)
 		return 2
@@ -479,7 +485,12 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 			return e.writeSystemFile(instUnit, []byte(unitText(group)), 0o644)
 		}},
 		{"wrapper", func() error { return e.writeSystemFile(instWrapper, []byte(wrapperScript), 0o755) }},
-		{"host-units", func() error { return e.placeHostUnits(u, o) }},
+		{"host-units", func() error {
+			if err := e.refreshHostShellUnits(); err != nil {
+				return err
+			}
+			return e.placeHostUnits(u, o)
+		}},
 		{"apparmor", func() error { return e.ensureBuildKitProfile(ctx) }},
 		{"floor", func() error { return e.writeFloor(st, o, m) }},
 	}
@@ -593,7 +604,7 @@ func (e *installEnv) ensureKeys() error {
 		return err
 	}
 	for id := range retired {
-		if !keyIDRe.MatchString(id) {
+		if !keyIDRe().MatchString(id) {
 			continue
 		}
 		if err := os.Remove(e.p(filepath.Join(instKeys, id+".pem"))); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -620,7 +631,9 @@ func (e *installEnv) ensureKeys() error {
 	return nil
 }
 
-var keyIDRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
+var keyIDRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{16}$`)
+})
 
 // retiredStrip removes every space, tab and CR from a line of keys/retired. install.sh and the root
 // wrapper do the same (tr -d ' \t\r'), so all three read the file alike.
@@ -877,7 +890,9 @@ func (e *installEnv) placeBinary(bf release.File) error {
 	return syncDir(r, "bin")
 }
 
-var pairRe = regexp.MustCompile(`^serverdock-release-(.+)\.txt(\.sig)?$`)
+var pairRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^serverdock-release-(.+)\.txt(\.sig)?$`)
+})
 
 // removeOldPairs removes every manifest pair but the new one, after the binary's rename.
 func (e *installEnv) removeOldPairs(keep string) error {
@@ -896,7 +911,7 @@ func (e *installEnv) removeOldPairs(keep string) error {
 		return err
 	}
 	for _, n := range names {
-		if m := pairRe.FindStringSubmatch(n); m != nil && m[1] != keep {
+		if m := pairRe().FindStringSubmatch(n); m != nil && m[1] != keep {
 			e.logf("remove bin/%s", n)
 			if err := r.Remove(filepath.Join("bin", n)); err != nil {
 				return err

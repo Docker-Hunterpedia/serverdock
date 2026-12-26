@@ -67,7 +67,7 @@ func (h *handlers) certDrop(_ context.Context, raw json.RawMessage, _ *agent.Out
 	if err != nil {
 		return nil, err
 	}
-	if err := proxyspec.ValidName(a.Host); err != nil {
+	if err := proxyspec.ValidDomainName(a.Host); err != nil {
 		return nil, opErr(agent.CodeInvalid, "the name is not valid")
 	}
 	ca.CertDrop(a.Host)
@@ -103,7 +103,7 @@ func (h *handlers) certStatus(_ context.Context, raw json.RawMessage, _ *agent.O
 		return nil, opErr(agent.CodeInvalid, "at most %d hosts", proxyspec.MaxStatusHosts)
 	}
 	for _, host := range a.Hosts {
-		if err := proxyspec.ValidName(host); err != nil {
+		if err := proxyspec.ValidDomainName(host); err != nil {
 			return nil, opErr(agent.CodeInvalid, "a host is not a valid name")
 		}
 	}
@@ -112,6 +112,13 @@ func (h *handlers) certStatus(_ context.Context, raw json.RawMessage, _ *agent.O
 		e := HostCertStatus{Host: s.Host, Source: s.Source, Present: s.Present, Trusted: s.Trusted, Issuer: s.Issuer, SHA256: s.SHA256}
 		if !s.NotBefore.IsZero() {
 			e.NotBefore, e.NotAfter = s.NotBefore.Format(time.RFC3339), s.NotAfter.Format(time.RFC3339)
+		}
+		// Both only when asked for: an older hub refuses a field it does not know.
+		if a.Failures {
+			e.CoveredBy = s.CoveredBy
+			if s.FailCode != "" {
+				e.FailCode, e.FailedAt = s.FailCode, s.FailedAt.UTC().Format(time.RFC3339)
+			}
 		}
 		res.Hosts = append(res.Hosts, e)
 	}

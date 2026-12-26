@@ -469,6 +469,10 @@ func (k *killRig) settingStrategy() string {
 }
 
 func (k *killRig) enqueueWith(ctx context.Context, s *store.Store, n int) {
+	k.enqueueSession(ctx, s, "1", "killsess", n)
+}
+
+func (k *killRig) enqueueSession(ctx context.Context, s *store.Store, user, session string, n int) {
 	snap := deploy.Snapshot{V: 1, ImageRef: k.image, ContainerPort: 8080, Health: deploy.SnapHealth{Kind: "tcp", TimeoutS: 30, Passes: 1},
 		Strategy: k.strategy, DrainS: 10, StopGraceS: 2}
 	if k.volume {
@@ -479,7 +483,7 @@ func (k *killRig) enqueueWith(ctx context.Context, s *store.Store, n int) {
 	if err != nil {
 		k.t.Fatal(err)
 	}
-	actor := actions.UserSessionActor("1", "killsess", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	actor := actions.UserSessionActor(user, session, actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	if _, err := jobs.NewStore(s, nil).EnqueueDeploy(ctx, jobs.NewDeploy{ServiceID: k.svc, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(), Actor: jobs.ActorOf(actor)}); err != nil {
 		k.t.Fatalf("queuing deploy %d: %v", n, err)
 	}

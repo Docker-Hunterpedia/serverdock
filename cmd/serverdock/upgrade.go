@@ -47,6 +47,9 @@ type lifeHooks struct {
 	Hostname   func() (string, error)
 	Containers func(ctx context.Context, instance string) ([]string, error)
 	InstallID  func(dir string) string
+	// Tunnel names the Cloudflare tunnel's containers, and RemoveTunnel removes them.
+	Tunnel       func(ctx context.Context, instance string) ([]string, error)
+	RemoveTunnel func(ctx context.Context, data, instance string) error
 }
 
 // upgradeOpts is the command line of `serverdock upgrade`.
@@ -99,12 +102,14 @@ func upgradeMain(args []string, stdout, stderr io.Writer) int {
 
 func realLifeHooks() lifeHooks {
 	return lifeHooks{
-		HTTP:      newReleaseClient(),
-		Floor:     floor,
-		FreeSpace: statfsFree,
-		RunNew:    execNew,
-		Hostname:  os.Hostname,
-		InstallID: readInstallID,
+		HTTP:         newReleaseClient(),
+		Floor:        floor,
+		FreeSpace:    statfsFree,
+		RunNew:       execNew,
+		Hostname:     os.Hostname,
+		InstallID:    readInstallID,
+		Tunnel:       listTunnelContainers,
+		RemoveTunnel: removeTunnel,
 		Containers: func(ctx context.Context, instance string) ([]string, error) {
 			return listAppContainers(ctx, instance)
 		},
@@ -289,6 +294,9 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 		e.say("serverdock upgrade: it must run as root. Run: sudo serverdock upgrade. Nothing was changed.")
 		return 1
 	}
+	if refusedInHostShell(e.Out, e.p("/proc"), "upgrade") {
+		return 1
+	}
 	base, err := validateBaseURL(o.BaseURL)
 	if err != nil {
 		e.say("serverdock upgrade: %v. Nothing was changed.", err)
@@ -380,6 +388,9 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 		case c < 0 && o.DowngradeTo != m.Version:
 			e.say("ServerDock %s is installed and %s is older. If you mean to go back, say so: --downgrade-to %s. Nothing was changed.", st.Installed.Version, m.Version, m.Version)
 			return 1
+		case c < 0 && !confirmRestricted(e.p(instData), e.Ask, e.Out):
+			e.say("serverdock upgrade: not confirmed. Nothing was changed.")
+			return 1
 		case c > 0 && hasCapability(st.Installed.Capabilities, "self-update"):
 			e.say("This ServerDock can update itself, so the update is not done here. Use: sudo serverdock update. Nothing was changed.")
 			return 1
@@ -404,6 +415,12 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 			}
 			e.say("ServerDock %s is installed, but the install is not complete; it is repaired.", m.Version)
 		}
+	}
+
+	if st.Installed == nil && o.DowngradeTo != "" && !confirmRestricted(e.p(instData), e.Ask, e.Out) {
+		// The installed program is broken: its version is unknown, the wish to go back is not.
+		e.say("serverdock upgrade: not confirmed. Nothing was changed.")
+		return 1
 	}
 
 	// 4. Free space, before the program is downloaded.

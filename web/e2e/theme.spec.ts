@@ -1,15 +1,14 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, isPhone, test, target } from './fixtures';
+import { expect, expectNoAxeViolations, test, target } from './fixtures';
 
 // Plan 0020 D3 and D4: the theme switch, its no-flash script under the CSP, and the /settings redirect.
 
 const token = (page: Page, name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
-const LIGHT_BG = '#fafafa';
-const DARK_BG = '#0a0a0b';
+const LIGHT_BG = '#fff'; // the built CSS writes #ffffff and #000000 short
+const DARK_BG = '#000';
 
-async function openMenuIfPhone(page: Page) {
-	if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click();
-}
+/** The theme is in the account menu at the end of the top bar. */
+const openAccount = (page: Page) => page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
 const group = (page: Page) => page.getByRole('group', { name: 'Theme' });
 
 test.describe('theme switch', () => {
@@ -25,7 +24,7 @@ test.describe('theme switch', () => {
 		test.skip(info.project.name === 'forced-colors', 'forced colours replace the tokens');
 		await page.emulateMedia({ colorScheme: 'dark' });
 		await page.goto('/');
-		await openMenuIfPhone(page);
+		await openAccount(page);
 		await expect(group(page).getByRole('radio', { name: 'System' })).toBeChecked();
 		expect(await token(page, '--bg')).toBe(DARK_BG);
 
@@ -37,7 +36,7 @@ test.describe('theme switch', () => {
 		await page.reload();
 		expect(await page.evaluate(() => (window as unknown as { __seen: string[] }).__seen)).toEqual(['light']);
 		expect(await token(page, '--bg')).toBe(LIGHT_BG);
-		await openMenuIfPhone(page);
+		await openAccount(page);
 		await expect(group(page).getByRole('radio', { name: 'Light' })).toBeChecked();
 		await expectNoAxeViolations(page, 'Overview, Light on a dark system');
 
@@ -51,7 +50,7 @@ test.describe('theme switch', () => {
 		await expect(page.getByRole('heading', { level: 1 })).toBeVisible(); // the page has rendered after the reload
 		await expectNoAxeViolations(page, 'Overview, Dark on a light system');
 
-		await openMenuIfPhone(page);
+		await openAccount(page);
 		await group(page).locator('label').filter({ has: page.getByRole('radio', { name: 'System', exact: true }) }).click();
 		await expect(page.locator('html')).not.toHaveAttribute('data-theme', /.+/);
 		expect(await page.evaluate(() => localStorage.getItem('sd-theme'))).toBeNull();
@@ -74,7 +73,7 @@ test.describe('theme switch', () => {
 		});
 		await page.emulateMedia({ colorScheme: 'light' });
 		await page.goto('/');
-		await openMenuIfPhone(page);
+		await openAccount(page);
 		await group(page).locator('label').filter({ has: page.getByRole('radio', { name: 'Dark', exact: true }) }).click();
 		expect(await token(page, '--bg')).toBe(DARK_BG);
 		expect(errors).toEqual([]);
@@ -82,7 +81,7 @@ test.describe('theme switch', () => {
 
 	test('keyboard: arrow keys move through the three choices; each is 44 px; the group is named', async ({ page }) => {
 		await page.goto('/');
-		await openMenuIfPhone(page);
+		await openAccount(page);
 		const radios = group(page).getByRole('radio');
 		await expect(radios).toHaveCount(3);
 		await radios.first().focus();
@@ -101,6 +100,7 @@ test.describe('theme switch', () => {
 	test('forced colours: the chosen part keeps a visible border', async ({ page }, info) => {
 		test.skip(info.project.name !== 'forced-colors', 'forced colours only');
 		await page.goto('/');
+		await openAccount(page);
 		const on = group(page).locator('label.on');
 		expect(await on.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe('2px');
 	});
@@ -128,7 +128,7 @@ test.describe('CSP and the theme script', () => {
 				}
 			}, theme);
 			await page.goto('/');
-			await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+			await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
 			expect(await page.evaluate(() => (window as unknown as { __csp: string[] }).__csp)).toEqual([]);
 			if (theme) await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
 		}
@@ -138,13 +138,13 @@ test.describe('CSP and the theme script', () => {
 test.describe('/settings', () => {
 	test('opens the Settings home and Back does not loop', async ({ page }) => {
 		await page.goto('/');
-		await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
 		await page.goto('/settings');
 		await expect(page).toHaveURL(/\/settings$/);
 		await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible();
 		// (The root layout moves focus to the h1 on in-app navigation only, never on a first load.)
 		await page.goBack();
 		await expect(page).toHaveURL(/\/$/);
-		await expect(page.getByRole('heading', { level: 1, name: 'Overview' })).toBeVisible();
+		await expect(page.getByRole('heading', { level: 1, name: 'Your projects' })).toBeVisible();
 	});
 });

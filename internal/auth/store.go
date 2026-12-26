@@ -94,6 +94,8 @@ type Store struct {
 	// passkeyChallenges are the live WebAuthn challenges (plan 0013 D3): in memory, single use.
 	passkeyChallenges challenges
 
+	onRevoked func(Revoked) // plan 0047
+
 	// Test hooks.
 	write     func(ctx context.Context, fn func(*sql.Tx) error) error // default st.WriteTx
 	touchTx   func(ctx context.Context, fn func(*sql.Tx) error) error // default write; the best-effort writes
@@ -125,8 +127,9 @@ func (s *Store) warnOncePerMinute(msg string, args ...any) {
 	}
 }
 
-// AdminExists is the definition used everywhere: a user with a password and a
-// confirmed TOTP. A reset user (password and TOTP cleared) is not an admin.
+// AdminExists is the definition used everywhere: an administrator with a password and
+// a confirmed TOTP. A reset user (password and TOTP cleared) is not one, and a member
+// never counts, so he neither closes setup nor stands in for it.
 func (s *Store) AdminExists(ctx context.Context) (bool, error) { return adminExists(ctx, s.st.R) }
 
 type queryer interface {
@@ -135,7 +138,7 @@ type queryer interface {
 
 func adminExists(ctx context.Context, q queryer) (bool, error) {
 	var ok bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`).Scan(&ok)
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE scope = 'admin' AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`).Scan(&ok)
 	return ok, err
 }
 
@@ -293,22 +296,16 @@ func (s *Store) SetupEnroll(ctx context.Context, token, label string) (EnrollRes
 	if err != nil {
 		return EnrollResult{}, err
 	}
-	seed, err := NewTOTPSeed()
+	if label == "" {
+		label = "admin"
+	}
+	en, err := s.newEnrolment("setup_state/1/pending_seed", label)
 	if err != nil {
 		return EnrollResult{}, err
 	}
-	ct, err := s.box.Seal("setup_state/1/pending_seed", seed)
-	if err != nil {
-		return EnrollResult{}, err
-	}
-	var idRaw [16]byte
-	if _, err := rand.Read(idRaw[:]); err != nil {
-		return EnrollResult{}, err
-	}
-	id := base64.RawURLEncoding.EncodeToString(idRaw[:])
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE setup_state SET enrollment_hash = ?, pending_seed = ? WHERE id = 1 AND token_hash = ? AND expires_at > ?`,
-			hashSecret(id), ct, r.tokenHash, s.now().Unix())
+			en.idHash, en.sealed, r.tokenHash, s.now().Unix())
 		if err != nil {
 			return err
 		}
@@ -320,10 +317,47 @@ func (s *Store) SetupEnroll(ctx context.Context, token, label string) (EnrollRes
 	if err != nil {
 		return EnrollResult{}, err
 	}
-	if label == "" {
-		label = "admin"
+	return en.EnrollResult, nil
+}
+
+// enrolment is a new authenticator that waits for its first code: what setup and join store.
+type enrolment struct {
+	EnrollResult
+	idHash, sealed []byte
+}
+
+func (s *Store) newEnrolment(aad, label string) (enrolment, error) {
+	seed, err := NewTOTPSeed()
+	if err != nil {
+		return enrolment{}, err
 	}
-	return EnrollResult{EnrollmentID: id, Secret: TOTPSecret(seed), URI: TOTPURI(seed, label)}, nil
+	ct, err := s.box.Seal(aad, seed)
+	if err != nil {
+		return enrolment{}, err
+	}
+	var idRaw [16]byte
+	if _, err := rand.Read(idRaw[:]); err != nil {
+		return enrolment{}, err
+	}
+	id := base64.RawURLEncoding.EncodeToString(idRaw[:])
+	return enrolment{EnrollResult: EnrollResult{EnrollmentID: id, Secret: TOTPSecret(seed), URI: TOTPURI(seed, label)}, idHash: hashSecret(id), sealed: ct}, nil
+}
+
+// checkEnrolment opens the waiting seed for the enrolment the client names and checks its code.
+func (s *Store) checkEnrolment(table, aad string, sealed, idHash []byte, enrollmentID, code string) (seed []byte, counter int64, err error) {
+	if len(enrollmentID) > maxTokenInput || idHash == nil || sealed == nil ||
+		subtle.ConstantTimeCompare(hashSecret(enrollmentID), idHash) != 1 {
+		return nil, 0, ErrEnrollmentReplaced
+	}
+	seed, err = s.openSeed(table, "pending_seed", aad, sealed)
+	if err != nil {
+		return nil, 0, err
+	}
+	counter, ok := VerifyTOTP(seed, code, s.now())
+	if !ok {
+		return nil, 0, ErrBadCode
+	}
+	return seed, counter, nil
 }
 
 // SetupComplete is the input of SetupComplete.
@@ -375,6 +409,13 @@ func (s *Store) SetupComplete(ctx context.Context, in SetupComplete) (SetupResul
 
 	var res SetupResult
 	n := 0
+	step := func() error {
+		n++
+		if s.afterStmt != nil {
+			return s.afterStmt(n)
+		}
+		return nil
+	}
 	err = s.write(ctx, func(tx *sql.Tx) error {
 		n = 0
 		stmt := func(q string, args ...any) (sql.Result, error) {
@@ -382,13 +423,7 @@ func (s *Store) SetupComplete(ctx context.Context, in SetupComplete) (SetupResul
 			if err != nil {
 				return nil, err
 			}
-			n++
-			if s.afterStmt != nil {
-				if err := s.afterStmt(n); err != nil {
-					return nil, err
-				}
-			}
-			return out, nil
+			return out, step()
 		}
 		now := s.now().Unix()
 		// Read first, then compare-and-delete by rows affected (no RETURNING).
@@ -400,47 +435,16 @@ func (s *Store) SetupComplete(ctx context.Context, in SetupComplete) (SetupResul
 		if k, _ := del.RowsAffected(); k != 1 {
 			return ErrTokenConsumed
 		}
-		// After `admin reset` the user row is kept (and its id): reuse it.
+		// An install reset before plan 0039 kept the admin's row, without a password: reuse it.
+		// A removed person's row and a member's are never taken over.
 		var id int64
-		err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE password_hash IS NULL OR totp_confirmed_at IS NULL ORDER BY id LIMIT 1`).Scan(&id)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			ins, err := stmt(`INSERT INTO users (username, scope, created_at) VALUES (?, 'admin', ?)`, in.Username, now)
-			if err != nil {
-				return mapUnique(err)
-			}
-			if id, err = ins.LastInsertId(); err != nil {
-				return err
-			}
-		case err != nil:
+		err = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE (password_hash IS NULL OR totp_confirmed_at IS NULL) AND scope = 'admin' AND removed_at IS NULL ORDER BY id LIMIT 1`).Scan(&id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		sealed, err := s.box.Seal(fmt.Sprintf("users/%d/totp_seed", id), seed)
-		if err != nil {
-			return err
-		}
-		if _, err := stmt(`UPDATE users SET username = ?, password_hash = ?, totp_seed = ?, totp_confirmed_at = ?, totp_last_counter = ?,
-			totp_enrolled_host = ?, scope = 'admin', setup_ip = ?, setup_at = ?, password_changed_at = ?,
-			totp_pending_seed = NULL, totp_pending_expires_at = NULL, totp_pending_enrollment_hash = NULL, totp_pending_tries = 0,
-			totp_fail_since_login = 0, totp_fail_last_at = NULL, totp_fail_last_ip = NULL WHERE id = ?`,
-			in.Username, phc, sealed, now, counter, in.HostKind, in.IPKey, now, now, id); err != nil {
-			return mapUnique(err)
-		}
-		if _, err := stmt(`DELETE FROM recovery_codes WHERE user_id = ?`, id); err != nil {
-			return err
-		}
-		for _, h := range codeHashes {
-			if _, err := stmt(`INSERT INTO recovery_codes (user_id, hash) VALUES (?, ?)`, id, h); err != nil {
-				return err
-			}
-		}
-		secret, sess, err := s.createSession(ctx, tx, id, in.IPKey, in.UserAgent, "{}", func() error {
-			n++
-			if s.afterStmt != nil {
-				return s.afterStmt(n)
-			}
-			return nil
-		})
+		id, secret, sess, err := s.writeAccount(ctx, tx, stmt, step, "admin", account{id: id, username: in.Username, phc: phc, seed: seed, counter: counter,
+			codeHashes: codeHashes, hostKind: in.HostKind, ipKey: in.IPKey, userAgent: in.UserAgent,
+			setupIP: sql.NullString{String: in.IPKey, Valid: true}, setupAt: sql.NullInt64{Int64: now, Valid: true}})
 		if err != nil {
 			return err
 		}
@@ -455,6 +459,66 @@ func (s *Store) SetupComplete(ctx context.Context, in SetupComplete) (SetupResul
 		s.log.Warn("could not remove the setup token file", "path", s.tokenFilePath(), "err", err.Error())
 	}
 	return res, nil
+}
+
+func knownHostKind(k string) string {
+	switch k {
+	case "ip", "localhost", "name":
+		return k
+	}
+	return "name"
+}
+
+// account is a person who has set a password and confirmed an authenticator.
+type account struct {
+	id                                        int64 // 0: a new row
+	username, phc, hostKind, ipKey, userAgent string
+	seed                                      []byte
+	counter                                   int64
+	codeHashes                                [][]byte
+	setupIP                                   sql.NullString // first-run setup only
+	setupAt                                   sql.NullInt64
+}
+
+// writeAccount writes the user, the sealed seed, the recovery codes and the first session, in
+// the caller's transaction. scope is the role and is required: the column's default is admin.
+func (s *Store) writeAccount(ctx context.Context, tx *sql.Tx, stmt func(string, ...any) (sql.Result, error), step func() error, scope string, a account) (int64, string, Session, error) {
+	now := s.now().Unix()
+	fail := func(err error) (int64, string, Session, error) { return 0, "", Session{}, err }
+	id := a.id
+	if id == 0 {
+		ins, err := stmt(`INSERT INTO users (username, scope, created_at) VALUES (?, ?, ?)`, a.username, scope, now)
+		if err != nil {
+			return fail(mapUnique(err))
+		}
+		if id, err = ins.LastInsertId(); err != nil {
+			return fail(err)
+		}
+	}
+	sealed, err := s.box.Seal(fmt.Sprintf("users/%d/totp_seed", id), a.seed)
+	if err != nil {
+		return fail(err)
+	}
+	if _, err := stmt(`UPDATE users SET username = ?, password_hash = ?, totp_seed = ?, totp_confirmed_at = ?, totp_last_counter = ?,
+		totp_enrolled_host = ?, scope = ?, setup_ip = ?, setup_at = ?, password_changed_at = ?,
+		totp_pending_seed = NULL, totp_pending_expires_at = NULL, totp_pending_enrollment_hash = NULL, totp_pending_tries = 0,
+		totp_fail_since_login = 0, totp_fail_last_at = NULL, totp_fail_last_ip = NULL WHERE id = ?`,
+		a.username, a.phc, sealed, now, a.counter, a.hostKind, scope, a.setupIP, a.setupAt, now, id); err != nil {
+		return fail(mapUnique(err))
+	}
+	if _, err := stmt(`DELETE FROM recovery_codes WHERE user_id = ?`, id); err != nil {
+		return fail(err)
+	}
+	for _, h := range a.codeHashes {
+		if _, err := stmt(`INSERT INTO recovery_codes (user_id, hash) VALUES (?, ?)`, id, h); err != nil {
+			return fail(err)
+		}
+	}
+	secret, sess, err := s.createSession(ctx, tx, id, a.ipKey, a.userAgent, "{}", step)
+	if err != nil {
+		return fail(err)
+	}
+	return id, secret, sess, nil
 }
 
 func mapUnique(err error) error {
@@ -550,9 +614,9 @@ type UserRecord struct {
 	ID           int64
 	Username     string // as stored
 	PasswordHash string // PHC; empty when the user has none (reset)
-	// Admin: a password and a confirmed TOTP. A reset user is not one, and signs
-	// in like a user that does not exist.
-	Admin bool
+	// CanSignIn: a password and a confirmed TOTP. A reset or removed user cannot,
+	// and signs in like a user that does not exist.
+	CanSignIn bool
 }
 
 // UserByName looks a user up case-insensitively. ok is false for no such user.
@@ -567,7 +631,7 @@ func (s *Store) UserByName(ctx context.Context, name string) (u UserRecord, ok b
 		return UserRecord{}, false, err
 	}
 	u.PasswordHash = ph.String
-	u.Admin = ph.Valid && confirmed.Valid
+	u.CanSignIn = ph.Valid && confirmed.Valid
 	return u, true, nil
 }
 
@@ -593,17 +657,9 @@ func (s *Store) checkSetupComplete(ctx context.Context, in *SetupComplete) (setu
 	if err != nil {
 		return zero, err
 	}
-	if len(in.EnrollmentID) > maxTokenInput || r.enrollHash == nil || r.seed == nil ||
-		subtle.ConstantTimeCompare(hashSecret(in.EnrollmentID), r.enrollHash) != 1 {
-		return zero, ErrEnrollmentReplaced
-	}
-	seed, err := s.openSeed("setup_state", "pending_seed", "setup_state/1/pending_seed", r.seed)
+	seed, counter, err := s.checkEnrolment("setup_state", "setup_state/1/pending_seed", r.seed, r.enrollHash, in.EnrollmentID, in.Code)
 	if err != nil {
 		return zero, err
-	}
-	counter, ok := VerifyTOTP(seed, in.Code, s.now())
-	if !ok {
-		return zero, ErrBadCode
 	}
 	if err := ValidateUsername(in.Username); err != nil {
 		return zero, err
@@ -611,11 +667,7 @@ func (s *Store) checkSetupComplete(ctx context.Context, in *SetupComplete) (setu
 	if err := CheckPassword(in.Username, in.Password); err != nil {
 		return zero, err
 	}
-	switch in.HostKind {
-	case "ip", "localhost", "name":
-	default:
-		in.HostKind = "name"
-	}
+	in.HostKind = knownHostKind(in.HostKind)
 	return setupChecked{row: r, seed: seed, counter: counter}, nil
 }
 

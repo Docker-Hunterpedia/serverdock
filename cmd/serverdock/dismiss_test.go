@@ -20,7 +20,9 @@ func (g *offRig) call(who actions.Actor, name, in string) (any, error) {
 }
 
 var (
-	sessAdmin = func() actions.Actor { return actions.UserSessionActor("1", "s", actions.ScopeAdmin, time.Time{}) }
+	sessAdmin = func() actions.Actor {
+		return actions.UserSessionActor("1", "s", actions.RoleAdmin, actions.ScopeAdmin, time.Time{})
+	}
 )
 
 // a notice that is shown now: a local archive, no S3 target.
@@ -83,7 +85,7 @@ func TestDismissHidesOnlyTheItemWithThatComputedKey(t *testing.T) {
 		t.Fatal("the dismissed notice is shown")
 	}
 	// Hidden for every actor and browser: the list is the server's.
-	if hasItem(g.status(t, actions.TokenActor("t", actions.ScopeRead)), code) {
+	if hasItem(g.status(t, actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead)), code) {
 		t.Fatal("hidden for one reader only")
 	}
 	// A different kind of notice (the S3 target saved, switch off) has another key and shows.
@@ -106,8 +108,8 @@ func TestDismissAuthorizationAndKeys(t *testing.T) {
 	g := newOffRig(t)
 	g.noticeRig()
 	for name, who := range map[string]actions.Actor{
-		"token admin": actions.TokenActor("t", actions.ScopeAdmin), "token read": actions.TokenActor("t", actions.ScopeRead), "mcp": actions.MCPActor("m"),
-		"read session": actions.UserSessionActor("1", "s", actions.ScopeRead, time.Time{}),
+		"token admin": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "token read": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead), "mcp": actions.MCPActor("m", actions.RoleAdmin),
+		"read session": actions.UserSessionActor("1", "s", actions.RoleAdmin, actions.ScopeRead, time.Time{}),
 	} {
 		if _, err := g.call(who, "attention.dismiss", `{"key":"getting_started"}`); err == nil {
 			t.Errorf("%s dismissed", name)
@@ -258,7 +260,7 @@ func TestOverviewSetupStepsHiddenAndNoTargetDetails(t *testing.T) {
 		t.Fatal("still hidden")
 	}
 	// Tokens and MCP clients are refused, whatever their scope.
-	for _, who := range []actions.Actor{actions.TokenActor("t", actions.ScopeAdmin), actions.TokenActor("t", actions.ScopeRead), actions.MCPActor("m")} {
+	for _, who := range []actions.Actor{actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead), actions.MCPActor("m", actions.RoleAdmin)} {
 		if _, err := g.call(who, "overview.setup", `{}`); err == nil {
 			t.Errorf("%s read the checklist", who.Kind())
 		}

@@ -1,0 +1,2 @@
+noted
+services.web.deploy.replicas: one copy is what a service has without it

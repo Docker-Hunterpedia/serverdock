@@ -9,6 +9,7 @@
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import SubPages from '../../../../lib/SubPages.svelte';
 	import { setAuditHandler, setStepUpHandler } from '../../../../lib/api';
+	import { closed, isAdmin } from '../../../../lib/me.svelte';
 	import { SecView } from '../../../../lib/secview.svelte';
 	let { children }: { children: Snippet } = $props();
 
@@ -32,7 +33,7 @@
 	const path = $derived(page.url.pathname.replace(/\/+$/, ''));
 	const NAMES: Record<string, string> = { sessions: 'Sessions', tokens: 'API tokens', passkeys: 'Passkeys', 'sign-in': 'Password and 2FA', server: 'This server' };
 	const sub = $derived(NAMES[path.split('/')[3] ?? ''] as string | undefined);
-	const items = $derived([
+	const all = $derived([
 		{ href: '/settings/security', label: 'Overview', problem: view.checklist ? ('warn' as const) : undefined },
 		{ href: '/settings/security/sessions', label: 'Sessions', count: view.loaded ? view.sessions.length : undefined },
 		{ href: '/settings/security/tokens', label: 'API tokens', count: view.loaded ? view.activeTokens : undefined },
@@ -40,15 +41,16 @@
 		{ href: '/settings/security/sign-in', label: 'Password and 2FA' },
 		{ href: '/settings/security/server', label: 'This server', problem: view.cert && Date.parse(view.cert.not_after) - Date.now() < 60 * 864e5 ? ('warn' as const) : undefined }
 	]);
+	const items = $derived(all.filter((it) => !closed(it.href)));
 </script>
 
-<SettingsSection section="Security" sectionHref="/settings/security" {sub} description="Password, two-factor, passkeys, sessions, API tokens and this server's certificate.">
+<SettingsSection section="Security" sectionHref="/settings/security" {sub} description="Password, two-factor, passkeys, sessions{isAdmin() ? ", API tokens and this server's certificate" : ' and API tokens'}.">
 	{#snippet pages()}
 		<SubPages section="Security" {items} current={path || '/settings/security'} />
 	{/snippet}
 	<Alerts bind:this={alerts} error={view.error} links={view.links} status={view.status} />
 	{#if !view.loaded && !view.error}<p>Loading…</p>{/if}
-	{#if view.loaded && view.info && view.cert}
+	{#if view.loaded && view.info}
 		{@render children()}
 	{/if}
 </SettingsSection>

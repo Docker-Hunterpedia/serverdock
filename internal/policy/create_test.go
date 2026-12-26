@@ -74,11 +74,11 @@ var refusals = map[string]func(m map[string]any){
 	"Sysctls":         func(m map[string]any) { sub(m, "HostConfig")["Sysctls"] = map[string]any{"a": "1"} },
 	"CgroupParent":    func(m map[string]any) { sub(m, "HostConfig")["CgroupParent"] = "x" },
 	"Env":             func(m map[string]any) { m["Env"] = []string{"A=1"} },
-	"Entrypoint":      func(m map[string]any) { m["Entrypoint"] = []string{"sh"} },
-	"User":            func(m map[string]any) { m["User"] = "root" },
+	"Entrypoint":      func(m map[string]any) { m["Entrypoint"] = []string{} },
+	"User":            func(m map[string]any) { m["User"] = "not a user" },
 	"Hostname":        func(m map[string]any) { m["Hostname"] = "x" },
 	"Volumes":         func(m map[string]any) { m["Volumes"] = map[string]any{"/x": map[string]any{}} },
-	"WorkingDir":      func(m map[string]any) { m["WorkingDir"] = "/" },
+	"WorkingDir":      func(m map[string]any) { m["WorkingDir"] = "relative" },
 	"Aliases": func(m map[string]any) {
 		sub(m, "NetworkingConfig", "EndpointsConfig", tNet)["Aliases"] = []string{"db"}
 	},
@@ -452,6 +452,7 @@ func FuzzCheckCreate(f *testing.F) {
 		mod(m)
 		f.Add(enc(m))
 	}
+	f.Add(enc(runTree(f)))
 	f.Add(enc(m3bTree(f, true)))
 	f.Add(enc(m3bTree(f, false)))
 	for _, mod := range m3bRefusals {
@@ -517,11 +518,13 @@ func hasM3bField(b []byte) bool {
 	if _, ok := m["Env"]; ok {
 		return true
 	}
-	if _, ok := m["Cmd"]; ok { // M6 (plan 0008)
-		return true
+	for _, k := range []string{"Cmd", "Entrypoint", "User", "WorkingDir", "Healthcheck"} { // M6 (plan 0008), plan 0044
+		if _, ok := m[k]; ok {
+			return true
+		}
 	}
 	if hc, ok := m["HostConfig"].(map[string]any); ok {
-		for _, k := range []string{"Mounts", "Memory", "MemorySwap", "NanoCpus", "SecurityOpt"} {
+		for _, k := range []string{"Mounts", "Memory", "MemorySwap", "NanoCpus", "SecurityOpt", "Init", "ShmSize"} {
 			if _, ok := hc[k]; ok {
 				return true
 			}

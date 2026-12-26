@@ -11,6 +11,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 const ts = "2026-12-01T10:00:00.000Z"
@@ -20,11 +21,7 @@ var testNow = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 // newStore opens a fresh database with one project and `services` services (ids 1..n).
 func newStore(t *testing.T, services int) *Store {
 	t.Helper()
-	db, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := storetest.Open(t)
 	exec(t, db, `INSERT INTO projects(id, name, created_at) VALUES (1, 'demo', ?)`, ts)
 	for i := 1; i <= services; i++ {
 		exec(t, db, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
@@ -88,7 +85,7 @@ func TestAddNormalisesValidatesAndStamps(t *testing.T) {
 func TestAddRefusesBadNamesAndPanelHosts(t *testing.T) {
 	s := newStore(t, 1)
 	ctx := context.Background()
-	for _, in := range []string{"", "localhost", "1.2.3.4", "*.example.com", "a.local", "exa mple.com", "{env.X}.com"} {
+	for _, in := range []string{"", "localhost", "1.2.3.4", "a.*.example.com", "*.com", "exa mple.com", "{env.X}.com"} {
 		_, err := s.Add(ctx, AddIn{Raw: in, ServiceID: 1})
 		if !domains.IsNameError(err) {
 			t.Errorf("%q: %v", in, err)
@@ -96,6 +93,10 @@ func TestAddRefusesBadNamesAndPanelHosts(t *testing.T) {
 	}
 	if _, err := s.Add(ctx, AddIn{Raw: "Panel.example.com", ServiceID: 1, PanelHosts: []string{"panel.example.com:8443"}}); !domains.IsNameError(err) {
 		t.Errorf("a --panel-host name: %v", err)
+	}
+	// A private name is no bad name (plan 0046 G): it is refused while no internal CA holds it.
+	if _, err := s.Add(ctx, AddIn{Raw: "a.local", ServiceID: 1, Source: SourceUpload}); !errors.Is(err, ErrPrivateName) {
+		t.Errorf("a private name with no authority: %v", err)
 	}
 	if l, _ := s.List(ctx); len(l) != 0 {
 		t.Errorf("%d rows after refusals", len(l))

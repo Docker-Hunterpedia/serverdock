@@ -1,3 +1,4 @@
+import type { operations } from './api-types';
 // The client API layer: same-origin fetch, JSON, the CSRF header on unsafe
 // methods, the error envelope as typed errors. A 401 means the session is gone
 // (the caller shows the Signed-out screen); a 403 "mfa_required" is surfaced as a
@@ -13,11 +14,33 @@ export type SystemInfo = {
 	audit_rows: number;
 };
 
-export type Session = { user: { id: number; username: string }; csrf: string; public_id: string };
+export type Session = {
+	user: { id: number; username: string };
+	csrf: string;
+	public_id: string;
+	/** "admin" or "member" (plan 0039). */
+	role?: string;
+	/** For a member only: the actions they may run. */
+	may?: string[];
+};
 
-export const NETWORK_MESSAGE = 'Could not reach the server. Nothing was changed.';
+/** For a page that only reads. */
+export const UNREACHABLE = 'Could not reach the server.';
+/** A change whose answer did not arrive: it may have been made all the same. `check` says how to see. */
+export const unknownOutcome = (check: string) => `${UNREACHABLE} The request may or may not have gone through: ${check}.`;
+export const NETWORK_MESSAGE = unknownOutcome('check before trying again');
+/** Signing in: trying again is the check. */
+export const SIGN_IN_UNREACHABLE = `${UNREACHABLE} Try again.`;
+
+/** Ends a request the server never answers, for a dialog that stays open while it runs: it then counts as a lost answer. */
+export function giveUpAfter(ms: number): AbortSignal {
+	const c = new AbortController();
+	setTimeout(() => c.abort(new DOMException('no answer', 'TimeoutError')), ms);
+	return c.signal;
+}
 
 export class ApiError extends Error {
+	sent?: Sent;
 	constructor(
 		readonly status: number,
 		readonly code: string,
@@ -26,7 +49,9 @@ export class ApiError extends Error {
 		readonly triesLeft?: number,
 		readonly failuresLeft?: number,
 		/** The panel's secure address, on a refused sign-in (403 sign_in_elsewhere). */
-		readonly signInUrl?: string
+		readonly signInUrl?: string,
+		/** The list the refusal asks about (409 names_covered). */
+		readonly names?: string[]
 	) {
 		super(message);
 		this.name = 'ApiError';
@@ -55,14 +80,24 @@ export function signedOutReason(code: string | undefined): string {
 
 let csrf = '';
 
-type Options = { signal?: AbortSignal; body?: unknown; confirm?: string };
+/** What a request refused for want of a code had sent. */
+type Sent = { to: string; body?: string; confirm?: string };
+/** Set while withStepUp asks again: that request then sends this, not what the form shows by now. */
+let again: Sent | undefined;
+
+type Options = { signal?: AbortSignal; body?: unknown; confirm?: string; dryRun?: boolean };
 
 async function call<T>(method: string, path: string, opts: Options = {}): Promise<T> {
+	const to = `${method} ${path}${opts.dryRun ? ' dry' : ''}`;
+	const before = again?.to === to ? again : undefined;
+	if (before) again = undefined;
+	const sent: Sent = before ?? { to, body: method === 'GET' ? undefined : JSON.stringify(opts.body ?? {}), confirm: opts.confirm };
 	const headers: Record<string, string> = { Accept: 'application/json' };
 	if (method !== 'GET') {
 		headers['Content-Type'] = 'application/json';
 		if (csrf) headers['X-SD-CSRF'] = csrf;
-		if (opts.confirm) headers['SD-Confirm'] = opts.confirm;
+		if (sent.confirm) headers['SD-Confirm'] = sent.confirm;
+		if (opts.dryRun) headers['SD-Dry-Run'] = '1';
 	}
 	let res: Response;
 	try {
@@ -71,11 +106,10 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 			headers,
 			credentials: 'same-origin',
 			signal: opts.signal,
-			body: method === 'GET' ? undefined : JSON.stringify(opts.body ?? {})
+			body: sent.body
 		});
 	} catch (e) {
-		if (e instanceof DOMException && e.name === 'AbortError') throw e;
-		throw new ApiError(0, 'network', NETWORK_MESSAGE);
+		throw lostAnswer(e, opts.signal);
 	}
 	if (!res.ok) {
 		let code = 'error';
@@ -83,8 +117,10 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 		let triesLeft: number | undefined;
 		let failuresLeft: number | undefined;
 		let signInUrl: string | undefined;
+		let names: string[] | undefined;
 		try {
-			const env = (await res.json()) as { error?: { code?: string; message?: string }; tries_left?: number; failures_left?: number; sign_in_url?: string };
+			const env = (await res.json()) as { error?: { code?: string; message?: string }; tries_left?: number; failures_left?: number; sign_in_url?: string; names?: unknown };
+			names = Array.isArray(env.names) ? env.names.filter((n): n is string => typeof n === 'string') : undefined;
 			code = env.error?.code ?? code;
 			message = env.error?.message ?? message;
 			triesLeft = typeof env.tries_left === 'number' ? env.tries_left : undefined;
@@ -94,9 +130,24 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 			/* not JSON: keep the status text */
 		}
 		const ra = Number(res.headers.get('Retry-After'));
-		throw new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : undefined, triesLeft, failuresLeft, signInUrl);
+		const err = new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : undefined, triesLeft, failuresLeft, signInUrl, names);
+		if (err.needsStepUp) err.sent = sent;
+		throw err;
 	}
-	return (await res.json()) as T;
+	try {
+		return (await res.json()) as T;
+	} catch (e) {
+		throw e instanceof SyntaxError ? e : lostAnswer(e, opts.signal);
+	}
+}
+
+/**
+ * What a request that got no answer throws: the caller's own cancel as it is, anything else as a network error.
+ * Safari rejects with a plain AbortError whatever the reason, so giveUpAfter's end is read from the signal.
+ */
+function lostAnswer(e: unknown, signal?: AbortSignal) {
+	if (e instanceof DOMException && e.name === 'AbortError' && signal?.reason?.name !== 'TimeoutError') return e;
+	return new ApiError(0, 'network', NETWORK_MESSAGE);
 }
 
 /** The signed-in session; also learns the CSRF token. Throws ApiError (401 = signed out). */
@@ -113,11 +164,28 @@ export function setAuditHandler(fn: (() => void) | undefined) {
 	onAudit = fn;
 }
 
+/** The input of every action, as the API describes it: a required field left out fails the type check. */
+type Inputs = { [N in keyof operations]: operations[N] extends { requestBody: { content: { 'application/json': infer I } } } ? I : never };
+/** The two the API document does not describe: their input is not checked. */
+export type ActionName = keyof Inputs | 'housekeeping.disk' | 'settings.summary';
+export type ActionInput<N extends ActionName> = N extends keyof Inputs ? Inputs[N] : object;
+/** The arguments of one action; the input may be left out where no field of it is required. */
+export type ActionCall = {
+	[N in ActionName]: Record<never, never> extends ActionInput<N> ? [name: N, input?: ActionInput<N>, signal?: AbortSignal, confirm?: string] : [name: N, input: ActionInput<N>, signal?: AbortSignal, confirm?: string];
+}[ActionName];
+/** For a function that passes a name and its input on: it takes them as `<N>(name: N, input: ActionInput<N>)`. */
+export const actionCall = <N extends ActionName>(name: N, input: ActionInput<N>, signal?: AbortSignal, confirm?: string) => [name, input, signal, confirm] as unknown as ActionCall;
+
 /** Runs a registered action (POST /api/v1/actions/{name}). An unrecorded audit outcome is never plain success: the registered handler is told. */
-export async function runAction<T>(name: string, input: object = {}, signal?: AbortSignal, confirm?: string): Promise<T> {
+export async function runAction<T>(...[name, input = {}, signal, confirm]: ActionCall): Promise<T> {
 	const res = await call<{ data: T; audit?: string }>('POST', `/api/v1/actions/${encodeURIComponent(name)}`, { body: input, signal, confirm });
 	if (res.audit === 'unrecorded') onAudit?.();
 	return res.data;
+}
+
+/** The same action run dry: every check, no change; the answer says what would happen. */
+export async function planAction(...[name, input = {}, signal]: ActionCall): Promise<{ summary: string; steps?: string[] | null }> {
+	return (await call<{ plan: { summary: string; steps?: string[] | null } }>('POST', `/api/v1/actions/${encodeURIComponent(name)}`, { body: input, signal, dryRun: true })).plan;
 }
 
 export const systemInfo = (signal?: AbortSignal) => runAction<SystemInfo>('system.info', {}, signal);
@@ -156,6 +224,16 @@ export async function twoFactor(body: { code: string } | { recovery_code: string
 	return r;
 }
 
+// ---- joining by an invitation (plan 0039): the token travels in the body only ----
+
+export const joinBegin = (token: string) => call<Enrollment & { username: string }>('POST', '/api/v1/join/begin', { body: { token } });
+
+export async function joinComplete(body: { token: string; enrollment_id: string; password: string; code: string }) {
+	const r = await call<SignedIn>('POST', '/api/v1/join/complete', { body });
+	csrf = r.csrf;
+	return r;
+}
+
 // ---- passkeys (plan 0013): the panel domain only ---------------------------------
 
 export const passkeyBegin = () => call<import('./passkey').PasskeyRequest>('POST', '/api/v1/auth/passkey/begin', { body: {} });
@@ -168,6 +246,9 @@ export async function passkeyLogin(assertion: import('./passkey').PasskeyAsserti
 
 // ---- the signed-in account (Settings > Security) ------------------------------
 
+/** The server's words when what was confirmed is not so any more (a 409 `…_changed`): the page reads again and asks again. */
+export const changedSince = (e: unknown): string => (e instanceof ApiError && e.code.endsWith('_changed') ? e.message : '');
+
 export class Cancelled extends Error {
 	constructor() {
 		super('cancelled');
@@ -175,20 +256,40 @@ export class Cancelled extends Error {
 	}
 }
 
-let askStepUp: (() => Promise<boolean>) | undefined;
+type AskStepUp = (why?: string, verb?: string) => Promise<boolean>;
+let askStepUp: AskStepUp | undefined;
 /** The page registers the step-up dialog here; it resolves true once a fresh code was accepted. */
-export function setStepUpHandler(fn: (() => Promise<boolean>) | undefined) {
+export function setStepUpHandler(fn: AskStepUp | undefined) {
 	askStepUp = fn;
 }
 
-/** Runs fn; on 403 mfa_required asks for a fresh code and retries once. Throws Cancelled if declined. */
-export async function withStepUp<T>(fn: () => Promise<T>): Promise<T> {
+let askFallback: AskStepUp | undefined;
+/** The dialog of the panel's layout, for the pages that have none of their own. A page's handler goes first. */
+export function setStepUpFallback(fn: AskStepUp | undefined) {
+	askFallback = fn;
+}
+
+/**
+ * Runs fn; on 403 mfa_required asks for a fresh code and retries once. Throws Cancelled if declined.
+ * `why` and `verb` name what the code is for, on a page whose handler takes them.
+ */
+export async function withStepUp<T>(fn: () => Promise<T>, why?: string, verb?: string): Promise<T> {
+	// No code is asked for on a page that was left while the request ran.
+	const here = () => location.pathname + new URLSearchParams(location.search).get('project');
+	const at = here();
 	try {
 		return await fn();
 	} catch (e) {
-		if (!(e instanceof ApiError) || !e.needsStepUp || !askStepUp) throw e;
-		if (!(await askStepUp())) throw new Cancelled();
-		return fn();
+		const ask = askStepUp ?? askFallback;
+		if (!(e instanceof ApiError) || !e.needsStepUp || !ask) throw e;
+		if (here() !== at || !(await ask(why, verb))) throw new Cancelled();
+		// The input was fixed when it was submitted: `fn` runs again, and its request sends those bytes.
+		again = e.sent;
+		try {
+			return await fn();
+		} finally {
+			again = undefined;
+		}
 	}
 }
 
@@ -212,6 +313,6 @@ export type SessionInfo = {
 	admin_created_from: string;
 };
 export type SessionRow = { public_id: string; created_at: string; last_seen_at: string; ip_key: string; user_agent: string; current: boolean };
-export type TokenRow = { id: number; name: string; prefix: string; scope: string; created_at: string; expires_at: string; last_used_at: string | null; revoked: boolean };
+export type TokenRow = { id: number; name: string; prefix: string; scope: string; created_at: string; expires_at: string; last_used_at: string | null; revoked: boolean; can_propose?: boolean; log_projects?: string[]; upload_only?: boolean; upload_service?: string };
 export type PanelCert = { fingerprint: string; created: string; not_after: string; renew_soon: boolean };
 export type TokenCreated = { id: number; token: string; prefix: string; scope: string; expires_at: string };

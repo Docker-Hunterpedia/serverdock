@@ -1,0 +1,24 @@
+# Gitea, rootless, with SQLite. MIT (templates/LICENSE). Works with `docker compose up` too.
+services:
+  gitea:
+    image: docker.gitea.com/gitea:1.27.1-rootless
+    ports:
+      # Only this machine: ServerDock opens no port for it, the domain serves it.
+      - "127.0.0.1:3002:3000"
+    environment:
+      GITEA__database__DB_TYPE: sqlite3
+      GITEA__server__ROOT_URL: ${DOMAIN}
+      # Cloning is over HTTPS. For SSH, add a TCP port to 2222 once the account is yours.
+      GITEA__server__DISABLE_SSH: "true"
+    volumes:
+      - data:/var/lib/gitea
+      - config:/etc/gitea
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  data:
+  config:

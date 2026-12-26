@@ -1,0 +1,29 @@
+name     = "Gitea"
+version  = "1"
+summary  = "Git repositories with issues and pull requests"
+category = "Development"
+homepage = "https://about.gitea.com"
+source   = "https://github.com/go-gitea/gitea"
+licence  = "MIT"
+docs = [
+  "https://github.com/go-gitea/gitea/blob/v1.27.1/Dockerfile.rootless",
+  "https://github.com/go-gitea/gitea/blob/v1.27.1/routers/web/web.go",
+  "https://github.com/go-gitea/gitea/blob/v1.27.1/LICENSE",
+]
+web = { service = "gitea", port = 3000 }
+needs = { https = true }
+
+[first_account]
+kind = "setup"
+note = "The first visit opens Gitea's set-up page; make the administrator there. Signing in behind the site login may not work for git over HTTPS until you remove the login."
+
+[[variable]]
+name = "DOMAIN"
+from = "domain"
+
+[check]
+path   = "/api/healthz"
+status = 200
+
+[test]
+from = { gitea = "1.27.0-rootless" }

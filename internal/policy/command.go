@@ -156,40 +156,97 @@ func shortName(s string) string {
 }
 
 // checkCmd judges the optional Cmd array of a create body. Absent is allowed
-// unless the control plane expects one. Values are never echoed: an expanded
-// argument can hold a secret.
+// unless the control plane expects one.
 func checkCmd(root map[string]any, ex *ExactCreate) error {
-	raw, present := root["Cmd"]
+	var want []string
+	if ex != nil {
+		want = ex.Cmd
+	}
+	return checkArgv(root, "Cmd", want, ex != nil)
+}
+
+// argvItem bounds one argument as it is sent: an expanded one holds a variable's value,
+// which may be longer than a stored argument; the variable limits bound it.
+func argvItem(s string) bool {
+	return s != "" && len(s) <= MaxCommandArg+MaxEnvBytes && strings.IndexByte(s, 0) < 0
+}
+
+// checkArgv judges an optional argv of a create body; exact: it must be want, and absent
+// when want is empty. Values are never echoed: an expanded argument can hold a secret.
+func checkArgv(root map[string]any, key string, want []string, exact bool) error {
+	raw, present := root[key]
 	if !present {
-		if ex != nil && len(ex.Cmd) > 0 {
-			return errors.New("Cmd is missing")
+		if exact && len(want) > 0 {
+			return errors.New(key + " is missing")
 		}
 		return nil
 	}
 	arr, ok := raw.([]any)
 	if !ok || len(arr) == 0 || len(arr) > MaxCommandArgs {
-		return fmt.Errorf("Cmd must be a list of 1 to %d strings", MaxCommandArgs)
+		return fmt.Errorf("%s must be a list of 1 to %d strings", key, MaxCommandArgs)
 	}
 	got := make([]string, len(arr))
 	total := 0
 	for i, v := range arr {
 		s, ok := v.(string)
 		if !ok {
-			return errors.New("Cmd must be a list of strings")
+			return errors.New(key + " must be a list of strings")
 		}
-		// An expanded argument holds a variable's value, which may be longer than a
-		// stored argument; the variable limits bound it.
-		if s == "" || len(s) > MaxCommandArg+MaxEnvBytes || strings.IndexByte(s, 0) >= 0 {
-			return fmt.Errorf("Cmd argument %d is not allowed", i+1)
+		if !argvItem(s) {
+			return fmt.Errorf("%s argument %d is not allowed", key, i+1)
 		}
 		total += len(s)
 		got[i] = s
 	}
 	if total > maxCreateBody {
-		return errors.New("Cmd is too long")
+		return errors.New(key + " is too long")
 	}
-	if ex != nil && !slices.Equal(got, ex.Cmd) {
-		return errors.New("Cmd is not the command the deploy built")
+	if exact && !slices.Equal(got, want) {
+		return errors.New(key + " is not the one the deploy built")
+	}
+	return nil
+}
+
+// ValidateTaskCommand checks the argv of a task (a scheduled job, or a command before or
+// after a deploy): the rules of a stored command, but at least one argument, and "$(" is
+// ordinary text. Nothing is expanded: the program reads its variables from the environment.
+func ValidateTaskCommand(cmd []string) error {
+	if len(cmd) == 0 {
+		return errors.New("the command is empty")
+	}
+	if len(cmd) > MaxCommandArgs {
+		return fmt.Errorf("the command has more than %d arguments", MaxCommandArgs)
+	}
+	total := 0
+	for i, a := range cmd {
+		if err := checkArg(a); err != nil {
+			return fmt.Errorf("argument %d: %w", i+1, err)
+		}
+		total += len(a)
+	}
+	if total > MaxCommandTotal {
+		return fmt.Errorf("the command is over %d bytes", MaxCommandTotal)
+	}
+	return nil
+}
+
+// checkEntrypoint judges a task container's argv.
+func checkEntrypoint(root map[string]any, ex *ExactCreate) error {
+	arr, ok := root["Entrypoint"].([]any)
+	if !ok {
+		return errors.New("Entrypoint must be the task's command")
+	}
+	got := make([]string, len(arr))
+	for i, v := range arr {
+		if got[i], ok = v.(string); !ok {
+			return errors.New("Entrypoint must be a list of strings")
+		}
+	}
+	if err := ValidateTaskCommand(got); err != nil {
+		return fmt.Errorf("Entrypoint: %w", err)
+	}
+	if ex != nil && !slices.Equal(got, ex.Entrypoint) {
+		return errors.New("Entrypoint is not the task's command")
 	}
 	return nil
 }

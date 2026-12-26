@@ -21,7 +21,7 @@ test('New service validates, keeps typed input and deploys the test app for real
 		await expect(page.getByRole('alert')).toContainText('fields need fixing');
 		await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Bad Name');
 		const project = uniqueProject();
-		await page.getByLabel('Project').fill(project);
+		await page.getByLabel('Project', { exact: true }).fill(project);
 		await page.getByLabel('Name', { exact: true }).fill('web');
 		await page.getByLabel('Image', { exact: true }).fill(TEST_APP_IMAGE);
 		await page.getByLabel('Port your app listens on (optional)').fill('8080');
@@ -38,11 +38,14 @@ test('New service validates, keeps typed input and deploys the test app for real
 		await expect(row).toContainText('#1');
 		await expectNoAxeViolations(page, 'Services, a real running service');
 		await page.goto(`${server.baseURL}/`);
+		await expect(page.locator('[data-fact="services"]')).toContainText('1 running in 1 project');
+		await expect(attentionKind(page, 'service')).toHaveCount(0);
+		await expectNoAxeViolations(page, 'Projects, a real running service');
+		await page.goto(`${server.baseURL}/infrastructure`);
 		await expect(page.locator('[data-fact="services"]')).toContainText('1 of 1 running');
 		// The real activity.recent: the first deploy is there, a link to its page.
 		await expect(page.getByTestId('activity-card').getByRole('link', { name: 'deploy #1 succeeded' })).toBeVisible();
-		await expect(attentionKind(page, 'service')).toHaveCount(0);
-		await expectNoAxeViolations(page, 'Overview, a real running service');
+		await expectNoAxeViolations(page, 'Monitoring, a real running service');
 	} finally {
 		await server.stop();
 	}
@@ -81,7 +84,7 @@ test('a deploy that fails shows on the list and the Overview, not as success', a
 		await signIn(page, server, admin);
 		const project = uniqueProject();
 		await page.goto(`${server.baseURL}/services/new`);
-		await page.getByLabel('Project').fill(project);
+		await page.getByLabel('Project', { exact: true }).fill(project);
 		await page.getByLabel('Name', { exact: true }).fill('web');
 		await page.getByLabel('Image', { exact: true }).fill('127.0.0.1:5000/sd-no-such-image:1');
 		await page.getByRole('button', { name: 'Create and deploy' }).click();

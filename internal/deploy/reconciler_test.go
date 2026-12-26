@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,13 +77,18 @@ func (o *recOps) emit(action, id string, svc int64) {
 	}
 }
 
-// drop ends the current stream (Docker went away).
+// drop ends the current stream (Docker went away). A stream that is ended already, with the next one not open yet, stays so:
+// nobody reads its channel any more, and a send would wait for ever.
 func (o *recOps) drop(err error) {
 	o.mu.Lock()
 	s := o.cur
 	o.mu.Unlock()
-	if s != nil {
-		s.end <- err
+	if s == nil {
+		return
+	}
+	select {
+	case s.end <- err:
+	default:
 	}
 }
 
@@ -751,7 +757,7 @@ func TestBackoffOnlyWhileDown(t *testing.T) {
 // system actor is the only one that can run them.
 func TestReconcilerActionsAreSystemOnlyAndListed(t *testing.T) {
 	g := newRecRig(t, nil)
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security.md"))
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security-unattended.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -773,9 +779,9 @@ func TestReconcilerActionsAreSystemOnlyAndListed(t *testing.T) {
 	}
 	raw, _ := json.Marshal(RemoveContainerIn{Container: strings.Repeat("a", 64), Service: 1, Deploy: 1, Grace: 1})
 	for name, a := range map[string]actions.Actor{
-		"admin user": actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)),
-		"token":      actions.TokenActor("1", actions.ScopeAdmin),
-		"mcp":        actions.MCPActor("1"),
+		"admin user": actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)),
+		"token":      actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin),
+		"mcp":        actions.MCPActor("1", actions.RoleAdmin),
 	} {
 		if _, err := g.reg.Invoke(context.Background(), a, ActionRemoveContainer, raw, actions.Options{Confirm: "container:" + strings.Repeat("a", 12)}); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
@@ -1514,7 +1520,7 @@ func TestInterruptedStopFirstCandidateFlagsTheServiceAndRefusesAQueuedRestart(t 
 	}
 	// A restart queued before the gate opened is refused at run time and touches nothing.
 	payload, _ := json.Marshal(restartPayload{Service: g.svc})
-	rj, err := g.js.Enqueue(context.Background(), jobs.NewJob{Kind: jobs.KindRestart, LockKey: jobs.LockKey(g.svc), Actor: jobs.ActorOf(actions.TokenActor("1", actions.ScopeWrite)), Payload: payload, MaxAttempts: 1, TimeoutS: 60})
+	rj, err := g.js.Enqueue(context.Background(), jobs.NewJob{Kind: jobs.KindRestart, LockKey: jobs.LockKey(g.svc), Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite)), Payload: payload, MaxAttempts: 1, TimeoutS: 60})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1741,3 +1747,326 @@ func TestCorrectedOutcomeCarriesItsNoteInTheArgs(t *testing.T) {
 }
 
 func nil2log() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+// A helper that could not be removed is tried once more by itself: deploys are refused
+// meanwhile, so no job would ask.
+func TestAStuckHelperIsTriedAgainByItself(t *testing.T) {
+	old := helperRetryAfter
+	helperRetryAfter = 50 * time.Millisecond
+	t.Cleanup(func() { helperRetryAfter = old })
+	var calls atomic.Int32
+	g := newRecRig(t, func(_ *recRig, c *ReconcilerConfig) {
+		c.Hooks = &DataHooks{HelpersGone: func(context.Context, int64) error {
+			if calls.Add(1) == 1 {
+				return errors.New("no answer")
+			}
+			return nil
+		}}
+	})
+	_, cid := g.activeDeploy(g.svc, 1, "10.250.0.2", false)
+	g.run()
+	g.until("the stopped version is started", func() bool { return g.runningC(cid) && g.attention(g.svc) == "" })
+	if calls.Load() < 2 {
+		t.Fatal(calls.Load())
+	}
+}
+
+// It goes on being tried, ever later, until it works: one failed retry must not leave the
+// database down.
+func TestAStuckHelperIsTriedUntilItGoes(t *testing.T) {
+	old := helperRetryAfter
+	helperRetryAfter = 300 * time.Millisecond
+	t.Cleanup(func() { helperRetryAfter = old })
+	var mu sync.Mutex
+	var at []time.Time
+	g := newRecRig(t, func(_ *recRig, c *ReconcilerConfig) {
+		c.Hooks = &DataHooks{HelpersGone: func(context.Context, int64) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if at = append(at, time.Now()); len(at) < 3 {
+				return errors.New("no answer")
+			}
+			return nil
+		}}
+	})
+	_, cid := g.activeDeploy(g.svc, 1, "10.250.0.2", false)
+	g.run()
+	g.until("the stopped version is started", func() bool { return g.runningC(cid) && g.attention(g.svc) == "" })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(at) < 3 || at[1].Sub(at[0]) < 250*time.Millisecond || at[2].Sub(at[1]) < 550*time.Millisecond {
+		t.Fatal(at)
+	}
+}
+
+// The wait doubles and stops at an hour.
+func TestHelperRetryWait(t *testing.T) {
+	var got []time.Duration
+	d := time.Duration(0)
+	for range 8 {
+		d = nextHelperRetry(d)
+		got = append(got, d/helperRetryAfter)
+	}
+	if !slices.Equal(got, []time.Duration{1, 2, 4, 8, 16, 32, 60, 60}) {
+		t.Fatal(got)
+	}
+}
+
+// On this server the events stream may stay up over a failure, and then nothing else asks: a
+// removal or a start that failed once is tried again (plan 0046).
+func TestAFailedRemovalOrStartHereIsTriedAgain(t *testing.T) {
+	for _, what := range []string{"removal", "start"} {
+		t.Run(what, func(t *testing.T) {
+			old := helperRetryAfter
+			helperRetryAfter = 50 * time.Millisecond
+			t.Cleanup(func() { helperRetryAfter = old })
+			g := newRecRig(t, nil)
+			_, live := g.activeDeploy(g.svc, 1, "10.250.0.2", false)
+			var failed string
+			if what == "removal" {
+				orphan := g.put(g.svc, addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3"), 1, "10.250.0.3", true)
+				g.ops.stopErrFn = func(id string) error {
+					if id == orphan && failed == "" {
+						failed = id
+						return errors.New("Docker did not answer")
+					}
+					return nil
+				}
+			} else {
+				g.ops.startErrFn = func(id string) error {
+					if failed == "" {
+						failed = id
+						return errors.New("Docker did not answer")
+					}
+					return nil
+				}
+			}
+			g.run()
+			g.waitUp()
+			for deadline := time.Now().Add(5 * time.Second); !g.runningC(live); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("not tried again")
+				}
+			}
+		})
+	}
+}
+
+func shortRetry(t *testing.T, d time.Duration) {
+	old := helperRetryAfter
+	helperRetryAfter = d
+	t.Cleanup(func() { helperRetryAfter = old })
+}
+
+func (g *recRig) retryOf(key int64) *helperRetry {
+	g.rec.retryMu.Lock()
+	defer g.rec.retryMu.Unlock()
+	return g.rec.retries[key]
+}
+
+// The clean-up of a failed move waits under its own key: a wait about a container of the same
+// app does not swallow it.
+func TestACleanUpDoesNotShareTheContainersWait(t *testing.T) {
+	shortRetry(t, 20*time.Millisecond)
+	g := newRecRig(t, nil)
+	g.rec.retryLater(g.svc)
+	var ran atomic.Bool
+	g.rec.Later(-g.svc, func() { ran.Store(true) })
+	eventually(t, "the clean-up is never asked for again", ran.Load)
+}
+
+// Removals that fail side by side (-race) are tried until they work, and the wait is then
+// forgotten, so the app's next trouble starts at the first one.
+func TestFailedRemovalsAreTriedAgainAndThenForgotten(t *testing.T) {
+	shortRetry(t, 20*time.Millisecond)
+	g := newRecRig(t, nil)
+	g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	failed := addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3")
+	a, b := g.put(g.svc, failed, 1, "10.250.0.3", true), g.put(g.svc, failed, 2, "10.250.0.4", true)
+	var n atomic.Int32
+	g.ops.stopErrFn = func(id string) error {
+		if (id == a || id == b) && n.Add(1) <= 4 {
+			return errors.New("Docker did not answer")
+		}
+		return nil
+	}
+	g.run()
+	g.waitUp()
+	eventually(t, "not removed", func() bool { return !g.exists(a) && !g.exists(b) })
+	eventually(t, "the wait is kept", func() bool { return g.retryOf(g.svc) == nil })
+}
+
+// A retry that falls due while something that is no job holds the app's lock (the data
+// explorer) waits again, with a longer wait, until the lock is free.
+func TestADueRetryOfABusyAppWaitsAgain(t *testing.T) {
+	const first = 300 * time.Millisecond
+	shortRetry(t, first)
+	g := newRecRig(t, nil)
+	g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	old := g.put(g.svc, addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3"), 1, "10.250.0.3", true)
+	var n atomic.Int32
+	g.ops.stopErrFn = func(id string) error {
+		if id == old && n.Add(1) == 1 {
+			return errors.New("Docker did not answer")
+		}
+		return nil
+	}
+	g.run()
+	g.waitUp()
+	eventually(t, "nothing is due", func() bool { return g.retryOf(g.svc) != nil })
+	unlock := g.takeLock(t)
+	eventually(t, "the retry that found the app busy is lost", func() bool {
+		wait, armed := g.retryState(g.svc)
+		return armed && wait >= 2*first
+	})
+	if !g.exists(old) {
+		t.Fatal("removed while the app's lock was held")
+	}
+	unlock()
+	eventually(t, "not removed after the lock is free", func() bool { return !g.exists(old) })
+	eventually(t, "the wait is kept", func() bool { return g.retryOf(g.svc) == nil })
+}
+
+// The look after a job finds the lock already taken by something that is no job, with no retry
+// before it: it is asked again after the first wait, and ends once the lock is free.
+func TestAJobsLookThatFindsTheAppBusyIsAskedAgain(t *testing.T) {
+	const first = 300 * time.Millisecond
+	shortRetry(t, first)
+	g := newRecRig(t, nil)
+	g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	g.run()
+	g.waitUp()
+	left := g.put(g.svc, addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3"), 1, "10.250.0.3", true)
+	unlock := g.takeLock(t)
+	g.rec.ResyncService(g.svc) // what the job's end asks for
+	eventually(t, "the job's look is lost", func() bool {
+		wait, armed := g.retryState(g.svc)
+		return armed && wait == first
+	})
+	if !g.exists(left) {
+		t.Fatal("removed while the app's lock was held")
+	}
+	unlock()
+	eventually(t, "not removed after the lock is free", func() bool { return !g.exists(left) })
+	eventually(t, "the wait is kept", func() bool { return g.retryOf(g.svc) == nil })
+}
+
+// takeLock holds the app's lock as the data explorer does: with no job.
+func (g *recRig) takeLock(t *testing.T) (unlock func()) {
+	t.Helper()
+	eventually(t, "the lock is never free", func() bool {
+		u, ok := g.rec.cfg.Locks.TryLock(g.svc)
+		unlock = u
+		return ok
+	})
+	return unlock
+}
+
+func (g *recRig) retryState(key int64) (time.Duration, bool) {
+	g.rec.retryMu.Lock()
+	defer g.rec.retryMu.Unlock()
+	if r := g.rec.retries[key]; r != nil {
+		return r.wait, r.armed
+	}
+	return 0, false
+}
+
+// Routes that fail once after a job, with the events stream up: the look is repeated, so the
+// stopped live version is started once the proxy answers.
+func TestAFailedRouteApplyHereIsTriedAgain(t *testing.T) {
+	shortRetry(t, 30*time.Millisecond)
+	g := newRecRig(t, nil)
+	g.expose(g.svc, 8000)
+	_, live := g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	g.run()
+	g.waitUp()
+	g.ops.mu.Lock()
+	g.ops.cs[live].running = false
+	g.ops.mu.Unlock()
+	fail := func(err error) { g.px.mu.Lock(); g.px.fail = err; g.px.mu.Unlock() }
+	fail(errors.New("timed out"))
+	g.rec.ResyncService(g.svc)
+	eventually(t, "nothing is due", func() bool { return g.retryOf(g.svc) != nil })
+	fail(nil)
+	eventually(t, "the live version stays stopped", func() bool { return g.runningC(live) })
+}
+
+// The apply that goes through, of the settling itself, and the one that follows it and fails:
+// the confirmation before an old container is removed, and the route of an app just started.
+// Each asks for another look by itself.
+func TestAFailedLaterRouteApplyHereIsTriedAgain(t *testing.T) {
+	for _, c := range []string{"confirming before a removal", "after a start"} {
+		t.Run(c, func(t *testing.T) {
+			shortRetry(t, time.Hour) // the wait is looked at, not waited out
+			g := newRecRig(t, nil)
+			g.expose(g.svc, 8000)
+			_, live := g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+			g.run()
+			g.waitUp()
+			var old string
+			var change func()
+			if c == "after a start" {
+				g.ops.mu.Lock()
+				g.ops.cs[live].running = false
+				g.ops.mu.Unlock()
+			} else {
+				old = g.put(g.svc, addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3"), 1, "10.250.0.3", true)
+				// Another port now, so that the settling has something to send, and another one
+				// while it is sent, so that the confirmation has too.
+				mustExec(t, g.st, `UPDATE services SET public_port = 8001 WHERE id = ?`, g.svc)
+				var once sync.Once
+				change = func() {
+					once.Do(func() {
+						if _, err := g.st.W.Exec(`UPDATE services SET public_port = 8002 WHERE id = ?`, g.svc); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+			}
+			var applies atomic.Int32
+			g.px.mu.Lock()
+			g.px.failIf = func([]agentops.Route) error {
+				if applies.Add(1) > 1 {
+					return errors.New("timed out")
+				}
+				return nil
+			}
+			if change != nil {
+				g.px.onApply = func([]agentops.Route) { change() }
+			}
+			g.px.mu.Unlock()
+			g.rec.ResyncService(g.svc)
+			eventually(t, "nothing is due", func() bool { return g.retryOf(g.svc) != nil })
+			if old != "" && !g.exists(old) {
+				t.Fatal("the old container was removed although the proxy did not confirm")
+			}
+			if old == "" && !g.runningC(live) {
+				t.Fatal("the app was not started")
+			}
+		})
+	}
+}
+
+// A due retry starts nothing that a job or a restore's hold keeps down.
+func TestADueRetryLeavesAHeldOrBusyAppDown(t *testing.T) {
+	shortRetry(t, 20*time.Millisecond)
+	g := newRecRig(t, nil)
+	_, live := g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	g.run()
+	g.waitUp()
+	mustExec(t, g.st, `INSERT INTO jobs(id, kind, state, lock_key, timeout_s, payload_json, actor_kind, actor_id, actor_blob, enqueued_at, created_at, run_after)
+		VALUES (77, 'volume_backup', 'running', ?, 60, '{}', 'user', '1', '{}', 'x', 'x', 'x')`, jobs.LockKey(g.svc))
+	g.ops.mu.Lock()
+	g.ops.cs[live].running = false
+	g.ops.mu.Unlock()
+	for _, then := range []string{`UPDATE jobs SET state = 'succeeded'; UPDATE services SET restore_hold = 1`, ``} {
+		g.rec.retryLater(g.svc)
+		time.Sleep(200 * time.Millisecond)
+		if g.runningC(live) {
+			t.Fatal("started while a job or a hold keeps it down")
+		}
+		if then != "" {
+			mustExec(t, g.st, then)
+		}
+	}
+}

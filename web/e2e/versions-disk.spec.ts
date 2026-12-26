@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, test } from './fixtures';
+import { expectDialogStart, countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, test } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockServiceDetail, seedHistory, serviceFixture } from './seed';
 
 // Plan 0019 batch 3: the Versions kept setting, the service page's Kept versions card and its delete flows, the Deploys
@@ -40,8 +40,9 @@ const history = () => [
 	deployFixture({ number: 7, was_live: true, image_ref: 'ghcr.io/acme/api:2.2.0', image_removed: true, rollback: 'pull_again' }),
 	deployFixture({ number: 5, was_live: true, image_ref: 'serverdock.invalid/s7:b22', image_removed: true, rollback: 'unavailable' })
 ];
-async function openService(page: Page, baseURL: string) {
-	await mockServiceDetail(page, detail(), history());
+const GIT = { url: 'https://github.com/acme/api.git', branch: 'main' };
+async function openService(page: Page, baseURL: string, git = GIT) {
+	await mockServiceDetail(page, { ...detail(), git }, history());
 	await page.goto(`${baseURL}/services/shop/api/deploys`);
 	await expect(page.getByRole('heading', { level: 2, name: 'Kept versions' })).toBeVisible();
 }
@@ -155,6 +156,26 @@ test.describe('Kept versions card', () => {
 		await expectNoAxeViolations(page, 'kept versions, busy');
 	});
 
+	test('Delete all but live sends the versions that were listed; another set is read and asked about again', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		let reads = 0;
+		await page.route('**/api/v1/actions/services.versions', (r) => r.fulfill(json({ data: reads++ === 0 ? ALL : versions([V14, V12]) })));
+		const sent: unknown[] = [];
+		await page.route('**/api/v1/actions/services.remove_versions', (r) => {
+			sent.push(r.request().postDataJSON());
+			return r.fulfill(refusal(409, 'versions_changed', 'The versions that can be deleted are not the ones you were shown'));
+		});
+		await signIn(page, server, admin);
+		await openService(page, server.baseURL);
+		await card(page).getByRole('button', { name: /^Delete all but live/ }).click();
+		const d = dialog(page, 'Delete every version of shop/api except the live one?');
+		await d.getByLabel('Type shop/api to confirm').fill('shop/api');
+		await d.getByRole('button', { name: 'Delete 4 versions' }).click();
+		await expect(d).toContainText('are not the ones you were shown');
+		await expect(d.getByRole('button', { name: 'Delete 1 version' })).toBeVisible();
+		expect(sent).toEqual([{ service: 'shop/api', all_but_live: true, image_ids: [V12.image_id, V10.image_id, V7.image_id, V5.image_id] }]);
+	});
+
 	test('Delete one: the dialog names the version, a git-built one warns, step-up is asked, confirm is the reference, the result is said after the answer and the card reloads', async ({ page, server, admin }) => {
 		let reads = 0;
 		await page.route('**/api/v1/actions/services.versions', (r) => r.fulfill(json({ data: reads++ === 0 ? ALL : versions([V14, V12, V9, V7, V5]) })));
@@ -173,9 +194,9 @@ test.describe('Kept versions card', () => {
 		const opener = row(page, V10.image_id).getByRole('button', { name: 'Delete version #10' });
 		await opener.click();
 		const d = dialog(page, 'Delete version #10 of shop/api?');
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(d);
 		await expect(d).toContainText('Image 333333333333…, up to 296 MiB.');
-		await expect(d).toContainText('#10 was built here: it can no longer be rolled back to.');
+		await expect(d).toContainText('#10 was built here: it can no longer be rolled back to. To run this code again, build it again from git.');
 		await expect(d).toContainText('Recorded in the audit log.');
 		await expectNoAxeViolations(page, 'delete one version, dialog');
 		await d.getByRole('button', { name: 'Delete version #10' }).click();
@@ -195,6 +216,18 @@ test.describe('Kept versions card', () => {
 		expect(calls[1].body).toEqual({ service: 'shop/api', image_ids: [V10.image_id] });
 		await expect(card(page).getByRole('button', { name: 'Refresh kept versions' })).toBeFocused();
 		await expectNoAxeViolations(page, 'delete one version, done');
+	});
+
+	test('an app without a Git source: a built version names `serverdock up`, not git', async ({ page, server, admin }) => {
+		await mockAction(page, 'services.versions', ALL);
+		await signIn(page, server, admin);
+		await mockServiceDetail(page, detail(), history());
+		await page.goto(`${server.baseURL}/services/shop/api/deploys`);
+		await expect(row(page, V10.image_id)).toContainText('built here from an upload');
+		await row(page, V10.image_id).getByRole('button', { name: 'Delete version #10' }).click();
+		const d = dialog(page, 'Delete version #10 of shop/api?');
+		await expect(d).toContainText('To run this code again, run serverdock up again.');
+		await expect(d).not.toContainText('from git');
 	});
 
 	test('Delete one of a registry image says it is pulled again; Cancel deletes nothing and returns focus', async ({ page, server, admin }) => {
@@ -258,7 +291,7 @@ test.describe('Kept versions card', () => {
 		await step.getByRole('button', { name: 'Delete' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Done: 3 versions removed (up to 600 MiB); 1 kept: Docker refused it.' })).toBeVisible();
 		expect(calls.map((c) => c.confirm)).toEqual(['shop/api', 'shop/api']);
-		expect(calls[1].body).toEqual({ service: 'shop/api', all_but_live: true });
+		expect(calls[1].body).toEqual({ service: 'shop/api', all_but_live: true, image_ids: [V12.image_id, V10.image_id, V7.image_id, V5.image_id] });
 		await expect(card(page).getByTestId('kv-summary')).toContainText('3 on this server');
 	});
 
@@ -469,7 +502,7 @@ test.describe('Disk use', () => {
 		const opener = du(page).getByRole('button', { name: 'Empty build cache' });
 		await opener.click();
 		const d = dialog(page, /Empty ServerDock's build cache \(about 1\.4 GiB\)\?/);
-		await expect(d.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(d);
 		await expect(d).toContainText('The next git build downloads and builds everything again, so it takes longer. Nothing else changes.');
 		await expectNoAxeViolations(page, 'empty build cache, dialog');
 		await d.getByRole('button', { name: 'Empty build cache' }).click();

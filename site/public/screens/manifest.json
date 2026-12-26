@@ -1,569 +1,314 @@
 {
-	"inputs_hash": "a2e132ab84b8ee0db37eed84a419c6320aa6f40d",
-	"captured_at": "2026-12-22T08:38:07Z",
-	"run_id": "51011983054",
-	"runner_image": "ubuntu26-20261214.36.1",
-	"chromium": "Google Chrome for Testing 159.0.8154.6",
-	"growth": [
+	"captured_at": "2026-12-26T11:00:35.379Z",
+	"data": "demo",
+	"shots": [
 		{
-			"captured_at": "2026-11-28T16:42:28Z",
-			"bytes_added": 1193278
-		},
-		{
-			"captured_at": "2026-11-29T11:38:43Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-11-29T18:07:37Z",
-			"bytes_added": 372132
-		},
-		{
-			"captured_at": "2026-11-29T20:22:47Z",
-			"bytes_added": 192134
-		},
-		{
-			"captured_at": "2026-11-29T20:49:12Z",
-			"bytes_added": 191844
-		},
-		{
-			"captured_at": "2026-12-01T15:26:21Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-01T16:46:47Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-01T22:24:43Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-02T01:28:21Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-02T02:11:50Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-02T03:08:39Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-02T04:10:38Z",
-			"bytes_added": 1026864
-		},
-		{
-			"captured_at": "2026-12-02T04:56:24Z",
-			"bytes_added": 387176
-		},
-		{
-			"captured_at": "2026-12-02T06:32:22Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-02T07:59:14Z",
-			"bytes_added": 329998
-		},
-		{
-			"captured_at": "2026-12-02T08:50:49Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-02T09:22:34Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-04T11:16:29Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-07T22:47:18Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-08T02:17:44Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-08T03:25:47Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-09T16:10:41Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-11T04:52:42Z",
-			"bytes_added": 1544832
-		},
-		{
-			"captured_at": "2026-12-11T13:43:50Z",
-			"bytes_added": 646806
-		},
-		{
-			"captured_at": "2026-12-11T16:04:05Z",
-			"bytes_added": 290688
-		},
-		{
-			"captured_at": "2026-12-12T03:51:25Z",
-			"bytes_added": 1913510
-		},
-		{
-			"captured_at": "2026-12-13T22:59:12Z",
-			"bytes_added": 1828600
-		},
-		{
-			"captured_at": "2026-12-14T15:10:41Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-14T20:03:23Z",
-			"bytes_added": 0
-		},
-		{
-			"captured_at": "2026-12-22T08:38:07Z",
-			"bytes_added": 1798544
-		}
-	],
-	"entries": [
-		{
-			"id": "overview",
-			"route": "(shell)",
+			"id": "projects",
+			"path": "/",
 			"viewport": "desktop",
-			"theme": "dark",
 			"files": [
 				{
-					"name": "overview-dark-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 26924
+					"name": "projects-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 23646
 				},
 				{
-					"name": "overview-dark-1600.webp",
+					"name": "projects-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 71964
+					"bytes": 52426
+				},
+				{
+					"name": "projects-2304.webp",
+					"width": 2304,
+					"height": 1440,
+					"bytes": 80796
 				}
 			]
 		},
 		{
-			"id": "overview",
-			"route": "(shell)",
+			"id": "canvas",
+			"path": "/projects/shop",
 			"viewport": "desktop",
-			"theme": "light",
 			"files": [
 				{
-					"name": "overview-light-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 27480
+					"name": "canvas-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 26612
 				},
 				{
-					"name": "overview-light-1600.webp",
+					"name": "canvas-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 75534
+					"bytes": 56988
 				}
 			]
 		},
 		{
-			"id": "shield-restart",
-			"route": "(shell)/shield",
+			"id": "service",
+			"path": "/services/shop/web",
 			"viewport": "desktop",
-			"theme": "dark",
 			"files": [
 				{
-					"name": "shield-restart-dark-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 24842
+					"name": "service-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 23382
 				},
 				{
-					"name": "shield-restart-dark-1600.webp",
+					"name": "service-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 72568
+					"bytes": 52266
 				}
 			]
 		},
 		{
-			"id": "shield-restart",
-			"route": "(shell)/shield",
+			"id": "logs",
+			"path": "/services/shop/web/logs",
 			"viewport": "desktop",
-			"theme": "light",
 			"files": [
 				{
-					"name": "shield-restart-light-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 25846
+					"name": "logs-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 18554
 				},
 				{
-					"name": "shield-restart-light-1600.webp",
+					"name": "logs-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 75968
+					"bytes": 40450
 				}
 			]
 		},
 		{
-			"id": "docker-containers",
-			"route": "(shell)/docker/containers",
+			"id": "metrics",
+			"path": "/infrastructure",
 			"viewport": "desktop",
-			"theme": "dark",
 			"files": [
 				{
-					"name": "docker-containers-dark-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 30280
+					"name": "metrics-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 31680
 				},
 				{
-					"name": "docker-containers-dark-1600.webp",
+					"name": "metrics-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 82480
+					"bytes": 69060
 				}
 			]
 		},
 		{
-			"id": "docker-containers",
-			"route": "(shell)/docker/containers",
+			"id": "environment",
+			"path": "/services/shop/web/environment",
 			"viewport": "desktop",
-			"theme": "light",
 			"files": [
 				{
-					"name": "docker-containers-light-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 31774
+					"name": "environment-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 22188
 				},
 				{
-					"name": "docker-containers-light-1600.webp",
+					"name": "environment-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 86080
+					"bytes": 48366
 				}
 			]
 		},
 		{
-			"id": "docker-prune",
-			"route": "(shell)/docker/containers",
+			"id": "deploy",
+			"path": "/services/shop/api/deploys/7",
 			"viewport": "desktop",
-			"theme": "dark",
 			"files": [
 				{
-					"name": "docker-prune-dark-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 27832
+					"name": "deploy-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 25680
 				},
 				{
-					"name": "docker-prune-dark-1600.webp",
+					"name": "deploy-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 73180
-				}
-			]
-		},
-		{
-			"id": "docker-prune",
-			"route": "(shell)/docker/containers",
-			"viewport": "desktop",
-			"theme": "light",
-			"files": [
-				{
-					"name": "docker-prune-light-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 29004
-				},
-				{
-					"name": "docker-prune-light-1600.webp",
-					"width": 1600,
-					"height": 1000,
-					"bytes": 76418
-				}
-			]
-		},
-		{
-			"id": "sign-in",
-			"route": "(auth)/login",
-			"viewport": "desktop",
-			"theme": "dark",
-			"files": [
-				{
-					"name": "sign-in-dark-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 5994
-				},
-				{
-					"name": "sign-in-dark-1600.webp",
-					"width": 1600,
-					"height": 1000,
-					"bytes": 17152
-				}
-			]
-		},
-		{
-			"id": "sign-in",
-			"route": "(auth)/login",
-			"viewport": "desktop",
-			"theme": "light",
-			"files": [
-				{
-					"name": "sign-in-light-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 6172
-				},
-				{
-					"name": "sign-in-light-1600.webp",
-					"width": 1600,
-					"height": 1000,
-					"bytes": 17662
-				}
-			]
-		},
-		{
-			"id": "deploy-live",
-			"route": "(shell)/services/[project]/[name]/deploys/[number]",
-			"viewport": "desktop",
-			"theme": "dark",
-			"files": [
-				{
-					"name": "deploy-live-dark-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 21788
-				},
-				{
-					"name": "deploy-live-dark-1600.webp",
-					"width": 1600,
-					"height": 1000,
-					"bytes": 61758
-				}
-			]
-		},
-		{
-			"id": "deploy-live",
-			"route": "(shell)/services/[project]/[name]/deploys/[number]",
-			"viewport": "desktop",
-			"theme": "light",
-			"files": [
-				{
-					"name": "deploy-live-light-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 22376
-				},
-				{
-					"name": "deploy-live-light-1600.webp",
-					"width": 1600,
-					"height": 1000,
-					"bytes": 63740
-				}
-			]
-		},
-		{
-			"id": "services",
-			"route": "(shell)/services",
-			"viewport": "desktop",
-			"theme": "dark",
-			"files": [
-				{
-					"name": "services-dark-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 14894
-				},
-				{
-					"name": "services-dark-1600.webp",
-					"width": 1600,
-					"height": 1000,
-					"bytes": 42994
-				}
-			]
-		},
-		{
-			"id": "services",
-			"route": "(shell)/services",
-			"viewport": "desktop",
-			"theme": "light",
-			"files": [
-				{
-					"name": "services-light-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 15732
-				},
-				{
-					"name": "services-light-1600.webp",
-					"width": 1600,
-					"height": 1000,
-					"bytes": 44594
-				}
-			]
-		},
-		{
-			"id": "service-detail",
-			"route": "(shell)/services/[project]/[name]/(service)/deploys",
-			"viewport": "desktop",
-			"theme": "dark",
-			"files": [
-				{
-					"name": "service-detail-dark-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 25448
-				},
-				{
-					"name": "service-detail-dark-1600.webp",
-					"width": 1600,
-					"height": 1000,
-					"bytes": 68748
-				}
-			]
-		},
-		{
-			"id": "service-detail",
-			"route": "(shell)/services/[project]/[name]/(service)/deploys",
-			"viewport": "desktop",
-			"theme": "light",
-			"files": [
-				{
-					"name": "service-detail-light-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 26316
-				},
-				{
-					"name": "service-detail-light-1600.webp",
-					"width": 1600,
-					"height": 1000,
-					"bytes": 71216
-				}
-			]
-		},
-		{
-			"id": "rollback-dialog",
-			"route": "(shell)/services/[project]/[name]/(service)/deploys",
-			"viewport": "desktop",
-			"theme": "dark",
-			"files": [
-				{
-					"name": "rollback-dialog-dark-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 28796
-				},
-				{
-					"name": "rollback-dialog-dark-1600.webp",
-					"width": 1600,
-					"height": 1000,
-					"bytes": 75818
-				}
-			]
-		},
-		{
-			"id": "rollback-dialog",
-			"route": "(shell)/services/[project]/[name]/(service)/deploys",
-			"viewport": "desktop",
-			"theme": "light",
-			"files": [
-				{
-					"name": "rollback-dialog-light-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 29532
-				},
-				{
-					"name": "rollback-dialog-light-1600.webp",
-					"width": 1600,
-					"height": 1000,
-					"bytes": 77500
+					"bytes": 56672
 				}
 			]
 		},
 		{
 			"id": "new-service",
-			"route": "(shell)/services/new",
+			"path": "/services/new",
 			"viewport": "desktop",
-			"theme": "dark",
 			"files": [
 				{
-					"name": "new-service-dark-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 20264
+					"name": "new-service-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 25038
 				},
 				{
-					"name": "new-service-dark-1600.webp",
+					"name": "new-service-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 57340
+					"bytes": 54412
 				}
 			]
 		},
 		{
-			"id": "new-service",
-			"route": "(shell)/services/new",
+			"id": "new-database",
+			"path": "/databases/new",
 			"viewport": "desktop",
-			"theme": "light",
 			"files": [
 				{
-					"name": "new-service-light-800.webp",
-					"width": 800,
-					"height": 500,
-					"bytes": 21178
+					"name": "new-database-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 21888
 				},
 				{
-					"name": "new-service-light-1600.webp",
+					"name": "new-database-1600.webp",
 					"width": 1600,
 					"height": 1000,
-					"bytes": 59732
+					"bytes": 48218
 				}
 			]
 		},
 		{
-			"id": "phone-deploy",
-			"route": "(shell)/services/[project]/[name]/deploys/[number]",
-			"viewport": "phone",
-			"theme": "dark",
+			"id": "database",
+			"path": "/databases/shop/db",
+			"viewport": "desktop",
 			"files": [
 				{
-					"name": "phone-deploy-dark-300.webp",
-					"width": 300,
-					"height": 431,
-					"bytes": 8828
+					"name": "database-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 31728
 				},
 				{
-					"name": "phone-deploy-dark-600.webp",
-					"width": 600,
-					"height": 862,
-					"bytes": 22354
+					"name": "database-1600.webp",
+					"width": 1600,
+					"height": 1000,
+					"bytes": 70842
 				}
 			]
 		},
 		{
-			"id": "phone-deploy",
-			"route": "(shell)/services/[project]/[name]/deploys/[number]",
-			"viewport": "phone",
-			"theme": "light",
+			"id": "templates",
+			"path": "/templates",
+			"viewport": "desktop",
 			"files": [
 				{
-					"name": "phone-deploy-light-300.webp",
-					"width": 300,
-					"height": 431,
-					"bytes": 9182
+					"name": "templates-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 37058
 				},
 				{
-					"name": "phone-deploy-light-600.webp",
-					"width": 600,
-					"height": 862,
-					"bytes": 23262
+					"name": "templates-1600.webp",
+					"width": 1600,
+					"height": 1000,
+					"bytes": 81932
+				}
+			]
+		},
+		{
+			"id": "shield",
+			"path": "/shield",
+			"viewport": "desktop",
+			"files": [
+				{
+					"name": "shield-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 37704
+				},
+				{
+					"name": "shield-1600.webp",
+					"width": 1600,
+					"height": 1000,
+					"bytes": 82188
+				}
+			]
+		},
+		{
+			"id": "servers",
+			"path": "/servers",
+			"viewport": "desktop",
+			"files": [
+				{
+					"name": "servers-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 14930
+				},
+				{
+					"name": "servers-1600.webp",
+					"width": 1600,
+					"height": 1000,
+					"bytes": 32456
+				}
+			]
+		},
+		{
+			"id": "docker",
+			"path": "/docker/containers",
+			"viewport": "desktop",
+			"files": [
+				{
+					"name": "docker-900.webp",
+					"width": 900,
+					"height": 563,
+					"bytes": 38602
+				},
+				{
+					"name": "docker-1600.webp",
+					"width": 1600,
+					"height": 1000,
+					"bytes": 85914
+				}
+			]
+		},
+		{
+			"id": "phone-projects",
+			"path": "/",
+			"viewport": "phone",
+			"files": [
+				{
+					"name": "phone-projects-390.webp",
+					"width": 390,
+					"height": 844,
+					"bytes": 23052
+				},
+				{
+					"name": "phone-projects-780.webp",
+					"width": 780,
+					"height": 1688,
+					"bytes": 55062
+				}
+			]
+		},
+		{
+			"id": "phone-service",
+			"path": "/services/shop/web",
+			"viewport": "phone",
+			"files": [
+				{
+					"name": "phone-service-390.webp",
+					"width": 390,
+					"height": 844,
+					"bytes": 17452
+				},
+				{
+					"name": "phone-service-780.webp",
+					"width": 780,
+					"height": 1688,
+					"bytes": 39498
 				}
 			]
 		}

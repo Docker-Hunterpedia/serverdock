@@ -17,11 +17,11 @@ function expectNoSkips(levels: number[]) {
 	for (let i = 1; i < levels.length; i++) expect(levels[i] - levels[i - 1], `level step at ${i}: ${levels.join(',')}`).toBeLessThanOrEqual(1);
 }
 
-test('New service: four kinds as links with the current one marked; Git shows its own fields and keeps what was typed', async ({ page, server, admin }) => {
+test('New service: five kinds as links with the current one marked; Git shows its own fields and keeps what was typed', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/new`);
 	const kinds = page.getByRole('navigation', { name: 'What to add' });
-	await expect(kinds.getByRole('link')).toHaveCount(4);
+	await expect(kinds.getByRole('link')).toHaveCount(5);
 	await expect(kinds.getByRole('link', { name: /^Docker image/ })).toHaveAttribute('aria-current', 'page');
 	await page.getByLabel('Name', { exact: true }).fill('site');
 	await kinds.getByRole('link', { name: /^Git repository/ }).click();
@@ -63,7 +63,8 @@ test('Environment and Domains: one h1, no skipped levels, section links and not 
 	await expect(page.getByRole('link', { name: 'Details for shop.example.com' }).first()).toBeVisible();
 	expectNoSkips(await outline(page));
 	await expect(page.getByRole('tab')).toHaveCount(0);
-	await expect(nav.getByRole('link', { name: 'Domains' })).toHaveAttribute('aria-current', 'page');
+	await expect(nav.getByRole('link', { name: 'Domains' })).toHaveAttribute('aria-current', 'true');
+	await expect(page.getByRole('navigation', { name: 'Domains pages' }).getByRole('link', { name: 'Domains' })).toHaveAttribute('aria-current', 'page');
 });
 
 test('Domain pages: one h1, no skipped levels, a breadcrumb that ends on the page', async ({ page, server, admin }) => {
@@ -87,7 +88,7 @@ test('Domain pages: one h1, no skipped levels, a breadcrumb that ends on the pag
 test('field errors: no icon, red text and border, described; the summary has the error icon and an inline single link', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/new`);
-	await page.getByLabel('Project').fill('Bad Project');
+	await page.getByLabel('Project', { exact: true }).fill('Bad Project');
 	await page.getByLabel('Name', { exact: true }).fill('Bad Name');
 	await page.getByText('Advanced', { exact: true }).click();
 	await page.getByLabel('Public port (optional)').fill('80');
@@ -116,7 +117,7 @@ test('field errors: no icon, red text and border, described; the summary has the
 	}
 	await expectNoAxeViolations(page, 'New service, red field errors');
 	// One problem left: one link, drawn inline after the message and not as a list.
-	await page.getByLabel('Project').fill('shop');
+	await page.getByLabel('Project', { exact: true }).fill('shop');
 	await page.getByLabel('Name', { exact: true }).fill('web');
 	await page.locator('#f-image').fill('nginx:1.27');
 	await page.getByRole('button', { name: 'Create and deploy' }).click();

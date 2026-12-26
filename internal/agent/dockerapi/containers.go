@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -25,13 +26,27 @@ func ValidFullID(id string) bool { return isHex64(id) }
 // is allowed to set (plan 0004, "Policy check"); a field that is not here can't
 // be sent. M3b and M6 widen it explicitly.
 type CreateSpec struct {
-	Image            string              `json:"Image"`
-	Labels           map[string]string   `json:"Labels"`
-	ExposedPorts     map[string]struct{} `json:"ExposedPorts,omitempty"`
-	Env              []string            `json:"Env,omitempty"` // NAME=value; values are never put in errors
-	Cmd              []string            `json:"Cmd,omitempty"` // argv (plan 0008); may hold expanded variable values, never put in errors
-	HostConfig       HostConfig          `json:"HostConfig"`
-	NetworkingConfig NetworkingConfig    `json:"NetworkingConfig"`
+	Image        string              `json:"Image"`
+	Labels       map[string]string   `json:"Labels"`
+	ExposedPorts map[string]struct{} `json:"ExposedPorts,omitempty"`
+	Env          []string            `json:"Env,omitempty"`        // NAME=value; values are never put in errors
+	Cmd          []string            `json:"Cmd,omitempty"`        // argv (plan 0008); may hold expanded variable values, never put in errors
+	Entrypoint   []string            `json:"Entrypoint,omitempty"` // a task container's whole argv (it replaces the image's entrypoint and command)
+	// The run options of plan 0044, all absent unless the service sets them.
+	User             string           `json:"User,omitempty"`
+	WorkingDir       string           `json:"WorkingDir,omitempty"`
+	Healthcheck      *Healthcheck     `json:"Healthcheck,omitempty"`
+	HostConfig       HostConfig       `json:"HostConfig"`
+	NetworkingConfig NetworkingConfig `json:"NetworkingConfig"`
+}
+
+// Healthcheck is Docker's own health check of a container; the durations are nanoseconds.
+type Healthcheck struct {
+	Test        []string `json:"Test"`
+	Interval    int64    `json:"Interval"`
+	Timeout     int64    `json:"Timeout"`
+	StartPeriod int64    `json:"StartPeriod,omitempty"`
+	Retries     int      `json:"Retries"`
 }
 
 // HostConfig is the create body's HostConfig.
@@ -47,16 +62,32 @@ type HostConfig struct {
 	MemorySwap  int64    `json:"MemorySwap,omitempty"` // bytes; equal to Memory, so no swap
 	NanoCpus    int64    `json:"NanoCpus,omitempty"`
 	SecurityOpt []string `json:"SecurityOpt,omitempty"`
+	// CapDrop is ["NET_RAW"] on every app, task and database container (plan 0043, D).
+	CapDrop []string `json:"CapDrop,omitempty"`
+	// Init runs Docker's init as PID 1; ShmSize is /dev/shm in bytes (plan 0044).
+	Init    bool  `json:"Init,omitempty"`
+	ShmSize int64 `json:"ShmSize,omitempty"`
+
+	// A restore test only: it gets little CPU while others want it, and goes first when memory runs out.
+	CPUShares   int64 `json:"CpuShares,omitempty"`
+	OomScoreAdj int64 `json:"OomScoreAdj,omitempty"`
 }
 
 // Mount is one HostConfig.Mounts entry: a named volume or a bind mount. No
-// VolumeOptions, TmpfsOptions, Consistency or CreateMountpoint can be set.
+// TmpfsOptions, Consistency or CreateMountpoint can be set.
 type Mount struct {
 	Type        string       `json:"Type"` // "volume" or "bind"
 	Source      string       `json:"Source"`
 	Target      string       `json:"Target"`
 	ReadOnly    bool         `json:"ReadOnly,omitempty"`
 	BindOptions *BindOptions `json:"BindOptions,omitempty"`
+	// VolumeOptions is set on a volume copy's helper only (plan 0042).
+	VolumeOptions *VolumeOptions `json:"VolumeOptions,omitempty"`
+}
+
+// VolumeOptions keeps Docker from copying the image's files into an empty volume.
+type VolumeOptions struct {
+	NoCopy bool `json:"NoCopy"`
 }
 
 // BindOptions is the one bind option ServerDock sets.
@@ -159,6 +190,28 @@ func (c *Client) ContainerStart(ctx context.Context, id string) error {
 	return statusErr("container start", st, body, http.StatusNoContent)
 }
 
+// ContainerWait blocks until the container is not running and returns its exit code, or
+// returns ctx's error. It is one open request, not a poll. A container that is already
+// stopped answers at once.
+func (c *Client) ContainerWait(ctx context.Context, id string) (int, error) {
+	if !ValidFullID(id) {
+		return 0, errors.New("dockerapi: invalid container id")
+	}
+	resp, err := c.stream(ctx, http.MethodPost, "/containers/"+id+"/wait?condition=not-running", nil)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	var r struct{ StatusCode int }
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&r); err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return 0, errors.New("dockerapi: container wait: bad response")
+	}
+	return r.StatusCode, nil
+}
+
 // ContainerRestart restarts a container, giving it grace seconds to stop. The
 // call is bounded by grace plus a margin.
 func (c *Client) ContainerRestart(ctx context.Context, id string, graceSeconds int) error {
@@ -196,11 +249,15 @@ const (
 	maxOurLabels     = 16
 	maxOurLabelKey   = 64
 	maxOurLabelValue = 256
+	// The one longer value: the label of a volume copy's helper (policy.LabelVolumeCopy) is
+	// the ids of up to 20 containers, each 64 characters and a comma.
+	labelVolumeCopy = "serverdock.volume_copy"
+	maxVolumeCopy   = 20 * 65
 )
 
 // ourLabels keeps only the serverdock.* labels: at most maxOurLabels, a key of at
 // most maxOurLabelKey bytes, and a value only if it is already clean text of at
-// most maxOurLabelValue bytes (CleanText(v) == v). The rest came from an image or
+// most maxOurLabelValue bytes (CleanText(v) == v; labelVolumeCopy may be longer). The rest came from an image or
 // a user and the deploy path never needs them.
 //
 // A serverdock.* label that is not kept (too many, an over-long key, a value that
@@ -214,7 +271,11 @@ func ourLabels(in map[string]string) (out map[string]string, dropped bool) {
 		if !strings.HasPrefix(k, "serverdock.") {
 			continue
 		}
-		if len(out) >= maxOurLabels || len(k) > maxOurLabelKey || agent.CleanText(v, maxOurLabelValue) != v {
+		bound := maxOurLabelValue
+		if k == labelVolumeCopy {
+			bound = maxVolumeCopy
+		}
+		if len(out) >= maxOurLabels || len(k) > maxOurLabelKey || agent.CleanText(v, bound) != v {
 			dropped = true
 			continue
 		}
@@ -231,6 +292,7 @@ type ContainerState struct {
 	ExitCode   int
 	OOMKilled  bool
 	StartedAt  time.Time
+	Health     string // Docker's health check: "starting", "healthy", "unhealthy"; "": it has none
 }
 
 // ContainerNet is a container's endpoint on one network.
@@ -246,12 +308,33 @@ type ContainerInfo struct {
 	ImageID string // Image: the image id the container was created from
 	Labels  map[string]string
 	State   ContainerState
+	// HealthInterval is how often Docker runs the health check; zero when there is none.
+	HealthInterval time.Duration
 	// LabelsDropped is true when a serverdock.* label was not kept (see ourLabels):
 	// an ownership check must refuse such a container.
 	LabelsDropped bool
 	RestartCount  int
 	NetworkMode   string
 	Networks      map[string]ContainerNet
+	// User is who the container's process runs as ("" is root): the image's own choice.
+	User string
+	// Mounts are the paths that are not the container's own files.
+	Mounts []ContainerMount
+	// CapDrop is the capabilities the container was made without.
+	CapDrop []string
+}
+
+// ContainerMount is one mount of a container.
+type ContainerMount struct {
+	Target string
+	// Name is the volume's name ("" for a bind mount).
+	Name string
+	// Source is the host path of a bind mount, as it was given ("" for any other).
+	Source string
+	// Anonymous: a volume Docker made for this container alone, from the image's VOLUME.
+	Anonymous bool
+	// Writable: the container can write to it.
+	Writable bool
 }
 
 // ContainerInspect inspects a container by full id or by name (a 409 on create
@@ -279,10 +362,22 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 			ExitCode   int
 			OOMKilled  bool
 			StartedAt  string
+			Health     *struct{ Status string }
 		}
-		Config     struct{ Labels map[string]string }
-		HostConfig struct{ NetworkMode string }
-		Network    struct {
+		Config struct {
+			Labels      map[string]string
+			User        string
+			Healthcheck *struct{ Interval int64 }
+		}
+		Mounts []struct {
+			Type, Name, Source, Destination string
+			RW                              bool
+		}
+		HostConfig struct {
+			NetworkMode string
+			CapDrop     []string
+		}
+		Network struct {
 			Networks map[string]struct {
 				IPAddress  string
 				IPAMConfig *struct{ IPv4Address string }
@@ -302,6 +397,18 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 		State: ContainerState{Status: agent.CleanText(r.State.Status, 32), Running: r.State.Running, Restarting: r.State.Restarting,
 			ExitCode: r.State.ExitCode, OOMKilled: r.State.OOMKilled},
 		Networks: map[string]ContainerNet{},
+		User:     r.Config.User,
+		CapDrop:  r.HostConfig.CapDrop,
+	}
+	for _, m := range r.Mounts {
+		cm := ContainerMount{Target: m.Destination, Anonymous: m.Type == "volume" && isHex64(m.Name), Writable: m.RW}
+		switch m.Type {
+		case "volume":
+			cm.Name = m.Name
+		case "bind":
+			cm.Source = m.Source
+		}
+		info.Mounts = append(info.Mounts, cm)
 	}
 	if t, err := time.Parse(time.RFC3339Nano, r.State.StartedAt); err == nil && t.Year() > 1 {
 		info.State.StartedAt = t
@@ -312,6 +419,13 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 			cn.ConfiguredIPv4 = e.IPAMConfig.IPv4Address
 		}
 		info.Networks[n] = cn
+	}
+	if r.State.Health != nil {
+		info.State.Health = agent.CleanText(r.State.Health.Status, 32)
+		info.HealthInterval = 30 * time.Second // Docker's default
+		if h := r.Config.Healthcheck; h != nil && h.Interval > 0 {
+			info.HealthInterval = time.Duration(h.Interval)
+		}
 	}
 	return info, nil
 }

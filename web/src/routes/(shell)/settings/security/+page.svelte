@@ -5,6 +5,7 @@
 	import Card from '../../../../lib/Card.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	import { runAction, withStepUp } from '../../../../lib/api';
+	import { isAdmin, me } from '../../../../lib/me.svelte';
 	import { panelStatus } from '../../../../lib/domains';
 	import type { SecView } from '../../../../lib/secview.svelte';
 	import { absolute, daysUntil } from '../../../../lib/time';
@@ -73,6 +74,7 @@
 <h2 id="overview-heading" tabindex="-1" class="sr">Overview</h2>
 <div class="stack">
 	<Card id="ov-signin" title="Sign-in">
+		<p class="who">Signed in as <strong>{me.username}</strong>, {isAdmin() ? 'an administrator' : 'a member'}.</p>
 		<ul class="plain" role="list">
 			<li>Two-factor: <strong>on</strong> (every sign-in needs a code). <a href="/settings/security/sign-in">Password and 2FA</a></li>
 			<li>Recovery codes: <strong>{view.info?.recovery_codes_left ?? 0}</strong> unused. <a href="/settings/security/sign-in#codes-heading">Make new codes</a></li>
@@ -85,9 +87,11 @@
 			<li><a href="/settings/security/tokens">API tokens</a>: {view.activeTokens} active.</li>
 		</ul>
 	</Card>
-	<Card id="ov-server" title="This server">
-		<p>The panel certificate fingerprint and when the admin was created. <a href="/settings/security/server">Open This server</a></p>
-	</Card>
+	{#if isAdmin()}
+		<Card id="ov-server" title="This server">
+			<p>The panel certificate fingerprint and when the admin was created. <a href="/settings/security/server">Open This server</a></p>
+		</Card>
+	{/if}
 </div>
 
 <style>
@@ -108,6 +112,10 @@
 		padding: 0.75rem 1rem;
 		margin: 0 0 1.125rem;
 		background: var(--surface);
+	}
+	.who {
+		margin: 0 0 0.5rem;
+		overflow-wrap: anywhere;
 	}
 	.plain {
 		list-style: none;

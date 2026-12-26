@@ -76,7 +76,7 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 				continue
 			}
 			jobState, jobErr := jobs.StateFailed, "interrupted by restart"
-			if j.kind == jobs.KindDeploy {
+			if j.kind == jobs.KindDeploy || j.kind == jobs.KindDataDeploy {
 				var dep int64
 				err := tx.QueryRowContext(ctx, `SELECT id FROM deploys WHERE job_id = ?`, j.id).Scan(&dep)
 				switch {
@@ -99,7 +99,7 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 							AND active_deploy_id IS NOT NULL -- a first deploy has no previous version to start, so nothing would ever clear the flag
 							AND (needs_attention IS NULL OR needs_attention IN (?, ?))
 							AND EXISTS (SELECT 1 FROM deploys d WHERE d.id = ? AND json_valid(d.snapshot_json) AND json_extract(d.snapshot_json, '$.strategy') = 'stop_first')
-							AND EXISTS (SELECT 1 FROM deploy_stages WHERE deploy_id = ? AND stage = 'start' AND state IN ('running', 'ok'))`,
+							AND EXISTS (SELECT 1 FROM deploy_stages WHERE deploy_id = ? AND stage IN ('start', 'convert') AND state IN ('running', 'ok'))`,
 							AttentionVersionsKept, dep, AttentionPreviousDown, AttentionDeleteConfirmAgain, dep, dep); err != nil {
 							return err
 						}
@@ -111,7 +111,11 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 							return err
 						}
 					} else if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'failed', finished_at = ?, reason_code = 'interrupted',
-						reason = 'interrupted by restart', app_safe = COALESCE(app_safe, 'unknown') WHERE id = ? AND status IN ('queued', 'running')`, ts, dep); err != nil {
+						reason = CASE WHEN EXISTS (SELECT 1 FROM spare_volumes v WHERE v.job_id = deploys.job_id AND v.state = 'ready' AND v.reason = 'upgrade') THEN ? || '; '
+							WHEN json_valid(snapshot_json) AND json_extract(snapshot_json, '$.switch.reason') IN ('restore', 'undo')
+							AND EXISTS (SELECT 1 FROM deploy_stages g WHERE g.deploy_id = deploys.id AND g.stage IN ('before_deploy', 'start') AND g.state IN ('running', 'ok', 'failed')) THEN ? || '; '
+							ELSE '' END || 'interrupted by restart',
+						app_safe = COALESCE(app_safe, 'unknown') WHERE id = ? AND status IN ('queued', 'running')`, ts, store.NewDataNote, store.OtherDataNote, dep); err != nil {
 						return err
 					}
 					// Its unfinished stages: for an uncommitted deploy a running one failed with it;
@@ -156,10 +160,16 @@ func ResolveInterrupted(ctx context.Context, st *store.Store, bootID string, now
 			if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state = ?, finished_at = ?, error = ? WHERE id = ? AND state = 'running'`, jobState, ts, e, j.id); err != nil {
 				return err
 			}
+			if jobState != jobs.StateSucceeded { // the jobs behind it never start (plan 0044)
+				if err := jobs.EndFollowersTx(ctx, tx, j.id, now); err != nil {
+					return err
+				}
+			}
 			settled = append(settled, settledJob{reqID: j.reqID, ok: jobState == jobs.StateSucceeded, errText: jobErr})
 			n++
 		}
-		return nil
+		// An adoption that was under way goes back, before the scheduler runs (plan 0044).
+		return jobs.ReturnWorkingTx(ctx, tx, now)
 	})
 	if err != nil || aud == nil {
 		return n, err
@@ -184,7 +194,8 @@ func resolveIntent(ctx context.Context, st *store.Store, aud audit.Appender, j s
 	var id int64
 	var executor string
 	err := st.R.QueryRowContext(ctx, `SELECT id, actor_kind, actor_id, COALESCE(executor, ''), action, target, risk, args_json FROM audit_log
-		WHERE phase = ? AND request_id = ? AND action IN ('jobs.run_deploy', 'jobs.run_auto_update', 'jobs.run_restart', 'jobs.run_service_delete')
+		WHERE phase = ? AND request_id = ? AND action IN ('jobs.run_deploy', 'jobs.run_data_deploy', 'jobs.run_auto_update', 'jobs.run_restart', 'jobs.run_service_delete',
+		'jobs.run_preview_step', 'previews.remove_closed', 'jobs.run_move_cleanup')
 		AND NOT EXISTS (SELECT 1 FROM audit_log o WHERE o.phase = ? AND o.intent_id = audit_log.id)
 		ORDER BY id DESC LIMIT 1`, audit.PhaseIntent, j.reqID, audit.PhaseOutcome).
 		Scan(&id, &intent.ActorKind, &intent.ActorID, &executor, &intent.Action, &intent.Target, &intent.Risk, &intent.ArgsJSON)
@@ -210,7 +221,7 @@ func correctIntent(ctx context.Context, st *store.Store, aud audit.Appender, log
 	var e audit.Entry
 	err := st.R.QueryRowContext(ctx, `SELECT a.id, a.actor_kind, a.actor_id, a.action, a.target, a.risk, a.args_json, a.request_id
 		FROM audit_log a JOIN jobs j ON a.request_id = j.request_id JOIN deploys d ON d.job_id = j.id
-		WHERE d.id = ? AND a.phase = ? AND a.action IN ('jobs.run_deploy', 'jobs.run_auto_update') AND
+		WHERE d.id = ? AND a.phase = ? AND a.action IN ('jobs.run_deploy', 'jobs.run_data_deploy', 'jobs.run_auto_update', 'jobs.run_preview_step') AND
 		COALESCE((SELECT o.result FROM audit_log o WHERE o.phase = ? AND o.intent_id = a.id ORDER BY o.id DESC LIMIT 1), '') = ?
 		ORDER BY a.id DESC LIMIT 1`, deploy, audit.PhaseIntent, audit.PhaseOutcome, audit.ResultError).
 		Scan(&id, &e.ActorKind, &e.ActorID, &e.Action, &e.Target, &e.Risk, &e.ArgsJSON, &e.RequestID)

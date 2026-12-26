@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 )
 
 // Transaction-level helpers for step 6 and 7's actions: each one is the real code of
@@ -99,6 +101,9 @@ func (s *Store) SwitchToAutomaticTx(ctx context.Context, tx *sql.Tx, name string
 	if err != nil {
 		return err
 	}
+	if domains.Private(key) {
+		return ErrPrivateName
+	}
 	if !gated {
 		if has, err := s.certExists(ctx, tx, key); err != nil {
 			return err
@@ -109,9 +114,21 @@ func (s *Store) SwitchToAutomaticTx(ctx context.Context, tx *sql.Tx, name string
 	if err := s.deleteLegacyTx(ctx, tx, key); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE domains SET certificate_id = NULL, cert_source = 'acme', cert_key_lost = 0, cert_put_refused = 0, acme_started_at = ?, cert_obtained_at = NULL,
+	// A wildcard is proved by DNS-01 only (plan 0041), so it takes the zone it is in.
+	challenge, zone := "", sql.NullInt64{}
+	if domains.IsWildcard(key) {
+		z, ok, err := ZoneHolding(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		if !ok || z.Token == nil || z.State == ZoneRefused {
+			return ErrNoZone
+		}
+		challenge, zone = "dns", sql.NullInt64{Int64: z.ID, Valid: true}
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE domains SET challenge = coalesce(nullif(?, ''), challenge), zone_id = coalesce(?, zone_id), certificate_id = NULL, cert_source = 'acme', cert_key_lost = 0, cert_put_refused = 0, acme_started_at = ?, cert_obtained_at = NULL,
 		cert_error_code = NULL, cert_error_detail = NULL, cert_error_at = NULL, cert_retry_after = NULL, cert_fail_times = '[]'
-		WHERE name = ? AND kind = 'app' AND cert_source = 'upload'`, fmtT(s.Now()), key)
+		WHERE name = ? AND kind = 'app' AND cert_source = 'upload'`, challenge, zone, fmtT(s.Now()), key)
 	if err != nil {
 		return err
 	}
@@ -168,7 +185,11 @@ func (s *Store) MoveTx(ctx context.Context, tx *sql.Tx, name string, serviceID i
 	if err := s.checkCaps(ctx, tx, serviceID); err != nil && !errors.Is(err, ErrTooMany) {
 		return err // the total does not grow with a move
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE domains SET service_id = ?, acme_pause_streak = 0 WHERE name = ?`, serviceID, key)
+	// A redirect stays inside one service: a moved domain takes none with it and leaves none behind.
+	if _, err := tx.ExecContext(ctx, `UPDATE domains SET redirect_to_id = NULL WHERE redirect_to_id = (SELECT id FROM domains WHERE name = ?)`, key); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE domains SET service_id = ?, acme_pause_streak = 0, redirect_to_id = NULL WHERE name = ?`, serviceID, key)
 	return err
 }
 
@@ -197,6 +218,10 @@ type UploadSummary struct {
 	NotAfter time.Time
 	Issuer   string
 	Origin   bool
+	Site     bool // the key was made on the server and only it holds it (plan 0046 D)
+	Internal bool // and the panel's internal CA signed it (plan 0046 G)
+	// Replaced is that authority's name once it signs no more.
+	Replaced string
 }
 
 // Uploads returns the stored certificate of every upload domain that has one, by domain
@@ -222,10 +247,11 @@ func (s *Store) Uploads(ctx context.Context) (map[string]UploadSummary, error) {
 	return out, rows.Err()
 }
 
-// Primary is the name of the service's oldest app domain (D20), or "".
+// Primary is the name of the service's oldest app domain (D20), or "". Never a wildcard: it
+// becomes SD_FQDN, which must be a real address.
 func (s *Store) Primary(ctx context.Context, serviceID int64) (string, error) {
 	var n string
-	err := s.DB.R.QueryRowContext(ctx, `SELECT name FROM domains WHERE service_id = ? AND kind = 'app' ORDER BY id LIMIT 1`, serviceID).Scan(&n)
+	err := s.DB.R.QueryRowContext(ctx, `SELECT name FROM domains WHERE service_id = ? AND kind = 'app' AND name NOT LIKE '*.%' ORDER BY id LIMIT 1`, serviceID).Scan(&n)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -282,6 +308,7 @@ func (s *Store) HasUpload(ctx context.Context, name string) (bool, error) {
 	}
 	var has bool
 	err = s.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains d WHERE d.name = ? AND (d.certificate_id IS NOT NULL
-		OR EXISTS(SELECT 1 FROM domain_certificates c WHERE c.domain_id = d.id)))`, key).Scan(&has)
+		OR EXISTS(SELECT 1 FROM domain_certificates c WHERE c.domain_id = d.id)
+		OR d.cert_source = 'upload' AND EXISTS(SELECT 1 FROM site_certificates s WHERE s.domain_id = d.id AND s.chain_pem IS NOT NULL)))`, key).Scan(&has)
 	return has, err
 }

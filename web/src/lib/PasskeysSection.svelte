@@ -1,10 +1,11 @@
 <script lang="ts">
+	import { isAdmin } from './me.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	// Settings › Security › Passkeys (plan 0013). Adding needs the panel domain and fresh
 	// two-factor; removing works anywhere (fresh two-factor too). The page owns the alert
 	// and the step-up dialog: this section reports through onstatus and onerror.
 	import { onMount, tick } from 'svelte';
-	import { runAction, withStepUp } from './api';
+	import { runAction, withStepUp, type ActionInput } from './api';
 	import { createPasskey, PasskeyCancelled, passkeySupported, type PasskeyCreation, type PasskeyRow } from './passkey';
 	import { absolute } from './time';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -54,7 +55,7 @@
 			const opts = await withStepUp(() => runAction<PasskeyCreation>('auth.passkey_register_begin'));
 			dmsg = 'Follow your browser’s steps to create the passkey.';
 			const response = await createPasskey(opts);
-			await withStepUp(() => runAction('auth.passkey_register', { name: n, response }));
+			await withStepUp(() => runAction('auth.passkey_register', { name: n, response: response as ActionInput<'auth.passkey_register'>['response'] }));
 			name = '';
 			dlg?.close();
 			await load();
@@ -131,7 +132,7 @@
 			<p class="hint">This browser cannot use passkeys here.</p>
 		{:else if !available}
 			<p class="hint" data-testid="passkey-elsewhere">
-				{#if panelDomain}To add a passkey, open the panel at <a href="https://{panelDomain}/settings/security/passkeys">https://{panelDomain}</a>.{:else}Passkeys need a panel domain with a trusted certificate. Set one in Settings › Panel first.{/if}
+				{#if panelDomain}To add a passkey, open the panel at <a href="https://{panelDomain}/settings/security/passkeys">https://{panelDomain}</a>.{:else}Passkeys need a panel domain with a trusted certificate. {isAdmin() ? 'Set one in Settings › Panel first.' : 'An administrator can set one.'}{/if}
 			</p>
 		{:else}
 			<div class="actions"><button type="button" onclick={() => dlg?.open()}>Add a passkey…</button></div>
@@ -153,7 +154,6 @@
 
 <style>
 	section {
-		max-width: 56rem;
 		margin: 0 0 2rem;
 	}
 	h2 {

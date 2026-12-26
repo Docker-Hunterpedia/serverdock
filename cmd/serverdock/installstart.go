@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -381,7 +382,9 @@ func (e *installEnv) panelURLs() []string {
 	return urls
 }
 
-var fingerprintRe = regexp.MustCompile(`^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}$`)
+var fingerprintRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){31}$`)
+})
 
 // panelFingerprint reads the public fingerprint file the server keeps beside the panel
 // certificate, through os.Root (nothing is followed out of DATA). Only the exact format
@@ -406,7 +409,7 @@ func (e *installEnv) panelFingerprint() string {
 		return ""
 	}
 	fp := strings.TrimSpace(string(b))
-	if !fingerprintRe.MatchString(fp) {
+	if !fingerprintRe().MatchString(fp) {
 		return ""
 	}
 	return fp

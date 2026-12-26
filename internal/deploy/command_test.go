@@ -2,9 +2,12 @@ package deploy
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -139,4 +142,45 @@ func slicesContain(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// The command decides what runs beside a bind mount as much as the image does
+// ("cat /host/file"), so changing it needs a person with fresh two-factor and no token.
+func TestSetCommandGoesThroughTheBindGate(t *testing.T) {
+	g := newVolRig(t)
+	open(t, g.r)
+	g.create("shop", "api", nil)
+	if _, err := g.set("shop/api", bind("/srv/bind/a", "/a", true)); err != nil {
+		t.Fatal(err)
+	}
+	set := func(a actions.Actor, argv ...string) error {
+		_, err := callAs[ServiceChangeOut](g.svcRig, a, "services.set_command", m{"service": "shop/api", "command": append([]string{}, argv...)})
+		return err
+	}
+	if err := set(adminActor(), "serve"); err != nil {
+		t.Fatalf("with fresh two-factor: %v", err)
+	}
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, g.clk.Now().Add(-time.Minute))
+	for _, argv := range [][]string{{"cat", "/a/key"}, {}} {
+		for who, a := range map[string]actions.Actor{"admin token": adminTok, "mcp": actions.MCPActor("1", actions.RoleAdmin), "stale session": stale} {
+			err := set(a, argv...)
+			var de *actions.DeniedError
+			if !errors.As(err, &de) || (de.Code == "mfa_required") != (who == "stale session") {
+				t.Errorf("%q as %s: %v", argv, who, err)
+			}
+		}
+	}
+	if got := g.get("shop/api"); strings.Join(got.Command, " ") != "serve" {
+		t.Errorf("a refused call changed the command to %q", got.Command)
+	}
+	// A Compose file applied again sends every command, changed or not.
+	if err := set(adminTok, "serve"); err != nil {
+		t.Errorf("the same command again: %v", err)
+	}
+	if _, err := g.set("shop/api"); err != nil {
+		t.Fatal(err)
+	}
+	if err := set(adminTok, "other"); err != nil {
+		t.Errorf("after the bind was detached: %v", err)
+	}
 }

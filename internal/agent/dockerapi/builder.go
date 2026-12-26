@@ -2,6 +2,7 @@ package dockerapi
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -10,7 +11,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -32,6 +35,7 @@ type BuilderSpec struct {
 	Memory      int64 // bytes; swap is the same (no swap)
 	NanoCPUs    int64
 	PidsLimit   int64
+	OomScoreAdj int // 0 to 1000: the higher, the sooner the kernel kills it
 	SecurityOpt []string
 	// UnmaskSystemPaths sends HostConfig.MaskedPaths and ReadonlyPaths as empty
 	// arrays: the Engine API form of the docker CLI's --security-opt
@@ -52,6 +56,7 @@ type builderBody struct {
 		MemorySwap    int64         `json:"MemorySwap"`
 		NanoCpus      int64         `json:"NanoCpus"`
 		PidsLimit     int64         `json:"PidsLimit"`
+		OomScoreAdj   int           `json:"OomScoreAdj"`
 		SecurityOpt   []string      `json:"SecurityOpt"`
 		MaskedPaths   *[]string     `json:"MaskedPaths,omitempty"`   // a pointer: empty must be sent as []
 		ReadonlyPaths *[]string     `json:"ReadonlyPaths,omitempty"` // (omitempty drops an empty slice)
@@ -84,6 +89,9 @@ func (c *Client) BuilderCreate(ctx context.Context, s BuilderSpec) (string, erro
 	if s.Memory < 64<<20 || s.NanoCPUs <= 0 || s.PidsLimit <= 0 {
 		return "", errors.New("dockerapi: builder: memory, CPU and PID caps are required")
 	}
+	if s.OomScoreAdj < 0 || s.OomScoreAdj > 1000 {
+		return "", errors.New("dockerapi: builder: the OOM score must be 0 to 1000")
+	}
 	for _, o := range s.SecurityOpt {
 		if !allowedBuilderSecurityOpt[o] {
 			return "", errors.New("dockerapi: builder: security option not allowed")
@@ -94,6 +102,7 @@ func (c *Client) BuilderCreate(ctx context.Context, s BuilderSpec) (string, erro
 	h := &b.HostConfig
 	h.NetworkMode, h.Memory, h.MemorySwap, h.NanoCpus, h.PidsLimit = s.Network, s.Memory, s.Memory, s.NanoCPUs, s.PidsLimit
 	h.SecurityOpt = s.SecurityOpt
+	h.OomScoreAdj = s.OomScoreAdj
 	if s.UnmaskSystemPaths {
 		h.MaskedPaths, h.ReadonlyPaths = &[]string{}, &[]string{}
 	}
@@ -176,9 +185,9 @@ func (c *Client) BuildNetworkEnsure(ctx context.Context, name string, labels map
 
 // MaxExecArgs and MaxExecArg bound an exec's argv; MaxExecEnv bounds its environment.
 const (
-	MaxExecArgs = 64
+	MaxExecArgs = 72 // an upload with every build argument and secret takes 66 (plan 0044)
 	MaxExecArg  = 4096
-	MaxExecEnv  = 8
+	MaxExecEnv  = 12 // a script of the data explorer takes five (plan 0047)
 )
 
 // execEnvName accepts NAME of an exec environment entry: [A-Z][A-Z0-9_]{0,63}.
@@ -200,15 +209,15 @@ func execEnvName(n string) bool {
 // far as this client is concerned: it is never put in an error, and Docker's exec
 // inspect does not return it.
 func (c *Client) ExecCreate(ctx context.Context, container string, argv, env []string) (string, error) {
-	return c.execCreate(ctx, container, argv, env, false)
+	return c.execCreate(ctx, container, argv, env, false, false)
 }
 
 // ExecCreateStdin is ExecCreate with stdin attached: ExecStdin then feeds it.
 func (c *Client) ExecCreateStdin(ctx context.Context, container string, argv, env []string) (string, error) {
-	return c.execCreate(ctx, container, argv, env, true)
+	return c.execCreate(ctx, container, argv, env, true, false)
 }
 
-func (c *Client) execCreate(ctx context.Context, container string, argv, env []string, stdin bool) (string, error) {
+func (c *Client) execCreate(ctx context.Context, container string, argv, env []string, stdin, tty bool) (string, error) {
 	if !ValidFullID(container) {
 		return "", errors.New("dockerapi: invalid container id")
 	}
@@ -233,7 +242,7 @@ func (c *Client) execCreate(ctx context.Context, container string, argv, env []s
 		Tty          bool     `json:"Tty"`
 		Cmd          []string `json:"Cmd"`
 		Env          []string `json:"Env,omitempty"`
-	}{stdin, true, true, false, argv, env})
+	}{stdin, true, true, tty, argv, env})
 	st, resp, err := c.call(ctx, c.short, http.MethodPost, "/containers/"+container+"/exec", body)
 	if err != nil {
 		return "", err
@@ -336,10 +345,26 @@ func (c *Client) ImageLoad(ctx context.Context, r io.Reader) (LoadedImage, error
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
 		return LoadedImage{}, newAPIError("image load", resp.StatusCode, b)
 	}
+	return readLoad(resp.Body)
+}
+
+// renamedOld is what Docker's older image store says before it moves a name to the new image.
+var renamedOld = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^The image \S+ already exists, renaming the old one with ID sha256:[0-9a-f]{64} to empty string$`)
+})
+
+// readLoad reads the answer of an image load. A load can fail with status 200 and no error
+// field: the containerd store says "Loaded image: <ref>" and then, as an ordinary line,
+// "Error unpacking image <ref>: ...", and keeps the name. So only the lines a good load
+// gives are taken, and any other one fails it.
+func readLoad(r io.Reader) (LoadedImage, error) {
 	var out LoadedImage
-	sc := bufio.NewScanner(io.LimitReader(resp.Body, 1<<20))
+	fail := func(msg string) (LoadedImage, error) {
+		return LoadedImage{}, &APIError{Op: "image load", Status: http.StatusInternalServerError, Msg: agent.CleanText(msg, 300)}
+	}
+	sc := bufio.NewScanner(io.LimitReader(r, 1<<20))
 	sc.Buffer(make([]byte, 0, 4096), 64<<10)
-	for n := 0; sc.Scan() && n < MaxLoadMessages; n++ {
+	for n := 0; sc.Scan(); n++ {
 		var m struct {
 			Stream      string `json:"stream"`
 			Error       string `json:"error"`
@@ -347,18 +372,23 @@ func (c *Client) ImageLoad(ctx context.Context, r io.Reader) (LoadedImage, error
 				Message string `json:"message"`
 			} `json:"errorDetail"`
 		}
-		if json.Unmarshal(sc.Bytes(), &m) != nil {
-			continue
+		if n == MaxLoadMessages || json.Unmarshal(sc.Bytes(), &m) != nil {
+			return fail("Docker's answer to the load is not the one of a good load")
 		}
-		if m.Error != "" {
-			return LoadedImage{}, &APIError{Op: "image load", Status: http.StatusInternalServerError, Msg: agent.CleanText(m.Error, 300)}
+		if e := cmp.Or(m.Error, m.ErrorDetail.Message); e != "" {
+			return fail(e)
 		}
 		s := strings.TrimSpace(m.Stream)
-		for _, p := range []string{"Loaded image: ", "Loaded image ID: "} {
-			if v, ok := strings.CutPrefix(s, p); ok {
-				out.Names = append(out.Names, agent.CleanText(v, 256))
-			}
+		if v, ok := strings.CutPrefix(s, "Loaded image: "); ok {
+			out.Names = append(out.Names, agent.CleanText(v, 256))
+		} else if v, ok := strings.CutPrefix(s, "Loaded image ID: "); ok {
+			out.Names = append(out.Names, agent.CleanText(v, 256))
+		} else if !renamedOld().MatchString(s) {
+			return fail(cmp.Or(s, "Docker's answer to the load is not the one of a good load"))
 		}
+	}
+	if err := sc.Err(); err != nil {
+		return fail("Docker's answer to the load could not be read: " + err.Error())
 	}
 	if len(out.Names) == 0 {
 		return out, errors.New("dockerapi: image load: no image was loaded")

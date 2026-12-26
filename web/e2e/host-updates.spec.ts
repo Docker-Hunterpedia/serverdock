@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { refusal } from './domains-helpers';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, expectDialogStart } from './fixtures';
 import { mockAction, mockExposure, mockServices } from './seed';
 
 // Plan 0030 (server updates from the panel): the "Server (Linux) updates" card on Settings > Updates and the ShieldDock row link.
@@ -256,7 +256,12 @@ test.describe('Server (Linux) updates', () => {
 		await restart.focus();
 		await page.keyboard.press('Enter');
 		const dlg = page.getByRole('dialog', { name: 'Restart vps-1?' });
-		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		// from the heading of a tall dialog, the field and Cancel come first
+		if (await expectDialogStart(dlg)) {
+			await page.keyboard.press('Tab');
+			await page.keyboard.press('Tab');
+			await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		}
 		await page.keyboard.press('Tab');
 		await expect(dlg.getByRole('button', { name: 'Restart server' })).toBeFocused();
 		await page.keyboard.press('Shift+Tab');
@@ -343,17 +348,17 @@ test.describe('Server (Linux) updates', () => {
 		await serve(page, cur);
 		await mockServices(page, []);
 		await mockExposure(page, []);
-		const row = (id: string, title: string) => ({ id, state: 'ok', title, detail: 'No pending updates.', source: 'service', docs: `https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/shielddock.md#${id}` });
+		const row = (id: string, title: string) => ({ id, state: id === 'updates' ? 'warning' : 'ok', title, detail: 'No pending updates.', source: 'service', docs: `https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/shielddock.md#${id}` });
 		await mockAction(page, 'shield.status', { checks: [row('updates', 'System updates'), row('firewall', 'Firewall')], access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts_delivered: true, app_protection: 'not_available', alerts: [] });
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/shield`);
 		const upd = page.locator('li[data-shield-check="updates"]');
-		await expect(upd.getByRole('link', { name: 'Settings › Updates' })).toHaveAttribute('href', '/settings/updates#server-updates');
-		await expect(page.locator('li[data-shield-check="firewall"]').getByRole('link', { name: 'Settings › Updates' })).toHaveCount(0);
+		await expect(upd.getByRole('link', { name: 'Install updates' })).toHaveAttribute('href', '/settings/updates#server-updates');
+		await expect(page.locator('li[data-shield-check="firewall"]').getByRole('link', { name: 'Install updates' })).toHaveCount(0);
 		cur.s = base({ state: 'off' });
 		await page.reload();
 		await expect(page.locator('li[data-shield-check="firewall"]')).toBeVisible();
-		await expect(page.locator('li[data-shield-check="updates"]').getByRole('link', { name: 'Settings › Updates' })).toHaveCount(0);
+		await expect(page.locator('li[data-shield-check="updates"]').getByRole('link', { name: 'Install updates' })).toHaveCount(0);
 		cur.s = base();
 		await page.goto(`${server.baseURL}/settings/updates`);
 		const card = page.locator('#server-updates-title').locator('xpath=ancestor::section');

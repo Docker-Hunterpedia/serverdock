@@ -16,12 +16,14 @@ export const DOC_PATTERNS = [
 	'docs/architecture.md',
 	'docs/install.md',
 	'docs/guides/first-deploy.md',
+	'docs/compose-support.md',
 	'docs/roadmap.md',
 	'docs/security.md',
 	'docs/security-evidence.md',
 	'docs/security-risks.md',
+	'docs/security-unattended.md',
 	'docs/ui.md',
-	'docs/decisions/*.md', // every ADR is public, on purpose
+	'docs/decisions/000*.md', 'docs/decisions/001*.md', 'docs/decisions/002*.md', 'docs/decisions/003*.md', 'docs/decisions/004*.md', 'docs/decisions/0050*.md', // TEMP
 	'SECURITY.md',
 	'CONTRIBUTING.md',
 ];

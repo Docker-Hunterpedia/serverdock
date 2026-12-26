@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 var testActor = Actor{Kind: "user", ID: "1", Session: "sess1", Blob: `{"k":"user"}`}
@@ -24,11 +25,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	e := &env{st: st, js: NewStore(st, nil)}
 	e.exec(t, `INSERT INTO users(id, username, created_at) VALUES (1, 'admin', 1)`)
 	for _, pub := range []string{"sess1", "s1", "s2", "s3", "pub-7"} {
@@ -172,14 +169,17 @@ func TestEnqueueValidatesAtTheBoundary(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	bad := map[string]func(*NewJob){
-		"kind":        func(n *NewJob) { n.Kind = "cron" },
-		"lock key":    func(n *NewJob) { n.LockKey = "service:1; DROP" },
-		"actor":       func(n *NewJob) { n.Actor.Kind = "" },
-		"blob":        func(n *NewJob) { n.Actor.Blob = "" },
-		"payload":     func(n *NewJob) { n.Payload = json.RawMessage(`{`) },
-		"big payload": func(n *NewJob) { n.Payload = json.RawMessage(`"` + strings.Repeat("a", MaxPayload) + `"`) },
-		"timeout":     func(n *NewJob) { n.TimeoutS = 0 },
-		"attempts":    func(n *NewJob) { n.MaxAttempts = 11 },
+		"kind":                        func(n *NewJob) { n.Kind = "cron" },
+		"lock key":                    func(n *NewJob) { n.LockKey = "service:1; DROP" },
+		"a test that locks a service": func(n *NewJob) { n.Kind = KindRestoreTest },
+		"a deploy with a test's lock": func(n *NewJob) { n.LockKey = RestoreTestLockKey },
+		"a user's scheduled test":     func(n *NewJob) { n.Kind, n.LockKey = KindRestoreTestScheduled, RestoreTestLockKey },
+		"actor":                       func(n *NewJob) { n.Actor.Kind = "" },
+		"blob":                        func(n *NewJob) { n.Actor.Blob = "" },
+		"payload":                     func(n *NewJob) { n.Payload = json.RawMessage(`{`) },
+		"big payload":                 func(n *NewJob) { n.Payload = json.RawMessage(`"` + strings.Repeat("a", MaxPayload) + `"`) },
+		"timeout":                     func(n *NewJob) { n.TimeoutS = 0 },
+		"attempts":                    func(n *NewJob) { n.MaxAttempts = 11 },
 	}
 	for name, mod := range bad {
 		n := job("service:1")
@@ -1412,6 +1412,78 @@ func TestEnqueueDeleteValidates(t *testing.T) {
 	} {
 		if _, err := e.js.EnqueueDelete(context.Background(), bad); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+}
+
+// A cancel that ends a queued job calls the done hook for it, on each of the four paths: no
+// worker ever will, and what waits for the job's end would wait until a restart.
+func TestCancelOfAQueuedJobCallsTheDoneHook(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	var mu sync.Mutex
+	got := map[int64]int{}
+	s, _ := start(t, e, func(context.Context, Job) error { return nil }, func(c *Config) {
+		c.OnDone = func(j Job) {
+			mu.Lock()
+			defer mu.Unlock()
+			if j.State == StateCancelled {
+				got[j.ID]++
+			}
+		}
+	})
+	// The gate stays shut, so every job stays queued.
+	queue := func(k string) int64 {
+		n := job(k)
+		n.Actor.ID = "7"
+		id, err := s.Enqueue(ctx, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	want := []int64{queue("service:1")}
+	if err := s.Cancel(ctx, want[0], "asked"); err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, queue("service:2"))
+	if _, err := s.CancelDeploy(ctx, want[1], "asked", nil); err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, queue("service:3"))
+	if n, err := s.CancelSessionJobs(ctx, []string{"sess1"}, "revoked"); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	for _, person := range []bool{false, true} {
+		want = append(want, queue("service:4"))
+		var after func()
+		if err := e.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+			if person {
+				after, err = s.CancelPersonJobsTx(ctx, tx, 7, false, "removed")
+			} else {
+				after, err = s.CancelSessionJobsTx(ctx, tx, []string{"sess1"}, "revoked")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		after()
+	}
+	// A queued deploy that a newer one supersedes ends the same way.
+	svc := e.service(t, "web")
+	older, err := s.EnqueueDeploy(ctx, deploy(svc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnqueueDeploy(ctx, deploy(svc)); err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, older.JobID)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, id := range want {
+		if got[id] != 1 {
+			t.Error("job", id, "was told", got[id], "times")
 		}
 	}
 }

@@ -66,6 +66,13 @@ func (d *Deps) Refuse(ctx context.Context, kind string, jobID int64) string {
 			return TextAlreadyActive
 		}
 	}
+	// An upgrade restarts Docker and a reboot stops everything: neither may land in the
+	// middle of an adoption, between two tries of its return included.
+	if kind != checks.UpdateCheck && d.Jobs != nil {
+		if busy, err := d.Jobs.AdoptionUnderWay(ctx); err != nil || busy {
+			return TextAdopting
+		}
+	}
 	if kind == checks.UpdateReboot {
 		if d.Jobs != nil && d.BootID != nil {
 			others, err := d.Jobs.OtherRunning(ctx, d.BootID(), jobID)

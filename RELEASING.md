@@ -63,11 +63,13 @@ There is no YubiKey (the maintainer's choice, 2026-12-11). `next` is a software 
 
 1. `CHANGELOG.md` has a `## vX.Y.Z — date` section (plan 0009 D23). **The release body is that section.** `release.yml` fails when it is missing or empty.
 2. `build/FLOOR` is the security floor and **must not be above the version**. A release candidate (`0.1.0-rc.N`) therefore needs `build/FLOOR` at `0.0.0` in the commit you tag; the commit for `v0.1.0` raises it to `0.1.0`. `make release-build` refuses a floor above the version and says so. The floor only ever goes up between final releases; a floor raise is also how a key compromise is closed (see "Rotation" below).
-3. The release gates of `CONTRIBUTING.md` are green or noted.
+3. The release gates of `CONTRIBUTING.md` are green or noted. **The commit you tag has a full green `ci` run.** A pull request and a push to `main` run only a short part of the tests: the full run is the one of a push to `release/**`, the nightly run when it ran on that commit, or "Run workflow" on that commit's branch.
 4. The bump of the build image, if any, was its own reviewed pull request ("Bumping the build image").
 5. **The first release with agents is preceded by a published rc.** The agent upgrade legs (below) need an earlier published release that has agent files, so `v0.1.1-rc.1` is published as a pre-release before `v0.1.1`.
 6. **If `internal/agentupgrade`, or the agent `upgrade` or `upgrade-guard` commands in `internal/agentcmd`, change after rc.1, cut a new rc before the final.** The upgrade legs run the previous release's guard and upgrader, so they cannot test the new ones; the next release's legs will.
-7. **The M10b kill matrix is green on the rc commit.** Dispatch `integration-m10b-full` (Actions, "Run workflow") on the rc **tag** ref (`v0.1.1-rc.N`); it must be green with `M10B MATRIX rows=23 passed=23` in its summary. Write its run URL in the release notes' checklist and in plan 0031's "Closed by plan 0036" line. The PR runs only 9 of the 23 rows.
+7. **The M10b kill matrix is green on the rc commit.** Dispatch `integration-m10b-full` (Actions, "Run workflow") on the rc **tag** ref (`v0.1.1-rc.N`); it must be green with `M10B MATRIX rows=23 passed=23` in its summary. Write its run URL in the release notes' checklist and in plan 0031's "Closed by plan 0036" line. Every other full run does only 9 of the 23 rows.
+
+8. **The `templates` workflow is green for the commit you tag** (plan 0044, E): it runs nightly, on `release/**` branches and by "Run workflow", on amd64 and arm64. A red run means a template of the catalog does not install or update as it was tested, or that a registry rebuilt a tag (common for `postgres`, `mysql` and `wordpress`): then check the new digest and update `templates/images.lock`. When a digest in `templates/images.lock` changes, raise that template's `version` (a whole number): the list announces updates by the version only.
 
 ## Releasing
 
@@ -167,7 +169,7 @@ gh release upload vX.Y.Z bench.txt     # the `serverdock bench` output from the 
 
 **Checklist line: a security fix to `host-update run` or to the root wrapper raises the manifest floor** (`build/FLOOR`), so installs refuse the older build (plan 0030, ADR 0028).
 
-**Checklist line: measure the release binary** (linux/amd64 `-tags spa`, `gzip -9`, in the pinned release container) and check it is at most **23.5 MB gzip** ([ADR 0034](docs/decisions/0034-raise-binary-ceiling-23-5mb.md), raising [ADR 0029](docs/decisions/0029-raise-binary-ceiling-23mb.md)). CI checks it (`.github/scripts/binary-size.sh`, plan 0031 step 1); the pinned container figure is still the one that counts.
+**Checklist line: measure the release binary** (linux/amd64 `-tags spa,nobadger,nomysql,nopgx`, `gzip -9`, in the pinned release container) and check it is at most **28 MB gzip** ([ADR 0051](docs/decisions/0051-community-templates.md)). CI checks it (`.github/scripts/binary-size.sh`, plan 0031 step 1); the pinned container figure is still the one that counts.
 
 ### 5. The preflight, before publishing
 
@@ -234,7 +236,7 @@ A published release is immutable. If it does not install, or is unsafe:
 | fresh install from the published release | `release-check.yml` (after publishing) |
 | worker and edge agent, fresh and upgraded from the previous release, with the crash and hub-timeout rollbacks, both architectures (8 jobs); a skipped upgrade leg proves nothing | `release-preflight.yml` (draft's files) and `release-check.yml` (published files), `.github/scripts/agent-legs.sh` |
 | the decision logic of the agent legs (versions, the skip rule, the floor rule, the previous release, the token line) | `agent-legs_test.sh` in `ci.yml` (`lint-test`); no install runs on a pull request |
-| two builds are identical (weekly, and when a build file changes) | `reproducible.yml` |
+| two builds are identical (weekly, and after a merge to `main` that changes a build input) | `reproducible.yml` |
 | every Action pinned to a commit; actionlint | `ci.yml` and `internal/release/workflows_test.go` |
 
 ## CI cost
@@ -246,7 +248,7 @@ Nothing here is measured yet. Every figure below is the implementer's **estimate
 | `release.yml` | a pushed tag `v*`, or a dry run by hand | about 40 to 50 (build image and two builds' worth of Node and Go about 20, smoke on two architectures about 4, SBOM about 5, attest and draft about 3) | rare: a few times per release |
 | `release-preflight.yml` | by hand, once per draft | about 90 (four server legs of about 4 to 5 minutes, plus the fetch job, plus 8 agent jobs: the 4 fresh ones about 5 minutes, the 4 upgrade ones about 12 minutes each because the hub-timeout trial alone is 5 minutes; about 15 minutes of wall time) | the arm64 runners are the same price class; free on a public repository (accepted by the maintainer 2026-12-14) |
 | `release-check.yml` | when a release is published | about 75 (two installs, plus the same 8 agent jobs) | |
-| `reproducible.yml` | weekly, a push to `main` that changes a build input, and a pull request that changes the build image, `build/release-inner.sh` or the workflow | about 20 to 30 (two full release builds in the image) | the dearest workflow: the build image is rebuilt every run |
-| `ci.yml` | every pull request and push | see `CONTRIBUTING.md`; this plan adds about 1 minute for the workflow checks | |
+| `reproducible.yml` | weekly, a push to `main` that changes a build input, and by hand | about 20 to 30 (two full release builds in the image) | the dearest workflow: the build image is rebuilt every run |
+| `ci.yml` | every pull request and push (short), nightly and `release/**` (full) | see `CONTRIBUTING.md`; this plan adds about 1 minute for the workflow checks | |
 
 If a figure is far above its estimate, change the trigger before the cost compounds (for `reproducible.yml`, the weekly run alone is the cheapest safe floor).

@@ -123,7 +123,7 @@ func waitReady(t *testing.T, ready chan serverAddrs, done chan error) serverAddr
 		return a
 	case err := <-done:
 		t.Fatalf("server exited early: %v", err)
-	case <-time.After(15 * time.Second):
+	case <-time.After(startWait):
 		t.Fatal("server not ready")
 	}
 	return serverAddrs{}
@@ -134,7 +134,7 @@ func waitExit(t *testing.T, done chan error) error {
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(20 * time.Second):
+	case <-time.After(startWait):
 		t.Fatal("server did not exit")
 	}
 	return nil
@@ -403,7 +403,7 @@ func TestSelfCheckFailureMeansNoSwap(t *testing.T) {
 		t.Errorf("update.json written: %+v", s)
 	}
 	// Writes are open again: a mutate action runs.
-	if _, err := addrs.reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":true}`), actions.Options{}); err != nil {
+	if _, err := addrs.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":true}`), actions.Options{}); err != nil {
 		t.Fatalf("writes still closed: %v", err)
 	}
 }
@@ -418,7 +418,7 @@ func TestWritesAreClosedBeforeTheSnapshotAndSpaceIsChecked(t *testing.T) {
 	var refused atomic.Bool
 	var reg atomic.Pointer[actions.Registry]
 	cfg.update.BeforeSnapshot = func() {
-		_, err := reg.Load().Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Time{}), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{})
+		_, err := reg.Load().Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{})
 		refused.Store(err != nil && strings.Contains(err.Error(), "updating"))
 	}
 	// First run: no space for the snapshot.
@@ -486,7 +486,7 @@ func TestUpdateDefersOnARunningJobButNotOnAnOrphan(t *testing.T) {
 	if _, msg := jobRow(t, data, id); !strings.Contains(msg, "test_only_kind job") {
 		t.Fatalf("message %q", msg)
 	}
-	res, err := addrs.reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Time{}), "system.maintenance", json.RawMessage(`{}`), actions.Options{})
+	res, err := addrs.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}), "system.maintenance", json.RawMessage(`{}`), actions.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -509,6 +509,37 @@ func TestUpdateDefersOnARunningJobButNotOnAnOrphan(t *testing.T) {
 	if _, msg := jobRow(t, data, id2); !strings.Contains(msg, "rollback snapshot") {
 		t.Fatalf("message %q", msg)
 	}
+}
+
+// An adoption in a working state defers the update; its next deploy must be able to run
+// (plan 0044). One that waits for a person does not.
+func TestUpdateDefersWhileAnAdoptionIsUnderWay(t *testing.T) {
+	f := newRelFixture(t, suNew, newBinary, nil)
+	data := installedData(t)
+	withVersion(t, suOld)
+	cfg := suConfig(t, data, f, selfCheckOK(suNew))
+	cfg.update.FreeSpace = func(p string) (uint64, error) {
+		if p == data {
+			return 1 << 20, nil
+		}
+		return 1 << 40, nil
+	}
+	addrs, stop := startServer(t, cfg)
+	defer stop()
+	if _, err := addrs.db.W.Exec(`INSERT INTO adoptions(project_name, source_name, digest, choices_json, state, created_at) VALUES ('p', 'shop', 'd', '{}', 'returning', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	id := queueUpdate(t, addrs)
+	waitFor(t, "the job", func() bool { st, _ := jobRow(t, data, id); return st == jobs.StateDeferred })
+	if _, msg := jobRow(t, data, id); !strings.Contains(msg, "adoption") {
+		t.Fatalf("message %q", msg)
+	}
+	if _, err := addrs.db.W.Exec(`UPDATE adoptions SET state = 'attention'`); err != nil {
+		t.Fatal(err)
+	}
+	// Past the wait: it gets to the snapshot's space check, which this test makes fail.
+	id2 := queueUpdate(t, addrs)
+	waitFor(t, "the job", func() bool { st, _ := jobRow(t, data, id2); return st == jobs.StateFailed })
 }
 
 // Tampered, downgrade, same-version, wrong-arch and unknown-root-key manifests are
@@ -629,7 +660,7 @@ func TestTrialClosesWrites(t *testing.T) {
 	var reg atomic.Pointer[actions.Registry]
 	cfg.hooks.Registry = func(r *actions.Registry) { reg.Store(r) }
 	invoke := func() error {
-		_, err := reg.Load().Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{})
+		_, err := reg.Load().Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), "housekeeping.set_task", json.RawMessage(`{"task":"update_check","on":false}`), actions.Options{})
 		return err
 	}
 	post := func(path string) int {

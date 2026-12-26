@@ -1,0 +1,29 @@
+---
+import type { Row } from '../data/compare';
+import Next from './Next.astro';
+interface Props { groups: { title?: string; rows: Row[] }[]; caption: string; id: string }
+const { groups, caption, id } = Astro.props;
+const who = ['ServerDock', 'Coolify', 'Dokploy'];
+---
+
+<div class="table-region">
+	<table class="cmp">
+		<caption id={id}>{caption}</caption>
+		<thead>
+			<tr><th scope="col"><span class="sr-only">Feature</span></th>{who.map((w) => <th scope="col">{w}</th>)}</tr>
+		</thead>
+		{groups.map((g) => (
+			<tbody>
+				{g.title && <tr><th scope="rowgroup" colspan="4" class="cmp-group">{g.title}</th></tr>}
+				{g.rows.map((r) => (
+					<tr>
+						<th scope="row">{r.label}</th>
+						{[r.sd, r.coolify, r.dokploy].map((cell, i) => (
+							<td data-who={who[i]}>{cell.text}{cell.note && <span class="cmp-note"> ({cell.note})</span>}{cell.next && <> <Next /></>}</td>
+						))}
+					</tr>
+				))}
+			</tbody>
+		))}
+	</table>
+</div>

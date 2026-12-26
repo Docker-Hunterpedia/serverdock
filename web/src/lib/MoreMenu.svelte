@@ -1,0 +1,85 @@
+<script lang="ts" module>
+	import type { NavIcon } from './Icon.svelte';
+	export type MoreItem = { href: string; label: string; icon: NavIcon; danger?: boolean };
+</script>
+
+<script lang="ts">
+	// The "⋯" button of a project or a service: links to what is done less often. Escape, a press outside and moving the
+	// focus away close it.
+	import Icon from './Icon.svelte';
+
+	let { label, items }: { label: string; items: MoreItem[] } = $props();
+	let open = $state(false);
+	let root: HTMLElement | undefined = $state();
+	let button: HTMLButtonElement | undefined = $state();
+	function keydown(e: KeyboardEvent) {
+		if (e.key !== 'Escape' || !open) return;
+		e.preventDefault();
+		open = false;
+		button?.focus();
+	}
+	const outside = (e: PointerEvent) => {
+		if (open && !(root && e.composedPath().includes(root))) open = false;
+	};
+	const left = (e: FocusEvent) => {
+		if (e.relatedTarget && !root?.contains(e.relatedTarget as Node)) open = false;
+	};
+</script>
+
+<svelte:window onpointerdown={outside} />
+
+{#if items.length}
+	<!-- svelte-ignore a11y_no_static_element_interactions (Escape and focus leaving, of the controls inside) -->
+	<div class="more-menu" bind:this={root} onkeydown={keydown} onfocusout={left}>
+		<button type="button" bind:this={button} aria-expanded={open} title="More" onclick={() => (open = !open)}><Icon name="more" /><span class="sr">{label}</span></button>
+		{#if open}
+			<ul role="list">
+				{#each items as it (it.href)}<li><a href={it.href} class:danger={it.danger} onclick={() => (open = false)}><Icon name={it.icon} /> {it.label}</a></li>{/each}
+			</ul>
+		{/if}
+	</div>
+{/if}
+
+<style>
+	.more-menu {
+		position: relative;
+		z-index: 2;
+	}
+	button {
+		display: grid;
+		place-items: center;
+		width: var(--target);
+		padding: 0;
+	}
+	ul {
+		position: absolute;
+		top: calc(100% + 0.375rem);
+		right: 0;
+		z-index: 12;
+		width: max-content;
+		min-width: 12rem;
+		max-width: min(18rem, 80vw);
+		margin: 0;
+		padding: 0.375rem;
+		border: 1px solid var(--field);
+		border-radius: 0.625rem;
+		background: var(--surface);
+		list-style: none;
+	}
+	a {
+		display: flex;
+		align-items: center;
+		gap: 0.625rem;
+		min-height: var(--target);
+		padding: 0 0.625rem;
+		border-radius: 0.375rem;
+		font-weight: 500;
+		text-decoration: none;
+	}
+	a:hover {
+		background: var(--surface-2);
+	}
+	.danger {
+		color: var(--danger);
+	}
+</style>

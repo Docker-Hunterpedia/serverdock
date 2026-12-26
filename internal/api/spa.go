@@ -2,8 +2,10 @@ package api
 
 import (
 	"bytes"
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/base64"
+	"io"
 	"io/fs"
 	"mime"
 	"net/http"
@@ -18,9 +20,11 @@ import (
 // like files return 404, and so does anything under /api/, /debug/ or /agent/:
 // those are never the SPA.
 //
-// Assets: a .js or .css file with a .gz beside it (gzip -9, made by the web
-// build) is served pre-compressed to a client that accepts gzip, with
-// Content-Encoding and Vary: Accept-Encoding; nothing is compressed at runtime.
+// Assets: a .js or .css file with a .gz (gzip -9, made by the web build) is
+// served pre-compressed to a client that accepts gzip, with Content-Encoding and
+// Vary: Accept-Encoding; nothing is compressed at runtime. The program carries
+// only the .gz of such a file (web/scripts/drop-plain.mjs) and unpacks it for a
+// client that does not accept gzip; no browser is one.
 // /_app/immutable/ files (content-hashed names) are cached for a year; index.html
 // and everything else is no-cache. index.html and the fallback carry the CSP.
 func spaHandler(spa fs.FS) http.Handler {
@@ -37,21 +41,32 @@ func spaHandler(spa fs.FS) http.Handler {
 		if p == "" {
 			p = "index.html"
 		}
+		switch {
+		case p == "sw.js":
+			// What the service worker itself may fetch (plan 0047, 47-E). Before the .gz branch:
+			// the build keeps sw.js only compressed.
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; connect-src 'self'")
+		case path.Ext(p) == ".webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json") // not in every system's MIME table
+		}
+		if ext := path.Ext(p); ext == ".js" || ext == ".css" {
+			if gz, err := fs.ReadFile(spa, p+".gz"); err == nil {
+				setCacheControl(w, p)
+				w.Header().Add("Vary", "Accept-Encoding")
+				w.Header().Set("Content-Type", mime.TypeByExtension(ext))
+				if acceptsGzip(r.Header.Get("Accept-Encoding")) {
+					w.Header().Set("Content-Encoding", "gzip")
+					http.ServeContent(w, r, p, time.Time{}, bytes.NewReader(gz))
+					return
+				}
+				serveUnpacked(w, gz)
+				return
+			}
+		}
 		if st, err := fs.Stat(spa, p); err == nil && !st.IsDir() {
 			setCacheControl(w, p)
 			if p == "index.html" || strings.HasSuffix(p, ".html") {
 				w.Header().Set("Content-Security-Policy", csp())
-			}
-			if ext := path.Ext(p); ext == ".js" || ext == ".css" {
-				if gz, err := fs.ReadFile(spa, p+".gz"); err == nil {
-					w.Header().Add("Vary", "Accept-Encoding")
-					if acceptsGzip(r.Header.Get("Accept-Encoding")) {
-						w.Header().Set("Content-Type", mime.TypeByExtension(ext))
-						w.Header().Set("Content-Encoding", "gzip")
-						http.ServeContent(w, r, p, time.Time{}, bytes.NewReader(gz))
-						return
-					}
-				}
 			}
 			files.ServeHTTP(w, r)
 			return
@@ -72,6 +87,16 @@ func spaHandler(spa fs.FS) http.Handler {
 		w.Header().Set("Content-Security-Policy", csp())
 		_, _ = w.Write(index)
 	})
+}
+
+// serveUnpacked answers with the text of one of our own compressed assets.
+func serveUnpacked(w http.ResponseWriter, gz []byte) {
+	zr, err := gzip.NewReader(bytes.NewReader(gz))
+	if err != nil {
+		WriteError(w, http.StatusInternalServerError, "internal", "the file could not be read")
+		return
+	}
+	_, _ = io.Copy(w, zr)
 }
 
 func setCacheControl(w http.ResponseWriter, p string) {
@@ -120,7 +145,7 @@ func CSP(scriptHashes []string) string {
 	for _, h := range scriptHashes {
 		script += " '" + h + "'"
 	}
-	return "default-src 'none'; script-src " + script + "; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self' https://github.com/settings/apps/new https://github.com/organizations/; frame-ancestors 'none'"
+	return "default-src 'none'; script-src " + script + "; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' https://github.com/settings/apps/new https://github.com/organizations/; frame-ancestors 'none'"
 }
 
 // inlineScriptHashes finds the <script> elements without a src attribute and

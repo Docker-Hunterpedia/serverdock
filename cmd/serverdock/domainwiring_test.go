@@ -17,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 // applier is the smallest proxy client the domain part accepts.
@@ -34,11 +35,7 @@ func (nullClient) ProxyApplyArgs(context.Context, agentops.ApplyArgs) (agentops.
 // window is paused before the base config is built, so the boot is the third load.
 func TestBootDomainsRunsTheRestartBudgetAndLeavesThePausedNameOut(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, q := range []string{
 		`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`,

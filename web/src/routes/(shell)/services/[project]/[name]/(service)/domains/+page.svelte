@@ -6,14 +6,19 @@
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
+	import RecordResult from '../../../../../../../lib/RecordResult.svelte';
+	import type { RecordResultOut } from '../../../../../../../lib/dns';
 	import DomainState from '../../../../../../../lib/DomainState.svelte';
+	import SiteRules from '../../../../../../../lib/SiteRules.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import { runAction } from '../../../../../../../lib/api';
 	import { DomainWatch } from '../../../../../../../lib/domainwatch.svelte';
 	import { certificateText, domainPath, domainsPath, recordsHint, retryAvailable, stateSub, absoluteUTC, splitHeading, type Domain, type DomainChange } from '../../../../../../../lib/domains';
-	import { takeDomainNotice } from '../../../../../../../lib/domainflow.svelte';
+	import { takeDomainNotice, takeRecordResult } from '../../../../../../../lib/domainflow.svelte';
+	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { DOCS_URL, appAddress, breakable } from '../../../../../../../lib/services';
+	import { builtHere } from '../../../../../../../lib/versions';
 
 	const ctx = useService();
 	const watch = new DomainWatch();
@@ -56,7 +61,13 @@
 		void speak('Status is up to date.');
 	};
 	watch.onStopped = () => void speak('Not checking any more. A domain is still setting up. Use Refresh to check again.');
-	ctx.extraRefresh = () => void watch.refresh(true);
+	let rules: SiteRules | undefined = $state();
+	/** What removing a domain left at Cloudflare. */
+	let removed: RecordResultOut | undefined = $state();
+	ctx.extraRefresh = () => {
+		void watch.refresh(true);
+		void rules?.load();
+	};
 	onDestroy(() => {
 		watch.destroy();
 		ctx.extraRefresh = undefined;
@@ -71,6 +82,7 @@
 			// A message left by the page that sent us here (a domain was added), said once in the page's one status region.
 			const n = takeDomainNotice();
 			if (n) ctx.say(n);
+			removed = takeRecordResult();
 		});
 	});
 
@@ -94,8 +106,11 @@
 	}
 </script>
 
+{#if removed}<RecordResult result={removed} />{/if}
+
 <Card id="domains" title="Domains" subpage>
-	{#snippet actions()}<a class="button primary" href="{domainsPath(ref)}/new">Add domain</a>{/snippet}
+	{#snippet actions()}{#if isAdmin()}<a class="button primary" href="{domainsPath(ref)}/new">Add domain</a>{/if}{/snippet}
+	{#if !isAdmin()}<p class="hint">Adding and changing domains needs an administrator.</p>{/if}
 
 	<p class="hint">HTTPS is automatic. A certificate or DNS problem never takes a running app down; it shows here as “Needs action”.</p>
 
@@ -117,14 +132,18 @@
 	{:else if rows.length === 0}
 		<div class="unknown-note cardtext" data-testid="domains-empty">
 			<h3>No domains yet</h3>
-			{#if svc?.public_port}
-				<p>This service is reachable at <code>{appAddress(svc.public_port)}</code>. Add a domain to serve it on its own name over HTTPS.</p>
+			{#if !isAdmin()}
+				<p>An administrator can add one{svc?.public_port ? `; the service is reachable at ${appAddress(svc.public_port)}` : ''}.</p>
 			{:else}
-				<p>Add a domain to serve this service on its own name over HTTPS.</p>
+				{#if svc?.public_port}
+					<p>This service is reachable at <code>{appAddress(svc.public_port)}</code>. Add a domain to serve it on its own name over HTTPS.</p>
+				{:else}
+					<p>Add a domain to serve this service on its own name over HTTPS.</p>
+				{/if}
+				<p>Point the domain at this server first: {recordsHint()}. ServerDock then gets a free certificate from Let's Encrypt and renews it.</p>
 			{/if}
-			<p>Point the domain at this server first: {recordsHint()}. ServerDock then gets a free certificate from Let's Encrypt and renews it.</p>
 			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read about domains and HTTPS (opens GitHub)</a></p>
-			<p><a class="primary" href="{domainsPath(ref)}/new">Add domain</a></p>
+			{#if isAdmin()}<p><a class="primary" href="{domainsPath(ref)}/new">Add domain</a></p>{/if}
 		</div>
 	{:else}
 		<ResponsiveTable caption="Domains of {ctx.name}" hideCaption {columns} {rows} rowKey={(r: Domain) => r.name} rowLabel={(r: Domain) => r.name} empty="No domains.">
@@ -133,15 +152,16 @@
 					<code>{#each breakable(nameOf(d)) as part, i (i)}{part}<wbr />{/each}</code>
 					{#if d.unicode}<span class="small">ASCII: <code>{d.name}</code></span>{/if}
 					{#if d.primary}<span class="small">Primary domain</span>{/if}
+					{#if d.redirect_to}<span class="small">Sends visitors to {d.redirect_to}</span>{/if}
 				{:else if key === 'https'}
 					<DomainState domain={d} badge />
 					{#if stateSub(d)}<span class="small">{stateSub(d)}</span>{/if}
-					{#if retryAvailable(d)}
+					{#if retryAvailable(d) && isAdmin()}
 						<span class="acts top"><button type="button" onclick={() => retry(d)} aria-disabled={ctx.busy ? 'true' : undefined}>Try again now<span class="sr"> for {d.name}</span></button></span>
 					{:else if d.retry_available_at && (d.code === 'acme_paused' || d.code === 'acme_paused_untried' || d.code === 'acme_rate_limited' || d.code === 'acme_identifier_paused')}
 						<span class="small">Try again now is available from {absoluteUTC(d.retry_available_at)}.</span>
 					{/if}
-					{#if needsUpload(d)}
+					{#if needsUpload(d) && isAdmin()}
 						<span class="acts top"><a class="button" href="{domainPath(ref, d.name)}/certificate">Upload certificate<span class="sr"> for {d.name}</span></a></span>
 					{/if}
 				{:else if key === 'cert'}
@@ -161,3 +181,6 @@
 		</ResponsiveTable>
 	{/if}
 </Card>
+
+<!-- An app without a port has no site, so there is nothing to protect or redirect. -->
+{#if svc?.container_port || svc?.static || ((svc?.git || builtHere(svc?.image_ref)) && svc?.active_deploy)}{#key ctx.ref}<SiteRules {ctx} bind:this={rules} />{/key}{/if}

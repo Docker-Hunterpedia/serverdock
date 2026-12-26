@@ -14,11 +14,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
 func nilDial(bool) stream.DialFunc { return nil }
@@ -569,5 +572,113 @@ func TestOpSecretsCoverTheDecodedAuthAndExpandedCommands(t *testing.T) {
 	got = strings.Join(opSecrets(agent.OpContainerCreate, create), "|")
 	if !strings.Contains(got, "--key=s3cr3t-value") || strings.Contains(got, "--port=80") || strings.Contains(got, "|serve") {
 		t.Errorf("secrets %q", got)
+	}
+}
+
+// Two new projects are deployed at the same moment: this server picks each its own range.
+func TestRemoteSubnetPickOfTwoProjectsAtOnce(t *testing.T) {
+	r := remoteRig(t)
+	var first atomic.Bool
+	read, other := make(chan struct{}), make(chan struct{})
+	r.fd.extra = http.NewServeMux()
+	r.fd.extra.HandleFunc("GET /networks", func(w http.ResponseWriter, _ *http.Request) {
+		out := []map[string]any{}
+		r.fd.mu.Lock()
+		for _, n := range r.fd.pnets {
+			out = append(out, map[string]any{"Id": n.ID, "Name": n.Name, "IPAM": map[string]any{"Config": []map[string]string{{"Subnet": n.Subnet}}}})
+		}
+		r.fd.mu.Unlock()
+		if first.CompareAndSwap(false, true) { // held back until the other project has its network, or cannot get it
+			close(read)
+			select {
+			case <-other:
+			case <-time.After(300 * time.Millisecond):
+			}
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
+	ensure := func(project int64) string {
+		raw, err := r.rawCall(agent.OpProjectNetworkEnsure, ProjectNetworkArgs{Name: policy.ProjectNetworkName(testInstance, project), Project: project})
+		if err != nil {
+			t.Errorf("project %d: %v", project, err)
+		}
+		var got ProjectNetworkResult
+		_ = json.Unmarshal(raw, &got)
+		return got.Subnet
+	}
+	slow := make(chan string, 1)
+	go func() { slow <- ensure(12) }()
+	<-read
+	fast := make(chan string, 1)
+	go func() { fast <- ensure(13); close(other) }()
+	if a, b := <-slow, <-fast; a == b {
+		t.Errorf("both projects got %s", a)
+	}
+}
+
+// A project's network that was lost (docker network prune) is made again with the range the
+// hub recorded, as long as that range is a free one of the pool.
+func TestRemoteLostProjectNetworkGetsItsRangeBack(t *testing.T) {
+	for _, c := range []struct {
+		wanted string
+		code   string
+	}{
+		{"10.250.77.128/25", ""},
+		{"10.250.5.0/25", agent.CodeConflict},    // taken since
+		{"192.168.9.0/25", agent.CodeConflict},   // outside the pool
+		{"10.250.78.0/24", agent.CodeConflict},   // not a /25
+		{"10.250.77.129/25", agent.CodeConflict}, // not canonical
+	} {
+		r := remoteRig(t)
+		netList(r.fd, "10.250.5.0/24")
+		raw, err := r.rawCall(agent.OpProjectNetworkEnsure, ProjectNetworkArgs{Name: policy.ProjectNetworkName(testInstance, 12), Project: 12, Subnet: c.wanted})
+		if c.code != "" {
+			if opCode(err) != c.code {
+				t.Errorf("%s: %v", c.wanted, err)
+			}
+			continue
+		}
+		var got ProjectNetworkResult
+		_ = json.Unmarshal(raw, &got)
+		if err != nil || got.Subnet != c.wanted {
+			t.Errorf("%s: %q, %v", c.wanted, got.Subnet, err)
+		}
+	}
+}
+
+// Plan 0046 C: an enrolled agent serves its Docker ops only through the mode gate, and
+// the certificate ops not yet. In the mode own, and in one it does not know, nothing that is
+// not ServerDock's is removed; a docker_ op without a gate is not served at all.
+func TestAnEnrolledAgentServesNoDockerPageBeyondItsOwn(t *testing.T) {
+	for _, mode := range []string{"", DockerPageOwn, "everything"} {
+		x := remoteRig(t)
+		x.deps.DockerPage = mode
+		ops, err := Handlers(x.deps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for op, served := range map[string]bool{agent.OpImageRemove: true, agent.OpDiskUsage: true, agent.OpDockerInventory: true,
+			agent.OpDockerVolumeSizes: true, agent.OpDockerPrunePreview: true, agent.OpDockerRemove: true, agent.OpSiteCertRequest: false, agent.OpSiteCertInstall: false} {
+			if s, ok := agent.SpecFor(op); !ok || !s.EnrolledOK {
+				t.Errorf("%s is not EnrolledOK", op)
+			}
+			if _, has := ops[op]; has != served {
+				t.Errorf("an enrolled agent serves %s: %v", op, has)
+			}
+		}
+		if _, has := ops[agent.OpImageList]; has {
+			t.Error("an enrolled agent serves image_list, which nothing asks it for")
+		}
+		_, err = ops[agent.OpDockerRemove](context.Background(), json.RawMessage(`{}`), nil)
+		var oe *agent.OpError
+		if !errors.As(err, &oe) || oe.Code != agent.CodeConflict || oe.Msg != msgNotClean {
+			t.Errorf("mode %q removes what is not ServerDock's: %v", mode, err)
+		}
+	}
+	h := &handlers{Deps: Deps{Remote: true}}
+	table := map[string]agent.Handler{"docker_new": func(context.Context, json.RawMessage, *agent.Out) (any, error) { return nil, nil }}
+	h.enrolledDockerOps(table)
+	if len(table) != 0 {
+		t.Errorf("served without a gate: %v", table)
 	}
 }

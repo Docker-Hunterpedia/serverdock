@@ -10,12 +10,16 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
@@ -45,14 +49,21 @@ const (
 
 // maintenance holds what the M7b actions and the boot steps share.
 type maintenance struct {
-	data    string
-	version string
-	st      *store.Store
-	jobs    *jobs.Store
-	sched   *jobs.Scheduler
-	upd     *updater
-	log     *slog.Logger
-	now     func() time.Time
+	// appIPv6 is the last state the local agent told (agentops.Deps.OnIPv6).
+	appIPv6 atomic.Pointer[agent.IPv6Status]
+	// backupRoots are the --backup-root folders left out at this start.
+	backupRoots []targets.UnusableRoot
+	// portProblems are the public ports that need a person (plan 0043).
+	portProblems func() []deploy.PortProblem
+	bindRoots    []policy.UnusableRoot // the same for --bind-root
+	data         string
+	version      string
+	st           *store.Store
+	jobs         *jobs.Store
+	sched        *jobs.Scheduler
+	upd          *updater
+	log          *slog.Logger
+	now          func() time.Time
 	// boot is what update.Boot decided at this start (stale files are shown).
 	boot update.Decision
 	// daily is M8's housekeeping (plan 0011): its daily tasks join this job's list.
@@ -71,6 +82,20 @@ type maintenance struct {
 	// tests that have no registry. panelDomain is the panel's domain ("" none).
 	firstService func(ctx context.Context) (service, state string, ok bool)
 	panelDomain  func() string
+}
+
+// noteIPv6 keeps what the local agent tells about the app network's IPv6, and records its /64
+// for the trusted-proxy check.
+func (m *maintenance) noteIPv6(st *agent.IPv6Status) {
+	m.appIPv6.Store(st)
+	if st == nil || st.Subnet == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := m.setMeta(ctx, deploy.MetaAppSubnet6, st.Subnet); err != nil {
+		m.log.Warn("the app network's IPv6 range was not recorded", "err", err)
+	}
 }
 
 func (m *maintenance) getMeta(ctx context.Context, key string) (string, bool, error) {
@@ -140,7 +165,13 @@ func (m *maintenance) tasks() []housekeeping.Task {
 			housekeeping.Task{Name: housekeeping.TaskCertificates, Run: m.daily.CertificatesTask},
 			housekeeping.Task{Name: housekeeping.TaskDiskCleanup, Run: m.daily.CleanupTask},
 			housekeeping.Task{Name: housekeeping.TaskImageUpdates, Run: m.daily.UpdatesTask},
-			housekeeping.Task{Name: housekeeping.TaskAutoUpdate, Run: m.daily.AutoUpdateTask})
+			housekeeping.Task{Name: housekeeping.TaskAutoUpdate, Run: m.daily.AutoUpdateTask},
+			// Plan 0041: each is skipped while nothing uses it.
+			housekeeping.Task{Name: housekeeping.TaskDNSRecords, Run: m.daily.DNSRecordsTask},
+			housekeeping.Task{Name: housekeeping.TaskSiteCerts, Run: m.daily.SiteCertsTask},
+			housekeeping.Task{Name: housekeeping.TaskTunnels, Run: m.daily.TunnelsTask},
+			// Plan 0040: skipped while no app is logged.
+			housekeeping.Task{Name: housekeeping.TaskRequestLogs, Run: m.daily.RequestLogsTask})
 	}
 	if m.shieldDigest != nil {
 		t = append(t, housekeeping.Task{Name: housekeeping.TaskShieldDigest, Run: m.shieldDigest})
@@ -157,6 +188,7 @@ func (m *maintenance) runHousekeeping(ctx context.Context) error {
 	} else if n > 0 {
 		m.log.Info("expired webhook delivery ids pruned", "rows", n)
 	}
+	m.pruneAccess(ctx) // plan 0047
 	err := housekeeping.Run(ctx, housekeeping.DB{R: m.st.R, W: m.st.W}, m.tasks(), m.now, m.log)
 	if _, qerr := m.jobs.EnsureRecurring(context.WithoutCancel(ctx), jobs.KindHousekeeping, m.now().Add(housekeeping.Interval)); qerr != nil {
 		m.log.Warn("the next housekeeping run could not be queued; it is queued again at the next start", "err", qerr.Error())
@@ -246,7 +278,7 @@ func (m *maintenance) taskStateBackup(ctx context.Context) (string, error) {
 		// The honest result: the local archive is fine, the copy is not. The error makes
 		// the task "failed"; the message says both.
 		// The reason (it can name the S3 host) stays in metaRemoteErr, which only admin or session readers see.
-		return msg + " Upload to S3 failed; see Settings › Backups.", uerr
+		return msg + " Off-site upload failed; see Settings › Backups.", uerr
 	}
 	return msg + " " + more, nil
 }
@@ -389,6 +421,10 @@ func (m *maintenance) status(ctx context.Context, who actions.Actor) (housekeepi
 	if err != nil {
 		return out, err
 	}
+	// Ports are for admins, as their actions are.
+	if m.portProblems != nil && who.Role() == actions.RoleAdmin && who.Scope() == actions.ScopeAdmin {
+		out.Attention = append(out.Attention, portAttention(m.portProblems())...)
+	}
 	if set := m.dismissedSet(ctx); len(set) > 0 {
 		kept := out.Attention[:0:0]
 		for _, a := range out.Attention {
@@ -482,6 +518,13 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 	_, statErr := os.Stat(filepath.Join(m.data, update.BinDir, update.Binary))
 	u.Writable = statErr == nil
 	out.Attention = attention(out, now)
+	// This server's own app network has IPv6 and failed a check at this start (plan 0043, E);
+	// an enrolled server's warning is on its own row.
+	if st := m.appIPv6.Load(); st != nil && st.On && st.Reason != "" {
+		out.Attention = append(out.Attention, housekeeping.AttentionOut{Code: "app_ipv6", Severity: "warning", Link: "/servers/local", Text: st.Reason})
+	}
+	out.Attention = append(out.Attention, bindRootAttention(m.bindRoots)...)
+	out.Attention = append(out.Attention, backupRootAttention(m.backupRoots)...)
 	return out, nil
 }
 
@@ -655,7 +698,7 @@ func offsiteAttention(b housekeeping.BackupStatusOut, now time.Time) []housekeep
 	switch {
 	case r == nil || !r.TargetConfigured:
 		return []housekeeping.AttentionOut{{Code: "state_backup_local_only", Severity: "info", Link: link, DismissKey: "state_backup_local_only",
-			Text: "State backups are stored only on this server. Save an S3 target to keep copies off it."}}
+			Text: "State backups are stored only on this server. Save a backup target elsewhere (S3 or SFTP) to keep copies off it."}}
 	case !r.Enabled:
 		return []housekeeping.AttentionOut{{Code: "state_backup_remote_off", Severity: "info", Link: link, DismissKey: "state_backup_remote_off",
 			Text: "Off-site copies of state backups are switched off."}}

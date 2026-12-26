@@ -100,7 +100,7 @@
 		const host = srvHost;
 		const names = srvNames.filter((n) => srvTicked.includes(n));
 		try {
-			const out = await withStepUp(() => runAction<{ host: string; servers: string[] }>('registries.set_servers', { host, servers: names }));
+			const out = await withStepUp(() => runAction<{ host: string; servers: string[] }>('registries.set_servers', { host, servers: names }), `to change where the credentials for ${host} may be sent`, 'Save');
 			registries = (registries ?? []).map((r) => (r.host === host ? { ...r, servers: out.servers ?? [] } : r));
 			status = out.servers?.length ? `Saved. The credentials for ${host} may be sent to this server and ${out.servers.join(', ')}. It applies from the next pull there.` : `Saved. The credentials for ${host} go to this server only.`;
 			srvSaved = true;

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 type nopProxy struct{}
@@ -41,13 +43,9 @@ type rig struct {
 	reg *actions.Registry
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T, host ...func() Host) *rig {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	al, err := audit.New(st, log)
 	if err != nil {
@@ -61,7 +59,11 @@ func newRig(t *testing.T) *rig {
 	}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, nopProxy{}, log), Box: box, Jobs: sched, Host: hostFacts{}, Log: log})
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
-	Register(reg, Deps{DB: st, Registry: reg})
+	// A server with room for every engine, unless the test says otherwise.
+	if len(host) == 0 {
+		host = []func() Host{func() Host { return server(8000, "6.18.0", newCPU) }}
+	}
+	Register(reg, Deps{DB: st, Registry: reg, Host: host[0]})
 	return &rig{t: t, st: st, reg: reg}
 }
 
@@ -72,7 +74,9 @@ func (g *rig) call(a actions.Actor, name string, in any) (any, error) {
 	return res.Out, err
 }
 
-var admin = func() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)) }
+var admin = func() actions.Actor {
+	return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+}
 
 func TestCreateEachEngine(t *testing.T) {
 	g := newRig(t)
@@ -104,7 +108,7 @@ func TestCreateEachEngine(t *testing.T) {
 	if strings.Join(templates[Redis].Command, " ") != "redis-server --requirepass $(REDIS_PASSWORD) --appendonly no" {
 		t.Fatal("redis command")
 	}
-	lo, err := g.call(actions.TokenActor("r", actions.ScopeRead), "databases.list", map[string]any{})
+	lo, err := g.call(actions.TokenActor("r", actions.RoleAdmin, actions.ScopeRead), "databases.list", map[string]any{})
 	if err != nil || len(lo.(ListOut).Databases) != 3 {
 		t.Fatalf("%v %+v", err, lo)
 	}
@@ -127,7 +131,7 @@ func TestCreateEachEngine(t *testing.T) {
 
 func TestCreatePolicyAndValidation(t *testing.T) {
 	g := newRig(t)
-	if _, err := g.call(actions.TokenActor("t", actions.ScopeAdmin), "databases.create", map[string]any{"project": "p", "name": "db", "engine": "postgres"}); !errors.Is(err, actions.ErrDenied) {
+	if _, err := g.call(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "databases.create", map[string]any{"project": "p", "name": "db", "engine": "postgres"}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token: %v", err)
 	}
 	for _, in := range []map[string]any{
@@ -181,7 +185,7 @@ func TestListLastBackupAt(t *testing.T) {
 	ins("failed", "2026-12-10T10:04:00.000Z") // newer, but failed
 	ins("running", "")
 	ins("deleted", "2026-12-11T10:04:00.000Z")
-	out, err := g.call(actions.TokenActor("r", actions.ScopeRead), "databases.list", map[string]any{})
+	out, err := g.call(actions.TokenActor("r", actions.RoleAdmin, actions.ScopeRead), "databases.list", map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,5 +213,123 @@ func TestListLastBackupAt(t *testing.T) {
 	t.Logf("plan: %s", plan)
 	if !strings.Contains(plan, "backups_service") {
 		t.Fatalf("the query does not use backups_service:\n%s", plan)
+	}
+}
+
+// projects.clone gives every database new passwords, by the names it knows.
+func TestDeployKnowsThePasswordVariables(t *testing.T) {
+	for engine, tpl := range templates {
+		got := deploy.DatabasePasswords(engine)
+		want := []string{tpl.PassVar}
+		if tpl.RootVar != "" {
+			want = append(want, tpl.RootVar)
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Errorf("%s: deploy.DatabasePasswords = %v, the template has %v", engine, got, want)
+		}
+	}
+}
+
+// The way back comes with what a person reads before taking it.
+func TestListSaysWhatAnUndoBringsBack(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.call(admin(), "databases.create", map[string]any{"project": "shop", "name": "pg", "engine": Postgres, "deploy": true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`UPDATE databases SET engine_version = '18'`,
+		`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since) SELECT service_id, 'data', '', 'kept', 'upgrade', '/x', '17', 'x', 'x' FROM databases`,
+		`INSERT INTO volume_switches(service_id, volume, reason, from_part, to_part, from_target, to_target, from_image, to_image, from_version, to_version, deploy_id, created_at)
+			SELECT service_id, 'data', 'upgrade', '', '0a1b2c3d', '/x', '/y', 'a', 'b', '17', '18', (SELECT max(id) FROM deploys), '2026-01-03T10:00:00.000Z' FROM databases`,
+	} {
+		if _, err := g.st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := g.call(admin(), "databases.list", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := out.(ListOut).Databases[0]
+	if d.UndoTo != "17" || !slices.Equal(d.UndoNotes, deploy.SwitchNotes(Postgres, d.UndoSince, "18", "17")) || !strings.Contains(d.UndoNotes[0], "since 2026-01-03") {
+		t.Fatalf("%+v", d)
+	}
+}
+
+// After a reload the list still says that an upgrade goes on and which deploy it is, offers
+// nothing else meanwhile, and says when the last try of the next version did not pass.
+func TestListShowsARunningUpgradeAndAFailedTry(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.call(admin(), "databases.create", map[string]any{"project": "shop", "name": "pg", "engine": Postgres, "deploy": true}); err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := g.st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func() Out {
+		t.Helper()
+		out, err := g.call(admin(), "databases.list", map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(ListOut).Databases[0]
+	}
+	exec(`UPDATE databases SET engine_version = '17'`)
+	exec(`INSERT INTO restore_tests(service_id, state, started_at, finished_at, detail, engine_version) SELECT service_id, 'failed', 'x', 'y', 'it did not load', '18' FROM databases`)
+	if d := list(); d.UpgradeTo != "18" || d.Upgrade != nil || d.TryFailed == nil || *d.TryFailed != (FailedTry{Version: "18", State: "failed", Detail: "it did not load", FinishedAt: "y"}) {
+		t.Fatalf("%+v %+v", d, d.TryFailed)
+	}
+	exec(`UPDATE restore_tests SET state = 'passed'`)
+	if d := list(); d.TryFailed != nil {
+		t.Fatalf("%+v", d.TryFailed)
+	}
+	exec(`INSERT INTO jobs(id, kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at)
+		VALUES (500, 'data_deploy', 'service:x', 'queued', 'user', '1', '{}', 'x', '{}', 'x', 60, 'x')`)
+	exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, job_id)
+		SELECT service_id, 9, kind, json_set(snapshot_json, '$.switch', json('{"reason":"upgrade","volume":"data","from_version":"17","to_version":"18"}')), 'queued', actor_kind, actor_id, created_at, 500
+		FROM deploys ORDER BY id DESC LIMIT 1`)
+	for state, want := range map[string]string{"queued": "waiting", "running": "running"} {
+		exec(`UPDATE jobs SET state = '` + state + `' WHERE id = 500`)
+		if d := list(); d.UpgradeTo != "" || d.Upgrade == nil || *d.Upgrade != (RunningUpgrade{Kind: "upgrade", State: want, Version: "18", Deploy: 9}) {
+			t.Fatalf("%+v %+v", d, d.Upgrade)
+		}
+	}
+	exec(`UPDATE jobs SET state = 'succeeded' WHERE id = 500`)
+	if d := list(); d.Upgrade != nil {
+		t.Fatalf("%+v", d.Upgrade)
+	}
+}
+
+// A volume that is being removed, or was half filled, is no way back: the list offers what
+// upgrade_undo takes.
+func TestListOffersNoUndoToAVolumeThatIsGoing(t *testing.T) {
+	g := newRig(t)
+	if _, err := g.call(admin(), "databases.create", map[string]any{"project": "shop", "name": "pg", "engine": Postgres, "deploy": true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`UPDATE databases SET engine_version = '18'`,
+		`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, engine_version, created_at, since) SELECT service_id, 'data', '', 'kept', 'upgrade', '/x', '17', 'x', 'x' FROM databases`,
+		`INSERT INTO volume_switches(service_id, volume, reason, from_part, to_part, from_target, to_target, from_image, to_image, from_version, to_version, deploy_id, created_at)
+			SELECT service_id, 'data', 'upgrade', '', '0a1b2c3d', '/x', '/y', 'a', 'b', '17', '18', (SELECT max(id) FROM deploys), '2026-01-03T10:00:00.000Z' FROM databases`,
+	} {
+		if _, err := g.st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, mark := range []string{store.VolumeBeingRemoved, store.VolumeWasFilling} {
+		if _, err := g.st.W.Exec(`UPDATE spare_volumes SET error = ?`, mark); err != nil {
+			t.Fatal(err)
+		}
+		out, err := g.call(admin(), "databases.list", map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d := out.(ListOut).Databases[0]; d.UndoTo != "" {
+			t.Error(mark, d.UndoTo)
+		}
 	}
 }

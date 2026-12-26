@@ -120,13 +120,13 @@ func TestLimitsRefusedAboveTheHost(t *testing.T) {
 	})
 	t.Run("at the check stage", func(t *testing.T) {
 		c := newCfgRig(t)
-		c.sched.OpenGate()
-		// Saved while the host had 2 GiB; queued; the host is smaller when the deploy runs.
+		// Saved while the host had 2 GiB; queued; the host is smaller when the deploy runs (the gate opens after that).
 		if _, err := c.setResources(m{"service": "p/web", "memory_mb": 1536}); err != nil {
 			t.Fatal(err)
 		}
 		d := c.deployID(c.deployVia(rigWrite).Job)
 		c.hostFake().set(1<<30, 4)
+		c.sched.OpenGate()
 		job := c.jobOfDeploy(d)
 		if s := c.wait(job); s != jobs.StateFailed {
 			t.Fatalf("job %s: %+v", s, c.row(d))
@@ -142,9 +142,8 @@ func TestLimitsRefusedAboveTheHost(t *testing.T) {
 		if _, err := c.setResources(m{"service": "p/web", "cpus_milli": 3000}); err != nil {
 			t.Fatal(err)
 		}
-		c.hostFake().set(2<<30, 4)
-		d2 := c.deployID(c.deployVia(rigWrite).Job)
 		c.hostFake().set(2<<30, 2)
+		d2 := c.deployID(c.deployVia(rigWrite).Job)
 		if s := c.wait(c.jobOfDeploy(d2)); s != jobs.StateFailed {
 			t.Fatalf("job %s", s)
 		}

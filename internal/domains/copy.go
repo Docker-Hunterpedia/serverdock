@@ -76,6 +76,26 @@ var rows = sync.OnceValue(func() map[string]row {
 			"Use a name you control under a public domain, or upload a certificate."},
 		"acme_other": {"▲ Certificate request failed", "<detail>",
 			"ServerDock keeps retrying automatically. If it keeps failing, see the docs link."},
+		"dns_token": {"▲ Cloudflare refused the token", "The DNS record for the certificate of <name> could not be made: Cloudflare refused the zone's token.",
+			"Check the token in Settings > DNS. It may be revoked, expired or missing a permission."},
+		"dns_api_down": {"▲ Cloudflare did not answer", "The DNS record for the certificate of <name> could not be made: Cloudflare did not answer or did not accept the request.",
+			"Nothing to do for now: ServerDock keeps retrying. If it keeps failing, check this server's connection to api.cloudflare.com."},
+		"dns_hub_away": {"▲ The ServerDock server was not reachable", "This app's server could not ask the ServerDock server to make the DNS record for <name>.",
+			"Check that the app's server is connected. It retries on its own."},
+		"dns_hold": {"▲ DNS changes are on hold", "The panel was restored from a backup, so no DNS record was made for <name>.",
+			"Confirm in Settings > DNS that this machine replaces the old one."},
+		"dns_refused": {"▲ The DNS record was refused", "The ServerDock server would not make the DNS record for <name>: this server may not prove that name.",
+			"See Needs attention. If nothing is listed there, remove the domain and add it again."},
+		"dns_port53": {"▲ The name servers could not be reached", "The zone's name servers or Let's Encrypt could not be reached while checking <name>.",
+			"Check outgoing ports 53 and 443."},
+		"dns_not_seen": {"▲ The DNS record was not seen", "The record for <name> was created, but the name servers did not show it in time.",
+			"Nothing to do for now: ServerDock keeps retrying."},
+		"dns_failed": {"▲ DNS check failed", "The DNS check failed; see the server log.",
+			"ServerDock keeps retrying. Check the zone's token in Settings > DNS."},
+		"dns_cname": {"▲ The check's name is a CNAME", "_acme-challenge of <name> is a CNAME record that points elsewhere. ServerDock does not follow it, so no certificate can be requested by DNS check.",
+			"Remove that CNAME record at Cloudflare."},
+		"dns_limit": {"▲ Too many DNS checks", "ServerDock did not make the record for the DNS check of <name>: too many records of this server's checks are still open, or it asked too often.",
+			"ServerDock keeps retrying. Left-over records are removed once they are 15 minutes old."},
 		"test_cert": {"◇ Test certificate", "This domain uses Let's Encrypt's staging service. Browsers will show a warning.",
 			"When testing is done, switch to real certificates."},
 		"not_public": {"◇ Not publicly trusted", "The certificate comes from <issuer>, which browsers don't trust by default.",
@@ -85,7 +105,7 @@ var rows = sync.OnceValue(func() map[string]row {
 		"proxy_config_failed": {"▲ Proxy configuration not applied", "The proxy couldn't apply the latest configuration: <reason>. Apps keep serving with the previous configuration; new domains and changes wait.",
 			"Fix the cause, then press Try again."},
 		"byo_waiting": {"… Waiting for your certificate", "This domain uses an uploaded certificate, and none is uploaded yet. Visitors see a certificate warning, or Cloudflare error 526.",
-			"Upload the certificate and key, or switch to automatic HTTPS."},
+			"Upload the certificate and key, or switch to automatic HTTPS. A private name is signed with the internal CA instead."},
 		"byo_expiring": {"◇ Expires in <n> days", "The uploaded certificate expires on <date>. ServerDock can't renew uploaded certificates.",
 			"Create a new certificate (for Origin certificates, in Cloudflare > SSL/TLS > Origin Server) and replace this one."},
 		"byo_expired": {"✕ Certificate expired", "The uploaded certificate expired on <date>. Browsers, and Cloudflare in Full (strict), reject it.",
@@ -151,6 +171,23 @@ func CopyFor(code string, a Args) (Message, bool) {
 	case "byo_expiring":
 		if a["urgent"] != "" {
 			heading = "▲ Expires in <n> days"
+		}
+		switch a["site"] {
+		case "own":
+			happened = "The certificate expires on <date>. ServerDock can't renew it."
+			todo = "Make a new signing request on the domain's page, and install what your authority signs."
+		case "internal":
+			happened = "The certificate of the internal CA expires on <date>. ServerDock signs a new one by itself when it can reach the server."
+			todo = "Check that the server is connected, or sign one now on the domain's Certificate page."
+		}
+	case "byo_expired":
+		switch a["site"] {
+		case "own":
+			happened = "The certificate expired on <date>. Browsers reject it."
+			todo = "Make a new signing request on the domain's page, or switch to automatic HTTPS."
+		case "internal":
+			happened = "The certificate of the internal CA expired on <date>. Devices reject it."
+			todo = "Check that the server is connected, then sign a new one on the domain's Certificate page."
 		}
 	}
 	// One pass over the template: a place with a value gets it, one without becomes

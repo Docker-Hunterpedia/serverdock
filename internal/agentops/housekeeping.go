@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -85,10 +86,61 @@ func (h *handlers) imageRemove(ctx context.Context, raw json.RawMessage, _ *agen
 		return nil, opErr(agent.CodeInvalid, "image_id must be sha256:<64 hex>")
 	}
 	// Never forced: Docker refuses an image that any container uses, in any state.
-	if err := h.Docker.ImageRemove(ctx, a.ImageID); err != nil {
+	err := h.Docker.ImageRemove(ctx, a.ImageID)
+	if errors.Is(err, dockerapi.ErrConflict) {
+		err = h.removeByBuildNames(ctx, a.ImageID, err)
+	}
+	if err != nil {
 		return nil, h.fail(ctx, agent.OpImageRemove, err)
 	}
 	return Empty{}, nil
+}
+
+// removeByBuildNames handles the conflict of an image that only ServerDock's builds named:
+// two builds with the same content give one id with names in two repositories, and Docker
+// does not remove such an id. The names are removed one after the other, never forced, and
+// removing the last one removes the image. It returns conflict unchanged when the image has
+// any other name or a container in any state uses it, and then nothing was touched.
+//
+// A container created after that check is still safe: Docker refuses to remove the last
+// name of an image a container uses, so the image stays under that name (the earlier build
+// names are gone) and the answer is a conflict.
+func (h *handlers) removeByBuildNames(ctx context.Context, id string, conflict error) error {
+	f, err := h.Docker.ImageFacts(ctx, id)
+	if err != nil {
+		return err
+	}
+	if len(f.Tags) == 0 ||
+		slices.ContainsFunc(f.Tags, func(t string) bool { return !build.IsImageTag(t) }) ||
+		slices.ContainsFunc(f.Digests, func(d string) bool { return !build.IsImageDigest(d) }) {
+		return conflict
+	}
+	users, err := h.Docker.ContainersUsing(ctx, "ancestor", id)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(users, func(u dockerapi.ContainerUser) bool { return u.ImageID == id }) {
+		return conflict
+	}
+	for _, tag := range f.Tags {
+		// A name that moved to another image since the inspect is left alone.
+		now, err := h.Docker.ImageIDOfTag(ctx, tag)
+		if err == nil && now == id {
+			err = h.Docker.ImageUntag(ctx, tag)
+		}
+		if err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
+			return err
+		}
+	}
+	// Success only when the image is gone. A name added meanwhile keeps it, and that name is
+	// not removed (a removal by id would take it).
+	switch _, err := h.Docker.ImageFacts(ctx, id); {
+	case errors.Is(err, dockerapi.ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	}
+	return conflict
 }
 
 func (h *handlers) diskUsage(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {

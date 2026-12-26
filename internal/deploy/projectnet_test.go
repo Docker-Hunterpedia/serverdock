@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -870,5 +871,206 @@ func TestProjectRangeTakenBeforeItsNetworkExistedIsChosenAgain(t *testing.T) {
 	}
 	if subnetOfProject(t, st, id2) != "10.250.0.0/25" {
 		t.Error("a range with a network was cleared")
+	}
+}
+
+// racingDocker is Docker, the host and the agent for a project's first deploys. hold, when set,
+// runs once, between the first list of the networks and its answer.
+type racingDocker struct {
+	mu   sync.Mutex
+	nets []dockerapi.NetworkSubnet
+	hold func()
+	slow bool // the next create times out for the caller; Docker finishes it (finish)
+	late *dockerapi.NetworkSubnet
+}
+
+func (d *racingDocker) NetworkSubnets(context.Context) ([]dockerapi.NetworkSubnet, error) {
+	d.mu.Lock()
+	out, hold := slices.Clone(d.nets), d.hold
+	d.hold = nil
+	d.mu.Unlock()
+	if hold != nil {
+		hold()
+	}
+	return out, nil
+}
+
+func (d *racingDocker) host(except string) (out []Used, _ error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, n := range d.nets {
+		if br := "br-" + n.ID[:12]; br != except {
+			out = append(out, Used{What: "the interface " + br, Prefix: n.Subnets[0]})
+		}
+	}
+	return out, nil
+}
+
+func (d *racingDocker) finish() {
+	d.mu.Lock()
+	d.nets = append(d.nets, *d.late)
+	d.mu.Unlock()
+}
+
+func (d *racingDocker) ProjectNetworkEnsure(_ context.Context, name, subnet string, project int64) (agentops.ProjectNetworkResult, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, n := range d.nets {
+		if n.Name == name && n.Subnets[0].String() != subnet {
+			return agentops.ProjectNetworkResult{}, opErr(agent.CodeConflict, "the network exists with another subnet")
+		} else if n.Name == name {
+			return agentops.ProjectNetworkResult{ID: n.ID, Subnet: subnet}, nil
+		}
+	}
+	made := projectNet(project, subnet)
+	if d.slow {
+		d.slow, d.late = false, &made
+		return agentops.ProjectNetworkResult{}, context.DeadlineExceeded
+	}
+	d.nets = append(d.nets, made)
+	return agentops.ProjectNetworkResult{ID: made.ID, Subnet: subnet}, nil
+}
+
+func (d *racingDocker) NetworkRemove(context.Context, string) error { return nil }
+
+func projectNet(project int64, subnet string) dockerapi.NetworkSubnet {
+	n := net1(policy.ProjectNetworkName(instance, project), "0123456789abcdef", subnet)
+	n.Labels = map[string]string{agentops.LabelManaged: "1", agentops.LabelInstance: instance, agentops.LabelProject: strconv.FormatInt(project, 10)}
+	return n
+}
+
+// Two services of a new project are deployed at the same moment: the network the other deploy
+// made in between is the project's own, not something that took its range.
+func TestTwoFirstDeploysOfAProjectAgreeOnItsNetwork(t *testing.T) {
+	st := openStore(t)
+	project := addProject(t, st, "shop")
+	read, other := make(chan struct{}), make(chan struct{})
+	d := &racingDocker{hold: func() { // held back until the other deploy is through, or waits for this one
+		close(read)
+		select {
+		case <-other:
+		case <-time.After(300 * time.Millisecond):
+		}
+	}}
+	mustExec(t, st, `UPDATE projects SET subnet = '10.250.0.0/25' WHERE id = ?`, project)
+	pn := NewProjectNets(ProjectNetsConfig{DB: st, Instance: instance, Ops: d, Docker: d, Host: d.host})
+	type res struct {
+		p   netip.Prefix
+		err error
+	}
+	slow, fast := make(chan res, 1), make(chan res, 1)
+	go func() { p, err := pn.Ensure(context.Background(), project); slow <- res{p, err} }()
+	<-read
+	go func() {
+		p, err := pn.Ensure(context.Background(), project)
+		close(other)
+		fast <- res{p, err}
+	}()
+	for _, r := range []res{<-slow, <-fast} {
+		if r.err != nil || r.p.String() != "10.250.0.0/25" {
+			t.Errorf("the project's network: %v, %v", r.p, r.err)
+		}
+	}
+	if s := subnetOfProject(t, st, project); s != "10.250.0.0/25" {
+		t.Errorf("the recorded range is now %s", s)
+	}
+}
+
+// A slow Docker: the create times out for the first deploy, and the network appears while the
+// second one reads. The project goes on with the network that is there.
+func TestAProjectNetworkThatDockerFinishesLateIsKept(t *testing.T) {
+	st := openStore(t)
+	project := addProject(t, st, "shop")
+	d := &racingDocker{slow: true}
+	mustExec(t, st, `UPDATE projects SET subnet = '10.250.0.0/25' WHERE id = ?`, project)
+	pn := NewProjectNets(ProjectNetsConfig{DB: st, Instance: instance, Ops: d, Docker: d, Host: d.host})
+	if _, err := pn.Ensure(context.Background(), project); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the first try: %v", err)
+	}
+	d.hold = d.finish
+	for range 2 {
+		if p, err := pn.Ensure(context.Background(), project); err != nil || p.String() != "10.250.0.0/25" {
+			t.Fatalf("the network that came late: %v, %v", p, err)
+		}
+	}
+	if s := subnetOfProject(t, st, project); s != "10.250.0.0/25" {
+		t.Errorf("the recorded range is now %s", s)
+	}
+}
+
+// A project whose record and network were left apart by an earlier version works again; a network
+// of the same name that is not this install's changes nothing.
+func TestARecordedRangeFollowsTheProjectsOwnNetworkOnly(t *testing.T) {
+	st := openStore(t)
+	project := addProject(t, st, "shop")
+	for _, c := range []struct {
+		name   string
+		change func(*dockerapi.NetworkSubnet)
+		want   string // the recorded range afterwards
+	}{
+		{"ours", func(*dockerapi.NetworkSubnet) {}, "10.250.0.0/25"},
+		{"another install's", func(n *dockerapi.NetworkSubnet) { n.Labels[agentops.LabelInstance] = "other" }, "10.250.3.0/25"},
+		{"another project's label", func(n *dockerapi.NetworkSubnet) { n.Labels[agentops.LabelProject] = "99" }, "10.250.3.0/25"},
+		{"labels that were dropped", func(n *dockerapi.NetworkSubnet) { n.LabelsDropped = true }, "10.250.3.0/25"},
+		{"not a /25", func(n *dockerapi.NetworkSubnet) { n.Subnets[0] = netip.MustParsePrefix("10.250.0.0/24") }, "10.250.3.0/25"},
+	} {
+		mustExec(t, st, `UPDATE projects SET subnet = '10.250.3.0/25' WHERE id = ?`, project)
+		n := projectNet(project, "10.250.0.0/25")
+		c.change(&n)
+		d := &racingDocker{nets: []dockerapi.NetworkSubnet{n}}
+		pn := NewProjectNets(ProjectNetsConfig{DB: st, Instance: instance, Ops: d, Docker: d, Host: d.host})
+		p, err := pn.Ensure(context.Background(), project)
+		if got := subnetOfProject(t, st, project); got != c.want {
+			t.Errorf("%s: recorded %s, want %s", c.name, got, c.want)
+		}
+		if ours := c.want == "10.250.0.0/25"; ours != (err == nil) || ours && p.String() != c.want {
+			t.Errorf("%s: %v, %v", c.name, p, err)
+		}
+	}
+}
+
+func TestADeployThatWaitsForTheProjectNetworkCanBeCancelled(t *testing.T) {
+	st := openStore(t)
+	project, other := addProject(t, st, "shop"), addProject(t, st, "blog")
+	read, free := make(chan struct{}), make(chan struct{})
+	d := &racingDocker{hold: func() { close(read); <-free }}
+	pn := NewProjectNets(ProjectNetsConfig{DB: st, Instance: instance, Ops: d, Docker: d, Host: d.host})
+	done := make(chan error, 1)
+	go func() { _, err := pn.Ensure(context.Background(), project); done <- err }()
+	<-read
+	if _, err := pn.Ensure(context.Background(), other); err != nil {
+		t.Errorf("another project waits for this one: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := pn.Ensure(ctx, project); !errors.Is(err, context.Canceled) { // would hang without the way out
+		t.Errorf("the cancelled deploy: %v", err)
+	}
+	close(free)
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+}
+
+// The range of a network that came late was given to another project meanwhile: said in words,
+// and over as soon as the other project was deployed.
+func TestALateNetworkWhoseRangeAnotherProjectHas(t *testing.T) {
+	st := openStore(t)
+	late, other := addProject(t, st, "shop"), addProject(t, st, "blog")
+	mustExec(t, st, `UPDATE projects SET subnet = '10.250.3.0/25' WHERE id = ?`, late)
+	mustExec(t, st, `UPDATE projects SET subnet = '10.250.0.0/25' WHERE id = ?`, other)
+	d := &racingDocker{nets: []dockerapi.NetworkSubnet{projectNet(late, "10.250.0.0/25")}}
+	pn := NewProjectNets(ProjectNetsConfig{DB: st, Instance: instance, Ops: d, Docker: d, Host: d.host})
+	var de *Error
+	if _, err := pn.Ensure(context.Background(), late); !errors.As(err, &de) || de.Code != CodeProjectNet || !strings.Contains(de.Msg, "another project") {
+		t.Errorf("%v", err)
+	}
+	for _, p := range []int64{other, late} {
+		if _, err := pn.Ensure(context.Background(), p); err != nil {
+			t.Errorf("project %d: %v", p, err)
+		}
+	}
+	if got := subnetOfProject(t, st, late); got != "10.250.0.0/25" {
+		t.Errorf("recorded: %s", got)
 	}
 }

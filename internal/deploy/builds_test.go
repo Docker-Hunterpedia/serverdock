@@ -30,13 +30,33 @@ type fakeBuilder struct {
 	// ClearCache's answer.
 	cleared  bool
 	clearErr error
+	// during runs while the build runs, after it has read its source.
+	during func()
+	// send takes an image through the request's sink, as a real build for another server does.
+	send bool
+	// file is the serverdock.toml of the repository (nil: none).
+	file []byte
 }
 
 func (f *fakeBuilder) Run(ctx context.Context, req build.Request, log *build.LogBuffer, onStage func(string)) (build.Result, error) {
+	if req.Config != nil {
+		onStage(build.StageConfig)
+		if err := req.Config.Use(f.file, f.file != nil, &req); err != nil {
+			return build.Result{}, &build.Failure{Code: build.CodeConfig, Msg: err.Error()}
+		}
+	}
 	f.mu.Lock()
 	f.reqs = append(f.reqs, req)
 	f.mu.Unlock()
 	onStage(build.StageBuild)
+	if f.during != nil {
+		f.during()
+	}
+	if f.send && req.Sink != nil {
+		if _, err := req.Sink(ctx, bytes.NewReader(sendArchive(req.Tag, req.Tag, "", layerTar(10)))); err != nil {
+			return build.Result{}, err
+		}
+	}
 	if req.Commit == "" {
 		log.WatchBranch(req.Ref) // as the real builder does
 	}
@@ -59,7 +79,7 @@ type buildRig struct {
 	box *secretbox.Box
 }
 
-func newBuildRig(t *testing.T) *buildRig {
+func newBuildRig(t *testing.T, more ...func(*ServiceDeps)) *buildRig {
 	t.Helper()
 	box, err := secretbox.New(bytes.Repeat([]byte{9}, 32))
 	if err != nil {
@@ -72,6 +92,9 @@ func newBuildRig(t *testing.T) *buildRig {
 		e = &BuildEngine{DB: d.DB, Box: box, Jobs: sched, Builder: fb, Refresh: &fakeRefresh{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 		d.Builds = e
 		d.Box = box
+		for _, f := range more {
+			f(d)
+		}
 	})
 	b := &buildRig{svcRig: g, e: e, fb: fb, box: box}
 	b.inv = g.reg.SystemInvoker()
@@ -302,6 +325,14 @@ func TestBuildWithATokenNeverKeepsItInClear(t *testing.T) {
 	if _, err := callAs[GitTokenNameIn](g.svcRig, adminActor(), "git_tokens.delete", m{"name": "ci"}); err == nil {
 		t.Fatal("a token in use was deleted")
 	}
+	// A token that only the previews of a project use stays too, and says whose it is.
+	must[ServiceChangeOut](g.svcRig, "services.set_git_source", m{"service": "p/web",
+		"git": m{"repo_url": "https://gitlab.example.com:8443/g/app.git", "branch": "main"}})
+	mustExec(t, g.st, `INSERT INTO preview_settings(project_id, provider, repo_url, base_domain, status_credential_id, created_at, updated_at)
+		SELECT id, 'gitlab', 'https://gitlab.example.com:8443/g/app.git', 'preview.example.org', (SELECT id FROM git_credentials WHERE name = 'ci'), 'x', 'x' FROM projects WHERE name = 'p'`)
+	if _, err := callAs[GitTokenNameIn](g.svcRig, adminActor(), "git_tokens.delete", m{"name": "ci"}); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "the previews of p use this token") {
+		t.Errorf("a token of previews: %v", err)
+	}
 }
 
 // The webhook actor can run builds.start for its bound service only, and nothing else.
@@ -396,7 +427,7 @@ func TestWebhookSecretShownOnce(t *testing.T) {
 	if _, err := callAs[WebhookCreateOut](g.svcRig, adminTok, "webhooks.create", m{"service": "p/web"}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token: %v", err)
 	}
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
 	if _, err := callAs[WebhookCreateOut](g.svcRig, stale, "webhooks.create", m{"service": "p/web"}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("stale session: %v", err)
 	}
@@ -489,5 +520,35 @@ func TestInterruptedBuildEndsFailedAtBoot(t *testing.T) {
 	b := must[BuildGetOut](g.svcRig, "builds.get", m{"service": "p/web", "number": q.Build})
 	if b.Build.Status != "failed" || b.Build.ReasonCode != "interrupted" {
 		t.Fatalf("%+v", b.Build)
+	}
+}
+
+// A build stores the source it was built from, as it read it: an edit while it runs changes the
+// service's source, not what was built.
+func TestABuildRecordsTheSourceItWasBuiltFrom(t *testing.T) {
+	g := newBuildRig(t)
+	sess := seedSession(t, g.svcRig, "sess-src")
+	g.createGit("web", m{"git": m{"repo_url": "https://github.com/acme/app.git", "branch": "main", "dockerfile": "docker/Dockerfile", "context_dir": "svc"}})
+	recorded := func(number int) (s string) {
+		if err := g.st.R.QueryRow(`SELECT ifnull(source_repo || ' ' || source_dockerfile || ' ' || source_dir, 'none') FROM builds WHERE number = ?`, number).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	q, err := callAs[BuildStartOut](g.svcRig, sess, "builds.start", m{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := recorded(1); got != "none" {
+		t.Errorf("a queued build: %s", got)
+	}
+	g.fb.during = func() {
+		mustExec(t, g.st, `UPDATE git_sources SET repo_url = 'https://github.com/acme/other.git', dockerfile = 'Other', context_dir = ''`)
+	}
+	if err := g.runJob(q.Job); err != nil {
+		t.Fatal(err)
+	}
+	if got := recorded(1); got != "https://github.com/acme/app.git docker/Dockerfile svc" {
+		t.Errorf("recorded %q", got)
 	}
 }

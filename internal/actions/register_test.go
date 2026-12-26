@@ -142,7 +142,7 @@ func TestRegisterPanicsOnUntaggedFreeFormFields(t *testing.T) {
 	Register(reg(t), Def[tagged, string]{Name: "t.tagged", Summary: "x", Risk: RiskRead, Scope: ScopeRead, Execute: exec0[tagged]})
 }
 
-// ---- docs/security.md "Unattended destructive actions" ----
+// ---- docs/security-unattended.md "Unattended destructive actions" ----
 
 const unattendedHeading = "## Unattended destructive actions"
 
@@ -153,19 +153,19 @@ func unlistedUnattendedDestructive(list []Info, doc string) []string {
 }
 
 func TestEveryUnattendedDestructiveActionIsListedInTheThreatModel(t *testing.T) {
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security.md"))
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security-unattended.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(doc), unattendedHeading) {
-		t.Fatalf("docs/security.md has no %q section", unattendedHeading)
+		t.Fatalf("docs/security-unattended.md has no %q section", unattendedHeading)
 	}
 	// Every built-in action (and, when a milestone adds more, they register here
 	// too: add them to this registry).
 	r := New(newEnv(t).log, quiet) // a registry with only the built-ins
 	RegisterBuiltins(r, Deps{})
 	if m := unlistedUnattendedDestructive(r.List(), string(doc)); len(m) != 0 {
-		t.Errorf("destructive actions with a System reason are not listed under %q in docs/security.md: %v", unattendedHeading, m)
+		t.Errorf("destructive actions with a System reason are not listed under %q in docs/security-unattended.md: %v", unattendedHeading, m)
 	}
 	for _, a := range r.List() {
 		if a.Risk == RiskDestructive && a.System != "" {
@@ -241,7 +241,7 @@ func FuzzInvokeInput(f *testing.F) {
 	}
 	f.Fuzz(func(t *testing.T, b []byte) {
 		fe := newFuzzEnv(t)
-		u := UserActor("u", ScopeAdmin, fe.fresh())
+		u := UserActor("u", RoleAdmin, ScopeAdmin, fe.fresh())
 		before := fe.execs["t.mutate"].Load()
 		res, err := fe.reg.Invoke(ctx, u, "t.mutate", json.RawMessage(b), Options{})
 		ran := fe.execs["t.mutate"].Load() - before
@@ -266,7 +266,7 @@ func TestWalkEveryAction(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, a := range list {
-		if seen[a.Name] || !nameRe.MatchString(a.Name) || a.Summary == "" {
+		if seen[a.Name] || !nameRe().MatchString(a.Name) || a.Summary == "" {
 			t.Errorf("bad action %q", a.Name)
 		}
 		seen[a.Name] = true
@@ -383,7 +383,7 @@ func TestConsoleOnlyActionRules(t *testing.T) {
 	// Every other actor is denied, whatever its scope, MFA state or confirmation.
 	fresh := time.Now().Add(time.Hour)
 	for name, actor := range map[string]Actor{
-		"user admin": UserActor("1", ScopeAdmin, fresh), "token admin": TokenActor("t", ScopeAdmin), "mcp": MCPActor("m"), "webhook": WebhookActor("h", "x"),
+		"user admin": UserActor("1", RoleAdmin, ScopeAdmin, fresh), "token admin": TokenActor("t", RoleAdmin, ScopeAdmin), "mcp": MCPActor("m", RoleAdmin), "webhook": WebhookActor("h", "x"),
 	} {
 		_, err := r.Invoke(ctx, actor, "t.console", nil, Options{Confirm: "x"})
 		if !errors.Is(err, ErrDenied) || !strings.Contains(err.Error(), "console") {

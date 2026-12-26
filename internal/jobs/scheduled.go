@@ -39,6 +39,11 @@ func (s *Store) EnqueueScheduledBackup(ctx context.Context, service int64, runAf
 	var id int64
 	inserted := false
 	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		if err := Held(ctx, tx, service, 0); errors.Is(err, ErrHeld) {
+			return nil // nothing is scheduled for a held app
+		} else if err != nil {
+			return err
+		}
 		qerr := tx.QueryRowContext(ctx, `SELECT id FROM jobs WHERE kind = ? AND lock_key = ? AND state = 'queued' ORDER BY id LIMIT 1`, KindBackupScheduled, lock).Scan(&id)
 		switch {
 		case qerr == nil:
@@ -61,6 +66,70 @@ func (s *Store) EnqueueScheduledBackup(ctx context.Context, service int64, runAf
 		return err
 	})
 	return id, inserted, err
+}
+
+// RestoreTestJobTimeoutS bounds a restore test's job: the test's own 30 minutes and its
+// clean-up.
+const RestoreTestJobTimeoutS = 40 * 60
+
+// RestoreTestPayload is the payload of both kinds of restore test.
+type RestoreTestPayload struct {
+	Service int64 `json:"service"`
+	Backup  int64 `json:"backup"`
+	// Version, when set, makes it the try of an upgrade to that version (plan 0042, D).
+	Version string `json:"version,omitempty"`
+}
+
+const restoreTestPendingSQL = `SELECT EXISTS (SELECT 1 FROM jobs WHERE state IN ('queued', 'running') AND lock_key = '` + RestoreTestLockKey + `'
+	AND json_extract(payload_json, '$.service') = ?)`
+
+// RestoreTestPending reports whether a restore test of a service is queued or running.
+func (s *Store) RestoreTestPending(ctx context.Context, service int64) (bool, error) {
+	var pending bool
+	err := s.st.R.QueryRowContext(ctx, restoreTestPendingSQL, service).Scan(&pending)
+	return pending, err
+}
+
+// EnqueueScheduledRestoreTest queues a test of one backup, run as the system. The bool is
+// false, and nothing is queued, when a test of the service is already queued or running.
+func (s *Store) EnqueueScheduledRestoreTest(ctx context.Context, p RestoreTestPayload) (int64, bool, error) {
+	if p.Service < 1 || p.Backup < 1 {
+		return 0, false, invalid("a restore test needs a service and a backup")
+	}
+	now := s.now()
+	payload, _ := json.Marshal(p)
+	var id int64
+	inserted := false
+	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		inserted = false
+		var pending bool
+		if err := tx.QueryRowContext(ctx, restoreTestPendingSQL, p.Service).Scan(&pending); err != nil || pending {
+			return err
+		}
+		if err := pruneFinished(ctx, tx, now); err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, attempt, max_attempts,
+			run_after, timeout_s, created_at) VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, 1, 1, ?, ?, ?)`,
+			KindRestoreTestScheduled, RestoreTestLockKey, systemActor, systemActor, systemActor, FormatTime(now), string(payload), FormatTime(now), RestoreTestJobTimeoutS, FormatTime(now))
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		inserted = err == nil
+		return err
+	})
+	return id, inserted, err
+}
+
+// EnqueueScheduledRestoreTest on the scheduler wakes it. A test queued by a running backup
+// job starts only after that job has ended: both are long kinds.
+func (s *Scheduler) EnqueueScheduledRestoreTest(ctx context.Context, p RestoreTestPayload) (int64, bool, error) {
+	id, ins, err := s.cfg.Store.EnqueueScheduledRestoreTest(ctx, p)
+	if err == nil && ins {
+		s.Notify()
+	}
+	return id, ins, err
 }
 
 // DropScheduledBackup removes the queued scheduled backup of a service (the schedule

@@ -7,8 +7,9 @@
 	import { currentOpener, trackOpener } from './opener';
 	type Props = { title: string; onclose?: () => void; children: Snippet; wide?: boolean; /** false: Escape does not close it (recovery codes that are not saved yet); the page closes it. */ dismissable?: boolean;
 		/** The id of the lead paragraph, read after the title when the dialog opens. */ describedby?: string;
-		/** For a dialog that is not dismissable: called when Escape or the browser tried to close it and it stayed open (say why). */ onrefuse?: () => void };
-	let { title, onclose, children, wide, dismissable = true, describedby, onrefuse }: Props = $props();
+		/** For a dialog that is not dismissable: called when Escape or the browser tried to close it and it stayed open (say why). */ onrefuse?: () => void;
+		/** For a dialog that is read before it is used: focus goes to its heading, not to the first field. */ headingFirst?: boolean };
+	let { title, onclose, children, wide, dismissable = true, describedby, onrefuse, headingFirst }: Props = $props();
 	let finishing = false;
 	let dialog: HTMLDialogElement | undefined = $state();
 	let isOpen = $state(false);
@@ -25,13 +26,21 @@
 	/** The children render after showModal(), so focus first sits on the dialog itself: move it to the first field, or the heading. */
 	function focusFirst() {
 		if (!dialog?.open) return;
-		const first = dismissable ? dialog.querySelector<HTMLElement>('input:not([type=hidden]):not([readonly]):not([disabled]), textarea:not([disabled]), select:not([disabled])') : null;
+		const first = dismissable && !headingFirst ? dialog.querySelector<HTMLElement>('input:not([type=hidden]):not([readonly]):not([disabled]), textarea:not([disabled]), select:not([disabled])') : null;
 		(first ?? dialog.querySelector<HTMLElement>('h2'))?.focus();
 	}
 	export function close() {
 		finishing = true;
-		if (dialog?.open) dialog.close();
-		else finishing = false;
+		if (dialog?.open) {
+			dialog.close();
+			// Now, not in closed(): the browser reports the close in a later task, and by then the caller may have
+			// moved focus on to the result it shows.
+			giveBack();
+		} else finishing = false;
+	}
+	function giveBack() {
+		if (opener?.isConnected) opener.focus();
+		opener = null;
 	}
 	/** With closedby="none" Chromium sends no cancel event, so Escape itself is caught here to say why nothing happened. */
 	function refuseEscape(e: KeyboardEvent) {
@@ -51,8 +60,7 @@
 		finishing = false;
 		isOpen = false;
 		onclose?.();
-		if (opener?.isConnected) opener.focus();
-		opener = null;
+		giveBack(); // Escape
 	}
 </script>
 
@@ -116,7 +124,7 @@
 			margin: 1rem -1.5rem -1.5rem;
 			padding: 0.5rem 0.75rem;
 			background: var(--surface);
-			border-top: 1px solid var(--line2);
+			border-top: 1px solid var(--line-2);
 		}
 	}
 	/* On a very short screen (200 % zoom) a pinned bar would hide much of the form and half cover the control above it. */

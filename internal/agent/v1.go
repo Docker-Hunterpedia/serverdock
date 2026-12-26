@@ -21,6 +21,10 @@ const (
 	ProtocolVersion = 1
 	// MaxRequestLine bounds a v1 request line (without its newline).
 	MaxRequestLine = 64 << 10
+	// MaxProxyApplyRequest is proxy_apply's own limit: it carries a server's whole route list,
+	// and the largest the other limits allow (200 names of 253 characters with every mark,
+	// 100 ports, the site rules) is about 224 KiB.
+	MaxProxyApplyRequest = 256 << 10
 	// MaxProgressLine bounds a progress or event line (without its newline).
 	MaxProgressLine = 1 << 10
 	// DefaultMaxResult bounds a result's payload unless the op says otherwise.
@@ -53,12 +57,14 @@ const (
 	CodeStalled        = "stalled"
 	CodeDiskFull       = "disk_full"
 	CodeCancelled      = "cancelled"
+	CodeUnavailable    = "unavailable"   // the backup storage did not answer, or refused
+	CodeOutOfMemory    = "out_of_memory" // a restore test's container met its memory limit
 )
 
 var errorCodes = map[string]bool{
 	CodeInvalid: true, CodeNotFound: true, CodeConflict: true, CodeRefusedUnowned: true,
 	CodePolicy: true, CodeDocker: true, CodeTimeout: true, CodeStalled: true,
-	CodeDiskFull: true, CodeCancelled: true,
+	CodeDiskFull: true, CodeCancelled: true, CodeOutOfMemory: true, CodeUnavailable: true,
 }
 
 // ErrRefusedUnowned is returned by a remote agent's log source for a container that does
@@ -75,10 +81,17 @@ var ErrLineTooLong = errors.New("agent: line too long")
 // ReadLine reads one "\n"-terminated line of at most limit bytes (the newline
 // is not counted and is not returned). A line over the limit, or a stream that
 // ends before the newline, is an error: nothing partial is ever returned.
-func ReadLine(br *bufio.Reader, limit int) ([]byte, error) {
+func ReadLine(br *bufio.Reader, limit int) ([]byte, error) { return readLine(br, limit, nil) }
+
+// readLine is ReadLine whose limit may grow once: when the line passes it, more is asked for
+// the limit of a line that starts like this one.
+func readLine(br *bufio.Reader, limit int, more func(start []byte) int) ([]byte, error) {
 	var line []byte
 	for {
 		chunk, err := br.ReadSlice('\n')
+		if len(line)+len(chunk) > limit+1 && more != nil {
+			limit, more = max(limit, more(line)), nil
+		}
 		if len(line)+len(chunk) > limit+1 { // +1: the newline itself
 			return nil, ErrLineTooLong
 		}
@@ -142,10 +155,20 @@ func checkKeys(b []byte, t reflect.Type) error {
 
 var rawMessageType = reflect.TypeOf(json.RawMessage(nil))
 
-// derefType strips pointers.
+// jsonTyper is a wrapper that decodes from the JSON of another type (agentops.Hidden).
+type jsonTyper interface{ JSONType() reflect.Type }
+
+// derefType strips pointers and such wrappers, so the key check sees what is decoded.
 func derefType(t reflect.Type) reflect.Type {
-	for t != nil && t.Kind() == reflect.Pointer {
-		t = t.Elem()
+	for t != nil {
+		switch {
+		case t.Kind() == reflect.Pointer:
+			t = t.Elem()
+		case t.Implements(reflect.TypeFor[jsonTyper]()):
+			t = reflect.Zero(t).Interface().(jsonTyper).JSONType()
+		default:
+			return t
+		}
 	}
 	return t
 }
@@ -312,14 +335,24 @@ func MarshalRequest(op string, args any, v int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > MaxRequestLine {
-		return nil, errors.New("request line too long")
+	spec, _ := SpecFor(op) // an unknown op has the common limit
+	if len(b) > spec.maxRequest() {
+		return nil, errors.New(msgRequestTooLong)
 	}
 	return append(b, '\n'), nil
 }
 
+const msgRequestTooLong = "request line too long"
+
+// IsRequestTooLong reports whether err is an agent's refusal of a request line over its limit.
+// An agent from before MaxProxyApplyRequest answers a large route list with it.
+func IsRequestTooLong(err error) bool {
+	var oe *OpError
+	return errors.As(err, &oe) && oe.Code == CodeInvalid && oe.Msg == msgRequestTooLong
+}
+
 // ParseV1Request decodes a request line (newline removed): at most
-// MaxRequestLine bytes, no unknown envelope field, no byte after the object,
+// MaxRequestLine bytes (more for an op whose spec says so), no unknown envelope field, no byte after the object,
 // version 1 and a known op.
 func ParseV1Request(line []byte) (Request, error) { return parseV1Request(line, SpecFor) }
 
@@ -328,8 +361,8 @@ func ParseV1Request(line []byte) (Request, error) { return parseV1Request(line, 
 // always exactly v:1.
 func parseV1Request(line []byte, lookup func(string) (OpSpec, bool)) (Request, error) {
 	var r Request
-	if len(line) > MaxRequestLine {
-		return r, errors.New("request line too long")
+	if len(line) > MaxProxyApplyRequest { // the largest of any op: decode nothing longer
+		return r, errors.New(msgRequestTooLong)
 	}
 	if err := decodeStrict(line, &r); err != nil {
 		return Request{}, fmt.Errorf("bad request: %w", err)
@@ -337,8 +370,12 @@ func parseV1Request(line []byte, lookup func(string) (OpSpec, bool)) (Request, e
 	if r.V < 1 || r.V > ProtocolVersion || (r.Op == OpHello && r.V != 1) {
 		return Request{}, fmt.Errorf("unsupported protocol version %d", r.V)
 	}
-	if _, ok := lookup(r.Op); !ok || r.Op == OpLogs {
+	spec, ok := lookup(r.Op)
+	if !ok || r.Op == OpLogs {
 		return Request{}, fmt.Errorf("unknown op %q", CleanText(r.Op, 64))
+	}
+	if len(line) > spec.maxRequest() {
+		return Request{}, errors.New(msgRequestTooLong)
 	}
 	return r, nil
 }

@@ -1,0 +1,7 @@
+# Written by build/netdata-gen. The source of search.bin.
+Google's common crawler IP ranges, (c) Google, licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/). Changed: sorted, merged and stored as binary
+ranges; IPv6 to the /64.
+Licence statement: https://developers.google.com/crawling/docs/crawlers-fetchers/verify-google-requests
+Read on 2026-12-23 from https://developers.google.com/static/crawling/ipranges/common-crawlers.json, as the file googlebot.json
+317 prefixes, sha256 of the source aa2be120ede47b2bb293eda541bc53f0c026435affa56920f8171addd9237de5

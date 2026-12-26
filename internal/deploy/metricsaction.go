@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -101,8 +102,9 @@ func RegisterMetricsActions(r *actions.Registry, d MetricsDeps) {
 			project, name, _ := splitRef(in.Service)
 			var id int64
 			var memMB sql.NullInt64
-			var server sql.NullString
-			err := d.DB.R.QueryRowContext(ctx, `SELECT s.id, s.memory_mb, p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&id, &memMB, &server)
+			var server, snapshot sql.NullString
+			err := d.DB.R.QueryRowContext(ctx, `SELECT s.id, s.memory_mb, p.server_name, d.snapshot_json FROM services s JOIN projects p ON p.id = s.project_id
+				LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&id, &memMB, &server, &snapshot)
 			if errors.Is(err, sql.ErrNoRows) {
 				return MetricsOut{}, actions.NotFound("no service %s/%s", project, name)
 			}
@@ -114,15 +116,15 @@ func RegisterMetricsActions(r *actions.Registry, d MetricsDeps) {
 				// "no samples" must never read as zero (plan 0031 D6).
 				return MetricsOut{}, actions.Conflict("metrics are not available for servers other than this one yet (%s runs on %s)", project+"/"+name, server.String)
 			}
+			if err := refuseStatic(ctx, d.DB.R, id); err != nil {
+				return MetricsOut{}, err
+			}
 			rng := in.Range
 			if rng == "" {
 				rng = "1h"
 			}
 			out := MetricsOut{Service: project + "/" + name, Range: rng, StepS: 15, Points: []MetricPoint{}}
-			if memMB.Valid {
-				b := memMB.Int64 << 20
-				out.MemLimitBytes = &b
-			}
+			out.MemLimitBytes = serviceMemLimit(memMB, snapshot.String)
 			if d.Collector == nil {
 				out.Note = "Metrics are not collected on this server."
 				return out, nil
@@ -169,6 +171,19 @@ func RegisterMetricsActions(r *actions.Registry, d MetricsDeps) {
 	})
 }
 
+// serviceMemLimit is the memory limit the usage is compared with, in bytes: the service's own,
+// or for a live version of several containers the sum of theirs (nil when one has none).
+func serviceMemLimit(memMB sql.NullInt64, snapshot string) *int64 {
+	if sum, _, containers := alerts.VersionLimits(snapshot); containers > 1 {
+		memMB = sql.NullInt64{Int64: sum, Valid: sum > 0}
+	}
+	if !memMB.Valid {
+		return nil
+	}
+	b := memMB.Int64 << 20
+	return &b
+}
+
 // topMax is how many services metrics.top returns.
 const topMax = 5
 
@@ -213,7 +228,8 @@ func registerMetricsTop(r *actions.Registry, d MetricsDeps) {
 			for i, id := range ids {
 				args[i] = id
 			}
-			rows, err := d.DB.R.QueryContext(ctx, `SELECT s.id, p.name, s.name, s.memory_mb FROM services s JOIN projects p ON p.id = s.project_id WHERE p.server_name IS NULL AND s.id IN (`+
+			rows, err := d.DB.R.QueryContext(ctx, `SELECT s.id, p.name, s.name, s.memory_mb, d.snapshot_json FROM services s JOIN projects p ON p.id = s.project_id
+				LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE p.server_name IS NULL AND s.id IN (`+
 				strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
 			if err != nil {
 				return TopOut{}, err
@@ -224,15 +240,13 @@ func registerMetricsTop(r *actions.Registry, d MetricsDeps) {
 				var id int64
 				var project, name string
 				var memMB sql.NullInt64
-				if err := rows.Scan(&id, &project, &name, &memMB); err != nil {
+				var snapshot sql.NullString
+				if err := rows.Scan(&id, &project, &name, &memMB, &snapshot); err != nil {
 					return TopOut{}, err
 				}
 				mp := toPoint(latest[id])
 				it := TopItem{Service: project + "/" + name, CPUPct: mp.CPUPct, MemBytes: mp.MemBytes}
-				if memMB.Valid {
-					b := memMB.Int64 << 20
-					it.MemLimitBytes = &b
-				}
+				it.MemLimitBytes = serviceMemLimit(memMB, snapshot.String)
 				items = append(items, it)
 			}
 			if err := rows.Err(); err != nil {

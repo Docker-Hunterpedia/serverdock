@@ -73,6 +73,11 @@ type Config struct {
 	Proxy       bool
 	HTTPListen  string
 	HTTPSListen string
+	// AppIPv6 is --app-ipv6=on (plan 0043, E).
+	AppIPv6 bool
+	// DockerPage is --docker-page (plan 0046 C): what the panel may see and remove of this
+	// server's Docker. Only root on this server sets it, in the unit file.
+	DockerPage string
 	// Cert is the enrolled identity (DATA/identity, plan 0028); when set no token is used.
 	Cert *tls.Certificate
 }
@@ -86,6 +91,8 @@ func (a Agent) ParseFlags(args []string, stderr io.Writer) (Config, error) {
 	fs.StringVar(&c.ID, "id", "", "optional: this server's name; it comes from the certificate and must match it if given")
 	fs.StringVar(&c.DockerSocket, "docker-socket", dockerapi.DefaultSocket, "Docker socket path")
 	fs.StringVar(&c.Data, "data", "/data", "data directory: the enrolled identity (identity/) and Caddy storage when the proxy is enabled")
+	appIPv6 := fs.String("app-ipv6", "off", AppIPv6Help)
+	fs.StringVar(&c.DockerPage, "docker-page", agentops.DockerPageOwn, "what the panel may see of this server's Docker: own (ServerDock's objects), view (everything, nothing of others removable) or clean (also remove others' unused objects, without anybody here confirming it)")
 	if a.StartEdge != nil {
 		fs.BoolVar(&c.Proxy, "proxy", false, "serve this server's own app domains from an embedded Caddy on :80 and :443 (an enrolled server; the full serverdock binary)")
 		fs.StringVar(&c.HTTPListen, "http-listen", ":80", "with --proxy: the HTTP listen address (ACME HTTP-01 and the redirect to https)")
@@ -99,6 +106,15 @@ func (a Agent) ParseFlags(args []string, stderr io.Writer) (Config, error) {
 	}
 	if fs.NArg() != 0 {
 		return c, fmt.Errorf("unexpected arguments: %v", fs.Args())
+	}
+	var err error
+	if c.AppIPv6, err = ParseAppIPv6(*appIPv6); err != nil {
+		return c, err
+	}
+	switch c.DockerPage {
+	case agentops.DockerPageOwn, agentops.DockerPageView, agentops.DockerPageClean:
+	default:
+		return c, errors.New("--docker-page is own, view or clean")
 	}
 	if err := (&agent.ClientConfig{URL: c.Server, CAFingerprint: c.CAFingerprint}).Validate(); err != nil {
 		return c, fmt.Errorf("--server: %w", err)
@@ -133,6 +149,9 @@ func (a Agent) Main(args []string, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "upgrade" {
 		return a.upgradeMain(args[1:], os.Stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "builder" {
+		return a.builderMain(args[1:], os.Stdout, stderr, os.Geteuid())
 	}
 	if len(args) > 0 && args[0] == "upgrade-guard" {
 		return a.guardMain(args[1:], stderr)
@@ -218,6 +237,7 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 	}
 	if cfg.Cert != nil {
 		deps := RemoteDeps(docker, instance, cfg.Data, a.Version, log, edge)
+		deps.AppIPv6, deps.DockerPage = cfg.AppIPv6, cfg.DockerPage
 		// The renewal's key and certificate files (plan 0033): the agent serves identity_csr and
 		// identity_install, and its dial loop dials with a complete renewal pair first.
 		renew := &agent.Renewer{Data: cfg.Data, Euid: os.Geteuid(), CAFingerprint: cfg.CAFingerprint}
@@ -236,10 +256,11 @@ func (a Agent) Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 			return err
 		}
 		cc.Ops = ops
-		if edge != nil {
-			// Before the first dial: the last saved route list, so the apps are served
-			// whether or not the hub is reachable (plan 0031 D7).
-			agentops.RestoreProxyState(ctx, edge.Store, ops[agent.OpProxyApply], log)
+		beforeDial(ctx, ops, edge, log)
+		// What a build left that an earlier process of the agent was running goes (plan 0045,
+		// crash point 12); on a server that is no builder (any more), the caches go too.
+		if deps.Builder != nil {
+			go sweepBuilder(ctx, cfg.Data, deps.Builder, log)
 		}
 		cc.Reload = func() (*tls.Certificate, string, error) {
 			cert, name, err := agent.LoadIdentity(cfg.Data, os.Geteuid(), time.Now())
@@ -262,6 +283,30 @@ type Edge struct {
 	Applier     agentops.RouteApplier
 	HTTP, HTTPS string
 	Store       *agentops.ProxyStateStore
+	// NewTunnel makes what runs this server's tunnel (plan 0041). The full binary sets it, so
+	// the worker agent does not carry that code.
+	NewTunnel func(docker *dockerapi.Client, instance, data string, log *slog.Logger) agentops.TunnelRunner
+	// Guard protects the apps (plan 0040). The full binary sets it, for the same reason.
+	Guard agentops.Guard
+	// SiteCerts keeps the certificates made on this server (plan 0046 D). The full binary
+	// sets it; its files are read before the saved routes are applied.
+	SiteCerts agentops.SiteCerts
+}
+
+// beforeDial is what an enrolled agent does for its apps before it reaches the hub. The routes
+// come first: a slow Docker must not leave every app of the server without them.
+func beforeDial(ctx context.Context, ops map[string]agent.Handler, edge *Edge, log *slog.Logger) {
+	if edge != nil {
+		// The last saved route list, so the apps are served whether or not the hub is
+		// reachable (plan 0031 D7). Plan 0040: the saved policies first, so no app is served
+		// without its own.
+		if edge.Guard != nil {
+			edge.Guard.Load(ctx)
+		}
+		agentops.RestoreProxyState(ctx, edge.Store, ops[agent.OpProxyApply], log)
+	}
+	// An app that a cut-off volume copy left stopped is started.
+	agentops.RecoverCopies(ctx, ops[agent.OpContainerList], log)
 }
 
 // RemoteOps builds the handlers an enrolled agent serves (plan 0031 D2). The agent serves
@@ -279,9 +324,16 @@ func RemoteDeps(docker *dockerapi.Client, instance, data, version string, log *s
 		AppSubnet: ownAppSubnet(docker, instance)}
 	if data != "" {
 		d.PulledFile = filepath.Join(data, "pulled-images.json")
+		d.Data = data // plan 0043, E: the record of Docker's filter
+		d.Builder = newBuilder(docker, instance, data, log)
 	}
 	if edge != nil {
+		d.SiteCerts = edge.SiteCerts // plan 0046 D
 		d.Proxy = edge.Applier
+		if edge.NewTunnel != nil { // only beside the proxy (plan 0041)
+			d.Tunnel = edge.NewTunnel(docker, instance, data, log)
+		}
+		d.Guard = edge.Guard
 		d.ProxyFacts = agentops.ProxyFacts{On: true, HTTP: edge.HTTP, HTTPS: edge.HTTPS}
 		d.ProxyStore = edge.Store
 	}
@@ -374,9 +426,42 @@ func (a Agent) enrollMain(args []string, stderr io.Writer) int {
 		fmt.Fprintln(stderr, a.Prog+" enroll:", err)
 		return 1
 	}
+	removed, err := clearPolicies(*data)
+	if removed {
+		fmt.Fprintln(stderr, "Removed the protection rules and request logs saved for the hub before.")
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, a.Prog+" enroll: warning:", err)
+	}
 	fmt.Fprintf(stderr, "Enrolled as %s. The identity is in %s; the token is used up (delete its file).\nStart the agent: %s --server %s --ca-fingerprint %s --data %s\n",
 		name, *data+"/"+agent.IdentityDir, a.Prog, shellQuote(*server), shellQuote(*fp), shellQuote(*data))
 	return 0
+}
+
+// requestLogDir is reqlog.Dir (a test keeps the two the same): the worker agent does not link
+// that package.
+const requestLogDir = "requests"
+
+// clearPolicies removes what was saved for another hub (plan 0040): the protection policies
+// and the request logs. Its service numbers name other apps than the new one's, which could
+// read another app's visitors. removed says whether there was anything.
+func clearPolicies(data string) (removed bool, err error) {
+	var failed []string
+	for _, name := range []string{agentops.GuardDir, requestLogDir} {
+		dir := filepath.Join(data, name)
+		if _, serr := os.Lstat(dir); errors.Is(serr, os.ErrNotExist) {
+			continue
+		}
+		if os.RemoveAll(dir) != nil {
+			failed = append(failed, dir)
+		} else {
+			removed = true
+		}
+	}
+	if failed != nil {
+		return removed, fmt.Errorf("the protection rules or request logs saved for the hub before could not be removed: delete %s by hand", strings.Join(failed, " and "))
+	}
+	return removed, nil
 }
 
 // enrollTokenRE is the shape of an enrollment token (servers.ValidTokenFormat; a test keeps the

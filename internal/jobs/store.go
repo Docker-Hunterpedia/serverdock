@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -47,16 +48,28 @@ type NewJob struct {
 	MaxAttempts int       // 0 means 1
 	TimeoutS    int       // > 0
 	RunAfter    time.Time // zero means now
+	// adoption is the adoption this job is a step of: it may be queued for a held service.
+	adoption int64
+	// low puts a preview's job after everything else (Pick).
+	low bool
 }
 
 func (n NewJob) validate() error {
 	switch n.Kind {
-	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore:
+	case KindRestoreTest:
+		if n.LockKey != RestoreTestLockKey {
+			return invalid("the lock key of a restore test must be " + RestoreTestLockKey)
+		}
+	case KindAdopt:
+		if n.LockKey != AdoptLockKey {
+			return invalid("the lock key of an adoption must be " + AdoptLockKey)
+		}
+	case KindDeploy, KindRestart, KindServiceDelete, KindBuild, KindBackup, KindRestore, KindVolumeBackup, KindVolumeRestore:
+		if !lockKeyRe().MatchString(n.LockKey) {
+			return invalid("lock key must be service:<id>")
+		}
 	default:
 		return invalid("unknown job kind %q", n.Kind)
-	}
-	if !lockKeyRe().MatchString(n.LockKey) {
-		return invalid("lock key must be service:<id>")
 	}
 	if err := n.Actor.validate(); err != nil {
 		return err
@@ -128,6 +141,9 @@ const AttentionDeleteConfirmAgain = "delete_confirm_again"
 
 func insertJob(ctx context.Context, tx *sql.Tx, n NewJob, now time.Time) (int64, error) {
 	if id, ok := strings.CutPrefix(n.LockKey, "service:"); ok {
+		if err := refuseHeld(ctx, tx, id, n); err != nil {
+			return 0, err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE services SET needs_attention = NULL WHERE id = ? AND needs_attention = ?`, id, AttentionDeleteConfirmAgain); err != nil {
 			return 0, err
 		}
@@ -159,14 +175,36 @@ func insertJob(ctx context.Context, tx *sql.Tx, n NewJob, now time.Time) (int64,
 		confirm = n.Confirm
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_session, actor_blob, confirm,
-		enqueued_at, payload_json, attempt, max_attempts, run_after, timeout_s, created_at)
-		VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+		enqueued_at, payload_json, attempt, max_attempts, run_after, timeout_s, created_at, low_priority)
+		VALUES (?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
 		n.Kind, n.LockKey, n.Actor.Kind, n.Actor.ID, session, n.Actor.Blob, confirm,
-		FormatTime(now), string(n.Payload), attempts, FormatTime(runAfter), n.TimeoutS, FormatTime(now))
+		FormatTime(now), string(n.Payload), attempts, FormatTime(runAfter), n.TimeoutS, FormatTime(now), n.low)
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err == nil && n.adoption != 0 {
+		_, err = tx.ExecContext(ctx, `UPDATE adoptions SET step_job_id = ? WHERE id = ?`, id, n.adoption)
+	}
+	return id, err
+}
+
+// refuseHeld is Held at the queue's door. The adoption's own step passes while it is still
+// on its way there, and a returned app can be deleted.
+func refuseHeld(ctx context.Context, tx *sql.Tx, service string, n NewJob) error {
+	id, err := strconv.ParseInt(service, 10, 64)
+	if err != nil {
+		return invalid("lock key must be service:<id>")
+	}
+	err = Held(ctx, tx, id, 0)
+	var h *HeldError
+	if errors.As(err, &h) {
+		if h.Adoption == n.adoption && workingAdoption(h.State) && h.State != AdoptionReturning ||
+			h.State == AdoptionReturned && n.Kind == KindServiceDelete {
+			return nil
+		}
+	}
+	return err
 }
 
 // ReasonDeleted is the cancel reason of the jobs a queued service delete cancels or
@@ -192,12 +230,8 @@ func (s *Store) Enqueue(ctx context.Context, n NewJob) (int64, error) {
 	var id int64
 	now := s.now()
 	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		if n.Kind != KindServiceDelete {
-			if pending, err := deletePending(ctx, tx, n.LockKey); err != nil {
-				return err
-			} else if pending {
-				return ErrServiceDeleting
-			}
+		if err := refusePending(ctx, tx, n.Kind, n.LockKey); err != nil {
+			return err
 		}
 		if err := pruneFinished(ctx, tx, now); err != nil {
 			return err
@@ -222,6 +256,13 @@ type NewDeploy struct {
 	// is inserted; an error from it rolls everything back. services.deploy uses it
 	// to record the new image reference in the same transaction as the deploy.
 	InTx func(ctx context.Context, tx *sql.Tx) error
+	// Adoption is set by an adoption's own job for the deploy it waits for next.
+	Adoption int64
+	// After are the jobs this one starts after (depends_on of a Compose file). It is passed
+	// in process only and is in the input of no action.
+	After []int64
+	// preview marks a deploy of the preview path (preview.go).
+	preview *PreviewStep
 }
 
 // Enqueued is the result of EnqueueDeploy.
@@ -237,86 +278,117 @@ type Enqueued struct {
 	CancelRunning []int64
 }
 
+// check refuses a request that cannot be queued, before any transaction.
+func (n NewDeploy) check() error {
+	switch n.Kind {
+	case "deploy", "redeploy", "rollback":
+	default:
+		return invalid("unknown deploy kind %q", n.Kind)
+	}
+	if n.ServiceID <= 0 {
+		return invalid("service id")
+	}
+	if len(n.Snapshot) == 0 || len(n.Snapshot) > MaxPayload || !json.Valid(n.Snapshot) {
+		return invalid("snapshot must be JSON of at most %d bytes", MaxPayload)
+	}
+	if n.SourceDeployID < 0 || (n.Kind == "deploy") != (n.SourceDeployID == 0) {
+		return invalid("a source deploy is for redeploy and rollback only")
+	}
+	if _, err := TimeoutSeconds(n.Settings); err != nil {
+		return err
+	}
+	if n.preview == nil {
+		if err := n.Actor.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // EnqueueDeploy queues a deploy in one transaction: the deploy row, the job, and
 // the supersede of the service's other deploys. Every queued deploy job of the
 // service becomes cancelled and its deploy superseded (superseded_by set); a
 // running one gets cancel_requested = 1 with reason "superseded".
 func (s *Store) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, error) {
-	switch n.Kind {
-	case "deploy", "redeploy", "rollback":
-	default:
-		return Enqueued{}, invalid("unknown deploy kind %q", n.Kind)
-	}
-	if n.ServiceID <= 0 {
-		return Enqueued{}, invalid("service id")
-	}
-	if len(n.Snapshot) == 0 || len(n.Snapshot) > MaxPayload || !json.Valid(n.Snapshot) {
-		return Enqueued{}, invalid("snapshot must be JSON of at most %d bytes", MaxPayload)
-	}
-	if n.SourceDeployID < 0 || (n.Kind == "deploy") != (n.SourceDeployID == 0) {
-		return Enqueued{}, invalid("a source deploy is for redeploy and rollback only")
-	}
-	timeoutS, err := TimeoutSeconds(n.Settings)
-	if err != nil {
+	if err := n.check(); err != nil {
 		return Enqueued{}, err
 	}
-	if err := n.Actor.validate(); err != nil {
-		return Enqueued{}, err
-	}
-	lock := LockKey(n.ServiceID)
-	now := s.now()
 	var out Enqueued
-	err = s.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		out = Enqueued{}
-		if pending, err := deletePending(ctx, tx, lock); err != nil {
-			return err
-		} else if pending {
-			return ErrServiceDeleting
-		}
-		if n.InTx != nil {
-			if err := n.InTx(ctx, tx); err != nil {
-				return err
-			}
-		}
-		if err := pruneFinished(ctx, tx, now); err != nil {
-			return err
-		}
-		var source any
-		if n.SourceDeployID != 0 {
-			source = n.SourceDeployID
-		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO deploys(service_id, number, kind, source_deploy_id, snapshot_json, status, actor_kind, actor_id, created_at, server_name)
-			VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM deploys WHERE service_id = ?), ?, ?, ?, 'queued', ?, ?, ?,
-			(SELECT p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?))`,
-			n.ServiceID, n.ServiceID, n.Kind, source, string(n.Snapshot), n.Actor.Kind, n.Actor.ID, FormatTime(now), n.ServiceID)
-		if err != nil {
-			return err
-		}
-		if out.DeployID, err = res.LastInsertId(); err != nil {
-			return err
-		}
-		if err := tx.QueryRowContext(ctx, `SELECT number FROM deploys WHERE id = ?`, out.DeployID).Scan(&out.Number); err != nil {
-			return err
-		}
-		payload, _ := json.Marshal(struct {
-			Deploy int64 `json:"deploy"`
-		}{out.DeployID})
-		out.JobID, err = insertJob(ctx, tx, NewJob{
-			Kind: KindDeploy, LockKey: lock, Actor: n.Actor, Confirm: n.Confirm, Payload: payload,
-			MaxAttempts: DeployAttempts, TimeoutS: timeoutS,
-		}, now)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE deploys SET job_id = ? WHERE id = ?`, out.JobID, out.DeployID); err != nil {
-			return err
-		}
-		return supersede(ctx, tx, lock, out.DeployID, out.JobID, now, &out)
+	err := s.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+		out, err = s.enqueueDeployTx(ctx, tx, n)
+		return err
 	})
 	if err != nil {
 		return Enqueued{}, err
 	}
 	return out, nil
+}
+
+// enqueueDeployTx is EnqueueDeploy inside the caller's write transaction. The caller has checked n.
+func (s *Store) enqueueDeployTx(ctx context.Context, tx *sql.Tx, n NewDeploy) (Enqueued, error) {
+	lock, now := LockKey(n.ServiceID), s.now()
+	var out Enqueued
+	timeoutS, err := TimeoutSeconds(n.Settings)
+	if err != nil {
+		return out, err
+	}
+	if err := refusePending(ctx, tx, KindDeploy, lock); err != nil {
+		return out, err
+	}
+	if n.preview != nil {
+		if err := CheckPreviewStep(ctx, tx, KindDeploy, n.ServiceID, *n.preview); err != nil {
+			return out, err
+		}
+	}
+	if n.InTx != nil {
+		if err := n.InTx(ctx, tx); err != nil {
+			return out, err
+		}
+	}
+	if err := pruneFinished(ctx, tx, now); err != nil {
+		return out, err
+	}
+	var source any
+	if n.SourceDeployID != 0 {
+		source = n.SourceDeployID
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO deploys(service_id, number, kind, source_deploy_id, snapshot_json, status, actor_kind, actor_id, created_at, server_name)
+		VALUES (?, (SELECT COALESCE(MAX(number), 0) + 1 FROM deploys WHERE service_id = ?), ?, ?, ?, 'queued', ?, ?, ?,
+		(SELECT p.server_name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?))`,
+		n.ServiceID, n.ServiceID, n.Kind, source, string(n.Snapshot), n.Actor.Kind, n.Actor.ID, FormatTime(now), n.ServiceID)
+	if err != nil {
+		return out, err
+	}
+	if out.DeployID, err = res.LastInsertId(); err != nil {
+		return out, err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT number FROM deploys WHERE id = ?`, out.DeployID).Scan(&out.Number); err != nil {
+		return out, err
+	}
+	payload, _ := json.Marshal(struct {
+		Deploy int64 `json:"deploy"`
+		*PreviewStep
+	}{out.DeployID, n.preview})
+	attempts := DeployAttempts
+	if n.Adoption != 0 {
+		attempts = 1 // the adoption waits for its end, and the old app is down meanwhile
+	}
+	out.JobID, err = insertJob(ctx, tx, NewJob{
+		Kind: KindDeploy, LockKey: lock, Actor: n.Actor, Confirm: n.Confirm, Payload: payload, adoption: n.Adoption,
+		MaxAttempts: attempts, TimeoutS: timeoutS, low: n.preview != nil,
+	}, now)
+	if err != nil {
+		return out, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE deploys SET job_id = ? WHERE id = ?`, out.JobID, out.DeployID); err != nil {
+		return out, err
+	}
+	// Before the supersede: a job behind a deploy of its own service would be moved with it.
+	if err := addWaits(ctx, tx, out.JobID, n.After); err != nil {
+		return out, err
+	}
+	err = supersede(ctx, tx, lock, out.DeployID, out.JobID, now, &out)
+	return out, err
 }
 
 // NewDelete is a service delete to queue.
@@ -329,6 +401,13 @@ type NewDelete struct {
 	// travels in the payload of this one job and nowhere else: a "delete again" is a
 	// new request that asks again.
 	DeleteVolumes bool
+	// InTx, if set, runs inside the enqueue's write transaction before anything is
+	// changed, as in NewDeploy; an error from it rolls everything back.
+	InTx func(ctx context.Context, tx *sql.Tx) error
+	// preview marks a delete of the preview path (preview.go).
+	preview *PreviewStep
+	// cleanup is the failed move whose new app is deleted (movecleanup.go).
+	cleanup int64
 }
 
 // Deleted is the result of EnqueueDelete.
@@ -341,81 +420,137 @@ type Deleted struct {
 	CancelRunning []int64
 }
 
+// check refuses a request that cannot be queued, before any transaction.
+func (n NewDelete) check() error {
+	if n.ServiceID <= 0 || n.Target == "" || len(n.Target) > 256 {
+		return invalid("a delete needs a service and its target")
+	}
+	if n.StopGraceS < 0 || n.StopGraceS > 300 {
+		return invalid("stop_grace_s must be 0..300")
+	}
+	if n.preview == nil && n.cleanup == 0 {
+		if err := n.Actor.validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // EnqueueDelete queues a service delete in one transaction: every queued deploy or
 // restart job of the service is cancelled, a running one is flagged
 // (cancel_requested, reason ReasonDeleted), and the delete job is inserted. The
 // delete job's Confirm is the target: the policy checked it before this ran.
 func (s *Store) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, error) {
-	if n.ServiceID <= 0 || n.Target == "" || len(n.Target) > 256 {
-		return Deleted{}, invalid("a delete needs a service and its target")
-	}
-	if n.StopGraceS < 0 || n.StopGraceS > 300 {
-		return Deleted{}, invalid("stop_grace_s must be 0..300")
-	}
-	if err := n.Actor.validate(); err != nil {
+	if err := n.check(); err != nil {
 		return Deleted{}, err
 	}
-	lock := LockKey(n.ServiceID)
-	now := s.now()
 	var out Deleted
-	err := s.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		out = Deleted{}
-		if pending, err := deletePending(ctx, tx, lock); err != nil {
-			return err
-		} else if pending {
-			return ErrServiceDeleting
-		}
-		if err := pruneFinished(ctx, tx, now); err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT id, state FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running') ORDER BY id`, lock)
-		if err != nil {
-			return err
-		}
-		type jr struct {
-			id    int64
-			state string
-		}
-		var list []jr
-		for rows.Next() {
-			var j jr
-			if err := rows.Scan(&j.id, &j.state); err != nil {
-				rows.Close()
-				return err
-			}
-			list = append(list, j)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
-		for _, j := range list {
-			if j.state == StateQueued {
-				if _, err := s.cancelTx(ctx, tx, j.id, ReasonDeleted); err != nil {
-					return err
-				}
-				out.Cancelled = append(out.Cancelled, j.id)
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE jobs SET cancel_requested = 1, cancel_reason = ? WHERE id = ? AND state = 'running'`, ReasonDeleted, j.id); err != nil {
-				return err
-			}
-			out.CancelRunning = append(out.CancelRunning, j.id)
-		}
-		payload, _ := json.Marshal(struct {
-			Service       int64  `json:"service"`
-			Target        string `json:"target"`
-			DeleteVolumes bool   `json:"delete_volumes,omitempty"`
-		}{n.ServiceID, n.Target, n.DeleteVolumes})
-		out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindServiceDelete, LockKey: lock, Actor: n.Actor, Confirm: n.Target, Payload: payload,
-			MaxAttempts: 1, TimeoutS: DeleteTimeoutSeconds(n.StopGraceS)}, now)
+	err := s.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+		out, err = s.enqueueDeleteTx(ctx, tx, n)
 		return err
 	})
 	if err != nil {
 		return Deleted{}, err
 	}
 	return out, nil
+}
+
+// enqueueDeleteTx is EnqueueDelete inside the caller's write transaction. The caller has checked n.
+func (s *Store) enqueueDeleteTx(ctx context.Context, tx *sql.Tx, n NewDelete) (Deleted, error) {
+	lock, now := LockKey(n.ServiceID), s.now()
+	var out Deleted
+	if pending, err := deletePending(ctx, tx, lock); err != nil {
+		return out, err
+	} else if pending {
+		return out, ErrServiceDeleting
+	}
+	if n.preview != nil {
+		if err := CheckPreviewStep(ctx, tx, KindServiceDelete, n.ServiceID, *n.preview); err != nil {
+			return out, err
+		}
+	}
+	if n.cleanup != 0 {
+		if err := CheckMoveCleanup(ctx, tx, n.ServiceID, n.cleanup); err != nil {
+			return out, err
+		}
+	}
+	if n.InTx != nil {
+		if err := n.InTx(ctx, tx); err != nil {
+			return out, err
+		}
+	}
+	if err := pruneFinished(ctx, tx, now); err != nil {
+		return out, err
+	}
+	var err error
+	if out.Cancelled, out.CancelRunning, err = s.cancelServiceWork(ctx, tx, lock); err != nil {
+		return out, err
+	}
+	var containers int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deploy_instances i JOIN services s ON s.active_deploy_id = i.deploy_id WHERE s.id = ?`, n.ServiceID).Scan(&containers); err != nil {
+		return out, err
+	}
+	payload, _ := json.Marshal(struct {
+		Service       int64  `json:"service"`
+		Target        string `json:"target"`
+		DeleteVolumes bool   `json:"delete_volumes,omitempty"`
+		Move          int64  `json:"move,omitempty"`
+		*PreviewStep
+	}{n.ServiceID, n.Target, n.DeleteVolumes, n.cleanup, n.preview})
+	out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindServiceDelete, LockKey: lock, Actor: n.Actor, Confirm: n.Target, Payload: payload,
+		MaxAttempts: 1, TimeoutS: DeleteTimeoutSeconds(n.StopGraceS, containers), low: n.preview != nil}, now)
+	return out, err
+}
+
+// cancelServiceWork ends the queued jobs of a service that is going away and flags the running
+// ones. Its own delete job, if one waits, is left to run: a delete of nothing succeeds.
+func (s *Store) cancelServiceWork(ctx context.Context, tx *sql.Tx, lock string) (cancelled, running []int64, err error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id, state FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running') AND kind <> ? ORDER BY id`, lock, KindServiceDelete)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	type jr struct {
+		id    int64
+		state string
+	}
+	var list []jr
+	for rows.Next() {
+		var j jr
+		if err := rows.Scan(&j.id, &j.state); err != nil {
+			return nil, nil, err
+		}
+		list = append(list, j)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	rows.Close()
+	for _, j := range list {
+		if j.state == StateQueued {
+			if _, err := s.cancelTx(ctx, tx, j.id, ReasonDeleted); err != nil {
+				return nil, nil, err
+			}
+			cancelled = append(cancelled, j.id)
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET cancel_requested = 1, cancel_reason = ? WHERE id = ? AND state = 'running'`, ReasonDeleted, j.id); err != nil {
+			return nil, nil, err
+		}
+		running = append(running, j.id)
+	}
+	return cancelled, running, nil
+}
+
+// CancelServiceWork is what a delete job does to the work of a service it deletes along with
+// its own (a database's pooler, plan 0042). It returns the running jobs it flagged; a
+// scheduler must also close their contexts (Scheduler.CancelServiceWork).
+func (s *Store) CancelServiceWork(ctx context.Context, service int64) (running []int64, err error) {
+	err = s.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, running, err = s.cancelServiceWork(ctx, tx, LockKey(service))
+		return err
+	})
+	return running, err
 }
 
 func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob int64, now time.Time, out *Enqueued) error {
@@ -453,6 +588,9 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 			reason = 'superseded by a newer deploy' WHERE id = ? AND status IN ('queued', 'running')`, newDeploy, ts, p.deploy); err != nil {
 			return err
 		}
+		if err := moveFollowers(ctx, tx, p.job, newJob); err != nil {
+			return err
+		}
 		out.Superseded = append(out.Superseded, p.job)
 	}
 	// A running job is only flagged. Its deploy may still finish (even succeed),
@@ -465,15 +603,21 @@ func supersede(ctx context.Context, tx *sql.Tx, lock string, newDeploy, newJob i
 		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET cancel_requested = 1, cancel_reason = 'superseded' WHERE id = ? AND state = 'running'`, p.job); err != nil {
 			return err
 		}
+		if err := moveFollowers(ctx, tx, p.job, newJob); err != nil {
+			return err
+		}
 		out.CancelRunning = append(out.CancelRunning, p.job)
 	}
 	return nil
 }
 
-// longKindsSQL are the kinds that can run for many minutes (a build, a backup, a
-// restore, the daily housekeeping): at most one of them runs at a time, so of the two
-// workers one is always free for a deploy, a restart or a delete (LongKinds).
-const longKindsSQL = "('build', 'backup', 'backup_scheduled', 'restore', 'housekeeping', 'autoupdate')"
+// longKindsSQL is LongKinds as SQL: at most one of them runs at a time, so of the two
+// workers one is always free for a deploy, a restart or a delete.
+func longKindsSQL() string { return "('" + strings.Join(LongKinds, "', '") + "')" }
+
+// restoreTestKindsSQL are the long kinds nobody waits for: they start only when no other due
+// job is waiting, and one that runs gives way to a restore or a build (yieldTests).
+const restoreTestKindsSQL = "('restore_test', 'restore_test_scheduled')"
 
 // Pick moves the next due job to running, or returns (zero, false). A job is due
 // when its run_after has passed, no job with the same lock key is running and, for a
@@ -490,8 +634,9 @@ func (s *Store) Pick(ctx context.Context, bootID string) (Job, bool, error) {
 		row := tx.QueryRowContext(ctx, `UPDATE jobs SET state = 'running', boot_id = ?, started_at = ?, request_id = 'job-' || id || '-a' || attempt
 			WHERE id = (SELECT id FROM jobs WHERE state = 'queued' AND run_after <= ?
 				AND lock_key NOT IN (SELECT lock_key FROM jobs WHERE state = 'running')
-				AND (kind NOT IN `+longKindsSQL+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL+`))
-				ORDER BY run_after, id LIMIT 1)
+				AND (kind NOT IN `+longKindsSQL()+` OR NOT EXISTS (SELECT 1 FROM jobs WHERE state = 'running' AND kind IN `+longKindsSQL()+`))
+`+notBlockedSQL+notHeldSQL+`
+				ORDER BY `+returnFirstSQL+`low_priority, kind IN `+restoreTestKindsSQL+`, run_after, id LIMIT 1)
 			RETURNING `+jobCols, bootID, FormatTime(now), FormatTime(now))
 		var err error
 		j, err = scanJob(row)
@@ -566,12 +711,22 @@ func (s *Store) finish(ctx context.Context, id int64, state, errText string, den
 		}
 		n, _ := res.RowsAffected()
 		switch {
-		case n == 1 && (state == StateFailed || state == StateCancelled):
+		case n != 1:
+			return nil
+		}
+		if _, err := endAdoptionJobTx(ctx, tx, id, now); err != nil {
+			return err
+		}
+		switch {
+		case state == StateFailed || state == StateCancelled || state == StateDeferred:
+			if err := EndFollowersTx(ctx, tx, id, now); err != nil {
+				return err
+			}
 			if err := endBuildTx(ctx, tx, id, state, errText, denied, now); err != nil {
 				return err
 			}
 			return endDeployTx(ctx, tx, id, state, errText, denied, now)
-		case n == 1 && state == StateSucceeded:
+		case state == StateSucceeded:
 			return settleCommittedDeployTx(ctx, tx, id, now)
 		}
 		return nil
@@ -709,6 +864,13 @@ func (s *Store) Requeue(ctx context.Context, id int64, delay time.Duration, errT
 		}
 		n, err := res.RowsAffected()
 		ok = n == 1
+		if err != nil || !ok {
+			return err
+		}
+		// A return that has run finishes: from here on it is the system's, so that no
+		// signed-out session or removed person stops it half way.
+		_, err = tx.ExecContext(ctx, `UPDATE jobs SET actor_kind = 'system', actor_id = 'system', actor_blob = ?, actor_session = NULL
+			WHERE id = ? AND kind = 'adopt_return'`, SystemActorBlob, id)
 		return err
 	})
 	return ok, err
@@ -729,37 +891,52 @@ func (s *Store) cancel(ctx context.Context, id int64, reason string) (string, er
 }
 
 func (s *Store) cancelTx(ctx context.Context, tx *sql.Tx, id int64, reason string) (string, error) {
-	var state string
-	if err := tx.QueryRowContext(ctx, `SELECT state FROM jobs WHERE id = ?`, id).Scan(&state); err != nil {
+	var state, kind string
+	var attempt int
+	if err := tx.QueryRowContext(ctx, `SELECT state, kind, attempt FROM jobs WHERE id = ?`, id).Scan(&state, &kind, &attempt); err != nil {
 		return "", err
+	}
+	if kind == KindAdoptReturn && (state == StateRunning || attempt > 1) {
+		return "", ErrNotCancellable // once it runs, it finishes
 	}
 	switch state {
 	case StateQueued:
-		ts := FormatTime(s.now())
-		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state = 'cancelled', cancel_requested = 1, cancel_reason = ?, finished_at = ?, error = ? WHERE id = ?`,
-			reason, ts, reason, id); err != nil {
-			return "", err
-		}
-		// The deploy of a queued job (never started, or waiting to retry) ends
-		// with it, in the same transaction.
-		if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
-			WHERE job_id = ? AND status IN ('queued', 'running')`, reason, ts, id); err != nil {
-			return "", err
-		}
-		// A queued build (plan 0007) ends with its job too: superseded by a newer build,
-		// or cancelled.
-		bStatus, bReason := "cancelled", reason
-		if reason == ReasonSuperseded {
-			bStatus, bReason = "superseded", "superseded by a newer build"
-		}
-		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = ?, reason_code = ?, reason = ?, finished_at = ?
-			WHERE job_id = ? AND status IN ('queued', 'running')`, bStatus, bStatus, bReason, ts, id)
-		return StateCancelled, err
+		return StateCancelled, cancelQueuedTx(ctx, tx, id, reason, s.now())
 	case StateRunning:
 		_, err := tx.ExecContext(ctx, `UPDATE jobs SET cancel_requested = 1, cancel_reason = COALESCE(cancel_reason, ?) WHERE id = ?`, reason, id)
 		return StateRunning, err
 	}
 	return "", ErrNotCancellable
+}
+
+// cancelQueuedTx ends a queued job: with it its deploy or build row, and its followers.
+func cancelQueuedTx(ctx context.Context, tx *sql.Tx, id int64, reason string, now time.Time) error {
+	ts := FormatTime(now)
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET state = 'cancelled', cancel_requested = 1, cancel_reason = ?, finished_at = ?, error = ? WHERE id = ?`,
+		reason, ts, reason, id); err != nil {
+		return err
+	}
+	// The deploy of a queued job (never started, or waiting to retry) ends
+	// with it, in the same transaction.
+	if _, err := tx.ExecContext(ctx, `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
+			WHERE job_id = ? AND status IN ('queued', 'running')`, reason, ts, id); err != nil {
+		return err
+	}
+	// A queued build (plan 0007) ends with its job too: superseded by a newer build,
+	// or cancelled.
+	bStatus, bReason := "cancelled", reason
+	if reason == ReasonSuperseded {
+		bStatus, bReason = "superseded", "superseded by a newer build"
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE builds SET status = ?, reason_code = ?, reason = ?, finished_at = ?
+			WHERE job_id = ? AND status IN ('queued', 'running')`, bStatus, bStatus, bReason, ts, id)
+	if err != nil {
+		return err
+	}
+	if _, err := endAdoptionJobTx(ctx, tx, id, now); err != nil {
+		return err
+	}
+	return EndFollowersTx(ctx, tx, id, now)
 }
 
 // ErrStageNotCancellable is returned by CancelDeploy for a deploy whose runner is
@@ -805,39 +982,88 @@ func (s *Store) cancelDeploy(ctx context.Context, id int64, reason string, forbi
 // never be gone with its jobs still live. It returns the ids of the running jobs,
 // whose in-memory cancel must be closed after the transaction commits
 // (Scheduler.CancelSessionJobsTx does both).
-func (s *Store) CancelSessionJobsTx(ctx context.Context, tx *sql.Tx, sessions []string, reason string) (running []int64, n int, err error) {
+func (s *Store) CancelSessionJobsTx(ctx context.Context, tx *sql.Tx, sessions []string, reason string) (running, queued []int64, err error) {
 	reason = clip(reason, 128)
 	for _, sess := range sessions {
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM jobs WHERE actor_session = ? AND state IN ('queued', 'running') ORDER BY id`, sess)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		var ids []int64
 		for rows.Next() {
 			var id int64
 			if err := rows.Scan(&id); err != nil {
 				rows.Close()
-				return nil, 0, err
+				return nil, nil, err
 			}
 			ids = append(ids, id)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return nil, 0, err
+			return nil, nil, err
 		}
 		rows.Close()
 		for _, id := range ids {
 			state, err := s.cancelTx(ctx, tx, id, reason)
-			if err != nil {
-				return nil, 0, err
+			if errors.Is(err, ErrNotCancellable) {
+				continue
 			}
-			n++
+			if err != nil {
+				return nil, nil, err
+			}
 			if state == StateRunning {
 				running = append(running, id)
+			} else {
+				queued = append(queued, id)
 			}
 		}
 	}
-	return running, n, nil
+	return running, queued, nil
+}
+
+// CancelPersonJobsTx cancels, in the caller's transaction, the jobs one person queued: from their
+// sessions (the actor is the user) and through their API tokens (plan 0039). running also flags
+// the ones that are running.
+func (s *Store) CancelPersonJobsTx(ctx context.Context, tx *sql.Tx, user int64, running bool, reason string) (flagged, queued []int64, err error) {
+	reason = clip(reason, 128)
+	also := StateQueued
+	if running {
+		also = StateRunning
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM jobs WHERE state IN ('queued', ?) AND (
+		(actor_kind = 'user' AND actor_id = CAST(? AS TEXT)) OR
+		(actor_kind = 'token' AND actor_id IN (SELECT CAST(id AS TEXT) FROM api_tokens WHERE user_id = ?))) ORDER BY id`, also, user, user)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	rows.Close()
+	for _, id := range ids {
+		state, err := s.cancelTx(ctx, tx, id, reason)
+		if errors.Is(err, ErrNotCancellable) {
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if state == StateRunning {
+			flagged = append(flagged, id)
+		} else {
+			queued = append(queued, id)
+		}
+	}
+	return flagged, queued, nil
 }
 
 // clip cuts s to at most n bytes without splitting a rune.

@@ -15,7 +15,7 @@
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../lib/api';
 	import { certStatus, dateOnly, isWildcard, stepCtx, type Cert } from '../../../../../lib/certs';
 	import { domainPath, stateMark, type Domain } from '../../../../../lib/domains';
-	import { loadErrorMessage, mutationMessage } from '../../../../../lib/services';
+	import { loadErrorMessage, notDone } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
 
 	const name = $derived(page.params.name ?? '');
@@ -91,7 +91,7 @@
 			if (e instanceof Cancelled) return void (status = 'Cancelled. Nothing was deleted.');
 			if (!(e instanceof ApiError)) throw e;
 			if (e.status === 401) return signedOut(e);
-			error = `Not deleted: ${mutationMessage(e)}`;
+			error = notDone('Not deleted: ', e);
 			await tick();
 			alerts?.focus();
 		} finally {
@@ -172,7 +172,7 @@
 	.tag {
 		padding: 0 0.375rem;
 		font-size: 0.75rem;
-		border: 1px solid var(--line2);
+		border: 1px solid var(--line-2);
 		border-radius: 0.25rem;
 	}
 </style>

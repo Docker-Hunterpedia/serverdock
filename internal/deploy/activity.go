@@ -41,14 +41,18 @@ import (
 //	auth.sessions_revoke                  "all_others" or a session's public id: not shown
 //	tokens.create                         the token's name (validated): shown if it passes the allowlist
 //	tokens.revoke                         the numeric token id: not shown
-//	services.create, services.delete, services.env_set, services.set_resources, services.set_volumes,
-//	services.set_source, services.set_public_port, services.restart, services.rollback
+//	projects.clone, services.create, services.delete, services.env_set, services.files_set, services.set_resources, services.set_volumes,
+//	services.set_source, services.set_processes, services.set_public_port, services.restart, services.rollback
 //	                                      <project>/<service> (validated names)
 //	domains.add, domains.remove, domains.move, domains.use_certificate, domains.record_cert_event
 //	                                      the domain name (validated)
 //	certificates.add, certificates.replace, certificates.delete
 //	                                      the certificate name (validated)
 //	certificates.moved                    a fixed word: not shown
+//	internal_ca.create, .replace, .remove, .confirm
+//	                                      the authority's name: shown if it passes the allowlist
+//	internal_ca.confirm_server            the server's name (validated)
+//	domains.use_internal_ca               the domain name (validated)
 //	panel.set_domain, panel.set_keep_ip, acme.set, system.docker_ack
 //	                                      a fixed word: not shown
 //	registries.set, registries.delete     the registry host (validated)
@@ -57,15 +61,20 @@ import (
 //	                                      known, "<kind> noticed <RFC 3339>": parsed strictly, shown as a kind and a time
 //	system.restart_check                  "<docker|server|docker_connection> <number of services that did not come back>" or
 //	                                      "<kind> docker_down"
+//	environments.create, .set, .delete    the project's name (validated)
+//	members.invite, .set_role, .remove    a user name or an id: not shown
+//	auth.join (outcome ok)                the name the person was invited with: shown
 //
 // Deploy-job audit rows are not read (the deploys table is the source for deploys).
 // activityActionList is the allowlist as an SQL list (a cheap cut in the window query).
 // It is written out, not built at load; a test checks it equals activityAudit plus the
 // two sign-in actions.
 const activityActionList = `'auth.login','auth.login_password','auth.logout','auth.password_change','auth.totp_reenroll_confirm','auth.recovery_regenerate','auth.sessions_revoke',` +
-	`'tokens.create','tokens.revoke','services.create','services.delete','services.env_set','services.set_resources','services.set_volumes','services.set_source',` +
-	`'services.set_public_port','services.restart','services.rollback','domains.add','domains.remove','domains.move','domains.set_certificate','certificates.add','certificates.replace','certificates.delete','domains.use_certificate','certificates.moved','domains.record_cert_event',` +
-	`'panel.set_domain','panel.set_keep_ip','acme.set','registries.set','registries.delete','system.docker_ack','system.lifecycle_recorded','system.restart_recorded','system.restart_check'`
+	`'projects.clone','tokens.create','tokens.revoke','services.create','services.delete','services.env_set','services.files_set','services.set_resources','services.set_volumes','services.set_source','services.set_config_file','services.set_processes',` +
+	`'services.set_public_port','ports.set','ports.close','ports.confirm','databases.open_access','databases.close_access','services.restart','services.rollback','domains.add','domains.remove','domains.move','domains.set_certificate','certificates.add','certificates.replace','certificates.delete','domains.use_certificate','certificates.moved','domains.record_cert_event','internal_ca.create','internal_ca.replace','internal_ca.remove','internal_ca.confirm_server','internal_ca.confirm','domains.use_internal_ca',` +
+	`'panel.set_domain','panel.set_keep_ip','acme.set','registries.set','registries.delete','system.docker_ack','system.lifecycle_recorded','system.restart_recorded','system.restart_check',` +
+	`'environments.create','environments.set','environments.delete','members.invite','members.set_role','members.remove','auth.join',` +
+	`'terminal.open','terminal.open_host','terminal.end','explorer.enable','explorer.disable','push.subscribe','push.remove','servers.remove'`
 
 const (
 	activityMax     = 20
@@ -78,7 +87,7 @@ const (
 	activityHeadSQL   = `SELECT COALESCE(MAX(id), 0) FROM audit_log`
 	activityWindowSQL = `SELECT id, ts, actor_kind, actor_id, action, target, phase, result
 		FROM audit_log WHERE id > ? AND phase IN ('outcome', 'denied') AND action IN (` + activityActionList + `) ORDER BY id DESC`
-	activityDeploysSQL = `SELECT p.name, s.name, d.number, d.kind, d.status, COALESCE(d.finished_at, d.created_at), a.number, d.actor_kind, d.reason_code
+	activityDeploysSQL = `SELECT p.name, s.name, d.number, d.kind, d.status, COALESCE(d.finished_at, d.created_at), a.number, d.actor_kind, d.actor_id, d.reason_code
 		FROM deploys d
 		JOIN services s ON s.id = d.service_id
 		JOIN projects p ON p.id = s.project_id
@@ -104,11 +113,12 @@ func plainName(s string) bool {
 
 // ActivityItem is one entry of Recent activity.
 type ActivityItem struct {
-	Kind         string `json:"kind" doc:"what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, service_created, service_deleted, environment_changed, resources_changed, volumes_changed, source_changed, public_port_changed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked or restart_docker_down"`
+	Kind         string `json:"kind" doc:"what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, internal_ca_created, internal_ca_replaced, internal_ca_removed, internal_ca_server_confirmed, internal_ca_confirmed, internal_ca_used, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed, person_removed, terminal_opened, server_shell_opened, terminal_ended, explorer_enabled, explorer_disabled, device_added, device_removed or server_removed"`
 	At           string `json:"at" doc:"when, RFC 3339 UTC"`
 	Subject      string `json:"subject,omitempty" doc:"the service, domain, registry host or token name; absent when the record has none worth showing (never a typed user name)"`
 	Result       string `json:"result" doc:"ok, failed, refused or incomplete"`
-	By           string `json:"by" doc:"you, api_token, serverdock, anonymous, password_only (a password was accepted and no second factor followed) or unknown (an older record)"`
+	By           string `json:"by" doc:"you (your own), user (another person), api_token, serverdock, anonymous, password_only (a password was accepted and no second factor followed) or unknown (an older record)"`
+	ByName       string `json:"by_name,omitempty" doc:"for user and api_token: who, for example alice, bob (removed) or alice, token ci"`
 	TimeUnknown  bool   `json:"time_unknown,omitempty" doc:"docker_restarted, docker_reconnected, server_restarted: the time of the restart was not known, so at is when ServerDock noticed it"`
 	Count        int    `json:"count,omitempty" doc:"sign_in_refused: at least this many refused sign-ins (rows past the denied limiter's cap are not counted); restart_checked: services that did not come back healthy"`
 	Number       int    `json:"number,omitempty" doc:"deploy only: the deploy's number"`
@@ -144,13 +154,22 @@ var activityAudit = map[string]auditKind{
 	"auth.sessions_revoke":       {"sessions_revoked", false},
 	"tokens.create":              {"token_created", true},
 	"tokens.revoke":              {"token_revoked", false},
+	"projects.clone":             {"project_cloned", true},
 	"services.create":            {"service_created", true},
 	"services.delete":            {"service_deleted", true},
 	"services.env_set":           {"environment_changed", true},
+	"services.files_set":         {"files_changed", true},
 	"services.set_resources":     {"resources_changed", true},
 	"services.set_volumes":       {"volumes_changed", true},
 	"services.set_source":        {"source_changed", true},
+	"services.set_config_file":   {"source_changed", true},
+	"services.set_processes":     {"processes_changed", true},
 	"services.set_public_port":   {"public_port_changed", true},
+	"ports.set":                  {"port_opened", true},
+	"ports.close":                {"port_closed", true},
+	"ports.confirm":              {"port_confirmed", true},
+	"databases.open_access":      {"database_access_opened", true},
+	"databases.close_access":     {"database_access_closed", true},
 	"services.restart":           {"service_restarted", true},
 	"services.rollback":          {"service_rolled_back", true},
 	"domains.add":                {"domain_added", true},
@@ -163,6 +182,12 @@ var activityAudit = map[string]auditKind{
 	"domains.use_certificate":    {"certificate_used", true},
 	"certificates.moved":         {"certificates_moved", false}, // the one-time move at start (system actor)
 	"domains.record_cert_event":  {"certificate_event", true},
+	"internal_ca.create":         {"internal_ca_created", true},
+	"internal_ca.replace":        {"internal_ca_replaced", true},
+	"internal_ca.remove":         {"internal_ca_removed", true},
+	"internal_ca.confirm_server": {"internal_ca_server_confirmed", true},
+	"internal_ca.confirm":        {"internal_ca_confirmed", true},
+	"domains.use_internal_ca":    {"internal_ca_used", true},
 	"panel.set_domain":           {"panel_domain_changed", false},
 	"panel.set_keep_ip":          {"keep_ip_changed", false},
 	"acme.set":                   {"acme_changed", false},
@@ -173,6 +198,22 @@ var activityAudit = map[string]auditKind{
 	// The restart watch (plan 0023 D7). The kind comes from the target, parsed strictly.
 	"system.restart_recorded": {"docker_restarted", false},
 	"system.restart_check":    {"restart_checked", false},
+	"environments.create":     {"environment_added", true},
+	"environments.set":        {"environment_set", true},
+	"environments.delete":     {"environment_deleted", true},
+	"members.invite":          {"person_invited", false},
+	"members.set_role":        {"role_changed", false},
+	"members.remove":          {"person_removed", false},
+	"auth.join":               {"person_joined", true},
+	// Plan 0047: shells, the data explorer, phones and removed servers.
+	"terminal.open":      {"terminal_opened", true},
+	"terminal.open_host": {"server_shell_opened", true},
+	"terminal.end":       {"terminal_ended", true},
+	"explorer.enable":    {"explorer_enabled", true},
+	"explorer.disable":   {"explorer_disabled", true},
+	"push.subscribe":     {"device_added", false},
+	"push.remove":        {"device_removed", false},
+	"servers.remove":     {"server_removed", true},
 }
 
 const (
@@ -189,8 +230,8 @@ func RegisterActivityRecent(r *actions.Registry, deps ActivityDeps) {
 	actions.Register(r, actions.Def[actions.None, ActivityRecentOut]{
 		Name: "activity.recent", Summary: "A short list of recent activity for the Overview: the last deploys and a fixed set of changes from the audit log (at most 20 items, newest first). It never contains arguments, error text or addresses. Admin only.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin,
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ActivityRecentOut, error) {
-			return a.recent(ctx)
+		Execute: func(ctx context.Context, c actions.Call, _ actions.None) (ActivityRecentOut, error) {
+			return a.recent(ctx, c.Actor)
 		},
 	})
 }
@@ -210,14 +251,36 @@ type auditRow struct {
 	phase, result                      string
 }
 
-func (a *activity) recent(ctx context.Context) (ActivityRecentOut, error) {
+// whoFunc says who did something, as the caller sees it: "you" for their own.
+type whoFunc func(actorKind, actorID string) (by, name string)
+
+func who(ctx context.Context, q *sql.DB, caller actions.Actor) whoFunc {
+	names := auth.ActorNames(ctx, q)
+	return func(kind, id string) (string, string) {
+		id = strings.TrimPrefix(id, "user:")
+		if kind == string(caller.Kind()) && id == caller.ID() && (kind == "user" || kind == "token") {
+			return "you", ""
+		}
+		switch b := by(kind); b {
+		case "you": // another person's
+			return "user", names(kind, id)
+		case "api_token":
+			return b, names(kind, id)
+		default:
+			return b, ""
+		}
+	}
+}
+
+func (a *activity) recent(ctx context.Context, caller actions.Actor) (ActivityRecentOut, error) {
+	w := who(ctx, a.DB.R, caller)
 	rows, err := a.auditWindow(ctx)
 	if err != nil {
 		return ActivityRecentOut{}, actions.Unavailable("could not read the recent activity")
 	}
 	split := a.loginSplit(ctx)
-	items := a.auditItems(rows, split)
-	deploys, err := a.deployItems(ctx)
+	items := a.auditItems(rows, split, w)
+	deploys, err := a.deployItems(ctx, w)
 	if err != nil {
 		return ActivityRecentOut{}, actions.Unavailable("could not read the recent activity")
 	}
@@ -329,7 +392,7 @@ func reasonCode(s string) string {
 func at(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 // auditItems turns the window (newest first) into items.
-func (a *activity) auditItems(rows []auditRow, split int64) []timedItem {
+func (a *activity) auditItems(rows []auditRow, split int64, w whoFunc) []timedItem {
 	var items []timedItem
 	now := a.Now()
 	var logins, passwords []auditRow
@@ -348,10 +411,12 @@ func (a *activity) auditItems(rows []auditRow, split int64) []timedItem {
 			passwords = append(passwords, r)
 		case r.phase == audit.PhaseOutcome:
 			k, ok := activityAudit[r.action]
-			if !ok {
+			// A join that did not finish named nobody who is here.
+			if !ok || r.action == "auth.join" && r.result != audit.ResultOK {
 				continue
 			}
-			it := ActivityItem{Kind: k.kind, At: at(r.t), Result: resultOf(r), By: by(r.actorKind)}
+			it := ActivityItem{Kind: k.kind, At: at(r.t), Result: resultOf(r)}
+			it.By, it.ByName = w(r.actorKind, r.actorID)
 			t := r.t
 			if r.action == "system.restart_recorded" || r.action == "system.restart_check" {
 				var ok bool
@@ -362,6 +427,9 @@ func (a *activity) auditItems(rows []auditRow, split int64) []timedItem {
 				continue
 			}
 			if k.showSubject {
+				if r.action == "services.set_config_file" {
+					r.target, _, _ = strings.Cut(r.target, " ") // the app; the switch and path follow
+				}
 				it.Subject = subject(r.target)
 			}
 			items = append(items, timedItem{it, r.t, r.id})
@@ -382,7 +450,7 @@ func (a *activity) auditItems(rows []auditRow, split int64) []timedItem {
 	}
 	for i := len(logins) - 1; i >= 0; i-- { // oldest first
 		l := logins[i]
-		kind, byWho := "sign_in_step_old", "unknown"
+		kind, byWho, byName := "sign_in_step_old", "unknown", ""
 		if l.id >= split {
 			for k := len(steps) - 1; k >= 0; k-- {
 				p := &steps[k]
@@ -391,12 +459,13 @@ func (a *activity) auditItems(rows []auditRow, split int64) []timedItem {
 				}
 				if l.t.Sub(p.row.t) <= auth.PendingTTL {
 					p.used = true
-					kind, byWho = "signed_in", by(l.actorKind)
+					kind = "signed_in"
+					byWho, byName = w(l.actorKind, l.actorID)
 				}
 				break // only the newest earlier unmatched row can pair
 			}
 		}
-		items = append(items, timedItem{ActivityItem{Kind: kind, At: at(l.t), Result: "ok", By: byWho}, l.t, l.id})
+		items = append(items, timedItem{ActivityItem{Kind: kind, At: at(l.t), Result: "ok", By: byWho, ByName: byName}, l.t, l.id})
 	}
 	// A password step nothing paired with, once the pending-2FA lifetime is over (the
 	// admin may still be typing the code before that). Only id, actor and time are read.
@@ -458,19 +527,20 @@ func restartItem(r auditRow, it ActivityItem) (ActivityItem, time.Time, bool) {
 	return it, t, true
 }
 
-func (a *activity) deployItems(ctx context.Context) ([]timedItem, error) {
+func (a *activity) deployItems(ctx context.Context, w whoFunc) ([]timedItem, error) {
 	q, err := a.DB.R.QueryContext(ctx, activityDeploysSQL)
 	if err != nil {
 		return nil, err
 	}
 	defer q.Close()
 	var out []timedItem
+	var actors [][2]string // names are read after the rows are closed
 	for q.Next() {
-		var proj, svc, kind, status, ts, actor string
+		var proj, svc, kind, status, ts, actor, actorID string
 		var num int
 		var active sql.NullInt64
 		var reason sql.NullString
-		if err := q.Scan(&proj, &svc, &num, &kind, &status, &ts, &active, &actor, &reason); err != nil {
+		if err := q.Scan(&proj, &svc, &num, &kind, &status, &ts, &active, &actor, &actorID, &reason); err != nil {
 			return nil, err
 		}
 		t, err := time.Parse(time.RFC3339Nano, ts)
@@ -484,12 +554,20 @@ func (a *activity) deployItems(ctx context.Context) ([]timedItem, error) {
 		case "failed":
 			res = "failed"
 		}
-		it := ActivityItem{Kind: "deploy", At: at(t), Subject: subject(proj + "/" + svc), Result: res, By: by(actor),
+		it := ActivityItem{Kind: "deploy", At: at(t), Subject: subject(proj + "/" + svc), Result: res,
 			Number: num, DeployKind: kind, Status: status, ReasonCode: reasonCode(reason.String)}
 		if active.Valid {
 			it.ActiveNumber = int(active.Int64)
 		}
 		out = append(out, timedItem{it, t.UTC(), 0})
+		actors = append(actors, [2]string{actor, actorID})
 	}
-	return out, q.Err()
+	if err := q.Err(); err != nil {
+		return nil, err
+	}
+	q.Close()
+	for i, a := range actors {
+		out[i].By, out[i].ByName = w(a[0], a[1])
+	}
+	return out, nil
 }

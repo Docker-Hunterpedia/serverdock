@@ -301,7 +301,8 @@ func (s *Store) PauseEligible(ctx context.Context, present map[string]bool) ([]s
 	err := s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		out = nil
 		rows, err := tx.QueryContext(ctx, `SELECT name, cert_fail_times, cert_error_code, cert_retry_after, cert_obtained_at, acme_le_paused
-			FROM domains WHERE cert_source = 'acme' AND acme_paused = 0 AND kind = 'app'`)
+			FROM domains WHERE cert_source = 'acme' AND acme_paused = 0 AND kind = 'app' AND via <> 'tunnel' AND served_by_id IS NULL
+			AND service_id NOT IN (SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.server_name IS NOT NULL)`)
 		if err != nil {
 			return err
 		}
@@ -506,8 +507,8 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 		out = EventOutcome{}
 		var ft string
 		var paused, le int
-		var src, kind string
-		err := tx.QueryRowContext(ctx, `SELECT cert_source, cert_fail_times, acme_paused, acme_le_paused, kind FROM domains WHERE name = ?`, key).Scan(&src, &ft, &paused, &le, &kind)
+		var src, kind, challenge string
+		err := tx.QueryRowContext(ctx, `SELECT cert_source, cert_fail_times, acme_paused, acme_le_paused, kind, coalesce(challenge, '') FROM domains WHERE name = ?`, key).Scan(&src, &ft, &paused, &le, &kind, &challenge)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -528,6 +529,18 @@ func (s *Store) RecordCertEvent(ctx context.Context, ev CertEvent) (EventOutcome
 			return err
 		}
 		p := domains.ClassifyProblem(ev.ProblemType, ev.Detail)
+		code := p.Code
+		if !domains.IsDNSCheckCode(code) && challenge == "dns" && ev.ProblemType == "" {
+			code = domains.CodeDNSFailed // no more is known
+		}
+		if domains.IsDNSCheckCode(code) {
+			// A DNS check that failed before Let's Encrypt said anything: it is shown, and
+			// neither counts towards a pause nor asks for one (plan 0041). The gaps between
+			// tries still grow (certmagic's back-off), and the restart budget still holds.
+			_, err := tx.ExecContext(ctx, `UPDATE domains SET cert_error_code = ?, cert_error_detail = NULL, cert_error_at = ?, cert_retry_after = NULL WHERE name = ?`,
+				code, fmtT(at), key)
+			return err
+		}
 		fails := append(failTimes(ft), at)
 		sort.Slice(fails, func(i, j int) bool { return fails[i].Before(fails[j]) })
 		if len(fails) > MaxFailTimes {

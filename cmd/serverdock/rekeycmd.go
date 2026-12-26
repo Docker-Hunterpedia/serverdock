@@ -169,6 +169,7 @@ func runRekey(ctx context.Context, stor *store.Store, data string, resume bool, 
 	_, werr := auditLog.Append(context.WithoutCancel(ctx), outcome)
 	if errors.Is(err, secretbox.ErrNothingToResume) {
 		fmt.Fprintln(stdout, "Nothing to resume: this database already uses the current master key.")
+		fmt.Fprintln(stdout, restoredCertsNote)
 		return 0
 	}
 	if errors.Is(err, secretbox.ErrFinishedEarlier) {
@@ -186,9 +187,13 @@ func runRekey(ctx context.Context, stor *store.Store, data string, resume bool, 
 	return 0
 }
 
+// restoredCertsNote goes with --resume, which is run on a database from before (ADR 0032).
+const restoredCertsNote = "A restored database also brings back server certificates that were revoked or replaced after it was made. Before you start the server, check `serverdock servers list` and revoke what should not be there: `serverdock servers revoke NAME`."
+
 func printRekeySummary(w io.Writer, r secretbox.RekeyResult, auditID int64) {
 	if r.Resumed {
 		fmt.Fprintf(w, "Re-sealed %d value(s) from retired key %s to the current key %s. Audit row %d.\n", r.Rows, r.OldID, r.NewID, auditID)
+		fmt.Fprintln(w, restoredCertsNote)
 	} else {
 		fmt.Fprintf(w, "Re-sealed %d value(s) with a new master key (%s). The old key %s is kept in DATA/keys/retired/%s.key. Audit row %d.\n", r.Rows, r.NewID, r.OldID, r.OldID, auditID)
 	}
@@ -197,7 +202,7 @@ func printRekeySummary(w io.Writer, r secretbox.RekeyResult, auditID int64) {
 	fmt.Fprintln(w, "What it does not protect: whoever had the old key and a copy of the database or a state archive already has those secrets. So:")
 	fmt.Fprintln(w, "  1. rotate the secrets themselves: registry passwords, git tokens, webhook secrets, the GitHub App's key and secrets, notification channel secrets, the S3 key and API tokens;")
 	fmt.Fprintln(w, "  2. set up two-factor sign-in again (serverdock admin reset clears it);")
-	fmt.Fprintln(w, "  3. S3 backups and state archives made before now still open with the retired key: consider deleting them, and delete the pre-re-key copy above once a new state backup is verified;")
+	fmt.Fprintln(w, "  3. S3 backups and state archives made before now still open with the retired key: consider deleting them, and delete the pre-re-key copy above once a new state backup is verified. Upgrade copies (DATA/backups/pre-migrate-*.db) stay sealed with the old key too;")
 	fmt.Fprintln(w, "  4. take a new state backup now.")
 	fmt.Fprintln(w, "Start the server: sudo systemctl start serverdock")
 }

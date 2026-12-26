@@ -3,6 +3,7 @@
 	// Service > Builds (plan 0007): the git source, the builds with a live log, and the webhook.
 	// Loaded on opening and by Refresh; nothing polls except the log of a running build (BuildLog).
 	import { onDestroy, onMount, tick } from 'svelte';
+	import type { ImageHook } from '../../../../../../../lib/ci';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
 	import {
 		BUILDS_DOCS_URL,
@@ -26,6 +27,7 @@
 	import BuildLog from '../../../../../../../lib/BuildLog.svelte';
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
+	import { getConfigFile, mark, overriddenNotice, type ConfigFile } from '../../../../../../../lib/configfile';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
 	import GitSourceForm from '../../../../../../../lib/GitSourceForm.svelte';
@@ -33,14 +35,19 @@
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import WebhookCard from '../../../../../../../lib/WebhookCard.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
-	import { deployPath, loadErrorMessage, mutationMessage } from '../../../../../../../lib/services';
+	import { FOLDER_REASON, can, isAdmin, usesServerFolder } from '../../../../../../../lib/me.svelte';
+	import { deployPath, loadErrorMessage, mutationMessage, notDone } from '../../../../../../../lib/services';
+	import { builtHere } from '../../../../../../../lib/versions';
 	import { absolute } from '../../../../../../../lib/time';
 
 	const ctx = useService();
 	const svc = $derived(ctx.service!);
 	const git = $derived(svc.git ?? undefined);
+	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 
 	let builds: BuildItem[] | undefined = $state();
+	// No git source, and the code comes from a folder sent with `serverdock up`.
+	const uploaded = $derived(!git && (builtHere(svc.image_ref) || !!builds?.some((b) => b.source === 'upload')));
 	let buildsError: string | null = $state(null);
 	let selected: number | undefined = $state();
 	let detail: BuildGet | undefined = $state();
@@ -64,6 +71,50 @@
 		{ key: 'when', label: 'When' },
 		{ key: 'deploy', label: 'Deploy' }
 	];
+
+	// Build in GitHub Actions (plan 0045 F). The steps are loaded when they are opened, or when the app has a deploy hook.
+	let ci = $state(false);
+	let ciAsked = $state(false);
+	let hook: ImageHook | undefined = $state();
+	let ciSteps: { load: () => Promise<void> } | undefined = $state();
+	// A database has its own image, and a static site is built here.
+	const ciOffered = $derived(isAdmin() && !svc.database && !svc.static);
+
+	// The builders chosen for the whole panel; which one applies depends on the app's server's processor.
+	let builders: { server_amd64: string; server_arm64: string } | null | undefined = $state();
+	const runsOn = $derived.by(() => {
+		if (builders === undefined) return 'Reading…';
+		if (builders === null) return 'Status unknown';
+		const chosen = (['amd64', 'arm64'] as const).filter((a) => builders![`server_${a}`]).map((a) => `${builders![`server_${a}`]} for ${a}`);
+		return chosen.length ? `${chosen.join(', ')}; otherwise this server` : 'This server';
+	});
+
+	async function loadHook() {
+		if (!ciOffered || !can('image_hooks.get')) return;
+		const ref = ctx.ref;
+		try {
+			const out = await runAction<ImageHook>('image_hooks.get', { service: ref });
+			if (ctx.ref !== ref) return;
+			hook = out;
+			if (out.exists) ci = true;
+		} catch {
+			/* the button still opens the steps, which say when the hook cannot be read */
+		}
+	}
+
+	async function closeSteps(build: boolean) {
+		ci = ciAsked = false;
+		if (build && !git) editing = true;
+		await tick();
+		document.getElementById(build && !git ? 'c-source-title' : 'open-ci')?.focus();
+	}
+
+	/** The form takes the place of the button, and Cancel gives it back: focus goes with each. */
+	async function showSource(open: boolean) {
+		editing = open;
+		await tick();
+		document.getElementById(open ? 'gs-repo' : 'edit-git')?.focus();
+	}
 
 	async function loadBuilds() {
 		ctrl?.abort();
@@ -95,17 +146,38 @@
 			if (msg !== undefined && ctx.ref === ref) buildsError = msg;
 		}
 	}
+	async function loadBuilders() {
+		try {
+			builders = await runAction<{ server_amd64: string; server_arm64: string }>('builds.settings_get');
+		} catch {
+			builders = null; // said as unknown
+		}
+	}
 	async function loadChoices() {
 		// What the form offers: a convenience. Without them the form still opens and the server checks.
+		if (!can('services.set_git_source')) return;
 		const [t, g] = await Promise.allSettled([listGitTokens(), getGithubStatus()]);
 		if (t.status === 'fulfilled') tokens = t.value;
 		if (g.status === 'fulfilled') github = g.value;
 	}
+	// serverdock.toml: the Dockerfile it names wins over the one saved here. Only an administrator may read it.
+	let config: ConfigFile | undefined = $state();
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb));
-		ctx.extraRefresh = () => void loadBuilds();
+		if (isAdmin())
+			void getConfigFile(ctx.ref).then(
+				(c) => (config = c),
+				() => undefined
+			);
+		setStepUpHandler((why = stepWhy, verb = stepVerb) => stepUp!.ask(why, verb));
+		ctx.extraRefresh = () => {
+			void loadBuilds();
+			void ciSteps?.load();
+			if (isAdmin()) void loadBuilders();
+		};
+		void loadHook();
 		void loadBuilds();
 		void loadChoices();
+		if (isAdmin()) void loadBuilders();
 		return () => {
 			ctx.extraRefresh = undefined;
 			setStepUpHandler(undefined);
@@ -141,11 +213,11 @@
 			const was = !!git;
 			stepWhy = `to change the git source of ${ref}`;
 			stepVerb = 'Save source';
-			await withStepUp(() => runAction('services.set_git_source', { service: ref, git: input }));
+			const out = await withStepUp(() => runAction<{ notice?: string }>('services.set_git_source', { service: ref, git: input }));
 			if (ctx.ref !== ref) return undefined;
 			editing = false;
 			await ctx.load(false);
-			ctx.say(was ? 'Git source saved. It applies to the next build.' : 'Git source saved. This service now builds from git: use Build now to start the first build.');
+			ctx.say(overriddenNotice(out.notice) || (was ? 'Git source saved. It applies to the next build.' : 'Git source saved. This service now builds from git: use Build now to start the first build.'));
 			await tick();
 			document.getElementById('edit-git')?.focus();
 			return undefined;
@@ -156,7 +228,7 @@
 				if (ctx.ref === ref) await ctx.fail(e);
 				return undefined;
 			}
-			return `Not saved: ${mutationMessage(e)}`;
+			return notDone('Not saved: ', e);
 		} finally {
 			saving = false;
 			end();
@@ -169,7 +241,7 @@
 		const end = ctx.begin('Build request sent, waiting for the answer…');
 		if (!end) return;
 		try {
-			const out = await runAction<StartedBuild>('builds.start', { service: ref });
+			const out = await withStepUp(() => runAction<StartedBuild>('builds.start', { service: ref }), `to build and deploy ${ref}`, 'Build and deploy');
 			if (ctx.ref !== ref) return;
 			await loadBuilds();
 			ctx.say(out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}.` : `Build #${out.build} queued. It runs in the background: its log is below.`);
@@ -226,19 +298,20 @@
 			},
 			async (image) => {
 				try {
-					await runAction('services.set_source', { service: ref, image_ref: image });
+					await withStepUp(() => runAction('services.set_source', { service: ref, image_ref: image }), `to switch ${ref} to another image`, 'Switch');
 					if (ctx.ref === ref) {
 						await ctx.load(false);
 						ctx.say(`${ref} now deploys ${image}. Use Deploy to run it.`);
 					}
 					return undefined;
 				} catch (e) {
+					if (e instanceof Cancelled) return { note: 'No code was entered, so nothing was switched.' };
 					if (!(e instanceof ApiError) || e.status === 401) {
 						if (ctx.ref === ref) await ctx.fail(e);
 						return undefined;
 					}
 					const msg = mutationMessage(e);
-					if (closed && ctx.ref === ref) await ctx.alert(`Not switched: ${msg}`);
+					if (closed && ctx.ref === ref) await ctx.alert(notDone('Not switched: ', e));
 					return msg;
 				}
 			}
@@ -255,47 +328,95 @@
 
 <div class="stack"><Card landmark={false} id="c-source" title="Source" subpage testid="card-source">
 	{#if editing}
-		<GitSourceForm initial={git} {tokens} {github} busy={saving} confirm={git ? 'Save source' : 'Save and build from git'} onsave={saveGit} oncancel={() => (editing = false)} />
+		<GitSourceForm initial={git} {tokens} {github} busy={saving} confirm={git ? 'Save source' : 'Save and build from git'} onsave={saveGit} oncancel={() => showSource(false)} dockerfileMark={mark(config, 'build.dockerfile')} railpack={!svc.static || svc.static.dir.startsWith('/')} />
 	{:else if git}
 		<dl class="kv wide">
 			<dt>Repository</dt>
 			<dd><code data-testid="git-repo">{git.repo_url}</code></dd>
 			<dt>Branch</dt>
 			<dd><code>{git.branch}</code></dd>
-			<dt>Dockerfile</dt>
-			<dd><code>{git.dockerfile}</code></dd>
+			{#if git.method === 'railpack'}
+				<dt>Build with</dt>
+				<dd data-testid="git-method">Railpack (no Dockerfile needed)</dd>
+			{:else}
+				<dt>Dockerfile</dt>
+				<dd><code>{git.dockerfile}</code>{#if mark(config, 'build.dockerfile')}<br />{mark(config, 'build.dockerfile')}{/if}</dd>
+			{/if}
+			<!-- A member may not read the setting. -->
+			{#if isAdmin()}
+				<dt>Builds run on</dt>
+				<dd data-testid="builds-run-on">{runsOn} (<a href="/settings/builds">Settings, Builds</a>)</dd>
+			{/if}
 			<dt>Context</dt>
 			<dd>{git.context_dir ? git.context_dir : 'The repository root'}</dd>
 			<dt>Access</dt>
 			<dd>{git.kind === 'github' ? `The GitHub App${git.github_repo ? ` (${git.github_repo})` : ''}` : git.credential ? `Git token ${git.credential}` : 'Public repository, no sign-in'}</dd>
+			{#if git.status_provider}
+				<dt>Commit statuses</dt>
+				<dd data-testid="git-statuses">{git.status_provider === 'gitlab' ? 'GitLab' : git.status_provider === 'gitea' ? 'Gitea or Forgejo' : 'Bitbucket Cloud'}, with token {git.status_credential}</dd>
+			{/if}
 			<dt>Automatic builds</dt>
 			<dd data-testid="git-auto"><span aria-hidden="true">{git.auto_deploy ? '●' : '○'}</span> {git.auto_deploy ? 'On' : 'Off'}</dd>
 		</dl>
 		{#if git.token_lost}
-			<p class="warn" data-testid="token-lost"><StatusIcon name="error" /> The stored token was lost with the master key, so builds fail. Save the token again in <a href="/settings/builds">Settings, Builds</a>.</p>
+			<p class="warn" data-testid="token-lost"><StatusIcon name="error" /> The stored token was lost with the master key, so builds fail. {#if isAdmin()}Save the token again in <a href="/settings/builds">Settings, Builds</a>.{:else}An administrator has to save the token again.{/if}</p>
 		{/if}
-		<div class="actions">
-			<button type="button" id="edit-git" onclick={() => (editing = true)}>Edit source</button>
-			<button type="button" onclick={toImage}>Switch to an image</button>
-		</div>
-		<p class="hint">Switching to an image stops building from git; the next deploy pulls the image you name.</p>
+		{#if git.status_token_lost}
+			<p class="warn"><StatusIcon name="error" /> The status token was lost with the master key, so no commit status is sent. {#if isAdmin()}Save the token again in <a href="/settings/builds">Settings, Builds</a>.{:else}An administrator has to save the token again.{/if}</p>
+		{/if}
+		{#if isAdmin()}
+			<div class="actions">
+				<button type="button" id="edit-git" onclick={() => showSource(true)}>Edit source</button>
+				<button type="button" onclick={toImage}>Switch to an image</button>
+				{#if ciOffered && !ci}<button type="button" id="open-ci" onclick={() => (ci = ciAsked = true)}>Build in GitHub Actions</button>{/if}
+			</div>
+			<p class="hint">Switching to an image stops building from git; the next deploy pulls the image you name.</p>
+		{:else}
+			<p class="hint">Changing the source and its webhook needs an administrator.</p>
+		{/if}
 	{:else}
 		<div data-testid="source-empty">
-			<p>This service deploys the image <code>{svc.image_ref}</code>.</p>
-			<p class="hint">To build from a Dockerfile in a git repository instead, add a git source. A push or a webhook call can then build and deploy it.</p>
-			<div class="actions">
-				<button type="button" id="edit-git" class="primary" onclick={() => (editing = true)}>Build from a git repository</button>
-			</div>
+			{#if uploaded}
+				<p>This app is built here from a folder sent with <code>serverdock up</code>. To deploy new code, run <code>serverdock up</code> again in that folder.</p>
+			{:else}
+				<p>This service deploys the image <code>{svc.image_ref}</code>.</p>
+				{#if hook?.exists}<p data-testid="source-ci">A deploy hook for GitHub Actions is set up: see below.</p>{/if}
+			{/if}
+			{#if isAdmin()}
+				<p class="hint">To build from a Dockerfile in a git repository instead, add a git source. A push or a webhook call can then build and deploy it.</p>
+				<div class="actions">
+					<button type="button" id="edit-git" class="primary" onclick={() => showSource(true)}>Build from a git repository</button>
+					{#if ciOffered && !ci}<button type="button" id="open-ci" onclick={() => (ci = ciAsked = true)}>Build in GitHub Actions</button>{/if}
+				</div>
+			{:else}
+				<p class="hint">Building from a git repository instead needs an administrator to add the source.</p>
+			{/if}
 			<p><a href={BUILDS_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about git builds (opens GitHub)</a></p>
 		</div>
 	{/if}
 </Card></div>
 
-{#if git}
+{#if ci}
+	<div class="stack">
+		{#await import('../../../../../../../lib/CiDeploy.svelte')}
+			<p class="note">Loading the steps…</p>
+		{:then { default: CiDeploy }}
+			{#key ctx.ref}
+				<CiDeploy bind:this={ciSteps} {ctx} focus={ciAsked} initial={hook} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} onhook={(exists) => (hook = hook && { ...hook, exists })} onclose={(build) => void closeSteps(build)} />
+			{/key}
+		{:catch}
+			<p class="note" role="alert">The steps could not be loaded. Reload the page.</p>
+		{/await}
+	</div>
+{/if}
+
+{#if git || uploaded}
 	<div class="stack"><Card landmark={false} id="c-builds" title="Builds" testid="card-builds">
 		{#snippet actions()}
-			<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>
+			{#if git && !folder && !ctx.noStart}<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>{/if}
 		{/snippet}
+		{#if folder}<p class="hint">{FOLDER_REASON}</p>{/if}
+		{#if ctx.changeRefusal}<p class="hint" data-testid="moved-reason">{ctx.changeRefusal}</p>{/if}
 		{#if buildsError}
 			<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the builds. {buildsError}</p>
 			<p><button type="button" onclick={() => void loadBuilds()}>Try again</button></p>
@@ -304,7 +425,7 @@
 		{:else if builds.length === 0}
 			<div data-testid="builds-empty">
 				<p>No build has run yet.</p>
-				<p class="hint">Build now builds the newest commit of <code>{git.branch}</code> and deploys it when it succeeds.</p>
+				{#if !git}<p class="hint">Run <code>serverdock up</code> in the app's folder to build and deploy it.</p>{:else if !folder}<p class="hint">Build now builds the newest commit of <code>{git.branch}</code> and deploys it when it succeeds.</p>{/if}
 				<p><a href={BUILDS_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about git builds (opens GitHub)</a></p>
 			</div>
 		{:else}
@@ -315,6 +436,8 @@
 					{:else if key === 'state'}
 						{@const s = buildState(b.status)}
 						<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={tone(b.status)} class="build-state" />
+					{:else if key === 'commit' && b.source === 'upload'}
+						Uploaded folder
 					{:else if key === 'commit'}
 						{@const href = commitURL(git?.repo_url, b.commit)}
 						{#if href}<a {href} target="_blank" rel="noopener noreferrer"><code>{shortCommit(b.commit)}</code><span class="sr"> (opens GitHub)</span></a>{:else if shortCommit(b.commit)}<code>{shortCommit(b.commit)}</code>{:else}<span class="muted"><span aria-hidden="true">◌</span> Not fetched</span>{/if}
@@ -341,17 +464,35 @@
 					<dl class="kv wide">
 						<dt>State</dt>
 						<dd><Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={tone(b.status)} class="build-state" />{#if buildUnfinished(b.status) && stageWord(b.stage)}{' '}<span class="muted">· {stageWord(b.stage)}</span>{/if}</dd>
-						<dt>Branch</dt>
-						<dd><code>{b.ref}</code></dd>
-						<dt>Commit</dt>
-						<dd>{#if b.commit}<code>{b.commit}</code>{:else}<span aria-hidden="true">◌</span> Not fetched{/if}</dd>
+						{#if b.source === 'upload'}
+							<dt>Source</dt>
+							<dd>Uploaded folder</dd>
+						{:else}
+							<dt>Branch</dt>
+							<dd><code>{b.ref}</code></dd>
+							<dt>Commit</dt>
+							<dd>{#if b.commit}<code>{b.commit}</code>{:else}<span aria-hidden="true">◌</span> Not fetched{/if}</dd>
+						{/if}
+						{#if b.method}
+							<dt>Built with</dt>
+							<dd data-testid="built-with">{b.method === 'railpack' ? 'Railpack' : 'Dockerfile'}</dd>
+						{/if}
+						{#if b.builder}
+							<dt>{b.status === 'succeeded' ? 'Built on' : 'Sent to'}</dt>
+							<dd>{b.builder} (builder server)</dd>
+						{/if}
 						<dt>Started</dt>
 						<dd>{b.started_at ? absolute(b.started_at) : 'Not started'}</dd>
 						<dt>Finished</dt>
 						<dd>{b.finished_at ? absolute(b.finished_at) : buildUnfinished(b.status) ? 'Not finished' : 'Unknown'}</dd>
 					</dl>
+					{#if b.status === 'queued' && detail.waits_for_build}
+						{@const ahead = detail.waits_for_build}
+						<p data-testid="waits-for-build">Waits for <a href="/services/{ahead.service.split('/').map(encodeURIComponent).join('/')}/builds">build #{ahead.build} of {ahead.service}</a>, which can be cancelled there.</p>
+					{/if}
 					{#if b.status === 'failed' || b.status === 'cancelled' || b.status === 'superseded'}
 						<p class="warn" data-testid="build-reason"><StatusIcon name="error" /> {b.reason || (b.status === 'failed' ? 'The build failed. The log below may say why.' : `The build was ${s.word.toLowerCase()}.`)}</p>
+						{#if b.source === 'upload'}<p>The uploaded files are not kept. Run <code>serverdock up</code> again to try once more.</p>{/if}
 					{/if}
 					{#if b.deploy}<p>It queued <a href={deployPath(ctx.project, ctx.name, b.deploy)}>deploy #{b.deploy}</a>.</p>{/if}
 					{#if detail.cancellable}
@@ -363,10 +504,22 @@
 		{/if}
 	</Card></div>
 
-	<div class="stack"><WebhookCard {ctx} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} /></div>
+	{#if git && isAdmin()}<div class="stack"><WebhookCard {ctx} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} /></div>{/if}
 {/if}
 
 <style>
+	/* A build's reason may name a long key of serverdock.toml. */
+	[data-testid='build-reason'] {
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
+	/* On a phone, label over value: twice the text otherwise leaves the value a few characters wide. */
+	@media (max-width: 25rem) {
+		.kv.wide {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0.25rem;
+		}
+	}
 	.detail {
 		margin-top: 1.25rem;
 		padding-top: 0.5rem;

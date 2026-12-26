@@ -56,7 +56,7 @@ test.describe('Domains list', () => {
 		await page.getByRole('button', { name: 'Refresh' }).last().click();
 		await expect(page.getByTestId('domains-unknown')).toHaveCount(0);
 		await expect(alerts(page)).toHaveCount(0); // the alert that said the load failed is gone
-		await expect(page.getByRole('status').first()).toContainText('Status is up to date.');
+		await expect(page.getByRole('status').filter({ hasText: 'Status is up to date.' })).toBeVisible();
 	});
 
 	test('a failed first load focuses the alert; Try again recovers and clears it', async ({ page, server, admin, allow5xx }) => {
@@ -125,7 +125,7 @@ test.describe('Settings > Panel address', () => {
 		await page.getByRole('button', { name: 'Refresh' }).click();
 		await expect(page.getByTestId('domains-unknown')).toHaveCount(0);
 		await expect(alerts(page)).toHaveCount(0);
-		await expect(page.getByRole('status').first()).toContainText('Status is up to date.');
+		await expect(page.getByRole('status').filter({ hasText: 'Status is up to date.' })).toBeVisible();
 	});
 
 	test('a failed first load focuses the alert; Try again recovers and clears it', async ({ page, server, admin, allow5xx }) => {

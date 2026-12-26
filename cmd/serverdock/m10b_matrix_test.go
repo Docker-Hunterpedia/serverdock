@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -72,6 +73,7 @@ var m10bMatrix = []m10bRow{
 // "the same state as X" holds because no op runs between the two points (checked against the code when
 // the list was made); if one stops holding, add a row instead.
 var m10bExcluded = []struct{ Strategy, Point, Reason string }{
+	{"both", "upload_claim:before", "not a stage of a deploy: a request on the control plane, plan 0044; TestKillNineDuringAnUpload kills there"},
 	{"both", "pull:after", "the same state as check:before (rundeploy.go, adjacent)"},
 	{"both", "check:after", "the same state as the next point (maintenance:before for stop-first, start:before for blue-green); no op between them"},
 	{"stop_first", "maintenance:after", "the same state as stop_old_first:before (adjacent)"},
@@ -84,6 +86,22 @@ var m10bExcluded = []struct{ Strategy, Point, Reason string }{
 	{"blue_green", "maintenance:after", "not reached by blue-green"},
 	{"blue_green", "stop_old_first:before", "not reached by blue-green"},
 	{"blue_green", "stop_old_first:after", "not reached by blue-green"},
+	// Plan 0037: reached only by an app that has a command around its deploys. A command waits in the
+	// agent like a pull does, and its own tests cover a lost connection and an interrupted run.
+	{"both", "before_deploy:before", "the same state as check:after: nothing was started or stopped yet"},
+	{"both", "before_deploy:after", "the same state as the next point (maintenance:before or start:before); no op between them"},
+	{"both", "data_commit:after", "only a deploy that switches a database's data reaches it, on the control plane's own server; TestIntegrationUpgradeKillNine kills there"},
+	{"both", "after_deploy:before", "after the commit: whatever happens is a warning on a deploy that succeeded"},
+	{"both", "after_deploy:after", "after the job's last op, as stop_old:after"},
+	// Plan 0043: only a static site's deploy publishes files. It has its own run with the
+	// real binary (TestKillNineStaticSite).
+	{"both", "extract:before", "reached only by a static site: TestKillNineStaticSite"},
+	{"both", "extract:after", "reached only by a static site: TestKillNineStaticSite"},
+	// Plan 0046: only a move reaches these; its own kill tests (move_killnine_integration_test.go) pause and kill there.
+	{"both", "move_held:after", "reached only by a move: TestIntegrationMoveKillNine kills there"},
+	{"both", "move_stopped:before", "reached only by a move: TestIntegrationMoveKillNine kills there"},
+	{"both", "move_stopped:after", "reached only by a move: TestIntegrationMoveKillNine kills there"},
+	{"both", "move_dns:before", "reached only by a move: TestIntegrationMoveKillNineDomains kills there"},
 	{"stop_first", "drain:before", "not reached by stop-first (as in stopFirstKillStages); if the code reaches it, add a row"},
 }
 
@@ -174,7 +192,7 @@ func TestM10bMatrixCoversEveryPausePoint(t *testing.T) {
 
 var m10bTests = []string{
 	"TestIntegrationRemoteDeployAndDomain", "TestIntegrationAgentKillNineMatrix", "TestIntegrationRemoteServesWithoutHub",
-	"TestIntegrationTwoInstancesOnOneHost", "TestIntegrationRevokeStopsTheNextOp",
+	"TestIntegrationTwoInstancesOnOneHost", "TestIntegrationRevokeStopsTheNextOp", "TestIntegrationRemoteVolumes",
 }
 
 // ciJob returns the text of one job of ci.yml: from its header to the next job's.
@@ -191,7 +209,7 @@ func ciJob(t *testing.T, ci, name string) string {
 	return rest
 }
 
-// TestM10bSuiteIsListedInCI: the CI jobs run the five tests by name with -v, require their prerequisites, check
+// TestM10bSuiteIsListedInCI: the CI jobs run the six tests by name with -v, require their prerequisites, check
 // the PASS lines (no skip, no fail, the exact row count), keep the images digest-pinned, and set no test hook.
 func TestM10bSuiteIsListedInCI(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
@@ -224,7 +242,7 @@ func TestM10bSuiteIsListedInCI(t *testing.T) {
 			t.Errorf("%s lacks the check %q", job, want)
 		}
 	}
-	runRE := "TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp)"
+	runRE := "TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp|RemoteVolumes)"
 	for _, job := range []string{"integration", "integration-rc"} {
 		block := ciJob(t, ci, job)
 		for _, want := range []string{"-run '^" + runRE + "$'", "go test -race -tags integration", " -v", `SD_M10B_REQUIRED: "1"`, `SD_PEBBLE_REQUIRED: "1"`, "tee m10b.log", "SD_TEST_REMOTE_APP_IMAGE"} {
@@ -244,8 +262,9 @@ func TestM10bSuiteIsListedInCI(t *testing.T) {
 			pinned(job, block, env)
 		}
 	}
-	if m := regexp.MustCompile(`(?m)^    timeout-minutes: (\d+)`).FindStringSubmatch(ciJob(t, ci, "integration")); m == nil || m[1] != "50" {
-		t.Errorf("the integration job's timeout is not 50 minutes: %v", m)
+	// 50 for the M10b suite (plan 0036), and 15 for the volume, worker and backup tests added since.
+	if m := regexp.MustCompile(`(?m)^    timeout-minutes: (\d+)`).FindStringSubmatch(ciJob(t, ci, "integration")); m == nil || m[1] != "65" {
+		t.Errorf("the integration job's timeout is not 65 minutes: %v", m)
 	}
 	full := ciJob(t, ci, "integration-m10b-full")
 	if m := regexp.MustCompile(`(?m)^    if: (.*)$`).FindStringSubmatch(full); m == nil ||
@@ -260,5 +279,80 @@ func TestM10bSuiteIsListedInCI(t *testing.T) {
 	checkLine("integration-m10b-full", full, strconv.Itoa(len(m10bMatrix)), []string{"TestIntegrationAgentKillNineMatrix"})
 	for _, env := range []string{"REGISTRY_IMAGE", "PEBBLE_IMAGE", "CHALLTESTSRV_IMAGE"} {
 		pinned("integration-m10b-full", full, env)
+	}
+}
+
+// renewalTests are the real-program tests of certificate renewal and re-key (plan 0046 E1 to E5).
+var renewalTests = []string{
+	"TestIntegrationAgentRenews", "TestIntegrationRenewKillNine", "TestIntegrationRenewHubRestored",
+	"TestIntegrationTwoAgentsOneIdentity", "TestIntegrationRekeyResumeRealProgram",
+}
+
+// TestRenewalSuiteIsListedInCI: the integration job runs the five by name, requires their
+// prerequisites and checks a PASS line for each, between the M10b check and the daemon restart.
+func TestRenewalSuiteIsListedInCI(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := ciJob(t, string(b), "integration")
+	const title = "- name: the certificate renewal and re-key tests (plan 0046)"
+	i := strings.Index(block, title)
+	after, before := strings.Index(block, "the M10b tests passed (not skipped)"), strings.Index(block, "Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)")
+	if i < 0 || after < 0 || before < 0 || i < after || i > before {
+		t.Fatalf("the step is missing or out of place (M10b check %d, step %d, daemon restart %d)", after, i, before)
+	}
+	step := block[i+len(title):]
+	if j := strings.Index(step, "\n      - "); j >= 0 {
+		step = step[:j]
+	}
+	for _, want := range []string{
+		`SD_M10B_REQUIRED: "1"`, `SD_PEBBLE_REQUIRED: "1"`, `PEBBLE_VA_NOSLEEP: "1"`, `PEBBLE_WFE_NONCEREJECT: "0"`,
+		"go test -race -tags integration", " -v", "-timeout 20m", "tee renewal.log", `status="${PIPESTATUS[0]}"`, `exit "$status"`,
+		"-run '^TestIntegration(AgentRenews|RenewKillNine|RenewHubRestored|TwoAgentsOneIdentity|RekeyResumeRealProgram)$'",
+		".github/scripts/pass-check.sh renewal.log " + strings.Join(renewalTests, " "),
+	} {
+		if !strings.Contains(step, want) {
+			t.Errorf("the step lacks %q", want)
+		}
+	}
+	rest := block[i:before]
+	for _, want := range []string{"- name: upload the renewal log", "if: always()", "name: renewal-log", "path: renewal.log"} {
+		if !strings.Contains(rest, want) {
+			t.Errorf("the log of the step is not uploaded: %q is missing", want)
+		}
+	}
+}
+
+// TestPassCheckScript: a run counts only when each named test passed and nothing was skipped.
+func TestPassCheckScript(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("no bash")
+	}
+	const one, two = "--- PASS: TestOne (1.00s)\n", "--- PASS: TestTwo (2.00s)\n"
+	for name, c := range map[string]struct {
+		log   string
+		names []string
+		ok    bool
+	}{
+		"both passed":        {one + two + "PASS\n", []string{"TestOne", "TestTwo"}, true},
+		"one did not run":    {one + "PASS\n", []string{"TestOne", "TestTwo"}, false},
+		"a skip":             {one + "--- SKIP: TestTwo (0.00s)\n", []string{"TestOne", "TestTwo"}, false},
+		"a skipped subtest":  {one + "    --- SKIP: TestOne/x (0.00s)\n", []string{"TestOne"}, false},
+		"another test fails": {one + "--- FAIL: TestTwo (0.00s)\n", []string{"TestOne"}, false},
+		"only a longer name": {"--- PASS: TestOneMore (1.00s)\n", []string{"TestOne"}, false},
+		"no names":           {one, nil, false},
+		"an empty log":       {"", []string{"TestOne"}, false},
+	} {
+		log := filepath.Join(t.TempDir(), "test.log")
+		if err := os.WriteFile(log, []byte(c.log), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(filepath.Join("..", "..", ".github", "scripts", "pass-check.sh"), append([]string{log}, c.names...)...)
+		cmd.Env = append(os.Environ(), "GITHUB_STEP_SUMMARY=")
+		out, err := cmd.CombinedOutput()
+		if (err == nil) != c.ok {
+			t.Errorf("%s: ok %v (%v), want %v:\n%s", name, err == nil, err, c.ok, out)
+		}
 	}
 }

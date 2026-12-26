@@ -1,10 +1,12 @@
 <script lang="ts">
-	// Databases (plan 0008): the one-click Postgres, MySQL and Redis services, and a button to create one (/databases/new).
+	// Databases (plan 0008): the database services, and a button to create one (/databases/new).
 	// A database is an ordinary service; its password lives in a secret variable and is never shown here.
+	import { isAdmin } from '../../../lib/me.svelte';
 	import { onDestroy, onMount } from 'svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import Card from '../../../lib/Card.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
+	import StatusIcon from '../../../lib/StatusIcon.svelte';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import { DATABASES_DOCS_URL, engineLabel, listDatabases, scheduleWords, type Database } from '../../../lib/databases';
 	import { loadErrorMessage } from '../../../lib/services';
@@ -37,10 +39,11 @@
 
 <div class="head">
 	<div>
+		<p class="eyebrow">Projects</p>
 		<PageHeading>Databases</PageHeading>
-		<p class="sub">PostgreSQL, MySQL and Redis as services, with encrypted backups to S3 · times are UTC</p>
+		<p class="sub">Databases as services, with encrypted backups · times are UTC</p>
 	</div>
-	<div class="actions"><a class="primary" href="/databases/new">New database</a></div>
+	{#if isAdmin()}<div class="actions"><a class="primary" href="/databases/new">New database</a></div>{/if}
 </div>
 
 <Alerts error={loadError} />
@@ -50,7 +53,7 @@
 		{#if dbs === undefined && !loadError}
 			<p>Loading…</p>
 		{:else if dbs && dbs.length === 0}
-			<p>No databases yet. Create one with New database; other services of the same project reach it by its name.</p>
+			<p>No databases yet. {isAdmin() ? 'Create one with New database' : 'An administrator can create one'}; other services of the same project reach it by its name.</p>
 			<p><a href={DATABASES_DOCS_URL} target="_blank" rel="noopener noreferrer">Read how databases and backups work (opens GitHub)</a></p>
 		{:else if dbs}
 			<ResponsiveTable
@@ -72,6 +75,7 @@
 						<a href="/databases/{d.service}">{d.service}</a>
 					{:else if key === 'engine'}
 						{engineLabel(d.engine)}
+						{#if d.problem}<p class="small problem"><StatusIcon name="error" /> {d.problem}</p>{/if}
 					{:else if key === 'host'}
 						<code>{d.host}:{d.port}</code>
 					{:else}

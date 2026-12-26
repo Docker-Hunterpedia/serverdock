@@ -217,14 +217,14 @@ func TestTokensCannotWriteAccess(t *testing.T) {
 		if name == "access.set" {
 			raw = set
 		}
-		for _, a := range []actions.Actor{actions.TokenActor("1", actions.ScopeAdmin), actions.MCPActor("1")} {
+		for _, a := range []actions.Actor{actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin), actions.MCPActor("1", actions.RoleAdmin)} {
 			if _, err := reg.Invoke(ctx, a, name, raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
 				t.Errorf("%s by %s: %v", name, a.Kind(), err)
 			}
 		}
 	}
 	// shield.status is a plain read that tokens and MCP may run; it carries no address.
-	res, err := reg.Invoke(ctx, actions.MCPActor("1"), "shield.status", json.RawMessage(`{}`), actions.Options{})
+	res, err := reg.Invoke(ctx, actions.MCPActor("1", actions.RoleAdmin), "shield.status", json.RawMessage(`{}`), actions.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,11 +233,11 @@ func TestTokensCannotWriteAccess(t *testing.T) {
 		t.Fatalf("shield.status carries an address: %s", b)
 	}
 	// A user needs fresh two-factor for the writes.
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Time{}).WithPeer(netip.MustParseAddr("203.0.113.7"))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}).WithPeer(netip.MustParseAddr("203.0.113.7"))
 	if _, err := reg.Invoke(ctx, stale, "access.set", set, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("stale 2FA: %v", err)
 	}
-	fresh := actions.UserActor("1", actions.ScopeAdmin, r.clk.now().Add(time.Minute))
+	fresh := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, r.clk.now().Add(time.Minute))
 	// The requester's own address must be on the list; behind Cloudflare it is refused.
 	if _, err := reg.Invoke(ctx, fresh.WithPeer(netip.MustParseAddr("198.51.100.9")), "access.set", set, actions.Options{}); !errors.Is(err, actions.ErrConflict) {
 		t.Fatalf("requester not on list: %v", err)

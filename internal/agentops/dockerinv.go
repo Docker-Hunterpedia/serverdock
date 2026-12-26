@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -19,6 +20,14 @@ type InventoryResult struct {
 	Images     dockerapi.InvList[dockerapi.InvImage]     `json:"images"`
 	Volumes    dockerapi.InvList[dockerapi.InvVolume]    `json:"volumes"`
 	Networks   dockerapi.InvList[dockerapi.InvNetwork]   `json:"networks"`
+	// Plan 0046 C: an enrolled server's mode and its own image list, only when asked for.
+	Mode      string   `json:"mode,omitempty"`
+	OwnImages []string `json:"own_images,omitempty"`
+}
+
+// InventoryArgs is the docker_inventory arguments.
+type InventoryArgs struct {
+	WantMode bool `json:"want_mode,omitempty"`
 }
 
 func readList[T any](ctx context.Context, f func(context.Context) (dockerapi.InvList[T], error)) (dockerapi.InvList[T], error) {
@@ -29,17 +38,22 @@ func readList[T any](ctx context.Context, f func(context.Context) (dockerapi.Inv
 	return l, nil
 }
 
+func where[T any](list func(context.Context, func(*T) bool) (dockerapi.InvList[T], error), keep func(*T) bool) func(context.Context) (dockerapi.InvList[T], error) {
+	return func(ctx context.Context) (dockerapi.InvList[T], error) { return list(ctx, keep) }
+}
+
 func (h *handlers) dockerInventory(ctx context.Context, raw json.RawMessage, _ *agent.Out) (any, error) {
-	var a Empty
+	var a InventoryArgs
 	if err := decode(raw, &a); err != nil {
 		return nil, err
 	}
 	var res InventoryResult
 	var errs [4]error
-	res.Containers, errs[0] = readList(ctx, h.Docker.ContainerListAll)
-	res.Images, errs[1] = readList(ctx, h.Docker.ImageListShared)
-	res.Volumes, errs[2] = readList(ctx, h.Docker.VolumeListAll)
-	res.Networks, errs[3] = readList(ctx, h.Docker.NetworkListAll)
+	f := h.ownCut()
+	res.Containers, errs[0] = readList(ctx, where(h.Docker.ContainerListWhere, f.container))
+	res.Images, errs[1] = readList(ctx, where(h.Docker.ImageListWhere, f.image))
+	res.Volumes, errs[2] = readList(ctx, where(h.Docker.VolumeListWhere, f.volume))
+	res.Networks, errs[3] = readList(ctx, where(h.Docker.NetworkListWhere, f.network))
 	if err := ctx.Err(); err != nil {
 		return nil, h.fail(ctx, agent.OpDockerInventory, err)
 	}
@@ -65,8 +79,27 @@ func (h *handlers) dockerInventory(ctx context.Context, raw json.RawMessage, _ *
 // must not be negative (the "unknown" marks excepted), the lists must be within their
 // caps, and text is cleaned again. Anything else is a bad reply.
 func (c *Client) Inventory(ctx context.Context) (InventoryResult, error) {
+	return c.inventory(ctx, InventoryArgs{})
+}
+
+// InventoryWithMode is Inventory of an enrolled server: it also says what the server's root
+// lets the panel see and remove, and which images the agent brought.
+func (c *Client) InventoryWithMode(ctx context.Context) (InventoryResult, error) {
+	r, err := c.inventory(ctx, InventoryArgs{WantMode: true})
+	switch {
+	case err != nil:
+		return InventoryResult{}, err
+	case r.Mode != DockerPageOwn && r.Mode != DockerPageView && r.Mode != DockerPageClean:
+		return InventoryResult{}, bad(agent.OpDockerInventory, "mode")
+	case len(r.OwnImages) > maxPulled+maxBuilt || slices.ContainsFunc(r.OwnImages, func(id string) bool { return !okImageID(id) }):
+		return InventoryResult{}, bad(agent.OpDockerInventory, "own images")
+	}
+	return r, nil
+}
+
+func (c *Client) inventory(ctx context.Context, a InventoryArgs) (InventoryResult, error) {
 	var r InventoryResult
-	if err := c.call(ctx, agent.OpDockerInventory, Empty{}, &r, nil); err != nil {
+	if err := c.call(ctx, agent.OpDockerInventory, a, &r, nil); err != nil {
 		return InventoryResult{}, err
 	}
 	if err := checkInventory(&r); err != nil {
@@ -88,7 +121,7 @@ func isHex(s string, n int) bool {
 }
 
 // sdLabelKeys are the only serverdock.* labels the control plane reads.
-var sdLabelKeys = []string{LabelManaged, LabelInstance, LabelProject, LabelService, "serverdock.builder", "serverdock.builder.config"}
+var sdLabelKeys = []string{LabelManaged, LabelInstance, LabelProject, LabelService, "serverdock.builder", "serverdock.builder.config", "serverdock.tunnel"}
 
 func cleanSD(f *dockerapi.SDFacts) {
 	if len(f.Labels) == 0 {

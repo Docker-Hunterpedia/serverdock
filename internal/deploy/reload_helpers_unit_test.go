@@ -59,16 +59,28 @@ func TestLoadCounterWithTheRealApplier(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The proxy refuses port 0, so the ports it binds are chosen outside the range the
+	// kernel hands out: no connection of another test can be given one in between.
+	taken := map[int]bool{}
 	free := func() int {
+		for {
+			if p := lowPort(t, ""); !taken[p] {
+				taken[p] = true
+				return p
+			}
+		}
+	}
+	a := proxy.NewApplier(proxy.Config{DataDir: dir, Listen: "127.0.0.1:" + strconv.Itoa(free()), Upstream: "127.0.0.1:9",
+		Panel: &proxy.Panel{Listen: "127.0.0.1:" + strconv.Itoa(free()), CertFile: leaf.CertFile}})
+	// The two ports that are to be taken are held from here on, on ports the kernel gave.
+	take := func() (net.Listener, int) {
 		ln, err := net.Listen("tcp", ":0")
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer ln.Close()
-		return ln.Addr().(*net.TCPAddr).Port
+		t.Cleanup(func() { _ = ln.Close() })
+		return ln, ln.Addr().(*net.TCPAddr).Port
 	}
-	a := proxy.NewApplier(proxy.Config{DataDir: dir, Listen: "127.0.0.1:" + strconv.Itoa(free()), Upstream: "127.0.0.1:9",
-		Panel: &proxy.Panel{Listen: "127.0.0.1:" + strconv.Itoa(free()), CertFile: leaf.CertFile}})
 	c, err := startLoadCounter()
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +97,9 @@ func TestLoadCounterWithTheRealApplier(t *testing.T) {
 	if ok, failed := c.snap(); ok != 1 || failed != 0 {
 		t.Fatalf("start: %d ok, %d failed", ok, failed)
 	}
-	p1, p2, p3 := free(), free(), free()
+	_, p2 := take()
+	_, p3 := take()
+	p1 := free()
 	page := func(p int) proxy.AppRoute { return proxy.AppRoute{Port: p, Static: proxy.NotRunning()} }
 	if _, err := a.Apply(context.Background(), []proxy.AppRoute{page(p1)}, false); err != nil {
 		t.Fatal(err)
@@ -103,16 +117,6 @@ func TestLoadCounterWithTheRealApplier(t *testing.T) {
 	if ok, failed := c.snap(); ok != 2 || failed != 0 {
 		t.Fatalf("a table swap must not load: %d ok, %d failed", ok, failed)
 	}
-	ln, err := net.Listen("tcp", ":"+strconv.Itoa(p2))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	ln3, err := net.Listen("tcp", ":"+strconv.Itoa(p3))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln3.Close()
 	// Two taken ports: each failed load drops the port it names, and what is left is
 	// the served config, so it is skipped: 2 failed loads, no ok one.
 	failedPorts, err := a.Apply(context.Background(), []proxy.AppRoute{maint, page(p2), page(p3)}, false)

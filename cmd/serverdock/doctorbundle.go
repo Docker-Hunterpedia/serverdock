@@ -60,7 +60,7 @@ func (h bundleHost) source(ctx context.Context, rep *checks.Report) bundle.Sourc
 		s.Unit = string(b)
 		unitExists = true
 		// Verbatim only when it is exactly the unit ServerDock writes.
-		if m := unitGroupRe.FindStringSubmatch(s.Unit); m != nil {
+		if m := unitGroupRe().FindStringSubmatch(s.Unit); m != nil {
 			s.UnitStock = s.Unit == unitText(m[1])
 		}
 	}

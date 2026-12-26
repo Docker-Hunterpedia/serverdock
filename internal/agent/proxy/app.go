@@ -38,6 +38,33 @@ type appEntry struct {
 	body       []byte // converted once when the table is built: no per-response allocation
 	retryAfter string // "" = no header
 	upstream   string // "ip:port"
+	pool       *pool  // several containers to share requests between; nil: only upstream
+	rules      *siteRules
+	site       *SiteRef // a static site (plan 0043)
+	guardRef            // plan 0040
+}
+
+// pool is the addresses a route's requests are shared between, taken in turn. The counter
+// is in the table, so a new table starts again from the first.
+type pool struct {
+	addrs []string
+	n     atomic.Uint32
+}
+
+// newPool is nil for fewer than two addresses.
+func newPool(addrs []string) *pool {
+	if len(addrs) < 2 {
+		return nil
+	}
+	return &pool{addrs: addrs}
+}
+
+// next is where the next request goes: the entry's upstream, or the pool's next address.
+func (p *pool) next(upstream string) string {
+	if p == nil {
+		return upstream
+	}
+	return p.addrs[(p.n.Add(1)-1)%uint32(len(p.addrs))]
 }
 
 // appTable maps a public port to its entry. A table is never modified after it
@@ -59,14 +86,16 @@ var table atomic.Pointer[appTable]
 func newTable(routes []AppRoute) *appTable {
 	t := make(appTable, len(routes))
 	for _, r := range routes {
-		if r.Static != nil {
-			e := appEntry{status: r.Static.Status, body: []byte(r.Static.Body)}
+		if r.Site != nil {
+			t[r.Port] = appEntry{site: r.Site, rules: newSiteRules(r.Rules), guardRef: newGuardRef(r.Guard, r.Closed)}
+		} else if r.Static != nil {
+			e := appEntry{status: r.Static.Status, body: []byte(r.Static.Body), rules: newSiteRules(r.Rules), guardRef: newGuardRef(r.Guard, r.Closed)}
 			if r.Static.RetryAfter > 0 {
 				e.retryAfter = strconv.Itoa(r.Static.RetryAfter)
 			}
 			t[r.Port] = e
 		} else {
-			t[r.Port] = appEntry{upstream: r.Upstream}
+			t[r.Port] = appEntry{upstream: r.Upstream, pool: newPool(r.Pool), rules: newSiteRules(r.Rules), guardRef: newGuardRef(r.Guard, r.Closed)}
 		}
 	}
 	return &t
@@ -83,6 +112,9 @@ func registerAppHandler() { registerApp.Do(func() { caddy.RegisterModule(Handler
 // Host (route B of the HTTPS server, plan 0006 D2).
 type Handler struct {
 	Mode string `json:"mode,omitempty"`
+	// Tunnel marks the handler of the tunnel socket's server (plan 0041): it comes from the
+	// configuration, never from a request.
+	Tunnel bool `json:"tunnel,omitempty"`
 }
 
 // CaddyModule implements caddy.Module.
@@ -96,14 +128,49 @@ func (Handler) CaddyModule() caddy.ModuleInfo {
 // and Caddy would fail the dial by accident, which this code does not rely on.
 func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
 	if h.Mode == modeHost {
-		return serveHost(w, r, next)
+		return serveHost(w, r, next, h.Tunnel)
 	}
 	e := lookup(table.Load(), localPort(r)) // the table is loaded once per request
+	visit := Visitor(r, ClientEdge{})       // once per request; a public port is never marked
+	noteCountry(e.seen, &visit)
+	if e.app != nil {
+		return serveGuardedPort(w, r, next, e, visit)
+	}
+	return answerPort(w, r, next, e, visit)
+}
+
+// serveGuardedPort is answerPort behind the app's protection (plan 0040), as serveGuardedHost.
+func serveGuardedPort(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, e appEntry, visit Visit) (err error) {
+	w2, done := e.app.before(w, r, visit)
+	if w2 == nil {
+		if done {
+			return nil
+		}
+		return answerPort(w, r, next, e, visit)
+	}
+	finished := false
+	defer func() { w2.after(err, finished) }()
+	if !done {
+		err = answerPort(w2, r, next, e, visit)
+	}
+	finished = true
+	return err
+}
+
+// answerPort is what the public port answers with: its site rules, its page or its app.
+func answerPort(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler, e appEntry, visit Visit) error {
+	if e.rules.answer(w, r, visit) {
+		return nil
+	}
+	if e.site != nil {
+		return serveSite(w, r, *e.site, visit)
+	}
 	if e.upstream == "" {
 		writePage(w, e.status, e.body, e.retryAfter)
 		return nil
 	}
-	caddyhttp.SetVar(r.Context(), upstreamVar, e.upstream)
+	caddyhttp.SetVar(r.Context(), upstreamVar, e.pool.next(e.upstream))
+	StripForged(r, visit)
 	return next.ServeHTTP(w, r)
 }
 

@@ -2,9 +2,11 @@ package deploy
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -175,8 +177,8 @@ func (ss *ServerSync) RenewIfDue(ctx context.Context, s *hub.Session, m RenewMod
 	if t, perr := time.Parse(time.RFC3339, row.NextIssuedAt); perr == nil && now.Sub(t) < servers.RenewalGap {
 		return false, refusef("a renewal was issued at %s; it completes when %s reconnects", t.UTC().Format("2006-01-02 15:04 UTC"), name)
 	}
-	if age := now.Sub(s.Since); age < RenewStable {
-		return false, refusef("%s connected %d minutes ago: wait until it has been connected for %d minutes", name, int(age/time.Minute), int(RenewStable/time.Minute))
+	if age, stable := now.Sub(s.Since), renewStable(); age < stable {
+		return false, refusef("%s connected %d minutes ago: wait until it has been connected for %d minutes", name, int(age/time.Minute), int(stable/time.Minute))
 	}
 	rctx, cancel := context.WithTimeout(ctx, ss.renewBound())
 	defer cancel()
@@ -203,7 +205,7 @@ func (ss *ServerSync) RenewIfDue(ctx context.Context, s *hub.Session, m RenewMod
 	defer stop()
 	release, ok := ss.cfg.Resolver.TryExclusive(name)
 	if !ok {
-		return false, refusef("a deploy is running on %s", name)
+		return false, refusef("a deploy or another operation is running on %s", name)
 	}
 	defer release()
 	return true, ss.exchange(rctx, s, ops, row, m)
@@ -230,6 +232,10 @@ func (ss *ServerSync) exchange(ctx context.Context, s *hub.Session, ops *agentop
 	blk, rest := pem.Decode([]byte(csrPEM))
 	if blk == nil || blk.Type != "CERTIFICATE REQUEST" || len(strings.TrimSpace(string(rest))) != 0 {
 		return fmt.Errorf("the agent of %s sent no usable certificate request", name)
+	}
+	// A renewal replaces the key: a certificate is never issued for the one the session already holds.
+	if req, perr := x509.ParseCertificateRequest(blk.Bytes); perr == nil && s.CertKeyIs(req.RawSubjectPublicKeyInfo) {
+		return fmt.Errorf("the agent of %s asked for a certificate for the key it already has; nothing was issued", name)
 	}
 	iss, err := ss.cfg.Renew.IssueNext(ctx, name, blk.Bytes, s.Serial(), m.ActorKind, m.ActorID)
 	switch {
@@ -269,6 +275,7 @@ func (ss *ServerSync) exchange(ctx context.Context, s *hub.Session, ops *agentop
 		ss.cfg.Renew.FinishRenew(ctx, name, m.ActorKind, m.ActorID, iss.Intent, ierr)
 		return ierr
 	}
+	renewPause("renew:installed") // the agent has the certificate; its session is still open
 	ss.cfg.Renew.FinishRenew(ctx, name, m.ActorKind, m.ActorID, iss.Intent, nil)
 	ss.cfg.Log.Info("a server's certificate was renewed; its session was closed so that it connects with the new one", "server", name, "serial", iss.Cert.Serial)
 	return nil
@@ -356,6 +363,8 @@ func (ss *ServerSync) DailyServerCerts(ctx context.Context) string {
 		ss.cfg.Log.Warn("the servers could not be listed for the certificate check", "err", agent.CleanText(err.Error(), 120))
 		return ""
 	}
+	// Soonest expiry first: if the run's time ends, what is left out has the most time.
+	slices.SortStableFunc(rows, func(a, b servers.Server) int { return strings.Compare(a.CertNotAfter, b.CertNotAfter) })
 	for _, row := range rows {
 		if row.State != servers.StateEnrolled {
 			ss.resolve("server_cert_expiring:" + strings.ToLower(row.Name))

@@ -21,8 +21,7 @@ web/.svelte-kit/
 /site/dist/
 /site/.astro/
 /site/node_modules/
-/site/dist-test/
-/site/e2e/.results/
+/site/tests/.results/
 
 # Local env and secrets
 .env
@@ -55,3 +54,5 @@ bench/results/*-quick.*
 !internal/release/testdata/**/*.pem
 /serverdock
 /cmd/serverdock/serverdock
+# Compose suite cases are named after keys, and services.healthcheck.test is one.
+!internal/compose/conformance/testdata/**

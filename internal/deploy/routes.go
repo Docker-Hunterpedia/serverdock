@@ -1,12 +1,15 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,6 +18,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -62,6 +66,9 @@ type Container struct {
 	State   string // running, restarting, or Docker's word (exited, created, ...)
 	IP      string // "" when it cannot be trusted
 	ImageID string
+	// StartedAt is when the container last started: a database is checked anew after
+	// every start, Docker's own restarts included.
+	StartedAt string
 }
 
 // ContainerFromInspect turns a container_inspect result into a state map entry.
@@ -80,7 +87,7 @@ func ContainerFromInspect(st agentops.ContainerState) (Container, bool) {
 	if err1 != nil || err2 != nil || svc < 1 || dep < 1 {
 		return Container{}, false
 	}
-	c := Container{ID: st.ID, Service: svc, Deploy: dep, State: st.State, ImageID: st.ImageID}
+	c := Container{ID: st.ID, Service: svc, Deploy: dep, State: st.State, ImageID: st.ImageID, StartedAt: st.StartedAt}
 	switch {
 	case st.Restarting:
 		c.State = StateRestarting
@@ -110,6 +117,54 @@ type StateMap struct {
 	// fact as needs_attention = delete_interrupted, kept in memory in case that write
 	// failed too): the reconciler never starts their containers.
 	deleteFailed map[int64]struct{}
+	// filesGone holds the static sites whose live folder is not there (plan 0043 C). It
+	// stands apart from needs_attention, which may hold another reason: the resync, a
+	// delete, a publish again and the commit keep it.
+	filesGone map[int64]struct{}
+	// filesUnseen holds the static sites whose folders could not be listed: they are not
+	// shown as published until a list has worked.
+	filesUnseen map[int64]struct{}
+}
+
+// SetFilesGone records whether the live folder of a static site is missing.
+func (s *StateMap) SetFilesGone(service int64, gone bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.filesUnseen, service) // whoever says this has seen
+	if !gone {
+		delete(s.filesGone, service)
+		return
+	}
+	if s.filesGone == nil {
+		s.filesGone = map[int64]struct{}{}
+	}
+	s.filesGone[service] = struct{}{}
+}
+
+// SetFilesUnseen records that the folders of a static site could not be listed.
+func (s *StateMap) SetFilesUnseen(service int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.filesUnseen == nil {
+		s.filesUnseen = map[int64]struct{}{}
+	}
+	s.filesUnseen[service] = struct{}{}
+}
+
+// FilesUnseen reports whether the folders of a static site could not be listed.
+func (s *StateMap) FilesUnseen(service int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.filesUnseen[service]
+	return ok
+}
+
+// FilesGone reports whether the live folder of a static site is missing.
+func (s *StateMap) FilesGone(service int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.filesGone[service]
+	return ok
 }
 
 // MarkDeleteFailed records that a delete of the service failed.
@@ -320,6 +375,12 @@ type Routes struct {
 	px  RouteApplier
 	log *slog.Logger
 
+	ports portsState // plan 0043, D (ports.go)
+
+	// SessionsEnded is told when the panel leaving a name signed everybody out but keep
+	// (plan 0047). Set once, before BootPart.
+	SessionsEnded func(keep string)
+
 	state StateMap
 
 	lock      chan struct{} // the global route lock: a token in it means held (capacity 1)
@@ -331,11 +392,49 @@ type Routes struct {
 	stale     bool          // a committed change was not applied (guarded by statusMu)
 
 	statusMu sync.Mutex // guards failed and stale for readers that do not hold the route lock
+	// restarts is where each running restart is (statusMu), in memory only.
+	restarts map[int64]restartAt
 
 	// server is the enrolled server these routes belong to ("" is this server). Public ports
 	// are refused for remote services, so a remote server has no port routes; its domains
 	// are the domain part's (plan 0031 D9).
 	server string
+
+	// rules are the site rules of the list being built, read at the start of a send (guarded by
+	// the route lock).
+	rules ruleSet
+	// Plan 0043, under the route lock: the addresses of the main process of each deploy with
+	// several copies, and the pools of the list being built.
+	replicas map[int64][]string
+	pools    poolList
+	// resting is, per service, the address of a copy a restart has taken out of the pool. It has
+	// a lock of its own, so that putting one back never waits for the route lock. In memory only:
+	// after a crash nothing rests.
+	restMu  sync.Mutex
+	resting map[int64]string
+	// Plan 0040, under the route lock: the protection of the list being built, what the agent
+	// is known to hold, whether that has to be read again and whether it can protect at all.
+	// guardState is read under statusMu.
+	guards     guardSet
+	sent       map[int64]sentPolicy
+	reread     bool
+	noGuard    bool
+	guardState map[int64]GuardState
+	// The agent took the last list but not its configuration (route lock), and whether the
+	// routes it serves may not be the saved ones (statusMu): nothing is confirmed then.
+	configRefused bool
+	routeRefused  bool
+	// ProjectPool is --project-pool, on this server's routes: no trusted proxy of an app may
+	// be in it. Set before the first apply.
+	ProjectPool netip.Prefix
+	// PortAlerts, when set, is told about public ports that need a person.
+	PortAlerts PortAlerts
+	// DatabaseCheck asks a running database whether it may be opened to the outside (plan
+	// 0043, D). nil: none can be checked, so no database port opens.
+	DatabaseCheck func(ctx context.Context, service int64, addr string) error
+	// PrepareDatabaseCA makes or reads the certificate authority of database ports,
+	// before the first one is saved.
+	PrepareDatabaseCA func() error
 }
 
 // NewRoutes returns a Routes. Nothing is applied until Sync (or Replace-style
@@ -344,7 +443,12 @@ func NewRoutes(db *store.Store, px RouteApplier, log *slog.Logger) *Routes {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Routes{db: db, px: px, log: log, lock: make(chan struct{}, 1), overrides: map[int64]Override{}, lastHash: hashRoutes(nil), failed: map[int]bool{}}
+	r := &Routes{db: db, px: px, log: log, lock: make(chan struct{}, 1), overrides: map[int64]Override{}, lastHash: hashRoutes(nil), failed: map[int]bool{}}
+	// Only this server's own client can open ports; an enrolled server's applier cannot.
+	if a, ok := px.(PortsAgent); ok {
+		r.enablePorts(a)
+	}
+	return r
 }
 
 // NewServerRoutes is NewRoutes for an enrolled server: its own route lock, state map and
@@ -362,6 +466,8 @@ func (r *Routes) ForgetApplied(ctx context.Context) {
 		return
 	}
 	r.lastHash = ""
+	r.ports.unknown = len(r.ports.sent)+len(r.ports.unsure) > 0
+	r.forgetGuards()
 	r.release()
 }
 
@@ -563,18 +669,62 @@ func (r *Routes) release() {
 
 // send builds the list and sends it if it changed. The caller holds the route lock.
 func (r *Routes) send(ctx context.Context, retry bool) error {
-	if r.dom != nil {
-		return r.sendDomains(ctx, retry)
+	rules, err := loadRules(ctx, r.db.R, r.server)
+	if err != nil {
+		return fmt.Errorf("reading the site rules: %w", err)
 	}
+	r.rules = rules
+	if r.replicas, err = replicaAddrs(ctx, r.db.R); err != nil {
+		return fmt.Errorf("reading the copies of the apps: %w", err)
+	}
+	r.pools = poolList{}
+	// Plan 0043: forwards that are gone close before a route may take their port.
+	// Neither call fails the apply: a service without a forward cannot fail by one. Whoever
+	// is about to move or stop a container asks portsConfirm for its own service.
+	closeErr := r.portsBefore(ctx)
+	if closeErr != nil {
+		r.log.Warn("public ports could not be closed", "err", closeErr.Error())
+	}
+	// Plan 0040: the policies, then the routes, then what the routes no longer need.
+	after, err := r.pushGuards(ctx)
+	if err != nil {
+		return err
+	}
+	if r.dom != nil {
+		err = r.sendDomains(ctx, retry)
+	} else {
+		err = r.sendPorts(ctx, retry)
+	}
+	if err == nil {
+		after(ctx)
+	}
+	// After a send that failed, a second would only cost its bound again: the retry has it.
+	if err == nil && closeErr == nil {
+		// A retry of the routes also tries the ports that could not be opened.
+		r.ports.retry = retry
+		perr := r.portsAfter(ctx)
+		r.ports.retry = false
+		if perr != nil {
+			r.log.Warn("the public ports could not be sent", "err", perr.Error())
+		}
+	}
+	r.statusMu.Lock()
+	r.routeRefused = err != nil || r.configRefused
+	r.statusMu.Unlock()
+	return err
+}
+
+// sendPorts is send without the domain part.
+func (r *Routes) sendPorts(ctx context.Context, retry bool) error {
 	routes, err := r.build(ctx)
 	if err != nil {
 		return err
 	}
-	h := hashRoutes(routes)
+	h := hashRoutes(routes) + r.rules.hash() + r.pools.hash()
 	if h == r.lastHash && !(retry && r.hasFailed()) {
 		return nil
 	}
-	res, err := r.px.ProxyApply(ctx, routes, retry && r.hasFailed())
+	res, err := r.applyRoutesOnly(ctx, routes, retry && r.hasFailed())
 	if err != nil {
 		// The outcome is unknown (the agent may have applied the list before the
 		// call timed out or the reply was lost): forget the hash so the next call
@@ -582,7 +732,12 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 		r.lastHash = ""
 		return fmt.Errorf("applying the app routes: %w", err)
 	}
-	r.lastHash = h
+	r.lastHash, r.configRefused = h, res.ConfigError != ""
+	if res.LeftOut > 0 {
+		// A copy was down when the agent looked. Its stop and start may look like no change
+		// here, so the next apply sends again.
+		r.lastHash = ""
+	}
 	failed := make(map[int]bool, len(res.FailedPorts))
 	for _, p := range res.FailedPorts {
 		failed[p] = true
@@ -600,6 +755,20 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 	return nil
 }
 
+// applyRoutesOnly sends a list with no domain part. Site rules need the full request: a proxy
+// client that cannot carry them must not be sent a protected app without its logins.
+func (r *Routes) applyRoutesOnly(ctx context.Context, routes []agentops.Route, retry bool) (agentops.ApplyResult, error) {
+	guarded := slices.ContainsFunc(routes, func(x agentops.Route) bool { return x.Guard != 0 })
+	if len(r.rules.list) == 0 && !guarded && len(r.pools.list) == 0 {
+		return r.px.ProxyApply(ctx, routes, retry)
+	}
+	px, ok := r.px.(ArgsApplier)
+	if !ok {
+		return agentops.ApplyResult{}, errors.New("this proxy client cannot carry site rules or app protection")
+	}
+	return px.ProxyApplyArgs(ctx, agentops.ApplyArgs{Routes: routes, RetryFailed: retry, Rules: r.rules.list, Pools: r.pools.list})
+}
+
 // Load replaces the whole state map with all (a resync's list and inspect) and
 // applies the routes. retry is true only for the first resync after a start: a
 // later resync (a reconnect, a Docker restart) never asks the agent to retry failed
@@ -608,7 +777,7 @@ func (r *Routes) send(ctx context.Context, retry bool) error {
 // retry). The error is an apply error: the map is loaded either way, so the boot
 // gate is open when Load returns (ErrRoutesNotReady cannot happen after it).
 func (r *Routes) Load(ctx context.Context, all []Container, retry bool, keep map[int64]bool) error {
-	return r.apply(ctx, func() error { r.state.replaceKeeping(all, keep, true); return nil }, retry, false)
+	return r.apply(ctx, func() error { r.state.replaceKeeping(all, keep, true); r.forgetGuards(); return nil }, retry, false)
 }
 
 // LoadStateOnly replaces the state map and applies nothing, leaving the boot gate
@@ -758,6 +927,7 @@ type routeRow struct {
 	containerPort int
 	deploy        int64 // the active deploy, 0 if none
 	ip            string
+	static        bool // a static site (plan 0043 C)
 }
 
 // rows reads this server's routes only: a service of a project on a remote server (plan 0031
@@ -770,7 +940,7 @@ func (r *Routes) rows(ctx context.Context) ([]routeRow, error) {
 	// container was built to listen on), falling back to the service's setting.
 	rs, err := r.db.R.QueryContext(ctx, `
 		SELECT s.id, s.public_port, COALESCE(CASE WHEN json_valid(d.snapshot_json) THEN json_extract(d.snapshot_json, '$.container_port') END, s.container_port, 0),
-		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, '')
+		       COALESCE(s.active_deploy_id, 0), COALESCE(d.ip, ''), s.static_json IS NOT NULL
 		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE s.public_port IS NOT NULL AND p.server_name IS NULL ORDER BY s.public_port`)
 	if err != nil {
@@ -780,7 +950,7 @@ func (r *Routes) rows(ctx context.Context) ([]routeRow, error) {
 	var out []routeRow
 	for rs.Next() {
 		var x routeRow
-		if err := rs.Scan(&x.service, &x.port, &x.containerPort, &x.deploy, &x.ip); err != nil {
+		if err := rs.Scan(&x.service, &x.port, &x.containerPort, &x.deploy, &x.ip, &x.static); err != nil {
 			return nil, err
 		}
 		out = append(out, x)
@@ -800,14 +970,26 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 	containers := r.state.snapshot()
 	out := make([]agentops.Route, 0, len(rows))
 	for _, x := range rows {
+		rules := r.rules.at[x.service]
+		guard, closed := r.guards.of(x.service)
 		deploy, ip, port := x.deploy, x.ip, x.containerPort
+		var site *proxyspec.SiteRef
+		if x.static {
+			if site, err = r.staticRef(ctx, x.service); err != nil {
+				return nil, err
+			}
+		}
+		if site != nil {
+			out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Site: site})
+			continue
+		}
 		if o, ok := r.overrideOf(x.service); ok {
 			switch o.Kind {
 			case OverrideMaintenance:
-				out = append(out, agentops.Route{Port: x.port, Page: agentops.PageMaintenance})
+				out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Page: agentops.PageMaintenance})
 				continue
 			case OverrideNotRunning:
-				out = append(out, agentops.Route{Port: x.port, Page: agentops.PageNotRunning})
+				out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Page: agentops.PageNotRunning})
 				continue
 			case OverrideUpstream:
 				deploy, ip = o.Deploy, o.IP
@@ -816,14 +998,158 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 				}
 			}
 		}
-		if deploy > 0 && port > 0 && ownRunningContainer(containers, x.service, deploy, ip) {
-			out = append(out, agentops.Route{Port: x.port, Upstream: ip + ":" + strconv.Itoa(port)})
+		if upstream, pool := r.upstreamOf(containers, x.service, deploy, ip, port); upstream != "" {
+			out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Upstream: upstream, Pool: pool})
 		} else {
-			out = append(out, agentops.Route{Port: x.port, Page: agentops.PageNotRunning})
+			out = append(out, agentops.Route{Port: x.port, Rules: rules, Guard: guard, Closed: closed, Page: agentops.PageNotRunning})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Port < out[j].Port })
+	if r.noGuard {
+		return dropStrayPools(withoutGuard(agentops.ApplyArgs{Routes: out})).Routes, nil
+	}
 	return out, nil
+}
+
+// Rest takes the copy at ip out of its service's pool and sends the new list; the copy rested
+// before is back in the same apply. ip "" puts it back. As with ClearOverride, the mark is
+// changed first: when the send fails, the next apply still leaves out the right copy.
+func (r *Routes) Rest(ctx context.Context, service int64, ip string) error {
+	r.restMu.Lock()
+	if ip == "" {
+		delete(r.resting, service)
+	} else {
+		if r.resting == nil {
+			r.resting = map[int64]string{}
+		}
+		r.resting[service] = ip
+	}
+	r.restMu.Unlock()
+	return r.apply(ctx, nil, false, false)
+}
+
+func (r *Routes) restingOf(service int64) string {
+	r.restMu.Lock()
+	defer r.restMu.Unlock()
+	return r.resting[service]
+}
+
+type restartAt struct {
+	container, of int
+	resting       string // the address taken out of the pool, "" for none
+}
+
+// RestartProgress records that a restart is at the container'th of of containers; 0 ends it.
+func (r *Routes) RestartProgress(service int64, container, of int, resting string) {
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	if container == 0 {
+		delete(r.restarts, service)
+		return
+	}
+	if r.restarts == nil {
+		r.restarts = map[int64]restartAt{}
+	}
+	r.restarts[service] = restartAt{container, of, resting}
+}
+
+func (r *Routes) restartOf(service int64) (restartAt, bool) {
+	r.statusMu.Lock()
+	defer r.statusMu.Unlock()
+	at, ok := r.restarts[service]
+	return at, ok
+}
+
+// upstreamOf is where a service's visitors go when deploy is the version served: "" for
+// nothing running. With several copies of the main process the upstream is the first that
+// runs and the pool holds all that run; extra processes receive no visitors. A copy that is
+// restarting is only routed to when no other runs.
+func (r *Routes) upstreamOf(containers []Container, service, deploy int64, ip string, port int) (string, *int) {
+	if deploy <= 0 || port <= 0 {
+		return "", nil
+	}
+	ips := r.replicas[deploy]
+	if len(ips) < 2 {
+		if !ownRunningContainer(containers, service, deploy, ip) {
+			return "", nil
+		}
+		return ip + ":" + strconv.Itoa(port), nil
+	}
+	var up []string
+	fallback, resting := "", ""
+	for _, a := range ips {
+		switch {
+		case a == r.restingOf(service):
+			// Only when nothing else can take a visitor.
+			if ownRunningContainer(containers, service, deploy, a) {
+				resting = a + ":" + strconv.Itoa(port)
+			}
+		case ownContainerIn(containers, service, deploy, a, StateRunning):
+			up = append(up, a+":"+strconv.Itoa(port))
+		case fallback == "" && ownRunningContainer(containers, service, deploy, a):
+			fallback = a + ":" + strconv.Itoa(port)
+		}
+	}
+	switch len(up) {
+	case 0:
+		return cmp.Or(fallback, resting), nil
+	case 1:
+		return up[0], nil
+	}
+	return up[0], r.pools.add(up)
+}
+
+// replicaAddrs is the addresses of the main process's copies, in their order, of every deploy
+// that serves or may be switched to and has more than one.
+func replicaAddrs(ctx context.Context, q queryer) (map[int64][]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT i.deploy_id, i.ip FROM deploy_instances i WHERE i.process = ''
+		AND EXISTS (SELECT 1 FROM deploy_instances j WHERE j.deploy_id = i.deploy_id AND j.process = '' AND j.replica = 2)
+		AND (i.live = 1 OR i.deploy_id IN (SELECT active_deploy_id FROM services WHERE active_deploy_id IS NOT NULL))
+		ORDER BY i.deploy_id, i.k`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64][]string{}
+	for rows.Next() {
+		var deploy int64
+		var ip string
+		if err := rows.Scan(&deploy, &ip); err != nil {
+			return nil, err
+		}
+		out[deploy] = append(out[deploy], ip)
+	}
+	return out, rows.Err()
+}
+
+// poolList is the pools of one list being sent: each set of addresses once, however many
+// routes and domains name it.
+type poolList struct {
+	list [][]string
+	at   map[string]int
+}
+
+func (p *poolList) add(addrs []string) *int {
+	key := strings.Join(addrs, " ")
+	i, ok := p.at[key]
+	if !ok {
+		if p.at == nil {
+			p.at = map[string]int{}
+		}
+		i = len(p.list)
+		p.at[key] = i
+		p.list = append(p.list, addrs)
+	}
+	return &i
+}
+
+// hash is "" with no pool, so a list without one hashes as before.
+func (p poolList) hash() string {
+	var b strings.Builder
+	for _, a := range p.list {
+		b.WriteString("pool " + strings.Join(a, " ") + "\n")
+	}
+	return b.String()
 }
 
 // ownRunningContainer is the upstream rule: the state map must hold a container
@@ -833,11 +1159,15 @@ func (r *Routes) build(ctx context.Context) ([]agentops.Route, error) {
 // an address collision can never route one service's traffic to another's
 // container.
 func ownRunningContainer(containers []Container, service, deploy int64, ip string) bool {
+	return ownContainerIn(containers, service, deploy, ip, StateRunning) || ownContainerIn(containers, service, deploy, ip, StateRestarting)
+}
+
+func ownContainerIn(containers []Container, service, deploy int64, ip, state string) bool {
 	if ip == "" {
 		return false
 	}
 	for _, c := range containers {
-		if c.Service == service && c.Deploy == deploy && c.IP == ip && (c.State == StateRunning || c.State == StateRestarting) {
+		if c.Service == service && c.Deploy == deploy && c.IP == ip && c.State == state {
 			return true
 		}
 	}
@@ -847,7 +1177,16 @@ func ownRunningContainer(containers []Container, service, deploy int64, ip strin
 func hashRoutes(routes []agentops.Route) string {
 	var b strings.Builder
 	for _, r := range routes {
-		fmt.Fprintf(&b, "%d|%s|%s\n", r.Port, r.Upstream, r.Page)
+		fmt.Fprintf(&b, "%d|%s|%s|%d\n", r.Port, r.Upstream, r.Page, r.Rules)
+		if r.Site != nil {
+			fmt.Fprintf(&b, "site %+v\n", *r.Site)
+		}
+		if r.Guard != 0 {
+			fmt.Fprintf(&b, "guard %d %t\n", r.Guard, r.Closed)
+		}
+		if r.Pool != nil {
+			fmt.Fprintf(&b, "in pool %d\n", *r.Pool)
+		}
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:])

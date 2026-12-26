@@ -9,6 +9,7 @@ import { currentHref } from './settings';
 import { attentionLinkText, attentionIcon, type Maintenance } from './maintenance';
 import type { IconName } from './mark';
 export { checkState };
+import { severalMark } from './processes';
 import { attentionChecks, attentionOf, deployPath, formatBytes, servicePath, stateInfo, DOCKER_N13_URL, type DockerInfo, type Service, type SystemCheck, type SystemChecks } from './services';
 import type { Database } from './databases';
 import type { ShieldStatus } from './shield';
@@ -106,6 +107,8 @@ export type AttentionInput = {
 	shield?: ShieldStatus;
 	/** The servers (plan 0031): one entry per server that needs attention. */
 	servers?: ServerRow[];
+	/** How many change requests of AI clients wait for a decision (plan 0038). */
+	requests?: number;
 };
 
 /**
@@ -136,6 +139,7 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	}
 	const open = i.shield?.alerts.filter((a) => a.needs_action).length ?? 0;
 	if (open > 0) out.push({ key: 'shield-alerts', kind: 'shield', icon: 'warn', text: `${open} open ShieldDock ${open === 1 ? 'alert' : 'alerts'}.`, href: '/shield', hrefText: 'Open ShieldDock' });
+	if (i.requests) out.push({ key: 'requests', kind: 'panel', symbol: '◆', text: `${i.requests} change ${i.requests === 1 ? 'request' : 'requests'} from an AI client ${i.requests === 1 ? 'waits' : 'wait'} for your decision.`, href: '/changes', hrefText: 'Open Change requests' });
 	if ((i.exposed ?? 0) > 0) {
 		out.push({ key: 'exposure', kind: 'exposure', icon: 'warn', text: `${i.exposed} ${i.exposed === 1 ? 'container publishes a port' : 'containers publish ports'} on this server's address, and a service there that uses HTTPS could receive your panel sign-in cookie.`, href: '/shield#exposure-row', hrefText: 'See the exposure row on ShieldDock' });
 	}
@@ -153,7 +157,10 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	}
 	out.push(...panelEntries(i.panel));
 	for (const a of i.maintenance?.attention ?? []) {
-		out.push({ key: `maintenance:${a.code}`, kind: 'maintenance', icon: attentionIcon(a), text: a.text, href: currentHref(a.link), hrefText: attentionLinkText(a), notice: a.severity === 'info' && !!a.dismiss_key, dismissKey: a.severity === 'info' ? a.dismiss_key : undefined });
+		// A server can send "/" for a port and nothing for IPv6: the nearest page then.
+		const link = a.link === '/' && a.code.startsWith('port_') ? '/services' : a.link === '/' && a.code === 'database_unchecked' ? '/databases' : !a.link && a.code === 'app_ipv6' ? '/servers/local' : a.link;
+		// The text is part of the key: there is one line per port that could not be opened.
+		out.push({ key: `maintenance:${a.code}:${a.text}`, kind: 'maintenance', icon: attentionIcon(a), text: a.text, href: currentHref(link), hrefText: attentionLinkText({ ...a, link }), notice: a.severity === 'info' && !!a.dismiss_key, dismissKey: a.severity === 'info' ? a.dismiss_key : undefined });
 	}
 	return out;
 }
@@ -248,9 +255,18 @@ export function factsOf(i: FactInput): Fact[] {
 	const out: Fact[] = [];
 	const list = i.services ?? [];
 	const running = list.filter((s) => s.state === 'running').length;
+	// A static site runs nothing: it is counted as published, not as running or stopped.
+	// A moved app does not run here by design (plan 0046).
+	const apps = list.filter((s) => s.state !== 'published' && s.state !== 'moved').length;
+	const published = list.filter((s) => s.state === 'published').length;
 	const others = new Map<string, number>();
-	for (const s of list) if (s.state !== 'running') others.set(stateInfo(s.state).word.toLowerCase(), (others.get(stateInfo(s.state).word.toLowerCase()) ?? 0) + 1);
-	out.push({ key: 'services', label: 'Services', href: '/services', text: list.length ? `${running} of ${list.length} running` : 'None yet', sub: [[...others].map(([w, n]) => `${n} ${w}`).join(', ')].filter(Boolean) });
+	for (const s of list) {
+		if (s.state === 'running') continue;
+		const several = severalMark(s.instances);
+		const word = several && several.word !== 'Stopped' ? 'partly running' : stateInfo(s.state).word.toLowerCase();
+		others.set(word, (others.get(word) ?? 0) + 1);
+	}
+	out.push({ key: 'services', label: 'Services', href: '/services', text: apps ? `${running} of ${apps} running` : published ? `${published} published` : list.length ? `${list.length} moved` : 'None yet', sub: [[...others].map(([w, n]) => `${n} ${w}`).join(', ')].filter(Boolean) });
 
 	if (!i.databases) out.push(unknown('databases', 'Databases', '/databases'));
 	else {
@@ -297,14 +313,14 @@ export function subtitleOf(host: SystemHost | undefined): { lead: string; at?: {
 
 export type Top = Schemas['MetricsTopOutput'];
 export const getTop = (signal?: AbortSignal) => runAction<Top>('metrics.top', {}, signal);
-export type TopRow = { service: string; project: string; name: string; cpu: string; mem: string; state?: Service['state'] };
+export type TopRow = { service: string; project: string; name: string; cpu: string; mem: string; state?: Service['state']; instances?: Service['instances'] };
 
 /** The rows of the card; an absent figure is "◌" and a hidden-text suffix says what the CPU share is of. */
 export function topRows(top: Top | undefined, services: Service[]): TopRow[] {
 	return (top?.items ?? []).slice(0, 5).map((t) => {
 		const [project = '', name = ''] = t.service.split('/');
 		const mem = num(t.mem_bytes) ? (num(t.mem_limit_bytes) && t.mem_limit_bytes > 0 ? `${formatBytes(t.mem_bytes)} of ${formatBytes(t.mem_limit_bytes)}` : formatBytes(t.mem_bytes)) : '◌';
-		return { service: t.service, project, name, cpu: num(t.cpu_pct) ? `${t.cpu_pct.toFixed(1)} %` : '◌', mem, state: services.find((s) => s.service === t.service)?.state };
+		return { service: t.service, project, name, cpu: num(t.cpu_pct) ? `${t.cpu_pct.toFixed(1)} %` : '◌', mem, state: services.find((s) => s.service === t.service)?.state, instances: services.find((s) => s.service === t.service)?.instances };
 	});
 }
 
@@ -339,7 +355,7 @@ function serviceRef(subject: string | undefined): { project: string; name: strin
  */
 export function activityLine(it: ActivityItem, i: number, domains: Domain[] | undefined): ActivityLine {
 	const parts: string[] = [];
-	const by = byLabel(it.by);
+	const by = byLabel(it.by, it.by_name);
 	let label = kindLabel(it.kind) ?? 'activity recorded';
 	let subject = it.subject || undefined;
 	let subjectHref: string | undefined;
@@ -362,8 +378,8 @@ export function activityLine(it: ActivityItem, i: number, domains: Domain[] | un
 			if (it.active_number) parts.push(`#${it.active_number} still serving`);
 		}
 	}
-	if (ref && it.kind !== 'service_deleted' && (it.kind === 'deploy' || it.kind.startsWith('service_') || /^(environment|resources|volumes|source|public_port)_changed$/.test(it.kind))) subjectHref = servicePath(ref);
-	if (it.kind.startsWith('domain_') || it.kind === 'certificate_uploaded' || it.kind === 'certificate_event') {
+	if (ref && it.kind !== 'service_deleted' && (it.kind === 'deploy' || it.kind.startsWith('service_') || /^(environment|resources|volumes|source|processes|public_port)_changed$/.test(it.kind) || it.kind.startsWith('port_'))) subjectHref = servicePath(ref);
+	if (it.kind.startsWith('domain_') || it.kind === 'certificate_uploaded' || it.kind === 'certificate_event' || it.kind === 'internal_ca_used') {
 		const d = it.kind === 'domain_removed' ? undefined : domains?.find((x) => x.name === it.subject);
 		if (d) subjectHref = domainPath(d.service, d.name);
 	}
@@ -400,7 +416,7 @@ export type SetupStep = { id: string; title: string; done: boolean; why: string;
 const STEPS: Record<string, { title: string; todo: string; done: string; link: { href: string; text: string; sr: string } }> = {
 	first_service: { title: 'Deploy your first app', todo: 'Run an image and ServerDock keeps it healthy.', done: '', link: { href: '/services/new', text: 'Deploy a service', sr: '' } },
 	panel_domain: { title: 'Add a domain', todo: 'Give the panel a name: a trusted certificate, and sign-in with a passkey.', done: '', link: { href: '/settings/panel', text: 'Set a domain', sr: ' for the panel' } },
-	s3_target: { title: 'Set up backups: save an S3 target', todo: 'Database and ServerDock backups leave this server.', done: 'Saved', link: { href: '/settings/backups/storage', text: 'Set a target', sr: ' for backups' } },
+	s3_target: { title: 'Set up backups: add a target', todo: 'Database and ServerDock backups leave this server.', done: 'Saved', link: { href: '/settings/backups/storage', text: 'Set a target', sr: ' for backups' } },
 	notification_channel: { title: 'Add a notification channel', todo: 'Hear about failed deploys and alerts.', done: '', link: { href: '/settings/notifications', text: 'Add a channel', sr: '' } },
 	backup_passphrase: { title: 'Set up backups: set the passphrase', todo: 'ServerDock can then back up its own data.', done: 'ServerDock backs up its own data daily.', link: { href: '/settings/backups', text: 'Set a passphrase', sr: ' for state backups' } }
 };

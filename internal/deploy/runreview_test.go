@@ -211,8 +211,8 @@ func TestContextEndingCausesNeverMarkTheServiceUnknown(t *testing.T) {
 		{"cancel", nil, hang, func(g *rrig, job int64) { _ = g.sched.Cancel(context.Background(), job, "cancelled by the user") }},
 		{"supersede", nil, hang, func(g *rrig, job int64) { g.deploy(g.svc) }},
 		{"shutdown", nil, hang, func(g *rrig, job int64) { g.stop() }},
-		{"pre-switch bound", func(c *RunnerConfig) { c.PreSwitchBound = 50 * time.Millisecond }, hang, func(*rrig, int64) {}},
-		{"watchdog", func(c *RunnerConfig) { c.Watchdog = 50 * time.Millisecond }, hang, func(*rrig, int64) {}},
+		{"pre-switch bound", func(c *RunnerConfig) { c.PreSwitchBound = time.Second }, hang, func(*rrig, int64) {}},
+		{"watchdog", func(c *RunnerConfig) { c.Watchdog = time.Second }, hang, func(*rrig, int64) {}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var opts []rigOpt
@@ -232,7 +232,13 @@ func TestContextEndingCausesNeverMarkTheServiceUnknown(t *testing.T) {
 			}
 			g.start(false)
 			d, job := g.deploy(g.svc)
-			<-entered
+			// The two bounds run from the deploy's start. Should one end it before its pull
+			// begins, say so instead of waiting for a pull that never comes.
+			select {
+			case <-entered:
+			case <-time.After(20 * time.Second):
+				t.Fatalf("the pull never began: %+v", g.row(d))
+			}
 			c.end(g, job)
 			if c.name != "shutdown" {
 				g.wait(job)
@@ -392,7 +398,8 @@ func TestSupersededCandidateNeverTouchesTheOldContainer(t *testing.T) {
 	_, j1 := g.deploy(g.svc, func(s *Snapshot) { s.Health.TimeoutS = 600 })
 	<-inHealth
 	g.ops.mu.Lock()
-	g.ops.healthFn = nil
+	// The gate goes on failing: were it to pass before the newer deploy is queued, the first one
+	// would switch and rightly remove the old container.
 	// The newer deploy fails at its pull, so only the superseded one is under test.
 	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
 		return agentops.PullResult{}, opErr(agent.CodeDiskFull, "x")

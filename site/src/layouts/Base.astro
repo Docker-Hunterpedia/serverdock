@@ -1,7 +1,5 @@
 ---
-import '../styles/tokens.css';
-import '../styles/global.css';
-import '../styles/components.css';
+import '../styles/site.css';
 import Header from '../components/Header.astro';
 import Footer from '../components/Footer.astro';
 import { SITE } from '../config';
@@ -12,16 +10,10 @@ interface Props {
 	/** Path with leading and trailing slash, e.g. "/features/". */
 	path: string;
 	noindex?: boolean;
-	/** Use the docs layout: the sidebar slot comes before <main> in the DOM. */
-	docs?: boolean;
-	/** Path of the page this one duplicates; its canonical link points there. */
-	canonicalPath?: string;
-	/** Home only: <main> has no width or padding of its own, so full-width bands can use the whole window. */
-	bare?: boolean;
 }
-const { title, description, path, noindex = false, docs = false, canonicalPath = path, bare = false } = Astro.props;
+const { title, description, path, noindex = false } = Astro.props;
 const fullTitle = `${title} · ServerDock`;
-const canonical = SITE + canonicalPath;
+const canonical = SITE + path;
 ---
 
 <!doctype html>
@@ -34,7 +26,7 @@ const canonical = SITE + canonicalPath;
 		{noindex ? <meta name="robots" content="noindex" /> : <link rel="canonical" href={canonical} />}
 		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
 		<meta name="color-scheme" content="dark" />
-		<meta name="theme-color" content="#090D12" />
+		<meta name="theme-color" content="#000000" />
 		<meta property="og:title" content={fullTitle} />
 		<meta property="og:description" content={description} />
 		<meta property="og:url" content={canonical} />
@@ -42,16 +34,14 @@ const canonical = SITE + canonicalPath;
 		<meta property="og:image" content={`${SITE}/og.png`} />
 		<meta property="og:image:alt" content="ServerDock: Your servers. Under control. A self-hosted server manager built for a 1 GB VPS." />
 		<meta name="twitter:card" content="summary_large_image" />
+		<script is:inline src="/site.js" defer></script>
 	</head>
 	<body>
 		<a class="skip-link" href="#main">Skip to main content</a>
 		<Header />
-		<div class={docs ? 'page page--docs' : 'page'}>
-			<slot name="sidebar" />
-			<main id="main" tabindex="-1" class={bare ? 'main-bare' : undefined}>
-				<slot />
-			</main>
-		</div>
+		<main id="main" tabindex="-1">
+			<slot />
+		</main>
 		<Footer />
 	</body>
 </html>

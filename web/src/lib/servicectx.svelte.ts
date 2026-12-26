@@ -4,9 +4,11 @@
 // Refresh; nothing here polls and nothing runs on a timer.
 import { goto } from '$app/navigation';
 import { getContext, setContext, tick } from 'svelte';
-import { ApiError, Cancelled, runAction, signedOutReason } from './api';
+import { ApiError, Cancelled, runAction, signedOutReason, withStepUp } from './api';
 import type { components } from './api-types';
-import { listDeploys, getService, loadErrorMessage, mutationMessage, type DeployItem, type QueuedDeploy, type Service } from './services';
+import { restartNews } from './processes';
+import { listDeploys, getService, loadErrorMessage, mutationMessage, type DeployItem, type QueuedDeploy, type Service, cannotStart, MOVED_REASON, LEFT_REASON } from './services';
+import { isAdmin } from './me.svelte';
 
 const KEY = Symbol('service-detail');
 
@@ -30,11 +32,15 @@ export class ServiceCtx {
 	status = $state('');
 	/** One action at a time on this service (a request is in flight). */
 	busy = $state(false);
+	/** Set by the layout: the Redeploy button's own action, with its dialog, for a card that offers it too. */
+	redeploy: (() => void) | undefined;
 	/** Set by the layout: moves focus to the alert region. */
 	focusAlert: (() => void) | undefined;
 	/** Set by a sub-page that has its own data (Domains): the toolbar's Refresh asks it to reload too. */
 	extraRefresh: (() => void) | undefined;
 	private ctrl: AbortController | undefined;
+	/** A restart was queued from this page and its end has not been said yet. */
+	restartQueued = false;
 
 	get ref() {
 		return `${this.project}/${this.name}`;
@@ -55,10 +61,14 @@ export class ServiceCtx {
 		try {
 			const [s, d] = await Promise.all([getService(ref, c.signal), listDeploys(ref, c.signal)]);
 			if (c !== this.ctrl) return;
+			// A restart queued here is told even when no Refresh saw it running.
+			const before = this.restartQueued && !s.restart && s.last_restart ? { restart: { container: 0, of: 0 } } : this.service;
+			const news = announce ? restartNews(before, s) : '';
+			if (announce && s.last_restart) this.restartQueued = false;
 			this.service = s;
 			this.deploys = d;
 			void this.loadRuntime(c, ref, !!d.find((x) => x.active));
-			if (announce) this.status = 'Updated.';
+			if (announce) this.status = `Updated.${news}`;
 		} catch (e) {
 			if (c !== this.ctrl) return;
 			this.status = '';
@@ -155,6 +165,16 @@ export class ServiceCtx {
 	 * "Deploy now" after a save (variables, limits, storage): a redeploy when something is live (it reuses the live image with
 	 * the saved settings), the first deploy otherwise. It is queued, not done: the message says so.
 	 */
+	/** Why nothing of the app is changed to run here: it was moved away, or a failed move left it; '' when it may be. */
+	get changeRefusal() {
+		if (this.service?.state === 'moved') return MOVED_REASON;
+		return this.service?.move_left ? LEFT_REASON : '';
+	}
+
+	get noStart() {
+		return cannotStart(this.service, isAdmin());
+	}
+
 	async deployNow() {
 		const live = this.live;
 		const ref = this.ref;
@@ -163,7 +183,7 @@ export class ServiceCtx {
 		if (!end) return;
 		try {
 			if (build) {
-				const b = await runAction<{ build: number }>('builds.start', { service: ref });
+				const b = await withStepUp(() => runAction<{ build: number }>('builds.start', { service: ref }), `to build and deploy ${ref}`, 'Build and deploy');
 				if (this.ref !== ref) return;
 				await this.load(false);
 				if (this.ref === ref) this.say(`Build #${b.build} queued. It builds, then deploys. See the Builds tab for its log.`);

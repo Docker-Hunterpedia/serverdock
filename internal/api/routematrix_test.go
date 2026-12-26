@@ -30,6 +30,8 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
+	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
 )
 
 // The route matrix: every route of the table x every credential case, with the
@@ -74,6 +76,14 @@ type fixture struct {
 // equals testPassword (argon2 would make 336 requests slow).
 type matrixHasher struct{}
 
+// anyUpload takes every upload: the matrix is about who gets past the middleware.
+type anyUpload struct{}
+
+func (anyUpload) Check(uploads.Owner, string) error { return nil }
+func (anyUpload) Receive(context.Context, uploads.Owner, string, io.Reader) (string, error) {
+	return "", nil
+}
+
 func (matrixHasher) Verify(_ context.Context, _, pw string) (bool, error) {
 	return pw == testPassword, nil
 }
@@ -99,11 +109,7 @@ func newFixture(t *testing.T, withAdmin bool) *fixture {
 	t.Helper()
 	dir := t.TempDir()
 	os.Chmod(dir, 0o700)
-	st, err := store.Open(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.OpenIn(t, dir)
 	box, _ := secretbox.New(make([]byte, 32))
 	f := &fixture{t: t, st: st, clk: &mclock{t: time.Unix(1_800_000_000, 0)}, hasAdmin: withAdmin}
 	f.as = auth.NewStore(st, box, auth.NewHasher(), auth.Options{Now: f.clk.Now})
@@ -135,7 +141,7 @@ func newFixture(t *testing.T, withAdmin bool) *fixture {
 		}
 		f.tokens = map[string]string{}
 		mk := func(name, scope string) {
-			secret, _, err := f.as.CreateToken(ctx, f.userID, name, scope, 30)
+			secret, _, err := f.as.CreateToken(ctx, f.userID, name, scope, 30, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -167,9 +173,11 @@ func newFixture(t *testing.T, withAdmin bool) *fixture {
 		SPA: fstest.MapFS{"index.html": {Data: []byte(`<html><body>spa</body></html>`)}}, Sessions: f.as,
 		Actions: f.rec,
 		Auth: NewAuthHandlers(AuthDeps{Auth: f.as, Hasher: matrixHasher{}, Audit: f.sink, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-			Limits: &Limits{IP64: big(1000000), IP48: big(1000000), AccountPassword: big(1000000), Account2FA: big(1000000)}}),
+			Limits: &Limits{IP64: big(1000000), IP48: big(1000000), AccountPassword: big(1000000), UnknownPassword: big(1000000), Account2FA: big(1000000),
+				Strangers: limits.NewKeyed(1000000, 1000000, 1, nil)}}),
 		Tokens: NewTokenVerifier(f.as), BadTokens: limits.NewKeyed(100000, 100000, 0, nil),
 		PanelHosts: []string{"panel.example.com"},
+		Uploads:    anyUpload{},
 		ExtraRoutes: []Route{
 			{Method: "GET", Pattern: "/test/session-or-token", Auth: SessionOrToken, Handler: okh},
 			{Method: "POST", Pattern: "/test/session-or-token", Auth: SessionOrToken, Handler: okh},
@@ -279,7 +287,7 @@ func (f *fixture) cases() []mcase {
 
 // expect is the status the plan prescribes, with the error code ("" = success).
 func expect(rt Route, c string) (status int, code string) {
-	unsafe := rt.Method == "POST"
+	unsafe := rt.Method == "POST" || rt.Method == "PUT"
 	has := func(names ...string) bool {
 		for _, n := range names {
 			if c == n {
@@ -298,7 +306,8 @@ func expect(rt Route, c string) (status int, code string) {
 	if unsafe && has("cross-site origin", "origin null", "app origin") {
 		return 403, "origin"
 	}
-	if unsafe && strings.HasPrefix(rt.Pattern, "/api/") && c == "wrong content type" {
+	// Only a POST is JSON: the PUT of an archive is not.
+	if rt.Method == "POST" && strings.HasPrefix(rt.Pattern, "/api/") && c == "wrong content type" {
 		return 400, "invalid_input"
 	}
 	stale := func() (int, string) {
@@ -337,7 +346,7 @@ func expect(rt Route, c string) (status int, code string) {
 		return 200, ""
 	}
 	switch rt.Auth {
-	case Public, SetupOpen, DebugSocket, Signature:
+	case Public, SetupOpen, JoinOpen, DebugSocket, Signature:
 		return 200, ""
 	case Pending2FA:
 		if hasPending {
@@ -379,6 +388,8 @@ func realBehaviour(rt Route, status int, code string) (int, string) {
 	exceptions := map[string]exception{
 		"POST /api/v1/setup/enroll":   {404, "not_found", "an admin exists in this fixture, and setup endpoints answer 404 first"},
 		"POST /api/v1/setup/complete": {404, "not_found", "an admin exists in this fixture, and setup endpoints answer 404 first"},
+		"POST /api/v1/join/begin":     {401, "invalid_token", "the matrix sends {}: there is no invitation with an empty token"},
+		"POST /api/v1/join/complete":  {401, "invalid_token", "the matrix sends {}: there is no invitation with an empty token"},
 		"POST /api/v1/auth/login":     {401, "invalid_credentials", "the matrix sends {}: an empty user name is treated as unknown and the dummy hash says no"},
 		"POST /api/v1/auth/2fa":       {400, "invalid_input", "the matrix sends {}: neither code nor recovery_code is given"},
 		"POST /api/v1/auth/reauth":    {403, "invalid_code", "the matrix sends {}: an empty code is a wrong code"},
@@ -388,6 +399,7 @@ func realBehaviour(rt Route, status int, code string) (int, string) {
 		"POST /api/v1/auth/2fa/passkey/begin": {409, "passkey_unavailable", "the matrix's Host is an IP or localhost, never the panel domain"},
 		"POST /api/v1/auth/passkey/begin":     {409, "passkey_unavailable", "the matrix's Host is an IP or localhost, never the panel domain"},
 		"POST /api/v1/auth/passkey/login":     {409, "passkey_unavailable", "the matrix's Host is an IP or localhost, never the panel domain"},
+		"GET /api/v1/templates/{id}/logo":     {404, "not_found", "the fixture wires no catalog, so there is no picture"},
 		"POST /api/v1/actions/{name}":         {404, "unknown_action", "the matrix asks for the action named x, which does not exist"},
 	}
 	if ex, ok := exceptions[rt.Method+" "+rt.Pattern]; ok {
@@ -429,17 +441,21 @@ func known() map[string]AuthKind {
 		"GET /api/v1/setup/status":                Public,
 		"POST /api/v1/setup/enroll":               SetupOpen,
 		"POST /api/v1/setup/complete":             SetupOpen,
+		"POST /api/v1/join/begin":                 JoinOpen,
+		"POST /api/v1/join/complete":              JoinOpen,
 		"POST /api/v1/auth/login":                 Public,
 		"POST /api/v1/auth/2fa":                   Pending2FA,
 		"POST /api/v1/auth/2fa/passkey/begin":     Pending2FA,
 		"POST /api/v1/auth/passkey/begin":         Public,
 		"POST /api/v1/auth/passkey/login":         Public,
 		"GET /api/v1/auth/session":                Session,
+		"GET /api/v1/templates/{id}/logo":         Session,
 		"POST /api/v1/auth/reauth":                Session,
 		"POST /api/v1/auth/logout":                Session,
 		"POST /api/v1/hooks/github":               Signature,
 		"POST /api/v1/hooks/{id}":                 Signature,
 		"POST /api/v1/actions/{name}":             SessionOrToken,
+		"PUT /api/v1/uploads/{id}":                SessionOrToken,
 		"GET /api/v1/openapi.json":                SessionOrToken,
 		"POST /mcp":                               SessionOrToken,
 		"GET /mcp":                                Public,
@@ -515,6 +531,9 @@ func TestRouteMatrix(t *testing.T) {
 				wantStatus, wantCode := expect(rt, c.name)
 				wantStatus, wantCode = realBehaviour(rt, wantStatus, wantCode)
 				wantStatus, wantCode = mcpBehaviour(rt, c.name, wantStatus, wantCode)
+				if rt.Auth == JoinOpen && c.name == "token in query" {
+					wantStatus, wantCode = 400, "invalid_input" // the join endpoints refuse a token in a URL
+				}
 				// Prefix routes with no real content: the SPA root is 200, /agent/... is 404.
 				if rt.Pattern == "/agent/" && wantStatus == 200 {
 					wantStatus = 404
@@ -543,7 +562,7 @@ func TestRouteMatrix(t *testing.T) {
 					// The real handlers clear a stale cookie on login (and a signed-out
 					// session's on logout); nowhere else does a cookie get cleared.
 					staleName := c.name == "unknown session cookie" || c.name == "expired session cookie" || c.name == "revoked session cookie" || c.name == "token in a cookie"
-					okClear := rt.Pattern == "/api/v1/auth/login" && staleName || rt.Pattern == "/api/v1/auth/logout" && wantStatus == 200
+					okClear := (rt.Pattern == "/api/v1/auth/login" || rt.Pattern == "/api/v1/join/complete") && staleName || rt.Pattern == "/api/v1/auth/logout" && wantStatus == 200
 					if !okClear {
 						t.Errorf("a session cookie was cleared on a request where it was not stale (%s)", c.name)
 					}
@@ -606,7 +625,11 @@ func TestServiceActionsRouteMatrix(t *testing.T) {
 		// Sensitive: no token or MCP, fresh two-factor; the generic matrix in rest_test.go
 		// covers that rule, and the deploy package tests the action.)
 		{"services.env_get", `{"service":"p/x"}`, actions.ScopeWrite, 200, ""},
+		{"projects.links", `{"project":"p"}`, actions.ScopeWrite, 200, ""},
 		{"services.env_set", `{"service":"p/nosuch","base_version":0,"vars":[]}`, actions.ScopeAdmin, 404, "not_found"},
+		// Config files (plan 0038): the same rules. (file_reveal is Sensitive, like env_reveal.)
+		{"services.files_get", `{"service":"p/x"}`, actions.ScopeWrite, 200, ""},
+		{"services.files_set", `{"service":"p/nosuch","base_version":0,"files":[]}`, actions.ScopeAdmin, 404, "not_found"},
 		{"registries.list", `{}`, actions.ScopeWrite, 200, ""},
 		// localhost needs --allow-loopback-registry, which the fixture does not set: refused, and nothing is stored.
 		{"registries.set", `{"host":"localhost:5000"}`, actions.ScopeAdmin, 400, "invalid_input"},

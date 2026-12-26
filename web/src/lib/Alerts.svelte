@@ -28,7 +28,7 @@
 			<p><StatusIcon name="error" /> {error}{#if links.length === 1}{' '}<a href="#{links[0].id}" onclick={(e) => toField(e, links[0].id)}>{links[0].text}</a>{/if}</p>
 			{#if links.length > 1}
 				<ul>
-					{#each links as l (l.id)}
+					{#each links as l, i (i)}
 						<li><a href="#{l.id}" onclick={(e) => toField(e, l.id)}>{l.text}</a></li>
 					{/each}
 				</ul>

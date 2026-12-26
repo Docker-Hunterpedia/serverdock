@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 	"github.com/caddyserver/caddy/v2"
 	"github.com/mholt/acmez/v3/acme"
 )
@@ -92,11 +92,7 @@ func TestEventPayloadDropsCSRAndPaths(t *testing.T) {
 // separate busy timeout is needed: the context bounds the wait (review fix 8).
 func TestCertEventWriteGivesUpWithin2s(t *testing.T) {
 	resetSink(t)
-	db, err := store.Open(t.Context(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
+	db := storetest.Open(t)
 	if err := db.WriteTx(t.Context(), func(tx *sql.Tx) error { _, err := tx.Exec(`CREATE TABLE ev (id TEXT)`); return err }); err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,2 @@
+noted
+services.web.labels: no effect: ServerDock puts only its own labels on containers

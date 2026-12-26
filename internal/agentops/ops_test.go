@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -51,7 +52,7 @@ func TestHandlersRequirePolicyAndInstance(t *testing.T) {
 }
 
 func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
-	h, err := Handlers(Deps{Docker: dockerapi.New("/x"), Instance: testInstance, CheckCreate: policy.CheckCreateAgent})
+	h, err := Handlers(Deps{Docker: dockerapi.New("/x"), Instance: testInstance, CheckCreate: policy.CheckCreateAgent, PanelOps: PanelOps})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +64,46 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			// serves them.
 			if has {
 				t.Errorf("the local agent has a %s handler", sp.Name)
+			}
+		case sp.Name == agent.OpSiteCertRequest || sp.Name == agent.OpSiteCertInstall:
+			// In the protocol for plan 0046; track D serves them.
+			if has {
+				t.Errorf("%s has a handler before its track", sp.Name)
+			}
+		case sp.Name == agent.OpDNS01Next || sp.Name == agent.OpTunnelApply || sp.Name == agent.OpTunnelStatus:
+			// Only with the DNS-01 queue or the tunnel runner that answers them (plan 0041).
+			if has {
+				t.Errorf("%s is served with nothing to answer it", sp.Name)
+			}
+		case sp.Name != agent.OpVolumeOut && sp.Name != agent.OpVolumeIn && slices.Contains(dataOps, sp.Name):
+			// Served by volumecopy.go and internal/localops (plan 0042), not by Handlers yet.
+			if has {
+				t.Errorf("%s has a handler before its track", sp.Name)
+			}
+		case sp.Name == agent.OpBuildRun || sp.Name == agent.OpImageIn || sp.Name == agent.OpBuiltImagesRemove:
+			// In the protocol for plan 0045; track 45-C serves them.
+			if has {
+				t.Errorf("%s has a handler before its track", sp.Name)
+			}
+		case slices.Contains([]string{agent.OpSitePut, agent.OpSiteRemove, agent.OpSiteList}, sp.Name):
+			// Served by internal/siteops, which only the server links (plan 0043).
+			if has {
+				t.Errorf("%s has a handler here", sp.Name)
+			}
+		case sp.Name == agent.OpExecTTY || sp.Name == agent.OpExecEnd || sp.Name == agent.OpExplorerRead || sp.Name == agent.OpExplorerAccount:
+			// Plan 0047: internal/localops serves them, which only the server links.
+			if has {
+				t.Errorf("%s has a handler here", sp.Name)
+			}
+		case slices.Contains([]string{agent.OpAdoptRead, agent.OpAdoptPolicy, agent.OpAdoptStop, agent.OpAdoptStart, agent.OpAdoptCopy, agent.OpAdoptFile}, sp.Name):
+			// Only with the folder rule (adopt.go and adoptops.go, plan 0044).
+			if has {
+				t.Errorf("%s is served with nothing to judge folders by", sp.Name)
+			}
+		case slices.Contains(guardOps, sp.Name):
+			// Only with a guard (guard_test.go, plan 0040).
+			if has {
+				t.Errorf("%s is served with nothing to answer it", sp.Name)
 			}
 		case sp.RemoteOK && has:
 			t.Errorf("RemoteOK op %s has a local handler", sp.Name)
@@ -88,7 +129,8 @@ func TestProtocolTypesTagEveryField(t *testing.T) {
 		for ty.Kind() == reflect.Pointer || ty.Kind() == reflect.Slice || ty.Kind() == reflect.Array || ty.Kind() == reflect.Map {
 			ty = ty.Elem()
 		}
-		if ty.Kind() != reflect.Struct || seen[ty] {
+		// A Hidden reads itself from JSON: the field that holds it carries the name.
+		if ty.Kind() != reflect.Struct || seen[ty] || strings.HasPrefix(ty.Name(), "Hidden[") {
 			return
 		}
 		seen[ty] = true
@@ -103,7 +145,8 @@ func TestProtocolTypesTagEveryField(t *testing.T) {
 	}
 	for _, v := range []any{PullArgs{}, PullProgress{}, PullResult{}, ImageInspectArgs{}, ImageInfo{}, CreateArgs{}, CreateResult{},
 		IDArgs{}, GraceArgs{}, Empty{}, ContainerState{}, ListResult{}, PortsResult{}, NetworkArgs{}, NetworkResult{}, UsedAddrs{},
-		Event{}, HealthArgs{}, HealthResult{}, VolumeArgs{}, VolumeResult{}, ProjectNetworkArgs{}, ProjectNetworkResult{}, NetworkRemoveArgs{}} {
+		Event{}, HealthArgs{}, HealthResult{}, VolumeArgs{}, VolumeResult{}, ProjectNetworkArgs{}, ProjectNetworkResult{}, NetworkRemoveArgs{},
+		ExecEndArgs{}, ExecEndResult{}, ExecTTYArgs{}, ExecTTYResult{}, ExplorerAccountArgs{}, ExplorerAccountResult{}, DBSetPasswordResult{}, ExplorerReadArgs{}, ExplorerReadResult{}} {
 		walk(reflect.TypeOf(v))
 	}
 	if len(seen) < 15 {
@@ -680,11 +723,13 @@ func TestImageInspectIsBoundedAndNeverReturnsLabelValues(t *testing.T) {
 		"ExposedPorts": map[string]any{"8080/tcp": map[string]any{}},
 		"Volumes":      map[string]any{"/data": map[string]any{}},
 		"Labels":       map[string]any{"serverdock.managed": "secret-value", "serverdock.a": "1", "com.example": "x"},
+		"Entrypoint":   []string{"/bin/bash", "-c"},
+		"Env":          []string{"RAILPACK_PACKAGES=node"},
 	}})
 	r.fd.images["x:1"] = string(b)
 	info, err := r.cl.ImageInspect(ctx5(t), "x:1", false)
 	if err != nil || info.ID != imgID || len(info.RepoDigests) != 8 || len(info.ReservedLabelKeys) != 2 ||
-		len(info.ExposedPorts) != 1 || len(info.Volumes) != 1 {
+		len(info.ExposedPorts) != 1 || len(info.Volumes) != 1 || !info.Railpack {
 		t.Fatalf("%+v %v", info, err)
 	}
 	r.fd.images[imgID] = string(b)

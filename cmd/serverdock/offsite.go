@@ -17,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
@@ -51,14 +52,8 @@ const (
 	remoteStaleAge = 48 * time.Hour
 )
 
-// offsiteS3 is what the upload uses of an S3 client (*stream.S3).
-type offsiteS3 interface {
-	NewUpload(ctx context.Context, key string) (*stream.Upload, error)
-	GetObject(ctx context.Context, key string) (io.ReadCloser, int64, error)
-	DeleteObject(ctx context.Context, key string) error
-	HeadObject(ctx context.Context, key string) (bool, error)
-	Close()
-}
+// offsiteS3 is what the upload uses of a target.
+type offsiteS3 = stream.Target
 
 // offsiteSource gives the saved S3 target: its identity, and a client for it.
 type offsiteSource interface {
@@ -79,9 +74,9 @@ func (b backupOffsite) Open(ctx context.Context) (offsiteS3, backup.TargetInfo, 
 		return nil, backup.TargetInfo{}, nil, err
 	}
 	if !ok {
-		return nil, backup.TargetInfo{}, nil, errors.New("no S3 target is saved")
+		return nil, backup.TargetInfo{}, nil, errors.New("no backup target is chosen for state archives")
 	}
-	return o.S3, o.Info, o.Scrub, nil
+	return o.Target, o.Info, o.Scrub, nil
 }
 
 // remoteEntry is one recorded copy.
@@ -160,7 +155,7 @@ func (m *maintenance) uploadState(ctx context.Context, name, keyJSON string) (st
 	}
 	info, ok, err := m.offsite.Info(ctx)
 	if err != nil {
-		return m.uploadFailed(ctx, "the S3 target could not be read")
+		return m.uploadFailed(ctx, "the backup target could not be read")
 	}
 	if !ok {
 		return "It is stored on this server only.", nil
@@ -173,7 +168,7 @@ func (m *maintenance) uploadState(ctx context.Context, name, keyJSON string) (st
 	}
 	s3c, info, scrub, err := m.offsite.Open(ctx)
 	if err != nil {
-		return m.uploadFailed(ctx, "the S3 target could not be opened")
+		return m.uploadFailed(ctx, "the backup target could not be opened")
 	}
 	defer s3c.Close()
 	if scrub == nil {
@@ -206,7 +201,7 @@ func (m *maintenance) uploadFailed(ctx context.Context, reason string) (string, 
 // uploadError is a failed copy; its text is the task's message.
 type uploadError struct{ reason string }
 
-func (e *uploadError) Error() string { return "Upload to S3 failed: " + e.reason }
+func (e *uploadError) Error() string { return "Off-site upload failed: " + e.reason }
 
 // copyAndVerify uploads the local archive unchanged and compares what the bucket now
 // serves with what was sent.
@@ -318,7 +313,7 @@ func (m *maintenance) recordAndPrune(ctx context.Context, s3c offsiteS3, info ba
 	if err := m.saveRemote(context.WithoutCancel(ctx), out); err != nil {
 		return "", err
 	}
-	msg := fmt.Sprintf("Uploaded to S3 and verified; %d %s kept there.", len(out), plural(len(out), "copy", "copies"))
+	msg := fmt.Sprintf("Uploaded off-site and verified; %d %s kept there.", len(out), plural(len(out), "copy", "copies"))
 	if locked > 0 {
 		msg += fmt.Sprintf(" %d older %s kept by the bucket's lock or lifecycle rule.", locked, plural(locked, "copy is", "copies are"))
 	}
@@ -326,7 +321,7 @@ func (m *maintenance) recordAndPrune(ctx context.Context, s3c offsiteS3, info ba
 		msg += fmt.Sprintf(" %d older %s no longer in the bucket (removed outside ServerDock) and no longer listed.", gone, plural(gone, "copy was", "copies were"))
 	}
 	if forgotten > 0 {
-		msg += fmt.Sprintf(" The S3 target changed: %d %s at the old target %s left there and no longer tracked.", forgotten, plural(forgotten, "copy", "copies"), plural(forgotten, "was", "were"))
+		msg += fmt.Sprintf(" The target changed: %d %s at the old target %s left there and no longer tracked.", forgotten, plural(forgotten, "copy", "copies"), plural(forgotten, "was", "were"))
 	}
 	return msg, nil
 }
@@ -397,7 +392,11 @@ func (m *maintenance) remoteStatus(ctx context.Context, b *housekeeping.BackupSt
 		return
 	}
 	r.TargetConfigured = true
-	r.Location = "s3://" + info.Bucket + "/" + info.Prefix + remoteFolder
+	if info.Bucket == "" { // sftp: the endpoint is the place
+		r.Location = strings.TrimSuffix(info.Endpoint, "/.") + "/" + remoteFolder
+	} else {
+		r.Location = "s3://" + info.Bucket + "/" + info.Prefix + remoteFolder
+	}
 	list, _ := m.loadRemote(ctx)
 	r.Items = []housekeeping.RemoteCopyOut{}
 	for _, o := range list {
@@ -417,13 +416,13 @@ func (m *maintenance) remoteStatus(ctx context.Context, b *housekeeping.BackupSt
 	if f, ok := m.remoteFailure(ctx); ok {
 		r.LastError = f.Message
 	}
-	b.LocalOnly = r.Copies == 0
+	b.LocalOnly = r.Copies == 0 || info.ThisServer
 }
 
 // privileged is true for the readers who may see where the copies are, why one failed
-// and which key opens which: a signed-in session, or a token with admin scope.
+// and which key opens which: an administrator's session or admin-scope token.
 func privileged(who actions.Actor) bool {
-	return who.Kind() == actions.KindUser || who.Kind() == actions.KindSystem || who.Scope() >= actions.ScopeAdmin
+	return who.Kind() == actions.KindSystem || who.Admin()
 }
 
 // stripRemote removes from o what a read token or an MCP client must not get.
@@ -432,9 +431,18 @@ func stripRemote(o *housekeeping.MaintenanceOut, who actions.Actor) {
 		return
 	}
 	o.Backup.KeyFP = ""
+	for i := range o.Attention {
+		switch o.Attention[i].Code { // these texts name folders of the server
+		case "bind_root":
+			o.Attention[i].Text = "Some apps may be down and cannot be deployed, because a folder of the server could not be used when ServerDock started."
+		case "backup_root":
+			o.Attention[i].Text = "Backups to some folders do not work, because they could not be used when ServerDock started. See Settings › Backups."
+		}
+	}
 	// A second guard: whatever a task message says, a read token or an MCP client gets only the generic upload line.
-	if l := o.Backup.Last; l != nil && strings.Contains(l.Message, "Upload to S3 failed") {
-		l.Message = "Archive written and verified on this server. Upload to S3 failed; see Settings › Backups."
+	// Records of an earlier version name S3.
+	if l := o.Backup.Last; l != nil && (strings.Contains(l.Message, "Off-site upload failed") || strings.Contains(l.Message, "Upload to S3 failed")) {
+		l.Message = "Archive written and verified on this server. Off-site upload failed; see Settings › Backups."
 	}
 	if r := o.Backup.Remote; r != nil {
 		r.Location, r.LastError, r.Items = "", "", nil
@@ -567,11 +575,30 @@ func (m *maintenance) setup(ctx context.Context) (housekeeping.SetupOut, error) 
 	out.Steps = append(out.Steps,
 		housekeeping.SetupStepOut{ID: "first_service", Done: first},
 		housekeeping.SetupStepOut{ID: "panel_domain", Done: domain != ""},
-		housekeeping.SetupStepOut{ID: "s3_target", Done: exists(`SELECT 1 FROM backup_target WHERE id = 1`)},
+		housekeeping.SetupStepOut{ID: "s3_target", Done: exists(`SELECT 1 FROM backup_target UNION ALL SELECT 1 FROM backup_targets WHERE removed_at IS NULL AND kind <> 'local' LIMIT 1`)},
 		housekeeping.SetupStepOut{ID: "notification_channel", Done: exists(`SELECT 1 FROM notify_channels LIMIT 1`)},
 		housekeeping.SetupStepOut{ID: "backup_passphrase", Done: keySet})
 	if facts != (housekeeping.SetupFactsOut{}) {
 		out.Facts = &facts
 	}
 	return out, nil
+}
+
+// memAvailable is the memory a restore test may count on, and memTotal all there is (/proc/meminfo).
+func memAvailable() (uint64, bool) {
+	m := meminfo()
+	return m.MemAvailable, m.HasMemAvailable
+}
+
+func memTotal() (uint64, bool) {
+	m := meminfo()
+	return m.MemTotal, m.HasMemTotal
+}
+
+func meminfo() checks.Meminfo {
+	b, err := checks.OSFS{}.ReadFile("/proc/meminfo", 64<<10)
+	if err != nil {
+		return checks.Meminfo{}
+	}
+	return checks.ParseMeminfo(b)
 }

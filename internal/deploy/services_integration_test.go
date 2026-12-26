@@ -90,7 +90,8 @@ func TestIntegrationServiceActionsAgainstDockerAndCaddy(t *testing.T) {
 
 	reserved := []int{httpsPort, listenPort}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent,
+	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, PanelOps: agentops.PanelOps,
+		DatabaseAccess:        func(context.Context) (bool, error) { return false, nil }, // as wired on this server
 		AllowLoopbackRegistry: true, Proxy: applier, ReservedPorts: reserved, Log: quiet,
 		AppSubnet: func(context.Context) (string, error) { return subnet, nil }})
 	if err != nil {
@@ -136,7 +137,7 @@ func TestIntegrationServiceActionsAgainstDockerAndCaddy(t *testing.T) {
 	loopback := netip.MustParseAddr("127.0.0.1")
 	RegisterServiceActions(reg, ServiceDeps{DB: st, Routes: routes, Boot: booter.Run, Policy: policy.Options{AllowLoopbackRegistry: true},
 		ReservedPorts: reserved, Exposure: cl, PanelAddrs: func() []netip.Addr { return []netip.Addr{loopback} }, Log: quiet})
-	admin := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	admin := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	call := func(name string, in any) (any, error) {
 		raw, _ := json.Marshal(in)
 		res, err := reg.Invoke(ctx, admin, name, raw, actions.Options{})

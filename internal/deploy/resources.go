@@ -60,6 +60,17 @@ func (in SetResourcesIn) Validate() error {
 }
 
 func (d *svcDeps) setResources(ctx context.Context, in SetResourcesIn) (ServiceChangeOut, error) {
+	// A limit or the switch is a setting of a container: a static site has none, so nothing
+	// that would do nothing is saved. Asked first: it does not depend on the host.
+	if in.MemoryMB != nil || in.CPUsMilli != nil || *in.NoNewPrivileges {
+		cur, err := d.load(ctx, d.DB.R, in.Service)
+		if err != nil {
+			return ServiceChangeOut{}, err
+		}
+		if err := refuseStatic(ctx, d.DB.R, cur.id); err != nil {
+			return ServiceChangeOut{}, err
+		}
+	}
 	// The host's totals, checked with the same helpers the check stage calls. Without a
 	// limit there is nothing to compare, so Docker is not asked.
 	if in.MemoryMB != nil || in.CPUsMilli != nil {
@@ -95,12 +106,14 @@ func (d *svcDeps) setResources(ctx context.Context, in SetResourcesIn) (ServiceC
 		nnp = 1
 	}
 	var id int64
+	var before savedSettings
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
 			return err
 		}
 		id = cur.id
+		before, _ = d.savedSettings(ctx, cur.id) // what is committed: this write is not yet
 		_, err = tx.ExecContext(ctx, `UPDATE services SET memory_mb = ?, cpus_milli = ?, no_new_privileges = ?, updated_at = ? WHERE id = ?`,
 			mem, cpu, nnp, d.stamp(), cur.id)
 		return err
@@ -116,5 +129,5 @@ func (d *svcDeps) setResources(ctx context.Context, in SetResourcesIn) (ServiceC
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
+	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")}, nil
 }

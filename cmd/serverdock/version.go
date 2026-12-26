@@ -40,7 +40,7 @@ type versionInfo struct {
 func currentVersionInfo() versionInfo {
 	v := versionInfo{
 		Format: versionFormat, Version: version, Floor: floor, Go: runtime.Version(), OS: runtime.GOOS, Arch: runtime.GOARCH,
-		UI: web.UI, Schema: store.KnownSchema(), Capabilities: append([]string(nil), capabilities...),
+		UI: web.UI, Schema: store.KnownSchema(), Capabilities: ownCapabilities(),
 	}
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range bi.Settings {

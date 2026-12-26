@@ -76,11 +76,20 @@ func check(dir string, st fs.FileInfo, euid int) error {
 // the logs hold sensitive container output (plan 0004 step 11; files 0600, 0700
 // directories), but they are not ServerDock's secrets, and the support bundle of
 // plan 0009 must exclude them by name.
+// site-certs/ holds the keys made on this server for the admin's own CA (plan 0046 D).
 // "agent.token" is the shared agent token of earlier releases (removed in plan 0031 D13); the
 // file may still exist after an upgrade, and it stays a secret until it is deleted.
 func SecretPaths() []string {
-	return []string{"keys/", "keys/retired/", "pki/", "caddy/", "setup-token", "agent.token", "backups/"}
+	return []string{"keys/", "keys/retired/", "pki/", "caddy/", "setup-token", "agent.token", "backups/", "run/tunnel/", "ports-ca/", "site-certs/"}
 }
+
+// MaxSocketPath is the longest path a unix socket can have on Linux.
+const MaxSocketPath = 107
+
+// TunnelSocket is the proxy's socket for the Cloudflare tunnel (plan 0041). Its directory,
+// run/tunnel/, also holds the tunnel's credentials and is all the tunnel's container sees. The
+// socket is the one entry on SecretPaths that is not a plain file.
+func TunnelSocket(data string) string { return filepath.Join(data, "run", "tunnel", "origin.sock") }
 
 // WriteAtomic writes path through a temp file in the same directory, fsync,
 // rename and a directory fsync, so a crash leaves either the old file or the

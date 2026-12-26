@@ -28,6 +28,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 var testKey = sync.OnceValue(func() *rsa.PrivateKey {
@@ -116,11 +117,7 @@ func (f *fakeGH) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func newApp(t *testing.T) (*App, *fakeGH, *store.Store) {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	box, _ := secretbox.New(bytes.Repeat([]byte{5}, 32))
 	f := &fakeGH{}
 	srv := httptest.NewServer(f)
@@ -147,7 +144,8 @@ func TestManifestFlowSealsTheSecrets(t *testing.T) {
 	ctx := context.Background()
 	m := NewManifest("panel.example.com", "abc")
 	if m.HookAttributes["url"] != "https://panel.example.com/api/v1/hooks/github" || m.DefaultPermissions["contents"] != "read" ||
-		m.DefaultPermissions["statuses"] != "write" || len(m.DefaultPermissions) != 3 || len(m.DefaultEvents) != 1 || m.DefaultEvents[0] != "push" || m.Public {
+		m.DefaultPermissions["statuses"] != "write" || m.DefaultPermissions["pull_requests"] != "read" || len(m.DefaultPermissions) != 4 ||
+		strings.Join(m.DefaultEvents, " ") != "push pull_request" || m.Public {
 		t.Fatalf("%+v", m)
 	}
 	state, err := a.BeginManifest(ctx)
@@ -322,12 +320,12 @@ func TestManifestRefusedWithoutADomain(t *testing.T) {
 	reg := actions.New(al, slog.New(slog.DiscardHandler))
 	RegisterActions(reg, a)
 	for _, host := range []string{"", "203.0.113.5", "[2001:db8::1]", "localhost"} {
-		actor := actions.UserSessionActor("1", "s", actions.ScopeAdmin, time.Now().Add(time.Hour)).WithHost(host)
+		actor := actions.UserSessionActor("1", "s", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)).WithHost(host)
 		if _, err := reg.Invoke(context.Background(), actor, "github.manifest", json.RawMessage(`{}`), actions.Options{}); err == nil {
 			t.Errorf("host %q: accepted", host)
 		}
 	}
-	actor := actions.UserSessionActor("1", "s", actions.ScopeAdmin, time.Now().Add(time.Hour)).WithHost("panel.example.com")
+	actor := actions.UserSessionActor("1", "s", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)).WithHost("panel.example.com")
 	res, err := reg.Invoke(context.Background(), actor, "github.manifest", json.RawMessage(`{}`), actions.Options{})
 	if err != nil || !strings.Contains(res.Out.(ManifestOut).Manifest, "https://panel.example.com/api/v1/hooks/github") {
 		t.Fatalf("%v %v", res.Out, err)

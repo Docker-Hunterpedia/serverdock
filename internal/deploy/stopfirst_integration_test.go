@@ -114,7 +114,7 @@ func stopFirstUnderLoadMounts(t *testing.T, failing bool, mounts []SnapMount) {
 		}
 		return fmt.Sprintf("%d %q retry-after %q", s, b, h.Get("Retry-After"))
 	}
-	load := startLoad([]itTarget{
+	load := startLoad(t, []itTarget{
 		{name: "deploying app", url: "http://127.0.0.1:" + strconv.Itoa(portA) + "/cgi-bin/id", checkResp: deploying},
 		{name: "second app", url: "http://127.0.0.1:" + strconv.Itoa(portB) + "/cgi-bin/id", check: only("app-B")},
 		{name: "panel", url: "https://127.0.0.1:" + strconv.Itoa(g.panelPort) + "/", check: only("panel")},
@@ -290,7 +290,7 @@ func TestRollbackRedeployAndRestartMakeZeroCaddyLoads(t *testing.T) {
 	RegisterServiceActions(reg, ServiceDeps{DB: x.st, Routes: x.rt, Jobs: storeQueue{x.js}, Log: log})
 	// An admin token: the fixture service's image_ref is not the test image's repository,
 	// and a write token may not roll back across repositories (that is tested apart).
-	writer := actions.TokenActor("1", actions.ScopeAdmin)
+	writer := actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin)
 	invoke := func(name string, in any) any {
 		t.Helper()
 		raw, _ := json.Marshal(in)

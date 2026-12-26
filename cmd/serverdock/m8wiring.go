@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
@@ -87,19 +89,27 @@ func rollupHook(eng *alerts.Engine, engine *deploy.Engine, dataDir string) func(
 	}
 }
 
+// withGuardRead adds the protection state of the servers to the 10-minute hook (plan 0040).
+func withGuardRead(next func(context.Context, []metrics.Average), g *deploy.GuardDeps) func(context.Context, []metrics.Average) {
+	return func(ctx context.Context, avg []metrics.Average) {
+		next(ctx, avg)
+		g.ReadGuards(ctx)
+	}
+}
+
 // dailyHook is the part of the daily run that is not an action: the certificate
 // expiry check and the pruning of old alert rows.
-func dailyHook(eng *alerts.Engine, routes *deploy.Routes, st *store.Store, ups deploy.UploadLister, log *slog.Logger) func(ctx context.Context) {
+func dailyHook(eng *alerts.Engine, routes *deploy.Routes, st *store.Store, ups deploy.UploadLister, remote deploy.ServerCertStatus, log *slog.Logger) func(ctx context.Context) {
 	return func(ctx context.Context) {
 		eng.Prune()
-		cs, err := routes.CertExpiries(ctx, st, ups)
+		cs, err := routes.CertExpiries(ctx, st, ups, remote)
 		if err != nil {
 			log.Warn("housekeeping: the certificates could not be listed", "err", err.Error())
 			return
 		}
 		out := make([]alerts.Cert, 0, len(cs))
 		for _, c := range cs {
-			out = append(out, alerts.Cert{Domain: c.Domain, Service: c.Service, Upload: c.Upload, NotAfter: c.NotAfter, StoredID: c.StoredID, StoredName: c.StoredName})
+			out = append(out, alerts.Cert{Domain: c.Domain, Service: c.Service, Upload: c.Upload, NotAfter: c.NotAfter, StoredID: c.StoredID, StoredName: c.StoredName, Differs: c.Differs, Site: c.Site, Internal: c.Internal, Replaced: c.Replaced})
 		}
 		eng.Certs(out)
 	}
@@ -109,6 +119,28 @@ func noticeHook(eng *alerts.Engine) func(kind, key, title, detail string) {
 	return func(kind, key, title, detail string) {
 		// An image update is information, not a problem to act on at once: quiet.
 		eng.Notice(alerts.Alert{Key: key, Kind: kind, Title: title, Detail: detail, Quiet: kind == alerts.KindUpdateAvailable})
+	}
+}
+
+// joinedAlert tells every channel that an invited person became a member (plan 0039).
+func joinedAlert(eng *alerts.Engine) func(int64, string) {
+	return personAlert(eng, alerts.KindPersonJoined, "Someone joined this ServerDock", " accepted an invitation and is now a member.")
+}
+
+// promotedAlert tells every channel that a member is now an administrator (plan 0039).
+func promotedAlert(eng *alerts.Engine) func(int64, string) {
+	return personAlert(eng, alerts.KindAdminAdded, "A member is now an administrator", " was made an administrator of this ServerDock.")
+}
+
+// personAlert sends one alert for each event: the key has the user and the time, so a second one
+// about the same person, or name, within the hour is not taken for a repeat of the first.
+func personAlert(eng *alerts.Engine, kind, title, what string) func(int64, string) {
+	return func(id int64, name string) {
+		if eng == nil {
+			return
+		}
+		eng.Notice(alerts.Alert{Key: fmt.Sprintf("%s:%d:%d", kind, id, time.Now().UnixNano()), Kind: kind, Event: true,
+			Title: title, Detail: name + what})
 	}
 }
 
@@ -134,4 +166,14 @@ func restartAlert(r deploy.RestartCheckReport) alerts.RestartCheck {
 		out.NotChecked = append(out.NotChecked, alerts.ServiceWhy{Service: b.Service, Why: b.Why})
 	}
 	return out
+}
+
+// dailyWithDNS adds the zone tokens to the daily expiry check (plan 0041).
+func dailyWithDNS(next func(context.Context), dns *deploy.DNS, log *slog.Logger) func(context.Context) {
+	return func(ctx context.Context) {
+		next(ctx)
+		if err := dns.DailyAlerts(ctx); err != nil {
+			log.Warn("housekeeping: the DNS zones could not be checked", "err", err.Error())
+		}
+	}
 }

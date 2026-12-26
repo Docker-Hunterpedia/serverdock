@@ -24,11 +24,18 @@ type ActionDeps struct {
 		Fail(key string, bypassFull bool) (time.Duration, bool)
 		Reset(key string)
 	}
+	// PersonJobs, when set, cancels the jobs of a person who is signed out, removed or given
+	// another role, in that change's transaction.
+	PersonJobs PersonJobCanceller
+	// OnPromoted, if set, hears that a member became an administrator (a loud alert). It must
+	// not block.
+	OnPromoted func(userID int64, username string)
 	// Jobs, when set, cancels the jobs a revoked session queued, in the same
 	// transaction that deletes the session (explicit auth.sessions_revoke only;
 	// signing out or expiry leaves them). The jobs scheduler implements it.
 	Jobs JobCanceller
-	// OnReenrolled, if set, is called after auth.totp_reenroll_confirm succeeded, with
+	// OnReenrolled, if set, is called after an administrator's auth.totp_reenroll_confirm
+	// succeeded (never a member's: it feeds the panel domain's checklist), with
 	// the normalised Host of the request ("" when unknown). The panel domain's re-secure
 	// checklist uses it (plan 0006 D14). It never fails the action.
 	OnReenrolled func(ctx context.Context, host string)
@@ -78,14 +85,30 @@ func userID(c actions.Call) (int64, error) {
 
 // TokenCreateIn is the input of tokens.create.
 type TokenCreateIn struct {
-	Name          string `json:"name" doc:"what the token is for" sd:"audit"`
-	Scope         string `json:"scope" doc:"read, write or admin" sd:"audit"`
-	ExpiresInDays int    `json:"expires_in_days,omitempty" doc:"1 to 365; default 90"`
+	Name          string   `json:"name" doc:"what the token is for" sd:"audit"`
+	Scope         string   `json:"scope" doc:"read, write or admin" sd:"audit"`
+	ExpiresInDays int      `json:"expires_in_days,omitempty" doc:"1 to 365; default 90"`
+	CanPropose    bool     `json:"can_propose,omitempty" sd:"audit" doc:"read scope only: an AI client with this token may ask for changes over MCP. Nothing is done before an admin approves it in the panel"`
+	CanReadLogs   bool     `json:"can_read_logs,omitempty" sd:"audit" doc:"read scope only, administrators only: an AI client with this token may read logs of the projects in log_projects over MCP. The lines leave this server"`
+	LogProjects   []string `json:"log_projects,omitempty" sd:"audit" doc:"with can_read_logs: 1 to 20 project names; there is no way to name all"`
+	UploadService string   `json:"upload_service,omitempty" sd:"audit" doc:"<project>/<service>, with write scope: the token may only upload to this app (serverdock up) and read its builds and deploys"`
 }
 
 // Validate implements actions.Validator.
 func (i TokenCreateIn) Validate() error {
-	_, err := ValidateTokenRequest(i.Name, i.Scope, i.ExpiresInDays)
+	_, err := ValidateTokenRequest(i.Name, i.Scope, i.ExpiresInDays, i.CanPropose)
+	if err == nil && i.CanReadLogs != (len(i.LogProjects) > 0) {
+		err = errors.Join(ErrInvalidToken, errors.New("can_read_logs needs log_projects, 1 to 20 project names, and log_projects needs can_read_logs"))
+	}
+	if err == nil {
+		err = validateLogProjects(i.Scope, i.LogProjects)
+	}
+	if err == nil && i.UploadService != "" {
+		project, service, ok := strings.Cut(i.UploadService, "/")
+		if i.Scope != "write" || !ok || project == "" || service == "" || strings.Contains(service, "/") || len(i.UploadService) > 200 {
+			return errors.Join(ErrInvalidToken, errors.New("upload_service is <project>/<service>, with write scope"))
+		}
+	}
 	return err
 }
 
@@ -108,6 +131,12 @@ type TokenInfo struct {
 	ExpiresAt  time.Time  `json:"expires_at"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	Revoked    bool       `json:"revoked"`
+	CanPropose bool       `json:"can_propose,omitempty" doc:"it may ask for changes over MCP, which an admin approves or rejects"`
+	// LogProjects are set for a token whose AI client may read logs.
+	LogProjects []string `json:"log_projects,omitempty" doc:"the projects whose logs an AI client with this token may read"`
+	UploadOnly  bool     `json:"upload_only,omitempty" doc:"it may only upload to one app"`
+	// UploadService is empty when that app was deleted.
+	UploadService string `json:"upload_service,omitempty" doc:"the app it may upload to"`
 }
 
 // TokenListOut is the output of tokens.list.
@@ -356,7 +385,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			}
 			name, _ := s.Username(ctx, uid)
 			res, err := s.ReenrollBegin(ctx, uid, name)
-			if err == nil && d.OnReenrollBegun != nil {
+			if err == nil && d.OnReenrollBegun != nil && c.Actor.Admin() {
 				d.OnReenrollBegun(ctx, c.Actor.Host())
 			}
 			return ReenrollBeginOut{EnrollmentID: res.EnrollmentID, Secret: res.Secret, OtpauthURI: res.URI}, err
@@ -380,7 +409,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 				return ChangedOut{}, err
 			}
 			sess, toks, err := s.ReenrollConfirm(ctx, uid, in.EnrollmentID, in.Code, c.Actor.HostKind(), in.KeepTokens)
-			if err == nil && d.OnReenrolled != nil {
+			if err == nil && d.OnReenrolled != nil && c.Actor.Admin() {
 				d.OnReenrolled(ctx, c.Actor.Host())
 			}
 			return ChangedOut{SessionsRevoked: sess, TokensRevoked: toks}, err
@@ -458,6 +487,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 	})
 
 	registerPasskeyActions(r, s, d)
+	registerMemberActions(r, s, d)
 
 	actions.Register(r, actions.Def[TokenCreateIn, TokenCreateOut]{
 		Name: "tokens.create", Summary: "Create an API token. The token is shown once.",
@@ -468,7 +498,16 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			if err != nil {
 				return TokenCreateOut{}, err
 			}
-			secret, t, err := s.CreateToken(ctx, uid, in.Name, in.Scope, in.ExpiresInDays)
+			if in.Scope == "admin" && !c.Actor.Admin() {
+				return TokenCreateOut{}, &actions.DeniedError{Reason: "needs an administrator: a member's token has read or write scope"}
+			}
+			if in.UploadService != "" && !c.Actor.Admin() {
+				return TokenCreateOut{}, &actions.DeniedError{Reason: "needs an administrator: only an administrator may upload"}
+			}
+			if in.CanReadLogs && !c.Actor.Admin() {
+				return TokenCreateOut{}, &actions.DeniedError{Reason: "needs an administrator: only an administrator may let an AI client read logs"}
+			}
+			secret, t, err := s.createToken(ctx, uid, c.Actor.SessionID(), in.Name, in.Scope, in.ExpiresInDays, in.CanPropose, in.UploadService, in.LogProjects)
 			return TokenCreateOut{ID: t.ID, Token: secret, Prefix: t.Prefix, Scope: t.Scope, ExpiresAt: t.ExpiresAt}, err
 		},
 	})
@@ -484,7 +523,8 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			list, err := s.ListTokens(ctx, uid)
 			out := TokenListOut{Tokens: []TokenInfo{}}
 			for _, t := range list {
-				ti := TokenInfo{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Scope: t.Scope, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, Revoked: t.Revoked}
+				ti := TokenInfo{ID: t.ID, Name: t.Name, Prefix: t.Prefix, Scope: t.Scope, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, Revoked: t.Revoked, CanPropose: t.CanPropose,
+					UploadOnly: t.UploadOnly, UploadService: t.UploadService, LogProjects: t.LogProjects}
 				if !t.LastUsedAt.IsZero() {
 					lu := t.LastUsedAt
 					ti.LastUsedAt = &lu

@@ -1,19 +1,30 @@
 <script lang="ts">
+	import { previewNumber } from '../../../../../../../lib/previews';
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
+	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import AutoUpdateSection from '../../../../../../../lib/AutoUpdateSection.svelte';
+	import ConfigFileForm from '../../../../../../../lib/ConfigFileForm.svelte';
+	import { getConfigFile, mark, type ConfigFile } from '../../../../../../../lib/configfile';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
+	import PortsSection from '../../../../../../../lib/PortsSection.svelte';
+	import StaticSiteForm from '../../../../../../../lib/StaticSiteForm.svelte';
+	import ProcessesForm from '../../../../../../../lib/ProcessesForm.svelte';
 	import ResourcesForm from '../../../../../../../lib/ResourcesForm.svelte';
+	import VolumeBackups from '../../../../../../../lib/VolumeBackups.svelte';
 	import StorageForm from '../../../../../../../lib/StorageForm.svelte';
+	import { deletionRecords } from '../../../../../../../lib/dns';
 	import { listNotice } from '../../../../../../../lib/flow.svelte';
+	import { builtHere } from '../../../../../../../lib/versions';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
+	import MoveSection from '../../../../../../../lib/MoveSection.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import {
+		isKept,
 		getDocker,
 		getService,
 		stopFirstReason,
@@ -29,6 +40,9 @@
 		type UpdateInput
 	} from '../../../../../../../lib/services';
 
+	import { page } from '$app/state';
+	import { partOf, partsOf } from '../../../../../../../lib/servicesettings';
+
 	const ctx = useService();
 	// The sub-page is only rendered once the service is loaded, so these start from it.
 	const first = ctx.service!;
@@ -41,12 +55,24 @@
 	let stepUpFor = '';
 	// The host's totals (memory, CPUs) for the Resources form: a convenience; without them the form still works and the server checks.
 	let docker: DockerInfo | undefined = $state();
+	// serverdock.toml: what it set is marked beside the saved values.
+	let config: ConfigFile | undefined = $state();
+	let configFailed = $state(false);
+	const from = (key: string) => mark(config, key);
+	const part = $derived(partOf(page.url, partsOf(ctx.service)));
+	/** Only kept: Delete is all there is to set. */
+	const kept = $derived(isKept(ctx.service));
 	onMount(() => {
-		void getDocker().then(
+		if (!first.database && !isKept(first))
+			void getConfigFile(ctx.ref).then(
+				(c) => (config = c),
+				() => (configFailed = true)
+			);
+		if (!isKept(first)) void getDocker().then(
 			(d) => (docker = d),
 			() => undefined
 		);
-		setStepUpHandler(() => stepUp!.ask(stepUpFor));
+		setStepUpHandler((why = stepUpFor, verb) => stepUp!.ask(why, verb));
 		// "Open Settings to try again" lands on the port section.
 		if (location.hash === '#port') document.getElementById('h-port')?.focus();
 		return () => setStepUpHandler(undefined);
@@ -176,7 +202,7 @@
 	}
 
 	// ---- the image repository (services.set_source) ----------------------------
-	let image = $state(first.image_ref);
+	let image = $state(builtHere(first.image_ref) ? '' : first.image_ref);
 	let iError = $state('');
 	let iSummary: string | null = $state(null);
 	let iStatus = $state('');
@@ -199,11 +225,15 @@
 		}
 		iBusy = true;
 		try {
-			const out = await runAction<ServiceChange>('services.set_source', { service: ctx.ref, image_ref: image.trim() });
+			const out = await withStepUp(() => runAction<ServiceChange>('services.set_source', { service: ctx.ref, image_ref: image.trim() }), `to change the image of ${ctx.ref}`, 'Save image');
 			ctx.service = out.service;
-			image = out.service.image_ref;
+			image = builtHere(out.service.image_ref) ? '' : out.service.image_ref;
 			iStatus = out.notice || 'Saved. Deploy to apply.';
 		} catch (err) {
+			if (err instanceof Cancelled) {
+				iStatus = 'Cancelled. Nothing was changed.';
+				return;
+			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
 				await ctx.fail(err);
@@ -307,7 +337,7 @@
 		if (n === undefined) {
 			pError = svc.public_port ? 'Enter a port, or use "Stop exposing" to make the app private.' : 'Enter a port from 1024 to 65535.';
 		} else if (n === 'bad' || n === 80 || n === 443) pError = 'Enter a port from 1024 to 65535 (not 80 or 443).';
-		else if (!svc.container_port) pError = 'A public port needs the port your app listens on. Set it under Service settings first.';
+		else if (!svc.container_port && !svc.static && !((svc.git || builtHere(svc.image_ref)) && svc.active_deploy)) pError = 'A public port needs the port your app listens on. Set it under Service settings first.';
 		else if (n === svc.public_port) pError = `The app is already exposed on port ${n}.`;
 		if (pError) {
 			pSummary = 'The public port was not changed. Fix the field below and try again.';
@@ -396,8 +426,10 @@
 	let dAlerts: Alerts | undefined = $state();
 	const deleteAgain = $derived(again || svc.needs_attention === 'delete_confirm_again' || svc.needs_attention === 'delete_interrupted');
 
-	async function deleteService() {
-		if (!ctx.idle()) return;
+	/** The records are read before the dialog opens: a second press meanwhile does nothing. */
+	let reading = false;
+	async function deleteService(why?: string) {
+		if (reading || !ctx.idle()) return;
 		dStatus = '';
 		dSummary = null;
 		const ref = ctx.ref;
@@ -409,19 +441,36 @@
 		const items = [...vols.map((v) => `${v.name}, at ${v.target}`), ...detached.map((d) => `${d.name} (detached: removed from the service earlier, data still on this server)`)];
 		const hasBinds = (svc.volumes ?? []).some((m) => m.kind === 'bind');
 		const n = items.length;
+		// A preview's volumes always go with its services: there is nothing to choose.
+		const preview = previewNumber(svc.environment) > 0;
+		let dns: Awaited<ReturnType<typeof deletionRecords>>;
+		reading = true;
+		try {
+			dns = await deletionRecords([ref]);
+		} catch (e) {
+			return void (await ctx.fail(e));
+		} finally {
+			reading = false;
+		}
+		if (ctx.ref !== ref) return;
 		const r = await formDialog?.ask({
 			title: `Delete ${ref}?`,
 			lines: [
+				...(why ? [why] : []),
 				`This stops and removes the containers of ${ref}, so the app goes offline, and deletes its deploy history and logs. Anything stored inside its containers is lost. If it is the last service in project ${project}, the project goes too. This cannot be undone.`,
+				...dns.lines,
 				'Queued and running deploys of this service are cancelled when the delete is queued. Your next step is a fresh authenticator code.'
 			],
-			...(n > 0
+			option: dns.option,
+			...(n > 0 && preview
+				? { list: { heading: 'This preview service has volumes, and they are deleted with it:', items, after: 'The data cannot be recovered.' } }
+				: n > 0
 				? {
 						list: { heading: 'This service has volumes:', items, after: 'Folders on this server that are mounted into the service (bind mounts) are never deleted.' },
 						check: {
 							label: 'Also delete these volumes and their data',
 							hint: 'Unchecked: the volumes stay on this server and the result lists them as kept.',
-							warning: `The data in ${n === 1 ? 'this volume' : n === 2 ? 'both volumes' : `all ${n} volumes`} is deleted and cannot be recovered. ServerDock does not back up volumes yet.`,
+							warning: `The data in ${n === 1 ? 'this volume' : n === 2 ? 'both volumes' : `all ${n} volumes`} is deleted and cannot be recovered.`,
 							confirmChecked: `Delete ${ref} and its volumes`,
 							titleChecked: `Delete ${ref} and its data?`
 						}
@@ -431,7 +480,7 @@
 					: {}),
 			label: `Type ${ref} to confirm`,
 			value: '',
-			confirm: n > 0 ? `Delete ${ref}, keep volumes` : label,
+			confirm: n > 0 ? (preview ? `Delete ${ref} and its volumes` : `Delete ${ref}, keep volumes`) : label,
 			match: ref,
 			invalid: `Type ${ref} exactly as shown, then choose ${n > 0 ? 'the Delete button' : label}.`,
 			confirmHint: `${n > 0 ? 'The Delete button' : label} works once the name above matches exactly.`,
@@ -441,14 +490,15 @@
 			dStatus = 'Cancelled. Nothing was deleted.';
 			return;
 		}
-		const deleteVolumes = n > 0 && r.checked;
+		const deleteVolumes = n > 0 && (preview || r.checked);
 		const end = ctx.begin('');
 		if (!end) return;
+		let changed = '';
 		dStatus = 'Delete request sent, waiting for the answer…';
 		stepUpFor = `to delete ${ref}`;
 		try {
 			// The exact target goes in SD-Confirm; a fresh code is asked for if the 5-minute window has passed.
-			const out = await withStepUp(() => runAction<DeleteOutput>('services.delete', { service: ref, ...(deleteVolumes ? { delete_volumes: true } : {}) }, undefined, ref));
+			const out = await withStepUp(() => runAction<DeleteOutput>('services.delete', { service: ref, ...(deleteVolumes ? { delete_volumes: true, volumes: [...vols, ...detached].map((v) => v.name!) } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, ref));
 			listNotice.message = `Delete of ${ref} queued. It runs in the background and the service leaves this list when it is done${out.flagged ? ' (a running deploy was told to stop first)' : ''}${out.cancelled ? `; ${out.cancelled} queued ${out.cancelled === 1 ? 'job was' : 'jobs were'} cancelled` : ''}. If it is still listed after a few minutes, open it and use Delete again.`;
 			listNotice.job = out.job;
 			listNotice.ref = ref;
@@ -464,7 +514,9 @@
 				await ctx.fail(err);
 				return;
 			}
-			if (err.needsStepUp) {
+			changed = changedSince(err);
+			if (changed) await ctx.load(false);
+			else if (err.needsStepUp) {
 				// The code was accepted and the server still wants a fresh one: the window ended again.
 				again = true;
 				dSummary = 'Confirming again is needed. Nothing was deleted. Choose Delete again.';
@@ -475,6 +527,7 @@
 			stepUpFor = '';
 			end();
 		}
+		if (changed && ctx.ref === ref) await deleteService(changed);
 	}
 </script>
 
@@ -482,117 +535,158 @@
 <FormDialog bind:this={formDialog} />
 <StepUpDialog bind:this={stepUp} />
 
+<!-- One part is shown at a time (servicesettings.ts); the others stay in the page, hidden, so nothing typed is lost. -->
 <div class="settings">
-	<section aria-labelledby="h-fields">
-		<h2 id="h-fields" tabindex="-1" data-subpage>Service settings</h2>
-		<p class="note">Changes are saved now and used by the next deploy.</p>
-		<Alerts error={fSummary} links={fLinks} status={fStatus} bind:this={fAlerts} />
-		<form novalidate onsubmit={saveFields} oninput={clearError}>
-			<Field id={idOf('containerPort')} label="Port your app listens on" bind:value={containerPort} inputmode="numeric" error={fErrors.containerPort} hint="Where the app listens inside its container. A port can be changed here, not removed." />
-			<fieldset>
-				<legend>Health check</legend>
-				<div class="choices">
-					<label class="choice"><input type="radio" name="health" value="tcp" bind:group={healthKind} /> TCP: the port accepts connections</label>
-					<label class="choice"><input type="radio" name="health" value="http" bind:group={healthKind} /> HTTP: a path answers with success</label>
-					<label class="choice"><input type="radio" name="health" value="running" bind:group={healthKind} /> Stays running: no port check</label>
-				</div>
-				{#if healthKind === 'http'}
-					<Field id={idOf('healthPath')} label="Health check path" bind:value={healthPath} error={fErrors.healthPath} hint="Starts with /, for example /health." />
-				{/if}
-				<Field id={idOf('timeoutS')} label="Health timeout (seconds)" bind:value={timeoutS} inputmode="numeric" error={fErrors.timeoutS} hint="How long the new version has to become healthy. 5 to 600." />
-				<Field id={idOf('passes')} label="Health passes" bind:value={passes} inputmode="numeric" error={fErrors.passes} hint="Consecutive passing checks needed. 1 to 10." />
-			</fieldset>
-			<fieldset aria-describedby={forced ? 'st-why' : undefined}>
-				<legend>Strategy</legend>
-				<div class="choices">
-					<div class="choice">
-						<input type="radio" id="st-radio-bg" name="strategy" value="blue_green" aria-describedby={forced ? 'st-bg st-why' : 'st-bg'} aria-disabled={forced ? 'true' : undefined} checked={shownStrategy === 'blue_green'} onchange={() => pickStrategy('blue_green')} onclick={(e) => { if (forced) { e.preventDefault(); pickStrategy('blue_green'); } }} />
-						<label for="st-radio-bg" class:disabled={forced}>Blue-green</label>
-						<p id="st-bg" class="hint">Starts the new version beside the old one and switches when it is healthy. The app stays up.</p>
+	{#if !kept}
+	<div data-part="general" hidden={part !== 'general'}>
+		{#if svc.static}
+			<StaticSiteForm {ctx} {config} />
+		{:else}
+		<section aria-labelledby="h-fields">
+			<h2 id="h-fields" tabindex="-1" data-subpage>Service settings</h2>
+			<p class="note">Changes are saved now and used by the next deploy.</p>
+			{#if configFailed}<p class="note">Could not check which of these serverdock.toml sets. Reload the page to try again.</p>{/if}
+			<Alerts error={fSummary} links={fLinks} status={fStatus} bind:this={fAlerts} />
+			<form novalidate onsubmit={saveFields} data-hold={fBusy} oninput={clearError}>
+				<Field id={idOf('containerPort')} label="Port your app listens on" bind:value={containerPort} inputmode="numeric" error={fErrors.containerPort} hint={`Where the app listens inside its container. A port can be changed here, not removed.${from('app.port')}`} />
+				<fieldset aria-describedby={from('health.path') ? 'st-health-file' : undefined}>
+					<legend>Health check</legend>
+					<div class="choices">
+						<label class="choice"><input type="radio" name="health" value="tcp" bind:group={healthKind} /> TCP: the port accepts connections</label>
+						<label class="choice"><input type="radio" name="health" value="http" bind:group={healthKind} /> HTTP: a path answers with success</label>
+						<label class="choice"><input type="radio" name="health" value="running" bind:group={healthKind} /> Stays running: no port check</label>
 					</div>
-					<div class="choice">
-						<input type="radio" id="st-radio-sf" name="strategy" value="stop_first" aria-describedby="st-sf" checked={shownStrategy === 'stop_first'} onchange={() => pickStrategy('stop_first')} />
-						<label for="st-radio-sf">Stop-first</label>
-						<p id="st-sf" class="hint">Stops the old version, then starts the new one. The app is briefly down, and only one version ever runs.</p>
+					{#if from('health.path')}<p id="st-health-file" class="hint">The config file sets an HTTP check.{from('health.path')}</p>{/if}
+					{#if healthKind === 'http'}
+						<Field id={idOf('healthPath')} label="Health check path" bind:value={healthPath} error={fErrors.healthPath} hint="Starts with /, for example /health." />
+					{/if}
+					<Field id={idOf('timeoutS')} label="Health timeout (seconds)" bind:value={timeoutS} inputmode="numeric" error={fErrors.timeoutS} hint={`How long the new version has to become healthy. 5 to 600.${from('health.timeout')}`} />
+					<Field id={idOf('passes')} label="Health passes" bind:value={passes} inputmode="numeric" error={fErrors.passes} hint={`Consecutive passing checks needed. 1 to 10.${from('health.passes')}`} />
+				</fieldset>
+				<fieldset aria-describedby={forced ? 'st-why' : undefined}>
+					<legend>Strategy</legend>
+					<div class="choices">
+						<div class="choice">
+							<input type="radio" id="st-radio-bg" name="strategy" value="blue_green" aria-describedby={forced ? 'st-bg st-why' : 'st-bg'} aria-disabled={forced ? 'true' : undefined} checked={shownStrategy === 'blue_green'} onchange={() => pickStrategy('blue_green')} onclick={(e) => { if (forced) { e.preventDefault(); pickStrategy('blue_green'); } }} />
+							<label for="st-radio-bg" class:disabled={forced}>Blue-green</label>
+							<p id="st-bg" class="hint">Starts the new version beside the old one and switches when it is healthy. The app stays up.</p>
+						</div>
+						<div class="choice">
+							<input type="radio" id="st-radio-sf" name="strategy" value="stop_first" aria-describedby="st-sf" checked={shownStrategy === 'stop_first'} onchange={() => pickStrategy('stop_first')} />
+							<label for="st-radio-sf">Stop-first</label>
+							<p id="st-sf" class="hint">Stops the old version, then starts the new one. The app is briefly down, and only one version ever runs.</p>
+						</div>
 					</div>
+					{#if from('app.strategy')}<p class="hint">{from('app.strategy')}</p>{/if}
+					{#if forced}<p id="st-why" class="hint forced" data-testid="strategy-forced-why"><span aria-hidden="true">◆</span> {stopFirstReason(current.volumes)}</p>{/if}
+				</fieldset>
+				<Field id={idOf('drainS')} label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={fErrors.drainS} hint={`Blue-green: how long the old version keeps finishing requests. 10 to 300.${from('app.drain')}`} />
+				<Field id={idOf('graceS')} label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={fErrors.graceS} hint={`How long a stopping container may take before it is killed. 0 to 300.${from('app.stop_grace')}`} />
+				<Field id={idOf('keepVersions')} label="Versions kept for rollback" bind:value={keepVersions} inputmode="numeric" error={fErrors.keepVersions} hint="1 to 10. The live version is always kept. Lowering this removes older images at the next cleanup; versions built from git cannot be pulled again. Lowering it asks for a fresh two-factor code." />
+				<div class="actions"><button type="submit" class="primary" aria-disabled={fBusy ? 'true' : undefined}>{fBusy ? 'Saving…' : 'Save settings'}</button><span class="inline" aria-hidden="true">{fStatus}</span></div>
+			</form>
+		</section>
+		{/if}
+	</div>
+
+	<div data-part="source" hidden={part !== 'source'}>
+		<section aria-labelledby="h-source">
+			<h2 id="h-source">Image repository</h2>
+			<p class="note">Where the image comes from. To deploy another tag or digest of the same repository, use Deploy instead.</p>
+			<Alerts error={iSummary} status={iStatus} bind:this={iAlerts} />
+			<form novalidate onsubmit={saveSource} data-hold={iBusy} oninput={() => { iError = ''; iSummary = null; }}>
+				<Field id="s-image" label="Image" bind:value={image} error={iError} hint="{builtHere(svc.image_ref) ? 'Empty, because this app is built here. ' : ''}Any repository or registry. It is used by the next deploy; nothing changes until you deploy." />
+				<div class="actions"><button type="submit" aria-disabled={iBusy ? 'true' : undefined}>{iBusy ? 'Saving…' : 'Change image repository'}</button><span class="inline" aria-hidden="true">{iStatus}</span></div>
+			</form>
+		</section>
+		<AutoUpdateSection {ctx} reason={(why) => (stepUpFor = why)} />
+		{#if !ctx.service?.database && !svc.static}<ConfigFileForm {ctx} bind:info={config} failed={configFailed} reason={(why) => (stepUpFor = why)} />{/if}
+	</div>
+
+	{#if !svc.static}
+		<div data-part="resources" hidden={part !== 'resources'}>
+			<ResourcesForm {ctx} {docker} {from} />
+			{#if !ctx.service?.database}<ProcessesForm {ctx} {docker} {from} reason={(why) => (stepUpFor = why)} />{/if}
+		</div>
+
+		<div data-part="storage" hidden={part !== 'storage'}>
+			<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
+			<VolumeBackups {ctx} reason={(why) => (stepUpFor = why)} />
+		</div>
+	{/if}
+
+	<div data-part="network" hidden={part !== 'network'}>
+		<section aria-labelledby="h-port" id="port">
+			<h2 id="h-port" tabindex="-1">Public port</h2>
+			<p class="note">{svc.public_port ? `Exposed at ${appAddress(svc.public_port)} (plain HTTP).` : 'Not exposed: the app is private.'} A change here is applied at once, after you confirm.</p>
+			{#if svc.route_error}
+				<p class="banner" data-testid="port-route-error"><StatusIcon name="error" /> Route problem: {svc.route_error}</p>
+			{/if}
+			{#if svc.public_port && !svc.routes_ready}
+				<p class="note"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
+			{/if}
+			<div data-testid={pNotice ? 'port-notice' : undefined}><Alerts error={pSummary} status={pStatus} bind:this={pAlerts} /></div>
+			<form novalidate onsubmit={savePort} oninput={() => { pError = ''; pSummary = null; }}>
+				<Field
+					id="s-publicPort"
+					label="Public port"
+					bind:value={publicPort}
+					inputmode="numeric"
+					error={pError}
+					describedby="port-sec6"
+					hint={typedPort
+						? `Exposes the app on the internet at http://${panelHost()}:${typedPort}, unless your host's firewall blocks the port.`
+						: "A public port exposes the app on the internet at this server's address, unless your host's firewall blocks the port. 1024 to 65535, not 80 or 443."}
+				/>
+				<p id="port-sec6" class="hint sec6">
+					<StatusIcon name="warn" />
+					{sharesPanelDraft(typedPort)}
+					<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
+				</p>
+				<div class="actions">
+					{#if !ctx.changeRefusal}<button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>{svc.public_port ? 'Change public port' : 'Expose on this port'}</button>{/if}
+					{#if svc.public_port}<button type="button" onclick={clearPort} aria-disabled={ctx.busy ? 'true' : undefined}>Stop exposing</button>{/if}
+					{#if canRetry}<button type="button" onclick={tryAgain} aria-disabled={ctx.busy ? 'true' : undefined}>Try again</button>{/if}
+					<span class="inline" aria-hidden="true">{pStatus}</span>
 				</div>
-				{#if forced}<p id="st-why" class="hint forced" data-testid="strategy-forced-why"><span aria-hidden="true">◆</span> {stopFirstReason(current.volumes)}</p>{/if}
-			</fieldset>
-			<Field id={idOf('drainS')} label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={fErrors.drainS} hint="Blue-green: how long the old version keeps finishing requests. 10 to 300." />
-			<Field id={idOf('graceS')} label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={fErrors.graceS} hint="How long a stopping container may take before it is killed. 0 to 300." />
-			<Field id={idOf('keepVersions')} label="Versions kept for rollback" bind:value={keepVersions} inputmode="numeric" error={fErrors.keepVersions} hint="1 to 10. The live version is always kept. Lowering this removes older images at the next cleanup; versions built from git cannot be pulled again. Lowering it asks for a fresh two-factor code." />
-			<div class="actions"><button type="submit" class="primary" aria-disabled={fBusy ? 'true' : undefined}>{fBusy ? 'Saving…' : 'Save settings'}</button><span class="inline" aria-hidden="true">{fStatus}</span></div>
-		</form>
-	</section>
-
-	<ResourcesForm {ctx} {docker} />
-
-	<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
-
-	<AutoUpdateSection {ctx} reason={(why) => (stepUpFor = why)} />
-
-	<section aria-labelledby="h-network">
-		<h2 id="h-network" tabindex="-1">Network</h2>
-		<p data-testid="network-text">Other services in project {ctx.project} reach this service at <code>{svc.dns_name ?? ctx.name}</code>. During a blue-green deploy, the name also answers from the new version until the old one stops.</p>
-		<p class="hint">Services in other projects cannot reach it. Its public port, if any, is set under Public port.</p>
-	</section>
-
-	<section aria-labelledby="h-source">
-		<h2 id="h-source">Image repository</h2>
-		<p class="note">Where the image comes from. To deploy another tag or digest of the same repository, use Deploy instead.</p>
-		<Alerts error={iSummary} status={iStatus} bind:this={iAlerts} />
-		<form novalidate onsubmit={saveSource} oninput={() => { iError = ''; iSummary = null; }}>
-			<Field id="s-image" label="Image" bind:value={image} error={iError} hint="Any repository or registry. It is used by the next deploy; nothing changes until you deploy." />
-			<div class="actions"><button type="submit" aria-disabled={iBusy ? 'true' : undefined}>{iBusy ? 'Saving…' : 'Change image repository'}</button><span class="inline" aria-hidden="true">{iStatus}</span></div>
-		</form>
-	</section>
-
-	<section aria-labelledby="h-port" id="port">
-		<h2 id="h-port" tabindex="-1">Public port</h2>
-		<p class="note">{svc.public_port ? `Exposed at ${appAddress(svc.public_port)} (plain HTTP).` : 'Not exposed: the app is private.'} A change here is applied at once, after you confirm.</p>
-		{#if svc.route_error}
-			<p class="banner" data-testid="port-route-error"><StatusIcon name="error" /> Route problem: {svc.route_error}</p>
+				{#if ctx.changeRefusal}<p class="hint" data-testid="moved-reason">{ctx.changeRefusal}</p>{/if}
+			</form>
+		</section>
+		{#if ctx.service?.database}
+			<section aria-label="Access from outside"><p class="note">To reach this database from outside, use <a href="/databases/{ctx.ref}#access">Access from outside</a> on its page.</p></section>
+		{:else if !svc.static && (!svc.server || svc.server === 'local')}
+			<PortsSection {ctx} />
 		{/if}
-		{#if svc.public_port && !svc.routes_ready}
-			<p class="note"><span aria-hidden="true">◌</span> Routes are not served yet: ServerDock is still reading the container list.</p>
+		{#if !svc.static}
+			<section aria-labelledby="h-network">
+				<h2 id="h-network" tabindex="-1">Network</h2>
+				<p data-testid="network-text">Other services in project {ctx.project} reach this service at <code>{svc.dns_name ?? ctx.name}</code>. During a blue-green deploy, the name also answers from the new version until the old one stops.</p>
+				<p class="hint">Services in other projects cannot reach it. Its public port, if any, is set under Public port.</p>
+			</section>
 		{/if}
-		<div data-testid={pNotice ? 'port-notice' : undefined}><Alerts error={pSummary} status={pStatus} bind:this={pAlerts} /></div>
-		<form novalidate onsubmit={savePort} oninput={() => { pError = ''; pSummary = null; }}>
-			<Field
-				id="s-publicPort"
-				label="Public port"
-				bind:value={publicPort}
-				inputmode="numeric"
-				error={pError}
-				describedby="port-sec6"
-				hint={typedPort
-					? `Exposes the app on the internet at http://${panelHost()}:${typedPort}, unless your host's firewall blocks the port.`
-					: "A public port exposes the app on the internet at this server's address, unless your host's firewall blocks the port. 1024 to 65535, not 80 or 443."}
-			/>
-			<p id="port-sec6" class="hint sec6">
-				<StatusIcon name="warn" />
-				{sharesPanelDraft(typedPort)}
-				<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
-			</p>
-			<div class="actions">
-				<button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>{svc.public_port ? 'Change public port' : 'Expose on this port'}</button>
-				{#if svc.public_port}<button type="button" onclick={clearPort} aria-disabled={ctx.busy ? 'true' : undefined}>Stop exposing</button>{/if}
-				{#if canRetry}<button type="button" onclick={tryAgain} aria-disabled={ctx.busy ? 'true' : undefined}>Try again</button>{/if}
-				<span class="inline" aria-hidden="true">{pStatus}</span>
-			</div>
-		</form>
-	</section>
+	</div>
+	{/if}
 
-	<section aria-labelledby="h-danger" class="danger">
-		<h2 id="h-danger">Danger zone</h2>
-		{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
-		<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
-		<Alerts error={dSummary} status={dStatus} bind:this={dAlerts} />
-		<div class="actions"><button type="button" class="danger-confirm" onclick={deleteService} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>
-	</section>
+	<div data-part="delete" hidden={!kept && part !== 'delete'}>
+		{#if !kept && !ctx.service?.database}
+			<MoveSection project={ctx.project} name={ctx.name} server={svc.server ?? ''} />
+		{/if}
+		<section aria-labelledby="h-danger" class="danger">
+			<h2 id="h-danger">Danger zone</h2>
+			{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
+			<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
+			<Alerts error={dSummary} status={dStatus} bind:this={dAlerts} />
+			<div class="actions"><button type="button" class="danger-confirm" onclick={() => deleteService()} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>
+		</section>
+	</div>
 </div>
 
 <style>
+	/* the public port's address has no spaces to wrap at (320 px with 200 % text) */
+	#port {
+		overflow-wrap: anywhere;
+		min-width: 0;
+	}
 	.inline {
 		align-self: center;
 		color: var(--muted);

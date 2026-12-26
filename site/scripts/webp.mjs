@@ -1,7 +1,6 @@
-// WebP container helper for scripts/wireframes.mjs. Only node: built-ins.
-// A copy of the screens encoder's rewrite in web/e2e/screens.capture.ts (the site cannot import from web/).
+// WebP container helper for the screenshots (scripts/screens-local.mjs) and the template logos. node: built-ins only.
 
-/** Chunks a committed image may contain (gates 10 and 13 check the same list). ICCP, EXIF and XMP are dropped. */
+/** Chunks a published image may contain (gates.mjs checks the same list). ICCP, EXIF and XMP are dropped. */
 export const KEEP_CHUNKS = ['VP8 ', 'VP8L', 'VP8X', 'ALPH'];
 
 /**

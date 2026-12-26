@@ -1,0 +1,2 @@
+refused
+networks.default.internal: a network without internet access is not supported

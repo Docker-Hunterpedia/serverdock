@@ -261,9 +261,9 @@ var m3bRefusals = map[string]func(m map[string]any){
 	"Env reserved SD_X":          func(m map[string]any) { m["Env"] = append(anySlice(m3bEnv()), "SD_X=1") },
 	"Env reserved sd_ lowercase": func(m map[string]any) { m["Env"] = append(anySlice(m3bEnv()), "sd_x=1") },
 	"Env reserved Sd_":           func(m map[string]any) { m["Env"] = append(anySlice(m3bEnv()), "Sd_deploy_id=1") },
-	"Env SD_ENV not production": func(m map[string]any) {
+	"Env SD_ENV not an environment name": func(m map[string]any) { // plan 0039: an environment's name is allowed
 		e := m3bEnv()
-		e[3] = "SD_ENV=staging"
+		e[3] = "SD_ENV=Staging"
 		m["Env"] = anySlice(e)
 	},
 	"Env SD_DEPLOY_ID not the deploy": func(m map[string]any) {
@@ -460,7 +460,7 @@ func TestM3bErrorsNeverEchoEnvValuesOrMountSources(t *testing.T) {
 		"reserved":   func(m map[string]any) { m["Env"] = append(anySlice(m3bEnv()), "SD_X="+secret) },
 		"dup":        func(m map[string]any) { m["Env"] = append(anySlice(m3bEnv()), "LOG="+secret) },
 		"over cap":   func(m map[string]any) { m["Env"] = append(anySlice(m3bEnv()), "A="+secret+strings.Repeat("a", 25<<10)) },
-		"SD_ENV":     func(m map[string]any) { e := m3bEnv(); e[3] = "SD_ENV=" + secret; m["Env"] = anySlice(e) },
+		"SD_ENV":     func(m map[string]any) { e := m3bEnv(); e[3] = "SD_ENV=!" + secret; m["Env"] = anySlice(e) },
 		"deploy id":  func(m map[string]any) { e := m3bEnv(); e[2] = "SD_DEPLOY_ID=" + secret; m["Env"] = anySlice(e) },
 		"mount src":  func(m map[string]any) { mount(m, 0)["Source"] = secret },
 		"mount type": func(m map[string]any) { mount(m, 0)["Type"] = secret },
@@ -530,7 +530,17 @@ type fuzzShape struct {
 	ExposedPorts map[string]struct{} `json:"ExposedPorts,omitempty"`
 	Env          *[]string           `json:"Env,omitempty"`
 	Cmd          *[]string           `json:"Cmd,omitempty"`
-	HostConfig   struct {
+	Entrypoint   *[]string           `json:"Entrypoint,omitempty"`
+	User         *string             `json:"User,omitempty"`
+	WorkingDir   *string             `json:"WorkingDir,omitempty"`
+	Healthcheck  *struct {
+		Test        []string `json:"Test"`
+		Interval    int64    `json:"Interval"`
+		Timeout     int64    `json:"Timeout"`
+		Retries     int      `json:"Retries"`
+		StartPeriod *int64   `json:"StartPeriod,omitempty"`
+	} `json:"Healthcheck,omitempty"`
+	HostConfig struct {
 		RestartPolicy struct {
 			Name              string `json:"Name"`
 			MaximumRetryCount *int   `json:"MaximumRetryCount,omitempty"`
@@ -554,6 +564,8 @@ type fuzzShape struct {
 		MemorySwap  *int64    `json:"MemorySwap,omitempty"`
 		NanoCpus    *int64    `json:"NanoCpus,omitempty"`
 		SecurityOpt *[]string `json:"SecurityOpt,omitempty"`
+		Init        *bool     `json:"Init,omitempty"`
+		ShmSize     *int64    `json:"ShmSize,omitempty"`
 	} `json:"HostConfig"`
 	NetworkingConfig struct {
 		EndpointsConfig map[string]struct {
@@ -604,5 +616,22 @@ func TestEnvValueWithInvalidUTF8IsRefused(t *testing.T) {
 	}
 	if err := CheckCreateAgent([]byte(bad), goodExp()); err == nil {
 		t.Error("accepted an env value that is not UTF-8")
+	}
+}
+
+// The agent accepts any environment's name in SD_ENV (plan 0039); the control plane still wants
+// exactly the one it built.
+func TestSDEnvOfAnotherEnvironment(t *testing.T) {
+	tree := m3bTree(t, true)
+	e := m3bEnv()
+	e[3] = "SD_ENV=staging"
+	tree["Env"] = anySlice(e)
+	agent := goodExp()
+	agent.Exact = nil
+	if err := CheckCreateAgent(enc(tree), agent); err != nil {
+		t.Errorf("agent: %v", err)
+	}
+	if err := CheckCreateControlPlane(enc(tree), goodExp()); err == nil {
+		t.Error("the control plane accepted another environment than it built")
 	}
 }

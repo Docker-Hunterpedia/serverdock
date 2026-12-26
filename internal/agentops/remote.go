@@ -7,11 +7,13 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
@@ -28,7 +30,7 @@ func checkRemoteDeps(d Deps) error {
 	switch {
 	case d.BindCheck != nil || d.CheckBindSource != nil:
 		return errors.New("agentops: a remote agent takes no bind-mount check (bind mounts are off)")
-	case d.S3Dial != nil:
+	case d.S3Dial != nil || d.OpenTarget != nil:
 		return errors.New("agentops: a remote agent takes no S3 dialer (backups are local-only)")
 	case d.AllowLoopbackRegistry:
 		return errors.New("agentops: a remote agent never allows a loopback registry")
@@ -37,15 +39,42 @@ func checkRemoteDeps(d Deps) error {
 }
 
 // opSecrets returns the secret material of a request, for the per-op redactor: the Env
-// values of container_create and the auth value of image_pull. A request that does not
+// values of container_create, the content of files_put and the auth value of image_pull. A request that does not
 // decode has none (the handler refuses it before it could echo anything).
 func opSecrets(op string, raw json.RawMessage) []string {
 	switch op {
-	case agent.OpContainerCreate:
+	case agent.OpBuildRun:
+		var a build.RemoteArgs
+		if json.Unmarshal(raw, &a) != nil {
+			return nil
+		}
+		return a.Secrets()
+	case agent.OpTunnelApply:
+		var a struct {
+			Wanted struct {
+				Secret string `json:"secret"`
+			} `json:"wanted"`
+		}
+		if json.Unmarshal(raw, &a) != nil || a.Wanted.Secret == "" {
+			return nil
+		}
+		return []string{a.Wanted.Secret}
+	case agent.OpFilesPut:
+		var a FilePutArgs
+		if json.Unmarshal(raw, &a) != nil || a.Content == "" {
+			return nil
+		}
+		out := []string{a.Content}
+		if dec, err := base64.StdEncoding.DecodeString(a.Content); err == nil {
+			out = append(out, redact.FileLines(string(dec))...)
+		}
+		return out
+	case agent.OpContainerCreate, agent.OpTaskStart, agent.OpTaskCreate:
 		var a struct {
 			Spec struct {
 				Env []string `json:"Env"`
 				Cmd []string `json:"Cmd"`
+				Ent []string `json:"Entrypoint"`
 			} `json:"spec"`
 		}
 		if json.Unmarshal(raw, &a) != nil {
@@ -59,7 +88,7 @@ func opSecrets(op string, raw json.RawMessage) []string {
 		}
 		// A command word that holds a variable's value (the hub expands $(NAME) before it
 		// sends) is secret as a whole: a failure may quote the word, not just the value.
-		for _, c := range a.Spec.Cmd {
+		for _, c := range append(a.Spec.Cmd, a.Spec.Ent...) {
 			for _, v := range out[:len(out):len(out)] {
 				if strings.Contains(c, v) {
 					out = append(out, c)
@@ -253,8 +282,9 @@ func (h *handlers) pickAppSubnet(ctx context.Context) (string, error) {
 }
 
 // pickProjectSubnet is pickAppSubnet for a project network: an existing own network's
-// subnet, else the first free /25 of the pool.
-func (h *handlers) pickProjectSubnet(ctx context.Context, name string) (string, error) {
+// subnet, else the wanted one (the range the hub recorded for a network that is gone) while
+// it is a free /25 of the pool, else the first free one.
+func (h *handlers) pickProjectSubnet(ctx context.Context, name, wanted string) (string, error) {
 	n, err := h.Docker.NetworkInspect(ctx, name)
 	switch {
 	case err == nil:
@@ -266,7 +296,12 @@ func (h *handlers) pickProjectSubnet(ctx context.Context, name string) (string, 
 	if err != nil {
 		return "", err
 	}
-	c, ok := netpolicy.FirstFree25(netip.MustParsePrefix(netpolicy.DefaultPool), avoid)
+	pool := netip.MustParsePrefix(netpolicy.DefaultPool)
+	if w, err := netip.ParsePrefix(wanted); err == nil && w.Bits() == 25 && w == w.Masked() && pool.Contains(w.Addr()) &&
+		!slices.ContainsFunc(avoid, w.Overlaps) {
+		return w.String(), nil
+	}
+	c, ok := netpolicy.FirstFree25(pool, avoid)
 	if !ok {
 		return "", opErr(agent.CodeConflict, "no free /25 for the project network in %s", netpolicy.DefaultPool)
 	}

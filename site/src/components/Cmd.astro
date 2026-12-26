@@ -1,0 +1,12 @@
+---
+// The one-line install command with a Copy button (the button needs the script; the text can always be selected).
+import { INSTALL_CMD } from '../config';
+
+interface Props { id?: string }
+const { id = 'install-cmd' } = Astro.props;
+---
+
+<div class="cmd">
+	<pre tabindex="0" aria-label="Install command"><code id={id}>{INSTALL_CMD}</code></pre>
+	<button type="button" class="btn btn--small" data-copy={id} aria-live="polite" hidden>Copy</button>
+</div>

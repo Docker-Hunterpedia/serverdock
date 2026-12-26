@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -22,10 +23,14 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
+	"github.com/Docker-Hunterpedia/serverdock/internal/localops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/siteops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/tunnel"
 )
 
 // loadInstallID reads meta.install_id, which migration 0004 creates (16 random
@@ -59,14 +64,43 @@ func loadInstallID(ctx context.Context, st *store.Store) (string, error) {
 // appSubnet reads the recorded meta.app_subnet on each proxy_apply that carries
 // an upstream (no cache, no timer; it is recorded lazily after start).
 //
+// data is where this server's tunnel keeps its file (plan 0041) and, for plan 0043, the
+// sites and the ports CA; appIPv6 is --app-ipv6=on.
+//
+// forwarder opens the public ports (plan 0043).
+//
+// databaseAccess is asked before a container made with raw sockets is started (plan 0043).
+//
+// folder judges a path an adoption would read (policy.BindRules.Copyable); nil: no adoption ops.
+//
 // bindCheck is the bind-source hook, asked once per create (policy.BindRules.Checker:
 // Docker's data root is read once, not once per mount); nil keeps bind mounts off.
-func localOps(docker *dockerapi.Client, instance string, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, log *slog.Logger) (map[string]agent.Handler, error) {
-	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log}
+func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoopbackRegistry bool, applier *proxy.Applier, reserved []int, appSubnet func(context.Context) (string, error), bindCheck func() func(string) error, s3Dial func(bool) stream.DialFunc, dirs targets.Dirs, guard agentops.Guard, forwarder agentops.Forwarder, projectPool netip.Prefix, databaseCert func() ([]byte, error), databaseAccess func(context.Context) (bool, error), onIPv6 func(*agent.IPv6Status), folder func(string) (string, error), log *slog.Logger) (map[string]agent.Handler, error) {
+	d := agentops.Deps{Docker: docker, Instance: instance, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: allowLoopbackRegistry, ReservedPorts: reserved, AppSubnet: appSubnet, BindCheck: bindCheck, S3Dial: s3Dial, Log: log, Data: data, AppIPv6: appIPv6, OnIPv6: onIPv6, DatabaseAccess: databaseAccess, Forwarder: forwarder, ProjectPool: projectPool, DatabaseCA: databaseCert,
+		OpenTarget: func(t agentops.TargetArgs) (stream.Target, error) {
+			return targets.Open(t, targets.Env{Dial: s3Dial, CheckDir: dirs.Check})
+		}}
 	if applier != nil { // never a typed nil in the interface
 		d.Proxy = applier
+		d.Tunnel = tunnel.New(docker, instance, data, log)
+		d.Guard = guard
+		d.SiteCerts = proxy.OpenSiteCerts(data, log) // plan 0046 D
 	}
-	return agentops.Handlers(d)
+	d.AdoptFolder = folder
+	d.PanelOps = agentops.PanelOps
+	ops, err := agentops.Handlers(d)
+	if err != nil {
+		return nil, err
+	}
+	// The ops only this server's agent has (plan 0042).
+	maps.Copy(ops, localops.Handlers(localops.Deps{Docker: docker, TTY: docker, Instance: instance, Helpers: &localops.Helpers{Docker: docker, Dumps: agentops.NewDumps(d)}}))
+	sites := siteops.New(siteops.Deps{Docker: docker, Instance: instance, Data: data, Log: log}) // plan 0043
+	maps.Copy(ops, sites.Handlers())
+	if folder != nil { // plan 0044, D
+		maps.Copy(ops, agentops.AdoptHandlers(agentops.AdoptDeps{Docker: docker, Folder: folder}))
+	}
+	go sites.Sweep(context.Background()) // once: what a stopped publish left; bounded by its own time limit
+	return ops, nil
 }
 
 // recordAppSubnet picks (first start) or reads (later starts) the app subnet and
@@ -105,6 +139,17 @@ func (l localLogs) LogsOnce(ctx context.Context, container string, tail int) (io
 	}
 	return s.LogsOnce(ctx, container, tail)
 }
+
+// LogsWindow is LogsOnce about a past time (plan 0047).
+func (l localLogs) LogsWindow(ctx context.Context, container string, tail int, win agent.LogWindow) (io.ReadCloser, error) {
+	s, ok := l.h.Get(hub.LocalID)
+	if !ok {
+		return nil, errLocalAgentDown
+	}
+	return s.LogsWindow(ctx, container, tail, win)
+}
+
+var _ deploy.PastLogs = localLogs{}
 
 // panelAddrs returns the function that lists the addresses the panel is reachable
 // on, for the exposure check: the one it is bound to, or, when it listens on every
@@ -172,10 +217,14 @@ func bindConfigFor(roots []string, dataDir, dockerSocket, controlSocket, debugSo
 	}
 }
 
-// bindRules builds the rules (a bad root, or any root while ServerDock runs in a
-// container, refuses the start) and logs what is on.
+// bindRules builds the rules and logs what is on. A root that cannot be used now is left out
+// until the next start and shown: Docker starts the apps by itself, so refusing the start
+// would only take the proxy and every other site away. A denied root, a nested pair, and any
+// root while ServerDock runs in a container still refuse the start.
 func bindRules(cfg serverConfig, docker *dockerapi.Client, log *slog.Logger) (*policy.BindRules, []string, error) {
-	rules, err := policy.NewBindRules(bindConfig(cfg, docker))
+	bc := bindConfig(cfg, docker)
+	bc.LeaveOut = true
+	rules, err := policy.NewBindRules(bc)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -184,6 +233,9 @@ func bindRules(cfg serverConfig, docker *dockerapi.Client, log *slog.Logger) (*p
 		return rules, nil, nil
 	}
 	log.Info("bind mounts are on", "roots", rules.Roots())
+	for _, u := range rules.Unusable() {
+		log.Warn("a bind root cannot be used and is left out until the next start: apps with a folder in it cannot be deployed", "root", u.Root, "reason", u.Reason)
+	}
 	mi, merr := os.Open("/proc/self/mountinfo")
 	if merr == nil {
 		defer mi.Close()

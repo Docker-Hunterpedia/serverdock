@@ -261,6 +261,8 @@ const (
 	limitBinary  = 10 * time.Second
 	limitShow    = 5 * time.Second
 	limitProgram = 30 * time.Second
+	// limitTunnel is for removing the tunnel's container: cloudflared gets 35 seconds to stop.
+	limitTunnel = 90 * time.Second
 	// limitStop is the blocking `systemctl stop`: the unit's TimeoutStopSec=60s, the kill
 	// that follows, and a margin (the same 150 seconds as `serverdock stop`).
 	limitStop = 150 * time.Second

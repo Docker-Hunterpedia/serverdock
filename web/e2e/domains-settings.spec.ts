@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, signIn, test } from './fixtures';
+import { expectDialogStart, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, signIn, test } from './fixtures';
 import { dom, mockAction, mockDomains, msg, PANEL_IDLE, refusal } from './domains-helpers';
 import { attentionKind, mockServices, seedService, serviceFixture } from './seed';
 
@@ -9,7 +9,7 @@ import { attentionKind, mockServices, seedService, serviceFixture } from './seed
 test.use({ storageState: { cookies: [], origins: [] } });
 test.setTimeout(90_000);
 
-const status = (page: Page) => page.getByRole('status').first();
+const status = (page: Page) => page.getByRole('main').getByRole('status').first(); // the sidebar has a status of its own on Settings pages
 const ACME_CONN = msg('acme_connection', "▲ Let's Encrypt couldn't connect", "Let's Encrypt couldn't reach 198.51.100.20 on port 80 or 443.", 'Open ports 80 and 443 to the internet.');
 
 
@@ -75,6 +75,18 @@ test.describe('Settings > HTTPS', () => {
 	});
 });
 
+test('a DNS check that cannot reach the server says only that', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockAction(page, 'acme.get', { ca: 'custom', email_set: false });
+	await mockDomains(page, []);
+	await page.route('**/api/v1/actions/domains.check', (r) => r.abort());
+	await page.goto(`${server.baseURL}/settings/https`);
+	await page.getByLabel('Domain name to check').fill('shop.example.com');
+	await page.getByRole('button', { name: 'Check DNS' }).click();
+	await expect(page.locator('main')).toContainText('Could not reach the server.');
+	await expect(page.locator('main')).not.toContainText('Nothing was changed');
+});
+
 test.describe('Settings > Panel address', () => {
 	test('not set: Check DNS warns about Cloudflare without refusing; Save asks, then needs a code', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
@@ -96,7 +108,8 @@ test.describe('Settings > Panel address', () => {
 		await save.click();
 		const dlg = page.getByRole('dialog', { name: 'Use panel.example.com as the panel address?' });
 		await expect(dlg).toContainText('Your first visit to the domain needs a new sign-in.');
-		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expect(dlg).not.toContainText('signed out.'); // the first name: nobody is signed out
+		await expectDialogStart(dlg);
 		await page.keyboard.press('Escape');
 		await expect(save).toBeFocused();
 		expect(seen).toHaveLength(0);
@@ -167,7 +180,8 @@ test.describe('Settings > Panel address', () => {
 		await page.goto(`${server.baseURL}/settings/panel`);
 		await page.getByRole('button', { name: 'Clear panel domain' }).click();
 		const dlg = page.getByRole('dialog', { name: 'Stop using panel.example.com for the panel?' });
-		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(dlg);
+		await expect(dlg).toContainText('Everyone else is signed out. You stay signed in here.');
 		await dlg.getByRole('button', { name: 'Stop using panel.example.com' }).click();
 		await typeCode(page, 'Stop using panel.example.com');
 		await expect(status(page)).toContainText('The panel no longer uses panel.example.com.');
@@ -190,7 +204,7 @@ test.describe('Security checklist, Overview, Services, sign-in', () => {
 		await stepUpThen(page, 'auth.totp_reenrol_dismiss', { dismissed: true });
 		await box.getByRole('button', { name: 'Dismiss this checklist' }).click();
 		const dlg = page.getByRole('dialog', { name: 'Dismiss the checklist?' });
-		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await expectDialogStart(dlg);
 		await dlg.getByRole('button', { name: 'Dismiss the checklist' }).click();
 		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 		await page.route('**/api/v1/auth/reauth', (r) => r.fulfill({ contentType: 'application/json', body: '{}' }));

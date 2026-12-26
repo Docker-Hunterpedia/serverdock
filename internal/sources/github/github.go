@@ -324,6 +324,11 @@ func (a *App) Token(ctx context.Context, installation int64, repo string) (strin
 
 // SetStatus sends a commit status. Only statuses:write is asked for.
 func (a *App) SetStatus(ctx context.Context, installation int64, repo, sha, state, description, targetURL string) error {
+	return a.SetNamedStatus(ctx, installation, repo, sha, "ServerDock", state, description, targetURL)
+}
+
+// SetNamedStatus is SetStatus under another name than a build's.
+func (a *App) SetNamedStatus(ctx context.Context, installation int64, repo, sha, name, state, description, targetURL string) error {
 	o, n, err := splitRepo(repo)
 	if err != nil {
 		return err
@@ -340,7 +345,7 @@ func (a *App) SetStatus(ctx context.Context, installation int64, repo, sha, stat
 	if err != nil {
 		return err
 	}
-	body := map[string]string{"state": state, "description": agent.CleanText(description, 140), "context": "ServerDock"}
+	body := map[string]string{"state": state, "description": agent.CleanText(description, 140), "context": name}
 	if targetURL != "" {
 		body["target_url"] = targetURL
 	}
@@ -361,7 +366,8 @@ type Manifest struct {
 }
 
 // NewManifest builds the manifest for a panel reached at https://host. The app asks
-// for the least it needs: read the code, write commit statuses, receive pushes.
+// for the least it needs: read the code and the pull requests, write commit statuses,
+// receive pushes and pull requests (previews, plan 0045).
 func NewManifest(host, suffix string) Manifest {
 	base := "https://" + host
 	return Manifest{
@@ -369,8 +375,8 @@ func NewManifest(host, suffix string) Manifest {
 		HookAttributes:     map[string]any{"url": base + "/api/v1/hooks/github", "active": true},
 		RedirectURL:        base + "/settings/builds",
 		Public:             false,
-		DefaultPermissions: map[string]string{"contents": "read", "statuses": "write", "metadata": "read"},
-		DefaultEvents:      []string{"push"},
+		DefaultPermissions: map[string]string{"contents": "read", "statuses": "write", "metadata": "read", "pull_requests": "read"},
+		DefaultEvents:      []string{"push", "pull_request"},
 	}
 }
 
@@ -514,6 +520,10 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 	if len(delivery) < 8 || len(delivery) > 64 {
 		return nil, webhook.ErrUnauthorized
 	}
+	// Pull requests have their own way, before the quota of pushes is touched (plan 0045).
+	if h.Get("X-GitHub-Event") == "pull_request" {
+		return a.pull(ctx, "github:"+strconv.FormatInt(c.appID, 10), delivery, body)
+	}
 	if err := a.Cache.Add(ctx, "github", delivery, webhook.GitHubReplayTTL, webhook.GitHubQuota, a.now()); err != nil {
 		return nil, err
 	}
@@ -524,7 +534,10 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 		Ref     string `json:"ref"`
 		After   string `json:"after"`
 		Deleted bool   `json:"deleted"`
-		Repo    struct {
+		Head    struct {
+			Message string `json:"message"`
+		} `json:"head_commit"`
+		Repo struct {
 			FullName string `json:"full_name"`
 		} `json:"repository"`
 		Installation struct {
@@ -537,6 +550,9 @@ func (a *App) Push(ctx context.Context, h http.Header, body []byte) ([]webhook.C
 	branch, ok := strings.CutPrefix(p.Ref, "refs/heads/")
 	if !ok || p.Deleted || p.After == zeroSHA || build.ValidBranch(branch) != nil || build.ValidCommit(p.After) != nil {
 		return nil, nil // a tag, a deleted branch, or an odd name: nothing to build
+	}
+	if webhook.SkipsBuild(p.Head.Message) {
+		return nil, nil // the commit asks for no build
 	}
 	repo, err := build.ValidGitHubRepo(p.Repo.FullName)
 	if err != nil {

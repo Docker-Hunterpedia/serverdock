@@ -1,0 +1,25 @@
+name     = "Actual"
+version  = "1"
+summary  = "A budget you keep yourself"
+category = "Productivity"
+homepage = "https://actualbudget.org"
+source   = "https://github.com/actualbudget/actual"
+licence  = "MIT"
+docs = [
+  "https://github.com/actualbudget/actual/blob/v26.12.0/packages/sync-server/docker-compose.yml",
+  "https://github.com/actualbudget/actual/blob/v26.12.0/packages/docs/docs/config/https.md",
+  "https://github.com/actualbudget/actual/blob/v26.12.0/LICENSE.txt",
+]
+web = { service = "actual", port = 5006 }
+needs = { https = true }
+
+[first_account]
+kind = "setup"
+note = "The first visitor sets the server's password."
+
+[check]
+path   = "/health"
+status = 200
+
+[test]
+from = { actual = "26.11.0-alpine" }

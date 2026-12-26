@@ -1,25 +1,32 @@
 ---
-// The docs sidebar: a plain nav on wide screens, a <details> on narrow ones. One copy is
-// ever in the accessibility tree (the other is display:none).
-interface Item { href: string; label: string; }
-interface Props { items: Item[]; current?: string; }
-const { items, current } = Astro.props;
+// The docs sidebar: a plain nav on wide screens, a <details> on narrow ones. One copy is ever in the
+// accessibility tree (the other is display:none).
+import { DOCS_NAV } from '../nav';
+
+interface Props { current?: string }
+const { current } = Astro.props;
 ---
 
-<div class="docs-nav docs-nav-wide">
+<div class="side side-wide">
 	<nav aria-label="Docs">
-		<ul>
-			{items.map((i) => <li><a href={i.href} aria-current={i.href === current ? 'page' : undefined}>{i.label}</a></li>)}
-		</ul>
+		{DOCS_NAV.map((g) => (
+			<div>
+				<h2>{g.title}</h2>
+				<ul>{g.items.map((i) => <li><a href={i.href} aria-current={i.href === current ? 'page' : undefined}>{i.label}</a></li>)}</ul>
+			</div>
+		))}
 	</nav>
 </div>
-<div class="docs-nav docs-nav-narrow">
+<div class="side side-narrow">
 	<details>
 		<summary>Docs pages</summary>
 		<nav aria-label="Docs pages">
-			<ul>
-				{items.map((i) => <li><a href={i.href} aria-current={i.href === current ? 'page' : undefined}>{i.label}</a></li>)}
-			</ul>
+			{DOCS_NAV.map((g) => (
+				<div>
+					<h2>{g.title}</h2>
+					<ul>{g.items.map((i) => <li><a href={i.href} aria-current={i.href === current ? 'page' : undefined}>{i.label}</a></li>)}</ul>
+				</div>
+			))}
 		</nav>
 	</details>
 </div>

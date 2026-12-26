@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 type svcIn struct {
@@ -38,6 +39,7 @@ type rig struct {
 	st   *store.Store
 	srv  *Server
 	down bool
+	reg  *actions.Registry
 }
 
 type flakySink struct {
@@ -56,11 +58,7 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	dir := t.TempDir()
 	os.Chmod(dir, 0o700)
-	st, err := store.Open(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.OpenIn(t, dir)
 	log := slog.New(slog.DiscardHandler)
 	al, err := audit.New(st, log)
 	if err != nil {
@@ -90,6 +88,7 @@ func newRig(t *testing.T) *rig {
 	actions.Register(reg, actions.Def[actions.None, hostile]{Name: "x.mutate", Summary: "A write.", Risk: actions.RiskMutate, Scope: actions.ScopeWrite,
 		Target:  func(actions.None) string { return "m" },
 		Execute: func(context.Context, actions.Call, actions.None) (hostile, error) { return hostile{}, nil }})
+	r.reg = reg
 	r.srv = New(Config{Actions: reg, Audit: sink, Version: "test", Log: log, Limiter: limits.NewKeyed(60, 100, 0, nil)})
 	return r
 }
@@ -109,7 +108,7 @@ func (r *rig) post(body string, hdr ...string) rpcResp {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	rec := httptest.NewRecorder()
-	r.srv.ServeHTTP(rec, req, 42)
+	r.srv.ServeHTTP(rec, req, 42, actions.RoleAdmin)
 	out := rpcResp{Status: rec.Code, Header: rec.Header(), Raw: rec.Body.String()}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out.Body)
 	return out
@@ -278,12 +277,19 @@ func TestMCPMarksRemoteServerStrings(t *testing.T) {
 	if m := result["_meta"].(map[string]any); m["serverdock/remote_server_text"] != true || m["serverdock/untrusted"] != true {
 		t.Errorf("meta %v", m)
 	}
-	for _, n := range []string{"servers.list", "servers.get", "servers.sync", "deploys.get", "deploys.list", "deploys.log", "logs.search"} {
+	for _, n := range []string{"servers.list", "servers.get", "servers.sync", "deploys.get", "deploys.list", "deploys.log", "logs.search", "environments.get"} {
 		if !remoteTextActions[n] {
 			t.Errorf("%s is not marked", n)
 		}
 	}
 	if remoteTextActions["services.logs"] {
 		t.Error("services.logs is not an action")
+	}
+}
+
+// A preview's branch is named by whoever opened the pull request (plan 0045).
+func TestPreviewListIsMarkedAsStrangersText(t *testing.T) {
+	if !remoteTextActions["previews.list"] {
+		t.Error("previews.list is not marked")
 	}
 }

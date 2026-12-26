@@ -8,7 +8,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 test.setTimeout(120_000);
 
 const seedApi = (server: Parameters<typeof seedService>[0]) => seedService(server, { project: 'shop', name: 'api', containerPort: 80, deploys: [{ number: 1, live: true }] });
-const status = (page: Page) => page.getByRole('status').first();
+const status = (page: Page) => page.getByRole('main').getByRole('status').first(); // the sidebar has a status of its own on Settings pages
 const DETAIL = (n: string) => `/services/shop/api/domains/${n}`;
 const body = (pem: string) => pem.split('\n').filter((l) => l && !l.startsWith('-----'))[1] ?? pem.split('\n')[1];
 
@@ -220,6 +220,23 @@ test.describe('Stored certificates on a domain (real server)', () => {
 		await page.getByRole('button', { name: 'Use this certificate…' }).click();
 		await expect(page).toHaveURL(new RegExp(`${DETAIL('cdn.example.com')}$`), { timeout: 60_000 });
 		expect(server.query('SELECT 1 FROM domains WHERE name = ? AND certificate_id IS NOT NULL', 'cdn.example.com')).toHaveLength(1);
+	});
+
+	test('a lost answer while saving a certificate never says that nothing changed', async ({ page, server, admin }) => {
+		seedApi(server);
+		await signIn(page, server, admin);
+		const { chain, key } = makeCert('cdn.example.com');
+		await page.goto(`${server.baseURL}/settings/certificates`);
+		await page.getByRole('button', { name: 'Add certificate' }).first().click();
+		const dlg = page.getByRole('dialog', { name: 'Add a certificate' });
+		await dlg.getByLabel('Name').fill('cdn');
+		await dlg.getByLabel('Certificate chain (PEM)', { exact: true }).fill(chain);
+		await dlg.getByLabel('Private key (PEM)', { exact: true }).fill(key);
+		await page.route('**/api/v1/actions/certificates.add', (r) => r.abort());
+		await dlg.getByRole('button', { name: /Save certificate/ }).click();
+		await expect(dlg.getByRole('alert')).toContainText('The request may or may not have gone through');
+		await expect(dlg).not.toContainText('Nothing was changed');
+		await expectNoText(page, body(key), 'after a lost answer');
 	});
 
 	test('a certificate that does not cover the domain is refused and the key box is emptied', async ({ page, server, admin }) => {

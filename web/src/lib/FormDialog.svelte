@@ -1,4 +1,6 @@
 <script lang="ts" module>
+	/** What `run` answers: nothing (done), an error of the field, or a note that only keeps the dialog open. */
+	export type FormAnswer = string | { note: string } | undefined;
 	export type FormSpec = {
 		title: string;
 		lines: string[];
@@ -21,6 +23,8 @@
 		list?: { heading: string; items: string[]; after?: string };
 		/** A checkbox, off at first. Ticked, the title and the confirm button name the heavier consequence and `warning` is said once. */
 		check?: { label: string; hint: string; warning: string; confirmChecked: string; titleChecked: string };
+		/** A second choice, off at first, that changes neither the title nor the button. */
+		option?: { label: string; hint: string };
 		/** Lines after the checkbox (what the confirm needs next). */
 		after?: string[];
 	};
@@ -32,26 +36,33 @@
 	// consequence, has a verb-specific button, puts default focus on Cancel, closes on
 	// Escape and gives focus back to the control that opened it. `run` is called with the
 	// typed text when the user confirms; it may answer with an error to show here, which
-	// keeps the dialog open with the typed text.
+	// keeps the dialog open with the typed text. `{ note }` keeps it open too, for what is not a fault of the field (a
+	// code that was not entered): it is said, and the field is not marked.
 	import Field from './Field.svelte';
+	import { closeOnLeave } from './leave';
 	import { currentOpener, trackOpener } from './opener';
 	import { onMount, tick } from 'svelte';
 
 	let dialog: HTMLDialogElement | undefined = $state();
 	let cancelButton: HTMLButtonElement | undefined = $state();
+	let heading: HTMLHeadingElement | undefined = $state();
 	let field: HTMLInputElement | undefined = $state();
 	let spec: FormSpec = $state({ title: '', lines: [], label: '', value: '', confirm: '' });
 	let value = $state('');
 	let error = $state('');
 	let status = $state('');
+	/** The status is for everyone to read, not only for screen readers. */
+	let shown = $state(false);
 	let busy = $state(false);
 	let forced = false; // close() was called by the page: the dialog really goes, even mid-request
 	const uid = Math.random().toString(36).slice(2, 8);
 	let opener: HTMLElement | null = null;
 	onMount(trackOpener);
+	closeOnLeave(() => close());
 	let checked = $state(false);
-	let resolve: ((r: { ok: boolean; value: string; checked: boolean }) => void) | undefined;
-	let run: ((value: string) => Promise<string | undefined>) | undefined;
+	let option = $state(false);
+	let resolve: ((r: { ok: boolean; value: string; checked: boolean; option: boolean }) => void) | undefined;
+	let run: ((value: string) => Promise<FormAnswer>) | undefined;
 
 	const matches = $derived(spec.match === undefined || value.trim() === spec.match);
 
@@ -61,20 +72,27 @@
 		finish(false);
 	}
 
-	export async function ask(s: FormSpec, onConfirm?: (value: string) => Promise<string | undefined>): Promise<{ ok: boolean; value: string; checked: boolean }> {
+	export async function ask(s: FormSpec, onConfirm?: (value: string) => Promise<FormAnswer>): Promise<{ ok: boolean; value: string; checked: boolean; option: boolean }> {
 		opener = currentOpener();
 		spec = s;
 		value = s.value;
 		checked = false;
+		option = false;
 		error = '';
 		status = '';
+		shown = false;
 		busy = false;
 		forced = false;
 		run = onConfirm;
 		await tick();
-		const answer = new Promise<{ ok: boolean; value: string; checked: boolean }>((r) => (resolve = r));
+		const answer = new Promise<{ ok: boolean; value: string; checked: boolean; option: boolean }>((r) => (resolve = r));
 		dialog?.showModal();
-		cancelButton?.focus();
+		// Cancel is at the end: in a dialog taller than the screen, focusing it would open at the bottom, past what is to be
+		// read. Then the heading takes the focus and the dialog starts at the top.
+		if (dialog && dialog.scrollHeight > dialog.clientHeight) {
+			heading?.focus();
+			dialog.scrollTop = 0;
+		} else cancelButton?.focus();
 		return answer;
 	}
 	function finish(ok: boolean) {
@@ -82,13 +100,14 @@
 		resolve = undefined;
 		if (dialog?.open) dialog.close();
 		if (!r) return;
-		r({ ok, value: value.trim(), checked });
+		r({ ok, value: value.trim(), checked, option });
 		const back = opener;
 		if (back?.isConnected) back.focus(); // callers may move focus again afterwards
 	}
 	async function complain(msg: string) {
 		error = msg;
 		status = '';
+		shown = false;
 		await tick();
 		status = msg; // also said in the status region: focus may already be on the field
 		field?.focus();
@@ -105,12 +124,19 @@
 			busy = true;
 			error = '';
 			status = spec.working ?? 'Working…';
+			shown = false;
 			try {
 				const msg = await run(v);
 				if (msg) {
 					// The dialog may have been closed meanwhile (the page moved on): then the
 					// caller already routes the error to the page, and there is nothing to show here.
-					if (dialog?.open) await complain(msg);
+					if (dialog?.open) {
+						if (typeof msg === 'string') await complain(msg);
+						else {
+							shown = true;
+							status = msg.note;
+						}
+					}
 					return;
 				}
 			} finally {
@@ -121,9 +147,9 @@
 	}
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="form-title-{uid}" aria-describedby="form-body-{uid}" oncancel={(e) => { e.preventDefault(); if (!busy) finish(false); }} onclose={() => (busy && !forced ? dialog?.showModal() : finish(false))}>
+<dialog bind:this={dialog} aria-labelledby="form-title-{uid}" aria-describedby="form-body-{uid}" oncancel={(e) => { e.preventDefault(); if (!busy) finish(false); }} onclose={() => !dialog?.open && (busy && !forced ? dialog?.showModal() : finish(false))}>
 	<form onsubmit={submit} novalidate aria-busy={busy}>
-		<h2 id="form-title-{uid}">{checked && spec.check ? spec.check.titleChecked : spec.title}</h2>
+		<h2 id="form-title-{uid}" bind:this={heading} tabindex="-1">{checked && spec.check ? spec.check.titleChecked : spec.title}</h2>
 		<div id="form-body-{uid}">
 			{#each spec.lines as line, i (i)}<p>{line}</p>{/each}
 			{#if spec.list}
@@ -136,9 +162,13 @@
 				<p id="form-check-hint-{uid}" class="hint">{spec.check.hint}</p>
 				<div role="status" id="form-check-warn-{uid}" class="warnline">{#if checked}<StatusIcon name="warn" /> {spec.check.warning}{/if}</div>
 			{/if}
+			{#if spec.option}
+				<label class="chk"><input type="checkbox" bind:checked={option} aria-describedby="form-option-hint-{uid}" /> {spec.option.label}</label>
+				<p id="form-option-hint-{uid}" class="hint">{spec.option.hint}</p>
+			{/if}
 			{#each spec.after ?? [] as line, i (i)}<p>{line}</p>{/each}
 		</div>
-		<div role="status" class="sr">{status}</div>
+		<div role="status" class={shown ? 'note' : 'sr'}>{status}</div>
 		<Field id="form-field-{uid}" label={spec.label} bind:value bind:el={field} hint={spec.hint} {error} />
 		<div class="actions">
 			<button type="button" bind:this={cancelButton} aria-disabled={busy ? 'true' : undefined} onclick={() => !busy && finish(false)}>Cancel</button>
@@ -164,6 +194,9 @@
 	}
 	h2 {
 		margin-top: 0;
+	}
+	h2:focus {
+		outline: none;
 	}
 	.vols {
 		margin: 0 0 0.75rem;

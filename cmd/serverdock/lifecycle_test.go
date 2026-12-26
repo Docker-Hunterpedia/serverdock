@@ -261,9 +261,9 @@ func TestLifecycleActionIsSystemOnly(t *testing.T) {
 	}
 	raw := mustJSON(t, lifecycleIn{ID: strings.Repeat("a", 32), Kind: "upgrade", From: "0.1.0", To: "0.2.0", At: "2026-12-06T10:00:00Z"})
 	for name, a := range map[string]actions.Actor{
-		"admin user": actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)),
-		"token":      actions.TokenActor("1", actions.ScopeAdmin),
-		"mcp":        actions.MCPActor("1"),
+		"admin user": actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)),
+		"token":      actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin),
+		"mcp":        actions.MCPActor("1", actions.RoleAdmin),
 	} {
 		if _, err := reg.Invoke(context.Background(), a, lifecycleAction, raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)

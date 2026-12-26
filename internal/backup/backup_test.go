@@ -11,8 +11,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 const secretSentinel = "S3-SECRET-sentinel-123456"
@@ -56,6 +59,7 @@ type fakeOps struct {
 	restErr   error
 	// onRun, if set, is told each uploaded key (the fake ops upload nothing themselves).
 	onRun func(key string)
+	fakeTests
 }
 
 func (f *fakeOps) BackupRun(_ context.Context, a agentops.BackupArgs) (agentops.BackupResult, error) {
@@ -98,7 +102,14 @@ func (f *fakeOps) ContainerInspect(_ context.Context, id string) (agentops.Conta
 
 type refresher struct{}
 
+// As the real one does, it gives people and tokens their role: a job's actor has none.
 func (refresher) RefreshJobActor(_ context.Context, a actions.Actor, _ time.Time) (actions.Actor, error) {
+	switch a.Kind() {
+	case actions.KindToken:
+		return actions.TokenActor(a.ID(), actions.RoleAdmin, a.Scope()), nil
+	case actions.KindUser:
+		return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, a.Scope(), a.MFAFreshUntil()).WithHostKind(a.HostKind()), nil
+	}
 	return a, nil
 }
 
@@ -113,15 +124,13 @@ type rig struct {
 	now   time.Time
 }
 
-var admin = func() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)) }
+var admin = func() actions.Actor {
+	return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+}
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	al, err := audit.New(st, log)
 	if err != nil {
@@ -244,11 +253,11 @@ func TestTargetIsSealedAndNeverReturned(t *testing.T) {
 		"access_key": "AKIDEXAMPLE", "keep_secret": true}); err != nil {
 		t.Fatal(err)
 	}
-	tg, _, err := g.deps.loadTarget(context.Background())
-	if err != nil || tg.SecretKey != secretSentinel || tg.Bucket != "other" {
-		t.Fatalf("%v %v", err, tg.Bucket)
+	tg, err := g.deps.targetByID(context.Background(), 1)
+	if s := tg.Args.S3.Get(); err != nil || s.SecretKey != secretSentinel || s.Bucket != "other" {
+		t.Fatalf("%v %v", err, s.Bucket)
 	}
-	if _, err := g.call(actions.TokenActor("t", actions.ScopeAdmin), "backups.target_set", map[string]any{"endpoint": "https://x.example.com", "region": "r", "bucket": "bbb", "access_key": "abc", "secret_key": "12345678"}); !errors.Is(err, actions.ErrDenied) {
+	if _, err := g.call(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "backups.target_set", map[string]any{"endpoint": "https://x.example.com", "region": "r", "bucket": "bbb", "access_key": "abc", "secret_key": "12345678"}); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token: %v", err)
 	}
 	for _, bad := range []map[string]any{
@@ -277,7 +286,7 @@ func TestTargetIsSealedAndNeverReturned(t *testing.T) {
 	var args string
 	g.st.R.QueryRow(`SELECT group_concat(args_json, '|') FROM audit_log`).Scan(&args)
 	var plain int
-	g.st.R.QueryRow(`SELECT count(*) FROM backup_target WHERE instr(secret, ?) > 0`, secretSentinel).Scan(&plain)
+	g.st.R.QueryRow(`SELECT count(*) FROM backup_targets WHERE instr(secret, ?) > 0`, secretSentinel).Scan(&plain)
 	if strings.Contains(args, secretSentinel) || plain != 0 {
 		t.Fatal("the secret key leaked")
 	}
@@ -350,11 +359,11 @@ func TestManualBackupRecordsAVerifiedBackup(t *testing.T) {
 	}
 	a := g.ops.runs[0]
 	// The dump is argv only; the root password goes in the exec environment.
-	if strings.Join(a.Dump.Cmd, " ") != "mysqldump --single-transaction --routines --triggers --no-tablespaces -uroot --databases app" ||
+	if strings.Join(a.Dump.Cmd, " ") != "mysqldump --single-transaction --routines --triggers --events --no-tablespaces -uroot --databases app" ||
 		len(a.Dump.Env) != 1 || !strings.HasPrefix(a.Dump.Env[0], "MYSQL_PWD=") || len(a.Dump.Env[0]) < 20 {
 		t.Fatalf("%v %d", a.Dump.Cmd, len(a.Dump.Env))
 	}
-	if !strings.HasPrefix(a.Key, "web1/serverdock/shop-db/20261210T120000Z-manual-") || a.Target.SecretKey != secretSentinel {
+	if !strings.HasPrefix(a.Key, "web1/serverdock/shop-db/20261210T120000Z-manual-") || a.Target.S3.Get().SecretKey != secretSentinel {
 		t.Fatalf("key %s", a.Key)
 	}
 	// The wrapped key in the header opens with the master key to the data key sent.
@@ -415,10 +424,10 @@ func TestRestoreNeedsConfirmationAndTakesAPreRestoreBackup(t *testing.T) {
 	if _, err := g.call(admin(), "backups.restore", in); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("no confirm: %v", err)
 	}
-	if _, err := g.call(actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute)), "backups.restore", in, "shop/db"); !errors.Is(err, actions.ErrDenied) {
+	if _, err := g.call(actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute)), "backups.restore", in, "shop/db"); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("stale 2FA: %v", err)
 	}
-	if _, err := g.call(actions.TokenActor("t", actions.ScopeAdmin), "backups.restore", in, "shop/db"); !errors.Is(err, actions.ErrDenied) {
+	if _, err := g.call(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "backups.restore", in, "shop/db"); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token: %v", err)
 	}
 	if _, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 99}, "shop/db"); !errors.Is(err, actions.ErrNotFound) {
@@ -437,6 +446,9 @@ func TestRestoreNeedsConfirmationAndTakesAPreRestoreBackup(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 	r := g.ops.restores[0]
+	if !slices.Contains(r.Dump.Env, "PGOPTIONS=-c statement_timeout=0") {
+		t.Error("a time limit of the role can cut the restore's first statement")
+	}
 	if strings.Join(r.Dump.Cmd, " ") != "pg_restore --clean --if-exists --no-owner --single-transaction --exit-on-error -U app -d app" || r.RawBytes != 400 || len(r.DataKey) == 0 {
 		t.Fatalf("%v", r.Dump.Cmd)
 	}
@@ -694,5 +706,211 @@ func TestPreUpdateFailureIsReportedNotAlerted(t *testing.T) {
 	g.st.R.QueryRow(`SELECT state FROM backups WHERE id = ?`, id).Scan(&state)
 	if state != "failed" {
 		t.Fatalf("state %s", state)
+	}
+}
+
+// Plan 0042: pre_upgrade backups do not count in keep. The newest stays while the upgrade's
+// old volume is kept; older ones and, after that, the newest go like the other old copies.
+func TestPreUpgradeRetention(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	bucket := s3test.New()
+	srv := httptest.NewServer(bucket)
+	t.Cleanup(srv.Close)
+	g.deps.S3Dial = func(bool) stream.DialFunc {
+		return func(ctx context.Context, n, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
+		}
+	}
+	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": "http://minio.test:" + port, "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": secretSentinel, "path_style": true, "allow_http": true, "allow_private": true}); err != nil {
+		t.Fatal(err)
+	}
+	for i, days := range []int{40, 30} {
+		if _, err := g.st.W.Exec(`INSERT INTO backups(service_id, service_ref, engine, kind, state, object_key, started_at) VALUES (1, 'shop/db', 'postgres', 'pre_upgrade', 'verified', ?, ?)`,
+			"up"+string(rune('a'+i)), g.now.Add(-time.Duration(days)*24*time.Hour).UTC().Format(timeLayout)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := g.st.W.Exec(`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (1, 'data', '', 'kept', 'upgrade', '/var/lib/postgresql/data', 'x', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	states := func() (s string) {
+		g.seedBucket(bucket)
+		g.run.prune(context.Background(), 1)
+		if err := g.st.R.QueryRow(`SELECT group_concat(state, ',') FROM (SELECT state FROM backups WHERE kind = 'pre_upgrade' ORDER BY id)`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if got := states(); got != "deleted,verified" {
+		t.Fatal("with the old volume kept:", got)
+	}
+	if _, err := g.st.W.Exec(`DELETE FROM spare_volumes`); err != nil {
+		t.Fatal(err)
+	}
+	if got := states(); got != "deleted,deleted" {
+		t.Fatal("after it was removed:", got)
+	}
+}
+
+// A token's backups are kept apart, so they push out nobody else's; calls sent at once queue
+// one; and a CI job may back up again as soon as its last backup is done.
+func TestATokensBackups(t *testing.T) {
+	g := newRig(t)
+	g.database("redis")
+	srv := httptest.NewServer(s3test.New()) // retention deletes for real
+	t.Cleanup(srv.Close)
+	g.deps.S3Dial = func(bool) stream.DialFunc {
+		return func(ctx context.Context, n, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, n, srv.Listener.Addr().String())
+		}
+	}
+	if _, err := g.call(admin(), "backups.target_set", map[string]any{"endpoint": "http://minio.test:9000", "region": "us-east-1", "bucket": "bkt",
+		"access_key": "AKID", "secret_key": "S3-SECRET-sentinel", "path_style": true, "allow_http": true, "allow_private": true}); err != nil {
+		t.Fatal(err)
+	}
+	token := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)
+	in := map[string]any{"service": "shop/db"}
+	run := func(a actions.Actor) {
+		t.Helper()
+		out, err := g.call(a, "backups.run", in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := g.runJob(out.(QueuedOut).Job); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'succeeded'`); err != nil {
+			t.Fatal(err)
+		}
+		g.now = g.now.Add(11 * time.Minute)
+	}
+	count := func(where string) (n int) {
+		t.Helper()
+		if err := g.st.R.QueryRow(`SELECT count(*) FROM backups WHERE state = 'verified' AND ` + where).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := g.st.W.Exec(`UPDATE databases SET keep = 3`); err != nil {
+		t.Fatal(err)
+	}
+	run(admin())
+	run(admin())
+	if _, err := g.st.W.Exec(`UPDATE backups SET kind = 'scheduled' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	for range 9 { // more than are kept
+		run(token)
+	}
+	if count(`kind IN ('scheduled', 'manual')`) != 2 || count(`kind = 'token'`) != 3 {
+		t.Fatal(count(`kind IN ('scheduled', 'manual')`), count(`kind = 'token'`))
+	}
+
+	for round := range 20 { // the window between the look and the queuing is short
+		if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'succeeded'`); err != nil {
+			t.Fatal(err)
+		}
+		g.now = g.now.Add(11 * time.Minute)
+		var wg sync.WaitGroup
+		var accepted atomic.Int32
+		start := make(chan struct{})
+		for range 24 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if _, err := g.call(token, "backups.run", in); err == nil {
+					accepted.Add(1)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		if accepted.Load() != 1 {
+			t.Fatal(accepted.Load(), "backups were accepted at once in round", round)
+		}
+	}
+}
+
+// Ten minutes lie between two backups of tokens, a failed one counted.
+func TestATokensBackupsAreTenMinutesApart(t *testing.T) {
+	g := newRig(t)
+	g.database("redis")
+	g.target()
+	token := actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin)
+	in := map[string]any{"service": "shop/db"}
+	if _, err := g.call(token, "backups.run", in); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'failed'`); err != nil {
+		t.Fatal(err)
+	}
+	g.now = g.now.Add(9 * time.Minute)
+	if _, err := g.call(token, "backups.run", in); err == nil || !strings.Contains(err.Error(), "once in 10 minutes") {
+		t.Fatal(err)
+	}
+	if _, err := g.call(admin(), "backups.run", in); err != nil {
+		t.Fatal("a person is held by a token's gap: ", err)
+	}
+	g.now = g.now.Add(2 * time.Minute)
+	if _, err := g.call(token, "backups.run", in); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A database open to the outside is held closed while its data is replaced; when it
+// cannot be, nothing is restored (plan 0043, D).
+func TestARestoreHoldsTheDatabaseClosed(t *testing.T) {
+	g := newRig(t)
+	g.database("postgres")
+	g.target()
+	out, _ := g.call(admin(), "backups.run", map[string]any{"service": "shop/db"})
+	g.runJob(out.(QueuedOut).Job)
+	restore := func() error {
+		q, err := g.call(admin(), "backups.restore", map[string]any{"service": "shop/db", "backup": 1}, "shop/db")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.runJob(q.(QueuedOut).Job)
+	}
+	var during []string
+	g.deps.HoldDatabase = func(context.Context, int64) (func(), error) {
+		during = append(during, fmt.Sprint("held after ", len(g.ops.restores)))
+		return func() { during = append(during, fmt.Sprint("released after ", len(g.ops.restores))) }, nil
+	}
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(during, ", ") != "held after 0, released after 1" {
+		t.Fatal(during)
+	}
+	// Plan 0044: told right before the data is replaced, and when the job has ended.
+	during = nil
+	g.deps.Replacing = func(context.Context, int64) error {
+		during = append(during, fmt.Sprint("replacing after ", len(g.ops.restores)))
+		return nil
+	}
+	g.deps.Restored = func(int64) { during = append(during, fmt.Sprint("ended after ", len(g.ops.restores))) }
+	before := len(g.ops.restores)
+	if err := restore(); err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf("held after %d, replacing after %d, released after %d, ended after %d", before, before, before+1, before+1); strings.Join(during, ", ") != want {
+		t.Fatal(during)
+	}
+	g.deps.Replacing = func(context.Context, int64) error { return errors.New("the mark could not be written") }
+	during = nil
+	if err := restore(); err == nil || len(g.ops.restores) != before+1 || !strings.Contains(strings.Join(during, ", "), "ended") {
+		t.Fatal(err, during)
+	}
+	g.deps.Replacing, g.deps.Restored = nil, nil
+	g.deps.HoldDatabase = func(context.Context, int64) (func(), error) {
+		return nil, errors.New("the port could not be closed")
+	}
+	if err := restore(); err == nil || !strings.Contains(err.Error(), "nothing was restored: the port could not be closed") || len(g.ops.restores) != before+1 {
+		t.Fatal(err, len(g.ops.restores))
 	}
 }

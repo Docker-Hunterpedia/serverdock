@@ -16,6 +16,8 @@ git config commit.gpgsign false
 mkdir -p docs/api cmd web/src site .github/workflows
 echo base >docs/a.md
 echo base >docs/security.md
+echo base >docs/security-unattended.md
+echo base >docs/compose-support.md
 echo '{}' >docs/api/openapi.json
 echo 'package main' >cmd/main.go
 echo base >web/src/a.ts
@@ -56,6 +58,8 @@ check "web only" false true web/src/a.ts
 check "web markdown" false false web/README.md
 check "openapi" true true docs/api/openapi.json
 check "security doc read by Go tests" true true docs/security.md
+check "unattended list read by Go tests" true true docs/security-unattended.md
+check "Compose support table read by Go tests" true true docs/compose-support.md
 check "go file" true true cmd/main.go
 check "go file under site" true true site/x.go
 check "go file under docs" true true docs/x.go
@@ -71,8 +75,8 @@ check "web/dist is embedded by Go" true true web/dist/index.html
 check "node version is read by the image test" true true web/.nvmrc
 check "web package.json is read by the image test" true true web/package.json
 check "web vite config is read by the image test" true true web/vite.config.ts
-check "committed screenshots" false true site/public/screens/x.webp
-check "screenshot script" false true site/scripts/screens.mjs
+check "committed screenshots" false false site/public/screens/x.webp
+check "screenshot script" false false site/scripts/screens-local.mjs
 check "other site script" false false site/scripts/gates.mjs
 check "docsx is not docs" true true docsx/a
 check "PR template" false false .github/pull_request_template.md

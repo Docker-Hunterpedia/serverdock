@@ -37,12 +37,16 @@ type fakeBackups struct {
 	mu       sync.Mutex
 	services []int64
 	failFor  map[int64]error
+	during   func() // run while a backup is taken
 }
 
 func (f *fakeBackups) PreUpdate(_ context.Context, service int64) (int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.services = append(f.services, service)
+	if f.during != nil {
+		f.during()
+	}
 	if err := f.failFor[service]; err != nil {
 		return 0, err
 	}
@@ -59,9 +63,9 @@ type auRun struct {
 
 // newAURun is auCheck plus an admin user, a settled candidate found by a check, a hub
 // that records alerts, fake backups and a fake scheduler. The candidate is 1.2.4, due now.
-func newAURun(t *testing.T) *auRun {
+func newAURun(t *testing.T, prep ...func(*hkRig)) *auRun {
 	t.Helper()
-	a := newAUCheck(t, "1.2.3", "patch")
+	a := newAUCheck(t, "1.2.3", "patch", prep...)
 	r := &auRun{auCheck: a, sched: &fakeSched{}, backups: &fakeBackups{failFor: map[int64]error{}}}
 	mustExec(t, a.st, `INSERT INTO users(id, username, scope, password_hash, totp_confirmed_at, created_at) VALUES (1, 'alice', 'admin', 'x', 2, 1)`)
 	a.hk.AutoUpdate = &autoupdate.Hub{Now: a.clk.Now, Notify: func(n autoupdate.Notice) { r.mu.Lock(); r.notices = append(r.notices, n); r.mu.Unlock() }}
@@ -353,7 +357,7 @@ func (r *auRun) a() *auCheck { return r.auCheck }
 
 func TestAutoUpdateRunIsSystemOnly(t *testing.T) {
 	r := newAURun(t)
-	for _, a := range []actions.Actor{adminActor(), adminTok, readTok, actions.MCPActor("1")} {
+	for _, a := range []actions.Actor{adminActor(), adminTok, readTok, actions.MCPActor("1", actions.RoleAdmin)} {
 		if _, err := callAs[AutoUpdateRunOut](r.svcRig, a, "autoupdate.run", m{}); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", a.Kind(), err)
 		}
@@ -770,4 +774,50 @@ func TestPinnedDropsTheAutoUpdatePin(t *testing.T) {
 	if digestPullable(string(raw), id, sql.NullString{}) {
 		t.Fatal("pullable without a digest")
 	}
+}
+
+// An app that a restore holds is not updated: nothing is backed up for it and nothing fails
+// loudly. A hold that comes while the backups run still stops the deploy.
+func TestAutoUpdateOfAHeldApp(t *testing.T) {
+	setUp := func(t *testing.T) (*auRun, int) {
+		r := newAURun(t)
+		mustExec(t, r.st, `INSERT INTO backup_target(id, endpoint, region, bucket, access_key, secret, updated_at) VALUES (1, 'https://s3.example.com', 'r', 'b', 'k', x'00', 'x')`)
+		// A database beside the app: the update backs it up first.
+		mustExec(t, r.st, `INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+			VALUES (10, 1, 'db', 'postgres:17', 'running', 60, 3, 'stop_first', 10, 10, 'x', 'x')`)
+		mustExec(t, r.st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (10, 'postgres', 'a', 'a', 'x')`)
+		var n int
+		if err := r.st.R.QueryRow(`SELECT count(*) FROM deploys`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return r, n
+	}
+	refused := func(t *testing.T, r *auRun, deploys int, detail string, outcome string) {
+		t.Helper()
+		var n int
+		if err := r.st.R.QueryRow(`SELECT count(*) FROM deploys`).Scan(&n); err != nil || n != deploys || outcome == "queued" {
+			t.Fatalf("%d deploys, %s (%s) %v", n, outcome, detail, err)
+		}
+		if !strings.Contains(detail, RestoreHeldMessage) {
+			t.Errorf("%s: %q", outcome, detail)
+		}
+	}
+	t.Run("held before", func(t *testing.T) {
+		r, deploys := setUp(t)
+		mustExec(t, r.st, `UPDATE services SET restore_hold = 1 WHERE id = 1`)
+		out := r.run()
+		refused(t, r, deploys, out.Services[0].Detail, out.Services[0].Outcome)
+		if len(r.backups.services) != 0 || len(r.loudNotices()) != 0 {
+			t.Errorf("backups %v, notices %+v", r.backups.services, r.notices)
+		}
+	})
+	t.Run("held during the backups", func(t *testing.T) {
+		r, deploys := setUp(t)
+		r.backups.during = func() { mustExec(t, r.st, `UPDATE services SET restore_hold = 1 WHERE id = 1`) }
+		out := r.run()
+		refused(t, r, deploys, out.Services[0].Detail, out.Services[0].Outcome)
+		if len(r.backups.services) != 1 {
+			t.Errorf("backups %v", r.backups.services)
+		}
+	})
 }

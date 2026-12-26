@@ -1,44 +1,44 @@
 {
-	"asOf": "2026-12-11",
+	"asOf": "2026-12-26",
 	"tableA": [
 		{
 			"id": "idle-ram",
 			"label": "Idle RAM, S2 live watcher",
-			"value": "54.0 MB",
-			"match_label": "S2 live watcher (CI, the release gate)",
-			"match_value": "54.0",
+			"value": "76.8 MB",
+			"match_label": "Whole stack with the proxy, v0.2.0 (CI)",
+			"match_value": "76.8",
 			"source_path": "docs/research/05-phase0-measurements.md",
-			"source_anchor": "footprint",
-			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/actions/runs/46147556661",
-			"environment": "CI runner, container with 1 GB and 1 CPU, median of 3 runs (VmRSS)",
-			"commit": "5eded76",
-			"date": "2026-11-28"
+			"source_anchor": "v020-measurements",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/actions/runs/51939354268",
+			"environment": "CI runner, container with 1 GB and 1 CPU, median of 3 runs (VmRSS). Was 54.0 MB at the first release gate (2026-11-28)",
+			"commit": "46bb6140",
+			"date": "2026-12-26"
 		},
 		{
 			"id": "idle-ram-s4",
 			"label": "Idle RAM, S4 remote node (agent and proxy)",
-			"value": "46.5 MB",
-			"match_label": "S4 (CI)",
-			"match_value": "46.5",
+			"value": "54.2 MB",
+			"match_label": "Edge server: agent and proxy, v0.2.0 (CI)",
+			"match_value": "54.2",
 			"source_path": "docs/research/05-phase0-measurements.md",
-			"source_anchor": "footprint",
-			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/actions/runs/46147556661",
-			"environment": "CI runner, container with 1 GB and 1 CPU, median of 3 runs (VmRSS)",
-			"commit": "5eded76",
-			"date": "2026-11-28"
+			"source_anchor": "v020-measurements",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/actions/runs/51939354268",
+			"environment": "CI runner, container with 1 GB and 1 CPU, median of 3 runs (VmRSS). Was 46.5 MB (2026-11-28)",
+			"commit": "46bb6140",
+			"date": "2026-12-26"
 		},
 		{
 			"id": "idle-cpu",
 			"label": "Idle CPU, S2 live watcher",
-			"value": "0.00%",
-			"match_label": "S2 live watcher (CI, the release gate)",
-			"match_value": "0.00%",
+			"value": "0.01%",
+			"match_label": "Whole stack with the proxy, v0.2.0 (CI)",
+			"match_value": "0.01%",
 			"source_path": "docs/research/05-phase0-measurements.md",
-			"source_anchor": "footprint",
-			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/actions/runs/46147556661",
-			"environment": "CI runner, container with 1 GB and 1 CPU, idle window",
-			"commit": "5eded76",
-			"date": "2026-11-28"
+			"source_anchor": "v020-measurements",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/actions/runs/51939354268",
+			"environment": "CI runner, container with 1 GB and 1 CPU, idle window of 300 s",
+			"commit": "46bb6140",
+			"date": "2026-12-26"
 		},
 		{
 			"id": "idle-ram-realhost",
@@ -82,15 +82,15 @@
 		{
 			"id": "binary-size",
 			"label": "Binary size, gzip -9 (amd64)",
-			"value": "21.9 MB",
-			"match_label": "Binary, real amd64 host bench build",
-			"match_value": "21.9 MB",
+			"value": "27.5 MB",
+			"match_label": "Program amd64, gzip -9, v0.2.0 (CI)",
+			"match_value": "27.5 MB",
 			"source_path": "docs/research/05-phase0-measurements.md",
-			"source_anchor": "real-host-amd64-2026-12-11",
-			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/research/05-phase0-measurements.md#real-host-amd64-2026-12-11",
-			"environment": "Measured in the real-host bench run of 2026-12-11 (59.7 MB raw). Gate 40 MB; the release ceiling is 22 MB. Was 20.0 MB at M3a (2026-11-27)",
-			"commit": null,
-			"date": "2026-12-11"
+			"source_anchor": "v020-measurements",
+			"primary_url": "https://github.com/Docker-Hunterpedia/serverdock/actions/runs/51939354268",
+			"environment": "Measured in CI. Was 21.9 MB on 2026-12-11; the gate is 40 MB",
+			"commit": "46bb6140",
+			"date": "2026-12-26"
 		},
 		{
 			"id": "spa-js",

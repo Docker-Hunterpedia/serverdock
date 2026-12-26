@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,7 +86,8 @@ type Access struct {
 	cur       atomic.Pointer[compiled] // nil: off
 	mu        sync.Mutex               // serialises writes
 	lastReset atomic.Int64             // unix nanoseconds of the last reset-file look
-	state     AccessState              // the stored state, guarded by mu
+	onRefused atomic.Pointer[func(context.Context)]
+	state     AccessState // the stored state, guarded by mu
 }
 
 // AccessDeps are what NewAccess needs.
@@ -456,6 +458,9 @@ func (a *Access) checkResetFile(ctx context.Context) bool {
 	if now-last < int64(time.Second) || !a.lastReset.CompareAndSwap(last, now) {
 		return false
 	}
+	if f := a.onRefused.Load(); f != nil {
+		(*f)(ctx)
+	}
 	p := filepath.Join(a.runDir, ResetFileName)
 	st, err := os.Lstat(p)
 	if err != nil || !st.Mode().IsRegular() {
@@ -474,6 +479,10 @@ func (a *Access) checkResetFile(ctx context.Context) bool {
 	}
 	return true
 }
+
+// OnRefused also calls f at a refused request, at most once a second: the other console
+// requests are looked for then (plan 0040). f must not block.
+func (a *Access) OnRefused(f func(context.Context)) { a.onRefused.Store(&f) }
 
 // Reset clears the list (active and pending), with an audit row and an alert. It is the
 // console's way back in, so its alert is always loud (E5).
@@ -539,6 +548,7 @@ func (a *Access) Unreadable() bool {
 var (
 	ErrRequesterNotOnList = errors.New("your own address is not on the new list, so saving it would lock you out")
 	ErrBehindCDN          = errors.New("you reach the panel through Cloudflare, so ServerDock sees Cloudflare's address instead of yours; an allowlist would block everyone or nobody. Reach the panel directly (or through an SSH tunnel) to set one")
+	ErrPendingChanged     = errors.New("another list is on trial than the one you were shown: nothing was kept")
 	ErrNoPending          = errors.New("there is no new list waiting for confirmation (it may have reverted already)")
 	ErrConfirmNotAllowed  = errors.New("confirm from an address the new list allows: that proves the list lets you in")
 	ErrPeerUnknown        = errors.New("could not tell your address")
@@ -647,7 +657,7 @@ func (a *Access) Propose(ctx context.Context, entries []AccessEntry, requester n
 // Confirm makes the pending list the active one. The requester must be allowed by it.
 // The verdict (the pending list against the active one) goes into the audit row; the
 // alert, if any, was raised when the list was proposed.
-func (a *Access) Confirm(ctx context.Context, requester netip.Addr) ([]AccessEntry, error) {
+func (a *Access) Confirm(ctx context.Context, requester netip.Addr, seen ...string) ([]AccessEntry, error) {
 	if !requester.IsValid() {
 		return nil, ErrPeerUnknown
 	}
@@ -655,6 +665,10 @@ func (a *Access) Confirm(ctx context.Context, requester netip.Addr) ([]AccessEnt
 	if len(a.state.Pending) == 0 || !a.now().Before(a.state.Deadline) {
 		a.mu.Unlock()
 		return nil, ErrNoPending
+	}
+	if len(seen) > 0 && !sameRanges(a.state.Pending, seen) {
+		a.mu.Unlock()
+		return nil, ErrPendingChanged
 	}
 	c, err := compile(AccessState{Active: a.state.Pending})
 	if err != nil {
@@ -677,6 +691,18 @@ func (a *Access) Confirm(ctx context.Context, requester netip.Addr) ([]AccessEnt
 	a.mu.Unlock()
 	a.afterChange(context.WithoutCancel(ctx), "access.confirm", v, true, "", "") // no alert: it was raised at access.set
 	return append([]AccessEntry(nil), next.Active...), nil
+}
+
+// sameRanges reports whether the entries are the ranges named.
+func sameRanges(entries []AccessEntry, cidrs []string) bool {
+	have := make([]string, len(entries))
+	for i, e := range entries {
+		have[i] = e.CIDR
+	}
+	want := slices.Clone(cidrs)
+	slices.Sort(have)
+	slices.Sort(want)
+	return slices.Equal(slices.Compact(have), slices.Compact(want))
 }
 
 // Disable turns the allowlist off at once (removing a restriction cannot lock anyone

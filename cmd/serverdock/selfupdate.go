@@ -115,6 +115,22 @@ func (u *updater) defaults() {
 	}
 }
 
+// waitForAdoption defers the update while an adoption is in a working state.
+func (u *updater) waitForAdoption(ctx context.Context) error {
+	yes, err := jobs.AdoptionUnderWay(ctx, u.DB.R)
+	if err != nil {
+		return fmt.Errorf("whether an adoption is under way could not be read, so nothing was changed: %w", err)
+	}
+	if !yes {
+		return nil
+	}
+	const blocking = "an adoption that is under way"
+	if u.OnDeferred != nil {
+		u.OnDeferred(u.Now(), blocking)
+	}
+	return jobs.Deferred("update deferred: blocked by " + blocking + "; it was not started, nothing was changed")
+}
+
 // run is the job. It returns jobs.Deferred when other jobs kept running past the
 // wait bound, an error when the update was refused or failed (nothing changed), and
 // after a swap it waits for the shutdown it asked for, so the job stays "running"
@@ -158,6 +174,11 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 	if vi.Version != m.Version || vi.Arch != u.GOARCH || vi.OS != u.GOOS {
 		return fmt.Errorf("the new program reports %s %s/%s, expected %s %s/%s; nothing was swapped", vi.Version, vi.OS, vi.Arch, m.Version, u.GOOS, u.GOARCH)
 	}
+	// An adoption under way goes first (plan 0044): asked before the pause, so that its next
+	// deploy is not held up, and once more after it.
+	if err := u.waitForAdoption(ctx); err != nil {
+		return err
+	}
 	// 2. Quiesce: the scheduler first, so no new job can start, then the generic check.
 	u.Sched.Pause()
 	swapped := false
@@ -167,6 +188,9 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 			u.Sched.Resume()
 		}
 	}()
+	if err := u.waitForAdoption(ctx); err != nil {
+		return err
+	}
 	if blocking, ok := u.quiesce(ctx, j.ID); !ok {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -312,7 +336,7 @@ func (u *updater) verify(mb, sb []byte, want string) (*release.Manifest, error) 
 // rootTrusts requires keyID to have its file in the root key set and not be retired
 // (plan 0009 hand-off: root must keep trusting the binary after the swap).
 func rootTrusts(dir, keyID string) error {
-	if !keyIDRe.MatchString(keyID) {
+	if !keyIDRe().MatchString(keyID) {
 		return fmt.Errorf("the signing key id %q is malformed", keyID)
 	}
 	retired, err := readRetiredFile(filepath.Join(dir, "retired"))

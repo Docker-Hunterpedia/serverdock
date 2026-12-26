@@ -24,8 +24,9 @@ export type Summary = {
 };
 export type SectionKey = keyof Summary;
 
-// 'servers' has no field in settings.summary: its status line is fixed text and the page reads its own data (plan 0029).
-export type CardKey = SectionKey | 'servers';
+// 'servers', 'dns', 'people' and 'devices' have no field in settings.summary: their status lines are fixed text and the pages
+// read their own data (plans 0029, 0039 and 0047).
+export type CardKey = SectionKey | 'servers' | 'people' | 'dns' | 'devices';
 export type CardDef = { key: CardKey; title: string; href: string; blurb: string; icon: NavIcon };
 export type GroupDef = { id: string; title: string; cards: CardDef[] };
 
@@ -36,7 +37,9 @@ export const GROUPS: GroupDef[] = [
 		cards: [
 			{ key: 'security', title: 'Security', href: '/settings/security', icon: 'lockshield', blurb: "Password, two-factor, passkeys and this server's certificate." },
 			{ key: 'sessions', title: 'Sessions', href: '/settings/security/sessions', icon: 'monitor', blurb: 'Where you are signed in. Sign out other devices.' },
-			{ key: 'tokens', title: 'API tokens', href: '/settings/security/tokens', icon: 'key', blurb: 'Let a script or an AI client call ServerDock.' }
+			{ key: 'devices', title: 'Devices', href: '/settings/devices', icon: 'phone', blurb: 'Get alerts on your phone or in a browser.' },
+			{ key: 'tokens', title: 'API tokens', href: '/settings/security/tokens', icon: 'key', blurb: 'Let a script or an AI client call ServerDock.' },
+			{ key: 'people', title: 'People', href: '/settings/people', icon: 'people', blurb: 'Invite members, change roles, sign people out and remove them.' }
 		]
 	},
 	{
@@ -44,6 +47,7 @@ export const GROUPS: GroupDef[] = [
 		title: 'Server and network',
 		cards: [
 			{ key: 'panel', title: 'Panel address', href: '/settings/panel', icon: 'globe', blurb: 'The domain of this panel, and whether the IP address still works.' },
+			{ key: 'dns', title: 'DNS', href: '/settings/dns', icon: 'globe', blurb: 'Cloudflare zones, so ServerDock can create the DNS records of your domains.' },
 			{ key: 'https', title: 'HTTPS', href: '/settings/https', icon: 'lock', blurb: 'Certificates for your domains, the contact email and the authority.' },
 			{ key: 'certificates', title: 'Certificates', href: '/settings/certificates', icon: 'cert', blurb: 'Your own certificates, such as Cloudflare Origin CA, for domains to use.' },
 			{ key: 'servers', title: 'Servers', href: '/servers', icon: 'servers', blurb: 'Connect more servers to this panel.' },
@@ -62,7 +66,7 @@ export const GROUPS: GroupDef[] = [
 		id: 'backups',
 		title: 'Backups and maintenance',
 		cards: [
-			{ key: 'backups', title: 'Backups', href: '/settings/backups', icon: 'archive', blurb: "The S3 target, the panel's own backups and the passphrase." },
+			{ key: 'backups', title: 'Backups', href: '/settings/backups', icon: 'archive', blurb: "Backup targets, the panel's own backups and the passphrase." },
 			{ key: 'updates', title: 'Updates', href: '/settings/updates', icon: 'refresh', blurb: 'The version running, the daily check and the last update.' },
 			{ key: 'housekeeping', title: 'Housekeeping', href: '/settings/housekeeping', icon: 'disk', blurb: 'Disk use, cleanup of old images and the daily run.' }
 		]
@@ -80,6 +84,9 @@ const bad = (text: string): Status => ({ icon: 'error', text, tone: 'error' });
 /** The status line of one card. A section the server could not read says so, in words, with the info icon. */
 export function statusOf(key: CardKey, s: Summary | undefined): Status {
 	if (key === 'servers') return info('Other servers that report to this one');
+	if (key === 'people') return info('Who can sign in here');
+	if (key === 'dns') return info('Zones, tokens and this server’s address');
+	if (key === 'devices') return info('Your own phones and browsers');
 	const sec = s?.[key] as Sec | undefined;
 	if (!s || !sec || sec.unavailable) return info('Status unavailable');
 	switch (key) {

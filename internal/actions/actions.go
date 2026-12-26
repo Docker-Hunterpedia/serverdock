@@ -95,9 +95,14 @@ type Def[In Validator, Out any] struct {
 	// SessionOnly actions refuse every actor except a user session (token, auth
 	// and user management).
 	SessionOnly bool
+	// OwnCode marks a destructive action that takes a one-time code in its input and
+	// checks and uses it up itself (plan 0047): the session's 5-minute window is not
+	// asked for, so that one who shares the session cannot use the owner's. Only
+	// pinned.go may name such an action; Execute must refuse without a good code.
+	OwnCode bool
 	// System, when non-empty, lets the SystemInvoker run a mutate or destructive
 	// action unattended; the text is the written reason. A destructive action
-	// with a System reason must be listed in docs/security.md "Unattended
+	// with a System reason must be listed in docs/security-unattended.md "Unattended
 	// destructive actions" (a test checks).
 	System string
 	// RemovesAccess marks an action that only takes access away (revoke a session or
@@ -123,7 +128,14 @@ type Def[In Validator, Out any] struct {
 	JobOnly bool
 	// WebhookAllowed lets a webhook actor run a mutate action on its bound target.
 	WebhookAllowed bool
-	Target         func(In) string
+	// WebhookOnly actions are for a webhook actor bound to the target and nobody else
+	// (plan 0045). They are no HTTP action: REST answers 404 and OpenAPI omits them.
+	// Register panics unless WebhookAllowed is set too.
+	WebhookOnly bool
+	Target      func(In) string
+	// AuditTarget, if set, is what the audit rows name instead of Target, where Target is only
+	// what the person types to confirm.
+	AuditTarget func(In) string
 	// AuditExtra, if set, adds public facts derived from the input to the recorded
 	// arguments (plan 0006: an uploaded certificate's SHA-256, issuer and SANs, while the
 	// chain and the key are sd:"secret" and never recorded). It must return nothing
@@ -133,7 +145,13 @@ type Def[In Validator, Out any] struct {
 	// recorded arguments of the intent row. It must return nothing secret.
 	AuditActor func(Actor) map[string]any
 	DryRun     func(context.Context, Call, In) (Plan, error)
-	Execute    func(context.Context, Call, In) (Out, error)
+	// Unchanged, if set, is asked after the policy allowed the call: when it reports true,
+	// Execute would change nothing, so its answer is the result and no audit row is written
+	// (plan 0047: push.confirm on every page load). It must change nothing itself. Only a
+	// mutate action that is not Sensitive, AuditRead or RemovesAccess may have it, and it
+	// skips the guards of SetGuard.
+	Unchanged func(context.Context, Call, In) (Out, bool)
+	Execute   func(context.Context, Call, In) (Out, error)
 }
 
 // Errors returned by Invoke.
@@ -188,10 +206,14 @@ type Sink interface {
 
 type prepared struct {
 	target string
-	args   string
-	rd     *redact.Redactor
-	exec   func(context.Context, Call) (any, error)
-	dry    func(context.Context, Call) (Plan, error) // nil when the action has none
+	// auditTarget is target unless the action names another.
+	auditTarget string
+	input       any // the decoded input
+	args        string
+	rd          *redact.Redactor
+	exec        func(context.Context, Call) (any, error)
+	dry         func(context.Context, Call) (Plan, error) // nil when the action has none
+	unchanged   func(context.Context, Call) (any, bool)   // nil when the action has none
 }
 
 type action struct {
@@ -201,11 +223,14 @@ type action struct {
 	sensitive     bool
 	auditRead     bool
 	sessionOnly   bool
+	ownCode       bool
 	consoleOnly   bool
 	jobOnly       bool
 	removesAccess bool
 	system        string
 	webhookOK     bool
+	webhookOnly   bool
+	hasUnchanged  bool
 	inType        reflect.Type
 	outType       reflect.Type
 	auditActor    func(Actor) map[string]any
@@ -228,6 +253,41 @@ type Registry struct {
 	// every caller (the system invoker included): the M7b update closes writes before
 	// it takes its rollback snapshot (plan 0010 D6).
 	writesClosed atomic.Pointer[func() bool]
+
+	// guard, when set, can refuse any action that is not a read, after the policy allowed it
+	// and before it runs.
+	guard atomic.Pointer[Guard]
+
+	// uploadLimit holds a one-app upload token to its app (upload.go).
+	uploadLimit atomic.Pointer[UploadLimit]
+}
+
+// Guard refuses an action for what it would change: in is the action's decoded input. Its error
+// is the action's.
+type Guard func(ctx context.Context, name string, in any) error
+
+// SetGuard adds a guard, asked after the ones added before it. It must be cheap: it sees
+// every action that is not a read.
+func (r *Registry) SetGuard(g Guard) {
+	if old := r.guard.Load(); old != nil {
+		first, next := *old, g
+		g = func(ctx context.Context, name string, in any) error {
+			if err := first(ctx, name, in); err != nil {
+				return err
+			}
+			return next(ctx, name, in)
+		}
+	}
+	r.guard.Store(&g)
+}
+
+// Guarded asks the guards what they are asked before the action name runs with in: for a way
+// in that runs another action's steps without that action.
+func (r *Registry) Guarded(ctx context.Context, name string, in any) error {
+	if g := r.guard.Load(); g != nil {
+		return (*g)(ctx, name, in)
+	}
+	return nil
 }
 
 // ErrWritesClosed is the message of an action refused while writes are closed.
@@ -260,7 +320,9 @@ func New(sink Sink, log *slog.Logger, opts ...Option) *Registry {
 	return r
 }
 
-var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+var nameRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+})
 
 // Register adds d. It panics when the definition breaks a rule:
 //   - the scope does not fit the risk (Read: any scope; Mutate: write or
@@ -282,9 +344,9 @@ func eraseDef(v reflect.Value, inType, outType reflect.Type) *erased {
 	f := func(name string) reflect.Value { return v.FieldByName(name) }
 	e := &erased{
 		name: f("Name").String(), summary: f("Summary").String(), risk: Risk(f("Risk").Int()), scope: Scope(f("Scope").Int()),
-		sensitive: f("Sensitive").Bool(), auditRead: f("AuditRead").Bool(), sessionOnly: f("SessionOnly").Bool(),
+		sensitive: f("Sensitive").Bool(), auditRead: f("AuditRead").Bool(), sessionOnly: f("SessionOnly").Bool(), ownCode: f("OwnCode").Bool(),
 		system: f("System").String(), removesAccess: f("RemovesAccess").Bool(), consoleOnly: f("ConsoleOnly").Bool(),
-		jobOnly: f("JobOnly").Bool(), webhookOK: f("WebhookAllowed").Bool(), inType: inType, outType: outType,
+		jobOnly: f("JobOnly").Bool(), webhookOK: f("WebhookAllowed").Bool(), webhookOnly: f("WebhookOnly").Bool(), inType: inType, outType: outType,
 	}
 	e.auditActor, _ = f("AuditActor").Interface().(func(Actor) map[string]any)
 	e.decode = func(raw []byte) (Validator, error) {
@@ -302,6 +364,12 @@ func eraseDef(v reflect.Value, inType, outType reflect.Type) *erased {
 			return out[0].Interface(), ctxErr(out)
 		}
 	}
+	if fn := f("Unchanged"); !fn.IsNil() {
+		e.unchanged = func(ctx context.Context, c Call, in Validator) (any, bool) {
+			out := fn.Call([]reflect.Value{reflect.ValueOf(ctx), reflect.ValueOf(c), reflect.ValueOf(in)})
+			return out[0].Interface(), out[1].Bool()
+		}
+	}
 	if fn := f("DryRun"); !fn.IsNil() {
 		e.dryRun = func(ctx context.Context, c Call, in Validator) (Plan, error) {
 			out := fn.Call([]reflect.Value{reflect.ValueOf(ctx), reflect.ValueOf(c), reflect.ValueOf(in)})
@@ -310,6 +378,9 @@ func eraseDef(v reflect.Value, inType, outType reflect.Type) *erased {
 	}
 	if fn := f("Target"); !fn.IsNil() {
 		e.target = func(in Validator) string { return fn.Call([]reflect.Value{reflect.ValueOf(in)})[0].String() }
+	}
+	if fn := f("AuditTarget"); !fn.IsNil() {
+		e.auditTarget = func(in Validator) string { return fn.Call([]reflect.Value{reflect.ValueOf(in)})[0].String() }
 	}
 	if fn := f("AuditExtra"); !fn.IsNil() {
 		e.auditExtra = func(in Validator) map[string]any {
@@ -328,18 +399,22 @@ type erased struct {
 	sensitive     bool
 	auditRead     bool
 	sessionOnly   bool
+	ownCode       bool
 	system        string
 	removesAccess bool
 	consoleOnly   bool
 	jobOnly       bool
 	webhookOK     bool
+	webhookOnly   bool
 	auditActor    func(Actor) map[string]any
 	inType        reflect.Type
 	outType       reflect.Type
 	decode        func([]byte) (Validator, error)
 	execute       func(context.Context, Call, Validator) (any, error)
 	dryRun        func(context.Context, Call, Validator) (Plan, error)
+	unchanged     func(context.Context, Call, Validator) (any, bool)
 	target        func(Validator) string
+	auditTarget   func(Validator) string
 	auditExtra    func(Validator) map[string]any
 }
 
@@ -349,12 +424,14 @@ func register(r *Registry, d *erased) {
 		panic(fmt.Sprintf("actions: Register(%q): %s", d.name, fmt.Sprintf(format, a...)))
 	}
 	switch {
-	case !nameRe.MatchString(d.name):
+	case !nameRe().MatchString(d.name):
 		mustf("name must look like area.verb")
 	case d.summary == "":
 		mustf("Summary is required")
 	case d.execute == nil:
 		mustf("Execute is required")
+	case d.unchanged != nil && (d.risk != RiskMutate || d.sensitive || d.auditRead || d.removesAccess):
+		mustf("Unchanged leaves no audit row: it is for a mutate action that is not Sensitive, AuditRead or RemovesAccess")
 	case d.auditRead && d.risk != RiskRead:
 		mustf("AuditRead is for read actions (a mutate or destructive action is always audited)")
 	case d.removesAccess && d.risk == RiskRead:
@@ -365,6 +442,15 @@ func register(r *Registry, d *erased) {
 		mustf("a JobOnly action cannot have a System reason (a job runs as the actor that queued it, never as the system)")
 	case d.jobOnly && d.consoleOnly:
 		mustf("JobOnly and ConsoleOnly exclude each other")
+	case d.webhookOnly && (!d.webhookOK || d.consoleOnly || d.jobOnly || d.system != ""):
+		mustf("WebhookOnly needs WebhookAllowed and excludes ConsoleOnly, JobOnly and a System reason")
+	}
+	want, isPinned := pinnedOf(d.name)
+	if isPinned && (pinned{risk: d.risk, scope: d.scope, sensitive: d.sensitive, sessionOnly: d.sessionOnly, auditRead: d.auditRead, ownCode: d.ownCode}) != want {
+		mustf("its risk, scope, sensitivity, session-only, audit and own code are pinned (pinned.go)")
+	}
+	if d.ownCode && !want.ownCode {
+		mustf("only an action that pinned.go names may take a code of its own")
 	}
 	switch d.risk {
 	case RiskRead:
@@ -399,7 +485,7 @@ func register(r *Registry, d *erased) {
 	}
 
 	a := &action{name: d.name, summary: d.summary, risk: d.risk, scope: d.scope, sensitive: d.sensitive, auditRead: d.auditRead,
-		sessionOnly: d.sessionOnly, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, inType: inType, outType: d.outType, auditActor: d.auditActor}
+		sessionOnly: d.sessionOnly, ownCode: d.ownCode, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, webhookOnly: d.webhookOnly, hasUnchanged: d.unchanged != nil, inType: inType, outType: d.outType, auditActor: d.auditActor}
 	a.prepare = func(raw []byte) (*prepared, error) {
 		in, err := d.decode(raw)
 		if err != nil {
@@ -430,11 +516,18 @@ func register(r *Registry, d *erased) {
 				}
 			}
 		}
-		p := &prepared{args: args, rd: redact.ForInput(in)}
+		p := &prepared{input: in, args: args, rd: redact.ForInput(in)}
 		if d.target != nil {
 			p.target = d.target(in)
+			p.auditTarget = p.target
+		}
+		if d.auditTarget != nil {
+			p.auditTarget = d.auditTarget(in)
 		}
 		p.exec = func(ctx context.Context, c Call) (any, error) { return d.execute(ctx, c, in) }
+		if d.unchanged != nil {
+			p.unchanged = func(ctx context.Context, c Call) (any, bool) { return d.unchanged(ctx, c, in) }
+		}
 		if d.dryRun != nil {
 			p.dry = func(ctx context.Context, c Call) (Plan, error) { return d.dryRun(ctx, c, in) }
 		}
@@ -575,6 +668,8 @@ type Info struct {
 	RemovesAccess bool
 	System        string
 	WebhookOK     bool
+	WebhookOnly   bool
+	Unchanged     bool // Def.Unchanged is set
 	InputType     reflect.Type
 	OutputType    reflect.Type
 }
@@ -586,7 +681,7 @@ func (r *Registry) List() []Info {
 	out := make([]Info, 0, len(r.actions))
 	for _, a := range r.actions {
 		out = append(out, Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive, AuditRead: a.auditRead,
-			SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, InputType: a.inType, OutputType: a.outType})
+			SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, Unchanged: a.hasUnchanged, InputType: a.inType, OutputType: a.outType})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -599,7 +694,7 @@ func (r *Registry) Lookup(name string) (Info, bool) {
 		return Info{}, false
 	}
 	return Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive, AuditRead: a.auditRead,
-		SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, InputType: a.inType, OutputType: a.outType}, true
+		SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, Unchanged: a.hasUnchanged, InputType: a.inType, OutputType: a.outType}, true
 }
 
 func (r *Registry) lookup(name string) (*action, error) {
@@ -630,6 +725,33 @@ func (r *Registry) Authorize(ctx context.Context, actor Actor, name string, raw 
 	return r.check(ctx, actor, "", act, p, opts)
 }
 
+// Checked is what Check says about an action and its input.
+type Checked struct {
+	Info   Info
+	Target string
+	// Input is the decoded input written again: what would run, without a field that was given
+	// twice or spelled in another case. It holds the input's secrets, if the action has any.
+	Input json.RawMessage
+}
+
+// Check decodes and validates an input, and does nothing else: no policy, no audit and no way
+// to run it. It is for a request that a person decides on later (plan 0038).
+func (r *Registry) Check(name string, raw json.RawMessage) (Checked, error) {
+	_, p, err := r.prep(name, raw)
+	if err != nil {
+		return Checked{}, err
+	}
+	in, err := json.Marshal(p.input)
+	if err != nil {
+		return Checked{}, fmt.Errorf("%w: %v", ErrInvalidInput, err)
+	}
+	info, _ := r.Lookup(name)
+	return Checked{Info: info, Target: p.target, Input: in}, nil
+}
+
+// WritesClosed reports whether changes are refused now (an update is running).
+func (r *Registry) WritesClosed() bool { return r.writesAreClosed() }
+
 func (r *Registry) prep(name string, raw json.RawMessage) (*action, *prepared, error) {
 	act, err := r.lookup(name)
 	if err != nil {
@@ -644,10 +766,13 @@ func (r *Registry) prep(name string, raw json.RawMessage) (*action, *prepared, e
 
 func (r *Registry) check(ctx context.Context, actor Actor, executor string, act *action, p *prepared, opts Options) error {
 	err := r.authorize(actor, executor, act, p.target, opts)
+	if err == nil && actor.uploadOnly {
+		err = r.checkUploadOnly(ctx, actor, p.input)
+	}
 	if err == nil {
 		return nil
 	}
-	e := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.target,
+	e := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.auditTarget,
 		Risk: act.risk.String(), DryRun: opts.DryRun, ArgsJSON: p.args, RequestID: requestID(opts), Error: err.Error()}
 	if e.ActorKind == "" {
 		e.ActorKind, e.ActorID = "invalid", "invalid"
@@ -662,6 +787,16 @@ func (r *Registry) check(ctx context.Context, actor Actor, executor string, act 
 }
 
 func (r *Registry) invoke(ctx context.Context, actor Actor, executor, name string, raw json.RawMessage, opts Options) (Result, error) {
+	res, err := r.run(ctx, actor, executor, name, raw, opts)
+	// builds.upload_info answers only paths of the token's own app: a folder named like
+	// another app is not that app's name.
+	if actor.uploadOnly && (err != nil || name != "builds.upload_info") {
+		return r.hideOthers(ctx, actor, res, err)
+	}
+	return res, err
+}
+
+func (r *Registry) run(ctx context.Context, actor Actor, executor, name string, raw json.RawMessage, opts Options) (Result, error) {
 	act, p, err := r.prep(name, raw)
 	if err != nil {
 		return Result{}, err
@@ -673,6 +808,20 @@ func (r *Registry) invoke(ctx context.Context, actor Actor, executor, name strin
 		return Result{}, err
 	}
 	call := Call{Actor: actor, RequestID: requestID(opts)}
+	if p.unchanged != nil && !opts.DryRun {
+		var same bool
+		res, err := protect(ctx, func(ctx context.Context) (Result, error) {
+			out, ok := p.unchanged(ctx, call)
+			same = ok
+			return Result{Out: out}, nil
+		})
+		if err != nil {
+			return Result{}, redactExec(p.rd, err)
+		}
+		if same {
+			return res, nil
+		}
+	}
 	var run func(context.Context) (Result, error)
 	if opts.DryRun {
 		if p.dry == nil {
@@ -688,11 +837,20 @@ func (r *Registry) invoke(ctx context.Context, actor Actor, executor, name strin
 			return Result{Out: out}, markExec(err)
 		}
 	}
+	if g := r.guard.Load(); g != nil && act.risk != RiskRead {
+		guarded := run
+		run = func(ctx context.Context) (Result, error) {
+			if err := (*g)(ctx, act.name, p.input); err != nil {
+				return Result{}, markExec(err)
+			}
+			return guarded(ctx)
+		}
+	}
 	if act.risk == RiskRead && !act.sensitive && !act.auditRead {
 		res, err := protect(ctx, run) // plain reads are not audited (Sensitive and AuditRead reads are)
 		return res, redactExec(p.rd, err)
 	}
-	intent := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.target,
+	intent := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.auditTarget,
 		Risk: act.risk.String(), DryRun: opts.DryRun, ArgsJSON: withActorFacts(p.args, act.auditActor, actor), RequestID: call.RequestID}
 	oc, err := audit.Execute(ctx, r.sink, r.log, p.rd, intent, run)
 	if act.removesAccess && errors.Is(err, audit.ErrAuditUnavailable) {

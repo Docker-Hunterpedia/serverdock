@@ -7,16 +7,17 @@
   "scripts": {
     "dev": "vite dev --host 127.0.0.1 --port 5173",
     "demo": "scripts/demo.sh",
-    "build": "vite build && node scripts/compress.mjs && node scripts/size-check.mjs",
+    "build": "vite build && node scripts/compress.mjs && node scripts/size-check.mjs && node scripts/drop-plain.mjs",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && node scripts/contrast-check.mjs && node --test \"scripts/*.test.mjs\"",
     "types": "openapi-typescript ../docs/api/openapi.json -o src/lib/api-types.ts",
     "size": "node scripts/size-check.mjs",
     "e2e": "playwright test",
-    "check:e2e": "tsc --noEmit -p tsconfig.e2e.json",
-    "screens": "playwright test -c playwright.screens.config.ts"
+    "check:e2e": "tsc --noEmit -p tsconfig.e2e.json"
   },
   "dependencies": {
     "@sveltejs/kit": "3.5.1",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0",
     "svelte": "5.60.2",
     "uqr": "0.1.3"
   },

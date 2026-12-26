@@ -12,9 +12,9 @@ import (
 )
 
 // The test-only lock-order checker (plan 0004 step 10, "Lock order"; plan 0005 step 9
-// adds the project lock). Four locks exist: the per-project lock, the per-service
-// lock, the allocation lock and the global route lock. They are only ever taken in
-// the order project, service, allocation, route, never in reverse, and a goroutine
+// adds the project lock). Five locks exist: the per-project lock, the per-service
+// lock, the per-project network lock, the allocation lock and the global route lock. They
+// are only ever taken in the order project, service, network, allocation, route, never in reverse, and a goroutine
 // never holds two projects' locks or two services' locks. Every acquisition in the
 // package reports itself here; a goroutine that takes a lock while holding one of a
 // higher rank (or a second service lock) is recorded, and the package's TestMain
@@ -27,8 +27,9 @@ type lockKind int
 const (
 	lockProject lockKind = 1
 	lockService lockKind = 2
-	lockAlloc   lockKind = 3
-	lockRoute   lockKind = 4
+	lockNetwork lockKind = 3
+	lockAlloc   lockKind = 4
+	lockRoute   lockKind = 5
 )
 
 func (k lockKind) String() string {
@@ -37,6 +38,8 @@ func (k lockKind) String() string {
 		return "project lock"
 	case lockService:
 		return "service lock"
+	case lockNetwork:
+		return "network lock"
 	case lockAlloc:
 		return "allocation lock"
 	case lockRoute:
@@ -57,6 +60,7 @@ type held struct {
 type lockChecker struct {
 	mu         sync.Mutex
 	exempt     map[uint64]int
+	permit     map[uint64][2]held // the one pair of service locks a goroutine may hold, in order
 	byG        map[uint64][]held
 	owner      map[held]uint64
 	violations []string
@@ -96,9 +100,9 @@ func (c *lockChecker) taken(kind lockKind, inst any, key int64) {
 			c.violations = append(c.violations, fmt.Sprintf("goroutine %d took the %s while holding the %s (the order is project, service, allocation, route)\n%s", g, kind, h.kind, stackNow()))
 		case h.kind == kind && kind == lockProject:
 			c.violations = append(c.violations, fmt.Sprintf("goroutine %d took the lock of project %d while holding the lock of project %d\n%s", g, key, h.key, stackNow()))
-		case h.kind == kind && kind == lockService:
+		case h.kind == kind && kind == lockService && c.permit[g] != [2]held{h, {kind, inst, key}}:
 			c.violations = append(c.violations, fmt.Sprintf("goroutine %d took the lock of service %d while holding the lock of service %d\n%s", g, key, h.key, stackNow()))
-		case h.kind == kind:
+		case h.kind == kind && kind != lockService:
 			c.violations = append(c.violations, fmt.Sprintf("goroutine %d took the %s twice\n%s", g, kind, stackNow()))
 		}
 	}
@@ -142,6 +146,27 @@ func (c *lockChecker) released(kind lockKind, inst any, key int64) {
 		delete(c.byG, g)
 	} else {
 		c.byG[g] = l
+	}
+}
+
+// lockPermit allows the calling goroutine to take service's lock while it holds first's,
+// until the returned function runs.
+func lockPermit(inst any, first, service int64) func() {
+	return checker.permitted(inst, first, service)
+}
+
+func (c *lockChecker) permitted(inst any, first, service int64) func() {
+	g := goid()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.permit == nil {
+		c.permit = map[uint64][2]held{}
+	}
+	c.permit[g] = [2]held{{lockService, inst, first}, {lockService, inst, service}}
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		delete(c.permit, g)
 	}
 }
 

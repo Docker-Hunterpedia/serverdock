@@ -87,6 +87,30 @@ func checkLimits(hc map[string]any, ex *ExactCreate) error {
 	return nil
 }
 
+// NetRaw is the capability every app, task and database container is made without: all
+// apps share one bridge, and with raw sockets one could pose as another on it (plan 0043, D).
+const NetRaw = "NET_RAW"
+
+// checkCapDrop accepts exactly ["NET_RAW"] or nothing. The control plane leaves it out
+// only for an agent without noraw/1, whose check would refuse the field.
+func checkCapDrop(hc map[string]any, ex *ExactCreate) error {
+	raw, present := hc["CapDrop"]
+	if !present {
+		if ex != nil && ex.NoRaw {
+			return errors.New("HostConfig.CapDrop must be NET_RAW")
+		}
+		return nil
+	}
+	arr, ok := raw.([]any)
+	if !ok || len(arr) != 1 || arr[0] != NetRaw {
+		return errors.New("HostConfig.CapDrop may only be [NET_RAW]")
+	}
+	if ex != nil && !ex.NoRaw {
+		return errors.New("HostConfig.CapDrop is not expected")
+	}
+	return nil
+}
+
 func checkSecurityOpt(hc map[string]any, ex *ExactCreate) error {
 	raw, present := hc["SecurityOpt"]
 	if !present {
@@ -160,7 +184,7 @@ func checkMounts(hc map[string]any, exp CreateExpect, ids labelIDs) error {
 			if err != nil {
 				return errors.New("the service label is not an id")
 			}
-			if err := CheckVolumeDockerName(exp.Instance, svc, src); err != nil {
+			if err := CheckDataVolumeName(exp.Instance, svc, src); err != nil {
 				return fmt.Errorf("volume mount: %w", err)
 			}
 			if volumes[src] {
@@ -203,8 +227,9 @@ func checkMounts(hc map[string]any, exp CreateExpect, ids labelIDs) error {
 
 // checkProjectEndpoint judges the endpoints besides the app network's: none, or
 // one named serverdock-<install id[:8]>-p<N> with N equal to the container's
-// project label, holding only Aliases with one valid name.
-func checkProjectEndpoint(ec map[string]any, extra []string, exp CreateExpect, ids labelIDs) error {
+// project label, holding only Aliases with one valid name. A task and a container of an
+// extra process (LabelProcess) hold nothing at all: no name of ours points at them.
+func checkProjectEndpoint(ec map[string]any, extra []string, exp CreateExpect, ids labelIDs, task bool) error {
 	ex := exp.Exact
 	switch len(extra) {
 	case 0:
@@ -230,6 +255,9 @@ func checkProjectEndpoint(ec map[string]any, extra []string, exp CreateExpect, i
 	ep, ok := ec[name].(map[string]any)
 	if !ok {
 		return errors.New("the project endpoint config must be an object")
+	}
+	if task || ids.process != "" {
+		return keysOf(ep, "the project endpoint config", nil, nil) // no name resolves to it
 	}
 	if err := keysOf(ep, "the project endpoint config", []string{"Aliases"}, nil); err != nil {
 		return err

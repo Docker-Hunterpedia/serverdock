@@ -182,7 +182,7 @@
 			if (err.status === 401) return void onsignedout?.(err);
 			keyError = 'Add the private key again.';
 			const again = { id: 'c-key', text: 'Private key: add the private key again. The box was emptied for safety.' };
-			if (err.code === 'network') return void (await stop('Not saved: could not reach the server. Nothing was changed.', [again]));
+			if (err.code === 'network') return void (await stop(mutationMessage(err), [again]));
 			if (err.status === 400 || err.status === 409) {
 				const l: { id: string; text: string }[] = [];
 				if (aboutKey(err.message)) {
@@ -227,7 +227,7 @@
 </script>
 
 <Dialog bind:this={dlg} {title} onclose={closed} wide>
-	<form novalidate onsubmit={submit}>
+	<form novalidate onsubmit={submit} data-hold={busy}>
 		{#if mode === 'add'}
 			<p>Upload it once. Then choose it on any domain it covers.</p>
 			<p class="help">
@@ -307,8 +307,8 @@
 	.help {
 		margin: 0 0 1rem;
 		padding: 0.625rem 0.75rem;
-		background: var(--soft);
-		border: 1px solid var(--line2);
+		background: var(--surface-soft);
+		border: 1px solid var(--line-2);
 		border-radius: 0.5rem;
 		font-size: 0.875rem;
 	}
@@ -319,7 +319,7 @@
 	.tag {
 		padding: 0 0.375rem;
 		font-size: 0.75rem;
-		border: 1px solid var(--line2);
+		border: 1px solid var(--line-2);
 		border-radius: 0.25rem;
 	}
 </style>

@@ -102,7 +102,7 @@ test('notifications: the Sent column says what became of each alert, and channel
 	const row = (title: string) => recent.locator('[data-row]:visible').filter({ hasText: title });
 	await expect(row('Deploy failed: shop/api')).toContainText('Sent 2026-12-11 10:53 UTC to tg');
 	await expect(row('Deploy failed: shop/api')).toContainText('Not delivered to ops: the webhook answered HTTP 500');
-	await expect(row('Disk space low')).toContainText('Not sent: no channels');
+	await expect(row('Disk space low')).toContainText('Not sent: no channel covers it');
 	await expect(row('Certificate expiring')).toContainText('Failed: ops: the webhook answered HTTP 500');
 	await expect(row('Certificate expiring')).toContainText('Last sent 2026-12-10 08:00 UTC.');
 	await expect(row('High CPU')).toContainText('Not sent: the limit of 30 alerts an hour was reached');
@@ -197,7 +197,8 @@ test('logs: nothing is read until Start; live lines arrive; search; axe', async 
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/api/logs`);
 	await expect(page.getByRole('heading', { level: 2, name: 'Live output' })).toBeVisible();
-	await expect(page.getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
+	await expect(page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'true');
+	await expect(page.getByRole('navigation', { name: 'Logs pages' }).getByRole('link', { name: 'Logs' })).toHaveAttribute('aria-current', 'page');
 	await page.waitForTimeout(500);
 	expect(opened, 'no stream before Start').toBe(0);
 	await expectNoAxeViolations(page, 'logs, idle');
@@ -263,7 +264,7 @@ test('notifications: saving asks for a fresh code, says it may take 10 s, and a 
 	await page.getByRole('button', { name: 'Save changes' }).click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 	await expect(step).toContainText('to change the channel ops');
-	await expect(page.getByRole('status').first()).toContainText('10 seconds');
+	await expect(page.getByRole('status').filter({ hasText: '10 seconds' })).toBeVisible();
 	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
 	await step.getByRole('button', { name: 'Confirm' }).click();
 	const edit = page.getByRole('dialog', { name: 'Edit ops' });
@@ -286,7 +287,7 @@ test('notifications: deleting a channel asks for a fresh code and says it may ta
 	await page.getByRole('dialog').getByRole('button', { name: 'Delete ops' }).click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 	await expect(step).toContainText('to delete the channel ops');
-	await expect(page.getByRole('status').first()).toContainText('10 seconds');
+	await expect(page.getByRole('status').filter({ hasText: '10 seconds' })).toBeVisible();
 	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
 	await step.getByRole('button', { name: 'Confirm' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Deleted ops.' })).toBeVisible();

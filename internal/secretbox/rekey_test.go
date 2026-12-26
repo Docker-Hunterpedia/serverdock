@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 type rk struct {
@@ -28,11 +29,7 @@ type rk struct {
 func newRK(t *testing.T) *rk {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.OpenIn(t, dir)
 	box, _, err := LoadOrCreate(context.Background(), dir, SQLMeta{R: st.R, W: st.W}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +78,10 @@ func (r *rk) fill() {
 				cols, vals, ph = append(cols, `"id"`), append(vals, 1), append(ph, "?")
 				continue
 			}
-			if name == "id" || dflt.Valid || notnull == 0 && name != c.Column && name != "username" {
+			// Plan 0045: the two sealed columns of one row, and a column each CHECK ties to them.
+			paired := c.Table == "preview_settings" && (name == "env" || name == "hook_secret" || name == "hook_public_id") ||
+				c.Table == "previews" && name == "read_sha"
+			if name == "id" || dflt.Valid || notnull == 0 && name != c.Column && name != "username" && !paired {
 				continue
 			}
 			var v any
@@ -95,6 +95,58 @@ func (r *rk) fill() {
 			}
 			if name == "kind" && c.Table == "notify_channels" {
 				v = "webhook"
+			}
+			if name == "sha256" && c.Table == "service_config_files" { // CHECK: 64 characters (plan 0044)
+				v = fmt.Sprintf("%064d", i)
+			}
+			if name == "source" && c.Table == "compose_stacks" {
+				v = "file"
+			}
+			if name == "provider" { // CHECKed words and lengths (plan 0045)
+				v = "gitea"
+			}
+			if name == "state" && c.Table == "previews" {
+				v = "creating"
+			}
+			if name == "head_sha" || name == "read_sha" {
+				v = strings.Repeat("a", 40)
+			}
+			if name == "hook_public_id" || name == "public_id" && c.Table == "image_hooks" {
+				v = strings.Repeat("p", 24)
+			}
+			if name == "zones_json" { // CHECK: a JSON list (plan 0046)
+				v = "[]"
+			}
+			if name == "state" && c.Table == "internal_ca" { // CHECK: active holds the key
+				v = "active"
+			}
+			// Plan 0047: CHECKed words and lengths.
+			if name == "account" && c.Table == "database_readers" {
+				v = "serverdock_reader"
+			}
+			if name == "public_key" && c.Table == "push_keys" {
+				v = make([]byte, 65)
+			}
+			if name == "endpoint_hash" {
+				v = make([]byte, 32)
+			}
+			if name == "public_id" && c.Table == "push_subscriptions" {
+				v = strings.Repeat("s", 24)
+			}
+			if name == "provider" && c.Table == "push_subscriptions" {
+				v = "google"
+			}
+			if name == "settings_json" { // CHECK: json (plan 0042)
+				v = "{}"
+			}
+			if name == "state" && c.Table == "dns_zones" { // CHECKed words (plan 0041)
+				v = "ok"
+			}
+			if name == "state" && c.Table == "tunnels" {
+				v = "on"
+			}
+			if name == "zone_id" && c.Table == "cf_analytics" { // CHECK: 32 characters (plan 0040)
+				v = fmt.Sprintf("%032d", i)
 			}
 			if name == "id" { // github_app: CHECK (id = 1)
 				v = 1
@@ -131,18 +183,18 @@ func (r *rk) fill() {
 			arg = encodeB64(ct)
 		}
 		if _, err := r.st.W.Exec(`UPDATE "`+s.col.Table+`" SET "`+s.col.Column+`" = ? WHERE rowid = ?`, arg, s.rowid); err != nil {
-			// service_env_versions is immutable
-			if !strings.Contains(err.Error(), "immutable") {
+			// the tables of versions are immutable
+			var trigger string
+			if !strings.Contains(err.Error(), "immutable") || r.st.W.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?`, s.col.Guard).Scan(&trigger) != nil {
 				r.t.Fatal(err)
 			}
-			r.st.W.Exec(`DROP TRIGGER service_env_versions_immutable`)
+			r.st.W.Exec(`DROP TRIGGER ` + s.col.Guard)
 			if _, err := r.st.W.Exec(`UPDATE "`+s.col.Table+`" SET "`+s.col.Column+`" = ? WHERE rowid = ?`, arg, s.rowid); err != nil {
 				r.t.Fatal(err)
 			}
-			r.st.W.Exec(`CREATE TRIGGER service_env_versions_immutable BEFORE UPDATE ON service_env_versions
-BEGIN
-	SELECT RAISE(ABORT, 'env versions are immutable');
-END`)
+			if _, err := r.st.W.Exec(trigger); err != nil {
+				r.t.Fatal(err)
+			}
 		}
 		r.want[fmt.Sprintf("%s.%s#%d", s.col.Table, s.col.Column, s.rowid)] = pt
 	}
@@ -166,7 +218,7 @@ func (r *rk) assertOpensWith(open func(string, []byte) ([]byte, error)) {
 		r.t.Fatalf("%d sealed values, want %d", len(all), len(r.want))
 	}
 	for _, s := range all {
-		ct, err := s.bytes()
+		ct, err := s.value(context.Background(), r.st.W)
 		if err != nil {
 			r.t.Fatal(err)
 		}
@@ -235,11 +287,39 @@ func TestRekeyResealsEveryColumn(t *testing.T) {
 	// Nothing opens with the old key any more.
 	all, _ := readSealed(context.Background(), r.st.W)
 	for _, s := range all {
-		ct, _ := s.bytes()
+		ct, _ := s.value(context.Background(), r.st.W)
 		if _, err := old.Open(s.aad, ct); err == nil {
 			t.Fatalf("%s.%s still opens with the old key", s.col.Table, s.col.Column)
 		}
 	}
+}
+
+// A read that fails (a full or failing disk) must not look like a damaged secret.
+func TestAFailedReadIsNoDamagedValue(t *testing.T) {
+	r := newRK(t)
+	rows, err := readSealed(context.Background(), r.st.W)
+	if err != nil || len(rows) == 0 {
+		t.Fatal(len(rows), err)
+	}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if bad, _, err := checkAll(gone, r.st.W, rows, r.box.Open); len(bad) != 0 || !errors.Is(err, context.Canceled) {
+		t.Errorf("bad %v, err %v", bad, err)
+	}
+	// Text that is no base64 is a damaged value.
+	for _, row := range rows {
+		if !row.col.Base64 {
+			continue
+		}
+		if _, err := r.st.W.Exec(`UPDATE "`+row.col.Table+`" SET "`+row.col.Column+`" = '!' WHERE rowid = ?`, row.rowid); err != nil {
+			t.Fatal(err)
+		}
+		if bad, _, err := checkAll(context.Background(), r.st.W, rows, r.box.Open); err != nil || bad[row.col.Table+"."+row.col.Column] != 1 {
+			t.Errorf("bad %v, err %v", bad, err)
+		}
+		return
+	}
+	t.Fatal("no base64 column was filled")
 }
 
 func TestRekeyRefusesWhenAValueDoesNotOpen(t *testing.T) {
@@ -263,8 +343,16 @@ func TestRekeyFreeSpaceIncludesWAL(t *testing.T) {
 	db := fileSize(filepath.Join(r.dir, "serverdock.db"))
 	// Room for the snapshot alone (database size plus 10 %) is not enough: the log is counted too.
 	cfg.FreeBytes = func(string) (uint64, error) { return uint64(db) * 11 / 10, nil }
+	// A copy an earlier run left takes space: the refusal names it.
+	left := filepath.Join(r.dir, "backups", "pre-rekey-20200101T000000Z.db")
+	if err := os.MkdirAll(filepath.Dir(left), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(left, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	_, err := Rekey(context.Background(), cfg)
-	if err == nil || !strings.Contains(err.Error(), "not enough free space") || !strings.Contains(err.Error(), "write-ahead log") {
+	if err == nil || !strings.Contains(err.Error(), "not enough free space") || !strings.Contains(err.Error(), "write-ahead log") || !strings.Contains(err.Error(), left) {
 		t.Fatalf("%v", err)
 	}
 	if ids, _ := ListRetired(r.dir); len(ids) != 0 {

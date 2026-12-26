@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/Docker-Hunterpedia/serverdock/internal/edgepolicy"
 	"net/netip"
 	"reflect"
 	"slices"
@@ -202,6 +203,14 @@ func TestMutationPerField(t *testing.T) {
 			},
 			tighter: func() (Settings, Settings) {
 				return Settings{}, Settings{Delivery: DeliveryState{DigestOn: true}}
+			},
+		},
+		"Guard": {
+			weaker: func() (Settings, Settings) {
+				return Settings{Guard: GuardView{Policy: &edgepolicy.Policy{CloudflareOnly: true}}}, Settings{}
+			},
+			tighter: func() (Settings, Settings) {
+				return Settings{}, Settings{Guard: GuardView{Policy: &edgepolicy.Policy{CloudflareOnly: true}}}
 			},
 		},
 	}
@@ -453,7 +462,7 @@ func TestAllowlistChangesAlwaysStepUp(t *testing.T) {
 			t.Errorf("%s: sensitive=%v session-only=%v", name, info.Sensitive, info.SessionOnly)
 		}
 	}
-	stale := actions.UserSessionActor("u1", "s1", actions.ScopeAdmin, r.clk.now().Add(-time.Hour)).WithPeer(netip.MustParseAddr("203.0.113.7"))
+	stale := actions.UserSessionActor("u1", "s1", actions.RoleAdmin, actions.ScopeAdmin, r.clk.now().Add(-time.Hour)).WithPeer(netip.MustParseAddr("203.0.113.7"))
 	_, err := reg.Invoke(context.Background(), stale, "access.set", json.RawMessage(`{"entries":[{"cidr":"203.0.113.7"}]}`), actions.Options{})
 	var de *actions.DeniedError
 	if err == nil || !errors.As(err, &de) || de.Code != "mfa_required" {
@@ -461,5 +470,62 @@ func TestAllowlistChangesAlwaysStepUp(t *testing.T) {
 	}
 	if len(r.acc.State().Pending) != 0 {
 		t.Fatal("the refused write changed the state")
+	}
+}
+
+// Plan 0038 C: a channel that no longer receives all it received weakens delivery.
+func TestClassifyChannelProjects(t *testing.T) {
+	ch := func(enabled bool, p ...int64) Settings {
+		return Settings{Delivery: DeliveryState{DigestOn: true, Channels: []DeliveryChannel{{Name: "a", Kind: "slack", Enabled: enabled, Target: "t", Projects: p}}}}
+	}
+	for _, c := range []struct {
+		name              string
+		was, next         Settings
+		weakens, tightens bool
+	}{
+		{"everything to one", ch(true), ch(true, 1), true, false},
+		{"one fewer", ch(true, 1, 2), ch(true, 1), true, false},
+		{"swapped", ch(true, 1), ch(true, 2), true, true},
+		{"one more", ch(true, 1), ch(true, 1, 2), false, true},
+		{"to everything", ch(true, 1), ch(true), false, true},
+		{"same", ch(true, 1, 2), ch(true, 2, 1), false, false},
+		{"was off", ch(false), ch(false, 1), false, false},
+	} {
+		v := Classify(c.was, c.next)
+		if v.Weakens != c.weakens || v.Tightens != c.tightens || (c.weakens && !slices.Contains(v.Reasons, ReasonChannelNarrowed)) {
+			t.Errorf("%s: %+v", c.name, v)
+		}
+	}
+}
+
+// Plan 0047 F1: the only channel narrowed to one app is a weakening, an app taken from its
+// list too; a list that names nothing any more is still a limited one.
+func TestNarrowingAChannelsApps(t *testing.T) {
+	ch := func(c DeliveryChannel) Settings {
+		c.Name, c.Kind, c.Enabled, c.Target = "tg", "telegram", true, "t"
+		return Settings{Delivery: DeliveryState{DigestOn: true, Channels: []DeliveryChannel{c}}}
+	}
+	all := DeliveryChannel{}
+	one := DeliveryChannel{Services: []int64{1}, Limited: true}
+	two := DeliveryChannel{Services: []int64{1, 2}, Limited: true}
+	emptied := DeliveryChannel{Limited: true}
+	for _, c := range []struct {
+		name              string
+		was, next         DeliveryChannel
+		weakens, tightens bool
+	}{
+		{"everything to one app", all, one, true, false},
+		{"one app fewer", two, one, true, false},
+		{"one app more", one, two, false, true},
+		{"one app to everything", one, all, false, true},
+		{"everything to an emptied list", all, emptied, true, false},
+		{"an emptied list to an app", emptied, one, false, true},
+		{"an emptied list to everything", emptied, all, false, true},
+		{"a project swapped for one of its apps", DeliveryChannel{Projects: []int64{1}, Limited: true}, one, true, true},
+	} {
+		v := Classify(ch(c.was), ch(c.next))
+		if v.Weakens != c.weakens || v.Tightens != c.tightens || (c.weakens && !slices.Contains(v.Reasons, ReasonChannelNarrowed)) {
+			t.Errorf("%s: %+v", c.name, v)
+		}
 	}
 }

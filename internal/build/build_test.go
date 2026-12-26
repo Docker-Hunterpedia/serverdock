@@ -3,12 +3,16 @@ package build
 import (
 	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/netip"
+	"net/url"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -106,6 +110,35 @@ func req(t *testing.T) Request {
 	return Request{Repo: r, Ref: "main", Dockerfile: "Dockerfile", Tag: ImageTag(7, 3)}
 }
 
+// BuildKit looks for the credential under the URL's host with its port, as spelled there. Under any other
+// name it sends no credential, and a private repository on such a server never builds.
+func TestCredentialIsNamedAfterTheHostWithItsPort(t *testing.T) {
+	for raw, want := range map[string]string{
+		"https://git.example.com:3000/acme/app": "git.example.com:3000",
+		"https://git.example.com:443/acme/app":  "git.example.com:443",
+		"https://Git.Example.com/acme/app.git":  "Git.Example.com",
+		"https://github.com/acme/app.git":       "github.com",
+	} {
+		repo, err := ParseRepoURL(raw)
+		if err != nil {
+			t.Fatal(raw, err)
+		}
+		r := req(t)
+		r.Repo, r.Username, r.Token = repo, "u", "tok-SECRETSECRET"
+		argv, err := r.Argv()
+		if err != nil {
+			t.Fatal(raw, err)
+		}
+		fetched, err := url.Parse(repo.FetchURL())
+		if err != nil {
+			t.Fatal(raw, err)
+		}
+		if got := argv[len(argv)-1]; got != "id=GIT_AUTH_HEADER."+want+",env="+authEnv || fetched.Host != want {
+			t.Errorf("%s: %q, and BuildKit asks for %q", raw, got, fetched.Host)
+		}
+	}
+}
+
 // No input ever becomes an option: every user value sits on the right of a fixed
 // key= prefix after a fixed flag; the token is in the environment, never argv.
 func TestArgvHasNoInjectionAndNoToken(t *testing.T) {
@@ -120,6 +153,7 @@ func TestArgvHasNoInjectionAndNoToken(t *testing.T) {
 	}
 	want := []string{"buildctl", "--addr", buildkitSocket, "build", "--progress", "plain", "--frontend", "dockerfile.v0",
 		"--opt", "context=https://github.com/acme/app.git#" + r.Commit + ":svc/api",
+		"--opt", "build-arg:BUILDKIT_CACHE_MOUNT_NS=s7",
 		"--opt", "filename=docker/Dockerfile",
 		"--output", "type=docker,name=serverdock.invalid/s7:b3",
 		"--secret", "id=GIT_AUTH_HEADER.github.com,env=" + authEnv}
@@ -164,6 +198,11 @@ func TestArgvHasNoInjectionAndNoToken(t *testing.T) {
 // ---- a fake Docker ----
 
 type fakeDocker struct {
+	prepareCode int
+	planStatus  []string // prepare's exit code, per plan run
+	planInfo    string
+	planCode    int // buildctl's own, of the plan run
+	planned     int
 	mu          sync.Mutex
 	exists      bool
 	running     bool
@@ -181,9 +220,15 @@ type fakeDocker struct {
 	buildCode   int
 	tar         string
 	loadErr     error
+	loadEarly   bool  // loadErr comes before the image is read, as on a full disk
+	streamErr   error // the build's stream to Docker breaks
+	loadedID    string
 	loadedBytes int
 	hasReserved bool
 	// imagesRemoved are the ids ImageRemove was asked for.
+	untagged      []string
+	untagErr      error
+	tagThere      bool // the build's name is taken before the load
 	imagesRemoved []string
 	created       dockerapi.BuilderSpec
 	createErr     error  // BuilderCreate fails with it
@@ -192,7 +237,13 @@ type fakeDocker struct {
 	logs          string // the container's output
 	logsSince     time.Time
 	startedAt     time.Time // State.StartedAt
+	configTar     []byte    // what the read of serverdock.toml answers
+	configLog     string
+	configCode    int
+	stdin         []byte // what was fed to tar
+	tarCode       int
 	blockBuild    chan struct{}
+	pruneCode     int  // of the prune of the kept build folders
 	dieOnBuild    bool // the build stops the container (buildkitd killed)
 	oomKilled     bool // State.OOMKilled
 	exitCode      int  // State.ExitCode
@@ -207,6 +258,18 @@ type fakeDocker struct {
 	volErr      error // VolumeRemove fails with it
 	stopErr     error // Stop fails with it
 	removeErr   error // BuilderRemove fails with it
+	// Plan 0045 C5: the cache volumes of previews, beside production's, and every one made.
+	others     map[string]bool
+	made       []string
+	listErr    error
+	madeAt     map[string]string     // CreatedAt of a cache volume
+	inUse      map[string]bool       // VolumeRemove answers conflict for these
+	onRemove   func(context.Context) // called first by VolumeRemove
+	inspectErr int                   // so many ContainerInspect calls fail
+	tarDies    string                // tar ends at once, saying this
+	// What the fetch of a preview's source writes and answers.
+	export     string
+	exportCode int
 }
 
 const fakeBuilderID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -215,6 +278,10 @@ const fakeExecID = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 func (f *fakeDocker) ContainerInspect(ctx context.Context, n string) (dockerapi.ContainerInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.inspectErr > 0 {
+		f.inspectErr--
+		return dockerapi.ContainerInfo{}, errors.New("docker is away")
+	}
 	if !f.exists {
 		return dockerapi.ContainerInfo{}, dockerapi.ErrNotFound
 	}
@@ -271,13 +338,24 @@ func (f *fakeDocker) BuildNetworkEnsure(ctx context.Context, n string, l map[str
 func (f *fakeDocker) VolumeCreate(ctx context.Context, n string, l map[string]string) (dockerapi.VolumeInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.made = append(f.made, n)
+	if n != CacheVolumeName("inst") {
+		if f.others == nil {
+			f.others = map[string]bool{}
+		}
+		f.others[n] = true
+		return dockerapi.VolumeInfo{}, nil
+	}
 	f.volExists, f.volLabeled = true, true
 	return dockerapi.VolumeInfo{}, nil
 }
 func (f *fakeDocker) VolumeInspect(ctx context.Context, n string) (dockerapi.VolumeInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if !f.volExists {
+	if f.others[n] {
+		return dockerapi.VolumeInfo{Name: n, Labels: map[string]string{LabelBuilder: "inst"}}, nil
+	}
+	if !f.volExists || n != CacheVolumeName("inst") {
 		return dockerapi.VolumeInfo{}, dockerapi.ErrNotFound
 	}
 	if f.volLabeled {
@@ -286,10 +364,23 @@ func (f *fakeDocker) VolumeInspect(ctx context.Context, n string) (dockerapi.Vol
 	return dockerapi.VolumeInfo{Name: n, Labels: map[string]string{}}, nil
 }
 func (f *fakeDocker) VolumeRemove(ctx context.Context, n string) error {
+	if f.onRemove != nil {
+		f.onRemove(ctx)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.volCalls++
 	_, f.volDeadline = ctx.Deadline()
+	if f.inUse[n] {
+		return dockerapi.ErrConflict
+	}
+	if f.others[n] {
+		delete(f.others, n)
+		return nil
+	}
+	if n != CacheVolumeName("inst") {
+		return dockerapi.ErrNotFound
+	}
 	switch {
 	case f.volErr != nil:
 		return f.volErr
@@ -306,7 +397,21 @@ func (f *fakeDocker) ImageInspect(ctx context.Context, ref string) (dockerapi.Im
 	if ref == BuildKitImage {
 		return dockerapi.ImageInfo{ID: "sha256:bk"}, nil
 	}
-	return dockerapi.ImageInfo{ID: "sha256:built", HasReservedLabel: f.hasReserved}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.loadedBytes == 0 && !f.loadEarly && !f.tagThere {
+		return dockerapi.ImageInfo{}, dockerapi.ErrNotFound
+	}
+	return dockerapi.ImageInfo{ID: f.loadedID, OS: "linux", Architecture: runtime.GOARCH, HasReservedLabel: f.hasReserved}, nil
+}
+func (f *fakeDocker) ImageStore(context.Context) (dockerapi.ImageStore, error) {
+	return dockerapi.ImageStore{Root: "/fake/docker"}, nil
+}
+func (f *fakeDocker) ImageUntag(_ context.Context, ref string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.untagged = append(f.untagged, ref)
+	return f.untagErr
 }
 func (f *fakeDocker) ImageRemove(ctx context.Context, id string) error {
 	f.mu.Lock()
@@ -341,12 +446,43 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 	f.mu.Lock()
 	argv := f.execs[len(f.execs)-1]
 	f.mu.Unlock()
+	if i := slices.Index(argv, "--output"); argv[0] == "buildctl" && i > 0 && argv[i+1] == "type=tar" {
+		_, _ = io.WriteString(stderr, f.configLog)
+		_, _ = stdout.Write(f.configTar)
+		return f.configCode, nil
+	}
 	switch argv[0] {
+	case "rm":
+		return 0, nil
 	case "getent":
 		_, _ = io.WriteString(stdout, f.getent)
 		return f.getentCode, nil
 	case "nslookup":
 		return 1, nil
+	case "sh": // an upload's folder is made, or the constant Dockerfile of a folder build
+		if len(argv) == 5 && argv[2] == readPlanned {
+			switch argv[4] {
+			case exitFile:
+				_, _ = io.WriteString(stdout, f.planStatus[min(f.planned, len(f.planStatus))-1])
+			case infoFile:
+				_, _ = io.WriteString(stdout, f.planInfo)
+			}
+			return 0, nil
+		}
+		return f.prepareCode, nil
+	}
+	if slices.Contains(argv, "type=local,dest="+planDir) { // Railpack's plan run
+		f.planned++
+		return f.planCode, nil
+	}
+	if slices.Contains(argv, "type=tar,dest=-") { // the fetch of a preview's source
+		if _, err := stdout.Write([]byte(f.export)); err != nil {
+			return -1, err
+		}
+		return f.exportCode, nil
+	}
+	if argv[0] == "killall" || argv[0] == "rm" {
+		return 0, nil
 	}
 	switch argv[3] {
 	case "debug":
@@ -355,6 +491,9 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 		}
 		return 0, nil
 	case "prune":
+		if slices.Contains(argv, "--filter") {
+			return f.pruneCode, nil
+		}
 		return 0, nil
 	}
 	if f.blockBuild != nil {
@@ -365,6 +504,9 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 		}
 	}
 	_, _ = io.WriteString(stderr, f.buildOut)
+	if f.streamErr != nil {
+		return -1, f.streamErr
+	}
 	if f.dieOnBuild {
 		f.mu.Lock()
 		f.running = false
@@ -378,9 +520,12 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 	return f.buildCode, nil
 }
 func (f *fakeDocker) ImageLoad(ctx context.Context, r io.Reader) (dockerapi.LoadedImage, error) {
+	if f.loadEarly {
+		return dockerapi.LoadedImage{}, f.loadErr
+	}
 	b, err := io.ReadAll(r)
 	f.mu.Lock()
-	f.loadedBytes = len(b)
+	f.loadedBytes, f.loadedID = len(b), manifestID(b)
 	f.mu.Unlock()
 	if f.loadErr != nil {
 		return dockerapi.LoadedImage{}, f.loadErr
@@ -391,24 +536,38 @@ func (f *fakeDocker) ImageLoad(ctx context.Context, r io.Reader) (dockerapi.Load
 	return dockerapi.LoadedImage{Names: []string{"serverdock.invalid/s7:b3"}}, nil
 }
 
+// manifestID is what the containerd store calls an image of this archive.
+func manifestID(archive []byte) string {
+	for tr := tar.NewReader(bytes.NewReader(archive)); ; {
+		h, err := tr.Next()
+		if err != nil {
+			return ""
+		}
+		if h.Name != "index.json" {
+			continue
+		}
+		var ix struct{ Manifests []descriptor }
+		if json.NewDecoder(tr).Decode(&ix) != nil || len(ix.Manifests) != 1 {
+			return ""
+		}
+		return ix.Manifests[0].Digest
+	}
+}
+
+// roomy is a disk with all the room a test needs.
+func roomy(string) (free, total uint64, err error) { return 100 << 30, 200 << 30, nil }
+
 // imageTar is a docker-archive tar naming tag (extra: more RepoTags).
 func imageTar(tag string, extra ...string) string {
-	var b bytes.Buffer
-	tw := tar.NewWriter(&b)
-	add := func(name, body string) {
-		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
-		_, _ = tw.Write([]byte(body))
-	}
-	add("blobs/sha256/aa", strings.Repeat("L", 100000))
+	layer := strings.Repeat("L", 100000)
+	a := newArchive(tag, layer, "sha256:"+sha(layer))
 	tags, _ := json.Marshal(append([]string{tag}, extra...))
-	add("manifest.json", `[{"Config":"blobs/sha256/aa","RepoTags":`+string(tags)+`,"Layers":[]}]`)
-	add("index.json", `{"manifests":[{"annotations":{"io.containerd.image.name":"`+tag+`","org.opencontainers.image.ref.name":"b3"}}]}`)
-	_ = tw.Close()
-	return b.String()
+	a.list = strings.Replace(a.list, `"RepoTags":["`+tag+`"]`, `"RepoTags":`+string(tags), 1)
+	return a.pack()
 }
 
 func newTestBuilder(f *fakeDocker, pol netpolicy.Policy) *Builder {
-	return New(Config{Docker: f, Instance: "inst",
+	return New(Config{Docker: f, Instance: "inst", Free: roomy, Unpack: UnpackLayer,
 		Settings: func(context.Context) (Settings, error) { return Defaults(), nil },
 		Policy:   func(context.Context) (netpolicy.Policy, bool, error) { return pol, true, nil },
 		idleStop: 50 * time.Millisecond, readyWait: time.Second, userNSRestricted: func() bool { return false }})
@@ -426,7 +585,7 @@ func TestBuildRunsAndLoads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.ImageID != "sha256:built" || res.Tag != r.Tag || f.loadedBytes < 100000 {
+	if res.ImageID == "" || res.ImageID != f.loadedID || res.Tag != r.Tag || f.loadedBytes < 100000 {
 		t.Fatalf("%+v loaded %d", res, f.loadedBytes)
 	}
 	if strings.Join(stages, ",") != "builder,precheck,build,load" {
@@ -534,7 +693,7 @@ func TestPrecheckRefusesBlockedAnswers(t *testing.T) {
 	}
 	// An incomplete view of this host's networks fails closed.
 	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n"}
-	b := New(Config{Docker: f, Instance: "inst", Policy: func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, false, nil }, readyWait: time.Second})
+	b := New(Config{Docker: f, Instance: "inst", Unpack: UnpackLayer, Policy: func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, false, nil }, readyWait: time.Second})
 	if _, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil); err == nil {
 		t.Fatal("an incomplete policy let the build run")
 	}
@@ -654,7 +813,7 @@ func TestCancelDuringBuild(t *testing.T) {
 func TestSettingsChangeRecreatesTheBuilder(t *testing.T) {
 	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3")}
 	set := Defaults()
-	b := New(Config{Docker: f, Instance: "inst", Settings: func(context.Context) (Settings, error) { return set, nil },
+	b := New(Config{Docker: f, Instance: "inst", Free: roomy, Unpack: UnpackLayer, Settings: func(context.Context) (Settings, error) { return set, nil },
 		Policy: func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, true, nil }, readyWait: time.Second, idleStop: time.Hour})
 	if _, err := b.Run(context.Background(), req(t), NewLogBuffer(nil), nil); err != nil {
 		t.Fatal(err)
@@ -766,9 +925,113 @@ func TestForeignImageNameIsRefused(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if loadedNamesOK([]string{"serverdock.invalid/s7:b3", "sha256:abc"}, "serverdock.invalid/s7:b3") != true ||
-		loadedNamesOK([]string{"nginx:latest"}, "serverdock.invalid/s7:b3") {
-		t.Fatal("loadedNamesOK")
+	const ours = "serverdock.invalid/s7:b3"
+	if !loadedOK([]string{ours}, ours) {
+		t.Fatal("loadedOK refuses the build's own tag")
+	}
+	for _, names := range [][]string{nil, {"nginx:latest"}, {ours, "sha256:abc"}, {ours, ours}, {"sha256:abc"}, {"docker.io/" + ours}, {"b3"}} {
+		if loadedOK(names, ours) {
+			t.Errorf("loadedOK takes %q", names)
+		}
+	}
+}
+
+// Docker resolves the whole path of an archive's entry and follows its links, so an entry
+// that only becomes manifest.json there is refused, and so is a second or unnamed image.
+func TestRelayImageTakesOnlyTheLayoutBuildKitWrites(t *testing.T) {
+	const tag = "serverdock.invalid/s7:b3"
+	type entry struct {
+		name, body, link string
+		typ              byte
+	}
+	real := newArchive(tag, "layer", "sha256:"+sha("layer"))
+	at := func(body string) entry { return entry{name: "blobs/sha256/" + sha(body), body: body} }
+	blob := at("layer")
+	man := entry{name: "manifest.json", body: real.list}
+	idx := entry{name: "index.json", body: real.index}
+	// What BuildKit v0.34.2 writes with --output type=docker, in its order.
+	good := []entry{{name: "blobs/", typ: tar.TypeDir}, {name: "blobs/sha256/", typ: tar.TypeDir}, blob, at(real.config), at(real.manifest), idx, man, {name: "oci-layout", body: "{}"}}
+	evil := `[{"Config":"c","RepoTags":["postgres:16"],"Layers":null}]`
+	pack := func(es []entry) *bytes.Buffer {
+		var b bytes.Buffer
+		tw := tar.NewWriter(&b)
+		for _, e := range es {
+			if e.typ == 0 {
+				e.typ = tar.TypeReg
+			}
+			h := &tar.Header{Name: e.name, Linkname: e.link, Mode: 0o644, Size: int64(len(e.body)), Typeflag: e.typ}
+			if err := tw.WriteHeader(h); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := tw.Write([]byte(e.body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return &b
+	}
+	var out bytes.Buffer
+	if err := relayImage(context.Background(), &out, pack(good), tag); err != nil {
+		t.Fatal(err)
+	}
+	// The blobs go on as they came; the metadata after them is ServerDock's own.
+	tr := tar.NewReader(&out)
+	for _, e := range good[:len(good)-3] {
+		h, err := tr.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body, _ := io.ReadAll(tr); h.Name != e.name || string(body) != e.body {
+			t.Fatalf("%s: relayed as %s %q", e.name, h.Name, body)
+		}
+	}
+	for _, name := range []string{"oci-layout", "index.json", "manifest.json"} {
+		if h, err := tr.Next(); err != nil || h.Name != name {
+			t.Fatalf("after the blobs: %v, want %s (%v)", h, name, err)
+		}
+	}
+	with := func(es ...entry) []entry { return append(append([]entry{}, good...), es...) }
+	for name, es := range map[string][]entry{
+		"dot dot":            with(entry{name: "x/../manifest.json", body: evil}),
+		"absolute":           with(entry{name: "/manifest.json", body: evil}),
+		"dot slash slash":    with(entry{name: ".//manifest.json", body: evil}),
+		"dot slash":          with(entry{name: "./manifest.json", body: evil}),
+		"second manifest":    with(man),
+		"folder link":        with(entry{name: "d", link: ".", typ: tar.TypeSymlink}, entry{name: "d/manifest.json", body: evil}),
+		"blob link":          with(entry{name: "blobs/sha256/" + strings.Repeat("b", 64), link: "manifest.json", typ: tar.TypeLink}),
+		"repositories":       with(entry{name: "repositories", body: `{"postgres":{"16":"x"}}`}),
+		"no index":           {blob, man},
+		"no manifest":        {blob, idx},
+		"an untagged image":  {blob, idx, {name: "manifest.json", body: `[{"Config":"c","RepoTags":["` + tag + `"]},{"Config":"d"}]`}},
+		"only untagged":      {blob, idx, {name: "manifest.json", body: `[{"Config":"c"}]`}},
+		"two in the index":   {blob, man, {name: "index.json", body: `{"manifests":[{"annotations":{"io.containerd.image.name":"` + tag + `"}},{}]}`}},
+		"short name as name": {blob, man, {name: "index.json", body: `{"manifests":[{"annotations":{"io.containerd.image.name":"b3"}}]}`}},
+	} {
+		if err := relayImage(context.Background(), io.Discard, pack(es), tag); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+// GNU tar's pax form of a 50 MB file of zeros, in 10 KiB of archive: Go's reader unpacks it
+// in full, and the target's disk would take it.
+func TestRelayImageRefusesASparseFile(t *testing.T) {
+	raw, err := base64.StdEncoding.DecodeString(
+		"H4sIAAAAAAACA+3UzWqEMBQF4KzzFD6B3vyY6MJt21UplD5AbAO16FgSC9KnbzoMRWcxs5gyMHg+hEhuIOGaY9uPbSziu5OlKZ7c/ODdmw+xaC" +
+			"/EFigxWu/H5HgkTZaJUglpDRmZ1kmjjWTZzK7gK04upKOwbZIyu398yeOnC9Hng/sYQyP40Wy3S7PEa7uc3bnBN+3y+lx6Z7habRu862P37ZtS" +
+			"allVJLiibJi6tK2wdUXK1lTlolZGKaGr36o7WX09rkoShyrbqtUHTM1/3vf+rut9rsgY8x8/gjP5F+lZ5z+9Cssyumb+wzhOp9adq99q/vkhXc" +
+			"QF/wsabTcQGzOjBQAAAAAAAAAAAAAAAAAAADfvB02qb00AKAAA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := relayImage(context.Background(), io.Discard, zr, "serverdock.invalid/s7:b3"); !errors.Is(err, errArchive) {
+		t.Fatalf("%v", err)
 	}
 }
 
@@ -878,13 +1141,13 @@ func TestBuilderNotReadyRedactsAndReadsOnlySinceTheLastStart(t *testing.T) {
 	}
 }
 
-// Plan 0026 D: a build refused for a reserved label after its load removes the image by
-// id (never forced: the client has no force argument).
+// Plan 0026 D: a build refused for a reserved label after its load removes its image, by
+// name and unforced (never by id: the same image may have another name, plan 0045).
 func TestReservedLabelImageIsRemoved(t *testing.T) {
 	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3"), hasReserved: true}
 	_, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil)
-	if err == nil || len(f.imagesRemoved) != 1 || f.imagesRemoved[0] != "sha256:built" {
-		t.Fatalf("%v removed %v", err, f.imagesRemoved)
+	if err == nil || !slices.Equal(f.untagged, []string{"serverdock.invalid/s7:b3"}) || len(f.imagesRemoved) != 0 {
+		t.Fatalf("%v untagged %v removed %v", err, f.untagged, f.imagesRemoved)
 	}
 	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", tar: imageTar("serverdock.invalid/s7:b3")}
 	if _, err := newTestBuilder(f, netpolicy.Policy{}).Run(context.Background(), req(t), NewLogBuffer(nil), nil); err != nil || len(f.imagesRemoved) != 0 {
@@ -907,6 +1170,10 @@ func TestFailedBuildTrimsTheCache(t *testing.T) {
 	if bf := run(f, context.Background()); bf.Code != CodeBuild || f.prunes() != 1 {
 		t.Fatalf("%v prunes %d", bf, f.prunes())
 	}
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "#7 write /app/x: no space left on device\n"}
+	if bf := run(f, context.Background()); bf.Code != CodeDiskFull || f.prunes() != 1 || !strings.Contains(bf.Msg, "most likely") || !strings.Contains(bf.Msg, "/app/x") {
+		t.Fatalf("%v prunes %d", bf, f.prunes())
+	}
 	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "exit code: 137\n"}
 	if bf := run(f, context.Background()); bf.Code != CodeOOM || f.prunes() != 0 {
 		t.Fatalf("%v prunes %d", bf, f.prunes())
@@ -921,4 +1188,48 @@ func TestFailedBuildTrimsTheCache(t *testing.T) {
 	if bf := run(f, ctx); bf.Code != CodeCancelled || f.prunes() != 0 {
 		t.Fatalf("%v prunes %d", bf, f.prunes())
 	}
+}
+
+func (f *fakeDocker) ExecCreateStdin(ctx context.Context, c string, argv, env []string) (string, error) {
+	return f.ExecCreate(ctx, c, argv, env)
+}
+
+func (f *fakeDocker) ExecStdin(ctx context.Context, id string, stdin io.Reader, stdout, stderr io.Writer) error {
+	if f.tarDies != "" {
+		_, _ = io.WriteString(stderr, f.tarDies)
+		return errors.New("the exec ended")
+	}
+	b, err := io.ReadAll(stdin)
+	f.mu.Lock()
+	f.stdin = b
+	f.mu.Unlock()
+	return err
+}
+
+func (f *fakeDocker) ExecExitCode(context.Context, string) (int, error) { return f.tarCode, nil }
+
+func (f *fakeDocker) VolumeListAll(context.Context) (out dockerapi.InvList[dockerapi.InvVolume], err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return out, f.listErr
+	}
+	add := func(n string, ours bool) {
+		v := dockerapi.InvVolume{Name: n}
+		if ours {
+			v.SD.Labels = map[string]string{LabelBuilder: "inst"}
+		}
+		out.Items = append(out.Items, v)
+	}
+	if f.volExists {
+		add(CacheVolumeName("inst"), f.volLabeled)
+	}
+	for n := range f.others {
+		add(n, true)
+		out.Items[len(out.Items)-1].CreatedAt = f.madeAt[n]
+	}
+	// Somebody else's volume with a name like ours, and another install's.
+	add(CacheVolumeName("inst")+"-stranger", false)
+	add(CacheVolumeName("other")+"-p1", true)
+	return out, nil
 }

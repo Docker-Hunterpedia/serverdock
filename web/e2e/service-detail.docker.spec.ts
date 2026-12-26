@@ -61,6 +61,7 @@ test.describe('Service detail with real Docker', () => {
 			// Public port: Cancel changes nothing; Confirm applies at once and the app answers.
 			const port = 30000 + Math.floor(Math.random() * 20000);
 			await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Settings' }).click();
+			await page.getByRole('navigation', { name: 'Settings of web' }).getByRole('link', { name: 'Network and ports' }).click();
 			await page.getByRole('textbox', { name: 'Public port' }).fill(String(port));
 			await page.getByRole('button', { name: 'Expose on this port' }).click();
 			await dialog(page, `Expose ${ref} on port ${port}?`).getByRole('button', { name: 'Cancel' }).click();
@@ -78,6 +79,7 @@ test.describe('Service detail with real Docker', () => {
 
 			// Delete: the exact target, then a fresh code; the Services list says it was queued.
 			expireStepUp(server);
+			await page.getByRole('navigation', { name: 'Settings of web' }).getByRole('link', { name: 'Move or delete' }).click();
 			await page.getByRole('button', { name: 'Delete service' }).click();
 			const d = dialog(page, `Delete ${ref}?`);
 			await d.getByLabel(`Type ${ref} to confirm`).fill(ref);
@@ -132,7 +134,7 @@ test.describe('Service detail with real Docker', () => {
 			const port = 30000 + Math.floor(Math.random() * 20000);
 			const svc = () => callAction<Svc>(page, server, 'services.get', { service: ref });
 			expect((await svc()).public_port).toBeNull();
-			await open(page, server.baseURL, ref, '/settings');
+			await open(page, server.baseURL, ref, '/settings?part=network');
 			const field = page.getByRole('textbox', { name: 'Public port' });
 			await field.fill(String(port));
 			const opener = page.getByRole('button', { name: 'Expose on this port' });
@@ -252,7 +254,7 @@ test.describe('Service detail with real Docker', () => {
 		allow5xx();
 		const { server, admin, ref } = await realService(page);
 		try {
-			await open(page, server.baseURL, ref, '/settings');
+			await open(page, server.baseURL, ref, '/settings?part=delete');
 			expireStepUp(server);
 			await page.getByRole('button', { name: 'Delete service' }).click();
 			const d = dialog(page, `Delete ${ref}?`);

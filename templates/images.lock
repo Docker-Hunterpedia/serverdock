@@ -1,0 +1,22 @@
+# The digest of every image a template names, as its registry gave it (the index of all
+# processors). Installing and updating deploy these digests. CI fails when a tag and its
+# digest do not match.
+[images]
+"ghcr.io/umami-software/umami:3.5.1" = "sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0"
+"ghcr.io/umami-software/umami:3.4.1" = "sha256:e69d1a7932e9dab0fc523edc7be1f3a53f3c261f57856fc2167ae74a8fc022e8"
+"postgres:17.6-alpine" = "sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94"
+"ghcr.io/louislam/uptime-kuma:2.5.13" = "sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e"
+"ghcr.io/louislam/uptime-kuma:2.5.12" = "sha256:8e4b6bef96417ec98a35dc103c99cc64fc229a01e584e56d95d9004d2003c02a"
+"ghcr.io/dani-garcia/vaultwarden:1.38.0" = "sha256:56a42f2a8c00a9cdc4ba9e4bcbbe752799d2fa602544b380aa487ca1013ff950"
+"ghcr.io/dani-garcia/vaultwarden:1.37.5" = "sha256:4fe17f415f90087377d37c755e0ea3cf189dcc6794e49cdd2a9adbb4937d9e1f"
+"mysql:8.4.13" = "sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea"
+"wordpress:7.2.0-apache" = "sha256:02ef7e6591ddaf2d34d17412c4b2119a49097a125739e59ff4cac4c7866e47e8"
+"wordpress:7.1.1-apache" = "sha256:51464c8fdb100c5cd2ebfaec1834cf111d993bc4929ef2330c1cc721eda0fc30"
+"ghcr.io/knadh/listmonk:v6.2.0" = "sha256:f535d59e14991337a9f2d570273685378ae86b0d7698c3e00da444e3bc205286"
+"ghcr.io/knadh/listmonk:v6.1.0" = "sha256:179d00d9553c371b6fe88c9b145095d651e275bdd66db46b2e0b79daff316b6f"
+"ghcr.io/actualbudget/actual-server:26.12.0-alpine" = "sha256:a846c0e2696fb80ef7778def4997bdc906a85356148d4a38f62293b16d01b8bd"
+"ghcr.io/actualbudget/actual-server:26.11.0-alpine" = "sha256:01ac24a51c6f585aba287c1bf1e96fcda46ab16a05952817c637415213251aa3"
+"docker.gitea.com/gitea:1.27.1-rootless" = "sha256:36cce26be71609091e1236d5b5de2c66a81fb8a7d45756a5fd3b7a28c11733b7"
+"docker.gitea.com/gitea:1.27.0-rootless" = "sha256:414ba5b2b1163480e9ed4213a989cd798579cfa88582a2359303273009b2b852"
+"binwiederhier/ntfy:v2.39.0" = "sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d"
+"binwiederhier/ntfy:v2.38.0" = "sha256:771309aecfce18d8fe2bfb8069994ddd6be6ca6ccdd7badace3d791a0045ff0d"

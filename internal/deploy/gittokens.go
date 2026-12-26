@@ -13,8 +13,9 @@ import (
 
 // Git tokens (plan 0007 D7): git_tokens.list, git_tokens.set and git_tokens.delete.
 // A token is sealed with the master key (AAD "git_credentials/<id>/token"), sent
-// only to its own host, only inside a build's exec environment, and never returned,
-// like a registry password (M3b).
+// only to its own host and never returned, like a registry password (M3b). A fetch
+// token goes only into a build's exec environment; a status token (plan 0038 D) is
+// used by the control plane alone, and no token is both.
 
 const (
 	// MinGitToken and MaxGitToken bound a token (a short one would blank ordinary
@@ -29,7 +30,7 @@ type GitTokenOut struct {
 	Host      string `json:"host" doc:"the only host the token is ever sent to"`
 	Username  string `json:"username"`
 	HasToken  bool   `json:"has_token" doc:"false after the master key was lost (admin reset --forget-app-secrets): save it again"`
-	UsedBy    int    `json:"used_by" doc:"how many services build with it"`
+	UsedBy    int    `json:"used_by" doc:"how many services use it, to build or to send commit statuses"`
 	UpdatedAt string `json:"updated_at"`
 }
 
@@ -43,7 +44,7 @@ type GitTokenSetIn struct {
 	Name      string `json:"name" doc:"a label of your choice (1 to 64 characters)"`
 	Host      string `json:"host" doc:"the git host, with its port when not 443 (github.com, gitlab.example.com:8443)"`
 	Username  string `json:"username" doc:"x-access-token for GitHub tokens, oauth2 for GitLab personal tokens, or the deploy token's user name"`
-	Token     string `json:"token,omitempty" sd:"secret" doc:"the token (8 to 2048 bytes); sealed with the master key and never returned. Use a read-only token limited to the repositories you build"`
+	Token     string `json:"token,omitempty" sd:"secret" doc:"the token (8 to 2048 bytes); sealed with the master key and never returned. Use a read-only token limited to the repositories you build. A token for commit statuses needs write access: store it under another name"`
 	KeepToken bool   `json:"keep_token,omitempty" doc:"keep the stored token (change only the user name)"`
 }
 
@@ -95,7 +96,7 @@ func (in GitTokenNameIn) Validate() error {
 }
 
 func (e *BuildEngine) gitTokens(ctx context.Context) (GitTokensOut, error) {
-	rows, err := e.DB.R.QueryContext(ctx, `SELECT c.name, c.host, c.username, c.token IS NOT NULL, (SELECT COUNT(*) FROM git_sources g WHERE g.credential_id = c.id), c.updated_at
+	rows, err := e.DB.R.QueryContext(ctx, `SELECT c.name, c.host, c.username, c.token IS NOT NULL, (SELECT COUNT(*) FROM git_sources g WHERE g.credential_id = c.id OR g.status_credential_id = c.id), c.updated_at
 		FROM git_credentials c ORDER BY c.name`)
 	if err != nil {
 		return GitTokensOut{}, err
@@ -182,11 +183,19 @@ func (e *BuildEngine) gitTokenDelete(ctx context.Context, in GitTokenNameIn) (Gi
 			return err
 		}
 		var used int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM git_sources WHERE credential_id = ?`, id).Scan(&used); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM git_sources WHERE credential_id = ? OR status_credential_id = ?`, id, id).Scan(&used); err != nil {
 			return err
 		}
 		if used > 0 {
-			return actions.Conflict("%d service(s) build with this token: change their git source first", used)
+			return actions.Conflict("%d service(s) use this token: change their git source first", used)
+		}
+		var project string
+		switch err := tx.QueryRowContext(ctx, `SELECT p.name FROM preview_settings v JOIN projects p ON p.id = v.project_id
+			WHERE v.credential_id = ? OR v.status_credential_id = ? LIMIT 1`, id, id).Scan(&project); {
+		case err == nil:
+			return actions.Conflict("the previews of %s use this token: change their settings first", project)
+		case !errors.Is(err, sql.ErrNoRows):
+			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM git_credentials WHERE id = ?`, id)
 		return err
@@ -223,7 +232,7 @@ func registerGitTokenActions(r *actions.Registry, e *BuildEngine) {
 		},
 	})
 	actions.Register(r, actions.Def[GitTokenSetIn, GitTokenOut]{
-		Name: "git_tokens.set", Summary: "Store or replace a git token for private repositories. It is sealed with the master key, sent only to its own host inside a build, and never returned.",
+		Name: "git_tokens.set", Summary: "Store or replace a git token for private repositories. It is sealed with the master key, sent only to its own host (to fetch, inside a build; for commit statuses, by ServerDock itself), and never returned. A token that fetches cannot also send statuses.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in GitTokenSetIn) string { return "git_token:" + in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in GitTokenSetIn) (GitTokenOut, error) {
 			return e.gitTokenSet(ctx, in)

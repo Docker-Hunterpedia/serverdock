@@ -1,14 +1,18 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -65,6 +69,12 @@ type RouteControl interface {
 	// DeleteRoutes runs a service delete's database delete as the mutate of the
 	// no-retry apply (delete.go).
 	DeleteRoutes(ctx context.Context, service int64, mutate func() error) error
+	// portsConfirm: see ports.go.
+	portsConfirm(ctx context.Context, service int64) error
+	// Rest takes one copy of a service out of its pool for a restart ("" puts it back).
+	Rest(ctx context.Context, service int64, ip string) error
+	// RestartProgress records which container a restart is at, for the service's page.
+	RestartProgress(service int64, at, of int, resting string)
 }
 
 func (rn *run) trace(event string) {
@@ -94,7 +104,11 @@ func (rn *run) afterHealth(ctx context.Context) *failure {
 		return f
 	}
 	pausePoint("commit:after")
-	return rn.afterCommit(ctx)
+	if f := rn.afterCommit(ctx); f != nil {
+		return f
+	}
+	rn.after(ctx)
+	return nil
 }
 
 // ---- entering the switch ----
@@ -114,7 +128,7 @@ func (rn *run) enterSwitch(ctx context.Context) *failure {
 	wctx, cancel := context.WithTimeout(ctx, recordBound)
 	defer cancel()
 	var flagged bool
-	var reason string
+	var reason, noPort string
 	err := rn.r.cfg.DB.WriteTx(wctx, func(tx *sql.Tx) error {
 		var cancelled int
 		var why sql.NullString
@@ -124,6 +138,15 @@ func (rn *run) enterSwitch(ctx context.Context) *failure {
 		if cancelled != 0 {
 			flagged, reason = true, why.String
 			return nil
+		}
+		// A domain or a public port may have been added while the new version was checked.
+		if err := portNeeded(wctx, tx, rn.svc.id, rn.snap); err != nil {
+			var ue *actions.UserError
+			if errors.As(err, &ue) {
+				noPort = ue.Msg
+				return nil
+			}
+			return err
 		}
 		if _, err := tx.ExecContext(wctx, `UPDATE deploys SET stage = ? WHERE id = ?`, StageSwitch, rn.deploy); err != nil {
 			return err
@@ -136,6 +159,9 @@ func (rn *run) enterSwitch(ctx context.Context) *failure {
 	}
 	if flagged {
 		return rn.refusedSwitch(rn.cancelFailureFor(reason))
+	}
+	if noPort != "" {
+		return rn.refusedSwitch(&failure{code: CodePolicy, msg: noPort})
 	}
 	rn.stage = StageSwitch
 	return nil
@@ -263,6 +289,13 @@ func (rn *run) switchTraffic(ctx context.Context) *failure {
 		}
 		return rn.revert(&failure{code: CodeSwitchFailed, msg: "the proxy could not switch traffic to the new version: " + routeErrText(err)})
 	}
+	// A public port of this service must name the new version before it becomes live.
+	if err == nil {
+		if perr := rn.r.cfg.Routes.portsConfirm(sctx, rn.svc.id); perr != nil {
+			rn.r.cfg.Log.Warn("a public port could not be switched", "deploy", rn.deploy, "err", perr.Error())
+			return rn.revert(&failure{code: CodeSwitchFailed, msg: "a public port could not be moved to the new version"})
+		}
+	}
 	return nil
 }
 
@@ -273,15 +306,17 @@ func (rn *run) switchTraffic(ctx context.Context) *failure {
 // refreshed here from the runner's own inspect. Nothing is routed yet, so a
 // failure here ends the deploy like any pre-switch failure.
 func (rn *run) ensureTracked(ctx context.Context) *failure {
-	// Always a fresh inspect (one call): the candidate is checked running right
-	// before it is routed to and committed, not trusted from the map.
-	if f := rn.confirm(ctx); f != nil {
-		f.msg = "before switching traffic: " + f.msg
-		return f
-	}
-	if c, ok := rn.r.cfg.Tracker.State().Get(rn.cid); !ok || c.State != StateRunning {
-		// Never switch to (and commit) a candidate that is not running.
-		return &failure{code: CodeExited, appSafe: rn.appSafe(nil), msg: "the new version stopped before traffic was switched to it"}
+	// Always a fresh inspect of every container, workers too: each is checked running
+	// right before anything is routed and committed, not trusted from the map.
+	for _, c := range rn.cands {
+		if f := rn.confirm(ctx, c); f != nil {
+			f.msg = "before switching traffic: " + f.msg
+			return rn.about(c, f)
+		}
+		if t, ok := rn.r.cfg.Tracker.State().Get(c.cid); !ok || t.State != StateRunning {
+			// Never switch to (and commit) a candidate that is not running.
+			return rn.about(c, &failure{code: CodeExited, appSafe: rn.appSafe(nil), msg: "the new version stopped before traffic was switched to it"})
+		}
 	}
 	return nil
 }
@@ -309,15 +344,29 @@ func (rn *run) revert(f *failure) *failure {
 	} else {
 		err = rn.r.cfg.Routes.ClearOverride(fctx, rn.svc.id)
 	}
+	if err == nil || errors.Is(err, ErrRoutesNotReady) {
+		// The candidate may go only when no public port names it either.
+		if perr := rn.r.cfg.Routes.portsConfirm(fctx, rn.svc.id); perr != nil {
+			err = perr
+		}
+	}
 	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
-		rn.r.cfg.Log.Warn("the previous routes could not be re-applied; the new container is kept", "deploy", rn.deploy, "err", err.Error())
+		what := "container"
+		if rn.snap.Static != nil {
+			what = "version"
+		}
+		rn.r.cfg.Log.Warn("the previous routes could not be re-applied; the new "+what+" is kept", "deploy", rn.deploy, "err", err.Error())
 		f.keep, f.appSafe = true, AppSafeUnknown
-		f.msg += "; ServerDock could not confirm that the previous routes are back, so the new container is kept until it can check"
+		f.msg += "; ServerDock could not confirm that the previous routes are back, so the new " + what + " is kept until it can check"
 		return f
 	}
 	f.appSafe = rn.appSafe(nil)
 	if rn.gap {
 		f.msg += "; the maintenance page is back"
+	} else if rn.snap.Move != 0 && rn.moveBack {
+		f.msg += "; the app stays on the server it was moved to"
+	} else if rn.snap.Move != 0 {
+		f.msg += "; the original app is kept" // the new app of a move or a copy never had a version
 	} else if rn.svc.hasActive {
 		f.msg += "; the previous version keeps serving"
 	} else {
@@ -343,7 +392,13 @@ func (rn *run) commitTx(ctx context.Context) error {
 		old = rn.svc.activeDeploy
 	}
 	now := rn.now()
-	err := rn.r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	write := rn.r.cfg.DB.WriteTx
+	if rn.snap.Move != 0 {
+		// Plan 0046: losing this write in a power cut would settle the move as failed and
+		// delete the new app's data, with what was written to it since.
+		write = rn.r.cfg.DB.WriteTxDurable
+	}
+	err := write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE services SET active_deploy_id = ?, needs_attention = CASE WHEN needs_attention IN (?, ?) THEN NULL ELSE needs_attention END
 			WHERE id = ? AND active_deploy_id IS ?`, rn.deploy, AttentionPreviousDown, AttentionVersionsKept, rn.svc.id, old)
 		if err != nil {
@@ -351,6 +406,38 @@ func (rn *run) commitTx(ctx context.Context) error {
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errors.New("the service changed while this deploy was running")
+		}
+		// A redeploy or a rollback puts no pushed version live: the note of a refused push stays.
+		if rn.svc.kind != "redeploy" && rn.svc.kind != deployKindRollback {
+			if err := clearRefusedPush(ctx, tx, rn.svc.id); err != nil {
+				return err
+			}
+		}
+		// A version that goes live ends the hold: for a held app only a signed-in administrator
+		// could queue it (RestoreRefusal).
+		if err := endRestoreHold(ctx, tx, rn.svc.id); err != nil {
+			return err
+		}
+		if rn.snap.Move != 0 { // checkData refused a move without this hook
+			if err := rn.r.cfg.Hooks.MoveCommit(ctx, tx, rn.dataDeploy()); err != nil {
+				return err
+			}
+			pausePoint("move_commit:inside") // nothing of it is written yet
+		}
+		if rn.snap.Switch != nil { // checkData refused a data deploy without this hook
+			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+				metaSwitchUnreported, strconv.FormatInt(rn.deploy, 10)); err != nil {
+				return err
+			}
+			h := rn.r.cfg.Hooks
+			if err := h.CommitSwitch(ctx, tx, rn.dataDeploy()); err != nil {
+				return err
+			}
+			if rn.snap.Switch.ToVersion != "" { // an upgrade, or its undo
+				if err := h.CommitUpgrade(ctx, tx, rn.dataDeploy()); err != nil {
+					return err
+				}
+			}
 		}
 		if rn.snap.PinDigest != "" {
 			// An automatic update changes the service's desired image only now, and only
@@ -365,7 +452,10 @@ func (rn *run) commitTx(ctx context.Context) error {
 		switch {
 		case !rn.svc.hasActive:
 			next = StageDone // nothing to drain or stop
-		case rn.stopFirst:
+			if rn.snap.After != nil {
+				next = StageAfter
+			}
+		case rn.stopFirst || rn.snap.Static != nil: // a static site has nothing to drain
 			next = StageStopOld // the previous container is already stopped: no drain stage
 		}
 		res, err = tx.ExecContext(ctx, `UPDATE deploys SET committed_at = ?, stage = ? WHERE id = ? AND status = 'running'`, now, next, rn.deploy)
@@ -395,6 +485,13 @@ func (rn *run) commitTx(ctx context.Context) error {
 		rn.committed = true
 		rn.trace("commit")
 	}
+	if err == nil && rn.snap.Switch != nil {
+		pausePoint("data_commit:after")
+		reportSwitch(ctx, rn.r.cfg.DB, rn.r.cfg.Hooks, rn.dataDeploy(), rn.r.cfg.Log)
+	}
+	if err == nil {
+		rn.checkOpen(ctx)
+	}
 	return err
 }
 
@@ -407,6 +504,17 @@ func (rn *run) commit(ctx context.Context) *failure {
 	cctx, cancel := context.WithTimeout(ctx, rn.r.cfg.SwitchBound)
 	defer cancel()
 	rn.trace("commit:lock")
+	// Plan 0046: the old app of a move is stopped, and the commit is what would leave it so.
+	// The new server is asked once more, as late as can be; what it does after that is found
+	// by the resync, on the new server. A way back is not asked: its server is the old one.
+	if rn.snap.Move != 0 && !rn.moveBack {
+		if err := rn.stillRunning(cctx); err != nil {
+			rn.r.cfg.Log.Warn("the new server did not answer before the switch of a move was recorded", "deploy", rn.deploy, "err", err.Error())
+			rn.stage = StageCommit
+			rn.softStage(StageSwitch, StageOK, "traffic was switched, then put back")
+			return rn.revert(&failure{code: CodeDocker, msg: "the new server did not answer, or the app no longer ran there, just before the switch was recorded"})
+		}
+	}
 	err := rn.r.cfg.Routes.CommitRoutes(cctx, rn.svc.id, func() error {
 		tctx, tcancel := context.WithTimeout(context.WithoutCancel(cctx), rn.r.cfg.CommitBound) // the lock wait must not eat the transaction's time
 		defer tcancel()
@@ -417,6 +525,7 @@ func (rn *run) commit(ctx context.Context) *failure {
 			// Committed, but the send after it failed (the routes are marked stale: the
 			// proxy may not match the database until an apply succeeds).
 			rn.r.cfg.Log.Warn("the proxy did not confirm the routes after the commit", "deploy", rn.deploy, "err", err.Error())
+			rn.unconfirmed = true
 			rn.warn("the proxy did not confirm the final routes; use Try again if the app does not answer")
 		}
 		return nil
@@ -431,6 +540,10 @@ func (rn *run) commit(ctx context.Context) *failure {
 	case committedYes:
 		rn.committed = true
 		rn.warn("the database reported an error for the commit, but the commit is recorded")
+		if rn.snap.Switch != nil {
+			reportSwitch(context.WithoutCancel(rn.jobCtx), rn.r.cfg.DB, rn.r.cfg.Hooks, rn.dataDeploy(), rn.r.cfg.Log)
+		}
+		rn.checkOpen(context.WithoutCancel(rn.jobCtx))
 		if cerr := rn.clearOverride(); cerr != nil { // the commit's own step that clears it did not run
 			rn.r.cfg.Log.Warn("the override could not be cleared after a commit that was recorded", "deploy", rn.deploy, "err", cerr.Error())
 		}
@@ -445,6 +558,25 @@ func (rn *run) commit(ctx context.Context) *failure {
 	}
 	rn.softStage(StageSwitch, StageOK, "traffic was switched, then the commit failed and the routes were put back")
 	return rn.revert(&failure{code: CodeCommitFailed, msg: "the new version could not be recorded as the live version"})
+}
+
+// stillThereWait bounds the last question to the new server of a move.
+const stillThereWait = 5 * time.Second
+
+// stillRunning says whether every new container answers as running now.
+func (rn *run) stillRunning(ctx context.Context) error {
+	c, cancel := context.WithTimeout(ctx, stillThereWait)
+	defer cancel()
+	for _, m := range rn.cands {
+		st, err := rn.r.cfg.Ops.ContainerInspect(c, m.cid)
+		if err != nil {
+			return err
+		}
+		if !st.Running || st.Restarting {
+			return errors.New("a new container is not running")
+		}
+	}
+	return nil
 }
 
 func orNilText(err error) string {
@@ -538,7 +670,7 @@ func (rn *run) afterCommit(ctx context.Context) *failure {
 	if !rn.stopFirst { // stop-first has no drain: the previous container stopped before the new one started
 		pausePoint("drain:before")
 		rn.trace("drain")
-		shutdown, cut := rn.drain()
+		shutdown, cut := rn.drain(false)
 		if shutdown {
 			return &failure{code: CodeShutdown, msg: "ServerDock was stopped while the previous version was draining"}
 		}
@@ -579,8 +711,9 @@ func (rn *run) afterCommit(ctx context.Context) *failure {
 // boot pass settles it); so does a queued service delete (cut: the rest of the wait
 // is skipped and the previous container is stopped with its normal grace, then the
 // delete runs). A supersede, a cancel or a session revoke closes the job's context
-// but cannot reach the drain.
-func (rn *run) drain() (shutdown, cut bool) {
+// but cannot reach the drain. A restart passes cancellable: it has touched nothing while it
+// waits, so a cancel ends it too.
+func (rn *run) drain(cancellable bool) (shutdown, cut bool) {
 	t := time.NewTimer(time.Duration(rn.snap.DrainS) * rn.r.cfg.DrainUnit)
 	defer t.Stop()
 	done := rn.jobCtx.Done()
@@ -602,6 +735,9 @@ func (rn *run) drain() (shutdown, cut bool) {
 			case errors.As(context.Cause(rn.jobCtx), &cc) && cc.Reason == jobs.ReasonDeleted:
 				return false, true
 			}
+			if cancellable {
+				return false, false // the caller reads the cancel
+			}
 			done = nil // another cancel: not cancellable now, keep waiting
 		}
 	}
@@ -616,39 +752,49 @@ func (rn *run) deleteChan() <-chan struct{} {
 
 // oldContainers finds the containers of the previous deploy: a fresh container_list
 // (any attempt), falling back to the state map when Docker does not answer. Never
-// the candidate, never a container the agent says is not ours.
-func (rn *run) oldContainers(ctx context.Context, old int64) ([]string, error) {
+// a candidate, never a container the agent says is not ours. names holds the names it
+// knows, by id; ids are in the order of the names.
+func (rn *run) oldContainers(ctx context.Context, old int64) (ids []string, names map[string]string, err error) {
 	lctx, cancel := context.WithTimeout(ctx, RemoveBound)
 	defer cancel()
 	svc, dep := strconv.FormatInt(rn.svc.id, 10), strconv.FormatInt(old, 10)
 	list, err := rn.r.cfg.Ops.ContainerList(lctx)
 	rn.op(lctx, err)
-	var ids []string
+	names = map[string]string{}
+	candidate := func(id string) bool {
+		return slices.ContainsFunc(rn.cands, func(c *member) bool { return c.cid == id })
+	}
 	if err == nil {
 		for _, c := range list.Containers {
-			if !c.Unowned && c.ID != rn.cid && c.Labels.Service == svc && c.Labels.Deploy == dep {
-				ids = append(ids, c.ID)
+			if !c.Unowned && !candidate(c.ID) && c.Labels.Service == svc && c.Labels.Deploy == dep {
+				names[c.ID] = c.Name
 			}
 		}
-		return ids, nil
-	}
-	for _, c := range rn.r.cfg.Tracker.State().snapshot() {
-		if c.Service == rn.svc.id && c.Deploy == old && c.ID != rn.cid {
-			ids = append(ids, c.ID)
+	} else {
+		for _, c := range rn.r.cfg.Tracker.State().snapshot() {
+			if c.Service == rn.svc.id && c.Deploy == old && !candidate(c.ID) {
+				names[c.ID] = ""
+			}
 		}
 	}
-	return ids, err
+	ids = slices.SortedFunc(maps.Keys(names), func(a, b string) int { return cmp.Or(strings.Compare(names[a], names[b]), strings.Compare(a, b)) })
+	return ids, names, err
 }
 
-// stopOld stops and removes the previous version's container(s), now that the
-// commit is behind us. A failure is a warning, never a failed deploy: the next
-// resync removes what is left. It returns the stage's detail.
+// stopOld stops and removes the previous version's containers, up to five at a time, each
+// with its grace, now that the commit is behind us. A failure is a warning, never a failed
+// deploy: the next resync removes what is left. It returns the stage's detail.
 func (rn *run) stopOld(ctx context.Context, old int64) string {
 	if !rn.committed || old < 1 || old == rn.deploy {
 		return "nothing was stopped" // never before the commit, never the candidate
 	}
 	rn.trace("stop_old")
-	ids, lerr := rn.oldContainers(ctx, old)
+	if err := rn.r.cfg.Routes.portsConfirm(ctx, rn.svc.id); err != nil {
+		msg := "the previous container is kept: a public port could not be moved away from it; the next resync removes it"
+		rn.warn(msg)
+		return msg
+	}
+	ids, names, lerr := rn.oldContainers(ctx, old)
 	if len(ids) == 0 {
 		if lerr != nil {
 			msg := "the previous container could not be looked up: " + rn.opText(lerr, "Docker did not answer") + "; the next resync removes it"
@@ -659,49 +805,66 @@ func (rn *run) stopOld(ctx context.Context, old int64) string {
 	}
 	ops := rn.r.cfg.Ops
 	grace := rn.snap.StopGraceS
-	var notes []string
-	for _, id := range ids {
+	keep := logContainer(names, "")
+	type outcome struct {
+		stop, keep, remove error
+		stopped, gone      context.Context // the contexts of the two calls, for rn.op
+	}
+	out := make([]outcome, len(ids))
+	inParallel(len(ids), func(i int) {
+		o, id := &out[i], ids[i]
 		sctx, scancel := context.WithTimeout(ctx, time.Duration(grace)*time.Second+StopExtra)
-		stopErr := ops.ContainerStop(sctx, id, grace)
-		rn.op(sctx, stopErr)
-		scancel()
-		gone := agentops.IsCode(stopErr, agent.CodeNotFound)
-		if stopErr != nil && !gone {
-			msg := "the previous container could not be stopped: " + rn.opText(stopErr, "Docker did not answer") + "; the next resync removes it"
-			rn.warn(msg)
-			notes = append(notes, msg)
-			continue
-		}
-		if gone {
-			rn.r.cfg.Tracker.Untrack(id)
-			continue
+		defer scancel()
+		o.stopped = ctx
+		if o.stop = ops.ContainerStop(sctx, id, grace); o.stop != nil {
+			return
 		}
 		// The output is kept after the stop (so what the app printed while shutting
 		// down is in it) and before the removal. It is after the commit: no route
 		// waits for it.
-		if rn.r.cfg.KeepLog != nil {
+		if id == keep && rn.r.cfg.KeepLog != nil {
 			kctx, kcancel := context.WithTimeout(ctx, recordBound)
-			if err := rn.r.cfg.KeepLog(kctx, old, id); err != nil && !errors.Is(err, ErrOlderDeploy) {
-				notes = append(notes, "log not kept: "+agent.CleanText(err.Error(), 120))
-			}
+			o.keep = rn.r.cfg.KeepLog(kctx, old, id)
 			kcancel()
 		}
 		rctx, rcancel := context.WithTimeout(ctx, RemoveBound)
-		rmErr := ops.ContainerRemove(rctx, id)
-		rn.op(rctx, rmErr)
-		rcancel()
-		if rmErr != nil && !agentops.IsCode(rmErr, agent.CodeNotFound) {
-			msg := "the previous container could not be removed: " + rn.opText(rmErr, "Docker did not answer") + "; the next resync removes it"
+		defer rcancel()
+		o.gone = ctx
+		o.remove = ops.ContainerRemove(rctx, id)
+	})
+	var notes []string
+	for i, id := range ids {
+		o := out[i]
+		rn.op(o.stopped, o.stop)
+		if agentops.IsCode(o.stop, agent.CodeNotFound) {
+			rn.r.cfg.Tracker.Untrack(id)
+			continue
+		}
+		if o.stop != nil {
+			msg := "the previous container could not be stopped: " + rn.opText(o.stop, "Docker did not answer") + "; the next resync removes it"
+			rn.warn(msg)
+			notes = append(notes, msg)
+			continue
+		}
+		if o.keep != nil && !errors.Is(o.keep, ErrOlderDeploy) {
+			notes = append(notes, "log not kept: "+agent.CleanText(o.keep.Error(), 120))
+		}
+		rn.op(o.gone, o.remove)
+		if o.remove != nil && !agentops.IsCode(o.remove, agent.CodeNotFound) {
+			msg := "the previous container could not be removed: " + rn.opText(o.remove, "Docker did not answer") + "; the next resync removes it"
 			rn.warn(msg)
 			notes = append(notes, msg)
 			continue
 		}
 		rn.r.cfg.Tracker.Untrack(id)
 	}
-	if len(notes) == 0 {
-		return "the previous container was stopped and removed"
+	switch {
+	case len(notes) > 0:
+		return strings.Join(slices.Compact(notes), "; ")
+	case len(ids) > 1:
+		return fmt.Sprintf("the %d previous containers were stopped and removed", len(ids))
 	}
-	return strings.Join(notes, "; ")
+	return "the previous container was stopped and removed"
 }
 
 // ---- done ----

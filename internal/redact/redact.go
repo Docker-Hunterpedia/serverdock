@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -25,6 +26,10 @@ const (
 type Redactor struct {
 	values []string
 	first  *[256]bool // the first bytes of the values (read-only after New)
+	// sorted is the values in byte order, for longest: a project can have thousands of
+	// them, too many to try one after another at every byte (plan 0047).
+	sorted []string
+	lines  bool // String is Lines (ForOutside)
 }
 
 // New returns a Redactor for the given secret values (empty ones are ignored).
@@ -41,7 +46,17 @@ func New(values ...string) *Redactor {
 	for _, v := range r.values {
 		r.first[v[0]] = true
 	}
+	r.sorted = slices.Clone(r.values)
+	slices.Sort(r.sorted)
 	return r
+}
+
+// Longest is the length of the longest value, 0 with none: no match reaches further.
+func (r *Redactor) Longest() int {
+	if r == nil || len(r.values) == 0 {
+		return 0
+	}
+	return len(r.values[0])
 }
 
 // ForInput returns a Redactor holding every string value found in in's
@@ -54,8 +69,49 @@ func (r *Redactor) String(s string) string {
 	if r == nil || len(r.values) == 0 {
 		return s
 	}
+	if r.lines {
+		return r.Lines(s)
+	}
 	out, _ := r.scan(s, len(s))
 	return out
+}
+
+// Lines is String for a text of several lines that are taken apart again: a value that
+// reaches over several lines leaves a placeholder on each, so the line breaks stay. A value
+// that begins inside another and ends after it is removed with it.
+func (r *Redactor) Lines(s string) string {
+	if r == nil || len(r.values) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for i := 0; i < len(s); {
+		v := ""
+		if r.first[s[i]] {
+			v = r.longest(s[i:])
+		}
+		if v == "" {
+			i++
+			continue
+		}
+		end := i + len(v)
+		for j := i + 1; j < end; j++ {
+			if r.first[s[j]] {
+				end = max(end, j+len(r.longest(s[j:])))
+			}
+		}
+		b.WriteString(s[last:i])
+		b.WriteString(Placeholder)
+		for range strings.Count(s[i:end], "\n") {
+			b.WriteString("\n" + Placeholder)
+		}
+		i, last = end, end
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }
 
 // scan redacts s from its start. It stops at the first position at or after limit
@@ -72,13 +128,7 @@ func (r *Redactor) scan(s string, limit int) (string, int) {
 			i++
 			continue
 		}
-		matched := ""
-		for _, v := range r.values { // longest first
-			if strings.HasPrefix(s[i:], v) {
-				matched = v
-				break
-			}
-		}
+		matched := r.longest(s[i:])
 		if matched == "" {
 			i++
 			continue
@@ -107,6 +157,33 @@ func (r *Redactor) scan(s string, limit int) (string, int) {
 	return b.String(), i
 }
 
+// longest is the longest value that s starts with, "" for none. Every value that is a
+// prefix of q and not greater than p (the greatest value not after q) is a prefix of p too,
+// so q can be cut to what it shares with p and looked up again: each step is a binary
+// search, and q gets shorter.
+func (r *Redactor) longest(s string) string {
+	q := s[:min(len(s), len(r.values[0]))]
+	for q != "" {
+		i, found := slices.BinarySearch(r.sorted, q)
+		if found {
+			return q
+		}
+		if i == 0 {
+			break
+		}
+		p := r.sorted[i-1]
+		if strings.HasPrefix(q, p) {
+			return p
+		}
+		n := 0
+		for n < len(p) && n < len(q) && p[n] == q[n] {
+			n++
+		}
+		q = q[:n]
+	}
+	return ""
+}
+
 // Err returns err's text with secrets removed ("" for nil).
 func (r *Redactor) Err(err error) string {
 	if err == nil {
@@ -126,6 +203,10 @@ const maxDepth = 32
 // secretValues collects every value held by an sd:"secret" field anywhere in v:
 // through pointers and interfaces, slices and arrays, map values, nested and
 // embedded structs (exported or not).
+// minListSecret is the shortest element of a tagged list that is searched for in texts, as
+// policy.MinSecretLen is for a secret variable.
+const minListSecret = 8
+
 func secretValues(v reflect.Value) []string { return walkSecrets(v, 0) }
 
 func walkSecrets(v reflect.Value, depth int) []string {
@@ -148,7 +229,13 @@ func walkSecrets(v reflect.Value, depth int) []string {
 		for i := 0; i < t.NumField(); i++ {
 			f := t.Field(i)
 			if f.Tag.Get("sd") == TagSecret {
-				out = append(out, stringsIn(v.Field(i), 0)...)
+				vals := stringsIn(v.Field(i), 0)
+				if f.Type.Kind() == reflect.Slice {
+					// The arguments of a command: hiding a "run" or a "." everywhere in an error
+					// text would only make it unreadable. The recorded input hides them all.
+					vals = slices.DeleteFunc(vals, func(s string) bool { return len(s) < minListSecret })
+				}
+				out = append(out, vals...)
 				continue
 			}
 			out = append(out, walkSecrets(v.Field(i), depth+1)...)

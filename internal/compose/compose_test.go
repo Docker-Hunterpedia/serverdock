@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 )
@@ -111,22 +112,18 @@ func TestDenyListFixtures(t *testing.T) {
 		{"device_cgroup_rules", svc("    device_cgroup_rules: [\"c 1:3 mr\"]\n"), "services.app.device_cgroup_rules", "device"},
 		{"devices", svc("    devices: [\"/dev/sda:/dev/sda\"]\n"), "services.app.devices", "devices"},
 		{"cap_add", svc("    cap_add: [SYS_ADMIN]\n"), "services.app.cap_add", "capabilities"},
-		{"host ip port", svc("    ports: [\"127.0.0.1:8080:80\"]\n"), "services.app.ports", "host address"},
-		{"host ip port long", svc("    ports: [{target: 80, published: 8080, host_ip: 0.0.0.0}]\n"), "services.app.ports", "host address"},
-		{"ipv6 host ip port", svc("    ports: [\"[::1]:8080:80\"]\n"), "services.app.ports", "host address"},
-		{"udp", svc("    ports: [\"53:53/udp\"]\n"), "services.app.ports", "TCP"},
 		{"docker socket", svc("    volumes: [\"/var/run/docker.sock:/var/run/docker.sock\"]\n"), "services.app.volumes", "Docker socket"},
 		{"bind mount", svc("    volumes: [\"/etc:/host-etc:ro\"]\n"), "services.app.volumes", "bind mounts"},
-		{"relative bind", svc("    volumes: [\"./data:/data\"]\n"), "services.app.volumes", "bind mounts"},
+		{"home folder bind", svc("    volumes: [\"~/data:/data\"]\n"), "services.app.volumes", "bind mounts"},
 		{"long bind", svc("    volumes: [{type: bind, source: /, target: /host}]\n"), "services.app.volumes", "bind mounts"},
 		{"external volume", svc("    volumes: [\"d:/d\"]\n") + "volumes:\n  d:\n    external: true\n", "volumes.d.external", "external volumes"},
-		{"volume driver", svc("") + "volumes:\n  d:\n    driver: local\n", "volumes.d.driver", "drivers"},
+		{"volume driver", svc("") + "volumes:\n  d:\n    driver: nfs\n", "volumes.d.driver", "drivers"},
 		{"external network", svc("") + "networks:\n  outside:\n    external: true\n", "networks.outside.external", "external networks"},
 		{"serverdock label", svc("    labels: {serverdock.managed: \"1\"}\n"), "services.app.labels", "reserved"},
 		{"serverdock label list", svc("    labels: [\"SERVERDOCK.project=1\"]\n"), "services.app.labels", "reserved"},
 		{"volumes_from", svc("    volumes_from: [db]\n"), "services.app.volumes_from", "another container"},
-		{"build", svc("    build: .\n"), "services.app.build", "M5"},
-		{"unknown key", svc("    tty: true\n"), "services.app.tty", "not supported"},
+		{"build", svc("    build: .\n"), "services.app.build", "from Git"},
+		{"unknown key", svc("    dns: 1.1.1.1\n"), "services.app.dns", "not supported"},
 		{"unknown top key", "foo: 1\n" + svc(""), "foo", "not supported"},
 	}
 	for _, c := range cases {
@@ -136,7 +133,7 @@ func TestDenyListFixtures(t *testing.T) {
 
 // Every refused key is listed, not just the first.
 func TestEveryProblemIsListed(t *testing.T) {
-	_, err := load(t, "services:\n  app:\n    image: nginx:1\n    privileged: true\n    cap_add: [ALL]\n    tty: true\n")
+	_, err := load(t, "services:\n  app:\n    image: nginx:1\n    privileged: true\n    cap_add: [ALL]\n    dns: 1.1.1.1\n")
 	var ce *Error
 	if !errors.As(err, &ce) || len(ce.Problems) != 3 {
 		t.Fatalf("%v", err)
@@ -146,9 +143,13 @@ func TestEveryProblemIsListed(t *testing.T) {
 // The policy judges the resolved model: values that only become dangerous after
 // interpolation are refused.
 func TestPolicyRunsOnTheResolvedModel(t *testing.T) {
-	refused(t, "services:\n  app:\n    image: nginx:1\n    ports: [\"${BIND}:8080:80\"]\n", "services.app.ports", "host address", Var{Name: "BIND", Value: "127.0.0.1"})
+	// An interpolated host address makes the port one that is only suggested.
+	bound := mustLoad(t, "services:\n  app:\n    image: nginx:1\n    ports: [\"${BIND}:8080:80\"]\n", Var{Name: "BIND", Value: "127.0.0.1"})
+	if a := bound.Services[0]; a.PublicPort != 0 || len(bound.Suggestions) != 1 || bound.Suggestions[0].HostIP != "127.0.0.1" {
+		t.Fatalf("%+v %+v", a, bound.Suggestions)
+	}
 	refused(t, "services:\n  app:\n    image: nginx:1\n    volumes: [\"${SRC}:/s\"]\n", "services.app.volumes", "Docker socket", Var{Name: "SRC", Value: "/var/run/docker.sock"})
-	refused(t, "services:\n  app:\n    image: nginx:1\n    restart: ${R}\n", "services.app.restart", "unless-stopped", Var{Name: "R", Value: "no"})
+	refused(t, "services:\n  app:\n    image: nginx:1\n    restart: ${R}\n", "services.app.restart", "not a restart rule", Var{Name: "R", Value: "never"})
 }
 
 // Interpolation never reads the process environment.
@@ -214,7 +215,7 @@ func TestRemoteAndFileReferences(t *testing.T) {
 	refused(t, "include:\n  - https://example.com/c.yml\nservices:\n  a:\n    image: nginx:1\n", "include", "remote")
 	refused(t, "include:\n  - path: git@github.com:x/y.git\nservices:\n  a:\n    image: nginx:1\n", "include", "remote")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    extends:\n      file: https://example.com/base.yml\n      service: web\n", "services.a.extends", "remote")
-	refused(t, "services:\n  a:\n    image: nginx:1\n    env_file: .env\n", "services.a.env_file", "no project directory")
+	refused(t, "services:\n  a:\n    image: nginx:1\n    env_file: https://example.com/.env\n", "services.a.env_file", "remote")
 	refused(t, "include: [other.yml]\nservices:\n  a:\n    image: nginx:1\n", "include", "no project directory")
 }
 
@@ -286,14 +287,39 @@ func TestStackShapeRules(t *testing.T) {
 	refused(t, "name: other\nservices:\n  a:\n    image: nginx:1\n", "name", "deployed as")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    depends_on: [b]\n  b:\n    image: nginx:1\n    depends_on: [a]\n", "services", "cycle")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    volumes: [d:/d]\n  b:\n    image: nginx:1\n    volumes: [d:/e]\nvolumes:\n  d:\n", "services.b.volumes", "already used")
-	refused(t, "services:\n  a:\n    image: nginx:1\n    ports: [\"80\", \"81\"]\n", "services.a.ports", "at most one")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    volumes: [nope:/d]\n", "services.a.volumes", "not declared")
 	refused(t, "services:\n  a:\n    command: x\n", "services.a.image", "needs an image")
-	refused(t, "services:\n  a:\n    image: nginx:1\n    deploy: {replicas: 3}\n", "services.a.deploy.replicas", "one replica")
+	refused(t, "services:\n  a:\n    image: nginx:1\n    deploy: {replicas: 11}\n", "services.a.deploy.replicas", "1 to 10")
 	refused(t, "services:\n  a:\n    image: nginx:1\n    mem_limit: 1000000\n", "services.a.mem_limit", "MiB")
-	refused(t, "services:\n  a:\n    image: nginx:1\n    command: \"sh -c 'echo hi'\"\n", "services.a.command", "quotes")
-	refused(t, "services:\n  a:\n    image: nginx:1\n    depends_on: {b: {condition: service_healthy}}\n  b:\n    image: nginx:1\n", "services.a.depends_on", "service_started")
+	refused(t, "services:\n  a:\n    image: nginx:1\n    command: \"sh -c 'echo hi' && x\"\n", "services.a.command", "needs a shell")
+	refused(t, "services:\n  a:\n    image: nginx:1\n    depends_on: {b: {condition: service_completed_successfully}}\n  b:\n    image: nginx:1\n", "services.a.depends_on", "before a deploy")
 	if _, err := Load(Inline(good), "Bad Name", nil); err == nil {
 		t.Fatal("a bad project name was accepted")
 	}
+}
+
+// A list or mapping that holds itself is refused, not walked for ever: it ended the process.
+func TestSelfReferencingAliasIsRefused(t *testing.T) {
+	debug.SetMaxStack(64 << 20)
+	for _, f := range []string{
+		"include: &a [*a]\nservices: {a: {image: nginx}}\n",
+		"services: {a: {image: nginx, env_file: &a [*a, *a]}}\n",
+		"services: {a: {image: nginx, extends: &a {path: *a}}}\n",
+		"services: {a: &a {image: nginx, <<: *a}}\n",
+		"services: {a: {image: nginx, command: &a [*a]}}\n",
+		"services: {a: {image: nginx, expose: &a [*a]}}\n",
+		"services: {a: {image: nginx, ports: &a [*a]}}\n",
+		"services: {a: {image: nginx, volumes: &a [*a]}}\n",
+		"services: &a {a: *a}\n",
+	} {
+		if _, err := load(t, f); err == nil {
+			t.Error("accepted:", f)
+		}
+	}
+}
+
+// Valid Compose, and never possible here: without this the apply stopped half way, with the app
+// made and its volumes not.
+func TestOneVolumeAtTwoPlacesIsRefusedByTheCheck(t *testing.T) {
+	refused(t, "services: {web: {image: nginx, volumes: ['a:/x', 'a:/y']}}\nvolumes: {a: {}}\n", "services.web.volumes[1]", "at two places")
 }

@@ -48,12 +48,15 @@ type RunnerConfig struct {
 	Policy   policy.Options
 
 	// Tunables (zero means the default; tests shorten them).
-	Now                  func() time.Time
-	HealthInterval       time.Duration // 1 s between health checks
-	OOMEventWait         time.Duration // how long a restart waits for its oom event: 3 s
-	StallTimeout         time.Duration // the pull's stall limit (0: the agent's 120 s)
-	PreSwitchBound       time.Duration // pull + check + start: 10 min
-	Watchdog             time.Duration // overrides jobs.timeout_s (tests only)
+	Now            func() time.Time
+	HealthInterval time.Duration // 1 s between health checks
+	OOMEventWait   time.Duration // how long a restart waits for its oom event: 3 s
+	StallTimeout   time.Duration // the pull's stall limit (0: the agent's 120 s)
+	PreSwitchBound time.Duration // pull + check + start: 10 min
+	Watchdog       time.Duration // overrides jobs.timeout_s (tests only)
+	ServerWait     time.Duration // how long a move waits for its servers: DefaultSyncWait
+	// HoldNewTasks is Cron.HoldNew: a move holds before it waits for what runs. Nil: no hold.
+	HoldNewTasks         func(service int64) (release func())
 	CleanupBound         time.Duration // candidate removal and the end-of-deploy writes: 30 s
 	ShutdownCleanupBound time.Duration // the same at shutdown: 5 s
 
@@ -73,6 +76,9 @@ type RunnerConfig struct {
 	// DeleteSignal returns the channel a queued service delete closes for a running
 	// job (*jobs.Scheduler.DeleteSignal): a deploy in its drain stops waiting.
 	DeleteSignal func(job int64) <-chan struct{}
+	// CancelWork cancels the queued and running jobs of a service that a delete job takes
+	// along with its own (*jobs.Scheduler.CancelServiceWork).
+	CancelWork func(ctx context.Context, service int64) error
 	// LogRoot is DATA/deploy-logs: a service delete removes <LogRoot>/<service id>.
 	// Empty means no deploy logs are kept on this server.
 	LogRoot string
@@ -118,6 +124,9 @@ type RunnerConfig struct {
 	// told when a service is deleted (*OOMTracker; the Reconciler is given the same one).
 	// Nil: a restarted candidate is reported as crashing, never as out of memory.
 	OOM *OOMTracker
+	// ServiceDeleted is told that an app was deleted, after its row went (plan 0047: its
+	// terminals end). May be nil.
+	ServiceDeleted func(service int64)
 	// OnFinished, if set, is told how each deploy run ended (plan 0011, M8: the alert
 	// hook): the service, the deploy's number, its status, the stage it ended in, the
 	// failure's reason code ("" for none) and whether no retry follows. It must not block.
@@ -126,10 +135,22 @@ type RunnerConfig struct {
 	// update is reported to, and a hook that queues the next one when an update ends.
 	AutoUpdate      *autoupdate.Hub
 	AfterAutoUpdate func(ctx context.Context)
+	// Preview are the steps of preview work that the runner does not do itself (plan 0045).
+	Preview *PreviewHooks
 	// Servers gives a job on an enrolled server its bundle (plan 0031 D6 item 2): its ops
 	// bound to one session, routes, allocator, networks and credential gate. Nil: every job
 	// runs on this server.
 	Servers JobServers
+	// OnTask, if set, is told how a command after a deploy or a scheduled job ended (plan
+	// 0037: the alert hook). It must not block.
+	OnTask func(TaskEvent)
+	// HoldTasks, if set, stops the scheduled jobs of a service that is being deleted and
+	// keeps new ones from starting until release is called (*Cron.Hold).
+	HoldTasks func(ctx context.Context, service int64) (release func())
+	// Hooks are plan 0042's data hooks (nil: none).
+	Hooks *DataHooks
+	// TaskRetry is the first pause after a failed look at a running command: 2 s.
+	TaskRetry time.Duration
 }
 
 // HostFactsSource is the Docker host's facts: *Engine.
@@ -161,6 +182,9 @@ type Runner struct {
 	// bundled is true for the per-job copy of a Runner made for an enrolled server; pickErr is
 	// why that server could not be used (the job then ends failed before it touches anything).
 	bundled bool
+	// lost, set on a copy of the runner that holds an app of an enrolled server, is closed when
+	// that server's session ends.
+	lost    <-chan struct{}
 	pickErr error
 	server  Server
 	lease   *Lease // the bundle's lease: route applies made under the job's context use it
@@ -325,6 +349,9 @@ func NewRunner(cfg RunnerConfig) *Runner {
 	if cfg.CommitBound == 0 {
 		cfg.CommitBound = CommitBound
 	}
+	if cfg.TaskRetry == 0 {
+		cfg.TaskRetry = 2 * time.Second
+	}
 	if cfg.DrainUnit == 0 {
 		cfg.DrainUnit = time.Second
 	}
@@ -364,19 +391,27 @@ type RunDeployOut struct {
 // Run is the jobs.RunFunc. The action it invokes is registered by
 // RegisterJobActions; its policy is the queuing actor's, now.
 func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
+	if j.Actor.Kind == string(actions.KindSystem) {
+		if isPreviewJob(j) {
+			return r.runSystemPreview(ctx, j)
+		}
+		if moveCleanupOf(j) != 0 {
+			return r.runSystemCleanup(ctx, j)
+		}
+		return r.runSystemDeploy(ctx, j)
+	}
 	var action string
 	switch j.Kind {
 	case jobs.KindDeploy:
 		action = "jobs.run_deploy"
+	case jobs.KindDataDeploy:
+		action = "jobs.run_data_deploy"
 	case jobs.KindRestart:
 		action = "jobs.run_restart"
 	case jobs.KindServiceDelete:
 		action = "jobs.run_service_delete"
 	default:
 		return fmt.Errorf("deploy: jobs of kind %q are not supported", j.Kind)
-	}
-	if j.Actor.Kind == string(actions.KindSystem) {
-		return r.runSystemDeploy(ctx, j)
 	}
 	in, _ := json.Marshal(RunDeployIn{Job: j.ID})
 	var deleteService int64
@@ -456,6 +491,40 @@ func RegisterJobActions(reg *actions.Registry, r *Runner) {
 		Target: func(in RunDeployIn) string { return fmt.Sprintf("job:%d", in.Job) },
 		Execute: func(ctx context.Context, c actions.Call, in RunDeployIn) (RunDeployOut, error) {
 			return r.runAutoUpdate(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunPreviewIn, RunPreviewOut]{
+		Name: "jobs.run_preview_step", Summary: "Run a queued step of a preview (only the job runner can invoke this, as the system). The preview, the commit and the person who switched previews on are checked again first.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: PreviewRunReason,
+		Target: func(in RunPreviewIn) string { return fmt.Sprintf("job:%d", in.Job) },
+		Execute: func(ctx context.Context, c actions.Call, in RunPreviewIn) (RunPreviewOut, error) {
+			return r.runPreviewStep(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunDeleteIn, RunDeleteOut]{
+		Name: "previews.remove_closed", Summary: "Delete a service of a preview that is being removed, with its volumes (only the job runner can invoke this, as the system). Only a project made for that pull request is touched.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: PreviewRunReason,
+		Target: func(in RunDeleteIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in RunDeleteIn) (RunDeleteOut, error) {
+			return r.removeClosed(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunDeleteIn, RunDeleteOut]{
+		Name: "jobs.run_move_cleanup", Summary: "Delete the new app that a failed move left behind, with the volumes that move made (only the job runner can invoke this, as the system).",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: MoveCleanupReason,
+		Target: func(in RunDeleteIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in RunDeleteIn) (RunDeleteOut, error) {
+			return r.moveCleanup(ctx, c, in.Job)
+		},
+	})
+	// The data deploy of plan 0042 has an action of its own: it is not one a member or a
+	// webhook may run.
+	actions.Register(reg, actions.Def[RunDeployIn, RunDeployOut]{
+		Name: "jobs.run_data_deploy", Summary: "Run a queued data deploy (only the job runner can invoke this, as the actor that queued it).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, JobOnly: true,
+		Target: func(in RunDeployIn) string { return fmt.Sprintf("job:%d", in.Job) },
+		Execute: func(ctx context.Context, c actions.Call, in RunDeployIn) (RunDeployOut, error) {
+			return r.exec(ctx, c, in.Job)
 		},
 	})
 	actions.Register(reg, actions.Def[RunDeployIn, RunDeployOut]{

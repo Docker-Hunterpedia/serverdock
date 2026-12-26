@@ -55,6 +55,7 @@ func registerDomainModules() {
 		caddy.RegisterModule(PanelHandler{})
 		caddy.RegisterModule(Deny{})
 		caddy.RegisterModule(Manager{})
+		caddy.RegisterModule(DNSProvider{})
 	})
 }
 
@@ -207,6 +208,10 @@ func noteRedirectEvent(e CertEvent) {
 // raw Host header, and the path is appended after the authority, so a path such as
 // "//evil.example" stays a path.
 func redirect(w http.ResponseWriter, r *http.Request, host, port string) {
+	redirectTo(w, r, host, port, http.StatusPermanentRedirect)
+}
+
+func redirectTo(w http.ResponseWriter, r *http.Request, host, port string, code int) {
 	loc := "https://" + host + port + r.URL.EscapedPath()
 	if loc == "https://"+host+port { // an empty path ("OPTIONS *")
 		loc += "/"
@@ -217,7 +222,7 @@ func redirect(w http.ResponseWriter, r *http.Request, host, port string) {
 	h := w.Header()
 	h.Set("Location", loc)
 	h.Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusPermanentRedirect)
+	w.WriteHeader(code)
 }
 
 func getOrHead(r *http.Request) bool {
@@ -303,14 +308,14 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, _ caddyh
 func (h *HTTPHandler) answerApp(w http.ResponseWriter, r *http.Request, key string, t *hostTable) {
 	e, found := hostEntry{}, false
 	if t != nil {
-		e, found = t.apps[key]
+		e, found = t.lookup(key)
 	}
 	switch {
-	case !found:
+	case !found || !e.on(false): // :80 is a direct listener
 		misdirected(w)
 	case e.test:
 		writePage(w, http.StatusServiceUnavailable, []byte("This address uses test certificates that browsers don't trust; open https://"+key+" directly to test it.\n"), "")
-	case present(key):
+	case present(key) || !t.named(key) && present(wildcardOf(key)):
 		redirect(w, r, key, h.HTTPSPort)
 	default:
 		writePage(w, http.StatusServiceUnavailable, []byte(pageNotReady), "60")

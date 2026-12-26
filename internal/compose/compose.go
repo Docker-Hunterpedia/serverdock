@@ -8,6 +8,8 @@ package compose
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -20,10 +22,36 @@ import (
 type Stack struct {
 	Name     string
 	Services []Service // in deploy order: every service after the ones it depends on
+	// Notes are the keys that are accepted and do nothing, or not quite what they say.
+	Notes []Note
+	// Suggestions are published ports that ServerDock does not open by itself.
+	Suggestions []PortSuggestion
+	// EnvFiles are the files the stack names, whose lines are pasted.
+	EnvFiles []EnvFileRef
+}
+
+// Note is one thing the person should know about a key of the file. Nothing of a file is
+// dropped without one.
+type Note struct {
+	Path string `json:"path"`
+	Text string `json:"text"`
 }
 
 // Service is one Compose service as ServerDock will run it.
 type Service struct {
+	// Unset names, by setting of the comparison, the variables without a value that went
+	// into it.
+	Unset map[string][]string
+	// AsWritten is, by setting, the text of the file as written where it names a variable:
+	// of every key that decides the setting. WrittenHash is of the whole of it, and is
+	// missing when it could not be read to its end.
+	AsWritten, WrittenHash map[string]string
+	// Build is "build" of the file, read only to show what a file changes (review).
+	Build *Build
+	// OpenNames: a name under environment depends on a variable that is not there.
+	OpenNames bool
+	// EnvFiles are the files env_file names, pasted or not.
+	EnvFiles      []string
 	Name          string
 	Image         string
 	Command       []string // nil: the image's own
@@ -35,8 +63,21 @@ type Service struct {
 	MemoryMB      int // 0: no limit
 	CPUsMilli     int // 0: no limit
 	StopGraceS    int // -1: the default
+	// Ports are the file's ports; the web one of them is in ContainerPort and PublicPort.
+	Ports []Port
+	// Entrypoint, User, WorkingDir, Init, ShmMB and Healthcheck are the run options.
+	Entrypoint       []string
+	User, WorkingDir string
+	Init             bool
+	ShmMB            int
+	Healthcheck      *policy.HealthCheck // the main process only
+	Replicas         int                 // 0: not said
 	// NoNewPrivileges is security_opt ["no-new-privileges:true"], the one option allowed.
 	NoNewPrivileges bool
+	// NotPasted are the env_files of the service whose lines were not pasted, and Needed
+	// those of them it requires. Written are the names under environment, which win over
+	// every file.
+	NotPasted, Needed, Written []string
 }
 
 // EnvVar is one environment entry. Secret is true when its value used a secret
@@ -50,6 +91,11 @@ type EnvVar struct {
 type Volume struct {
 	Name, Target string
 	ReadOnly     bool
+	// Folder is the cleaned source of a mounted folder of the project ("data" for
+	// "./data"), and Path the place of its line. See folders.go. Nobody makes a volume from a
+	// Volume with a Folder by themselves (a template, an adopted container): only a person's
+	// answer "empty" to the question in apply does.
+	Folder, Path string
 }
 
 // Problem is one refused key or value. Path is the place in the file
@@ -60,7 +106,11 @@ type Problem struct {
 }
 
 // Error is a refused file: every problem found, sorted by path.
-type Error struct{ Problems []Problem }
+type Error struct {
+	Problems []Problem
+	// Files are the env_files the stack names, also of a refused one: the person pastes them.
+	Files []EnvFileRef
+}
 
 func (e *Error) Error() string {
 	parts := make([]string, 0, len(e.Problems))
@@ -78,12 +128,57 @@ func (e *Error) Error() string {
 const (
 	MaxServices = 20
 	maxNodes    = 20000 // nodes visited, aliases included (an alias bomb stops here)
+	maxProblems = 200
 )
 
 // Load reads, interpolates, resolves and checks a stack. project is the stack's
 // name when the file has none (it must be a valid ServerDock name either way; a file
 // name that differs from project is refused, so the file cannot redirect a deploy).
-func Load(src Source, project string, vars []Var) (*Stack, error) {
+func Load(src Source, project string, vars []Var, files ...EnvFile) (*Stack, error) {
+	return loadStack(src, project, vars, files, fileUses{})
+}
+
+// fileUses says what a file is read for, when not to be deployed as it is.
+type fileUses struct{ review, preview bool }
+
+// LoadPreview reads the file at a pull request's commit for its preview (plan 0045). The
+// only values are vars. "build" is accepted with a context and a dockerfile. A preview
+// publishes no port of the server and mounts no folder, and no env_file can be read.
+func LoadPreview(data []byte, project string, vars []Var) (*Stack, error) {
+	st, err := loadStack(Inline(data), project, vars, nil, fileUses{preview: true})
+	if err != nil {
+		return nil, err
+	}
+	var problems []Problem
+	for i := range st.Services {
+		s := &st.Services[i]
+		at := "services." + s.Name
+		s.PublicPort, st.Suggestions = 0, nil
+		for n, p := range s.Ports {
+			if p.Published != 0 {
+				st.Notes = append(st.Notes, Note{Path: fmt.Sprintf("%s.ports[%d]", at, n), Text: "a preview publishes no port of the server"})
+			}
+		}
+		for _, v := range s.Volumes {
+			if v.Folder != "" {
+				problems = append(problems, Problem{Path: v.Path, Reason: "a folder of the repository cannot be mounted in a preview"})
+			}
+		}
+		if len(s.Needed) > 0 {
+			problems = append(problems, Problem{Path: at + ".env_file", Reason: "a preview cannot read this file"})
+		}
+	}
+	if len(problems) > 0 {
+		return nil, &Error{Problems: problems}
+	}
+	return st, nil
+}
+
+// loadStack is Load. review reads a file of a repository to show what it changes, without any
+// value: "build" is accepted and a required variable without a value is only missing.
+// Nothing that is read this way is ever applied.
+func loadStack(src Source, project string, vars []Var, files []EnvFile, use fileUses) (*Stack, error) {
+	review := use.review
 	data, err := src.File()
 	if err != nil {
 		return nil, err
@@ -95,12 +190,34 @@ func Load(src Source, project string, vars []Var) (*Stack, error) {
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 {
 		return nil, errors.New("the Compose file is empty")
 	}
-	l := &loader{src: src, ip: newInterpolator(vars)}
-	st := l.top(doc.Content[0], project)
-	if len(l.problems) > 0 {
-		sort.SliceStable(l.problems, func(i, j int) bool { return l.problems[i].Path < l.problems[j].Path })
-		return nil, &Error{Problems: l.problems}
+	if err := bounded(&doc); err != nil {
+		return nil, &Error{Problems: []Problem{{Path: "(file)", Reason: err.Error()}}}
 	}
+	l := &loader{src: src, ip: newInterpolator(vars), review: review, preview: use.preview}
+	l.ip.lenient = review
+	l.takePasted(files)
+	st := l.top(doc.Content[0], project)
+	st.EnvFiles = l.files()
+	var missing []string
+	if len(l.ip.missing) > 0 {
+		missing = slices.Compact(slices.Sorted(slices.Values(l.ip.missing)))
+	}
+	if len(l.problems) > 0 {
+		if review { // a variable without a value is no refused place
+			missing = nil
+		}
+		for _, name := range missing {
+			l.bad("variables."+clip(name, 60), "no value was given")
+		}
+		sort.SliceStable(l.problems, func(i, j int) bool { return l.problems[i].Path < l.problems[j].Path })
+		return nil, &Error{Problems: l.problems, Files: st.EnvFiles}
+	}
+	for _, name := range missing {
+		l.note("variables."+clip(name, 60), "no value was given: it is empty where the file uses it")
+	}
+	sort.SliceStable(l.notes, func(i, j int) bool { return l.notes[i].Path < l.notes[j].Path })
+	st.Notes = l.notes
+	st.Suggestions = suggest(st.Services, nil)
 	return st, nil
 }
 
@@ -110,17 +227,44 @@ func yamlErr(err error) string {
 }
 
 type loader struct {
+	review   bool
+	preview  bool
 	src      Source
 	ip       *interpolator
 	problems []Problem
+	notes    []Note
 	nodes    int
-	volumes  map[string]bool   // top-level volumes
+	volumes  map[string]string // top-level volumes: the name in the file -> ServerDock's
 	volUser  map[string]string // volume -> the service that mounts it
+	anon     map[string]bool   // names given to volumes the file does not name
+	// networks are the file's own, true without a setting; joined those each service names.
+	networks map[string]bool
+	joined   map[string][]string
+	// unset collects, for the service being read, the settings a missing variable went into.
+	unset map[string][]string
+	// parts collects, for the service being read, the text of each key that decides a
+	// setting; spent is what was read of such texts in the whole file.
+	parts map[string][]writtenPart
+	spent int
+	// openNames: a variable's name of the service being read is not known. openNetworks:
+	// which networks some service joins is not known.
+	openNames, openNetworks bool
+	// pasted are the request's env_files, refFiles those the stack names.
+	pasted   map[string][]Var
+	refFiles map[string]*EnvFileRef
+	// written are the names under the environment of the service being read.
+	written map[string]bool
 }
 
 func (l *loader) bad(path, format string, a ...any) {
-	if len(l.problems) < 200 {
+	if len(l.problems) < maxProblems {
 		l.problems = append(l.problems, Problem{Path: path, Reason: fmt.Sprintf(format, a...)})
+	}
+}
+
+func (l *loader) note(path, format string, a ...any) {
+	if len(l.notes) < maxProblems {
+		l.notes = append(l.notes, Note{Path: path, Text: fmt.Sprintf(format, a...)})
 	}
 }
 
@@ -254,6 +398,7 @@ func (l *loader) top(root *yaml.Node, project string) *Stack {
 	var volumesNode, networksNode *yaml.Node
 	for _, p := range ps {
 		key, path := p[0].Value, p[0].Value
+		used, found := len(l.ip.missing), len(l.problems)
 		switch {
 		case key == "services":
 			servicesNode = p[1]
@@ -264,11 +409,13 @@ func (l *loader) top(root *yaml.Node, project string) *Stack {
 		case key == "name":
 			if s, ok := l.plain(path, p[1]); ok && s != project {
 				l.bad(path, "the file names the stack %q, but it is being deployed as %q: remove name or deploy it under that name", clip(s, 40), project)
+			} else if ok {
+				l.note(path, "the stack is deployed under this name in any case")
 			}
 		case key == "version":
-			// Obsolete and informational in the Compose specification; Compose itself ignores it.
+			l.note(path, "obsolete: Docker Compose ignores it too")
 		case strings.HasPrefix(key, "x-"):
-			// Extension fields only hold values for anchors; they do nothing themselves.
+			l.note(clip(path, 60), "an extension field: it only holds values for anchors")
 		case key == "include":
 			l.fileRefs(path, p[1], "include")
 		case key == "configs" || key == "secrets":
@@ -276,6 +423,7 @@ func (l *loader) top(root *yaml.Node, project string) *Stack {
 		default:
 			l.bad(path, "not supported by ServerDock")
 		}
+		l.forgive(used, found)
 	}
 	if err := policy.ValidateName(project); err != nil {
 		l.bad("name", "the stack name: %v", err)
@@ -297,12 +445,17 @@ func (l *loader) top(root *yaml.Node, project string) *Stack {
 		l.bad("services", "at most %d services in one stack", MaxServices)
 		return st
 	}
-	l.volUser = map[string]string{}
+	l.volUser, l.anon = map[string]string{}, map[string]bool{}
 	for _, p := range sps {
 		if svc, ok := l.service(p[0].Value, p[1]); ok {
 			st.Services = append(st.Services, svc)
 		}
 	}
+	names := make([]string, len(sps))
+	for i, p := range sps {
+		names[i] = p[0].Value
+	}
+	l.judgeNetworks(names)
 	if len(l.problems) == 0 {
 		order, err := deployOrder(st.Services)
 		if err != nil {
@@ -313,8 +466,13 @@ func (l *loader) top(root *yaml.Node, project string) *Stack {
 	return st
 }
 
+// volumeName is ServerDock's form of a volume's name: Compose allows "_" and capitals.
+func volumeName(name string) string {
+	return strings.ReplaceAll(strings.ToLower(name), "_", "-")
+}
+
 func (l *loader) topVolumes(n *yaml.Node) {
-	l.volumes = map[string]bool{}
+	l.volumes = map[string]string{}
 	if n == nil {
 		return
 	}
@@ -322,13 +480,23 @@ func (l *loader) topVolumes(n *yaml.Node) {
 	if !ok {
 		return
 	}
+	taken := map[string]string{}
 	for _, p := range ps {
 		name, path := p[0].Value, "volumes."+p[0].Value
-		if err := policy.ValidateVolumeName(name); err != nil {
+		short := volumeName(name)
+		if err := policy.ValidateVolumeName(short); err != nil {
 			l.bad(path, "the volume name: %v", err)
 			continue
 		}
-		l.volumes[name] = true
+		if other, ok := taken[short]; ok {
+			l.bad(path, "the volumes %s and %s would both be called %s: rename one", clip(other, 40), clip(name, 40), short)
+			continue
+		}
+		taken[short] = name
+		l.volumes[name] = short
+		if short != name {
+			l.note(path, "the volume is called %s here: names have lowercase letters, digits and -", short)
+		}
 		v := l.deref(p[1])
 		if v.Kind == yaml.ScalarNode && v.Tag == "!!null" {
 			continue
@@ -337,20 +505,46 @@ func (l *loader) topVolumes(n *yaml.Node) {
 		if !ok {
 			continue
 		}
+		used, found := -1, -1
 		for _, q := range vps {
+			if used >= 0 {
+				l.forgive(used, found)
+			}
+			used, found = len(l.ip.missing), len(l.problems)
 			switch q[0].Value {
 			case "external":
+				if s, ok := l.plain(path+".external", q[1]); ok && s == "false" {
+					l.note(path+".external", "not external is what a volume is without it")
+					continue
+				}
 				l.bad(path+".external", "external volumes are not allowed: a stack may only use volumes ServerDock creates for it")
-			case "driver", "driver_opts":
-				l.bad(path+"."+q[0].Value, "volume drivers and their options are not allowed (they can mount host paths)")
+			case "driver":
+				if s, ok := l.plain(path+".driver", q[1]); ok && s == "local" {
+					l.note(path+".driver", "a volume is local without it")
+					continue
+				}
+				l.bad(path+".driver", "volume drivers and their options are not allowed (they can mount host paths)")
+			case "driver_opts":
+				l.bad(path+".driver_opts", "volume drivers and their options are not allowed (they can mount host paths)")
 			default:
 				l.bad(path+"."+q[0].Value, "not supported by ServerDock")
 			}
 		}
+		if used >= 0 {
+			l.forgive(used, found)
+		}
 	}
 }
 
+// The stack has one private network, on which every service reaches every other. A file may
+// name it: one network of its own, without settings, that every service joins and only it.
+const (
+	separating = "networks that keep services apart are not supported: every app of this project reaches every other. If every service may reach every other, remove `networks:` from the file"
+	ownNetwork = "every service joins it, so it is the stack's own private network: every app of this project reaches every other"
+)
+
 func (l *loader) topNetworks(n *yaml.Node) {
+	l.networks, l.joined = map[string]bool{}, map[string][]string{}
 	if n == nil {
 		return
 	}
@@ -359,31 +553,88 @@ func (l *loader) topNetworks(n *yaml.Node) {
 		return
 	}
 	for _, p := range ps {
-		path := "networks." + p[0].Value
+		name, path := p[0].Value, "networks."+p[0].Value
 		v := l.deref(p[1])
-		if v.Kind == yaml.MappingNode {
+		ok := true
+		if v.Kind == yaml.MappingNode && len(v.Content) > 0 {
 			vps, _ := l.pairs(path, v)
+			used, found := -1, -1
 			for _, q := range vps {
-				if q[0].Value == "external" {
-					l.bad(path+".external", "external networks are not allowed: the stack's services share their own private network")
-				} else {
-					l.bad(path+"."+q[0].Value, "network settings are not supported: the stack's services share one private network")
+				if used >= 0 {
+					l.forgive(used, found)
 				}
+				used, found = len(l.ip.missing), len(l.problems)
+				key := path + "." + q[0].Value
+				switch q[0].Value {
+				case "external":
+					if s, plain := l.plain(key, q[1]); plain && s == "false" {
+						l.note(key, "not external is what a network is without it")
+						continue
+					}
+					l.bad(key, "external networks are not allowed: the stack's services share their own private network")
+				case "internal":
+					if s, plain := l.plain(key, q[1]); plain && s == "true" {
+						l.bad(key, "a network without internet access is not supported")
+						break
+					}
+					l.bad(key, "network settings are not supported: the stack's services share one private network")
+				default:
+					l.bad(key, "network settings are not supported: the stack's services share one private network")
+				}
+				ok = false
 			}
-			continue
+			if used >= 0 {
+				l.forgive(used, found)
+			}
 		}
-		if p[0].Value != "default" {
-			l.bad(path, "only the default network is supported: the stack's services share one private network")
+		switch {
+		case name != "default":
+			l.networks[name] = ok
+		case ok:
+			l.note(path, "every stack has one private network of its own")
 		}
 	}
 }
 
-// fileRefs judges keys that name files (include, extends, env_file). A remote
-// reference is always refused; a local one needs a directory source and, for now, is
-// refused as not supported even with one (only env_file is read).
+// judgeNetworks holds the services' networks against the file's, after every service was
+// read.
+func (l *loader) judgeNetworks(services []string) {
+	own := slices.Sorted(maps.Keys(l.networks))
+	declared := true
+	if l.openNetworks {
+		return
+	}
+	for _, s := range services {
+		for _, name := range l.joined[s] {
+			if _, ok := l.networks[name]; !ok && name != "default" {
+				l.bad("services."+s+".networks", "the network %s is not declared under the top-level networks", clip(name, 40))
+				declared = false
+			}
+		}
+	}
+	if !declared || len(own) == 0 {
+		return
+	}
+	one := len(own) == 1
+	for _, s := range services {
+		one = one && len(l.joined[s]) == 1 && l.joined[s][0] == own[0]
+	}
+	switch {
+	case !one:
+		l.bad("networks", separating)
+	case l.networks[own[0]]:
+		l.note("networks."+clip(own[0], 40), ownNetwork)
+	}
+}
+
+// fileRefs judges keys that name other Compose files (include, extends). A remote
+// reference is always refused; a local one is not supported.
 func (l *loader) fileRefs(path string, n *yaml.Node, what string) {
 	refs := l.refsIn(path, n)
 	for _, r := range refs {
+		if len(l.problems) >= maxProblems {
+			return
+		}
 		switch {
 		case IsRemote(r):
 			l.bad(path, "%s %s is a remote reference: ServerDock never fetches Compose files from the network", what, clip(r, 80))
@@ -406,6 +657,11 @@ func (l *loader) fileRefs(path string, n *yaml.Node, what string) {
 func (l *loader) refsIn(path string, n *yaml.Node) []string {
 	n = l.deref(n)
 	var out []string
+	// A list or mapping that holds itself through an alias ("&a [*a]") has no end.
+	if l.nodes > maxNodes {
+		l.bad(path, "the file is too large or nests aliases too deeply")
+		return nil
+	}
 	switch n.Kind {
 	case yaml.ScalarNode:
 		if s, ok := l.plain(path, n); ok {

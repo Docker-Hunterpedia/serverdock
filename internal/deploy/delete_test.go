@@ -7,8 +7,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,7 +27,7 @@ func (g *rrig) adminSession(public string, fresh time.Time) actions.Actor {
 	mustExec(g.t, g.st, `INSERT OR IGNORE INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`)
 	mustExec(g.t, g.st, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
 		VALUES (?, ?, 1, 1, 1, 9999999999, 9999999999, 0, 'ip', 'ua')`, []byte(public), public)
-	return actions.UserSessionActor("1", public, actions.ScopeAdmin, fresh)
+	return actions.UserSessionActor("1", public, actions.RoleAdmin, actions.ScopeAdmin, fresh)
 }
 
 func (g *rrig) deleteAs(a actions.Actor, ref, confirm string) (DeleteOut, error) {
@@ -65,7 +67,7 @@ func TestDeleteTokensAreDeniedAndAUserNeedsFresh2FAAndTheExactConfirm(t *testing
 	g.start(true)
 	g.services()
 	before := g.rows(`SELECT COUNT(*) FROM jobs`)
-	for _, tok := range []actions.Actor{rigRead, rigWrite, actions.TokenActor("3", actions.ScopeAdmin)} {
+	for _, tok := range []actions.Actor{rigRead, rigWrite, actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin)} {
 		_, err := g.deleteAs(tok, "p/web", "p/web")
 		wantKind(t, err, actions.ErrDenied)
 	}
@@ -104,7 +106,11 @@ func TestDeleteTokensAreDeniedAndAUserNeedsFresh2FAAndTheExactConfirm(t *testing
 // survive untouched. Logs, rows, and the project with its last service go.
 func TestDeleteRemovesOnlyThisServicesContainersLogsAndRows(t *testing.T) {
 	root := t.TempDir()
-	g := newRRig(t, withLogs(root))
+	var told []int64 // plan 0047: what is told of a deleted app, to end its terminals
+	var toldMu sync.Mutex
+	g := newRRig(t, withLogs(root), func(c *RunnerConfig) {
+		c.ServiceDeleted = func(id int64) { toldMu.Lock(); defer toldMu.Unlock(); told = append(told, id) }
+	})
 	api := g.service("api")
 	g.start(false)
 	g.services()
@@ -168,6 +174,12 @@ func TestDeleteRemovesOnlyThisServicesContainersLogsAndRows(t *testing.T) {
 	if g.auditRows(`action = 'jobs.run_service_delete' AND actor_kind = 'user' AND executor = 'system'`) < 1 {
 		t.Error("no audit row of the run as the user with executor system")
 	}
+
+	toldMu.Lock()
+	if !slices.Equal(told, []int64{web}) {
+		t.Errorf("told of %v, want %d", told, web)
+	}
+	toldMu.Unlock()
 
 	// The last service takes its project with it.
 	out, err = g.deleteAs(sess, "p/api", "p/api")
@@ -291,7 +303,15 @@ func TestDeleteAfterTheFreshWindowExpiresAsksToConfirmAgain(t *testing.T) {
 	var offset atomic.Int64
 	g.clk = func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
 	g.live(g.svc, 1, "10.250.0.2")
-	g.ops.stopGraceFn = func(int) { offset.Store(int64(6 * time.Minute)) } // the old container's stop takes "6 minutes"
+	var hold atomic.Bool
+	read := make(chan struct{})
+	g.ops.stopGraceFn = func(int) {
+		if hold.Load() {
+			<-read // the second delete waits here until the test has read the service's row
+			return
+		}
+		offset.Store(int64(6 * time.Minute)) // the old container's stop takes "6 minutes"
+	}
 	g.start(false)
 	g.services()
 	d, deployJob := g.deploy(g.svc, func(s *Snapshot) { s.StopGraceS = 300 })
@@ -325,13 +345,17 @@ func TestDeleteAfterTheFreshWindowExpiresAsksToConfirmAgain(t *testing.T) {
 	offset.Store(0)
 	g.clk = func() time.Time { return time.Now() }
 	again := g.adminSession("sess-e", time.Now().Add(time.Hour))
+	hold.Store(true)
 	out2, err := g.deleteAs(again, "p/web", "p/web")
 	if err != nil {
+		close(read)
 		t.Fatal(err)
 	}
 	// The new delete clears the flag when it is queued (in the enqueue transaction).
 	var after sql.NullString
-	if err := g.st.R.QueryRow(`SELECT needs_attention FROM services WHERE id = ?`, g.svc).Scan(&after); err != nil {
+	err = g.st.R.QueryRow(`SELECT needs_attention FROM services WHERE id = ?`, g.svc).Scan(&after)
+	close(read)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if after.Valid {
@@ -635,5 +659,29 @@ func TestRevokeDuringADeleteNeverLeavesItHalfDone(t *testing.T) {
 	}
 	if !gone {
 		t.Errorf("the delete did not run to its end after the revoke: %s", g.jobError(out.Job))
+	}
+}
+
+// A serverdock.toml may give the app longer to stop than the saved setting says: a delete
+// stops it with the longer of the two (plan 0044, systems S3).
+func TestADeleteGivesTheLiveVersionItsStopGrace(t *testing.T) {
+	g := newRRig(t)
+	var graces []int
+	g.ops.stopGraceFn = func(grace int) { graces = append(graces, grace) }
+	g.start(false)
+	g.services()
+	_, job := g.deploy(g.svc, func(s *Snapshot) { s.StopGraceS = 120 })
+	if s := g.wait(job); s != jobs.StateSucceeded {
+		t.Fatalf("deploy job %s", s)
+	}
+	out, err := g.deleteAs(g.adminSession("sess-g", time.Now().Add(time.Hour)), "p/web", "p/web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := g.wait(out.Job); s != jobs.StateSucceeded {
+		t.Fatalf("delete job %s: %s", s, g.jobError(out.Job))
+	}
+	if len(graces) == 0 || graces[len(graces)-1] != 120 {
+		t.Errorf("stop graces %v", graces)
 	}
 }

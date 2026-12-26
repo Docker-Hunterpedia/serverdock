@@ -22,19 +22,54 @@ type Facts struct {
 	Projects map[int64]string
 	Managed  map[string]string  // managed_images: image id -> ref
 	ImageSvc map[string][]int64 // image id -> service ids (the deploys_image index)
+	// An adoption keeps the old containers and their volumes until it is returned or closed
+	// (plan 0044, D5). By full container id and by volume name.
+	Adopting, AdoptingVolumes map[string]bool
+}
+
+const adoptingSQL = ` JOIN adoptions a ON a.id = x.adoption_id WHERE a.state NOT IN ('returned', 'closed')`
+
+// loadAdopting reads what adoptions keep. A read that fails is an error: nothing is judged
+// without it.
+func loadAdopting(ctx context.Context, db *store.Store, query string) (map[string]bool, error) {
+	rows, err := db.R.QueryContext(ctx, query)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out[s] = true
+	}
+	return out, rows.Err()
+}
+
+func adoptingContainers(ctx context.Context, db *store.Store) (map[string]bool, error) {
+	return loadAdopting(ctx, db, `SELECT x.container_id FROM adoption_containers x`+adoptingSQL)
+}
+
+func adoptingVolumes(ctx context.Context, db *store.Store) (map[string]bool, error) {
+	return loadAdopting(ctx, db, `SELECT x.source FROM adoption_mounts x`+adoptingSQL+` AND x.kind = 'volume'`)
 }
 
 // maxLinks is how many services one image names.
 const maxLinks = 3
 
-// loadFacts reads the database. managed is deploy.ManagedImages, the one query of that table.
-func loadFacts(ctx context.Context, db *store.Store, install string, managed func(context.Context) (map[string]string, error)) (Facts, error) {
+// loadFacts reads the database. managed is deploy.ManagedImages, the one query of that table,
+// and for an enrolled server the images its deploys ran. Only that server's
+// apps are read.
+func loadFacts(ctx context.Context, db *store.Store, install string, managed func(context.Context) (map[string]string, error), server string) (Facts, error) {
 	f := Facts{Install: install, Services: map[int64]ServiceLink{}, Projects: map[int64]string{}, ImageSvc: map[string][]int64{}}
 	var err error
 	if f.Managed, err = managed(ctx); err != nil {
 		return f, err
 	}
-	rows, err := db.R.QueryContext(ctx, `SELECT s.id, p.id, p.name, s.name FROM services s JOIN projects p ON p.id = s.project_id`)
+	rows, err := db.R.QueryContext(ctx, `SELECT s.id, p.id, p.name, s.name FROM services s JOIN projects p ON p.id = s.project_id
+		WHERE COALESCE(p.server_name, '') = ?1 COLLATE NOCASE OR ?1 = ''`, server)
 	if err != nil {
 		return f, err
 	}
@@ -49,7 +84,8 @@ func loadFacts(ctx context.Context, db *store.Store, install string, managed fun
 	if err := rows.Close(); err != nil {
 		return f, err
 	}
-	rows, err = db.R.QueryContext(ctx, `SELECT image_id, service_id FROM deploys WHERE image_id IS NOT NULL GROUP BY image_id, service_id`)
+	rows, err = db.R.QueryContext(ctx, `SELECT image_id, service_id FROM deploys WHERE image_id IS NOT NULL
+		AND (COALESCE(server_name, '') = ?1 COLLATE NOCASE OR ?1 = '') GROUP BY image_id, service_id`, server)
 	if err != nil {
 		return f, err
 	}
@@ -57,12 +93,33 @@ func loadFacts(ctx context.Context, db *store.Store, install string, managed fun
 		var img string
 		var sid int64
 		if rows.Scan(&img, &sid) == nil {
-			if _, ok := f.Managed[img]; ok {
+			// On an enrolled server, what a deploy there ran is ServerDock's.
+			if _, ok := f.Managed[img]; ok || server != "" {
+				if !ok {
+					f.Managed[img] = ""
+				}
 				f.ImageSvc[img] = append(f.ImageSvc[img], sid)
 			}
 		}
 	}
-	return f, rows.Close()
+	if err := rows.Close(); err != nil {
+		return f, err
+	}
+	if f.Adopting, err = adoptingContainers(ctx, db); err != nil {
+		return f, err
+	}
+	f.AdoptingVolumes, err = adoptingVolumes(ctx, db)
+	return f, err
+}
+
+// with adds what an enrolled server's agent says it brought (absent for this server).
+func (f Facts) with(inv agentops.InventoryResult) Facts {
+	for _, id := range inv.OwnImages {
+		if _, ok := f.Managed[id]; !ok {
+			f.Managed[id] = ""
+		}
+	}
+	return f
 }
 
 // snapshot is one reading, classified. The inventory, the clean-up counts and the previews
@@ -141,6 +198,10 @@ func (s *snapshot) sdClass(sd dockerapi.SDFacts) (class string, labels map[strin
 		}
 		return ClassOtherInstall, nil
 	}
+	// The Cloudflare tunnel's container and network carry their own label (plan 0041).
+	if i, ok := sd.Labels["serverdock.tunnel"]; ok && i == s.f.Install && s.f.Install != "" {
+		return ClassServerDock, sd.Labels
+	}
 	if i, ok := sd.Labels[policy.LabelInstance]; ok && i == s.f.Install && s.f.Install != "" {
 		return ClassServerDock, sd.Labels
 	}
@@ -173,7 +234,7 @@ func (s *snapshot) classContainer(c dockerapi.InvContainer) ManagedOut {
 }
 
 func (s *snapshot) classVolume(v dockerapi.InvVolume) ManagedOut {
-	if v.Name == build.CacheVolumeName(s.f.Install) && v.SD.Labels[build.LabelBuilder] == s.f.Install && s.f.Install != "" {
+	if build.IsCacheVolume(v.Name, s.f.Install) && v.SD.Labels[build.LabelBuilder] == s.f.Install && s.f.Install != "" {
 		return ManagedOut{Class: ClassBuilder}
 	}
 	cl, labels := s.sdClass(v.SD)
@@ -272,13 +333,13 @@ var stoppedStates = map[string]bool{"exited": true, "created": true, "dead": tru
 
 // containerEligible: not ServerDock's, and stopped.
 func (s *snapshot) containerEligible(c dockerapi.InvContainer) bool {
-	return s.classContainer(c).Class == ClassForeign && stoppedStates[c.State]
+	return s.classContainer(c).Class == ClassForeign && stoppedStates[c.State] && !s.f.Adopting[c.ID]
 }
 
 // volumeStructural: not ServerDock's, the local driver and a creation time. Whether
 // anything mounts it is a separate question.
 func (s *snapshot) volumeStructural(v dockerapi.InvVolume) bool {
-	return s.classVolume(v).Class == ClassForeign && v.Driver == "local" && v.CreatedAt != ""
+	return s.classVolume(v).Class == ClassForeign && v.Driver == "local" && v.CreatedAt != "" && !s.f.AdoptingVolumes[v.Name]
 }
 
 func volumeNotOffered(v dockerapi.InvVolume) string {
@@ -405,6 +466,9 @@ func (s *snapshot) out(at time.Time) InventoryOut {
 func (s *snapshot) notOffered(v dockerapi.InvVolume) string {
 	if s.classVolume(v).Class != ClassForeign {
 		return ""
+	}
+	if s.f.AdoptingVolumes[v.Name] {
+		return "an adoption keeps it"
 	}
 	return volumeNotOffered(v)
 }

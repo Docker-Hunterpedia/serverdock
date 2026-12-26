@@ -2,10 +2,10 @@
 	// Service > Settings > Auto-update (plan 0021 D15). Turning on, changing and resuming ask for a fresh two-factor code;
 	// turning off does not (it only removes unattended change). The window's zone is the browser's.
 	import { tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, withStepUp } from './api';
+	import { ApiError, Cancelled, runAction, withStepUp, actionCall, type ActionInput, type ActionName } from './api';
 	import Alerts from './Alerts.svelte';
 	import { hhmm, lastText, levelWord, toMinutes, windowText, type AutoUpdate } from './autoupdate';
-	import { mutationMessage } from './services';
+	import { notDone } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
 
 	let { ctx, reason }: { ctx: ServiceCtx; reason: (why: string) => void } = $props();
@@ -47,14 +47,14 @@
 		await tick();
 		alerts?.focus();
 	};
-	async function run(name: string, input: object, ok: string, step = '') {
+	async function run<N extends ActionName>(name: N, input: ActionInput<N>, ok: string, step = '') {
 		if (busy || !ctx.idle()) return;
 		busy = true;
 		status = error = '';
 		await tick();
 		try {
 			reason(step);
-			const call = () => runAction<{ auto_update: AutoUpdate }>(name, input);
+			const call = () => runAction<{ auto_update: AutoUpdate }>(...actionCall(name, input));
 			const out = await (step ? withStepUp(call) : call());
 			ctx.service = { ...ctx.service!, auto_update: out.auto_update } as typeof ctx.service;
 			[status, error, editing, skip] = [ok, null, false, true];
@@ -63,7 +63,7 @@
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 401) return void (await ctx.fail(e));
 			if (!(e instanceof Cancelled || e instanceof ApiError)) throw e;
-			await fail(`Not changed: ${e instanceof ApiError ? mutationMessage(e) : 'no fresh code was given.'}`);
+			await fail(e instanceof ApiError ? notDone('Not changed: ', e) : 'Not changed: no fresh code was given.');
 		} finally {
 			busy = false;
 			reason('');

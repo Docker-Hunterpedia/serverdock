@@ -43,15 +43,15 @@ test.describe('New service: the server choice', () => {
 		await expect(page.getByTestId('remote-hides')).toContainText('Bind mounts are not available there either');
 		await expectNoAxeViolations(page, 'New service, remote chosen');
 		// an existing project: its server, read-only
-		await page.getByLabel('Project').fill('shop');
+		await page.getByLabel('Project', { exact: true }).fill('shop');
 		await expect(select).toHaveCount(0);
 		await expect(page.getByLabel('Server', { exact: true })).toHaveValue('web-2');
 		await expect(page.getByLabel('Server', { exact: true })).toHaveAttribute('readonly', '');
-		await page.getByLabel('Project').fill('blog');
+		await page.getByLabel('Project', { exact: true }).fill('blog');
 		await expect(page.getByLabel('Server', { exact: true })).toHaveValue('This server');
 		await expect(page.getByLabel('Public port (optional)')).toBeVisible();
 		// an empty project can be put on another server: the name is new again
-		await page.getByLabel('Project').fill('empty');
+		await page.getByLabel('Project', { exact: true }).fill('empty');
 		await expect(select).toBeVisible();
 	});
 
@@ -76,7 +76,7 @@ test.describe('New service: the server choice', () => {
 		});
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/new`);
-		await page.getByLabel('Project').fill('shop');
+		await page.getByLabel('Project', { exact: true }).fill('shop');
 		await page.getByLabel('Name', { exact: true }).fill('api');
 		await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 		await page.getByLabel('Server', { exact: true }).selectOption('web-2');
@@ -105,7 +105,7 @@ test('an existing project: a refusal about the server is shown on the read-only 
 	);
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/new`);
-	await page.getByLabel('Project').fill('shop');
+	await page.getByLabel('Project', { exact: true }).fill('shop');
 	await page.getByLabel('Name', { exact: true }).fill('worker');
 	await page.getByLabel('Image', { exact: true }).fill('nginx:1.27');
 	await page.getByRole('button', { name: 'Create and deploy' }).click();

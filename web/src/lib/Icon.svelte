@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	export type NavIcon = 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers' | 'lockshield' | 'key' | 'globe' | 'lock' | 'cert' | 'bell' | 'pkg' | 'wrench' | 'archive' | 'refresh' | 'disk';
+	export type NavIcon = 'unlock' | 'eye' | 'eyeoff' | 'overview' | 'services' | 'databases' | 'docker' | 'shield' | 'settings' | 'signout' | 'menu' | 'close' | 'sun' | 'moon' | 'monitor' | 'collapse' | 'expand' | 'servers' | 'lockshield' | 'key' | 'globe' | 'lock' | 'cert' | 'bell' | 'pkg' | 'wrench' | 'archive' | 'refresh' | 'disk' | 'people' | 'phone' | 'chevron' | 'plus' | 'search' | 'list' | 'more';
 </script>
 
 <script lang="ts">
@@ -36,16 +36,27 @@
 		<path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" />
 	{:else if name === 'signout'}
 		<path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10" />
+	{:else if name === 'more'}
+		<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3" />
 	{:else if name === 'menu'}
 		<path d="M4 7h16M4 12h16M4 17h16" />
 	{:else if name === 'sun'}
 		<circle cx="12" cy="12" r="4" />
 		<path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+	{:else if name === 'unlock'}
+		<rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 7.7-1.5" />
+	{:else if name === 'eye'}
+		<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.75" />
+	{:else if name === 'eyeoff'}
+		<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM4 20L20 4" />
 	{:else if name === 'moon'}
 		<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" />
 	{:else if name === 'monitor'}
 		<rect x="3" y="4" width="18" height="12" rx="2" />
 		<path d="M8 20h8M12 16v4" />
+	{:else if name === 'phone'}
+		<rect x="7" y="3" width="10" height="18" rx="2" />
+		<path d="M11 18h2" />
 	{:else if name === 'servers'}
 		<rect x="3" y="3" width="18" height="7" rx="1.5" />
 		<rect x="3" y="14" width="18" height="7" rx="1.5" />
@@ -76,6 +87,16 @@
 		<rect x="3" y="4" width="18" height="5" rx="1" /><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4" />
 	{:else if name === 'refresh'}
 		<path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.3l1.7-1.8M20 20v-4.5h-4.5" />
+	{:else if name === 'people'}
+		<circle cx="9" cy="8" r="3.5" /><path d="M3 20v-1a6 6 0 0 1 12 0v1M16 5a3.5 3.5 0 0 1 0 6.5M18 14.5a5 5 0 0 1 3 4.5v1" />
+	{:else if name === 'chevron'}
+		<path d="m6 9 6 6 6-6" />
+	{:else if name === 'plus'}
+		<path d="M12 5v14M5 12h14" />
+	{:else if name === 'search'}
+		<circle cx="11" cy="11" r="6.5" /><path d="m20 20-4.3-4.3" />
+	{:else if name === 'list'}
+		<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01" />
 	{:else if name === 'disk'}
 		<rect x="3" y="13" width="18" height="7" rx="2" /><path d="M5 13 7.5 5h9L19 13M16.5 16.5h.01" />
 	{:else}

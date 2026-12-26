@@ -20,7 +20,7 @@ func (f *flow) activityOf() deploy.ActivityRecentOut {
 	f.t.Helper()
 	reg := actions.New(f.aud, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: f.st, Now: f.clk.Now})
-	res, err := reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, f.clk.Now().Add(time.Hour)), "activity.recent", json.RawMessage(`{}`), actions.Options{})
+	res, err := reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, f.clk.Now().Add(time.Hour)), "activity.recent", json.RawMessage(`{}`), actions.Options{})
 	if err != nil {
 		f.t.Fatal(err)
 	}

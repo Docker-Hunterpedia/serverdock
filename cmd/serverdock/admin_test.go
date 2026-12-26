@@ -126,7 +126,7 @@ func TestAdminResetClearsExactlyTheAdminState(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d: %s%s", code, out, errOut)
 	}
-	for _, want := range []string{"1 sessions deleted", "1 pending sign-ins deleted", "2 API tokens revoked", "Audit row", "new setup token to " + a.data + "/setup-token"} {
+	for _, want := range []string{"These people will be removed: admin (admin).", "Set up the first administrator again with the new setup token, then invite the others.", "people removed: admin (admin)", "1 sessions deleted", "1 pending sign-ins deleted", "2 API tokens revoked", "Audit row", "new setup token to " + a.data + "/setup-token"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -162,8 +162,9 @@ func TestAdminResetClearsExactlyTheAdminState(t *testing.T) {
 	if recorded != kb.KeyID() {
 		t.Errorf("recorded key id %q, want %q", recorded, kb.KeyID())
 	}
-	// Kept: the user row and its id (and name), the revoked tokens, the keys, the CA, the leaf.
-	if dbCount(t, a.data, `SELECT count(*) FROM users WHERE id = ? AND username = 'admin'`, a.userID) != 1 {
+	// Kept: the user row and its id (marked removed since plan 0039, its name in removed_name), the
+	// revoked tokens, the keys, the CA, the leaf.
+	if dbCount(t, a.data, `SELECT count(*) FROM users WHERE id = ? AND removed_name = 'admin' AND username = 'removed:' || id AND removed_at IS NOT NULL`, a.userID) != 1 {
 		t.Error("the user row or its id changed")
 	}
 	if dbCount(t, a.data, `SELECT count(*) FROM api_tokens`) != 2 {
@@ -505,7 +506,7 @@ func TestServerRegistryHasNoAdminReset(t *testing.T) {
 }
 
 // The unattended-destructive check covers the admin-reset registry too: the action
-// must be listed in docs/security.md.
+// must be listed in docs/security-unattended.md.
 func TestAdminResetIsListedAsAnUnattendedDestructiveAction(t *testing.T) {
 	data := newData(t)
 	st, err := store.Open(context.Background(), data)
@@ -515,12 +516,12 @@ func TestAdminResetIsListedAsAnUnattendedDestructiveAction(t *testing.T) {
 	defer st.Close()
 	rr := actions.New(newAuditLog(t, st), quietLog())
 	auth.RegisterAdminReset(rr, auth.NewStore(st, nil, nil, auth.Options{}))
-	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security.md"))
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security-unattended.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if m := actions.UnlistedUnattendedDestructive(rr.List(), string(doc)); len(m) != 0 {
-		t.Errorf("not listed under \"Unattended destructive actions\" in docs/security.md: %v", m)
+		t.Errorf("not listed under \"Unattended destructive actions\" in docs/security-unattended.md: %v", m)
 	}
 	// The check has teeth: it does flag the action in a document that lacks it.
 	if m := actions.UnlistedUnattendedDestructive(rr.List(), "## Unattended destructive actions\n\nnone\n"); len(m) != 1 {

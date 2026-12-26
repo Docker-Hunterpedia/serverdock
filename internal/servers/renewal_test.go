@@ -275,7 +275,7 @@ func TestServersRenewActionAndView(t *testing.T) {
 		}
 		return RenewOut{Name: name, Installed: true}, nil
 	}})
-	if _, err := e.run(actions.TokenActor("t", actions.ScopeWrite), "servers.renew", `{"name":"web-1"}`); !errors.Is(err, actions.ErrDenied) {
+	if _, err := e.run(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeWrite), "servers.renew", `{"name":"web-1"}`); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("a write token: %v", err)
 	}
 	_, err = e.run(e.fresh(), "servers.renew", `{"name":"web-1"}`)
@@ -407,5 +407,35 @@ func TestIssueNextChecksThePauseInsideTheTransaction(t *testing.T) {
 	row, _ := f.reg.Get(ctx, "web-1")
 	if row.NextSerial != "" {
 		t.Fatalf("a next was stored: %+v", row)
+	}
+}
+
+// The current certificate counts only before its cert_not_after; a time that cannot be read refuses.
+func TestExpiredCurrentCertificateDoesNotAuthenticate(t *testing.T) {
+	f, e := enrolledFixture(t)
+	kind := func() CertKind {
+		a, err := f.reg.AuthenticateCert(ctx, "web-1", e.Cert.Serial, e.Cert.SHA256)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a.Kind
+	}
+	for _, c := range []struct {
+		at   time.Time
+		want CertKind
+	}{{e.Cert.NotAfter.Add(-time.Second), CertCurrent}, {e.Cert.NotAfter, CertNone}, {e.Cert.NotAfter.Add(time.Hour), CertNone}} {
+		f.reg.Now = func() time.Time { return c.at }
+		if got := kind(); got != c.want {
+			t.Errorf("at %s: kind %d, want %d", c.at.Format(time.RFC3339), got, c.want)
+		}
+	}
+	f.reg.Now = nil
+	for _, bad := range []any{"soon", nil} {
+		if _, err := f.st.W.Exec(`UPDATE servers SET cert_not_after = ? WHERE name = 'web-1'`, bad); err != nil {
+			continue // the table's own check refuses it
+		}
+		if got := kind(); got != CertNone {
+			t.Errorf("cert_not_after %v: kind %d, want none", bad, got)
+		}
 	}
 }

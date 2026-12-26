@@ -18,8 +18,10 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -181,9 +183,10 @@ func readme(t time.Time, notes []string) string {
 	b.WriteString("Docker facts, a listing of DATA (names, sizes, modes, owners) and database facts.\n\n")
 	b.WriteString("What is never in it: " + strings.Join(Excluded, ", ") + ".\n\n")
 	b.WriteString("Every text was cleaned of the install's known secrets and of common secret shapes (a password in a URL,\n")
-	b.WriteString("Authorization and Bearer values, PEM blocks, ServerDock tokens, token=, password= and secret= values).\n")
+	b.WriteString("Authorization, Bearer and cookie values, PEM blocks, ServerDock tokens, common forms of AWS, GitHub,\n")
+	b.WriteString("GitLab, Slack and Stripe keys and of JSON Web Tokens, token=, pass=, password= and secret= values).\n")
 	b.WriteString("That is a safety net, not a promise: read it before you share it. Values that an app stored encrypted in\n")
-	b.WriteString("the database (secret environment variables, registry passwords, stored certificate keys) are decrypted\n")
+	b.WriteString("the database (secret environment variables, secret config files, registry passwords, stored certificate keys) are decrypted\n")
 	b.WriteString("in memory only to search for them and remove them; they are never written to the bundle. Not covered:\n")
 	b.WriteString("values shorter than 8 bytes, environment variables not marked secret, TOTP seeds, and escaped forms of a\n")
 	b.WriteString("secret such as JSON-escaped text.\n")
@@ -240,25 +243,488 @@ func NewRedactor(secrets []string) *Redactor {
 const placeholder = "[redacted]"
 
 var (
-	rePEMFull  = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----`)
-	rePEMOpen  = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*`)
-	reUserinfo = regexp.MustCompile(`(://)[^\s/@"'<>]+@`)
-	reAuth     = regexp.MustCompile(`(?i)(authorization["']?\s*[:=]\s*["']?)(?:(?:bearer|basic|token)\s+)?[^\s"',;]+`)
-	reBearer   = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}`)
-	reSDToken  = regexp.MustCompile(`\bsd_[A-Za-z0-9_-]{6,}`)
-	reKeyValue = regexp.MustCompile(`(?i)([a-z0-9_.-]*(?:token|password|passwd|secret|api[_-]?key))(["']?\s*[:=]\s*["']?)[^\s"',;&]+`)
+	// A whole PEM block, and one whose end is missing (cut output).
+	rePEMFull = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----`)
+	})
+	rePEMOpen = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*`)
+	})
+	// "://user:password@host" where the password holds "/", "@" or "'": up to the LAST "@".
+	// Group 2 is what follows the user's ":".
+	reURLPassword = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(://[^\s/:\[\]"'<>?#]*:)([^\s"<>]*)@`)
+	})
+	// "://token@host" and the other forms without such a password: everything before the @.
+	reUserinfo = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(://)[^\s/@"'<>]+@`)
+	})
+	// Go's MySQL form, "user:password@tcp(host)", which has no "://".
+	reDSN = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`([A-Za-z0-9_.-]*:)[^\s"]+(@(?:tcp6?|udp|unix)\()`)
+	})
+	// A port and a path ("host:443/@types/node") is not a password before an "@".
+	rePort = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9]{1,5}(?:[/?#]|$)`)
+	})
+	// Text before a word that does not glue to it: an escaped newline or tab, a \u escape,
+	// a %XX of a URL, the end of a terminal colour code.
+	reEscapeEnd = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?:\\[nrt]|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2}|\[[0-9;]*m)$`)
+	})
+	// An ANSI escape sequence: CSI, OSC, a character set (ESC ( B) or a two-byte one.
+	reANSI = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[ -/]+[0-~]|[@-_])`)
+	})
 )
+
+// StripANSI removes terminal codes, which would otherwise stand between a key and its value.
+// Log text goes through it before it is redacted.
+func StripANSI(s string) string {
+	if strings.IndexByte(s, 0x1b) < 0 {
+		return s
+	}
+	return reANSI().ReplaceAllString(s, "")
+}
+
+// shape is one form of secret, found by a fixed word in it. Its pattern is not run over the
+// text: the word is searched for (which costs next to nothing) and the pattern is tried only
+// where the word stands, so more forms do not make the redactor slower.
+type shape struct {
+	words []string // every match starts with one of them; in lower case when fold is set
+	fold  bool     // the words are searched for without regard to case
+	// re is anchored at the word. Without span, group 1 is kept and the rest of the match
+	// is replaced.
+	re *regexp.Regexp
+	// span, when set, says what of the match m at s[i:] to replace: s[from:to], nothing
+	// when from == to. The words before to are not tried again.
+	span func(s string, i int, m []int) (from, to int)
+	// skipRun: after a failed try, the later words in the same run of letters, digits, "_"
+	// and "-" fail too, so they are not tried (a long run would else cost its square).
+	skipRun bool
+}
+
+// token is a shape of a key that is known by its prefix; it starts a word.
+func token(pattern string, words ...string) shape {
+	return shape{words: words, re: regexp.MustCompile(`^()` + pattern), span: atWordStart}
+}
+
+// The forms of key names. assign stands between a key and its value: =, :, := or =>, with
+// quotes also escaped as inside JSON.
+const (
+	quote    = `\\*["']?`
+	assignOp = `(?::=|=>|%3[Dd]|[:=])`                // %3D is "=" in a URL
+	assign   = quote + `[ \t]*` + assignOp + `[ \t]*` // on one line
+	// nextElement stands between two elements of a JSON list, the second one quoted or not yet.
+	nextElement = `\\*["'][ \t]*,[ \t]*`
+	assignWrap  = quote + `\s*` + assignOp + `\s*` // the value may be on the next line
+	secretKeys  = `(?:token|password|passwd|passphrase|secret(?:[_-]?(?:access[_-]?)?key(?:[_-]?base)?(?:[_-](?:prod|production|dev|staging|test|live))?)?|api[_-]?key|(?:private|encryption|access|account)[_-]?key|client[_-]key[_-]data)`
+)
+
+// shapes are applied in this order. The headers come first: what another shape replaced
+// inside a header would end the header's value early.
+var shapes = sync.OnceValue(func() []shape {
+	return []shape{
+		// An Authorization header or key, with any scheme: the value, or the rest of the line.
+		{words: []string{"authorization"}, fold: true, span: headerValue, re: regexp.MustCompile(
+			`^((?i:authorization)` + assignWrap + `)`)},
+		// Cookie and Set-Cookie: every pair may be a session. Only a value with a "=" (so
+		// "cookie: true" stays).
+		{words: []string{"cookie"}, fold: true, span: cookieValue, re: regexp.MustCompile(
+			`^((?i:cookie)` + assign + `)`)},
+		// A Bearer or Basic value that stands without the header name. Before the keys,
+		// or "X-Auth-Token: Bearer x" would lose the word Bearer and keep x.
+		{words: []string{"bearer", "basic"}, fold: true, span: bearerValue, re: regexp.MustCompile(
+			`^((?i:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}`)},
+		// {"name":"DB_PASSWORD","value":"x"}, also over two lines as in YAML.
+		{words: []string{"name"}, fold: true, span: keyValue, re: regexp.MustCompile(
+			`^((?i:name)` + assign + quote + `[A-Za-z0-9_.-]*(?i:pass|pwd|` + secretKeys + `)` + quote +
+				`\s*,?\s*` + quote + `(?i:value)` + assignWrap + `)`)},
+		// A key that ends in a word that names a secret, whatever stands before it.
+		{words: []string{"token", "passw", "passphrase", "secret", "api", "private", "encryption", "access", "account", "client"}, fold: true, span: keyValue,
+			re: regexp.MustCompile(`^((?i:` + secretKeys + `)` + assignWrap + `)`)},
+		// npm's "_auth=", but not "require_auth".
+		{words: []string{"_auth"}, fold: true, span: wordValue, re: regexp.MustCompile(
+			`^((?i:_auth)` + assign + `)`)},
+		// The value of a flag, after a space or as the next element of a JSON list.
+		{words: []string{"--"}, span: flagValue, re: regexp.MustCompile(
+			`^(--(?:[A-Za-z0-9]+[-_]){0,4}(?i:password|passwd|passphrase|pass|pwd|token|secret|secret[-_]key|api[-_]?key)` +
+				`(?:` + nextElement + `|[ \t]+))`)},
+		// "-u user:password" of curl; for other programs -u is a user and a group.
+		{words: []string{"-u", "--user"}, span: userValue, re: regexp.MustCompile(
+			`^((?:-u|--user)(?:` + nextElement + `|[ \t]+|=|)` + quote + `[A-Za-z0-9_][A-Za-z0-9_.@\\-]*:)[^\s"']+`)},
+		// The keys "pass" and "pwd", which are also parts of ordinary words (see passValue).
+		{words: []string{"pass", "pwd"}, fold: true, span: passValue, re: regexp.MustCompile(
+			`^((?i:pass|pwd)` + assign + `)`)},
+		// ServerDock's own tokens.
+		token(`sd_[A-Za-z0-9_-]{6,}`, "sd_"),
+		// A JSON Web Token: base64 of '{"', then two or more dot-separated parts. It runs
+		// before the GitHub form, whose newest installation tokens hold one.
+		{words: []string{"eyJ"}, skipRun: true, re: regexp.MustCompile(
+			`^()eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+){0,2}`)},
+		// An AWS access key id: a fixed prefix and exactly 16 upper-case letters or digits.
+		token(`(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b`, "AKIA", "ASIA", "ABIA", "ACCA"),
+		// GitHub: the classic and app prefixes (an installation token may hold dots) and
+		// fine-grained personal tokens.
+		token(`(?:gh[pousr]_[A-Za-z0-9._-]{36,}|github_pat_[A-Za-z0-9_]{22,})`, "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"),
+		// GitLab: personal, deploy, runner, trigger and the other prefixed tokens.
+		token(`gl(?:pat|dt|rt|ptt|cbt|soat|oas|ft|imt|agent)-[A-Za-z0-9_.-]{20,}`,
+			"glpat-", "gldt-", "glrt-", "glptt-", "glcbt-", "glsoat-", "gloas-", "glft-", "glimt-", "glagent-"),
+		// Slack: "xox" and one letter, and app tokens.
+		token(`(?:xox[a-z]|xapp)-[A-Za-z0-9-]{10,}`, "xox", "xapp-"),
+		// Slack: the secret path of an incoming webhook.
+		{words: []string{"hooks.slack.com/"}, re: regexp.MustCompile(
+			`^(hooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]+`)},
+		// Stripe: secret and restricted keys, and webhook signing secrets (pk_ keys are public).
+		token(`(?:(?:sk|rk)_(?:live|test)|whsec)_[A-Za-z0-9]{10,}`, "sk_live_", "sk_test_", "rk_live_", "rk_test_", "whsec_"),
+		// OpenAI and Anthropic API keys.
+		token(`sk-[A-Za-z0-9_-]{20,}`, "sk-"),
+		// Google API keys and OAuth client secrets.
+		token(`AIza[A-Za-z0-9_-]{30,}`, "AIza"),
+		token(`GOCSPX-[A-Za-z0-9_-]{20,}`, "GOCSPX-"),
+		// Package and model registries: npm, PyPI, Docker Hub, Hugging Face.
+		token(`npm_[A-Za-z0-9]{30,}`, "npm_"),
+		token(`pypi-Ag[A-Za-z0-9_-]{30,}`, "pypi-Ag"),
+		token(`dckr_pat_[A-Za-z0-9_-]{20,}`, "dckr_pat_"),
+		token(`hf_[A-Za-z0-9]{30,}`, "hf_"),
+		// SendGrid API keys.
+		token(`SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}`, "SG."),
+	}
+})
+
+// wordValue is the value of a key that starts a word.
+func wordValue(s string, i int, m []int) (int, int) {
+	end := i + m[3]
+	if i > 0 && (isAlnum(s[i-1]) || s[i-1] == '_') {
+		return end, end
+	}
+	return valueAt(s, end)
+}
+
+// flagValue is the value after a flag: not the next flag, and not "--secret id=name" of a
+// container build, which names a secret and holds none.
+func flagValue(s string, i int, m []int) (int, int) {
+	end := i + m[3]
+	rest := strings.TrimLeft(s[end:min(end+8, len(s))], `\"'`) // a JSON element opens with a quote
+	if strings.HasPrefix(rest, "-") || strings.HasPrefix(rest, "id=") {
+		return end, end
+	}
+	return valueAt(s, end)
+}
+
+// userValue is the password of "-u user:password" shortly after the word curl: "docker run
+// -u node:node" and "rsync -u host:/srv" hold none. "//" starts the address of a URL.
+func userValue(s string, i int, m []int) (int, int) {
+	from, to := i+m[3], i+m[1]
+	if (i > 0 && strings.IndexByte(" \t\n\"'[", s[i-1]) < 0) || strings.HasPrefix(s[from:to], "//") ||
+		!strings.Contains(asciiLower(s[max(0, i-200):i]), "curl") {
+		return to, to
+	}
+	return from, to
+}
+
+// namedPass says whether "pass" at s[i:] ends one of the names written without a "_", which
+// are listed by name: any "...PASS" would take COMPASS along. With ":" only when written in
+// capitals or quoted, or "sshpass: command not found" would lose a word.
+func namedPass(s string, i int, sep string) bool {
+	before := asciiLower(s[max(0, i-3):i])
+	if !strings.HasSuffix(before, "db") && !strings.HasSuffix(before, "ssh") && !strings.HasSuffix(before, "pg") {
+		return false
+	}
+	return strings.EqualFold(sep[:4], "pass") && (strings.HasPrefix(sep, "PASS") || strings.ContainsAny(sep, "=\"'") || strings.Contains(sep, "%3"))
+}
+
+// glued says whether the text before s[i] is an escape that only looks like part of the word.
+func glued(s string, i int) bool {
+	return reEscapeEnd().MatchString(s[max(0, i-16):i])
+}
+
+// reKeyWord is a word that names a secret, in "basic password: x".
+var reKeyWord = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:pass|pwd|` + secretKeys + `)=?$`)
+})
+
+// bearerValue is atWordStart, but the word after "basic" may be the key of a value that
+// follows, as in "HTTP basic password: x": that is left to the shapes of the keys.
+func bearerValue(s string, i int, m []int) (int, int) {
+	from, to := atWordStart(s, i, m)
+	rest := s[to:]
+	if from < to && (strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, `"`) && !closesText(rest[1:])) && reKeyWord().MatchString(s[from:to]) {
+		return from, from
+	}
+	return from, to
+}
+
+// atWordStart keeps group 1 and replaces the rest, when a word starts at s[i].
+func atWordStart(s string, i int, m []int) (int, int) {
+	if i > 0 && (isAlnum(s[i-1]) || s[i-1] == '_') && !glued(s, i) {
+		return i + m[1], i + m[1]
+	}
+	return i + m[3], i + m[1]
+}
+
+// valueAt is the value that starts at s[v]. A quoted one (also as \"x\" inside JSON) ends at
+// the quote of the same escape level, or with its line. A bare one ends at a space, a quote,
+// ",", ";" or "&"; one that starts with "=" is a comparison ("==") and is none.
+func valueAt(s string, v int) (from, to int) {
+	if v >= len(s) || s[v] == '=' {
+		return v, v
+	}
+	k := 0
+	for v+k < len(s) && s[v+k] == '\\' {
+		k++
+	}
+	if v+k < len(s) && (s[v+k] == '"' || s[v+k] == '\'') {
+		q, start := s[v+k], v+k+1
+		if closesText(s[start:]) {
+			return v, v
+		}
+		n := 0 // backslashes just before s[j]
+		for j := start; j < len(s); j++ {
+			switch {
+			case s[j] == '\n':
+				return start, j
+			case s[j] == q && n%(2*(k+1)) == k:
+				return start, j - k
+			case s[j] == '\\':
+				n++
+				continue
+			}
+			n = 0
+		}
+		return start, len(s)
+	}
+	if j := strings.IndexAny(s[v:], " \t\r\n\f\v\"',;&"); j >= 0 {
+		return v, v + j
+	}
+	return v, len(s)
+}
+
+// closesText says whether the quote before rest ends a text instead of opening a value, as
+// in "enter password:", or "PASSWORD=" + x.
+func closesText(rest string) bool {
+	if strings.HasPrefix(rest, " + ") {
+		return true
+	}
+	if rest == "" || strings.IndexByte(",)}]\r\n", rest[0]) < 0 {
+		return false
+	}
+	return rest[0] == ',' || len(rest) == 1 || strings.IndexByte(" ,)}]\r\n", rest[1]) >= 0
+}
+
+// reKeyLabel is a key that names a secret and nothing more, as "password:" asked twice.
+var reKeyLabel = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?i:[A-Za-z0-9_.-]*(?:pass|pwd|` + secretKeys + `)):$`)
+})
+
+func keyValue(s string, i int, m []int) (int, int) {
+	from, to := valueAt(s, i+m[3])
+	if reKeyLabel().MatchString(s[from:to]) {
+		return from, from // the value follows the second label, which is tried next
+	}
+	return from, to
+}
+
+func lineEnd(s string, from int) int {
+	if j := strings.IndexAny(s[from:], "\r\n"); j >= 0 {
+		return from + j
+	}
+	return len(s)
+}
+
+// headerValue is a header's value: a quoted one up to its quote, any other one (and a quoted
+// one with more after a ";") to the end of the line, which hides too much rather than too little.
+func headerValue(s string, i int, m []int) (int, int) {
+	v := i + m[3]
+	if v >= len(s) || s[v] == '=' {
+		return v, v
+	}
+	if c := strings.TrimLeft(s[v:min(v+8, len(s))], `\`); c != "" && (c[0] == '"' || c[0] == '\'') {
+		from, to := valueAt(s, v)
+		rest := strings.TrimLeft(s[to:min(to+8, len(s))], `\"'`)
+		if !strings.HasPrefix(rest, ";") {
+			return from, to
+		}
+		return from, lineEnd(s, to)
+	}
+	to := lineEnd(s, v)
+	// "Authorization:", the scheme and the token on lines of their own: the token is the
+	// next line that holds something.
+	if w := strings.TrimRight(s[v:to], " \t"); strings.EqualFold(w, "bearer") || strings.EqualFold(w, "basic") || strings.EqualFold(w, "token") {
+		if rest := strings.TrimLeft(s[to:], " \t\r\n"); rest != "" {
+			to = lineEnd(s, len(s)-len(rest))
+		}
+	}
+	return v, to
+}
+
+func cookieValue(s string, i int, m []int) (int, int) {
+	from, to := headerValue(s, i, m)
+	if strings.IndexByte(s[from:to], '=') < 0 {
+		return to, to
+	}
+	return from, to
+}
+
+// passValue is the value of "pass" or "pwd" at s[i:], when that is a key that holds a
+// secret: the whole key, its end after "_", "-" or ".", or a camel-case word of it
+// ("dbPass"), so not "bypass" or "compass", and no part of a path. A bare ":" (no space, no
+// quote) counts only in "X_PASS:x" and "map[pass:x]", so an image "high-pass:latest" stays.
+// What stays besides: "PASS: TestName" of a test run; a bare "pass" with a number of up to
+// four digits, true or false (a count of tests); the working directory, a bare "PWD" whose
+// value is a path or a shell expression.
+func passValue(s string, i int, m []int) (int, int) {
+	end := i + m[3]
+	no := func() (int, int) { return end, end }
+	var prefix byte // what joins the key to the words before it
+	switch {
+	case i == 0 || glued(s, i):
+	case strings.IndexByte("_.-", s[i-1]) >= 0:
+		prefix = s[i-1]
+	case (s[i-1] >= 'a' && s[i-1] <= 'z' || s[i-1] >= '0' && s[i-1] <= '9') && s[i] == 'P':
+		prefix = 'P' // camel case
+	case namedPass(s, i, s[i:end]):
+		prefix = 'N'
+	case isAlnum(s[i-1]):
+		return no()
+	}
+	start := i
+	if prefix != 0 {
+		for start > 0 && (isAlnum(s[start-1]) || strings.IndexByte("_.-", s[start-1]) >= 0) {
+			start--
+		}
+	}
+	if start > 0 && (s[start-1] == '/' || s[start-1] == '\\') && !glued(s, start) && !glued(s, start+1) {
+		return no()
+	}
+	sep := s[i:end]
+	if sep[len(sep)-1] == ':' && !strings.ContainsAny(sep, " \t\"'") && end < len(s) && s[end] != '"' && s[end] != '\'' && s[end] != '\\' {
+		if prefix != '_' && prefix != 'P' && (start == 0 || s[start-1] != '[') {
+			return no()
+		}
+	}
+	// Decided before the value is read, which may be the next key: "PASS: DB_PASS=x".
+	if rest := s[i+4 : end]; prefix == 0 && s[i:i+4] == "PASS" && (strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, " :")) {
+		return no()
+	}
+	from, to := valueAt(s, end)
+	if from == to || prefix != 0 {
+		return from, to
+	}
+	if strings.EqualFold(s[i:i+3], "pwd") {
+		if s[from] == '/' || s[from] == '$' {
+			return to, to
+		}
+		return from, to
+	}
+	if isCount(strings.TrimRight(s[from:to], ").]}>:")) {
+		return to, to
+	}
+	return from, to
+}
+
+// isCount says whether v is true, false or a number of one to four digits.
+func isCount(v string) bool {
+	if v == "true" || v == "false" {
+		return true
+	}
+	return len(v) >= 1 && len(v) <= 4 && strings.Trim(v, "0123456789") == ""
+}
+
+func isAlnum(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
+}
+
+// asciiLower lowers A to Z only, so every byte keeps its place.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+// apply replaces the secrets of this shape in s; low is asciiLower(s).
+func (p *shape) apply(s, low string) string {
+	hay := s
+	if p.fold {
+		hay = low
+	}
+	var at []int // where a word stands
+	for _, w := range p.words {
+		for from := 0; ; {
+			j := strings.Index(hay[from:], w)
+			if j < 0 {
+				break
+			}
+			at = append(at, from+j)
+			from += j + len(w)
+		}
+	}
+	slices.Sort(at)
+	var b strings.Builder
+	last, next := 0, 0 // copied up to last; words before next are not tried
+	for _, i := range at {
+		if i < next {
+			continue
+		}
+		m := p.re.FindStringSubmatchIndex(s[i:])
+		if m == nil {
+			if p.skipRun {
+				for next = i; next < len(s) && (isAlnum(s[next]) || s[next] == '_' || s[next] == '-'); next++ {
+				}
+			}
+			continue
+		}
+		from, to := i+m[3], i+m[1]
+		if p.span != nil {
+			from, to = p.span(s, i, m)
+		}
+		next = to
+		if from >= to {
+			continue
+		}
+		b.WriteString(s[last:from])
+		b.WriteString(placeholder)
+		last = to
+	}
+	if last == 0 {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// Exact removes only the known secrets, as they are written. A caller that cleans a text
+// before Text does this first, so that the cleaning cannot change a secret out of reach.
+func (r *Redactor) Exact(s string) string { return r.exact.String(s) }
 
 // Text removes the known secrets and the secret shapes from s.
 func (r *Redactor) Text(s string) string {
 	s = r.exact.String(s)
-	s = rePEMFull.ReplaceAllString(s, "[redacted PEM block]")
-	s = rePEMOpen.ReplaceAllString(s, "[redacted PEM block]")
-	s = reUserinfo.ReplaceAllString(s, "${1}"+placeholder+"@")
-	s = reAuth.ReplaceAllString(s, "${1}"+placeholder)
-	s = reBearer.ReplaceAllString(s, "${1} "+placeholder)
-	s = reSDToken.ReplaceAllString(s, placeholder)
-	s = reKeyValue.ReplaceAllString(s, "${1}${2}"+placeholder)
+	s = rePEMFull().ReplaceAllString(s, "[redacted PEM block]")
+	s = rePEMOpen().ReplaceAllString(s, "[redacted PEM block]")
+	if strings.Contains(s, "://") {
+		s = reURLPassword().ReplaceAllStringFunc(s, func(u string) string {
+			m := reURLPassword().FindStringSubmatch(u)
+			if rePort().MatchString(m[2]) {
+				return u
+			}
+			return m[1][:strings.Index(m[1], "://")+3] + placeholder + "@"
+		})
+		s = reUserinfo().ReplaceAllString(s, "${1}"+placeholder+"@")
+	}
+	if strings.Contains(s, "@tcp") || strings.Contains(s, "@unix(") || strings.Contains(s, "@udp(") {
+		s = reDSN().ReplaceAllString(s, "${1}"+placeholder+"${2}")
+	}
+	low := asciiLower(s)
+	for i := range shapes() {
+		if out := shapes()[i].apply(s, low); out != s {
+			s, low = out, asciiLower(out)
+		}
+	}
 	return s
 }
 
@@ -283,7 +749,7 @@ func DropInNames(ds []DropIn) string {
 			default:
 				name, _, ok := strings.Cut(l, "=")
 				name = strings.TrimSpace(name)
-				if ok && directiveRe.MatchString(name) {
+				if ok && directiveRe().MatchString(name) {
 					fmt.Fprintf(&b, "    %s= (value not included)\n", name)
 				} else {
 					b.WriteString("    (a line that is not a directive; not included)\n")
@@ -294,7 +760,9 @@ func DropInNames(ds []DropIn) string {
 	return b.String()
 }
 
-var directiveRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`)
+var directiveRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`)
+})
 
 // ServerEnvLine keeps only the SERVERDOCK_FLAGS= line of server.env.
 func ServerEnvLine(raw string) string {
@@ -362,7 +830,7 @@ func ListData(r *os.Root, secretPaths []string) string {
 		}
 		note := ""
 		top := strings.SplitN(p, "/", 2)[0]
-		if secret[top] && p == top && d.IsDir() {
+		if secret[p] && d.IsDir() {
 			note = " (contents not listed)"
 		}
 		fmt.Fprintf(&b, "%s %s %d owner %d%s\n", info.Mode(), oneLine(p), info.Size(), uid, note)

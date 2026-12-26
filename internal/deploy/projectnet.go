@@ -70,6 +70,9 @@ type ProjectNetsConfig struct {
 	// It applies to allocations only: a project keeps the range it has.
 	Pool netip.Prefix
 	Log  *slog.Logger
+	// Made, when set, is told that a project's network is there: the public ports are
+	// sent again, so that the agent reads the networks anew (plan 0043).
+	Made func(context.Context)
 	// Remote is true for an enrolled server's project networks (plan 0031 D3, D6 item 2): the
 	// agent there picks each /25 itself, so the hub sends none the first time and records the
 	// one the agent reports. Docker and Host are not used.
@@ -77,7 +80,13 @@ type ProjectNetsConfig struct {
 }
 
 // ProjectNets owns the per-project networks.
-type ProjectNets struct{ cfg ProjectNetsConfig }
+type ProjectNets struct {
+	cfg ProjectNetsConfig
+	// ensuring lets one Ensure of a project at a time look at Docker's networks and the host's
+	// ranges and create the network. Without it a deploy can list the networks, another service
+	// of the same project create the network, and the first take the new bridge for somebody else's.
+	ensuring ServiceLocks // by project id
+}
 
 // NewProjectNets returns a ProjectNets; it panics on a missing dependency (a wiring bug).
 func NewProjectNets(cfg ProjectNetsConfig) *ProjectNets {
@@ -93,7 +102,7 @@ func NewProjectNets(cfg ProjectNetsConfig) *ProjectNets {
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
-	return &ProjectNets{cfg: cfg}
+	return &ProjectNets{cfg: cfg, ensuring: ServiceLocks{kind: lockNetwork}}
 }
 
 // Name is the Docker name of a project's network.
@@ -122,6 +131,11 @@ func (p *ProjectNets) Ensure(ctx context.Context, project int64) (netip.Prefix, 
 	if p.cfg.Remote {
 		return p.ensureRemote(ctx, project)
 	}
+	unlock, err := p.ensuring.Lock(ctx, project)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	defer unlock()
 	subnet, err := p.subnetOf(ctx, project)
 	if err != nil {
 		return netip.Prefix{}, err
@@ -129,6 +143,9 @@ func (p *ProjectNets) Ensure(ctx context.Context, project int64) (netip.Prefix, 
 	nets, err := p.cfg.Docker.NetworkSubnets(ctx)
 	if err != nil {
 		return netip.Prefix{}, dockerNetErr(err)
+	}
+	if subnet, err = p.keepOwnRange(ctx, project, subnet, nets); err != nil {
+		return netip.Prefix{}, err
 	}
 	if err := p.overlap(ctx, project, subnet, nets); err != nil {
 		// A range that something else took BEFORE this project's network was ever created
@@ -159,6 +176,9 @@ func (p *ProjectNets) Ensure(ctx context.Context, project int64) (netip.Prefix, 
 		if nets, err = p.cfg.Docker.NetworkSubnets(ctx); err != nil {
 			return netip.Prefix{}, dockerNetErr(err)
 		}
+		if subnet, err = p.keepOwnRange(ctx, project, subnet, nets); err != nil {
+			return netip.Prefix{}, err
+		}
 		if err := p.overlap(ctx, project, subnet, nets); err != nil {
 			return netip.Prefix{}, err
 		}
@@ -166,7 +186,46 @@ func (p *ProjectNets) Ensure(ctx context.Context, project int64) (netip.Prefix, 
 	if _, err := p.cfg.Ops.ProjectNetworkEnsure(ctx, p.Name(project), subnet.String(), project); err != nil {
 		return netip.Prefix{}, err
 	}
+	if p.cfg.Made != nil {
+		p.cfg.Made(ctx)
+	}
 	return subnet, nil
+}
+
+// keepOwnRange believes the project's network when it is there: if it has another range than the
+// recorded one, the network's is recorded. A create that timed out for ServerDock and that Docker
+// finished later leaves the two apart, and a network's range cannot be changed. The agent checks
+// the network's labels and settings again afterwards.
+func (p *ProjectNets) keepOwnRange(ctx context.Context, project int64, recorded netip.Prefix, nets []dockerapi.NetworkSubnet) (netip.Prefix, error) {
+	for _, n := range nets {
+		if id, ok := p.ours(n); !ok || id != project || len(n.Subnets) != 1 || n.Subnets[0] == recorded {
+			continue
+		}
+		has, err := parseProjectSubnet(n.Subnets[0].String())
+		if err != nil {
+			return recorded, nil // not one ServerDock makes: the agent refuses it by name
+		}
+		if err := p.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE projects SET subnet = ? WHERE id = ?`, has.String(), project)
+			return err
+		}); isUnique(err) {
+			return netip.Prefix{}, &Error{Code: CodeProjectNet, Msg: fmt.Sprintf("the network of project %s has the range %s, which is recorded for another project that has no network yet: deploy an app of that project, then this one again", p.projectName(ctx, project), has)}
+		} else if err != nil {
+			return netip.Prefix{}, err
+		}
+		p.cfg.Log.Warn("a project's network has another range than the recorded one; the network's is kept", "project", project, "recorded", recorded.String(), "range", has.String())
+		return has, nil
+	}
+	return recorded, nil
+}
+
+// ours reports whether a Docker network is one of this install's project networks, and which
+// project's: its name is exactly serverdock-<id8>-p<N>, it carries the managed and instance
+// labels, and serverdock.project is the canonical decimal N.
+func (p *ProjectNets) ours(n dockerapi.NetworkSubnet) (project int64, ok bool) {
+	project, ok = policy.ParseProjectNetworkName(p.cfg.Instance, n.Name)
+	return project, ok && !n.LabelsDropped && n.Labels[agentops.LabelManaged] == "1" &&
+		n.Labels[agentops.LabelInstance] == p.cfg.Instance && n.Labels[agentops.LabelProject] == strconv.FormatInt(project, 10)
 }
 
 // ensureRemote is Ensure on an enrolled server: the recorded /25, or none the first time, and the
@@ -386,9 +445,8 @@ func (p *ProjectNets) Remove(ctx context.Context, project int64) error {
 // OrphanNetworks lists this install's project networks, from Docker, whose project
 // has no row: the networks the resync rule removes. Docker is asked BEFORE the
 // project rows are read, so a project created during the pass is never an orphan, and
-// a failure to read the rows returns no orphan at all. A network counts only when its
-// name is exactly serverdock-<id8>-p<N>, it carries the managed and instance labels,
-// and serverdock.project is the canonical decimal N.
+// a failure to read the rows returns no orphan at all. Only networks of this install
+// count (ours).
 func (p *ProjectNets) OrphanNetworks(ctx context.Context) ([]int64, error) {
 	nets, err := p.cfg.Docker.NetworkSubnets(ctx)
 	if err != nil {
@@ -414,15 +472,7 @@ func (p *ProjectNets) OrphanNetworks(ctx context.Context) ([]int64, error) {
 	}
 	var out []int64
 	for _, n := range nets {
-		project, ok := policy.ParseProjectNetworkName(p.cfg.Instance, n.Name)
-		if !ok || n.LabelsDropped {
-			continue
-		}
-		if n.Labels[agentops.LabelManaged] != "1" || n.Labels[agentops.LabelInstance] != p.cfg.Instance ||
-			n.Labels[agentops.LabelProject] != strconv.FormatInt(project, 10) {
-			continue
-		}
-		if !have[project] {
+		if project, ok := p.ours(n); ok && !have[project] {
 			out = append(out, project)
 		}
 	}

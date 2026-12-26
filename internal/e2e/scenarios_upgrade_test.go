@@ -21,7 +21,7 @@ func TestE2EUpgradeKeepsEverything(t *testing.T) {
 	h.setServerEnv(appFlags)
 	h.restartAndWait()
 	p, acc := h.firstAdmin()
-	const domain = "app.e2e.test"
+	const domain = "app.example.com"
 	h.appWithDomain(p, "web", portOld, domain)
 	h.waitServing("the app on its public port (served by ServerDock)", time.Minute, publicPortGet(portOld))
 	viaDomain := h.domainGet(domain)

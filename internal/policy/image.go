@@ -24,14 +24,14 @@ type ImageReport struct {
 
 const maxWarnings = 8
 
-// CheckImage refuses an image that carries any serverdock.* label (case-
-// insensitive): such labels would merge into the container's and could make it
+// CheckImage refuses an image that carries any serverdock.* or io.serverdock.* label
+// (case-insensitive): such labels would merge into the container's and could make it
 // look like one ServerDock owns, or fail the ownership rule so it can never be
 // removed. A declared VOLUME is allowed and produces a warning (QM3a-3).
 func CheckImage(f ImageFacts) (ImageReport, error) {
 	for _, k := range f.LabelKeys {
-		if IsReservedLabelKey(k) {
-			return ImageReport{}, errors.New("the image carries serverdock.* labels (label spoofing rejected)")
+		if IsReservedImageLabelKey(k) {
+			return ImageReport{}, errors.New("the image carries serverdock.* or io.serverdock.* labels (label spoofing rejected)")
 		}
 	}
 	var rep ImageReport

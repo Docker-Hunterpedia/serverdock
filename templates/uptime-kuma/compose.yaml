@@ -1,0 +1,15 @@
+# Uptime Kuma. MIT (templates/LICENSE). Works with `docker compose up` too.
+services:
+  uptime-kuma:
+    image: ghcr.io/louislam/uptime-kuma:2.5.13
+    ports:
+      # Only this machine: ServerDock opens no port for it, the domain serves it.
+      - "127.0.0.1:3001:3001"
+    environment:
+      # Without it, a first start asks every visitor which database to use.
+      UPTIME_KUMA_DB_TYPE: sqlite
+    volumes:
+      - data:/app/data
+    restart: unless-stopped
+volumes:
+  data:

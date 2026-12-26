@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"slices"
 	"syscall"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
@@ -49,4 +50,15 @@ func readKillAfter(path string) (string, bool) {
 	}
 	step := string(bytes.TrimSpace(b))
 	return step, step != ""
+}
+
+// testNoSelfUpdate is stamped "1" (-X main.testNoSelfUpdate=1) into the releases of the install end-to-end job:
+// `serverdock upgrade` refuses to upgrade a program that can update itself (plan 0010), and those scenarios are
+// about the upgrade command. The self-update path has its own preflight on real release files.
+var testNoSelfUpdate string
+
+func ownCapabilities() []string {
+	return slices.DeleteFunc(append([]string(nil), capabilities...), func(c string) bool {
+		return testNoSelfUpdate == "1" && c == "self-update"
+	})
 }

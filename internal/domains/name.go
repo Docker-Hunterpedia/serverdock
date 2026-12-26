@@ -7,6 +7,8 @@
 package domains
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net/netip"
 	"strings"
@@ -58,6 +60,21 @@ func (n Name) Display() string {
 // Caddy would treat as local (D16).
 var reservedSuffixes = [...]string{"localhost", "local", "internal", "test", "example", "invalid", "onion", "home.arpa"}
 
+// PrivateEndings are the endings of names that only a private network resolves. An app may
+// be served under one only with a certificate of the panel's own authority (plan 0046 G).
+func PrivateEndings() []string { return []string{"internal", "home.arpa", "lan", "local"} }
+
+// Private reports whether a stored name ends in one of PrivateEndings: no public authority
+// is ever asked for it.
+func Private(name string) bool {
+	for _, e := range PrivateEndings() {
+		if strings.HasSuffix(name, "."+e) {
+			return true
+		}
+	}
+	return false
+}
+
 // ParseName applies D16 to one domain name typed by a person or sent by a client:
 // trimmed; one trailing dot removed; IDNA (UTS 46, lookup profile) to ASCII;
 // lowercased; at most 253 characters; labels of 1 to 63 letters, digits and hyphens
@@ -65,7 +82,9 @@ var reservedSuffixes = [...]string{"localhost", "local", "internal", "test", "ex
 // digits; no IP literal; no wildcard; not a reserved name. Refusals carry fixed text.
 //
 // ParseName(n.ASCII) returns n again (the fuzzer checks it).
-func ParseName(raw string) (Name, error) {
+func ParseName(raw string) (Name, error) { return parseName(raw, false) }
+
+func parseName(raw string, private bool) (Name, error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return Name{}, nameErr("Enter a domain name.")
@@ -85,7 +104,7 @@ func ParseName(raw string) (Name, error) {
 		return Name{}, nameErr("That isn't a valid domain name.")
 	}
 	ascii = strings.ToLower(ascii)
-	if msg := checkASCIIName(ascii); msg != "" {
+	if msg := checkASCIIName(ascii, private && Private(ascii)); msg != "" {
 		return Name{}, nameErr(msg)
 	}
 	uni, err := idna.Display.ToUnicode(ascii)
@@ -100,11 +119,56 @@ func ParseName(raw string) (Name, error) {
 	return Name{ASCII: ascii, Unicode: uni}, nil
 }
 
+// ParseDomainName reads a name an app domain may be stored or served under: a name ParseName
+// takes, a private name (Private, plan 0046 G), or a wildcard, one star as the whole first label
+// before a name ParseName takes (plan 0041). It
+// does not guard the panel domain, a redirect target or a Host header: those use ParseName and
+// NormaliseHost.
+func ParseDomainName(raw string) (Name, error) {
+	base, ok := strings.CutPrefix(strings.TrimSpace(raw), "*.")
+	if !ok || base != strings.TrimSpace(base) {
+		return parseName(raw, true)
+	}
+	n, err := ParseName(base) // no private wildcard
+	if err != nil {
+		return Name{}, err
+	}
+	if len(n.ASCII)+2 > MaxNameLen {
+		return Name{}, nameErr("That domain name is too long or too short (at most 253 characters).")
+	}
+	return Name{ASCII: "*." + n.ASCII, Unicode: "*." + n.Unicode}, nil
+}
+
+// IsWildcard reports whether a stored name is a wildcard.
+func IsWildcard(name string) bool { return strings.HasPrefix(name, "*.") }
+
+// LookupName is the name to look up in DNS for a stored name: the name itself, and for a
+// wildcard a random label under the star, which only the wildcard record can answer.
+func LookupName(name string) string {
+	base, ok := strings.CutPrefix(name, "*.")
+	if !ok {
+		return name
+	}
+	var b [6]byte
+	_, _ = rand.Read(b[:]) // never fails (crypto/rand)
+	return "sd-" + hex.EncodeToString(b[:]) + "." + base
+}
+
 // CheckAppDomain is ParseName plus the rule that an app domain is never one of the
 // current --panel-host names (D16, D4). Panel hosts are compared after
 // NormaliseHost, so a differently written panel host still matches.
 func CheckAppDomain(raw string, panelHosts []string) (Name, error) {
-	n, err := ParseName(raw)
+	return checkAppName(raw, panelHosts, ParseName)
+}
+
+// CheckAppDomainName is CheckAppDomain for a name that may be a wildcard (ParseDomainName). A
+// wildcard is never equal to a panel host, and the proxy answers a panel host before any app.
+func CheckAppDomainName(raw string, panelHosts []string) (Name, error) {
+	return checkAppName(raw, panelHosts, ParseDomainName)
+}
+
+func checkAppName(raw string, panelHosts []string, parse func(string) (Name, error)) (Name, error) {
+	n, err := parse(raw)
 	if err != nil {
 		return Name{}, err
 	}
@@ -131,7 +195,7 @@ func isIPLiteral(s string) bool {
 
 // checkASCIIName holds the rules every accepted name meets, whatever IDNA did. It
 // returns the refusal text, or "".
-func checkASCIIName(s string) string {
+func checkASCIIName(s string, private bool) string {
 	if s == "" || len(s) > MaxNameLen {
 		return "That domain name is too long or too short (at most 253 characters)."
 	}
@@ -160,6 +224,9 @@ func checkASCIIName(s string) string {
 		return "The last part of a domain name can't be only digits."
 	}
 	for _, suf := range reservedSuffixes {
+		if private {
+			break
+		}
 		if s == suf || strings.HasSuffix(s, "."+suf) {
 			return "That name is reserved for private use or testing and can't get a public certificate."
 		}

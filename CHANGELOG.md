@@ -2,7 +2,204 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
-## Unreleased
+## v0.2.0 — 2026-12-26
+
+A new dashboard, 441 app templates, and the rest of Phase 2: builds and previews, moving apps between servers, app protection, environments and members, volume backups, and a web terminal.
+
+**What you get.** The dashboard starts from your projects, uses the whole screen and works on a phone. Templates have search, categories and logos: 8 are tested by ServerDock and 433 come from the community collection of Dokploy, which ServerDock does not test. Apps can be built on a builder server or in GitHub Actions, get a preview for each pull request, and move to another server from the panel. The full list is below.
+
+**Before you update.** Read "Breaking changes" and "Upgrade notes" below. An install of `v0.1.1` updates itself: open Settings › Updates and choose **Update now** (it asks for a two-factor code). Then upgrade the agents of connected servers on the Servers page: wildcards, tunnels, app protection, request logs, config files and environments need the new agent.
+
+**Known limits.** Cloudflare, S3, GitLab, Gitea and Bitbucket were tested against stand-ins or their documentation, not with real accounts. Moving an app was tested with one Docker daemon, not between two machines. Most community templates have not been installed by us. ServerDock now idles at about 77 MB with its proxy (54 MB in November).
+
+**Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
+
+### Breaking changes
+- **An alert channel limited to projects that have all been deleted no longer gets every alert.** It now gets what every limited channel gets, the alerts about the server, and Settings › Notifications says so. To have it hear everything again, save it with nothing chosen. A list that cannot be read counts as limited too. An app alert that no channel takes is shown as not sent.
+
+### A new dashboard
+- **A new look,** black or light, that uses the whole width. Each page says what it is for and has one main button; the rare actions are behind "⋯". The menu at the left has groups and can be closed. The rules are in [docs/design-system.md](docs/design-system.md).
+- **Projects first.** The first page shows the projects, what needs attention and what is being deployed. "Create project" makes an empty project to add services to.
+- **A project's board** draws a line between services that use each other. It is read from the names in their variables; a secret's value is never shown (new action `projects.links`).
+- **Environment variables are edited as one text,** `NAME=value` per line, with secrets hidden.
+- **ShieldDock's page** says what it protects, whether each part is on, and how to turn it on.
+- **Phones:** every page is laid out for a small screen.
+
+### More templates
+- **433 community templates** beside the 8 that ServerDock tests, with search, categories and logos. They come from the public collection of Dokploy (MIT, see NOTICE). They are **not tested by ServerDock**, their images are not pinned, and each starts behind a site login until you say its first account is yours. [Decision](docs/decisions/0051-community-templates.md).
+- `templates.list` now answers with a short entry for each template; `templates.get` has the rest. Both have `category`, `origin`, `app_version` and `logo`.
+- The program's download is about 1.1 MB larger for it.
+
+### Website
+- **The public website and the README are redesigned** in the look of the dashboard, with a page of all templates.
+
+### Builds and previews (plan 0045)
+- **Apps built from Git or from a folder you send can run on a connected server.** They are built on the panel's server, or on a builder chosen for their processor, and the image is passed on. The agent there has to be up to date. A deploy of an image made for another processor than the server's is refused before the old version is touched, unless the server has run such an image for the app before (32-bit images on a 64-bit server are not judged).
+- **Builder servers.** `serverdock-agent builder on` and `builder off` make a connected server a builder, with limits of its own. Settings › Builds chooses the builder for each processor (amd64, arm64); that needs a signed-in administrator with a fresh two-factor code, and API tokens cannot. A builder that cannot be used fails the build: it does not run on the panel's server instead. A folder you send is always built on the panel's server. Root on a builder can read the source, the Git token and all variables of the apps built there. [Guide](docs/guides/builds-elsewhere.md). Not yet tried with an arm64 server and an amd64 panel.
+- **Deploys from GitHub Actions.** An app's Builds page writes a workflow that builds the image on GitHub and asks ServerDock to deploy it through a signed hook, so this server builds nothing. The page lists the steps, shows the hook's secret once and says why the newest request was refused. Not yet run in a real repository. [Guide](docs/guides/builds-elsewhere.md#github-actions).
+- **Build without a Dockerfile, with Railpack.** An app built from Git can choose Railpack as its build method; the variable `PORT` is added when it does. For images built by Railpack, write the command as separate words. It has been run against real Railpack only with a minimal shell-script app. [Guide](docs/guides/git-providers.md).
+- **Previews of pull requests.** A project can get a copy of itself for each pull or merge request (GitHub, GitLab, Gitea or Forgejo; not Bitbucket), at an address of its own, removed when the request is closed or too old. Off until an administrator switches it on. Previews of forks and bots have a switch of their own, also off, run only on a server kept for them, and need an approval per commit, given after the page lists what that code can reach, with a fresh two-factor code. On Services, "Previews" under a project lists them with their state in words and is where an administrator sets them up. `serverdock app previews <project>` lists them and builds one again. [Guide](docs/guides/previews.md). Not yet tried with a real GitHub App update or GitLab merge request.
+- **Previews from a Compose file.** With a Compose path in the preview settings, a preview is made from the file at the pull request's commit: services it builds with `build:`, images it names, and up to two services more than the project has. No port of the server and no folder is taken from it.
+- **What a Compose file changes.** `compose.check` now answers, and `previews.compose_diff` answers for the Compose file of a pull request's preview: services added, removed and changed, with old and new image, command, ports, volumes, limits and health check. Of variables only the names are shown, and a command that looks as if it held a password is left out (this recognises common forms, not every one).
+- **Previews recover on their own.** A preview that waits for a free place starts when there is one. After a restart, what failed because a preview's server was not connected yet is tried again. A preview on a revoked server can be removed. A pull request's event that could not be recorded is answered with an error at the Git host.
+
+### Servers and moving apps (plan 0046)
+- **Move an app to another server, from the panel.** Settings of an app shows what a move would take and what blocks it, asks for the app's name, and follows the move on a page of its own, where it can be stopped until the switch. Copying and going back are there too. Moves have been tested with one Docker daemon only, not between two machines. [Guide](docs/guides/moving-apps.md).
+- **After a restore, and after a move:** the panel names the apps a state restore holds, says why and what confirming starts, and shows an app that was moved as **Moved** with no Deploy or Restart.
+- **Docker of a connected server.** The Docker page and Settings › Housekeeping choose a server, say which mode it is in and who can change it. What the panel may see and remove there is decided on that server: `--docker-page=own` (the default) shows ServerDock's own objects, `view` shows everything and removes nothing of others, `clean` also removes others' unused objects. Add server has a tick for showing everything, `serverdock servers install` takes `--docker-page=view`, and `clean` is set on the server itself. Running the installer again keeps `view` or `clean` only for the same ServerDock (the same certificate authority) and prints which mode is in force. To remove something on a connected server, what you type to confirm ends in `on <server>`. Not yet run on a second machine.
+- **Clean-up on connected servers.** ServerDock's daily clean-up now also removes the unused images ServerDock brought to each connected server. A server with an older agent is left out and says to upgrade it.
+- **Removing a server.** A revoked server can be taken off the list, on its page (signed-in administrator, a fresh two-factor code and the server's name). It is refused while a project, a DNS record, a tunnel, preview settings, an open move or the default builder setting still points to it. Nothing is sent to that machine; its keys, containers and volumes stay there. A tunnel that was on record as lost is removed with the server and named, because it may still exist at Cloudflare.
+- **A certificate of your own authority.** A domain's Certificate page makes the signing request, takes the signed chain and says whether it is in use. The key stays on the app's server.
+- **An internal certificate authority** for private names. Only devices that have its root accept its certificates. [Guide](docs/guides/internal-ca.md). Its root has not been trusted on a real device yet.
+
+### Terminal (plan 0047)
+- **A web terminal in an app's container,** for administrators who are signed in, with a fresh two-factor code. It ends the shell and what was started in it when you leave, sign out or lose your role, after 15 minutes without typing or 1 hour, and when ServerDock restarts. What you type is not recorded. A PostgreSQL database usually restarts for a moment if a program, `psql` included, still runs in its terminal when it ends: quit it first. [Guide](docs/guides/terminal.md).
+- **A shell on the server in the panel,** off until root turns it on at the server itself (`sudo serverdock host-shell enable --user NAME`). Each shell needs a signed-in administrator, the server's name and a one-time code of its own, and ends after 10 minutes without typing or 30 minutes. `doctor` says whether it is on. An update ends open terminals and shells, and the update dialog says so beforehand. [Guide](docs/guides/server-shell.md).
+
+### Data explorer, alerts on a phone, AI logs (plan 0047)
+- **Data explorer.** An administrator can switch on **Data** on a database's page (PostgreSQL, MySQL and Redis 7 or later, on the panel's own server) and look at tables, rows and keys in the browser. ServerDock adds an account named `serverdock_reader` to the database; switching it off removes the account, or only locks it when it owns something. It cannot change your app's tables: ServerDock writes every query and runs it read-only. The account alone could still make temporary objects and notifications. Opening a view runs its query. [Guide](docs/guides/databases.md#looking-at-the-data).
+- **Alerts on a phone or in a browser.** Under Settings > Devices, urgent alerts can be sent to a device as notifications, through the browser's push service, encrypted, with one fixed sentence per kind of alert; a tap opens the Overview. It needs a panel address with a trusted certificate. [Guide](docs/guides/phone-app.md). Not yet tried on a real phone.
+- **AI clients can read logs, only if you allow it.** An administrator can let one token search the output of chosen projects, read a deploy log and follow a request ID. Off by default; secrets that ServerDock knows are removed. [Guide](docs/guides/mcp.md). No run with a real AI client yet.
+- **Skills for Claude Code.** A plugin with two skills: `/serverdock:investigate` finds out what is wrong, `/serverdock:change` asks for a change that you approve in the panel. [Guide](docs/guides/mcp.md#skills-for-claude-code). No run with a real AI client yet.
+
+### Adopting apps that already run (plan 0044)
+- **ServerDock can take over containers that already run on this server:** a dry run says what becomes what, what is refused and what is left out; then it stops them, copies their data into new volumes and makes a project of them. The old containers and their data are kept, and you can go back. Published ports are not carried over: nobody outside reaches the new app until you add a domain or a public port. [Guide](docs/guides/adopting.md).
+- **In the panel** (Docker, then Adopt running containers) an administrator checks, answers the questions, adopts, follows it and goes back. `serverdock app adopt list` and `status` show the same states with an admin token.
+- **Before you go back to an older ServerDock:** go back first on open adoptions; for finished ones back up the volumes first.
+
+### Security
+- **A kept deploy log could show the second half of a secret.** When an app had written more than the kept tail, the log could begin in the middle of a very long line, where a cut secret was no longer recognised. The first line of such a tail is now left out. Logs kept before this update are not changed.
+- **Log search could show the second half of a secret** in the same way. It no longer searches the first line of what it reads from a container.
+- **Signing out, removing a person or revoking a token now also stops requests that were already open.** The session or token was checked when a request began, and the client decided how long the rest took to arrive: a request opened before and finished after still ran its action once. It is now checked again when the whole request is there, and a request must arrive within 30 seconds.
+- **Clients that are not signed in can no longer fill the panel's memory** or its connections by opening many requests and never finishing them. One address may send 16 at once, and 4 large webhook deliveries; the rest of a request that is refused is waited for one second. Also: a sign-in that was being checked while the password was changed starts no second step, and one opened just before an update waits for the update.
+- **An app that uses folders of the server (bind mounts): variables that can run code ask who is there.** Adding or changing `PATH`, `LD_PRELOAD`, `NODE_OPTIONS` and the like, or a variable a command uses as `$(NAME)`, needs a signed-in administrator with a fresh two-factor code, also when a rollback would bring another value. Until now an admin API token could do it, and so choose what runs beside the folder.
+- **The port behind a domain needs an administrator to change.** An API token with write scope could change the container port of an app that had a domain and no public port, and so point that domain at another port of the app, for example an internal admin page. It is now refused, as it already was for a public port.
+- **A build can no longer reach into another app's image through the image it hands over.** A build that broke out into the builder could name a layer, or claim the contents of a layer, without carrying it, and Docker filled it in from the images already on the server. Every part of the image is now checked against what the archive itself holds. A load that Docker could not unpack is also reported as a failed build; it was reported as a success. A base image with a layer compressed with a zstd window over 8 MiB (`zstd --long` or `--ultra`) is now refused. So are a layer that is not a plain, gzip or zstd one, an image for another processor than the server's (`FROM --platform`), and one that unpacks to more than the disk has room for.
+- **A refused webhook delivery can be sent again only 20 times an hour.** A signed push from GitLab, Gitea or Bitbucket whose build was refused could be sent again without end, and every try added to the audit log. After 20 in an hour for one hook, sending the same push again is answered "already received" for up to 72 hours; a build by hand still works. Refused deliveries take nothing from the limit of new pushes.
+- **Each app's build has its own cache mounts.** All apps are built by one builder, and `RUN --mount=type=cache` folders were shared between them, so one app's build could put files into another's. The first build of an app after the update starts with empty cache mounts and takes as long as it did without them; the other cached steps are still used.
+- **An app that uses folders of the server (bind mounts):** changing its start command, or adding or changing the command of a worker, needs a signed-in admin with a fresh two-factor code, like changing its image. Until now an admin API token could change the start command. Copies, limits and removing a worker need no code.
+- **Images from a build are checked more strictly.** A build that broke out into the builder could hand over an archive that got past the check on image names, and so replace another image on the server. Only the exact form the builder writes is accepted now.
+- **More kinds of secrets are removed from build logs, MCP answers, the support bundle and change requests:** cookie headers, passwords given on a command line, `pass`, `pwd` and similar names, the bodies of private keys, JSON Web Tokens, and the usual keys of AWS, GitHub, GitLab, Slack, Stripe, OpenAI, Anthropic, Google, npm, PyPI, Docker Hub, Hugging Face and SendGrid. It stays a safety net: a secret in an unusual form can still show.
+
+### Fixed
+- A restart of ServerDock no longer pauses the certificate of a name on a connected server that has none yet, which could leave the name without one for over an hour.
+- **On ServerDock's own server a removal, a start or a route update that failed is tried again** after 1 min, doubling to an hour. Before, nothing did until Docker or ServerDock restarted.
+- **An enrolled server whose Docker was away for a moment is looked at again.** While its agent stayed connected, nothing was tried again after a failed deploy, restart or move: an app that stops before its new version starts could stay stopped. ServerDock now syncs that server again after 10 s, 30 s, 1 min and then every 5 min (once an hour for what keeps failing on a server that answers), until nothing is left undone, and the server's page says what is still open.
+- **Scheduled backups switched off the image clean-up.** The next backup is always waiting in the queue, and every clean-up, daily or by hand, took it for running work and left all images alone. So did deleting old versions and removing images on the Docker page. Only a backup that runs now holds them up.
+- **A rollback or redeploy on ServerDock's own server asked the registry again** although the image was still there, so it failed while the registry was down or its password had expired. It now uses the image on the server, as the guide says, and downloads only when the image is gone.
+- **Deleting a version of one app** could remove the image another app had just been sent with `serverdock up` but never run, so that its Deploy found nothing. Such a version is now kept, and the reason names the other app.
+- **An old app image that two builds named** (two builds with the same content give one image with two names) was reported as in use at every cleanup and never removed. Its build names are now removed one after the other, never forced, when no container uses the image and it has no other name. A server with an older agent keeps the old behaviour until the agent is updated.
+- **An SFTP backup target whose folder could not be set up** (a full disk, a request that was cut off) left an empty marker file behind and failed from then on. The file is now removed or written at the next try.
+- **HTTPS of an app on a connected server** stopped after several restarts of ServerDock (each of them also waited a minute for that server), and "Try again now" said it had worked when it had not. Both are repaired; names paused this way are resumed by the upgrade.
+- **A build that is cancelled, times out or loses its stream now stops.** It could go on running in the builder, with its Git token and build secrets, until the builder was next restarted.
+- When the connection is lost during a change, the panel now says that the change may have gone through.
+- **A server with many long domain names:** its routes could grow past what one message to the agent holds, and then no change on that server was applied. The limit is now four times as large; an agent on another server has to be updated to take it.
+- **Private repositories on a Git server with its own port** (such as `git.example.com:3000`) now build. ServerDock gave the builder the access token under the host name without the port, so it was never sent. The same happened when the host was typed with capital letters.
+- **Disk cleanup with more than one server** could remove an unused image on the main server that ServerDock never pulled, when an app on another server used the same image, and it listed the other server's versions as removed. Deleting kept versions of an app on another server had the same fault. Each server's images are now recorded on their own; after the update, some unused images may stay on the main server until you remove them on the Docker page.
+- **`serverdock state restore`:** after a restore, a new app could get the id of an app made after the backup, and start on that app's old volume.
+- **An interrupted restore** no longer leaves the data directory without a database.
+- **A server's certificate that runs out now also ends a connection that is already open.** Until now the expiry was checked only when the server connected.
+- **A wrong clock on the main server no longer locks out a server** whose certificate was renewed while the clock was ahead.
+- **`serverdock admin rekey-master` needs much less memory with a large database** (about 64 MB instead of 270 MB for 50 MB of data), and names older copies to delete when there is too little disk space.
+
+### Changed
+- **A built image is loaded only while the disk has room.** The load is stopped when the free space would fall under 5 % of the disk, kept at no less than 1 GB and no more than 5 GB (the message names the figure for your disk), when the image is larger than 10 GB, when loading takes more than 60 minutes, or when the image stands still for 60 seconds. A server with less free than that now refuses builds that loaded before.
+- **A Dockerfile that asks for another processor is refused.** If a `FROM` line says `--platform` and names another processor than the server's, remove the `--platform`; the build log says so.
+- **A build is the first thing the server ends when it runs out of memory.** The builder has the highest out-of-memory score, so the kernel takes the build before an app. A build stopped that way says so, and names a builder server and GitHub Actions for builds too big for the server. The builder container is created anew once.
+- **`serverdock state restore` signs everyone out,** revokes every API token, cancels queued jobs, deletes open invitations and clears unused server enrolment tokens. It then lists who can sign in and which servers are enrolled. Passwords, two-factor setups, recovery codes and stored secrets are those of the backup's date: make later changes again. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.
+
+### Volume backups and databases (plan 0042)
+- **Volume backups.** Copy an app's volume on a schedule or by hand, encrypted and read back. You choose whether the app stops meanwhile. A restore fills a new volume beside the one in use; you switch to it, and back. Also for apps on connected servers, once their agent is updated. [Guide](docs/guides/volume-backups.md).
+- **Backups to a folder on this server or over SFTP,** besides S3, with up to 8 targets. A folder on another disk has to be allowed on the server with `--backup-root`.
+- **Upgrades to a new major version** for Postgres (17 to 18), MySQL (8.4 to 9.7) and Redis (7.4 to 8.8): check, try without downtime, upgrade, and a way back. The old volume is kept. [Guide](docs/guides/database-upgrades.md).
+- **A warning when a database accepts a wrong password** because of its own access rules, checked after an upgrade or a switch of its volume.
+- **A connection pooler for Postgres** (PgBouncer), off until you switch it on. [Guide](docs/guides/databases.md#connection-pooler-for-postgres).
+- **Backups asked for with an API token** have their own "keep" number and never push out scheduled or manual ones. A token may ask 10 minutes apart; a volume copy that stops the app, once in 6 hours.
+
+### App shapes (plan 0043)
+- **A missing disk no longer keeps ServerDock from starting:** a `--bind-root` that cannot be used at the start is left out and shown on the Overview. Only apps with a folder in it are affected.
+- **Workers and several copies of an app** on one server, from one image. A restart takes one container at a time. [Guide](docs/guides/workers-and-copies.md).
+- **Migrations are safer.** Once the command before a deploy has started, a failed deploy is not tried again by itself, two such commands of one app never run at the same time, and `serverdock app rollback` prints a warning when a later version may have changed the database. [Guide](docs/guides/migrations.md).
+- **IPv6 for apps that call out,** off until you start ServerDock or an agent with `--app-ipv6=on`. Needs Docker 27 or later. [Guide](docs/guides/ipv6-for-apps.md).
+
+- **Public TCP and UDP ports** for what cannot use a domain, such as a game server, open to a list of addresses or to everyone. [Guide](docs/guides/public-ports.md).
+- **Database access from outside** over TLS, for a list of addresses, opened by an administrator with a fresh two-factor code. ServerDock first checks that a wrong password is refused. [Guide](docs/guides/public-ports.md#database-access-from-outside).
+- **Static sites** without a container: files from an image or a repository, served by the proxy and switched in one step. [Guide](docs/guides/static-sites.md).
+
+### Files, folders and templates (plan 0044)
+- **`serverdock.toml`** in your repository sets the port, command, health check, limits, deploy commands and variables of that version. Secrets go in by name only. [Guide](docs/guides/config-file.md).
+- **Applying a changed Compose file again** first compares it with the app, setting by setting, and asks when both changed. [Guide](docs/guides/first-deploy.md#applying-a-file-again).
+- **More Compose files work:** pasted `env_file`s, project folders as new volumes, commands written as one string, and more. What a file may hold is tested in CI and listed on [the support page](docs/compose-support.md).
+- **`serverdock up`** sends a folder from your computer, builds it on the server and deploys it. A new kind of token may only upload to one app; what it sends runs as that app. [Guide](docs/guides/cli.md#send-a-folder-from-your-computer-serverdock-up).
+- **App templates:** Actual, Gitea, listmonk, ntfy, Umami, Uptime Kuma, Vaultwarden and WordPress, with pinned images. ServerDock helps you to make the first account before anyone else can. [Guide](docs/guides/templates.md).
+
+### Cloudflare DNS, wildcards and tunnel (plan 0041)
+Not yet tried against a real Cloudflare account.
+- **Add a Cloudflare zone** with a token limited to it, stored encrypted. ServerDock creates, fixes and removes the records of your domains, and only the ones it made. After a restore nothing changes at Cloudflare until you confirm the machine. [Guide](docs/guides/dns-cloudflare.md).
+- **Wildcard domains** (`*.example.com`), with certificates by DNS check, on enrolled servers too.
+- **Behind Cloudflare,** names marked as proxied show the visitor's address to logins and apps, and site logins limit guessing across changing Cloudflare addresses.
+- **Cloudflare Tunnel** for a server with no public IP or open port. [Guide](docs/guides/cloudflare-tunnel.md).
+
+### App protection and request logs (plan 0040)
+- **Protection for each app,** off until you switch it on: limits, rules by address, country, path or kind of network, blocking of the paths scanners ask for, timed bans, and security headers. The panel says "Enforcing" only when the app's server has confirmed it. [Guide](docs/guides/app-protection.md).
+- **A browser check and an "Under attack" switch** for each app. They stop only simple scripts; a bot that drives a real browser passes.
+- **A request log for each app,** off by default, that leaves out query strings and hides secrets in paths. Search it, or block an address or a country from a line. [Guide](docs/guides/request-logs.md).
+- **Request IDs.** Follow one request from the log into the output of your containers. New apps get the ID in the header `X-ServerDock-Request-Id`; for existing apps it is off.
+- **Look up at Cloudflare** what its security products did, by Ray ID, address or domain, with a read-only token of its own. Not yet tried against a real Cloudflare account.
+- **Lists that are downloaded only when you switch them on:** country data (IP to Country Lite by [DB-IP](https://db-ip.com)), Tor exits, and hosting networks and Bing. Microsoft Azure is not included. Google's crawler ranges (CC BY 4.0) are built in.
+- **`serverdock shield off` and `serverdock shield unban`** switch an app's protection off, or lift a ban, from the command line.
+
+### Environments and members (plan 0039)
+- **An environment switcher** on an app, a database and a project: move between production, staging and the others, and add one with a suggested name.
+- **Environments.** Give a project a staging, or any other standing environment, with its own variables, secrets, domains, volumes and databases. The panel shows the environments side by side, compares the names of their variables and files, takes in an existing project as an environment and deletes one. From a terminal, `serverdock app envs` lists them and `serverdock app promote` moves a version. [Guide](docs/guides/environments.md).
+- **Promotion between environments** works without an administrator when ServerDock can show that the image is the target's own program; so does a rollback. The panel lists the variables and files the target lacks before you confirm.
+- **`SD_ENV`** is now the environment's name (`production` for every other project). Environments other than production need upgraded agents on enrolled servers.
+- **People.** Invite a member with a one-time link, change roles, sign a person out, remove them. A member deploys and runs the apps that exist and sees only what they may do. Deploys, recent activity and change requests show who did it. [Guide](docs/guides/people.md).
+
+### Upgrade notes
+- **A database can no longer be deployed with an image of another major version.** Use the upgrade on its page.
+- **Containers of apps no longer have the right to send raw network packets (`NET_RAW`).** It takes effect at each app's next deploy. `ping` then stops working in some images, for example Ubuntu's.
+- **Databases:** variables of the image that can open a database or replace its password (such as `POSTGRES_HOST_AUTH_METHOD=trust` or a `*_FILE` variable) are refused, and the command of a database cannot be changed. A database that has one keeps running; its next deploy says which to remove. [Managed databases](docs/guides/databases.md) has the list.
+- **API tokens with write scope can no longer build a service that uses a folder of the server (bind mount).** A signed-in administrator or the service's webhook still can.
+- **API tokens can no longer set a variable that can run code on an app with a bind mount,** or roll such an app back to a version with another value of one. A CI job that did this is refused now: a person has to do it in the panel.
+- **A write token, like a member, cannot roll back to another container port when the service has a domain.** Until now only a public port counted. It can now promote a build between environments of one project.
+- **`serverdock admin reset` removes everyone,** members included, and names them before it asks.
+- **Sign-in slows down each unknown user name on its own,** as it does a real one.
+- **Restoring a state backup brings back people you removed since** (see Changed).
+- **Apps no longer receive `CF-Connecting-IP`, `CF-Connecting-IPv6`, `True-Client-IP`, `CF-IPCountry` or `Cf-Ray` from a direct connection from a public address.** This affects your own proxy on another public machine, and other CDNs that send `True-Client-IP`. You can name your own proxy on the app's Protection tab, under "The way in", but only after the upgrade, so expect a gap. ServerDock then takes the visitor's address from the proxy's `X-Forwarded-For` or `X-Real-IP`. Connections from Cloudflare and from private addresses keep the headers. A proxy on the same machine that connects to a public address the machine only has through your provider's 1:1 NAT counts as public: point it at the loopback or private address.
+- **Wildcards, certificates by DNS check and tunnels need upgraded agents on enrolled servers.** An older agent is refused with that advice.
+- **App protection and request logs need upgraded agents on enrolled servers.** An older agent is refused with that advice.
+- **Going back to an older version** means restoring a backup from before the upgrade. Read [Downgrade](docs/install.md#downgrade) first: apps made since are removed, and their volumes stay. Apps that are "Only these" or "Only through Cloudflare" are then open to everyone; the command lists them and asks you to type `open`.
+
+### Operator tools (plan 0038)
+- **`serverdock app`: a command line for your apps**, from any computer or a CI job: deploy, roll back, restart, read logs. `serverdock app run shop/web -- npm run migrate` runs a command once in its own copy of the live version and ends with its exit code. [Guide](docs/guides/cli.md).
+- **Change requests from AI clients.** Tick **May ask for changes** on a read token, and an MCP client can ask for a deploy, a restart, a rollback and more. Nothing runs until you approve it on the new **Change requests** page, which shows what would change. [Guide](docs/guides/mcp.md).
+- **AI clients can investigate:** what is failing and since when, why a deploy failed, what changed. Log lines and values are never in the answers.
+- **Alerts to Discord, Slack, ntfy, Gotify and Pushover.** A channel can be limited to chosen projects. Alerts about the server itself still go to every channel; the daily digest goes only to channels for every alert. Limiting a channel is announced on every channel first.
+- **Push to deploy from GitLab, Gitea/Forgejo and Bitbucket Cloud**, with commit statuses through a separate token. `[skip ci]`, `[ci skip]`, `[no ci]` or `[skip deploy]` in the newest commit's message skips the build, for the GitHub App too (not for the generic webhook).
+- **Config files.** Write files such as `/etc/app/app.conf` in the panel. They are encrypted, versioned like variables, and in place before the app starts. A secret file is never shown again without a fresh code.
+- **Promote a version** to another service, for example from staging to production: the exact same image, with the other service's own variables, files and domains.
+- **Clone a project:** the same services under a new name, with empty volumes and new database passwords. Nothing is deployed, and a list says what was left out.
+- **Restore tests.** Every 1 to 90 days a scheduled database backup is restored into a temporary database without a network and read back; also on demand. You get an alert when it fails, and another one when it could not run. A restore or a build never waits for a test. A MySQL test needs 1 GB of free memory, so a 1 GB server refuses it and says so.
+- **A smaller program:** 1.9 MB less to download, by leaving out database drivers that ServerDock never used.
+- **Remote servers need the new agent** for config files. An older one is refused with that advice.
+
+### Daily app features (plan 0037)
+- **Scheduled jobs.** Run a command of your app on a schedule, with its own timezone, in a separate short-lived container. A job never overlaps itself, keeps its recent runs and their output, and alerts when it fails. The new **Jobs** tab of a service has it all.
+- **Commands before and after a deploy**, for example a database migration. If the one before fails, the deploy stops and the old version keeps running. If the one after fails, the new version stays and you get an alert.
+- **Import a `.env` file.** Paste it or choose a file, see what is new and what changes, then save. Nothing is removed.
+- **Password protection** for an app, with a login for each person.
+- **Redirects** from an old path to a new one, and from a whole domain (such as `www`) to another of the same service.
+- **Maintenance page** with your own message; the app keeps running behind it.
+- **Remote servers need the new agent for this.** Upgrade the agent from the server's page; an older one is refused with that advice.
+
+### Dashboard
+- **A clearer General tab.** What is wrong and what to do come first, then the live version, running time, CPU and memory in one line. Traffic, the container and image updates follow; each fact is said once. A stopped app no longer shows a running time.
+
+### Install
+- **An install that was interrupted after its host-units step finishes** when `install.sh` runs again.
+
+**Breaking changes.** See Upgrade notes above: bind-mount builds and one rollback rule for write tokens, variables that can run code on apps with a bind mount, and the Cloudflare visitor headers.
 
 ## v0.1.1 — 2026-12-22
 

@@ -22,6 +22,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 const install = "0123456789abcdef0123456789abcdef"
@@ -130,11 +131,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	if _, err := st.W.Exec(`UPDATE meta SET value = ? WHERE key = 'install_id'`, install); err != nil {
 		t.Fatal(err)
 	}
@@ -208,6 +205,7 @@ func TestClassifier(t *testing.T) {
 			ctr(4, "other", "running", imgid("d"), sd("serverdock.instance", "ffffffffffffffffffffffffffffffff"), nil, nil),
 			ctr(5, "dropped", "running", imgid("d"), dockerapi.SDFacts{Any: true, Dropped: true}, nil, nil),
 			ctr(6, "plain", "exited", imgid("e"), dockerapi.SDFacts{}, nil, nil),
+			ctr(7, "serverdock-tunnel", "running", imgid("d"), sd("serverdock.tunnel", install), nil, nil),
 		),
 		Images: list(
 			dockerapi.InvImage{ID: imgid("a"), Tags: []string{"nginx:1"}, TagsSHA: hid(1), SharedSize: -1},
@@ -233,7 +231,7 @@ func TestClassifier(t *testing.T) {
 		t.Fatal(err)
 	}
 	cls := func(m ManagedOut) string { return m.Class }
-	want := []string{ClassServerDock, ClassOrphan, ClassBuilder, ClassOtherInstall, ClassOtherInstall, ClassForeign}
+	want := []string{ClassServerDock, ClassOrphan, ClassBuilder, ClassOtherInstall, ClassOtherInstall, ClassForeign, ClassServerDock}
 	for i, c := range out.Containers {
 		if cls(c.Managed) != want[i] {
 			t.Errorf("container %s: %s, want %s", c.Name, c.Managed.Class, want[i])
@@ -573,19 +571,19 @@ func TestADockerErrorIsUnknownNotEmpty(t *testing.T) {
 func TestPolicyAdminReadsAndEveryoneElseIsDenied(t *testing.T) {
 	g := newRig(t)
 	raw := json.RawMessage(`{}`)
-	admin := actions.UserActor("1", actions.ScopeAdmin, time.Time{})
+	admin := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{})
 	if _, err := g.reg.Invoke(t.Context(), admin, "docker.inventory", raw, actions.Options{}); err != nil {
 		t.Fatalf("admin session: %v", err)
 	}
-	if _, err := g.reg.Invoke(t.Context(), actions.TokenActor("t", actions.ScopeAdmin), "docker.inventory", raw, actions.Options{}); err != nil {
+	if _, err := g.reg.Invoke(t.Context(), actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "docker.inventory", raw, actions.Options{}); err != nil {
 		t.Fatalf("admin token: %v", err)
 	}
 	for name, a := range map[string]actions.Actor{
-		"read token":  actions.TokenActor("t", actions.ScopeRead),
-		"write token": actions.TokenActor("t", actions.ScopeWrite),
-		"mcp":         actions.MCPActor("t"),
+		"read token":  actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead),
+		"write token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeWrite),
+		"mcp":         actions.MCPActor("t", actions.RoleAdmin),
 		"webhook":     actions.WebhookActor("h", "x"),
-		"member":      actions.UserActor("2", actions.ScopeWrite, time.Time{}),
+		"member":      actions.UserActor("2", actions.RoleAdmin, actions.ScopeWrite, time.Time{}),
 	} {
 		if _, err := g.reg.Invoke(t.Context(), a, "docker.inventory", raw, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)

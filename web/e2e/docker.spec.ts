@@ -40,9 +40,9 @@ test.describe('Docker page', () => {
 		await expect(page.getByRole('heading', { name: 'Docker', level: 1 })).toBeVisible();
 		await expect(page.getByRole('link', { name: 'Containers (4)' })).toHaveAttribute('aria-current', 'page');
 		expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 'the page scrolls sideways').toBeLessThanOrEqual(0);
-		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click(); // the nav is closed behind Menu below 900 px
-		await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Docker' })).toHaveAttribute('aria-current', 'page');
-		if (isPhone(page)) await page.getByRole('button', { name: 'Menu' }).click(); // and closed again, so the page is as it was
+		if (isPhone(page)) await page.getByRole('button', { name: 'Menu', exact: true }).click(); // the nav is closed behind Menu below 900 px
+		await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Docker' })).toHaveAttribute('aria-current', 'true'); // the page open is one of Docker's lists
+		if (isPhone(page)) await page.getByRole('button', { name: 'Menu', exact: true }).click(); // and closed again, so the page is as it was
 		const row = page.locator('[data-row]:visible');
 		await expect(row).toHaveCount(4);
 		await expect(row.filter({ hasText: 'sd-shop-api-d1-a1' }).getByRole('link', { name: 'shop/api' })).toHaveAttribute('href', '/services/shop/api');
@@ -66,7 +66,7 @@ test.describe('Docker page', () => {
 		await open(page, server, admin, inv({ containers: [], containers_info: info(0, { failed: true }), images_info: info(1200, { truncated: true }) }));
 		await expect(page.getByRole('alert').filter({ hasText: 'Status unknown' })).toContainText('empty list would say there is nothing');
 		await expect(page.locator('tr[data-row]')).toHaveCount(0);
-		await expect(page.getByRole('link', { name: 'Containers' })).toBeVisible(); // no count for an unknown list
+		await expect(page.getByRole('link', { name: 'Containers', exact: true })).toBeVisible(); // no count for an unknown list
 		await page.getByRole('link', { name: /Images/ }).click();
 		await expect(page.getByText('Showing the newest 1 of 1200 images.')).toBeVisible();
 	});

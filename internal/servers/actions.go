@@ -2,12 +2,14 @@ package servers
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 )
 
 // The servers actions (plan 0028 D7): servers.list, servers.add (Sensitive,
@@ -28,6 +30,8 @@ type Session struct {
 
 // Deps wires the actions.
 type Deps struct {
+	// Now is the clock of the fresh two-factor window (nil: time.Now).
+	Now      func() time.Time
 	Registry *Registry
 	// Sessions lists the hub's remote sessions; Disconnect closes one (any case).
 	Sessions   func() []Session
@@ -43,9 +47,16 @@ type Deps struct {
 	// unknown name, ErrSyncOffline when the server has no live session and ErrSyncRunning when
 	// a sync of it is running. Nil means servers.sync answers that remote servers are off.
 	Sync func(ctx context.Context, name string) (SyncResult, error)
+	// Resolve closes an alert by its key.
+	Resolve func(key string)
 	// Forget drops the in-memory state kept for a server (its bundle, status and gate) when it is
 	// revoked. Nil: nothing to drop.
 	Forget func(name string)
+	// LocalIPv6 is this server's own app network (plan 0043, E); nil or a nil answer: none.
+	LocalIPv6 func() *agent.IPv6Status
+	// Tunnel says what a revoked server's Cloudflare tunnel still does, and raises its alert
+	// ("": it had none). Nil: no tunnels.
+	Tunnel func(ctx context.Context, name string) string
 	// Gate, if set, refuses a check while the process is in an update trial (nothing acts on a
 	// server then): it returns the reason.
 	Gate func() error
@@ -65,6 +76,9 @@ type Deps struct {
 	Renew func(ctx context.Context, name, actorKind, actorID string) (RenewOut, error)
 	// Renewal reports what the last renewal attempt of a server did (memory only); nil: unknown.
 	Renewal func(name string) (RenewalInfo, bool)
+	// Records is the DNS side of a revoke (plan 0041): the records that point at the server,
+	// which del also deletes, with a sentence about what happened. Nil: no DNS side.
+	Records func(ctx context.Context, name string, del bool) (records []string, notice string, err error)
 }
 
 // RenewalInfo is the last renewal attempt of a server as the hub remembers it.
@@ -123,8 +137,13 @@ type ServerOut struct {
 	DockerVersion       string   `json:"docker_version,omitempty" doc:"text from the remote server"`
 	ClockOffsetS        *float64 `json:"clock_offset_s,omitempty" doc:"the agent's clock minus the hub's, in seconds, as of the last sync"`
 	DockerRootFreeBytes int64    `json:"docker_root_free_bytes,omitempty"`
-	LastSeenAt          string   `json:"last_seen_at,omitempty"`
-	Attention           string   `json:"attention,omitempty" doc:"why the server needs attention, when it does"`
+	Arch                string   `json:"arch,omitempty" doc:"the server's processor, as it reported (text from the remote server)"`
+	// Builder is set while the server is a builder (its console said so).
+	Builder *agent.BuilderFacts `json:"builder,omitempty" doc:"the limits of this builder server, set on it with serverdock-agent builder on; absent: it is not a builder"`
+	// AppIPv6 is the app network's IPv6 (plan 0043, E).
+	AppIPv6    *AppIPv6Out `json:"app_ipv6,omitempty" doc:"IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet)"`
+	LastSeenAt string      `json:"last_seen_at,omitempty"`
+	Attention  string      `json:"attention,omitempty" doc:"why the server needs attention, when it does"`
 	// UpgradingUntil is set while the server's agent is upgrading (status upgrading).
 	UpgradingUntil string `json:"upgrading_until,omitempty" doc:"while the agent upgrades itself: until when the hub waits for it"`
 	// LastUpgrade is the agent's last self-upgrade, as it reported it (text from the remote server).
@@ -136,6 +155,27 @@ type ServerOut struct {
 	Renewal      *RenewalOut `json:"renewal,omitempty" doc:"what the certificate renewal is doing"`
 	// AddressChangedAt is information only: the server last reconnected from a new address then.
 	AddressChangedAt string `json:"address_changed_at,omitempty" doc:"when the server last reconnected from a new address (information only; it never pauses a renewal)"`
+}
+
+// AppIPv6Out is IPv6 for apps on one server.
+type AppIPv6Out struct {
+	On      bool   `json:"on" doc:"the app network has outgoing IPv6"`
+	Reason  string `json:"reason,omitempty" doc:"when off although asked for: why, as a sentence"`
+	Warning string `json:"warning,omitempty" doc:"when on: a check of this start failed; it ends when a later start passes"`
+}
+
+// appIPv6 is what an agent reported, as shown; the text of a remote one is cleaned again.
+func appIPv6(st *agent.IPv6Status) *AppIPv6Out {
+	if st == nil {
+		return nil
+	}
+	o := &AppIPv6Out{On: st.On}
+	if text := agent.CleanText(st.Reason, 200); st.On {
+		o.Warning = text
+	} else {
+		o.Reason = text
+	}
+	return o
 }
 
 // RenewalOut is the state of a server's certificate renewal.
@@ -235,6 +275,32 @@ func (in GetIn) Validate() error {
 type RevokeOut struct {
 	Name         string `json:"name"`
 	Disconnected bool   `json:"disconnected" doc:"a live session was closed"`
+	Tunnel       string `json:"tunnel_warning,omitempty" doc:"the server had a Cloudflare tunnel, which revoking does not end: what still runs and how to end it"`
+	// DNSRecords are ServerDock's records that pointed at the server when it was revoked.
+	DNSRecords []string `json:"dns_records,omitempty" doc:"ServerDock's DNS records that pointed at the server: type, name and address"`
+	DNSNotice  string   `json:"dns_notice,omitempty" doc:"what happened to them"`
+}
+
+// RevokeIn is the input of servers.revoke.
+type RevokeIn struct {
+	Name      string `json:"name"`
+	DeleteDNS bool   `json:"delete_dns,omitempty" doc:"also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation"`
+	DNSOnly   bool   `json:"dns_only,omitempty" doc:"with delete_dns: delete the records of a server that is revoked already and revoke nothing; when the server of this name is not revoked (enrolled again, say), nothing is done (409 not_revoked)"`
+}
+
+// Validate implements actions.Validator.
+func (in RevokeIn) Validate() error {
+	if in.DNSOnly && !in.DeleteDNS {
+		return errors.New("dns_only goes with delete_dns")
+	}
+	return NameIn{Name: in.Name}.Validate()
+}
+
+// RemoveOut is the output of servers.remove.
+type RemoveOut struct {
+	Name string `json:"name"`
+	// LostTunnels were on record as lost; they may still exist at Cloudflare.
+	LostTunnels []string `json:"lost_tunnels,omitempty" doc:"tunnels whose secret was lost, removed with the row: name and id. They may still exist at Cloudflare"`
 }
 
 // Register adds the servers actions.
@@ -329,11 +395,58 @@ func Register(r *actions.Registry, d Deps) {
 			}
 		},
 	})
-	actions.Register(r, actions.Def[NameIn, RevokeOut]{
-		Name: "servers.revoke", Summary: "Revoke a server: its certificate and any unused token stop working now, and its session is closed.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, RemovesAccess: true,
+	actions.Register(r, actions.Def[NameIn, RemoveOut]{
+		Name: "servers.remove", Summary: "Remove a revoked server from the list. Refused while a project, a DNS record, a tunnel, preview settings, an open move or the default builder setting points to it. Its keys, containers and volumes stay on that server: nothing is sent there. History keeps the name.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target: func(in NameIn) string { return in.Name },
-		Execute: func(ctx context.Context, _ actions.Call, in NameIn) (RevokeOut, error) {
+		Execute: func(ctx context.Context, _ actions.Call, in NameIn) (RemoveOut, error) {
+			got, err := d.Registry.Remove(ctx, in.Name)
+			var used *InUseError
+			switch {
+			case errors.Is(err, ErrNotFound):
+				return RemoveOut{}, actions.NotFound("no server named %q", in.Name)
+			case errors.Is(err, ErrNotRevoked):
+				return RemoveOut{}, actions.Conflict("%s is not revoked: revoke it first", in.Name)
+			case errors.As(err, &used):
+				return RemoveOut{}, actions.Conflict("%s", used.Error())
+			case err != nil:
+				return RemoveOut{}, err
+			}
+			if d.Forget != nil {
+				d.Forget(got.Name)
+			}
+			// Its alerts would stand for a server that is nowhere listed.
+			if d.Resolve != nil {
+				for _, k := range []string{"server_offline", "server_instance_changed", "server_cert_expiring", "server_session_takeover", "server_old_cert_in_use", "server_certs_unchecked", alerts.KindInternalCAConfirm} {
+					d.Resolve(k + ":" + strings.ToLower(got.Name))
+				}
+				d.Resolve(alerts.TunnelRevokedKey(got.Name))
+				d.Resolve(alerts.TunnelDownKey(got.Name))
+				d.Resolve(alerts.KindDNSRevokedServer + ":" + got.Name) // the name as stored
+				for _, why := range []string{"", ":panel"} {
+					d.Resolve(alerts.DNS01Refused(got.Name, why, "").Key)
+				}
+			}
+			return RemoveOut(got), nil
+		},
+	})
+	actions.Register(r, actions.Def[RevokeIn, RevokeOut]{
+		Name: "servers.revoke", Summary: "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation; with dns_only it does only that, for a server revoked before.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, RemovesAccess: true,
+		Target: func(in RevokeIn) string { return in.Name },
+		Execute: func(ctx context.Context, c actions.Call, in RevokeIn) (RevokeOut, error) {
+			// Revoking always runs; deleting records is destructive. Refused before anything is
+			// done, so that the same call can be made again after confirming.
+			now := time.Now
+			if d.Now != nil {
+				now = d.Now
+			}
+			if in.DeleteDNS && !c.Actor.MFAFreshUntil().After(now()) {
+				return RevokeOut{}, &actions.DeniedError{Reason: "fresh two-factor confirmation required to delete DNS records", Code: "mfa_required"}
+			}
+			if in.DNSOnly {
+				return d.revokedRecords(ctx, in.Name)
+			}
 			name, err := d.Registry.Revoke(ctx, in.Name)
 			if errors.Is(err, ErrNotFound) {
 				return RevokeOut{}, actions.NotFound("no server named %q", in.Name)
@@ -342,15 +455,49 @@ func Register(r *actions.Registry, d Deps) {
 				return RevokeOut{}, err
 			}
 			out := RevokeOut{Name: name}
+			if d.Resolve != nil {
+				d.Resolve(alerts.KindInternalCAConfirm + ":" + strings.ToLower(name))
+			}
 			if d.Disconnect != nil {
 				out.Disconnected = d.Disconnect(name)
 			}
 			if d.Forget != nil {
 				d.Forget(name)
 			}
+			if d.Tunnel != nil {
+				out.Tunnel = d.Tunnel(context.WithoutCancel(ctx), name)
+			}
+			if d.Records != nil {
+				// The server is revoked whatever happens to its records.
+				if out.DNSRecords, out.DNSNotice, err = d.Records(ctx, name, in.DeleteDNS); err != nil {
+					out.DNSNotice = "The server is revoked, but its DNS records could not be handled: " + agent.CleanText(err.Error(), 200)
+				}
+			}
 			return out, nil
 		},
 	})
+}
+
+// revokedRecords deletes the DNS records of a server that is revoked already. It revokes
+// nothing: a new server that got the name is refused here and stays as it is.
+func (d Deps) revokedRecords(ctx context.Context, asked string) (RevokeOut, error) {
+	var out RevokeOut
+	var state string
+	err := d.Registry.DB.R.QueryRowContext(ctx, `SELECT name, state FROM servers WHERE name = ?`, asked).Scan(&out.Name, &state)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return RevokeOut{}, actions.NotFound("no server named %q", asked)
+	case err != nil:
+		return RevokeOut{}, err
+	case state != StateRevoked:
+		return RevokeOut{}, actions.ConflictCode("not_revoked", "%s is not revoked (it was enrolled or added again): nothing was done", out.Name)
+	}
+	if d.Records != nil {
+		if out.DNSRecords, out.DNSNotice, err = d.Records(ctx, out.Name, true); err != nil {
+			return RevokeOut{}, err
+		}
+	}
+	return out, nil
 }
 
 // row is the stored part of a server's row; Connected only with the current certificate: a

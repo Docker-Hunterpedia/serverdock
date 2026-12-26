@@ -2,6 +2,7 @@
 import type { components } from './api-types';
 import { runAction } from './api';
 import type { Mark } from './mark';
+import { absolute, relative } from './time';
 
 type Schemas = components['schemas'];
 
@@ -22,15 +23,25 @@ export type StackDeploy = Schemas['ComposeDeployOutput'];
 
 export const DATABASES_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/plans/0008-m6-compose-databases-backups.md';
 export const COMPOSE_APPLIED_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md#how-compose-files-are-applied';
-export const COMPOSE_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/decisions/0014-compose.md';
+export const COMPOSE_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/compose-support.md';
+export const FOLDER_DATA_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md#put-your-folders-data-into-the-new-volume';
+
+export type DatabaseList = Schemas['DatabasesListOutput'];
+/** MongoDB or ClickHouse as this server can have it (plan 0042, C): what it needs, and why not where it cannot. */
+export type EngineOffer = DatabaseList['engines'][number];
+export const listEngines = (signal?: AbortSignal) => runAction<DatabaseList>('databases.list', {}, signal).then((r) => r.engines);
 
 export const listDatabases = (signal?: AbortSignal) => runAction<{ databases: Database[] }>('databases.list', {}, signal).then((r) => r.databases);
 
-export const ENGINES: { id: 'postgres' | 'mysql' | 'redis'; label: string }[] = [
+export const ENGINES: { id: string; label: string }[] = [
 	{ id: 'postgres', label: 'PostgreSQL' },
 	{ id: 'mysql', label: 'MySQL' },
-	{ id: 'redis', label: 'Redis' }
+	{ id: 'redis', label: 'Redis' },
+	{ id: 'mongodb', label: 'MongoDB' },
+	{ id: 'clickhouse', label: 'ClickHouse' }
 ];
+/** The engines every server can have; the others are asked for, with their conditions. */
+export const PLAIN_ENGINES = ENGINES.slice(0, 3);
 
 export const engineLabel = (e: string) => ENGINES.find((x) => x.id === e)?.label ?? e;
 
@@ -46,14 +57,22 @@ export function backupState(s: string): Mark & { tone: 'normal' | 'strong' | 'da
 		case 'deleted':
 			return { symbol: '–', word: 'Deleted (retention)', tone: 'normal' };
 		case 'missing':
-			return { symbol: '', word: 'Gone from the bucket', tone: 'normal' }; // drawn with its own SVG glyph on the page
+			return { symbol: '', word: 'Gone from the target', tone: 'normal' }; // drawn with its own SVG glyph on the page
 		case 'succeeded':
 			return { symbol: '✓', word: 'Restored', tone: 'normal' };
 	}
 	return { symbol: '?', word: 'Unknown', tone: 'dashed' };
 }
 
-export const kindWord = (k: string) => ({ scheduled: 'Scheduled', manual: 'Manual', pre_restore: 'Before a restore', pre_update: 'Before auto-update' })[k] ?? k;
+export const kindWord = (k: string) => ({ scheduled: 'Scheduled', manual: 'Manual', token: 'By an API token', pre_restore: 'Before a restore', pre_update: 'Before auto-update' })[k] ?? k;
+
+/** The newest restore test in a sentence (plan 0038 G): what was read back, or why it failed. */
+export function testWords(t: BackupList['restore_test'], now: number): string {
+	if (!t) return 'Restore never tested.';
+	if (t.state === 'running') return `Restore test running since ${absolute(t.started_at)}.`;
+	if (t.state === 'not_run') return `Restore test did not run ${relative(t.finished_at, now)} (${absolute(t.finished_at)}): ${t.detail}. This says nothing about the backup.`;
+	return `Restore test ${t.state === 'passed' ? 'passed' : 'failed'} ${relative(t.finished_at, now)} (${absolute(t.finished_at)}): ${t.detail}`;
+}
 
 /** Bytes for people: "unknown" when the size was not recorded, never 0 for unknown. */
 export function size(n: number | undefined | null): string {
@@ -69,3 +88,26 @@ export function size(n: number | undefined | null): string {
 }
 
 export { PRESETS, presetOf, scheduleWords } from './schedule';
+
+export type StackChange = StackCheck['services'][number]['changes'][number];
+
+/** A setting of the second apply in words. */
+export function settingWords(setting: string): string {
+	if (setting.startsWith('env.')) return `variable ${setting.slice(4)}`;
+	if (setting.startsWith('volume:')) return `volume at ${setting.slice(7)}`;
+	const words: Record<string, string> = {
+		service: 'the deleted service', source: 'the source', container_port: 'container port', public_port: 'published port', stop_grace_s: 'stop grace period (seconds)',
+		memory_mb: 'memory limit (MB)', cpus_milli: 'CPU limit (thousandths of a CPU)', no_new_privileges: 'no-new-privileges', working_dir: 'working directory',
+		shm_mb: 'shared memory (MB)', healthcheck: 'health check', replicas: 'copies', health: 'what a deploy waits for'
+	};
+	return words[setting] ?? setting;
+}
+
+/** The words of the two answers to a conflict. */
+export const choiceWords = (setting: string, use: string, note = '', template = false) => {
+	if (setting === 'service') return use === 'keep' ? 'Leave it out' : 'Create it again, empty';
+	if (use === 'keep') return "Keep the app's";
+	// A variable of an env file that was not pasted: the file's side is that it is not there.
+	if (note.includes('was not pasted')) return note.includes('may not be') ? 'Use the pasted value' : 'Remove it';
+	return note.startsWith('no value') ? 'Leave it empty' : template ? "Use the template's" : "Use the file's";
+};

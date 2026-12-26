@@ -173,13 +173,13 @@ func TestRemoveVersionsPolicy(t *testing.T) {
 	g := versionsFixture(t)
 	in := m{"service": "shop/api", "image_ids": []string{himg(3)}}
 	// Every token (admin included), MCP and a webhook are denied.
-	for name, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "read token": readTok, "mcp": actions.MCPActor("1")} {
+	for name, a := range map[string]actions.Actor{"admin token": adminTok, "write token": writeTok, "read token": readTok, "mcp": actions.MCPActor("1", actions.RoleAdmin)} {
 		if _, err := g.removeVersions(a, in, "shop/api"); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	// A session without a fresh 2FA code.
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
 	var de *actions.DeniedError
 	if _, err := g.removeVersions(stale, in, "shop/api"); !errors.As(err, &de) || de.Code != "mfa_required" {
 		t.Fatalf("stale: %v", err)
@@ -226,9 +226,25 @@ func TestRemoveVersionsRules(t *testing.T) {
 	if g.ops.removeCalls != 0 {
 		t.Fatalf("Docker was asked %d times for refused ids", g.ops.removeCalls)
 	}
+	// all_but_live with the ids a page showed: another set now removes nothing.
+	for _, seen := range [][]string{{himg(2), himg(3)}, {himg(1), himg(2), himg(3), himg(4)}} {
+		_, err := call(m{"service": "shop/api", "all_but_live": true, "image_ids": seen})
+		var ue *actions.UserError
+		if !errors.As(err, &ue) || ue.Code != CodeVersionsChanged || g.ops.removeCalls != 0 {
+			t.Fatalf("%v, remove calls %d", err, g.ops.removeCalls)
+		}
+	}
+	// A page may have shown more than one request of chosen ids takes.
+	many := make([]string, MaxRemoveVersions+1)
+	for i := range many {
+		many[i] = himg(i + 1)
+	}
+	if err := (RemoveVersionsIn{Service: "shop/api", AllButLive: true, ImageIDs: many}).Validate(); err != nil {
+		t.Fatal(err)
+	}
 	// all_but_live removes exactly the deletable set: images 2, 3 and 4 (4 is kept by the
 	// window, but all_but_live includes kept ones); 1 is shared, 5 is live.
-	out, err := call(m{"service": "shop/api", "all_but_live": true})
+	out, err := call(m{"service": "shop/api", "all_but_live": true, "image_ids": []string{himg(4), himg(2), himg(3)}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +320,6 @@ func TestRemoveVersionsDockerOutcomes(t *testing.T) {
 func TestRemoveVersionsValidate(t *testing.T) {
 	bad := []RemoveVersionsIn{
 		{Service: "shop/api"},
-		{Service: "shop/api", ImageIDs: []string{himg(1)}, AllButLive: true},
 		{Service: "shop/api", ImageIDs: []string{"sha256:short"}},
 		{Service: "shop/api", ImageIDs: []string{"nginx:latest"}},
 		{Service: "nope", AllButLive: true},
@@ -349,7 +364,7 @@ func TestRemoveVersionsAndCleanupSerialize(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _ = g.hk.run(context.Background())
+		_, _ = g.hk.run(context.Background(), "")
 	}()
 	go func() {
 		defer wg.Done()
@@ -496,7 +511,7 @@ func TestAJobAppearingMidwayStopsCleanupRun(t *testing.T) {
 	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 4 WHERE id = 1`)
 	g.listImages(img(1), img(2), img(3), img(4))
 	g.ops.afterRemove = func(string) { mustExec(t, g.st, busyJobSQL) }
-	out, err := g.hk.run(context.Background())
+	out, err := g.hk.run(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +529,7 @@ func TestRepairSkippedWhenALiveImageIsMissingFromTheList(t *testing.T) {
 		g.deployFor(1, 2, 2, img(2), true, "succeeded")
 		mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
 		g.listImages(imgs...)
-		out, err := g.hk.run(context.Background())
+		out, err := g.hk.run(context.Background(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -551,7 +566,7 @@ func TestRepairRunsBeforeRemovalsAndKeepsTheManagedRow(t *testing.T) {
 	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 3 WHERE id = 1`)
 	g.listImages(img(2), img(3)) // image 1 is gone; image 2 is kept; nothing to remove
 	g.ops.failOn = img(2)
-	out, err := g.hk.run(context.Background())
+	out, err := g.hk.run(context.Background(), "")
 	if err != nil || !strings.Contains(out.Summary, "no longer on this server recorded") {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -559,7 +574,7 @@ func TestRepairRunsBeforeRemovalsAndKeepsTheManagedRow(t *testing.T) {
 		t.Fatalf("marked %d, managed rows %d (the repair must not delete them)", r, m)
 	}
 	// A second run does not claim to have repaired it again.
-	out, _ = g.hk.run(context.Background())
+	out, _ = g.hk.run(context.Background(), "")
 	if strings.Contains(out.Summary, "recorded") {
 		t.Fatalf("second run: %q", out.Summary)
 	}
@@ -579,7 +594,7 @@ func TestRepairRaceWithADeployCreatedAfterTheList(t *testing.T) {
 		mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (3, 1, 3, 'rollback', '{"image_ref":"shop/api:v1"}', 'succeeded', 'user', '1', ?)`, jobs.FormatTime(g.clk.Now()))
 		mustExec(t, g.st, `UPDATE deploys SET image_id = ? WHERE id = 3`, img(1))
 	}
-	if _, err := g.hk.run(context.Background()); err != nil {
+	if _, err := g.hk.run(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := imageMarkRows(t, g); r != 0 {
@@ -596,7 +611,7 @@ func TestRepairStopsWhenAJobStartsBeforeItsWrite(t *testing.T) {
 	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
 	g.listImages(img(2))
 	g.ops.duringList = func() { mustExec(t, g.st, busyJobSQL) }
-	out, err := g.hk.run(context.Background())
+	out, err := g.hk.run(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,5 +644,56 @@ func TestAVersionLiveForAnotherServiceIsNeverDeletable(t *testing.T) {
 	x := stateOf(t, v, himg(8))
 	if x.Deletable || !strings.Contains(x.WhyNot, "never deleted") {
 		t.Fatalf("%+v", x)
+	}
+}
+
+// The same folder uploaded to two apps gives one image. It can be a version of one and only
+// the newest upload of the other, whose deploy failed: deleting it from the first must not
+// take it from the second.
+func TestRemoveVersionsKeepsAnotherAppsNewestUpload(t *testing.T) {
+	fixture := func(t *testing.T) *hkRig {
+		g := versionsFixture(t)
+		upload := func(svc int, image string) {
+			mustExec(t, g.st, `INSERT INTO builds(service_id, number, status, trigger, ref, source, image_tag, image_id, actor_kind, actor_id, created_at)
+				VALUES (?, 1, 'succeeded', 'user', '', 'upload', 'serverdock.invalid/s1:b1', ?, 'user', '1', 'x')`, svc, image)
+		}
+		upload(2, himg(3)) // web's: an over-limit version of api
+		g.deployFor(2, 13, 4, himg(3), false, "failed")
+		upload(1, himg(2)) // api's own
+		return g
+	}
+	const why = "Also the newest upload of shop/web"
+
+	g := fixture(t)
+	v, err := g.versions("shop/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if x := stateOf(t, v, himg(3)); x.Deletable || !strings.HasPrefix(x.WhyNot, why) || x.State != VersionKeptElsewhere {
+		t.Fatalf("web's upload: %+v", x)
+	}
+	if x := stateOf(t, v, himg(2)); !x.Deletable {
+		t.Fatalf("api's own upload: %+v", x)
+	}
+	_, err = g.removeVersions(adminActor(), m{"service": "shop/api", "image_ids": []string{himg(3)}}, "shop/api")
+	if !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), why) || g.ops.removeCalls != 0 {
+		t.Fatalf("single delete: %v (remove calls %d)", err, g.ops.removeCalls)
+	}
+	if _, err = g.removeVersions(adminActor(), m{"service": "shop/api", "all_but_live": true}, "shop/api"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(sortedStrings(g.ops.removed), ","); got != strings.Join(sortedStrings([]string{himg(2), himg(4)}), ",") {
+		t.Fatalf("all_but_live removed %v", g.ops.removed)
+	}
+
+	// cleanup.run keeps both uploads, as before.
+	g = fixture(t)
+	if _, err := g.reg.Invoke(context.Background(), adminActor(), "cleanup.run", json.RawMessage(`{}`), actions.Options{Confirm: "images"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range g.ops.removed {
+		if id == himg(2) || id == himg(3) {
+			t.Fatalf("cleanup removed an app's newest upload: %v", g.ops.removed)
+		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -293,7 +294,9 @@ func statUID(st os.FileInfo) int {
 	return -1
 }
 
-var unitGroupRe = regexp.MustCompile(`(?m)^SupplementaryGroups=([a-z_][a-z0-9_-]{0,31})$`)
+var unitGroupRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^SupplementaryGroups=([a-z_][a-z0-9_-]{0,31})$`)
+})
 
 // gather looks at the host. It changes nothing and runs no installed program except
 // through probeInstalled.
@@ -311,7 +314,7 @@ func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, e
 			return s, rerr
 		}
 		s.UnitOurs = strings.HasPrefix(string(b), unitHeader+"\n")
-		if m := unitGroupRe.FindSubmatch(b); m != nil && s.UnitOurs {
+		if m := unitGroupRe().FindSubmatch(b); m != nil && s.UnitOurs {
 			s.UnitCurrent = string(b) == unitText(string(m[1]))
 		}
 	}
@@ -450,8 +453,10 @@ func (e *installEnv) gatherSettled(ctx context.Context, opts installOpts) (st ho
 
 // dataHoldsForeign lists DATA (through os.Root, opened so a FIFO cannot hold it) and says
 // whether anything is there that the installer does not write before the server first
-// runs: its own names are bin, lifecycle.json and the .serverdock.new.* temp files. A
-// directory that cannot be listed counts as foreign (the safe answer).
+// runs: its own names are bin, lifecycle.json, the .serverdock.new.* temp files and the
+// EMPTY host-requests directory of the "host-units" step (only a server that has run writes
+// into it, so anything inside counts). A directory that cannot be listed counts as foreign
+// (the safe answer).
 func (e *installEnv) dataHoldsForeign() bool {
 	r, err := e.dataRoot()
 	if err != nil {
@@ -466,14 +471,36 @@ func (e *installEnv) dataHoldsForeign() bool {
 	for {
 		names, err := d.Readdirnames(64)
 		for _, n := range names {
-			if n != "bin" && n != lifecycleFileName && !strings.HasPrefix(n, instTempPrefix) {
-				return true
+			if n == "bin" || n == lifecycleFileName || strings.HasPrefix(n, instTempPrefix) {
+				continue
 			}
+			if n == hostRequestsName && emptyDirIn(r, n) {
+				continue
+			}
+			return true
 		}
 		if err != nil {
 			return err != io.EOF
 		}
 	}
+}
+
+// hostRequestsName is the directory the "host-units" step makes in DATA.
+var hostRequestsName = filepath.Base(checks.HostRequestsDir)
+
+// emptyDirIn says whether name is a real directory (not a link) in r that holds nothing.
+// Any error is "no".
+func emptyDirIn(r *os.Root, name string) bool {
+	if st, err := r.Lstat(name); err != nil || !st.IsDir() {
+		return false
+	}
+	d, err := openDirIn(r, name)
+	if err != nil {
+		return false
+	}
+	defer d.Close()
+	_, err = d.Readdirnames(1)
+	return err == io.EOF
 }
 
 // systemctlOut runs systemctl and returns what it printed, whatever the exit status

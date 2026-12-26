@@ -1,0 +1,8 @@
+# Never edit this file. It is a file ServerDock accepted and keeps for versions that run
+# today: a later rule or limit that refuses it would stop their redeploys and scheduled jobs.
+# A new rule applies to new files only (Options.Stored is false there).
+version = 1
+
+[static]
+dir = "/ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+spa = true

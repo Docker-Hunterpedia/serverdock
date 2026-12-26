@@ -1,19 +1,25 @@
 <script lang="ts">
+	import { isAdmin } from '../../../lib/me.svelte';
 	import { serverPath, statusMark } from '../../../lib/servers';
 	import Mark from '../../../lib/Mark.svelte';
 	import { afterNavigate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import Card from '../../../lib/Card.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
+	import { projectPath } from '../../../lib/nav';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import DomainState from '../../../lib/DomainState.svelte';
 	import { splitHeading } from '../../../lib/domains';
 	import StateBadge from '../../../lib/StateBadge.svelte';
+	import ViewToggle from '../../../lib/ViewToggle.svelte';
+	import RestoreHold from '../../../lib/RestoreHold.svelte';
 	import { takeListNotice } from '../../../lib/flow.svelte';
 	import { absolute, relative } from '../../../lib/time';
-	import { COLLAPSED_KEY, matchesFilter, matchesQuery, projectPills, readCollapsed, showingText, writeCollapsed, type Filter } from '../../../lib/serviceslist';
+	import { COLLAPSED_KEY, matchesFilter, matchesQuery, environmentOrder, projectPills, readCollapsed, showingText, writeCollapsed, type Filter } from '../../../lib/serviceslist';
 	import { runAction } from '../../../lib/api';
+	import { builtHere } from '../../../lib/versions';
 	import { DOCS_URL, appAddress, attentionOf, deployPath, deployStatusInfo, listServices, loadErrorMessage, servicePath, type DeleteResult, type Service } from '../../../lib/services';
 
 	// Loaded on navigation and by Refresh; nothing else: no polling and no timers.
@@ -81,6 +87,17 @@
 		} finally {
 			if (c === ctrl) loading = false;
 		}
+		if (c === ctrl && !announce) void showAsked();
+	}
+	/** `#env-<project>` (the environment switcher): that project is opened and gets the focus. */
+	async function showAsked(name = location.hash.startsWith('#env-') ? location.hash.slice(5) : '') {
+		if (!name || !services?.some((s) => s.project === name)) return;
+		clearFilter();
+		collapsed = new Set([...collapsed].filter((p) => p !== name));
+		await tick();
+		const found = document.querySelector<HTMLElement>(`details[data-project="${CSS.escape(name)}"]`);
+		found?.querySelector('summary')?.focus();
+		found?.scrollIntoView({ block: 'start' });
 	}
 	// One timeout, started by the Refresh click, clears "Updated."; nothing runs while idle.
 	let clearTimer: ReturnType<typeof setTimeout> | undefined;
@@ -108,9 +125,27 @@
 		clearTimeout(clearTimer);
 	});
 
+	// Apps a state restore held (plan 0046).
+	const held = $derived((services ?? []).filter((s) => s.restore_held).map((s) => s.service));
+	async function heldDone(message: string) {
+		await load(false);
+		status = message;
+		await tick();
+		alerts?.focusStatus();
+	}
+	async function heldFailed(e: unknown) {
+		const msg = await loadErrorMessage(e);
+		if (msg === undefined) return;
+		status = '';
+		error = msg;
+		await tick();
+		alerts?.focus();
+	}
+
 	// ---- filter, collapse (all in the browser, on the list already loaded: no request) ----
 	let query = $state('');
-	let chip: Filter = $state('all');
+	const asked = page.url.searchParams.get('show');
+	let chip: Filter = $state(asked === 'attention' || asked === 'deploying' ? asked : 'all');
 	let collapsed: Set<string> = $state(new Set());
 	const browserStorage = () => {
 		try {
@@ -125,7 +160,7 @@
 	const groups = $derived.by(() => {
 		const by = new Map<string, Service[]>();
 		for (const s of services ?? []) by.set(s.project, [...(by.get(s.project) ?? []), s]);
-		return [...by.entries()];
+		return environmentOrder([...by.entries()]);
 	});
 	const shown = $derived.by(() => {
 		const by = new Map<string, Service[]>();
@@ -190,18 +225,22 @@
 	const timeOfDay = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'at an unknown time' : new Date(iso).toISOString().slice(11, 16) + ' UTC');
 </script>
 
+<!-- A link to this page with another `#env-` is no navigation of the router. -->
+<svelte:window onhashchange={() => void showAsked()} />
+
 <svelte:head>
 	<title>Services · ServerDock</title>
 </svelte:head>
 
 <div class="head">
 	<div>
+		<p class="eyebrow"><a href="/">Projects</a> / List</p>
 		<PageHeading>Services</PageHeading>
 		{#if services && !error}<p class="sub">{services.length} {services.length === 1 ? 'service' : 'services'} in {groups.length} {groups.length === 1 ? 'project' : 'projects'} · loaded {utcClock(loadedAt)}</p>{/if}
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
-		<a class="primary" href="/services/new">New service</a>
+		{#if isAdmin()}<a class="primary" href="/services/new">New service</a>{/if}
 	</div>
 </div>
 
@@ -232,20 +271,22 @@
 	<Card id="empty" title="No services yet">
 		<div class="cardtext">
 			<p>A service is one app that ServerDock runs from a Docker image, keeps healthy and updates without taking it offline.</p>
-			<p><a class="primary" href="/services/new">Deploy an image</a></p>
+			{#if isAdmin()}<p><a class="primary" href="/services/new">Deploy an image</a></p>{:else}<p>Creating one needs an administrator.</p>{/if}
 			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
 		</div>
 	</Card>
 {:else}
+	{#if held.length}<RestoreHold refs={held} done={heldDone} failed={heldFailed} />{/if}
 	<div class="toolbar" role="group" aria-label="Filter services">
 		<label class="sr" for="svc-q">Filter by name or image</label>
 		<input class="search" id="svc-q" type="search" placeholder="Filter by name or image" bind:value={query} autocomplete="off" spellcheck="false" />
 		<ul class="chips" role="list">
 			{#each chips as c (c.key)}
-				<li><button type="button" class="chip" aria-pressed={chip === c.key} onclick={() => (chip = c.key)}>{#if chip === c.key}<span aria-hidden="true">✓</span>{' '}{/if}{c.label}{' '}<span class="n">{counts[c.key]}</span></button></li>
+				<li><button type="button" class="chip" aria-pressed={chip === c.key} onclick={() => (chip = c.key)}>{c.label}{' '}<span class="n">{counts[c.key]}</span></button></li>
 			{/each}
 		</ul>
 		<div class="tb-r">
+			<ViewToggle list />
 			<button type="button" class="lnk" onclick={() => !filtering && setAll(true)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}>Expand all projects</button>
 			<button type="button" class="lnk" onclick={() => !filtering && setAll(false)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}>Collapse all projects</button>
 			{#if filtering}<span id="tb-why" class="sr">Not available while a filter is on: clear the filter first.</span>{/if}
@@ -259,6 +300,7 @@
 			<summary>
 				<svg class="chev" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
 				<h2 class="pname"><span class="sr">Project </span>{project}</h2>
+				{#if all[0]?.environment_of}<span class="envof">{all[0].environment} of {all[0].environment_of}</span>{/if}
 				<span class="pcount">{all.length} {all.length === 1 ? 'service' : 'services'}{#if all[0]?.server && all[0].server !== 'local'}{' · '}on {all[0].server}{/if}</span>
 				<span class="psum">
 					{#each projectPills(all) as p (p.key)}<span class="pill" class:bad={p.bad}>{#if p.symbol}<Mark symbol={p.symbol} icon={p.icon} /> {/if}{p.text}</span>{/each}
@@ -278,9 +320,10 @@
 					{#snippet cell(r: Service, key: string, mode: 'table' | 'cards')}
 						{#if key === 'name'}
 							<a href={servicePath(r)} class:long-name={r.name.length > 16}>{r.name}</a>
-							<span class="sl ell"><code>{r.image_ref}</code></span>
+							<span class="sl ell">{#if builtHere(r.image_ref)}{r.git ? 'Built from Git' : 'Uploaded folder'}{:else}<code>{r.image_ref}</code>{/if}</span>
 						{:else if key === 'state'}
-							<StateBadge state={r.state} />
+							<StateBadge state={r.state} instances={r.instances} />
+							{#if r.restore_held}<span class="sl oom"><b>Held after a restore</b></span>{/if}
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
 							{#if r.server && r.server !== 'local'}<span class="sl" data-testid="svc-server">on <a href={serverPath(r.server)}>{r.server}</a>{#if r.server_status && r.server_status !== 'connected'}{' · '}<span class="nw">{statusMark(r.server_status).word}</span>: its state may be out of date{/if}</span>{/if}
 						{:else if key === 'address'}
@@ -315,6 +358,7 @@
 					{/snippet}
 				</ResponsiveTable>
 			</div>
+			<p class="pfoot"><a href={projectPath(project)}><span>Open {project}</span></a>{' · '}<a href="/services/environments?project={encodeURIComponent(all[0]?.environment_of || project)}">Environments<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a>{' · '}<a href="/services/previews?project={encodeURIComponent(all[0]?.environment_of || project)}">Previews<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a></p>
 		</details>
 	{/each}
 {/if}
@@ -327,52 +371,10 @@
 		align-items: center;
 		margin: 0 0 1rem;
 	}
-	.search {
-		flex: 1 1 15rem;
-		max-width: 22.5rem;
-		min-height: var(--target);
-		border: 1px solid var(--field);
-		border-radius: 0.625rem;
-		padding: 0 0.75rem;
-		font: inherit;
-		background: var(--surface);
-		color: var(--text);
-	}
-	.chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.375rem;
-		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-	.chip {
-		min-height: var(--target);
-		border-radius: 999px;
-		padding: 0 0.875rem;
-		font-size: 0.8125rem;
-		font-weight: 600;
-		border-color: var(--line-2);
-		color: var(--muted);
-		background: var(--surface);
-	}
-	.chip:hover {
-		border-color: var(--text);
-		color: var(--text);
-	}
-	.chip[aria-pressed='true'] {
-		background: var(--surface-2);
-		color: var(--text);
-		border-color: var(--text);
-	}
-	.chip .n {
-		font-family: var(--mono);
-		font-weight: 500;
-		font-size: 0.75rem;
-	}
 	.tb-r {
 		margin-left: auto;
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.375rem;
 	}
 	.lnk {
@@ -440,6 +442,14 @@
 		font-size: 1rem;
 		font-weight: 700;
 	}
+	.envof {
+		border: 1px solid var(--field);
+		border-radius: 0.375rem;
+		padding: 0 0.5rem;
+		font-size: 0.78rem;
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
 	.pcount {
 		color: var(--muted);
 		font-size: 0.8125rem;
@@ -460,7 +470,9 @@
 		border-radius: 999px;
 		border: 1px solid var(--line-2);
 		color: var(--muted);
-		white-space: nowrap;
+		/* One line, unless large text on a narrow screen leaves no room for it. */
+		max-width: 100%;
+		overflow-wrap: anywhere;
 	}
 	/* A problem keeps its word, its icon and a red border, so a collapsed project never hides it. */
 	.pill.bad {
@@ -471,9 +483,6 @@
 	@media (forced-colors: active) {
 		.pill.bad {
 			border-width: 2px;
-		}
-		.chip[aria-pressed='true'] {
-			border-width: 3px;
 		}
 	}
 	.tw {
@@ -554,5 +563,17 @@
 			-webkit-line-clamp: unset;
 			line-clamp: unset;
 		}
+	}
+	.pfoot {
+		margin: 0;
+		color: var(--muted);
+		font-size: 0.8125rem;
+		padding: 0.25rem 1.25rem;
+		border-top: 1px solid var(--line);
+	}
+	.pfoot a {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
 	}
 </style>

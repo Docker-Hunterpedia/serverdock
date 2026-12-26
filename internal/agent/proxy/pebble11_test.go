@@ -449,7 +449,8 @@ func TestIssuanceOverIPv6Only(t *testing.T) {
 	}
 	s, p := pebbleSite(t, pebbleOpts{}, TLSPart{})
 	name := "v6only.example.com"
-	p.mgmt("add-a", map[string]any{"host": name, "addresses": []string{}})
+	// Without this every name also has an A record (127.0.0.1); add-a takes no empty list.
+	p.mgmt("set-default-ipv4", map[string]any{"ip": ""})
 	p.mgmt("add-aaaa", map[string]any{"host": name, "addresses": []string{"::1"}})
 	s.apply(t, Desired{TLS: pebblePart(p, goodApp(s, name)...)})
 	waitUntil(t, pebbleWait, "a certificate over IPv6", func() bool { return isManaged(s, name) })

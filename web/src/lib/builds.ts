@@ -6,8 +6,8 @@ import type { components } from './api-types';
 import { deployStatusInfo } from './services';
 
 type Schemas = components['schemas'];
-export type BuildItem = Schemas['BuildsListOutput']['builds'][number];
-export type BuildGet = Schemas['BuildsGetOutput'];
+export type BuildItem = Schemas['BuildsListOutput']['builds'][number] & { source?: string };
+export type BuildGet = Schemas['BuildsGetOutput'] & { build: BuildItem };
 export type BuildLog = Schemas['BuildsLogOutput'];
 export type BuildSettings = Schemas['BuildsSettingsGetOutput']['settings'];
 export type GitToken = Schemas['GitTokensListOutput']['tokens'][number];
@@ -32,7 +32,7 @@ export const buildUnfinished = (status: string) => status === 'queued' || status
 
 const TRIGGERS: Record<string, string> = { user: 'Started by you', webhook: 'Webhook', github: 'GitHub push' };
 export const triggerWord = (t: string) => (Object.hasOwn(TRIGGERS, t) ? TRIGGERS[t] : 'Unknown');
-const STAGES: Record<string, string> = { builder: 'starting the builder', precheck: 'checking the git host', build: 'building', load: 'loading the image', deploy: 'queuing the deploy' };
+const STAGES: Record<string, string> = { builder: 'starting the builder', precheck: 'checking the git host', config: 'reading serverdock.toml', build: 'building', load: 'loading the image', deploy: 'queuing the deploy' };
 export const stageWord = (s: string | undefined) => (s && Object.hasOwn(STAGES, s) ? STAGES[s] : undefined);
 /** The short commit id; a build that never got to fetch one has none, which is said, not shown as empty. */
 export const shortCommit = (c: string | undefined) => (c ? c.slice(0, 7) : undefined);

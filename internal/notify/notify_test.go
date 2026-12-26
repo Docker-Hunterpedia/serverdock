@@ -24,6 +24,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 const (
@@ -307,11 +308,7 @@ type rig struct {
 
 func newRig(t *testing.T, s *Sender) *rig {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	buf := &bytes.Buffer{}
 	log := slog.New(slog.NewTextHandler(buf, nil))
 	al, err := audit.New(st, log)
@@ -325,7 +322,7 @@ func newRig(t *testing.T, s *Sender) *rig {
 	reg := actions.New(al, log)
 	ns := &Store{DB: st, Box: box, Sender: s, Log: log, Lookup: func(_ context.Context, host string) ([]netip.Addr, error) {
 		switch host {
-		case "hooks.example.com", "smtp.example.com":
+		case "hooks.example.com", "smtp.example.com", "discord.com", "hooks.slack.com", "push.example.com", "push2.example.com":
 			return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 		case "lan.example.com":
 			return []netip.Addr{netip.MustParseAddr("10.0.0.7")}, nil
@@ -339,7 +336,7 @@ func newRig(t *testing.T, s *Sender) *rig {
 func (g *rig) call(t *testing.T, name string, in any) (any, error) {
 	t.Helper()
 	raw, _ := json.Marshal(in)
-	res, err := g.reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)), name, raw, actions.Options{})
+	res, err := g.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), name, raw, actions.Options{})
 	return res.Out, err
 }
 

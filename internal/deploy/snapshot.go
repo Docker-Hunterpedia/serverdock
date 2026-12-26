@@ -30,6 +30,9 @@ type SnapMount struct {
 	Source   string `json:"source"`
 	Target   string `json:"target"`
 	ReadOnly bool   `json:"read_only,omitempty"`
+	// Part is the hidden part of the Docker name a restore or an upgrade put after a named
+	// volume (service_volumes.part, plan 0042).
+	Part string `json:"part,omitempty"`
 }
 
 // Snapshot is the immutable record of what one deploy runs (data model, schema
@@ -75,6 +78,32 @@ type Snapshot struct {
 	// ImageRef only while it is still FromRef.
 	PinDigest string `json:"pin_digest,omitempty"`
 	FromRef   string `json:"from_ref,omitempty"`
+	// Before and After are the commands around this deploy (plan 0037); a rollback has none.
+	Before *DeployCommand `json:"before_deploy,omitempty"`
+	After  *DeployCommand `json:"after_deploy,omitempty"`
+	// FileVersion and FileVersionID name the service's config files the deploy runs with
+	// (plan 0038); both are zero for a deploy with none. A ServerDock from before them refuses
+	// the unknown field: it never runs the deploy without its files.
+	FileVersion   int   `json:"file_version,omitempty"`
+	FileVersionID int64 `json:"file_version_id,omitempty"`
+	// Switch is set only on the deploy that changes the service's data (a switch, an upgrade or
+	// an undo, plan 0042) and is absent in every other one. A ServerDock from before it refuses
+	// the unknown field.
+	Switch *DataSwitch `json:"switch,omitempty"`
+	// Move is the app_moves row of a deploy that a move makes, on the way there or back (plan
+	// 0046), and absent in every other one. A copy of the snapshot never keeps it.
+	Move int64 `json:"move,omitempty"`
+	// Plan 0043, all absent for one container: the main process's copies, the extra
+	// processes and the static site. A rollback takes today's.
+	Replicas  int         `json:"replicas,omitempty"`
+	Processes []Process   `json:"processes,omitempty"`
+	Static    *StaticSpec `json:"static,omitempty"`
+	// Plan 0044, all absent when not used: the run options, the config file the settings came
+	// from, and leave for a pinned update to move to a new major version (a template's update
+	// of its app, never of a database).
+	Run          *RunOptions `json:"run,omitempty"`
+	ConfigFileID int64       `json:"config_file_id,omitempty"`
+	MajorOK      bool        `json:"major_ok,omitempty"`
 }
 
 func pinDigestShape(d string) bool {
@@ -102,12 +131,32 @@ func (s Snapshot) HasWritableMount() bool {
 
 func (s Snapshot) hasV2Fields() bool {
 	return s.EnvVersion != 0 || s.EnvVersionID != 0 || s.StrategyForced || len(s.Mounts) != 0 ||
-		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != ""
+		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != "" || s.Before != nil || s.After != nil ||
+		s.FileVersion != 0 || s.FileVersionID != 0 || s.Switch != nil || s.Move != 0 ||
+		s.Replicas != 0 || len(s.Processes) != 0 || s.Static != nil ||
+		s.Run != nil || s.ConfigFileID != 0 || s.MajorOK
+}
+
+// gated is the main process's health check as its gate runs it, and as the gate of this
+// version does when it is started again. A gate that waits for a check the service sets
+// lasts at least as long as that check may take to answer (HealthCheck.WaitS); a longer wait
+// the service sets stands. An extra process gets no
+// check of the service's, so its own limit stands.
+func (s Snapshot) gated() SnapHealth {
+	h := s.Health
+	if h.Kind == HealthContainer && s.Run != nil && s.Run.Healthcheck != nil {
+		h.TimeoutS = max(h.TimeoutS, s.Run.Healthcheck.WaitS())
+	}
+	return h
 }
 
 // Settings are the values that decide the job's timeout.
 func (s Snapshot) Settings() jobs.Settings {
-	return jobs.Settings{Strategy: s.Strategy, HealthTimeoutS: s.Health.TimeoutS, DrainS: s.DrainS, StopGraceS: s.StopGraceS}
+	timeout := s.gated().TimeoutS // all containers are asked at once: the longest one counts
+	for _, p := range s.Processes {
+		timeout = max(timeout, p.Health.TimeoutS)
+	}
+	return jobs.Settings{Strategy: s.Strategy, HealthTimeoutS: timeout, DrainS: s.DrainS, StopGraceS: s.StopGraceS, BeforeS: s.Before.seconds(), AfterS: s.After.seconds()}
 }
 
 // Marshal encodes the snapshot. It writes only the current version: a snapshot
@@ -127,6 +176,12 @@ func (s Snapshot) Validate() error {
 		return errors.New("a version 1 snapshot cannot carry env, mounts or limits")
 	}
 	if err := s.validateV2(); err != nil {
+		return err
+	}
+	if s.Replicas == 1 || s.Replicas < 0 {
+		return errors.New("replicas is absent for one copy")
+	}
+	if err := checkShape(s.Replicas, s.Processes, s.Static, s.Mounts, s.Command); err != nil {
 		return err
 	}
 	if _, err := policy.ParseRef(s.ImageRef); err != nil {
@@ -153,8 +208,24 @@ func (s Snapshot) Validate() error {
 			return errors.New("a tcp health check needs a container port")
 		}
 	case "running":
+	case HealthContainer:
+		if s.Health.Path != "" {
+			return errors.New("health.path is for the http kind only")
+		}
 	default:
-		return errors.New("health.kind must be http, tcp or running")
+		return errors.New("health.kind must be http, tcp, running or container")
+	}
+	if s.Run != nil && (s.Run.empty() || s.Static != nil) {
+		return errors.New("run options are absent when empty, and a static site has none")
+	}
+	if err := s.Run.Validate(); err != nil {
+		return fmt.Errorf("run: %w", err)
+	}
+	if s.ConfigFileID < 0 {
+		return errors.New("config_file_id cannot be negative")
+	}
+	if s.MajorOK && s.PinDigest == "" {
+		return errors.New("major_ok is for a pinned update only")
 	}
 	if err := policy.ValidateHealthTimeoutS(s.Health.TimeoutS); err != nil {
 		return err
@@ -205,11 +276,25 @@ func (s Snapshot) Validate() error {
 }
 
 func (s Snapshot) validateV2() error {
+	if s.Move < 0 || s.Move != 0 && s.Switch != nil {
+		return errors.New("move: not a deploy of a move")
+	}
+	if s.Switch != nil {
+		if err := s.Switch.validate(); err != nil {
+			return fmt.Errorf("switch: %w", err)
+		}
+	}
 	if err := policy.ValidateCommand(s.Command); err != nil {
 		return err
 	}
+	if err := errors.Join(s.Before.Validate(), s.After.Validate()); err != nil {
+		return fmt.Errorf("the command around the deploy: %w", err)
+	}
 	if (s.EnvVersion == 0) != (s.EnvVersionID == 0) || s.EnvVersion < 0 || s.EnvVersionID < 0 {
 		return errors.New("env_version and env_version_id are both set or both absent")
+	}
+	if (s.FileVersion == 0) != (s.FileVersionID == 0) || s.FileVersion < 0 || s.FileVersionID < 0 {
+		return errors.New("file_version and file_version_id are both set or both absent")
 	}
 	if len(s.Mounts) > policy.MaxMounts {
 		return fmt.Errorf("at most %d mounts", policy.MaxMounts)
@@ -228,6 +313,9 @@ func (s Snapshot) validateV2() error {
 		}
 		if err != nil {
 			return fmt.Errorf("mounts[%d]: %w", i, err)
+		}
+		if m.Part != "" && (m.Kind != policy.MountVolume || !policy.ValidVolumePart(m.Part)) {
+			return fmt.Errorf("mounts[%d]: not a volume part", i)
 		}
 		if err := policy.ValidateMountTarget(m.Target); err != nil {
 			return fmt.Errorf("mounts[%d].target: %w", i, err)
@@ -301,3 +389,11 @@ func commitHex(c string) bool {
 	}
 	return true
 }
+
+// noCommandsNote is what a plan of a move says of an app that has such commands.
+const noCommandsNote = "the commands before and after a deploy do not run during a move or when going back: it is the same version on copied data"
+
+// withoutCommands is the snapshot of a move and of a way back (plan 0046): the same version of
+// the program on copied data. A command before it would write into volumes that are still to
+// be filled, or change an outside database while the other app serves.
+func (s *Snapshot) withoutCommands() { s.Before, s.After = nil, nil }

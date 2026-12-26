@@ -32,19 +32,21 @@ func dockerFrame(kind byte, p []byte) []byte {
 
 func (f *fakeDocker) putArchive(dir string, body []byte) {
 	tr := tar.NewReader(bytes.NewReader(body))
+	f.putDirs = append(f.putDirs, dir)
 	for {
 		h, err := tr.Next()
 		if err != nil {
 			return
 		}
 		b, _ := io.ReadAll(tr)
+		f.puts = append(f.puts, *h)
 		f.archives[dir+"/"+h.Name] = b
 	}
 }
 
 const s3Secret = "agent-side-S3-secret-sentinel"
 
-func backupRig(t *testing.T) (*rig, *s3test.Fake, BackupArgs) {
+func backupRig(t *testing.T, mods ...func(*Deps)) (*rig, *s3test.Fake, BackupArgs) {
 	t.Helper()
 	bucket := s3test.New()
 	srv := httptest.NewServer(bucket)
@@ -55,11 +57,14 @@ func backupRig(t *testing.T) (*rig, *s3test.Fake, BackupArgs) {
 				return (&net.Dialer{}).DialContext(ctx, n, a)
 			}
 		}
+		for _, m := range mods {
+			m(d)
+		}
 	})
 	c := r.fd.add(&fakeContainer{Name: "sd-shop-db-d1-a1", Labels: ours(nil)})
 	key := bytes.Repeat([]byte{9}, 32)
 	args := BackupArgs{Container: c.ID, Service: 7, Key: "p/serverdock/shop-db/x.sdbk",
-		Target:  S3Target{Endpoint: srv.URL, Region: "us-east-1", Bucket: "b", AccessKey: "AK", SecretKey: s3Secret, PathStyle: true, AllowHTTP: true},
+		Target:  TargetArgs{Kind: TargetS3, S3: Hide(S3Target{Endpoint: srv.URL, Region: "us-east-1", Bucket: "b", AccessKey: "AK", SecretKey: s3Secret, PathStyle: true, AllowHTTP: true})},
 		DataKey: base64.StdEncoding.EncodeToString(key), Wrapped: base64.StdEncoding.EncodeToString([]byte("sealed-by-master-key")),
 		Dump: DumpSpec{Engine: "postgres", Cmd: []string{"pg_dump", "-Fc", "-U", "app", "-d", "app"}, Env: []string{"PGPASSWORD=db-secret-value"}}}
 	return r, bucket, args
@@ -154,6 +159,11 @@ func TestBackupRunRefusals(t *testing.T) {
 	}
 	if len(bucket.Keys()) != 0 {
 		t.Fatalf("an object was left: %v", bucket.Keys())
+	}
+	// A command that was killed says why that usually happens.
+	r.fd.execStderr, r.fd.execCode = "", 137
+	if _, err := r.cl.BackupRun(ctx, args); err == nil || !strings.Contains(err.Error(), "exit 137, killed, probably at its memory limit") {
+		t.Fatalf("%v", err)
 	}
 	// Hostile args are refused before anything runs.
 	for name, mutate := range map[string]func(*BackupArgs){

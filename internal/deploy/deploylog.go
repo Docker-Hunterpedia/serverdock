@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -246,8 +248,9 @@ const maxTailRounds = 4
 // caller to report ("log not kept: <reason>"); nothing here can fail a deploy.
 //
 // There is one file per deploy: a second container of the same deploy (a retried
-// attempt, several previous containers) replaces the first, and the header names the
-// container whose output the file holds.
+// attempt) replaces the first, and the header names the container whose output the
+// file holds. Of the several containers of one attempt the callers keep one
+// (logContainer).
 func (l *DeployLogs) Keep(ctx context.Context, deploy int64, container string) error {
 	return l.KeepWithNote(ctx, deploy, container, "")
 }
@@ -296,6 +299,7 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 	if err != nil {
 		return errors.New("the deploy's stages could not be read")
 	}
+	instance := l.instanceOf(ctx, deploy, container)
 	buf := bufPool.Get().(*[]byte)
 	defer bufPool.Put(buf)
 	// Open the container's log before anything is created: a container that is gone
@@ -337,8 +341,11 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 	// (the number of lines that fitted, halved at most) rather than cut at its end.
 	tail := LogTail
 	missing := ""
-	for round := 0; ; round++ {
-		if round > 0 {
+	// Docker's tail counts pieces of 16 KiB, not lines: a full tail can begin in the middle
+	// of a line, where half a secret would no longer be found (plan 0047).
+	skipFirst := false
+	for round, again := 0, false; ; again = true {
+		if again {
 			src.Close()
 			src = nil // the deferred close must not see a closed or failed stream
 			next, n, err := l.openTail(ctx, container, tail, *buf)
@@ -356,22 +363,32 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		gz.Reset(tmp)
 		cw := &countWriter{w: gz}
 		last := round == maxTailRounds || tail == 1
-		l.writeHead(ctx, cw, rd, h, stages, container, note)
-		fmt.Fprintf(cw, "--- container output (the newest %d lines at most; %d KiB in all) ---\n", tail, LogMaxBytes>>10)
+		l.writeHead(ctx, cw, rd, h, stages, container, instance, note)
+		_, _ = fmt.Fprintf(cw, logOutputHead+" (the newest %d lines at most; %d KiB in all) ---\n", tail, LogMaxBytes>>10)
+		if skipFirst {
+			_, _ = fmt.Fprint(cw, logSkippedNote+"\n")
+		}
 		room := LogMaxBytes - cw.n - cutMarkerRoom
 		if room < int64(first) {
 			return errors.New("the deploy's header is too large")
 		}
 		lc := &lineCounter{w: cw}
 		rw := rd.Writer(lc) // secrets are removed before a byte reaches the file, across chunk boundaries
-		rw.Write((*buf)[:first])
-		n, err := io.CopyBuffer(rw, io.LimitReader(src, room-int64(first)), *buf)
-		n += int64(first)
+		pieces := &pieceCounter{r: io.MultiReader(bytes.NewReader(bytes.Clone((*buf)[:first])), src)}
+		var out io.Reader = pieces
+		if skipFirst {
+			out = &afterFirstLine{r: pieces}
+		}
+		n, err := io.CopyBuffer(rw, struct{ io.Reader }{io.LimitReader(out, room)}, *buf)
 		cut := false
 		if err == nil && n >= room {
 			var one [1]byte
-			m, _ := io.ReadAtLeast(src, one[:], 1)
+			m, _ := io.ReadAtLeast(out, one[:], 1)
 			cut = m > 0
+		}
+		if err == nil && !cut && !skipFirst && pieces.count() >= tail {
+			skipFirst = true // read once more: it shows only now that the tail was full
+			continue
 		}
 		if err == nil {
 			// The source was cut at the cap: what the writer holds back may be the start
@@ -392,6 +409,8 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 		if cut && !last {
 			// Ask again for as many lines as fitted, at most half of this round's.
 			tail = max(1, min(lc.lines, tail/2))
+			skipFirst = skipFirst || lc.lines > 1 // fewer lines than there are: a full tail
+			round++
 			continue
 		}
 		if cut {
@@ -423,6 +442,74 @@ func (l *DeployLogs) KeepWithNote(ctx context.Context, deploy int64, container, 
 	}
 	ok = true
 	return nil
+}
+
+// The heading of the container's output in a kept log, and the line after it that says its
+// first line is already left out.
+const (
+	logOutputHead  = "--- container output"
+	logSkippedNote = "--- the first of these lines is left out: it can be the end of a longer one ---"
+)
+
+// withoutFirstOutput leaves out the first line of the output in a kept log that does not say
+// it was left out when it was kept: a log kept before ServerDock did that can begin with the
+// second half of a cut line (plan 0047). dropped is that line, "" for none.
+func withoutFirstOutput(lines []string) (kept []string, dropped string) {
+	for i, line := range lines {
+		if !strings.HasPrefix(line, logOutputHead) {
+			continue
+		}
+		if i+1 >= len(lines) || lines[i+1] == logSkippedNote {
+			break
+		}
+		first := lines[i+1]
+		return slices.Delete(lines, i+1, i+2), first
+	}
+	return lines, ""
+}
+
+// pieceCounter counts the entries of Docker's log in what is read through it.
+type pieceCounter struct {
+	r         io.Reader
+	done, cur int // the pieces of the ended lines; the bytes of the line that has not ended
+}
+
+func (c *pieceCounter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	for b := p[:n]; len(b) > 0; {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			c.cur += len(b)
+			break
+		}
+		c.done += (c.cur + i + 1 + dockerPartial - 1) / dockerPartial
+		c.cur, b = 0, b[i+1:]
+	}
+	return n, err
+}
+
+func (c *pieceCounter) count() int { return c.done + (c.cur+dockerPartial-1)/dockerPartial }
+
+// afterFirstLine gives what follows the first line break of r.
+type afterFirstLine struct {
+	r    io.Reader
+	past bool
+}
+
+func (a *afterFirstLine) Read(p []byte) (int, error) {
+	for {
+		n, err := a.r.Read(p)
+		if a.past {
+			return n, err
+		}
+		if i := bytes.IndexByte(p[:n], '\n'); i >= 0 {
+			a.past = true
+			return copy(p, p[i+1:n]), err
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
 }
 
 // openTail asks the agent for the newest tail lines of the container's output and
@@ -518,7 +605,42 @@ func (l *DeployLogs) stageLines(ctx context.Context, deploy int64) ([]string, er
 	return out, rows.Err()
 }
 
-func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, rd *redact.Redactor, h deployHead, stages []string, container, note string) {
+// containerInspector is what of the log source can say which container an id is.
+type containerInspector interface {
+	ContainerInspect(ctx context.Context, id string) (agentops.ContainerState, error)
+}
+
+// instanceOf is which container of a version of several this one is ("web.2"), "" for a
+// version with one and whenever it cannot be told: the header then has the id alone.
+func (l *DeployLogs) instanceOf(ctx context.Context, deploy int64, container string) string {
+	wanted, err := versionInstances(ctx, l.DB.R, deploy)
+	if err != nil || len(wanted) < 2 {
+		return ""
+	}
+	var from containerInspector
+	if ls, ok := ctx.Value(leaseKey{}).(*Lease); ok && ls != nil && ls.caller != nil {
+		from = ls.Ops
+	} else if i, ok := l.Src.(containerInspector); ok {
+		from = i
+	}
+	if from == nil {
+		return ""
+	}
+	ictx, cancel := context.WithTimeout(ctx, runtimeInspectTimeout)
+	defer cancel()
+	st, err := from.ContainerInspect(ictx, container)
+	if err != nil {
+		return ""
+	}
+	for _, w := range wanted {
+		if w.ip == st.ConfiguredIP {
+			return w.label()
+		}
+	}
+	return ""
+}
+
+func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, rd *redact.Redactor, h deployHead, stages []string, container, instance, note string) {
 	// Clean first, then redact, then cut: a secret with a control character inside
 	// would otherwise be rebuilt by the clean, and a cut first could split one.
 	c := func(s string) string { return cleanRedactCut(rd, s, 300) }
@@ -534,7 +656,11 @@ func (l *DeployLogs) writeHead(_ context.Context, w io.Writer, rd *redact.Redact
 	if h.reason.Valid {
 		fmt.Fprintf(w, "reason: %s %s\n", c(h.code.String), c(h.reason.String))
 	}
-	fmt.Fprintf(w, "container: %s\n", c(container[:min(len(container), 12)]))
+	who := c(container[:min(len(container), 12)])
+	if instance != "" {
+		who += " (" + c(instance) + ")"
+	}
+	fmt.Fprintf(w, "container: %s\n", who)
 	if note != "" {
 		fmt.Fprintf(w, "this attempt: %s\n", c(note))
 	}
@@ -602,6 +728,13 @@ func (l *DeployLogs) ReadRedacted(ctx context.Context, service, deploy int64) (s
 		}
 		return rd, nil
 	})
+}
+
+// readWith is ReadRedacted with the caller's redactor, which holds all that the deploy's own
+// does: one redactor from the start, so that no part of a longer secret is left by a
+// shorter one.
+func (l *DeployLogs) readWith(service, deploy int64, rd *redact.Redactor) (string, bool, error) {
+	return l.read(service, deploy, func() (*redact.Redactor, error) { return rd, nil })
 }
 
 func (l *DeployLogs) read(service, deploy int64, getRD func() (*redact.Redactor, error)) (text string, truncated bool, err error) {

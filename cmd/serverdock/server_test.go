@@ -18,6 +18,10 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
+// startWait bounds a start or a stop in a test. A start takes about 3 s of CPU time under
+// the race detector, so on a busy machine 10 s were not enough; no test measures it.
+const startWait = 60 * time.Second
+
 func startServer(t *testing.T, cfg serverConfig) (serverAddrs, func() error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -32,7 +36,7 @@ func startServer(t *testing.T, cfg serverConfig) (serverAddrs, func() error) {
 			select {
 			case err := <-done:
 				return err
-			case <-time.After(10 * time.Second):
+			case <-time.After(startWait):
 				t.Fatal("server did not stop")
 				return nil
 			}
@@ -40,7 +44,7 @@ func startServer(t *testing.T, cfg serverConfig) (serverAddrs, func() error) {
 	case err := <-done:
 		cancel()
 		t.Fatalf("server exited early: %v", err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(startWait):
 		cancel()
 		t.Fatal("server not ready")
 	}
@@ -453,7 +457,7 @@ func TestServerStartsWithOldTokenFlagAndWarns(t *testing.T) {
 	case <-ready:
 	case err := <-done:
 		t.Fatalf("the server did not start: %v", err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(startWait):
 		t.Fatal("not ready")
 	}
 	cancel()
@@ -500,7 +504,7 @@ func TestNoAgentTokenFileIsGenerated(t *testing.T) {
 	case <-ready:
 	case err := <-done:
 		t.Fatal(err)
-	case <-time.After(10 * time.Second):
+	case <-time.After(startWait):
 		t.Fatal("not ready")
 	}
 	cancel()

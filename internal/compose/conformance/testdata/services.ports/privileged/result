@@ -1,0 +1,2 @@
+suggested
+services.web.ports: not opened: TCP 22 to container port 22: ports below 1024 cannot be opened for an app; the web address still serves it through a domain

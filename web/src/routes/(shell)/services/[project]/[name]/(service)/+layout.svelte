@@ -1,33 +1,51 @@
 <script lang="ts">
+	import { builtHere, NO_BUILD } from '../../../../../../lib/versions';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
-	import { afterNavigate, beforeNavigate } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { bar } from '../../../../../../lib/bar.svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
+	import { screen } from '../../../../../../lib/screen.svelte';
+	import SideMenu from '../../../../../../lib/SideMenu.svelte';
+	import SubPages from '../../../../../../lib/SubPages.svelte';
+	import { partOf, partsOf } from '../../../../../../lib/servicesettings';
+	import EnvironmentSwitcher from '../../../../../../lib/EnvironmentSwitcher.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
+	import PreviewLine from '../../../../../../lib/PreviewLine.svelte';
+	import { previewNumber } from '../../../../../../lib/previews';
+	import MoreMenu, { type MoreItem } from '../../../../../../lib/MoreMenu.svelte';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
-	import { ApiError, runAction } from '../../../../../../lib/api';
+	import RestoreHold from '../../../../../../lib/RestoreHold.svelte';
+	import { partlyBack, summary } from '../../../../../../lib/processes';
+	import { ApiError, Cancelled, changedSince, runAction, withStepUp } from '../../../../../../lib/api';
+	import { projectPath } from '../../../../../../lib/nav';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
+		DATABASE_OPEN,
+		DATABASE_UNCHECKED,
 		SEC6_DOCS_URL,
 		breakable,
+		isKept,
 		appAddress,
 		healthText,
 		mutationMessage,
+		notDone,
 		pendingText,
 		repositoryOf,
 		servicePath,
 		sharesPanelText,
 		strategyConsequence,
 		strategyWord,
-		type QueuedDeploy
+		type QueuedDeploy,
+		type Service
 	} from '../../../../../../lib/services';
 	import { absolute } from '../../../../../../lib/time';
 	import { METRICS_TEXT, getServer, refusalText, serverPath } from '../../../../../../lib/servers';
+	import { FOLDER_REASON, isAdmin, usesServerFolder } from '../../../../../../lib/me.svelte';
 	import { COMPOSE_APPLIED_URL } from '../../../../../../lib/databases';
 	import { cpu, execCommand, mem, psCommand, roleWord, safeName, uptime } from '../../../../../../lib/runtime';
 
@@ -38,8 +56,9 @@
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
+	let restoreHold: RestoreHold | undefined = $state();
 	ctx.focusAlert = () => alerts?.focus();
-
+	ctx.redeploy = () => void redeploy();
 	// Loaded when another service is opened and by Refresh; no polling. Moving between
 	// Deploys and Settings keeps the same service, so it asks nothing.
 	let loadedRef = '';
@@ -52,6 +71,7 @@
 			ctx.project = p;
 			ctx.name = n;
 			ctx.service = undefined;
+			ctx.restartQueued = false;
 			ctx.runtime = undefined;
 			ctx.runtimeFailed = false;
 			ctx.deploys = undefined;
@@ -67,6 +87,7 @@
 	beforeNavigate(() => {
 		confirmDialog?.close();
 		formDialog?.close();
+		restoreHold?.close();
 	});
 	// Moving between the sub-pages puts focus on the new section's heading (and #port on the port section).
 	afterNavigate(async (nav) => {
@@ -77,7 +98,8 @@
 		if (!wantPort && !(same && inGroup(nav.from?.route.id) && inGroup(nav.to.route.id))) return;
 		await tick();
 		await tick();
-		const target = wantPort ? document.getElementById('h-port') : document.querySelector<HTMLElement>('main [data-subpage]');
+		const target = wantPort ? document.getElementById('h-port') : [...document.querySelectorAll<HTMLElement>('main [data-subpage], main [data-part] > section > h2')].find((h) => h.offsetParent); // the parts of Settings that are not open are there, hidden
+		if (target) target.tabIndex = -1;
 		target?.focus();
 	});
 
@@ -87,43 +109,103 @@
 	}
 
 	const svc = $derived(ctx.service);
+	// Plain values, so that a service read again does not make the preview's line read its own again.
+	const previewBase = $derived(svc?.environment_of);
+	const previewNo = $derived(previewNumber(svc?.environment));
 	// The phone top bar names the service and shows its state (it is the page's context when the h1 has scrolled away).
 	// Plan 0016 step 12; commit 59774ed dropped this effect by mistake, so the bar said only "ServerDock" on service pages.
 	$effect(() => {
 		bar.title = ctx.notFound ? '' : `${ctx.project}/${ctx.name}`;
 		bar.state = ctx.notFound ? '' : (svc?.state ?? '');
+		bar.instances = ctx.notFound ? undefined : svc?.instances;
 		return () => {
 			bar.title = '';
 			bar.state = '';
+			bar.instances = undefined;
 		};
 	});
 	const live = $derived(ctx.live);
+	// Moved to another server (plan 0046): nothing is deployed or restarted here.
+	const moved = $derived(svc?.state === 'moved');
+	async function heldDone(message: string) {
+		await ctx.load(false);
+		ctx.say(message);
+		await tick();
+		alerts?.focusStatus();
+	}
 	const pending = $derived(pendingText(svc?.pending_changes));
 	// One list for the tabs, the title and the current mark: the last part of the route id names the section.
 	const SECTIONS = [
 		['', 'General'],
 		['deploys', 'Deploys'],
+		['builds', 'Builds'],
 		['logs', 'Logs'],
+		['requests', 'Requests'],
+		['terminal', 'Terminal'],
 		['environment', 'Environment'],
 		['domains', 'Domains'],
-		['builds', 'Builds'],
-		['settings', 'Settings']
+		['protection', 'Protection'],
+		['settings', 'Settings'],
+		['jobs', 'Jobs']
 	];
+	// Six tabs; what belongs together is in one of them, as pages of its own with their own address.
+	const TABS = [[''], ['deploys', 'builds'], ['logs', 'requests', 'terminal'], ['environment'], ['domains', 'protection'], ['settings', 'jobs']];
+	// An app that is only kept has its history and Delete; the other tabs are not there.
+	const KEPT_TABS = ['', 'deploys', 'settings'];
+	// Settings holds nothing a member may use.
+	// A static site has no output to follow; only one built from an image can have commands around a deploy.
+	const sections = $derived(SECTIONS.filter(([key]) => (!kept || KEPT_TABS.includes(key)) && ((key !== 'settings' && key !== 'terminal') || isAdmin()) && !(svc?.static && (key === 'logs' || key === 'terminal' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
+	const sectionHref = (key: string) => (svc ? servicePath(svc) : '') + (key && `/${key}`);
+	const tabs = $derived(TABS.map((t) => sections.filter(([k]) => t.includes(k))).filter((t) => t.length > 0));
+	// What is done less often, behind the "⋯" button: each has a page of its own.
+	const more = $derived.by(() => {
+		if (!svc || !isAdmin()) return [];
+		const has = (k: string) => sections.some(([key]) => key === k);
+		const out: MoreItem[] = [];
+		if (svc.database) out.push({ href: `/databases/${ctx.ref}`, label: 'Database page', icon: 'databases' });
+		if (has('terminal')) out.push({ href: sectionHref('terminal'), label: 'Open a terminal', icon: 'monitor' });
+		if (has('jobs')) out.push({ href: sectionHref('jobs'), label: 'Jobs and commands', icon: 'list' });
+		if (!kept && !svc.database) out.push({ href: sectionHref('move'), label: 'Move to another server', icon: 'refresh' });
+		out.push({ href: `${sectionHref('settings')}?part=delete`, label: 'Delete service', icon: 'archive', danger: true });
+		return out;
+	});
+	const inTab = $derived(tabs.find((t) => t.some(([k]) => k === section)));
+	/** A member beside a folder of the server: only Redeploy and Restart (plan 0039). */
+	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 	const section = $derived(page.route.id?.split('/(service)')[1]?.slice(1) ?? '');
+	const kept = $derived(isKept(svc));
+	/** Settings has its parts, and the jobs, in a list beside the page. A member has only the jobs, so no list. */
+	const setItems = $derived(
+		(section === 'settings' || section === 'jobs') && isAdmin() && !kept
+			? [...partsOf(svc).map((p) => ({ ...p, href: `${sectionHref('settings')}?part=${p.id}` })), ...(sections.some(([k]) => k === 'jobs') ? [{ href: sectionHref('jobs'), label: 'Jobs and commands', icon: 'list' as const }] : [])]
+			: undefined
+	);
 	const sectionTitle = $derived(SECTIONS.find(([k]) => k === section)?.[1] ?? 'General');
+	const goneHere = $derived(kept && !KEPT_TABS.includes(section));
+	$effect(() => {
+		if (goneHere && svc) void goto(servicePath(svc), { replace: true, state: { gone: sectionTitle } });
+	});
+	/** The name of the page that was asked for and is not there. */
+	const gone = $derived(!section && kept ? (page.state as { gone?: string }).gone : undefined);
+	let goneNote: HTMLElement | undefined = $state();
+	$effect(() => {
+		if (gone) void tick().then(() => goneNote?.focus());
+	});
 	const noLive = 'The service has no live version yet. Deploy it first.';
 	// A service on another server: while its server is not connected, deploys and changes are refused. The reason is visible text.
 	const remote = $derived(!!svc && !!svc.server && svc.server !== 'local');
 	const refusal = $derived(remote && svc ? refusalText(svc.server, svc.server_status) : '');
 	let lastSeen: string | undefined = $state();
 	$effect(() => {
-		const server = remote && refusal ? svc?.server : undefined;
+		const server = remote && refusal && isAdmin() ? svc?.server : undefined;
 		lastSeen = undefined;
 		if (!server) return;
 		const c = new AbortController();
 		getServer(server, c.signal).then((d) => (lastSeen = d.last_seen_at), () => {});
 		return () => c.abort();
 	});
+
+	const consequence = (s: Service) => (s.static ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(s.effective_strategy ?? s.strategy));
 
 	/** Runs one action: the label is spoken while it runs; the result is said only if this service is still the page. */
 	async function act<T>(ref: string, label: string, fn: () => Promise<T>, done: (out: T) => string) {
@@ -150,7 +232,7 @@
 			title: `Build and deploy ${ref}?`,
 			lines: [
 				`Builds the newest commit of ${cur.git?.branch} from ${cur.git?.repo_url}, then deploys it when the build succeeds. The build runs in the background; its log is on the Builds tab.`,
-				strategyConsequence(cur.strategy)
+				consequence(cur)
 			],
 			confirm: 'Build and deploy'
 		});
@@ -158,7 +240,7 @@
 		const end = ctx.begin('Build request sent, waiting for the answer…');
 		if (!end) return;
 		try {
-			const out = await runAction<{ build: number; status: string }>('builds.start', { service: ref });
+			const out = await withStepUp(() => runAction<{ build: number; status: string }>('builds.start', { service: ref }), `to build and deploy ${ref}`, 'Build and deploy');
 			if (ctx.ref === ref) {
 				await ctx.load(false);
 				ctx.say(out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}. See the Builds tab.` : `Build #${out.build} queued. It builds, then deploys. See the Builds tab for its log.`);
@@ -170,8 +252,35 @@
 		}
 	}
 
+	/** An app built here from an uploaded folder has no tag to choose and nothing to pull: Deploy runs the newest upload's image again. */
+	async function deployUpload() {
+		if (!svc || !ctx.idle()) return;
+		if (svc.image_ref === NO_BUILD) return ctx.say("Nothing to deploy: no upload has built yet. Run serverdock up in the app's folder.");
+		const ref = ctx.ref;
+		const ok = await confirmDialog?.ask({
+			title: `Deploy ${ref}?`,
+			lines: [`Runs the image of the newest upload that built. Nothing is pulled. To deploy new code, run serverdock up again in the app's folder.`, strategyConsequence(svc.effective_strategy ?? svc.strategy)],
+			confirm: 'Deploy'
+		});
+		if (!ok || ctx.ref !== ref) return;
+		const end = ctx.begin('Deploy request sent, waiting for the answer…');
+		if (!end) return;
+		try {
+			const out = await runAction<QueuedDeploy>('services.deploy', { service: ref });
+			if (ctx.ref === ref) {
+				await ctx.load(false);
+				ctx.say(queuedMessage('Deploy', out));
+			}
+		} catch (e) {
+			if (ctx.ref === ref) await ctx.fail(e);
+		} finally {
+			end();
+		}
+	}
+
 	async function deploy() {
 		if (svc?.git) return buildAndDeploy();
+		if (builtHere(svc?.image_ref)) return deployUpload();
 		if (!svc || !ctx.idle()) return;
 		const ref = ctx.ref; // what the dialog was opened for, whatever the page shows later
 		const cur = svc;
@@ -183,7 +292,7 @@
 				lines: [
 					`Starts a new deploy of ${ref}. It pulls the image below again, so a moving tag such as latest may bring a newer version.`,
 					`The repository stays ${repo}. Change only the tag or digest here; to use another repository, use Settings.`,
-					strategyConsequence(cur.strategy)
+					consequence(cur)
 				],
 				label: 'Tag or digest',
 				hint: `For example ${repo}:1.2 or ${repo}@sha256:…`,
@@ -196,13 +305,17 @@
 				const end = ctx.begin('Deploy request sent, waiting for the answer…');
 				if (!end) return 'Another action on this service is still running. Wait for it to finish, then try again.';
 				try {
-					const out = await runAction<QueuedDeploy>('services.deploy', { service: ref, ...(image !== cur.image_ref ? { image_ref: image } : {}) });
+					const out = await withStepUp(() => runAction<QueuedDeploy>('services.deploy', { service: ref, ...(image !== cur.image_ref ? { image_ref: image } : {}) }), `to deploy another image of ${ref}`, 'Deploy');
 					if (ctx.ref === ref) {
 						await ctx.load(false);
 						ctx.say(queuedMessage('Deploy', out));
 					}
 					return undefined;
 				} catch (e) {
+					if (e instanceof Cancelled) {
+						ctx.status = '';
+						return { note: 'No code was entered, so nothing was deployed.' };
+					}
 					if (!(e instanceof ApiError) || e.status === 401) {
 						if (ctx.ref === ref) await ctx.fail(e);
 						return undefined;
@@ -210,7 +323,7 @@
 					const msg = mutationMessage(e);
 					if (!closed) ctx.status = ''; // the dialog shows the refusal; the page must not keep saying "waiting"
 					// With the dialog gone, the page's alert says it; with it open, it shows in the dialog and keeps the typed text.
-					if (closed && ctx.ref === ref) await ctx.alert(`The deploy was not queued: ${msg}`);
+					if (closed && ctx.ref === ref) await ctx.alert(notDone('The deploy was not queued: ', e));
 					return msg;
 				} finally {
 					end();
@@ -220,7 +333,7 @@
 		void asked?.then(() => (closed = true));
 	}
 
-	async function redeploy() {
+	async function redeploy(why?: string) {
 		if (!svc || !live || !ctx.idle()) return;
 		const ref = ctx.ref;
 		const cur = svc;
@@ -228,27 +341,52 @@
 		const ok = await confirmDialog?.ask({
 			title: `Redeploy ${ref}?`,
 			lines: [
-				`Starts a new deploy that reuses the exact image of live deploy #${l.number} (${l.image_ref}) with its settings, in a fresh container. Nothing is pulled again.`,
-				strategyConsequence(cur.strategy)
+				...(why ? [why] : []),
+				`Starts a new deploy that reuses the exact image of live deploy #${l.number} (${l.image_ref}) with its settings${cur.static ? '' : ', in a fresh container'}. Nothing is pulled again.`,
+				consequence(cur)
 			],
 			confirm: 'Redeploy'
 		});
-		if (ok && ctx.ref === ref) await act(ref, 'Redeploying…', () => runAction<QueuedDeploy>('services.redeploy', { service: ref }), (q) => queuedMessage('Redeploy', q));
+		if (!ok || ctx.ref !== ref) return;
+		let stale = '';
+		const send = () =>
+			runAction<QueuedDeploy>('services.redeploy', { service: ref, deploy: l.number }).catch((e) => {
+				stale = changedSince(e);
+				throw e;
+			});
+		await act(ref, 'Redeploying…', send, (q) => queuedMessage('Redeploy', q));
+		if (!stale || ctx.ref !== ref) return;
+		await ctx.load(false);
+		if (ctx.ref === ref) await redeploy(stale);
 	}
 
 	async function restart() {
 		if (!svc || !live || !ctx.idle()) return;
 		const ref = ctx.ref;
+		const list = svc.instances;
+		const estimate = svc.restart_estimate_s;
+		const spare = !!list && summary(list).webCopies > 1;
 		const ok = await confirmDialog?.ask({
 			title: `Restart ${ref}?`,
-			lines: [
-				`The app is down while its container restarts: expect a short outage until the health check passes again. The address stays the same.`,
-				'To switch to a fresh container without an outage, use Redeploy instead (blue-green services only).'
-			],
+			lines: list?.length
+				? [
+						`Restarts one container at a time${estimate ? `, about ${estimate} seconds` : ''}. Takes longer with several copies: each one finishes its requests first.`,
+						spare
+							? 'Visitors are served by the other copies meanwhile. Other apps that call this one by its service name can still reach a copy that is restarting.'
+							: 'There is one copy of web, so the app is down while that one restarts. The address stays the same.'
+					]
+				: [
+						`The app is down while its container restarts: expect a short outage until the health check passes again. The address stays the same.`,
+						'To switch to a fresh container without an outage, use Redeploy instead (blue-green services only).'
+					],
 			confirm: 'Restart now'
 		});
 		if (ok && ctx.ref === ref)
-			await act(ref, 'Restarting…', () => runAction<{ status: string }>('services.restart', { service: ref }), () => `Restart queued. The app is briefly down while it restarts. It runs in the background: use Refresh to see how it goes.`);
+			await act(ref, 'Restarting…', async () => {
+				const out = await runAction<{ status: string }>('services.restart', { service: ref });
+				ctx.restartQueued = true;
+				return out;
+			}, () => (list?.length ? 'Restart queued. The containers restart one at a time. It runs in the background: use Refresh to see how far it is.' : `Restart queued. The app is briefly down while it restarts. It runs in the background: use Refresh to see how it goes.`));
 	}
 </script>
 
@@ -265,16 +403,19 @@
 	<p><a class="button" href="/services">Back to Services</a></p>
 {:else}
 	<nav aria-label="Breadcrumb">
-		<ol class="crumbs" role="list">
-			<li><a href="/services">Services</a></li>
-			<li>{ctx.project}</li>
+		<ol class="crumbs onbar" role="list">
+			<li><a href="/">Projects</a></li>
+			<li><a href={projectPath(ctx.project)}>{ctx.project}{#if svc?.environment_of}{' '}({svc.environment} of {svc.environment_of}){/if}</a></li>
 			<li><span aria-current="page">{ctx.name}</span></li>
 		</ol>
 	</nav>
 	<div class="head">
 		<div>
-			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} />{/if}</PageHeading>
-			{#if svc}<p class="sub">{svc.git ? 'Git build' : 'Docker image'} · {strategyWord(svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on <a href={serverPath(svc.server)}>{svc.server}</a></span>{/if}</p>{/if}
+			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
+			<div class="subline">
+				{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.effective_strategy ?? svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
+				{#if svc && !previewNo && !screen.wide}<EnvironmentSwitcher project={ctx.project} app={ctx.name} current={svc.environment ?? ''} />{/if}
+			</div>
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {
@@ -282,17 +423,30 @@
 				void ctx.load(true);
 				ctx.extraRefresh?.();
 			}} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
-			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Restart</button>
-			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
-			<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}>Deploy</button>
+			{#if !svc?.static && !ctx.noStart}
+				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Restart</button>
+			{/if}
+			{#if !ctx.noStart}
+				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
+			{/if}
+			{#if !folder && !ctx.noStart}
+				<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}>Deploy</button>
+			{/if}
+			<MoreMenu label="More for {ctx.ref}" items={more} />
 		</div>
 	</div>
+	{#if previewBase && previewNo}
+		<PreviewLine base={previewBase} number={previewNo} project={ctx.project} />
+	{/if}
 	{#if svc && refusal}
 		<div class="banner" data-testid="server-banner">
-			<p id="server-refusal"><StatusIcon name={svc.server_status === 'instance_changed' ? 'error' : 'warn'} /> <span id="server-refusal-text">{refusal}</span> The state shown below is what ServerDock last knew{lastSeen ? `: ${svc.server} was last seen ${absolute(lastSeen)}` : ''}, not what is running now. <a href={serverPath(svc.server)}>See {svc.server}</a></p>
+			<p id="server-refusal"><StatusIcon name={svc.server_status === 'instance_changed' ? 'error' : 'warn'} /> <span id="server-refusal-text">{refusal}</span> The state shown below is what ServerDock last knew{lastSeen ? `: ${svc.server} was last seen ${absolute(lastSeen)}` : ''}, not what is running now.{#if isAdmin()}{' '}<a href={serverPath(svc.server)}>See {svc.server}</a>{/if}</p>
 		</div>
 	{/if}
-	{#if svc && !live}<p id="no-live" class="hint">Redeploy and Restart need a live version. {noLive}</p>{/if}
+	{#if folder}<p class="hint" data-testid="folder-reason">{FOLDER_REASON}</p>{/if}
+	{#if moved}<p class="banner" data-testid="moved"><StatusIcon name="info" /> This app was moved to another server, so it cannot be deployed or restarted here. {remote ? svc?.server : 'This server'} keeps its data, variables and files.</p>{/if}
+	{#if svc?.move_left}<p class="banner" data-testid="move-left"><StatusIcon name="info" /> This app is {svc.move_left}.</p>{/if}
+	{#if svc && !live && !ctx.noStart}<p id="no-live" class="hint">{svc.static ? 'Redeploy needs' : 'Redeploy and Restart need'} a live version. {noLive}</p>{/if}
 
 	<Alerts error={ctx.error} links={ctx.links} status={ctx.status} bind:this={alerts} />
 
@@ -308,14 +462,31 @@
 			<p class="note" data-testid="status-unknown"><span aria-hidden="true">◌</span> Status unknown: could not load this service again. What is shown below may be out of date. Use Refresh to try again.</p>
 		{/if}
 		{#if !ctx.loadError}
+		{#if svc.restore_held}<RestoreHold bind:this={restoreHold} refs={[svc.service]} done={heldDone} failed={(e) => ctx.fail(e)} />{/if}
+		{#if svc.restore_held && svc.move_id && isAdmin()}<p><a href="/moves/{svc.move_id}">See the move of this app</a></p>{/if}
+		{#if svc.database_open}
+			<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
+		{:else if svc.database_unchecked}
+			<div class="banner" data-testid="database-unchecked"><p><StatusIcon name="warn" /> {DATABASE_UNCHECKED}</p></div>
+		{/if}
+		{#if svc.refused_push}
+			<div class="banner" data-testid="refused-push"><p><StatusIcon name="warn" /> A push from {absolute(svc.refused_push.at)} was not deployed{#if svc.refused_push.commit}{' '}(commit <code>{svc.refused_push.commit.slice(0, 7)}</code>){/if}{#if svc.refused_push.reason === 'held'}{' '}because the app was waiting after a restore of the server{:else if svc.refused_push.reason === 'moved'}{' '}because the app was being moved{/if}.{#if String(svc.state) !== 'moved'}{#if !svc.git}{' '}{svc.refused_push.reason === 'held' ? 'Redeploy the app first if it still waits, then run the CI job again to deploy it.' : 'Run the CI job again to deploy it.'}{:else if !folder}{' '}<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={ctx.busy || refusal ? 'true' : undefined}>Deploy<span class="sr"> what was pushed</span></button>{/if}{/if}</p></div>
+		{/if}
+		{#if svc.needs_attention === 'site_files_missing'}
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> The site’s files are missing. ServerDock tries to publish them again by itself. {#if !ctx.noStart}<button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy the site</button>{/if}</p></div>
+		{/if}
+		{#if svc.restart}
+			<p class="banner" data-testid="restart-progress"><StatusIcon name="info" /> Restarting one container at a time: container {svc.restart.container} of {svc.restart.of}. Use Refresh to see how far it is.</p>
+		{/if}
 		{#if svc.needs_attention === 'versions_kept'}
-			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> Two versions of this service may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A deploy or an upgrade was left unfinished: two versions may be running, or a database helper could not be removed. ServerDock settles this by itself; try again once the service has settled.</p></div>
 		{:else if svc.needs_attention === 'previous_version_down'}
-			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> A stop-first deploy failed and the previous version did not come back. Deploy again or roll back to a version that was live.</p></div>
+			{@const partly = partlyBack(svc.instances)}
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name={partly ? 'warn' : 'error'} /> {partly ?? 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back to a version that was live.'}</p></div>
 		{:else if svc.needs_attention === 'delete_confirm_again'}
-			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service needed a fresh confirmation and did not run. Nothing was deleted and the service was left as it was. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. Open Settings and use Delete again.</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service needed a fresh confirmation and did not run. Nothing was deleted and the service was left as it was. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. {isAdmin() ? 'Open Settings and use Delete again.' : 'An administrator has to delete it again.'}</p></div>
 		{:else if svc.needs_attention === 'delete_interrupted'}
-			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service did not finish. Open Settings and delete it again to finish it.</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service did not finish. {isAdmin() ? 'Open Settings and delete it again to finish it.' : 'An administrator has to delete it again to finish it.'}</p></div>
 		{/if}
 
 		{/if}
@@ -323,15 +494,43 @@
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions (only keeps the focused tab inside the strip; the links are the controls) -->
 		<nav aria-label="Service sections" class="tabstrip" onfocusin={showTab}>
 			<ul role="list">
-				{#each SECTIONS as [key, label] (key)}
-					<li><a href="{servicePath(svc)}{key && `/${key}`}" aria-current={section === key ? 'page' : undefined}>{label}</a></li>
+				{#each tabs as t (t[0][0])}
+					<li><a href={sectionHref(t[0][0])} aria-current={t !== inTab ? undefined : t.length === 1 ? 'page' : 'true'}>{t[0][1]}</a></li>
 				{/each}
 			</ul>
 		</nav>
+		{#if inTab && inTab.length > 1 && !setItems}<SubPages section={inTab[0][1]} pills items={inTab.map(([key, label]) => ({ href: sectionHref(key), label }))} current={sectionHref(section)} />{/if}
+
+		{#if gone}<p class="banner" tabindex="-1" bind:this={goneNote} data-subpage data-testid="kept-gone"><StatusIcon name="info" /> The {gone} page is not there for this app: {moved ? 'it was moved to another server' : 'a move that failed left it behind'}, so only its deploy history{isAdmin() ? ' and Delete are' : ' is'} left.</p>{/if}
+
+		{#if svc.maintenance && !kept}<p class="banner" data-testid="maintenance-on"><StatusIcon name="warn" /> The maintenance page is on: visitors see it instead of the app. <a href="{servicePath(svc)}/domains#maint-title">Change it</a></p>{/if}
 
 		<!-- On every tab: Environment and Settings are where a change is saved. -->
-		{#if pending}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
+		{#if pending && !kept}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 
-		{@render children()}
+		<div class:split={!!setItems}>
+			<div class:two={!!setItems}>
+				{#if setItems}<SideMenu label="Settings of {ctx.name}" items={setItems} current={section === 'jobs' ? sectionHref('jobs') : `${sectionHref('settings')}?part=${partOf(page.url, partsOf(svc))}`} />{/if}
+				<div class="pagebody">{#if !goneHere}{@render children()}{/if}</div>
+			</div>
+		</div>
 	{/if}
 {/if}
+
+<style>
+	.pagebody {
+		min-width: 0;
+	}
+	.split {
+		container-type: inline-size;
+	}
+	@media (min-width: 56.25rem) {
+		@container (min-width: 35rem) {
+			.two {
+				display: grid;
+				grid-template-columns: 13rem minmax(0, 1fr);
+				gap: 2rem;
+			}
+		}
+	}
+</style>

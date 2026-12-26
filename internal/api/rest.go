@@ -40,7 +40,11 @@ func (s *Server) restRoutes() []Route {
 	}
 }
 
-func (s *Server) openapi(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) openapi(w http.ResponseWriter, r *http.Request) {
+	if PrincipalFrom(r.Context()).Token.UploadOnly {
+		WriteError(w, http.StatusForbidden, "denied", "this token may only upload to one app")
+		return
+	}
 	doc, err := BuildOpenAPI(s.cfg.Actions.List())
 	if err != nil {
 		s.log.Error("openapi generation failed", "err", err.Error())
@@ -67,8 +71,13 @@ func tokenScope(s string) (actions.Scope, bool) {
 func actorFor(r *http.Request, p *Principal) (actions.Actor, bool) {
 	switch p.Kind {
 	case SessionPrincipal:
-		// One admin in M2: every session has admin scope.
-		a := actions.UserSessionActor(strconv.FormatInt(p.Session.UserID, 10), p.Session.PublicID, actions.ScopeAdmin, p.Session.MFAFreshUntil)
+		// An administrator's session has admin scope, anyone else's at most write: an
+		// action that asks only for the scope refuses a member too.
+		scope := actions.ScopeWrite
+		if p.Session.Role == actions.RoleAdmin {
+			scope = actions.ScopeAdmin
+		}
+		a := actions.UserSessionActor(strconv.FormatInt(p.Session.UserID, 10), p.Session.PublicID, p.Session.Role, scope, p.Session.MFAFreshUntil)
 		a = a.WithHostKind(hostKind(r.Host)) // host_kind comes from r.Host, never from the body
 		if h, ok := domains.NormaliseHost(r.Host); ok {
 			a = a.WithHost(h).WithRequestHost(r.Host)
@@ -82,7 +91,11 @@ func actorFor(r *http.Request, p *Principal) (actions.Actor, bool) {
 		if !ok {
 			return actions.Actor{}, false
 		}
-		return actions.TokenActor(strconv.FormatInt(p.Token.ID, 10), sc), true
+		a := actions.TokenActor(strconv.FormatInt(p.Token.ID, 10), p.Token.Role, sc)
+		if p.Token.UploadOnly {
+			a = a.WithUploadOnly(p.Token.UploadService)
+		}
+		return a, true
 	}
 	return actions.Actor{}, false
 }
@@ -99,7 +112,7 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request) {
 	}
 	name := r.PathValue("name")
 	info, ok := s.cfg.Actions.Lookup(name)
-	if !ok || info.ConsoleOnly || info.JobOnly {
+	if !ok || info.ConsoleOnly || info.JobOnly || info.WebhookOnly {
 		// A console-only or job-only action is not an HTTP action at all: 404, like an unknown one.
 		fail(http.StatusNotFound, "unknown_action", "no such action")
 		return
@@ -146,7 +159,16 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request) {
 		Confirm:   r.Header.Get("SD-Confirm"),
 		RequestID: reqID, // always generated here, never taken from the client
 	}
+	report := func(error) {}
+	// The one action that takes a one-time code itself: guessing is slowed here as at reauth.
+	if name == "terminal.open_host" && p.Kind == SessionPrincipal && !dry && s.cfg.Auth != nil && s.cfg.Auth.CodeTry != nil {
+		var ok bool
+		if report, ok = s.cfg.Auth.CodeTry(w, r, p.Session.UserID); !ok {
+			return
+		}
+	}
 	res, err := s.cfg.Actions.Invoke(r.Context(), actor, name, raw, opts)
+	report(err)
 
 	unrecorded := false
 	switch {
@@ -237,7 +259,11 @@ func (s *Server) actionError(w http.ResponseWriter, reqID string, err error) {
 			if errors.As(err, &ue) && ue.Code != "" {
 				code = ue.Code // a fixed word the SPA acts on, for example needs_ack
 			}
-			send(http.StatusConflict, code, msg, nil)
+			var extra map[string]any
+			if ue != nil && len(ue.Names) > 0 {
+				extra = map[string]any{"names": ue.Names}
+			}
+			send(http.StatusConflict, code, msg, extra)
 		default:
 			w.Header().Set("Retry-After", "5")
 			send(http.StatusServiceUnavailable, "unavailable", msg, nil)
@@ -269,12 +295,19 @@ func (s *Server) actionError(w http.ResponseWriter, reqID string, err error) {
 		send(http.StatusBadRequest, "invalid_input", parts[len(parts)-1], nil)
 	case errors.Is(err, auth.ErrBadCode):
 		extra := map[string]any{}
+		var ce *auth.ReauthError // a code given to an action itself, as for the server's shell
+		if errors.As(err, &ce) {
+			extra["failures_left"] = ce.FailuresLeft
+		}
 		if errors.As(err, &re) {
 			extra["tries_left"] = re.TriesLeft
 		} else if errors.As(err, &le) {
 			extra["tries_left"] = le.TriesLeft
 		}
 		send(http.StatusForbidden, "invalid_code", "That code is wrong.", extra)
+	case errors.Is(err, auth.ErrSessionRevoked):
+		ClearCookie(w, SessionCookie)
+		send(http.StatusUnauthorized, "revoked", "Too many wrong codes: this session was signed out.", nil)
 	case errors.Is(err, auth.ErrCodeReused):
 		send(http.StatusForbidden, "code_reused", "That code was already used. Wait for the next one.", nil)
 	case errors.Is(err, auth.ErrEnrollmentReplaced):

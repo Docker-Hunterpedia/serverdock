@@ -20,5 +20,5 @@
 			<p><button type="button" onclick={() => location.reload()}>Try again</button></p>
 		{/if}
 	{/if}
-	<p><a class="button" href="/">Go to the Overview</a></p>
+	<p><a class="button" href="/">Go to your projects</a></p>
 </main>

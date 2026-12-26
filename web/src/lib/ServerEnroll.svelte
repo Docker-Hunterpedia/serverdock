@@ -8,8 +8,9 @@
 	import Dialog from './Dialog.svelte';
 	import Field from './Field.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { ApiError, runAction, signedOutReason, withStepUp } from './api';
+	import { ApiError, Cancelled, runAction, signedOutReason, withStepUp } from './api';
 	import { copyText } from './copy';
+	import { holdWhile } from './leave';
 	import { sshCommand } from './servers';
 	import type { Registry } from './services';
 	import { absolute } from './time';
@@ -31,9 +32,14 @@
 	let errors: Record<string, string> = $state({});
 	let added: Added | undefined = $state();
 	let busy = $state(false);
+	holdWhile(
+		() => busy && !added,
+		() => (dlgStatus = 'Wait for the token: it is shown once.')
+	);
 	// How the command is shown: over SSH from a Linux machine with serverdock (the default), or typed on the server itself.
 	let how = $state('ssh');
 	let edge = $state(false);
+	let view = $state(false);
 	// The dialog's name is fixed when it opens (it does not change while the box is ticked).
 	let heading = $state('Add server');
 	// The registries that may send their credentials to servers (read when the dialog opens). undefined: not read; null: could not be read.
@@ -80,6 +86,7 @@
 		added = undefined;
 		how = 'ssh';
 		edge = false;
+		view = false;
 		name = '';
 		reenroll = false;
 		minutes = '60';
@@ -110,12 +117,13 @@
 		busy = true;
 		dlgStatus = 'Making the enrollment token…';
 		try {
-			added = await withStepUp(() => runAction<Added>('servers.add', { name: n, expires_minutes: m, reenroll }));
+			added = await withStepUp(() => runAction<Added>('servers.add', { name: n, expires_minutes: m, reenroll }), `to make an enrollment token for ${n}`, 'Make the token');
 			dlgStatus = 'Token made. It is shown once.';
 			onadded?.({ name: added.name, reenroll: added.reenroll });
 			await tick();
 			document.getElementById('enroll-heading')?.focus();
 		} catch (err) {
+			if (err instanceof Cancelled) return void (dlgStatus = 'Cancelled. No token was made.');
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
 				await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
@@ -139,7 +147,7 @@
 		await tick();
 		dlgStatus = 'The command is shown only once. Copy it, then choose “I have copied it”.';
 	}
-	const shown = $derived(added ? (how === 'ssh' ? sshCommand({ token: added.token, server_url: added.server_url ?? '', ca_fingerprint: added.ca_fingerprint }, edge) : added.command) : '');
+	const shown = $derived(added ? (how === 'ssh' ? sshCommand({ token: added.token, server_url: added.server_url ?? '', ca_fingerprint: added.ca_fingerprint }, edge, view) : added.command) : '');
 	async function copyCommand() {
 		dlgStatus = added && (await copyText(shown)) ? 'Command copied.' : 'Could not copy. Select the command and copy it yourself.';
 	}
@@ -159,6 +167,7 @@
 			{#if how === 'ssh'}
 				<p class="hint">Run this on a Linux machine that has <code>serverdock</code> (this server works), with your SSH access to {added.name}. Replace <code>USER@HOST</code> and <code>SHA256:...</code>, the host key fingerprint from your provider's console (or drop <code>--host-key</code> if the host is already in your known_hosts).{added.server_url ? '' : ' This server does not know its own address: replace HUB_ADDRESS in the command with the address agents use to reach it.'} ServerDock never sees your SSH login: it only prints this command.</p>
 				<label class="chk"><input type="checkbox" bind:checked={edge} aria-controls="enroll-cmd" onchange={() => (dlgStatus = edge ? 'The command now includes --proxy.' : 'The command no longer includes --proxy.')} /> It serves domains (an edge server)</label>
+				<label class="chk"><input type="checkbox" bind:checked={view} aria-controls="enroll-cmd" onchange={() => (dlgStatus = view ? 'The command now includes --docker-page=view.' : 'The command no longer includes --docker-page=view.')} /> Show everything Docker holds there</label>
 			{:else}
 				<p class="hint">Run this on {added.name}, as the user the agent runs as. If it serves domains, start the agent with <code>--proxy</code> as well.</p>
 			{/if}
@@ -168,7 +177,7 @@
 		</div>
 		<div class="actions"><button type="button" class="primary" onclick={() => dlg?.close()}>I have copied it</button></div>
 	{:else}
-		<form onsubmit={add} aria-busy={busy} novalidate>
+		<form onsubmit={add} aria-busy={busy} novalidate data-hold={busy}>
 			<Field id="server-name" label="Name" bind:value={name} autocomplete="off" hint="Letters, digits, _ . or -, for example web-2." error={errors.name} />
 			<div class="field">
 				<label for="server-expiry">The token works for</label>

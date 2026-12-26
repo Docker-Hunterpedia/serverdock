@@ -1,19 +1,30 @@
 <script lang="ts">
+	import { unknownOutcome } from '../../../../lib/api';
+	import { unlessLost } from '../../../../lib/labels';
 	// One server (plan 0031 D12): its status and facts, what needs attention, the projects and services on it, and the actions:
 	// Check now, Re-enroll, New token and Revoke. The status line is updated only by load and Check now; nothing polls.
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import { goto } from '$app/navigation';
+	import { goto, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import AddressForm from '../../../../lib/AddressForm.svelte';
+	import { isAdmin } from '../../../../lib/me.svelte';
+	import TunnelCard from '../../../../lib/TunnelCard.svelte';
+	import { serverAddrs } from '../../../../lib/domainflow.svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import HostShell from '../../../../lib/terminal/HostShell.svelte';
+	import FormDialog from '../../../../lib/FormDialog.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import ServerEnroll from '../../../../lib/ServerEnroll.svelte';
 	import StateBadge from '../../../../lib/StateBadge.svelte';
-	import { ApiError, runAction, signedOutReason, withStepUp } from '../../../../lib/api';
+	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { removalLines, DNS_CHECK_STAYS, listZones, recordText, type Schemas, type Zones } from '../../../../lib/dns';
+	import { cpusText } from '../../../../lib/builds';
 	import { agentShape, canUpgrade, certDaysLeft, certNote, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
 	import { listServices, loadErrorMessage, servicePath, type Service } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
@@ -28,14 +39,26 @@
 	let busy = $state(false);
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
+	let formDialog: FormDialog | undefined = $state();
+	/** The server this page removed, with the lost tunnels that went with it. */
+	let removed: { name: string; lost: string[] } | undefined = $state();
 	let enroll: ServerEnroll | undefined = $state();
 	let ctrl: AbortController | undefined;
 	let loadedName = '';
+	let stepUp: StepUpDialog | undefined = $state();
+	/** The entered public addresses; absent: they could not be read. */
+	let zones: Zones | undefined = $state();
+	/** What the revoke said about the server's DNS records. */
+	let revoked: { records: string[]; notice: string } | undefined = $state();
 
 	async function load(announce = false, quiet = false) {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		const n = name;
+		listZones(c.signal).then(
+			(z) => c === ctrl && (zones = z),
+			() => {}
+		);
 		try {
 			const [d, list] = await Promise.all([getServer(n, c.signal), listServices(c.signal).catch((e) => (e instanceof DOMException && e.name === 'AbortError' ? Promise.reject(e) : undefined))]);
 			if (c !== ctrl) return;
@@ -68,9 +91,17 @@
 		services = undefined;
 		status = 'Loading the server…';
 		alert = null;
+		revoked = undefined;
+		removed = undefined;
 		void load();
 	});
-	onDestroy(() => ctrl?.abort());
+	// A confirmation that is open names this server: it goes when the page moves on.
+	beforeNavigate(() => confirmDialog?.close());
+	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
+	onDestroy(() => {
+		ctrl?.abort();
+		setStepUpHandler(undefined);
+	});
 
 	const local = $derived(s?.kind === 'local');
 	const label = $derived(local ? 'This server' : (s?.name ?? name));
@@ -80,15 +111,19 @@
 	const canCheck = $derived(!!s && !local && (s.status === 'connected' || s.status === 'syncing' || s.status === 'sync_failed' || s.status === 'offline' || s.status === 'too_old' || s.status === 'instance_changed'));
 	const projectsOf = $derived([...new Set((services ?? []).map((x) => x.project))]);
 
-	/** `what` is the full sentence for a network failure; `short` leads the hub's own message ("The agent on X was not upgraded"). */
-	async function fail(err: unknown, what: string, short: string) {
+	/** `short` leads the hub's own message ("The agent on X was not upgraded"). */
+	async function fail(err: unknown, short: string) {
+		if (err instanceof Cancelled) {
+			status = 'Cancelled. Nothing was changed.';
+			return;
+		}
 		if (!(err instanceof ApiError)) throw err;
 		if (err.status === 401) {
 			await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
 			return;
 		}
 		status = '';
-		alert = err.code === 'network' ? `Could not reach ServerDock. ${what}` : `${short}: ${err.message.replace(/^[a-z_.]+:\s*/i, '')}`;
+		alert = unlessLost(err.code, `${short}: `, err.code === 'network' ? unknownOutcome('use Refresh to see its status') : err.message.replace(/^[a-z_.]+:\s*/i, ''));
 		await tick();
 		alerts?.focus();
 	}
@@ -105,7 +140,7 @@
 			await load(false, true);
 			status = syncText(n, out) + (s?.status && s.status !== 'connected' ? ` Status: ${statusMark(s.status).word}.` : '');
 		} catch (err) {
-			await fail(err, `${n} was not checked. Use Check now to try again.`, `${n} was not checked`);
+			await fail(err, `${n} was not checked`);
 		} finally {
 			busy = false;
 		}
@@ -140,7 +175,7 @@
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			await fail(err, `The agent on ${n} was not upgraded. Use Refresh to see its status.`, `The agent on ${n} was not upgraded`);
+			await fail(err, `The agent on ${n} was not upgraded`);
 		} finally {
 			busy = false;
 		}
@@ -160,23 +195,64 @@
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			await fail(err, `The certificate of ${n} was not renewed. Use Refresh to see its status.`, `The certificate of ${n} was not renewed`);
+			await fail(err, `The certificate of ${n} was not renewed`);
 		} finally {
 			busy = false;
 		}
 	}
 
+	/** The records of the domains whose services run on this server; undefined: they could not be read. */
+	type DomainRecords = NonNullable<Schemas['DomainsListOutput']['domains'][number]['records']>;
+
+	/** ServerDock's records of the services here, and whether one of their names is proved by a DNS check. */
+	async function recordsHere(): Promise<{ records: DomainRecords; dns01: boolean } | undefined> {
+		if (!services) return undefined;
+		const refs = services.map((x) => x.service);
+		try {
+			const list = await runAction<Schemas['DomainsListOutput']>('domains.list');
+			const here = list.domains.filter((d) => refs.includes(d.service));
+			return { records: here.flatMap((d) => d.records ?? []), dns01: here.some((d) => d.challenge === 'dns') };
+		} catch (e) {
+			if (e instanceof ApiError && e.status === 401) throw e;
+			return undefined;
+		}
+	}
+
+	/** The records are read before the dialog opens: a second press meanwhile does nothing. */
+	let reading = false;
 	async function revoke() {
-		if (!s) return;
+		if (!s || busy || reading) return;
 		const n = s.name;
+		let records: DomainRecords | undefined;
+		let dns01 = false;
+		reading = true;
+		try {
+			const here = await recordsHere();
+			records = here?.records;
+			dns01 = here?.dns01 ?? false;
+		} catch (e) {
+			return void (await fail(e, `${n} was not revoked`));
+		} finally {
+			reading = false;
+		}
+		// A record changed outside ServerDock is not deleted, so it is not offered for that.
+		const goes = (records ?? []).filter((r) => r.state !== 'changed_outside');
 		const ok = await confirmDialog?.ask({
 			title: `Revoke ${n}?`,
 			lines: [
 				`${n} is disconnected now and its certificate is refused from then on. To bring it back, add it again and enroll it with a new token.`,
 				s.projects > 0
 					? `${s.projects} ${s.projects === 1 ? 'project' : 'projects'} with ${s.services} ${s.services === 1 ? 'service' : 'services'} run on it. They keep running there, unmanaged: ServerDock can no longer deploy, restart or change them.`
-					: 'No project runs on it.'
+					: 'No project runs on it.',
+				...(records === undefined
+					? ['ServerDock could not read the DNS records that point at this server.']
+					: [...(goes.length ? [`ServerDock's DNS records that point at it: ${goes.map(recordText).join('; ')}.`] : []), ...removalLines(records, true)]),
+				...(dns01 ? [DNS_CHECK_STAYS(n)] : []),
+				`A certificate of your own authority that was installed there stays: ${n} keeps a working key and certificate until the certificate ends. If the server was taken over, revoke the certificate at your own authority.`
 			],
+			...(records === undefined || goes.length
+				? { check: { label: 'Also delete these DNS records at Cloudflare', hint: 'Unchecked: they stay and keep sending visitors to this server. Records made by hand always stay.' } }
+				: {}),
 			confirm: `Revoke ${n}`,
 			danger: true
 		});
@@ -185,14 +261,118 @@
 			return;
 		}
 		try {
-			const out = await runAction<{ name: string; disconnected: boolean }>('servers.revoke', { name: n });
+			const del = !!confirmDialog?.checked();
+			// Deleting records needs a fresh code; the server refuses before it does anything, so the same call is sent again.
+			const out = await withStepUp(() => runAction<Schemas['ServersRevokeOutput']>('servers.revoke', { name: n, ...(del ? { delete_dns: true } : {}) }), `to revoke ${n} and delete its DNS records`, `Revoke ${n}`);
+			revoked = out.dns_records?.length || out.dns_notice ? { records: out.dns_records ?? [], notice: out.dns_notice ?? '' } : undefined;
 			await load();
 			status = `Revoked ${out.name}.${out.disconnected ? ' Its connection was closed.' : ''}`;
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			await fail(err, `${n} was not revoked. Use Refresh to see its status.`, `${n} was not revoked`);
+			await fail(err, `${n} was not revoked`);
 		}
+	}
+
+	/** A revoked server's row goes; nothing is sent to the machine. */
+	async function removeServer() {
+		if (!s || busy || reading) return;
+		const n = s.name;
+		const at = name;
+		const r = await formDialog?.ask({
+			title: `Remove ${n}?`,
+			lines: [
+				`${n} is taken off the list of servers. Nothing is sent to that machine.`,
+				'Its containers, volumes and certificate keys stay on it. Remove them there.',
+				'ServerDock forgets its address, its registry permissions and its certificates. The history keeps its name.',
+				'Next, a fresh two-factor code.'
+			],
+			label: `Type ${n} to confirm`,
+			value: '',
+			match: n,
+			invalid: `Type ${n} exactly as shown, then choose Remove ${n}.`,
+			confirm: `Remove ${n}`,
+			confirmHint: `Remove ${n} works once the name above matches exactly.`,
+			danger: true
+		});
+		if (!r?.ok || s?.name !== n) {
+			status = `Cancelled. ${n} was not removed.`;
+			return;
+		}
+		busy = true;
+		alert = null;
+		status = `Removing ${n}…`;
+		try {
+			const out = await withStepUp(() => runAction<Schemas['ServersRemoveOutput']>('servers.remove', { name: n }, undefined, n), `to remove ${n}`, `Remove ${n}`);
+			// Another server's page by now: the late answer is not about it.
+			if (name !== at) return;
+			ctrl?.abort();
+			removed = { name: out.name, lost: out.lost_tunnels ?? [] };
+			revoked = undefined;
+			status = `Removed ${out.name}.`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			status = '';
+			await fail(err, `${n} was not removed`);
+		} finally {
+			busy = false;
+		}
+	}
+
+	/** A revoked server's records are still at Cloudflare until somebody deletes them: the same revoke, asked again. */
+	async function deleteRecords() {
+		if (!s || busy || reading) return;
+		const n = s.name;
+		reading = true;
+		let records: DomainRecords | undefined;
+		try {
+			records = (await recordsHere())?.records;
+		} catch (e) {
+			return void (await fail(e, 'No record was deleted'));
+		} finally {
+			reading = false;
+		}
+		const ok = await confirmDialog?.ask({
+			title: `Delete the DNS records of ${n}?`,
+			lines: [
+				`ServerDock deletes the DNS records it made that point at ${n}. Records made by hand stay.`,
+				...removalLines(records ?? []),
+				'You will be asked for a fresh code from your authenticator app.'
+			],
+			confirm: 'Delete the records',
+			danger: true
+		});
+		if (!ok) {
+			status = 'Cancelled. No record was deleted.';
+			return;
+		}
+		busy = true;
+		alert = null;
+		revoked = undefined;
+		status = `Asking Cloudflare to delete the DNS records of ${n}…`;
+		try {
+			const out = await withStepUp(() => runAction<Schemas['ServersRevokeOutput']>('servers.revoke', { name: n, delete_dns: true, dns_only: true }), `to delete the DNS records of ${n}`, 'Delete the records');
+			revoked = out.dns_records?.length || out.dns_notice ? { records: out.dns_records ?? [], notice: out.dns_notice ?? '' } : undefined;
+			await load(false, true);
+			status = revoked ? `Asked Cloudflare to delete the DNS records of ${n}: see below.` : `No DNS record points at ${n}.`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			if (err instanceof ApiError && err.code === 'not_revoked') await load(false, true);
+			await fail(err, 'No record was deleted');
+		} finally {
+			busy = false;
+		}
+	}
+
+	/** What the address form says: focus goes to it, because the button that asked may be gone. */
+	async function said(t: string) {
+		status = '';
+		await tick();
+		status = t;
+		await tick();
+		alerts?.focusStatus();
 	}
 
 	const unknown = (why: string) => `Unknown: ${why}`;
@@ -204,6 +384,8 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={confirmDialog} />
+<FormDialog bind:this={formDialog} />
+<StepUpDialog bind:this={stepUp} />
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs" role="list">
@@ -212,7 +394,15 @@
 	</ol>
 </nav>
 
-{#if notFound}
+{#if removed}
+	<PageHeading>{removed.name} was removed</PageHeading>
+	<Alerts error={shownError} {status} bind:this={alerts} />
+	{#if removed.lost.length}
+		<p>These tunnels were recorded as lost and went with it. They may still exist at Cloudflare: delete them there.</p>
+		<ul>{#each removed.lost as t (t)}<li>{t}</li>{/each}</ul>
+	{/if}
+	<p><a class="button" href="/servers">Back to Servers</a></p>
+{:else if notFound}
 	<PageHeading>Server not found</PageHeading>
 	<p>There is no server called <code>{name}</code>. It may have been removed.</p>
 	<p><a class="button" href="/servers">Back to Servers</a></p>
@@ -230,12 +420,20 @@
 				{#if s.state === 'enrolled' && s.caps?.includes('identity/1') && (certDaysLeft(s) ?? -1) >= 0}<button type="button" onclick={renew} aria-disabled={busy ? 'true' : undefined}>Renew certificate<span class="sr"> of {s.name}</span></button>{/if}
 				{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
 				{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
-				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>{/if}
+				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>
+				{:else}<button type="button" onclick={deleteRecords}>Delete its DNS records<span class="sr"> of {s.name}</span></button>
+				<button type="button" onclick={removeServer} aria-disabled={busy ? 'true' : undefined}>Remove<span class="sr"> {s.name}</span></button>{/if}
 			{/if}
 		</div>
 	</div>
 
 	<Alerts error={shownError} {status} bind:this={alerts} />
+	{#if revoked}
+		<div class="revoked" data-testid="revoked-records">
+			{#if revoked.notice}<p><StatusIcon name="info" /> {revoked.notice}</p>{/if}
+			{#if revoked.records.length}<ul>{#each revoked.records as r (r)}<li>{r}</li>{/each}</ul>{/if}
+		</div>
+	{/if}
 
 	{#if loadError}
 		<p><button type="button" onclick={() => load(true)}>Try again</button></p>
@@ -250,6 +448,7 @@
 			</Card>
 		{/if}
 
+		<div class="duo">
 		<Card id="status" title="Status" testid="server-status" landmark={false}>
 			<dl class="kv">
 				<dt>Connection</dt>
@@ -257,6 +456,8 @@
 					{mark?.word}{#if s.connected && s.connected_since}<span class="sl">since {absolute(s.connected_since)}</span>{/if}
 				</dd>
 				{#if !local}
+					<dt>Docker there</dt>
+					<dd><a href="/docker?server={encodeURIComponent(s.name)}">What it holds, and what the panel may remove</a></dd>
 					<dt>Checked</dt>
 					<dd>{s.last_seen_at ? absolute(s.last_seen_at) : unknown('it has not been seen yet')}</dd>
 					<dt>Agent</dt>
@@ -267,6 +468,18 @@
 					</dd>
 					{#if s.caps?.length}<dt>Role</dt><dd>{agentShape(s.caps)}</dd>{/if}
 					{#if s.last_upgrade}<dt>Last upgrade</dt><dd>{lastUpgradeText(s.last_upgrade)}</dd>{/if}
+					<dt>Processor</dt>
+					<dd>{s.arch ? s.arch : unknown('not read from it yet')}</dd>
+					<dt>Builder</dt>
+					<dd data-testid="server-builder">
+						{#if s.builder && !s.connected}
+							On when last read. It is not connected, so a build for it fails.
+						{:else if s.builder}
+							On: {s.builder.memory_mb} MB of memory, {cpusText(s.builder.cpus_milli)} CPUs, {s.builder.cache_mb} MB of build cache
+						{:else if !s.caps?.length}{unknown('not read from it yet')}
+						{:else if !s.caps.includes('image/1')}Off: its agent is too old to be a builder. Upgrade it.
+						{:else}Off. To turn it on, run on {s.name} as root: <code>serverdock-agent builder on</code>{/if}
+					</dd>
 					<dt>Docker</dt>
 					<dd>{s.docker_version ? s.docker_version : unknown(s.status === 'pending' ? 'it has not enrolled yet' : 'not read from it yet')}</dd>
 					<dt>Free disk</dt>
@@ -300,12 +513,38 @@
 					<dt>ServerDock</dt>
 					<dd>{s.hub_version ?? 'unknown'}</dd>
 				{/if}
+				<dt>IPv6 for apps</dt>
+				<dd>
+					<!-- absent: not switched on there, an older agent, or not checked yet -->
+					{#if s.app_ipv6?.on}On{#if s.app_ipv6.warning}<span class="sl"><StatusIcon name="warn" /> <bdi>{s.app_ipv6.warning}</bdi></span>{/if}
+					{:else if s.app_ipv6?.reason}<StatusIcon name="warn" /> Off, although it was asked for.<span class="sl"><bdi>{s.app_ipv6.reason}</bdi></span>
+					{:else}Not reported as on<span class="sl">It is for apps that call out over IPv6, and is switched on where {local ? 'ServerDock' : 'the agent'} starts. Visitors need none of it.</span>{/if}
+				</dd>
 				<dt>Projects</dt>
 				<dd>{s.projects}</dd>
 				<dt>Services</dt>
 				<dd>{s.services}</dd>
 			</dl>
 		</Card>
+
+		{#if zones}
+			<Card id="address" title="Public address" landmark={false}>
+				<p class="hint">What ServerDock's DNS records of this server's domains point at.</p>
+				{#if local}
+					<AddressForm ipv4={zones.address.ipv4} ipv6={zones.address.ipv6} known={{ addrs: serverAddrs.list, from: 'what the last Check DNS saw' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
+				{:else}
+					{@const a = zones.server_addresses.find((x) => x.server === s?.name)}
+					<AddressForm server={s.name} ipv4={a?.ipv4} ipv6={a?.ipv6} known={{ addrs: s.enrolled_from ? [s.enrolled_from] : [], from: 'the address it enrolled from' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
+				{/if}
+			</Card>
+		{/if}
+		{#if isAdmin()}
+			<Card id="tunnel" title="Cloudflare tunnel" landmark={false}>
+				{#key s.name}<TunnelCard server={local ? undefined : s.name} onsay={(t) => void said(t)} />{/key}
+			</Card>
+			{#if local}<HostShell />{/if}
+		{/if}
+		</div>
 
 		<Card id="apps" title="Projects and services on this server" testid="server-apps" landmark={false}>
 			{#if services === undefined}
@@ -328,7 +567,7 @@
 				>
 					{#snippet cell(x, key)}
 						{#if key === 'service'}<a href={servicePath(x)}>{x.service}</a>
-						{:else}<StateBadge state={x.state} />{/if}
+						{:else}<StateBadge state={x.state} instances={x.instances} />{/if}
 					{/snippet}
 				</ResponsiveTable>
 			{/if}
@@ -339,6 +578,10 @@
 <ServerEnroll bind:this={enroll} onadded={() => load()} />
 
 <style>
+	.revoked {
+		max-width: 44rem;
+		overflow-wrap: anywhere;
+	}
 	.rows {
 		list-style: none;
 		margin: 0;

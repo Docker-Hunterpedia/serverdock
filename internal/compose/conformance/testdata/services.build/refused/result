@@ -1,0 +1,2 @@
+refused
+services.web.build: building an image is not part of a stack: deploy it from Git as its own service, and name an image here

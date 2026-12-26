@@ -33,27 +33,36 @@ Lasting decisions are recorded as ADRs in [docs/decisions/](docs/decisions/).
 
 ## What CI runs
 
-CI runs only the jobs your change needs (`.github/scripts/ci-scope.sh` and `bench-needed.sh` decide; the table is at the top of `.github/workflows/ci.yml`):
+There are two kinds of run of `ci.yml`.
 
-| You changed | CI runs |
+**A short run** is what a pull request and a push to `main` get. It runs only what the change needs (`.github/scripts/ci-scope.sh` decides):
+
+| You changed | A short run |
 |---|---|
-| Docs, Markdown or `site/` only | Nothing heavy; the required checks pass without building |
-| `web/` (not `web/dist/`) | The web app, its end-to-end tests and the bench |
-| The committed screenshots (`site/public/screens/`) | The web app, its end-to-end tests and the screenshot check |
-| Go, module, workflow, CI-script or bench files, `docs/security.md`, `docs/api/` or `web/dist/` | Everything |
+| Docs, Markdown or `site/` only | Builds nothing; the required checks pass without building |
+| `web/` (not `web/dist/`) | The web app (`web`): types, checks and the build with its size limits |
+| Go, module, workflow, CI-script or bench files, `docs/security.md`, `docs/security-unattended.md`, `docs/compose-support.md`, `docs/api/`, `web/dist/`, `web/.nvmrc`, `web/package.json` or `web/vite.config.ts` | `lint`, the Go tests without the race detector (three parts) and `web` |
 
-The **Docker RC** job (`integration-rc`: the integration tests against the newest Engine on Docker's `test` channel, usually a release candidate) is separate and never a required check. It runs nightly, on release branches (`release/**`, and pull requests into them), and on pull requests that change `internal/agent/dockerapi`, `internal/agentops`, `.github/workflows/ci.yml` or `.github/scripts/docker-rc-needed.sh` (the script decides; `docker-rc-needed_test.sh` tests it). The label `ci:full` (add it, then push or re-run) runs it too. A red RC job does not fail the run; it is read at release time (see the release checklist below).
+A short run has no browser test and builds no binary. `build (amd64)`, `build (arm64)` and `bench-gate` are required checks, so they still report, in a few seconds.
+
+**A full run** is every job: the Go tests under `-race` and with the lock-order checker, the build for amd64 and arm64, the install scripts in containers, all browser layouts, the Docker suites, Pebble and the bench. It happens nightly, on a push to a release branch (`release/**`), by hand (Actions, "Run workflow"), and on a pull request with the label `ci:full` (add it, then push or re-run the workflow).
+
+A green short run does not show that the browser, Docker or race tests pass, or that the arm64 binary builds. Add `ci:full` to a pull request before you merge it when it is large, when it changes anything that drives Docker (deploys, builds, databases, backups, volumes, moves, agents, the proxy) or the install and upgrade path, and always for a release pull request. The nightly run checks `main`; a red one is fixed before other work is merged on top.
+
+The **Docker RC** job (`integration-rc`: the integration tests against the newest Engine on Docker's `test` channel, usually a release candidate) is separate and never a required check. It runs in full runs only: it takes about 50 minutes and repeats the integration tests. A red RC job does not fail the run; it is read at release time (see the release checklist below).
 
 The **install end-to-end** workflow (`install-e2e.yml`, plan 0009 steps 11a and 11b) installs, upgrades, restores and uninstalls the real service on fresh GitHub runner VMs (ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm), one VM per scenario, from a release directory signed with a throwaway key made in the job. It runs nightly, on pushes to `release/**`, and on pull requests labelled `ci:full` (ubuntu-24.04 only there); adding another label starts nothing, and while `ci:full` stays on, every push to the pull request starts a full run again (take the label off to stop that); a `ci:full` pull request run is 31 jobs (one build and 30 scenario jobs: 24 scenarios, and the 6 Docker cases again with Docker 27), the nightly run and a push to a release branch 72 (two builds and 70 scenario jobs: 3 runners x 24 scenarios less 14 that are not run on every runner, plus 12 Docker cases again with Docker 25 and 27); the scenarios that cut a run after each install step (a fresh install, and an upgrade in two halves) run on ubuntu-24.04 amd64 only, with 5 minutes for each command; it is not a required check on every pull request. The scenarios are `internal/e2e` and skip unless `SERVERDOCK_E2E_SYSTEMD=1`; they change the whole host, so run them only on a throw-away VM (`go run ./internal/e2e/mkrelease --out DIR`, then `SERVERDOCK_E2E_SYSTEMD=1 SERVERDOCK_E2E_RELEASE_DIR=DIR go test ./internal/e2e -run '^TestE2EFreshInstallChecks$' -v`; the package comment lists the rest).
 
-The public website has its own workflow, `site.yml`, which runs only for `site/` and published docs. To run everything on a PR anyway, add the label `ci:full`, then push or re-run the workflow. Pushes to `main` use the same scope; the nightly run checks everything.
+The public website has its own workflow, `site.yml`, outside `ci.yml`: it runs on a push to `main` that changes the site, published docs or templates, and by hand. It builds, checks the build (`site/scripts/gates.mjs`) and deploys. It does not run on pull requests (see [The public website](#the-public-website)). The templates workflow (`templates.yml`) does not run on pull requests; it runs nightly, on `release/**` and by hand. The `reproducible` workflow does not run on pull requests.
 
 ## Release checklist
 
 The maintainer ticks these in the release pull request. CI cannot do them.
 
+- [ ] **A full green run.** `ci.yml` is green with every job on the commit that is released: the run of the last push to the release branch, a "Run workflow" run on that commit, or the run of the release pull request with the label `ci:full`.
 - [ ] **Docker RC.** The `integration-rc` job of `ci.yml` (the newest Engine on Docker's `test` channel; its summary names the version, and says so when that build is older than the runner's stable engine) is green on the release branch, **or** the PR carries a written note naming the Docker bug that breaks it (with a link to the Docker issue) and what ServerDock does about it. The job is never a required check, so a red one does not stop a merge: this line is where it is read.
-- [ ] **RC on the release branch's last push.** If the last push to the release branch skipped the RC job (a docs-only push turns the whole Go scope off, and the RC with it), run the workflow by hand with `workflow_dispatch` on that branch and read the result.
+- [ ] **Own proxies can be declared (plan 0041, D).** Do not release the visitor's address change without plan 0040's trusted proxy setting: apps behind an own proxy on another public machine lose Cloudflare's visitor headers at the upgrade and have no way out without it. The release notes say this, and also that a proxy on the same machine is not seen as local when it connects to a public address the machine has only through the cloud's 1:1 NAT (point it at loopback or the private address).
+- [ ] **Cloudflare's ranges.** Compare `internal/cfranges/cloudflare-ips.txt` with <https://www.cloudflare.com/ips-v4> and <https://www.cloudflare.com/ips-v6>, and change its `Retrieved:` date. A missing range strips the headers from real Cloudflare traffic.
 
 ### Gates for a release (plan 0009 step 16)
 
@@ -66,7 +75,7 @@ The release itself is run from [RELEASING.md](RELEASING.md). These gates are rea
 - [ ] **An update recorded** (`rc.1` to `rc.2` with `serverdock upgrade`) with an administrator, an app and a domain.
 - [ ] **The M4a manual real-domain check** (plan 0006's checklist, including idle VmRSS with 0 and 3 domains).
 - [ ] **The VPS bench:** the full `bench/run.sh`, `serverdock bench` on the systemd install, the cut-down loaded run with its issuer named, the host facts.
-- [ ] **Release numbers:** S2, S4 (median of at least 3), VmHWM as a watch figure, binary (23.5 MB gzip at most, ADR 0034, which raised ADR 0029's 23 MB; raised from 21.5 MB by the maintainer on 2026-12-11, see architecture.md, Footprint budget), SPA.
+- [ ] **Release numbers:** S2, S4 (median of at least 3), VmHWM as a watch figure, binary (28 MB gzip at most, ADR 0051; see architecture.md, Footprint budget), SPA.
 - [ ] **Y3, the Docker RC item** (above), **screen-reader passes** for M3b's, M4a's and M7a's screens, the **paused-identifier decision**, and the **first pre-dogfood run** in `docs/research/08-dogfood.md`.
 - [ ] **`install-e2e.yml` is green** on the RC commit, and the `reproducible` workflow is green (weekly run, or by hand on the release commit).
 - [ ] **The fixture database** from the recorded update is kept for M7b (`internal/store/testdata/`).
@@ -92,22 +101,23 @@ Do not open public issues for vulnerabilities. See [SECURITY.md](SECURITY.md).
 
 This project follows the [Contributor Covenant](CODE_OF_CONDUCT.md).
 
-## Refresh screenshots
+## The public website
 
-The public website shows real screenshots of the web UI with demo data (six views, dark and light, in `site/public/screens/`). They are made by `web/e2e/screens.capture.ts` in CI, never by hand. A change to the UI (`web/src/`), the capture, the lockfile or `docs/api/openapi.json` makes them stale, and the `screens` check in CI says so. A Dependabot `web` PR flags it too: a new lockfile usually means a new Chromium.
+The website lives in `site/` (Astro, static). CI does not check it on pull requests, so check it yourself before you merge a change to `site/`, `templates/` or a published doc:
 
-**Only the CI artifact may be committed.** Local captures differ in fonts and rendering. `make screens` is for previewing only; it writes to a scratch folder, never to `site/public/screens/`.
+```sh
+cd site
+npm ci --ignore-scripts
+npm run check && npm run build && npm run gates
+npm test            # Playwright + axe over every page, desktop and phone, about a minute
+npm run dev         # http://127.0.0.1:4321
+```
 
-To refresh:
+The first time, run `npx playwright install chromium` as well.
 
-1. Open the failed or warning `screens-capture` job of the PR's latest run. On a stale `main`, use the latest push run on `main`.
-2. Check that `gh --version` is **2.63.0 or later** (earlier versions have a path traversal in `gh run download`, CVE-2024-54132). Then run `gh run download <run-id> -n site-screens -D site/public/screens`.
-3. Run `git status`. It must show changes **only under `site/public/screens/`**. Stop and report anything else. Commit with the message "Refresh screenshots (run <run-id>)" and push. On a stale `main`, open a PR named "Refresh screenshots" with only that commit.
-4. The re-run of `screens-hash` then takes the fast path, and `screens-capture` is skipped.
+Its screenshots show the real dashboard with demo data, in `site/public/screens/`. When the UI changes, start a demo dashboard and run `npm run screens -- http://localhost:5190` with its address. Look at every changed picture: they must show only demo data.
 
-Once the `screens` check is required, also turn on "Require branches to be up to date before merging" for `main`: the check hashes the merge result, so a second UI PR must rebase and refresh before it merges.
-
-If the job reports that committed files are no longer produced, remove them with `git rm`. Review every changed image in the PR: GitHub shows image diffs, and the pictures must show only demo data.
+The pages may load one script, `site/public/site.js` (copy buttons, tabs and the template filter, at most 2 KB), and everything must work without it. No inline code, no third-party requests, no cookies.
 
 ## The web app
 
@@ -120,5 +130,5 @@ The single-page app lives in `web/` (SvelteKit, static output). Node (see `web/.
 - TypeScript is pinned to 6.x (SvelteKit's peer). `openapi-typescript` (codegen only, dev) declares a 5.x peer, so `package.json` has an explicit `overrides` entry that lets it use the same TypeScript; every `npm ci` reproduces that. Drop the override when the tool supports 6.
 - `npm audit --omit=dev` and `npm audit --audit-level=high` (dev included, since vite and its plugins write the shipped bundle) both run in CI.
 - Any future release workflow must build `web/build` itself from the checked-out commit (`npm ci --ignore-scripts && npm run build`). It must never download an artifact by run id or with a token, because a release must not embed a bundle it did not build.
-- `make e2e` runs the Playwright + axe suite (`web/e2e`) against `bin/serverdock` (so run `make web build` first; the first time, `cd web && npx playwright install chromium webkit`). It starts the binary on high ports with a temp data directory, does the first run through the API and checks every shell state in eight projects (desktop, phone, 320 px, 200% zoom, dark, reduced motion, forced colours, WebKit). Zero axe violations and zero CSP violations are required.
+- `make e2e` runs the Playwright + axe suite (`web/e2e`) against `bin/serverdock` (so run `make web build` first; the first time, `cd web && npx playwright install chromium webkit firefox`). It starts the binary on high ports with a temp data directory, does the first run through the API and checks every shell state in eight projects (desktop, phone, 320 px, 200% zoom, dark, reduced motion, forced colours, WebKit). Firefox runs only the proof that xterm.js keeps to the Content-Security-Policy. Zero axe violations and zero CSP violations are required.
 - Playwright tests that change state use the `server` and `admin` fixtures (`web/e2e/fixtures.ts`): a fresh binary per test, so back-off counters and the one-time setup token are never shared. They expire or revoke sessions, pending sign-ins and setup tokens by editing the temp database with Node's built-in `node:sqlite`, so no test-only flag exists in the server.

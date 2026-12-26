@@ -19,7 +19,7 @@ func BuildOpenAPI(list []actions.Info) (map[string]any, error) {
 	sorted := append([]actions.Info(nil), list...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 	for _, a := range sorted {
-		if a.ConsoleOnly || a.JobOnly {
+		if a.ConsoleOnly || a.JobOnly || a.WebhookOnly {
 			continue
 		}
 		in, err := actions.SchemaOf(a.InputType)
@@ -75,11 +75,23 @@ func BuildOpenAPI(list []actions.Info) (map[string]any, error) {
 			map[string]any{"name": "project", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
 			map[string]any{"name": "name", "in": "path", "required": true, "schema": map[string]any{"type": "string"}},
 			map[string]any{"name": "tail", "in": "query", "required": false, "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 1000}},
+			map[string]any{"name": "instance", "in": "query", "required": false, "schema": map[string]any{"type": "string"}, "description": "the container of an app that has several, like web.2 or worker.1; default: web.1"},
 		},
 		"responses": map[string]any{
 			"101": map[string]any{"description": "Switching to the WebSocket protocol."},
 			"400": errRef("invalid_input"), "401": errRef("unauthenticated"), "403": errRef("denied or origin"), "404": errRef("not_found"),
 			"409": errRef("no_container"), "503": errRef("busy, unavailable or audit_unavailable"),
+		},
+	}}
+	// The picture of a template (ADR 0051): an administrator's session only.
+	paths["/api/v1/templates/{id}/logo"] = map[string]any{"get": map[string]any{
+		"operationId": "templates.logo", "tags": []any{"templates"},
+		"summary":    "The picture of a template of the catalog, where templates.list says it has one (logo). An administrator's session only (no token). The browser may keep it for a day.",
+		"security":   []any{map[string]any{"cookieAuth": []any{}}},
+		"parameters": []any{map[string]any{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}}},
+		"responses": map[string]any{
+			"200": map[string]any{"description": "A WebP image.", "content": map[string]any{"image/webp": map[string]any{"schema": map[string]any{"type": "string", "format": "binary"}}}},
+			"401": errRef("unauthenticated"), "403": errRef("forbidden"), "404": errRef("not_found"),
 		},
 	}}
 	paths["/api/v1/openapi.json"] = map[string]any{"get": map[string]any{

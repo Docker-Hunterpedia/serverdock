@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1009,6 +1011,19 @@ func TestImageInspectBoundsAndCleansItsLists(t *testing.T) {
 			t.Errorf("accepted image id %q", bad)
 		}
 	}
+	// The io.serverdock.* namespace is ours too, whatever the case.
+	for _, key := range []string{"io.serverdock.process", "IO.ServerDock.anything"} {
+		c4, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Labels":{"`+key+`":"worker"}}}`))
+		if i, err := c4.ImageInspect(context.Background(), "x:1"); err != nil || !i.HasReservedLabel {
+			t.Errorf("%s: flag not set (%v)", key, err)
+		}
+	}
+	for _, key := range []string{"io.serverdockx.process", "com.serverdock.process"} {
+		c5, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Labels":{"`+key+`":"v"}}}`))
+		if i, _ := c5.ImageInspect(context.Background(), "x:1"); i.HasReservedLabel {
+			t.Errorf("%s: flag set", key)
+		}
+	}
 	// No labels at all: the flag is false.
 	c3, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Labels":{"a":"b"}}}`))
 	if i, _ := c3.ImageInspect(context.Background(), "x:1"); i.HasReservedLabel {
@@ -1056,6 +1071,8 @@ func TestOurLabelsDropAndReport(t *testing.T) {
 		{"bidi value dropped", map[string]string{"serverdock.a": "a\u202eb"}, 0, true},
 		{"over-long value dropped", map[string]string{"serverdock.a": strings.Repeat("x", 257)}, 0, true},
 		{"max-length value kept", map[string]string{"serverdock.a": strings.Repeat("x", 256)}, 1, false},
+		{"the helper of a copy of 20 containers", map[string]string{"serverdock.volume_copy": strings.Repeat("x", 20*65)}, 1, false},
+		{"over-long helper value dropped", map[string]string{"serverdock.volume_copy": strings.Repeat("x", 20*65+1)}, 0, true},
 		{"over-long key dropped", map[string]string{"serverdock." + strings.Repeat("k", 60): "1"}, 0, true},
 		{"seventeen labels", long, 16, true},
 		{"non-serverdock never counts", map[string]string{"a": "\u001b", "b": strings.Repeat("x", 999)}, 0, false},
@@ -1142,7 +1159,7 @@ func TestBuilderCreateBodyUnmasksSystemPathsTheEngineWay(t *testing.T) {
 	c, e := startEngine(t, reply(http.StatusCreated, `{"Id":"`+id64+`"}`))
 	spec := BuilderSpec{Name: "serverdock-buildkit", Image: "moby/buildkit@sha256:" + id64, Network: "serverdock-build",
 		Memory: 1 << 30, NanoCPUs: 1e9, PidsLimit: 512, VolumeName: "serverdock-buildkit-cache", VolumeTarget: "/cache",
-		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"}, UnmaskSystemPaths: true}
+		SecurityOpt: []string{"seccomp=unconfined", "apparmor=unconfined"}, UnmaskSystemPaths: true, OomScoreAdj: 1000}
 	if _, err := c.BuilderCreate(context.Background(), spec); err != nil {
 		t.Fatal(err)
 	}
@@ -1163,6 +1180,16 @@ func TestBuilderCreateBodyUnmasksSystemPathsTheEngineWay(t *testing.T) {
 	}
 	if string(h["Privileged"]) != "false" || string(h["CapAdd"]) != "[]" || string(h["MemorySwap"]) != "1073741824" {
 		t.Errorf("isolation: Privileged %s CapAdd %s MemorySwap %s", h["Privileged"], h["CapAdd"], h["MemorySwap"])
+	}
+	if string(h["OomScoreAdj"]) != "1000" {
+		t.Errorf("OomScoreAdj = %s", h["OomScoreAdj"])
+	}
+	for _, v := range []int{-1, 1001} {
+		bad := spec
+		bad.OomScoreAdj = v
+		if _, err := c.BuilderCreate(context.Background(), bad); err == nil {
+			t.Errorf("the score %d was accepted", v)
+		}
 	}
 	// Without UnmaskSystemPaths the default masks stay: the fields are left out.
 	spec.UnmaskSystemPaths = false
@@ -1208,5 +1235,48 @@ func TestLogsSinceSendsTheStartTime(t *testing.T) {
 	}
 	if q, _ := url.ParseQuery(e.last().Query); q.Has("since") {
 		t.Fatalf("since sent for a zero time: %v", q)
+	}
+}
+
+// Of an image's environment and labels only the database engines' version leaves (plan 0042, D).
+func TestImageInspectReturnsEngineVersionsOnly(t *testing.T) {
+	c, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Env":["PG_MAJOR=18","SECRET=hidden","MYSQL_VERSION=9.7.4.1-1.el9","REDIS_VERSION=8.8.6","MONGO_VERSION=8.0.40"],
+	 "Labels":{"com.clickhouse.build.version":"26.8.73.10-alpine","other":"hidden"}}}`))
+	info, err := c.ImageInspect(context.Background(), "x:1")
+	want := map[string]string{"postgres": "18", "mysql": "9.7.4.1-1.el9", "redis": "8.8.6", "mongodb": "8.0.40", "clickhouse": "26.8.73.10-alpine"}
+	if err != nil || !maps.Equal(info.Engines, want) || strings.Contains(fmt.Sprint(info), "hidden") {
+		t.Fatalf("%+v %v", info, err)
+	}
+}
+
+// A list of volumes that was cut or cleaned says so: a site cannot be read from such an image.
+func TestImageInspectSaysWhenVolumesAreAltered(t *testing.T) {
+	long := "/" + strings.Repeat("v", 300)
+	for body, altered := range map[string]bool{`{"/a":{},"/b":{}}`: false, `{"/a\u200b":{}}`: true, `{"` + long + `":{}}`: true} {
+		c, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{"Volumes":`+body+`}}`))
+		info, err := c.ImageInspect(context.Background(), "x:1")
+		if err != nil || info.VolumesAltered != altered {
+			t.Errorf("%.20s: %v %v", body, info.VolumesAltered, err)
+		}
+	}
+}
+
+// An image whose entrypoint a command must replace: Railpack's shell, told by its own
+// variable beside it.
+func TestImageInspectTellsARailpackImage(t *testing.T) {
+	for name, c := range map[string]struct {
+		config string
+		want   bool
+	}{
+		"Railpack's":           {`"Entrypoint":["/bin/bash","-c"],"Env":["PATH=/bin","RAILPACK_PACKAGES=node"]`, true},
+		"without the variable": {`"Entrypoint":["/bin/bash","-c"],"Env":["PATH=/bin"]`, false},
+		"another entrypoint":   {`"Entrypoint":["/entry.sh"],"Env":["RAILPACK_PACKAGES=node"]`, false},
+		"neither of the two":   {`"Env":[]`, false},
+	} {
+		e, _ := startEngine(t, reply(200, `{"Id":"sha256:`+id64+`","Config":{`+c.config+`}}`))
+		info, err := e.ImageInspect(context.Background(), "x:1")
+		if err != nil || info.Railpack != c.want {
+			t.Errorf("%s: %v %v", name, info.Railpack, err)
+		}
 	}
 }

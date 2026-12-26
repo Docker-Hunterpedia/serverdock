@@ -263,3 +263,45 @@ func TestExpiredCurrentFilesDoNotEndTheClientWhileANextPairIsValid(t *testing.T)
 		t.Fatal("the pair in use was deleted")
 	}
 }
+
+// A session does not outlive its certificate: the check before every op reads the expiry too
+// (ADR 0032 decision 6 allows no grace).
+func TestOpenSessionEndsWithItsCertificate(t *testing.T) {
+	e := newEnrollEnv(t)
+	a := newRenewAgent(t, e, "web1")
+	a.start(t)
+	s := waitSession(t, e.hub, "web1", 0)
+	if err := readLine(t, s); err != nil {
+		t.Fatalf("an op while the certificate is valid: %v", err)
+	}
+	e.clock.Store(int64(400 * 24 * time.Hour))
+	if err := readLine(t, s); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("an op after the certificate expired: %v", err)
+	}
+	select {
+	case <-s.ys.CloseChan():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the session with the expired certificate was not closed")
+	}
+}
+
+// A hub whose clock was ahead while a server renewed, and was corrected afterwards, still accepts
+// the certificate it issued then: the old one is replaced, so a refusal would lock the server out.
+func TestHubClockAheadDuringRenewalDoesNotLockOut(t *testing.T) {
+	e := newEnrollEnv(t)
+	a := newRenewAgent(t, e, "web1")
+	e.clock.Store(int64(6 * time.Hour))
+	row := a.exchange(t)
+	a.start(t)
+	s := waitSession(t, e.hub, "web1", 0)
+	if s.Serial() != row.NextSerial {
+		t.Fatalf("the agent dialled with %s, want the next certificate %s", s.Serial(), row.NextSerial)
+	}
+	eventually(t, "the files to move into place", func() bool { return !a.has("agent.key.next") && !a.has("agent.crt.next") })
+	e.clock.Store(0)
+	e.hub.Disconnect("web1")
+	s2 := waitSession(t, e.hub, "web1", s.Seq)
+	if s2.Serial() != row.NextSerial {
+		t.Fatalf("after the clock was corrected the agent is on %s, want %s", s2.Serial(), row.NextSerial)
+	}
+}

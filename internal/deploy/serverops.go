@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -102,6 +103,18 @@ func (e *ServerError) Unwrap() error { return e.Err }
 func Transient(err error) bool {
 	return errors.Is(err, ErrServerSyncing) || errors.Is(err, ErrServerBusy) || errors.Is(err, ErrServerDisconnected)
 }
+
+// errRequestTooLarge is an agent too old to take a server's route list at its present size.
+var errRequestTooLarge error = requestTooLargeError{}
+
+// A type, not fmt.Errorf: this package does no work at load.
+type requestTooLargeError struct{}
+
+func (requestTooLargeError) Error() string {
+	return ErrAgentTooOld.Error() + ": it cannot take this many domain names; update the agent of this server"
+}
+
+func (requestTooLargeError) Unwrap() error { return ErrAgentTooOld }
 
 func serr(srv string, err error) error { return &ServerError{Err: err, Server: srv} }
 
@@ -206,6 +219,22 @@ func (l *Lease) LogsOnce(ctx context.Context, container string, tail int) (io.Re
 	return l.caller.logsOnce(ctx, container, tail)
 }
 
+// PastLogs is a log source that can also read about a past time (plan 0047): a Lease and
+// this server's own. See hub.Session.LogsWindow.
+type PastLogs interface {
+	LogsWindow(ctx context.Context, container string, tail int, win agent.LogWindow) (io.ReadCloser, error)
+}
+
+var _ PastLogs = (*Lease)(nil)
+
+// LogsWindow is LogsOnce about a past time.
+func (l *Lease) LogsWindow(ctx context.Context, container string, tail int, win agent.LogWindow) (io.ReadCloser, error) {
+	if l == nil || l.caller == nil {
+		return nil, errors.New("deploy: logs of this server go through the local session")
+	}
+	return l.caller.logsWindow(ctx, container, tail, win)
+}
+
 // Logs follows a container's log over the same bound session.
 func (l *Lease) Logs(ctx context.Context, container string, tail int) (io.ReadCloser, error) {
 	if l.caller == nil {
@@ -228,10 +257,37 @@ type localCaller struct {
 }
 
 func (l localCaller) Call(ctx context.Context, op string, args any, onLine func(agent.Line)) (json.RawMessage, error) {
+	s, err := l.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.Call(ctx, op, args, onLine)
+}
+
+// CallData runs a data op on the local agent (agentops.DataCaller).
+func (l localCaller) CallData(ctx context.Context, op string, args any, read func(data *bufio.Reader, result func() (json.RawMessage, error)) error) error {
+	s, err := l.session(ctx)
+	if err != nil {
+		return err
+	}
+	return s.CallData(ctx, op, args, read)
+}
+
+// CallInput runs an input op on the local agent (agentops.InputCaller).
+func (l localCaller) CallInput(ctx context.Context, op string, args any, write func(w io.Writer) error) (json.RawMessage, error) {
+	s, err := l.session(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.CallInput(ctx, op, args, write)
+}
+
+// session is the local agent's, waiting up to l.wait for it to attach.
+func (l localCaller) session(ctx context.Context) (*hub.Session, error) {
 	steps := int(l.wait / (10 * time.Millisecond))
 	for i := 0; ; i++ {
 		if s, ok := l.h.Get(hub.LocalID); ok {
-			return s.Call(ctx, op, args, onLine)
+			return s, nil
 		}
 		if i >= steps {
 			return nil, ErrAgentDown
@@ -263,6 +319,13 @@ func (r *Resolver) ForRead(ctx context.Context, srv Server, caps ...string) (*Le
 // renewal (an exclusive holder ends the streams by closing the session; plan 0031 R-5).
 func (r *Resolver) ForStream(ctx context.Context, srv Server) (*Lease, error) {
 	return r.resolve(ctx, srv, false, false, nil)
+}
+
+// ForQuestion is the lease of the hub's parked dns01_next (plan 0041): not an op in use,
+// since a parked call would hold off upgrades and certificate renewal for good, and refused
+// when the server's Docker identity changed.
+func (r *Resolver) ForQuestion(ctx context.Context, srv Server) (*Lease, error) {
+	return r.resolve(ctx, srv, true, false, []string{agent.CapDNS01})
 }
 
 func (r *Resolver) resolve(ctx context.Context, srv Server, mutating, gated bool, caps []string) (*Lease, error) {
@@ -614,6 +677,20 @@ func (b *boundCaller) logsOnce(ctx context.Context, container string, tail int) 
 		return nil, b.goneErr(ctx, ErrServerDisconnected)
 	}
 	rc, err := b.s.LogsOnce(ctx, container, tail)
+	if err != nil {
+		return nil, b.mapErr(ctx, err)
+	}
+	return rc, nil
+}
+
+func (b *boundCaller) logsWindow(ctx context.Context, container string, tail int, win agent.LogWindow) (io.ReadCloser, error) {
+	if b.gone() {
+		return nil, b.goneErr(ctx, ErrServerDisconnected)
+	}
+	rc, err := b.s.LogsWindow(ctx, container, tail, win)
+	if errors.Is(err, hub.ErrNoPastLogs) || errors.Is(err, hub.ErrAgentConnecting) {
+		return nil, err // the agent's age, or not known yet: not the connection
+	}
 	if err != nil {
 		return nil, b.mapErr(ctx, err)
 	}

@@ -9,7 +9,9 @@ export type Row = {
 	name: string;
 	image_ref: string;
 	state: string;
+	instances?: { state: string }[];
 	oom?: unknown;
+	restore_held?: boolean;
 	last_deploy?: { status: string } | null;
 };
 
@@ -50,11 +52,16 @@ export function projectPills(rows: Row[]): Pill[] {
 	add('deploying', '…', n(isDeploying), (c) => `${c} deploying`);
 	add('failed', '', n((s) => s.last_deploy?.status === 'failed'), (c) => `${c} failed ${c === 1 ? 'deploy' : 'deploys'}`, true);
 	add('oom', '', n((s) => !!s.oom), (c) => `${c} out of memory`, true);
-	add('restarting', '', n((s) => s.state === 'restarting'), (c) => `${c} restarting`, true);
-	add('exited', '', n((s) => s.state === 'exited'), (c) => `${c} exited`, true);
-	add('missing', '', n((s) => s.state === 'missing'), (c) => `${c} missing`, true);
+	add('held', '', n((s) => !!s.restore_held), (c) => `${c} held after a restore`, true);
+	// Several containers with some of them running is its own kind: not "exited".
+	const partly = (s: Row) => !!s.instances?.some((i) => i.state === 'running') && !s.instances.every((i) => i.state === 'running');
+	add('partly', '', n(partly), (c) => `${c} partly running`, true);
+	add('restarting', '', n((s) => s.state === 'restarting' && !partly(s)), (c) => `${c} restarting`, true);
+	add('exited', '', n((s) => s.state === 'exited' && !partly(s)), (c) => `${c} exited`, true);
+	add('missing', '', n((s) => s.state === 'missing' && !partly(s)), (c) => `${c} missing`, true);
 	add('unknown', '◌', n((s) => s.state === 'unknown'), (c) => `${c} unknown`);
 	add('notdeployed', '○', n((s) => s.state === 'not_deployed'), (c) => `${c} not deployed`);
+	add('moved', '→', n((s) => s.state === 'moved'), (c) => `${c} moved`);
 	return out;
 }
 
@@ -88,4 +95,17 @@ export function showingText(shown: number, total: number, active: boolean): stri
 	if (!active) return '';
 	if (shown === 0) return 'No services match.';
 	return `Showing ${shown} of ${total} ${total === 1 ? 'service' : 'services'}`;
+}
+
+type Grouped = { project: string; environment?: string; environment_of?: string };
+
+/** The projects with the environments of a project directly after it (plan 0039): production first, then by name. */
+export function environmentOrder<T extends Grouped>(groups: [string, T[]][]): [string, T[]][] {
+	const key = ([project, rows]: [string, T[]]): [string, string] => (rows[0]?.environment_of ? [rows[0].environment_of, rows[0].environment ?? ''] : [project, '']);
+	const by = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+	return [...groups].sort((a, b) => {
+		const [x, xe] = key(a);
+		const [y, ye] = key(b);
+		return by(x, y) || by(xe, ye);
+	});
 }

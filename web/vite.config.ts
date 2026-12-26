@@ -3,6 +3,7 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
 import { readFileSync } from 'node:fs';
 import type { Plugin } from 'vite';
+import { xtermWithoutInlineStyle } from './vite-xterm-csp.ts';
 
 // SvelteKit 3 reads its configuration from here (there is no svelte.config.js).
 //
@@ -56,24 +57,43 @@ function announcerWithoutInlineStyle(): Plugin {
 // Field, Card, api, ...): about 40 files, most under 2 KB, each compressed on its own and each
 // adding an import line to every page that uses it. Together they compress far better, which
 // cut about 9 KB of gzip from the embedded total (size gate, plan 0016 R5). Only src/lib modules
-// go in (includeDependenciesRecursively: false keeps the Svelte and SvelteKit runtime chunks as
-// they were), so the first load (index.html's preloads) does not grow. The cost: the first
-// signed-in page fetches the whole chunk (about 57 KB of gzip) once, and the browser caches it.
+// go in the lib group (includeDependenciesRecursively: false keeps the Svelte and SvelteKit runtime out of
+// it), so the first load (index.html's preloads) does not grow. The cost, which is not small: the chunk is 91.1 KB of gzip
+// (2026-12-26; about 57 KB when the group was made) and nearly every page imports it, so the first signed-in page fetches it
+// on top of the 46 KB first load. Once; the browser caches it.
 // It was three routes until the December 2026 dashboard clean-up; two took the total from 346.5 to 340.6 KB (77 files
-// instead of 90) and the first load from 45.4 to 45.2 KB. Modules used by one route stay in or next to that route. includeDependenciesRecursively
+// instead of 90) and the first load from 45.4 to 45.2 KB. Modules used by one route stay in or next to that route.
+//
+// The vendor group (plan 0037) does the same for the Svelte and SvelteKit modules that two or more chunks use: the total went from
+// 354.9 to 350.8 KB and the first load from 45.2 to 43.6 KB, with 7 shared chunks instead of 14. SvelteKit's payload.js and entry.js
+// stay out: payload.js must run before any other module, and with it inside the group the error pages did not show (shell.spec.ts
+// covers them). For the same files, gzip on the CI's x64 machines gives about 1 KB more than on an arm64 Mac: leave that much room
+// under the limit.
+//
+// src/lib/leave.ts and frozen.ts stay out too: the root layout imports them, and in the group they would put the whole shared
+// chunk in the first load (45.7 -> 134.7 KB).
+//
+// src/lib/terminal and @xterm/ stay out of both groups (plan 0047): xterm.js loads only where a terminal is used.
+//
+// includeDependenciesRecursively
 // needs preserveEntrySignatures other than SvelteKit's 'strict'; 'allow-extension' lets a route
 // chunk export more than SvelteKit reads, which SvelteKit ignores. The client build only.
 const clientChunks = {
 	preserveEntrySignatures: 'allow-extension' as const,
 	output: {
 		codeSplitting: {
-			groups: [{ name: 'lib', test: /\/src\/lib\//, minShareCount: 2, includeDependenciesRecursively: false }]
+			groups: [
+				// The protection screens' modules (plan 0040): in a chunk of their own, so that the other signed-in pages do not load it.
+				{ name: 'guard', test: /\/src\/lib\/(Guard[A-Za-z]*\.svelte|guard(rules|form\.svelte)?\.ts|CfLookup\.svelte|Cut\.svelte)/, priority: 1, minShareCount: 2, includeDependenciesRecursively: false },
+				{ name: 'lib', test: /\/src\/lib\/(?!terminal\/|(leave|frozen)\.ts)/, minShareCount: 2, includeDependenciesRecursively: false },
+				{ name: 'vendor', test: /\/node_modules\/(?!@xterm\/)(?!.*\/runtime\/client\/(payload|entry)\.js)/, minShareCount: 2, includeDependenciesRecursively: false }
+			]
 		}
 	}
 };
 
 export default defineConfig({
-	plugins: [announcerWithoutInlineStyle(), sveltekit(config)],
+	plugins: [announcerWithoutInlineStyle(), xtermWithoutInlineStyle(), sveltekit(config)],
 	environments: { client: { build: { rolldownOptions: clientChunks } } },
 	server: {
 		https: key && cert ? { key: readFileSync(key), cert: readFileSync(cert) } : undefined,

@@ -13,7 +13,7 @@ const seed = (server: Parameters<typeof seedService>[0]) => seedService(server, 
 
 async function freeze(page: Page) {
 	const t0 = new Date('2026-11-27T10:00:00Z');
-	await page.clock.install({ time: t0 });
+	await page.clock.install({ time: new Date(t0.getTime() - 60_000) }); // it runs until the pause, however slow the machine is
 	await page.clock.pauseAt(new Date(t0.getTime() + 1));
 }
 async function pollOnce(page: Page, calls: number[], ms = 2000) {
@@ -51,6 +51,55 @@ test.describe('app safety of cancelled and superseded deploys is the server\'s v
 		await expect(line).toHaveText(/^◌ unknown: /);
 		await expect(line).not.toContainText('safe,');
 		await expect(line).not.toContainText('not changed');
+	});
+
+	test('a failed first deploy says nothing was taken down, on the page and aloud', async ({ page, server, admin }) => {
+		seed(server);
+		await record(page);
+		await freeze(page);
+		const failed = deployGetFixture({ deploy: { status: 'failed', stage: 'start', reason_code: 'network', reason: 'no free address range', app_safe: 'unknown', finished_at: '2026-11-20T14:02:00.000Z' } });
+		const { calls } = await mockDeployGet(page, (n) => (n === 0 ? deployStates.pulling() : failed));
+		await mockDeployLog(page, { message: 'No log' });
+		await signIn(page, server, admin);
+		await page.goto(url(server.baseURL));
+		await expect(page.getByTestId('deploy-status')).toContainText('Running');
+		await pollOnce(page, calls);
+		await expect(page.getByTestId('app-safety')).toHaveText('○ nothing was taken down: no version of this app was live before this deploy.');
+		await expect(page.getByTestId('deploy-result')).toHaveText(/^\S*\s*Failed$/);
+		await expect.poll(async () => (await said(page)).alert.join(' | ')).toContain('nothing was taken down');
+		expect((await said(page)).alert.join(' | ')).not.toContain('previous version');
+	});
+
+	test('the history calls a failed first deploy "Failed", as its own page does', async ({ page, server, admin }) => {
+		seedService(server, { project: 'shop', name: 'api', deploys: [{ number: 1, status: 'failed', reasonCode: 'network', reason: 'no free address range', appSafe: 'unknown' }, { number: 2, status: 'failed', reasonCode: 'interrupted', reason: 'interrupted by restart', appSafe: 'unknown' }] });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/services/shop/api/deploys`);
+		await expect(page.locator('[data-row="1"]:visible')).toContainText('Failed');
+		await expect(page.locator('[data-row="1"]:visible')).not.toContainText('safety unknown');
+		await expect(page.locator('[data-row="2"]:visible')).toContainText('Interrupted');
+	});
+
+	test('a failed first deploy opened afresh never shows "could not confirm" first, and a slow history does not hold the page', async ({ page, server, admin }) => {
+		seed(server);
+		const failed = deployGetFixture({ deploy: { status: 'failed', stage: 'start', reason_code: 'network', reason: 'no free address range', app_safe: 'unknown', finished_at: '2026-11-20T14:02:00.000Z' } });
+		await mockAction(page, 'deploys.get', failed);
+		await mockDeployLog(page, { message: 'No log' });
+		let held = 500;
+		await page.route('**/api/v1/actions/deploys.list', async (route) => {
+			await new Promise((r) => setTimeout(r, held));
+			await route.fallback().catch(() => {});
+		});
+		await page.addInitScript(() => {
+			const w = window as unknown as { __doubt: boolean };
+			new MutationObserver(() => (w.__doubt ||= /could not confirm/.test(document.querySelector('[data-testid="app-safety"]')?.textContent ?? ''))).observe(document, { subtree: true, childList: true, characterData: true });
+		});
+		await signIn(page, server, admin);
+		await page.goto(url(server.baseURL));
+		await expect(page.getByTestId('app-safety')).toContainText('nothing was taken down');
+		expect(await page.evaluate(() => !!(window as unknown as { __doubt?: boolean }).__doubt), 'the doubt was never on the page').toBe(false);
+		held = 30_000;
+		await page.reload();
+		await expect(page.getByTestId('app-safety')).toContainText('could not confirm', { timeout: 6000 });
 	});
 
 	test('a deploy that was running when it was superseded says "Stopped and replaced", and one replaced in the queue says so', async ({ page, server, admin }) => {
@@ -113,9 +162,9 @@ test.describe('focus and "Status unknown"', () => {
 		await mockDeployLog(page, { text: logText(['up'], { number: 3 }) });
 		await signIn(page, server, admin);
 		await page.goto(url(server.baseURL));
-		await page.getByRole('main').getByRole('link', { name: 'Services', exact: true }).first().focus();
+		await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Projects' }).focus();
 		await pollOnce(page, calls);
-		await expect(page.getByRole('main').getByRole('link', { name: 'Services', exact: true }).first()).toBeFocused();
+		await expect(page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Projects' })).toBeFocused();
 	});
 
 	test('"Try again" for a busy log has focus: it goes to the heading when the log loads', async ({ page, server, admin, allow5xx }) => {

@@ -98,6 +98,13 @@ func CheckFreeDisk(free uint64) error {
 
 const reservedPrefix = "serverdock."
 
+// IsReservedImageLabelKey reports whether an image must not carry the key: one of ServerDock's
+// namespace, or of io.serverdock.* (the marks of its containers, such as LabelProcess). The
+// agent reports such keys and CheckImage refuses them: one rule for both.
+func IsReservedImageLabelKey(k string) bool {
+	return IsReservedLabelKey(k) || len(k) > 3 && strings.EqualFold(k[:3], "io.") && IsReservedLabelKey(k[3:])
+}
+
 // IsReservedLabelKey reports whether a label key is in ServerDock's namespace,
 // whatever its case: its first 11 characters fold to "serverdock." (Unicode
 // simple folding, so "SERVERDOCK." and "ſerverdock." both count).

@@ -236,10 +236,22 @@ func (ss *ServerSync) AfterJob(ctx context.Context, server string, service int64
 	defer cancel()
 	s, ok := ss.cfg.Resolver.CurrentSynced(ctx, RemoteServer(server))
 	if !ok {
+		// A sync that is running may have passed this service while the job held it.
+		if _, up := ss.cfg.Resolver.cfg.Hub.Get(server); up {
+			ss.Unsettled(server)
+		}
 		return
 	}
+	// Said before and after: a sync may begin, and read the containers, while this runs.
+	note := func() {
+		if s.Syncing() {
+			ss.Bundle(server).noteEnded(service)
+		}
+	}
+	note()
 	lease, err := ss.cfg.Resolver.ForSync(s) // not For: the lease is the current synced session's, with no second wait
 	if err != nil {
+		ss.Unsettled(server)
 		return
 	}
 	defer lease.Release()
@@ -249,9 +261,14 @@ func (ss *ServerSync) AfterJob(ctx context.Context, server string, service int64
 	if !f.HasInfo || f.InstanceChanged {
 		return
 	}
-	rc := ss.reconciler(server, lease.Ops, b, f.HasCap(agent.CapProxy))
-	if err := rc.serviceResync(ctx, service); err != nil && ctx.Err() == nil {
+	rc := ss.reconciler(server, f.Instance, lease.Ops, b, f.HasCap(agent.CapProxy))
+	err = rc.serviceResync(ctx, service)
+	note()
+	if err != nil && ctx.Err() == nil {
 		ss.cfg.Log.Warn("a server's service could not be settled after a job", "server", server, "service", service, "err", agent.CleanText(err.Error(), 200))
+	}
+	if err != nil || rc.undone != "" {
+		ss.Unsettled(server)
 	}
 	// A renewal that was due and skipped today (the server was busy) is tried once now, with the
 	// gate given back first (plan 0033 D1, trigger 2).
@@ -264,6 +281,30 @@ func (ss *ServerSync) AfterJob(ctx context.Context, server string, service int64
 // ServerGate is *Resolver's Check.
 type ServerGate interface {
 	Check(ctx context.Context, srv Server, caps ...string) error
+}
+
+// builtImageGate refuses a new app that is built, for a project on an enrolled server whose
+// agent cannot take a built image. named is the server asked for, or "".
+func (d *svcDeps) builtImageGate(ctx context.Context, project, named string) error {
+	server := named
+	if server == "" {
+		var have sql.NullString
+		err := d.DB.R.QueryRowContext(ctx, `SELECT server_name FROM projects WHERE name = ?`, project).Scan(&have)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		server = have.String
+	}
+	if server == "" {
+		return nil
+	}
+	if d.Gate == nil {
+		return actions.Conflict("apps that are built cannot run on %s here", server)
+	}
+	if err := d.Gate.Check(ctx, RemoteServer(server), agent.CapDeploy, agent.CapImage); err != nil {
+		return actions.Conflict("%v", err)
+	}
+	return nil
 }
 
 // serverGate refuses, with a 409 that names the reason and the fix, a job for a service whose
@@ -417,6 +458,17 @@ func (ss *ServerSync) CertStatus(ctx context.Context, server string, hosts []str
 		return nil, err
 	}
 	defer lease.Release()
+	return certStatusOn(ctx, lease, server, hosts)
+}
+
+// certStatusOn is cert_status under a lease of that server.
+func certStatusOn(ctx context.Context, lease *Lease, server string, hosts []string) ([]agentops.HostCertStatus, error) {
+	if !lease.HasCap(agent.CapProxy) {
+		return nil, serr(server, ErrAgentTooOld)
+	}
+	if lease.HasCap(agent.CapDNS01) { // an older agent refuses the field
+		return lease.Ops.CertStatusFailures(ctx, hosts)
+	}
 	return lease.Ops.CertStatus(ctx, hosts)
 }
 
@@ -431,6 +483,18 @@ func domainGateConflict(err error, server string) error {
 // proxyGate refuses with a 409 unless the server is connected, synced and lists the proxy.
 func (d *svcDeps) proxyGate(ctx context.Context, server string) error {
 	if err := d.Gate.Check(ctx, RemoteServer(server), agent.CapProxy); err != nil {
+		return domainGateConflict(err, server)
+	}
+	return nil
+}
+
+// dns01Gate refuses a server whose agent does not ask for DNS-01 records.
+func (d *svcDeps) dns01Gate(ctx context.Context, server string) error {
+	err := d.Gate.Check(ctx, RemoteServer(server), agent.CapProxy, agent.CapDNS01)
+	if errors.Is(err, ErrAgentTooOld) {
+		return actions.ConflictCode("server_agent_old", "%s needs a newer agent for a certificate by DNS check: upgrade it first", agent.CleanText(server, 64))
+	}
+	if err != nil {
 		return domainGateConflict(err, server)
 	}
 	return nil

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -43,8 +45,14 @@ func (rn *run) buildMounts(ctx context.Context) ([]policy.MountExpect, *failure)
 			out = append(out, policy.MountExpect{Type: policy.MountBind, Source: real[next], Target: m.Target, ReadOnly: m.ReadOnly})
 			next++
 		case policy.MountVolume:
-			name := policy.VolumeDockerName(rn.r.cfg.Instance, rn.svc.id, m.Source)
-			if f := rn.ensureVolume(ctx, m.Source, name); f != nil {
+			name := volumeName(rn.r.cfg.Instance, rn.svc.id, m.Source, m.Part)
+			// An upgrade's new volume does not exist yet: the convert stage makes it. What must
+			// be there now, before the old version stops, is the volume it reads.
+			part := m.Part
+			if sw := rn.snap.Switch; sw != nil && sw.Reason == SwitchUpgrade && m.Source == sw.Volume {
+				part = sw.FromPart
+			}
+			if f := rn.ensureVolume(ctx, m.Source, part, volumeName(rn.r.cfg.Instance, rn.svc.id, m.Source, part)); f != nil {
 				return nil, f
 			}
 			out = append(out, policy.MountExpect{Type: policy.MountVolume, Source: name, Target: m.Target, ReadOnly: m.ReadOnly})
@@ -107,8 +115,45 @@ func unlabelledVolumeHelp(short, docker string) string {
 // ensureVolume makes sure the named volume exists and is this service's. A volume
 // that is not ours is a policy failure with the recovery text; Docker not answering
 // is a transient failure.
-func (rn *run) ensureVolume(ctx context.Context, short, docker string) *failure {
-	_, err := rn.r.cfg.Ops.VolumeEnsure(ctx, docker, rn.svc.id)
+func (rn *run) ensureVolume(ctx context.Context, short, part, docker string) *failure {
+	var err error
+	back := false
+	if rn.snap.Move != 0 {
+		if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE id = ? AND from_service_id = ? AND state = 'returning')`,
+			rn.snap.Move, rn.svc.id).Scan(&back); err != nil {
+			return rn.dbFailure(ctx, err)
+		}
+	}
+	if back {
+		// The way back (plan 0046): a volume that is gone is an error, never a new empty one.
+		err = rn.r.cfg.Ops.VolumeMustExist(ctx, docker, rn.svc.id)
+	} else if rn.snap.Move != 0 {
+		// A move's new app: what is there under its volume's name already is not ours to fill.
+		// What this move makes is recorded, and only that is ever deleted if it fails.
+		var made bool
+		if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND volume = ? AND reason = 'move' AND state = 'ready')`,
+			rn.svc.id, short).Scan(&made); err != nil {
+			return rn.dbFailure(ctx, err)
+		}
+		if made {
+			err = rn.r.cfg.Ops.VolumeMustExist(ctx, docker, rn.svc.id)
+		} else if err = rn.r.cfg.Ops.VolumeCreateNew(ctx, docker, rn.svc.id); err == nil {
+			pausePoint("move_volume:made") // there, and not yet recorded as the move's own
+			if _, err := rn.r.cfg.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE spare_volumes SET state = 'ready', since = ? WHERE service_id = ? AND volume = ? AND reason = 'move' AND state = 'filling'`,
+				jobs.FormatTime(time.Now()), rn.svc.id, short); err != nil {
+				return rn.dbFailure(ctx, err)
+			}
+		} else if oe := (*agent.OpError)(nil); errors.As(err, &oe) && oe.Code == agent.CodeConflict {
+			return &failure{code: CodePolicy, msg: "a volume named " + docker + " is already on that server. It holds data of an app that this ServerDock does not know, for example one made after the backup it was restored from. It was not touched. Copy what you need out of it and remove it by hand (docker volume rm " + docker + "), then move again"}
+		}
+	} else if part == "" && rn.snap.Switch == nil {
+		_, err = rn.r.cfg.Ops.VolumeEnsure(ctx, docker, rn.svc.id)
+	} else {
+		// A volume with a part holds the data a restore or an upgrade put there, and a switch
+		// (an undo included, back to a first volume) goes to data that exists: an empty volume
+		// made in its place would look like everything was lost.
+		err = rn.r.cfg.Ops.VolumeMustExist(ctx, docker, rn.svc.id)
+	}
 	rn.op(ctx, err)
 	if err == nil {
 		return nil
@@ -119,6 +164,8 @@ func (rn *run) ensureVolume(ctx context.Context, short, docker string) *failure 
 	var oe *agent.OpError
 	if errors.As(err, &oe) {
 		switch oe.Code {
+		case agent.CodeNotFound:
+			return &failure{code: CodePolicy, msg: "the volume " + short + " that holds this service's data is gone (" + docker + ")"}
 		case agent.CodeRefusedUnowned:
 			return &failure{code: CodePolicy, msg: unlabelledVolumeHelp(short, docker)}
 		case agent.CodePolicy, agent.CodeInvalid:

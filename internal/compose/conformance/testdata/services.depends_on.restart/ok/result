@@ -1,0 +1,3 @@
+noted
+services.web.depends_on.db.condition: a service is deployed after db's deploy passed its health check
+services.web.depends_on.db.restart: no effect: only the order of the deploys is followed

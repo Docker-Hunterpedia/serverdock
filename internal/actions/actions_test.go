@@ -19,6 +19,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/memstat"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 var ctx = context.Background()
@@ -62,11 +63,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	st, err := store.Open(ctx, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	clk := &clock{t: time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)}
 	al, err := audit.New(st, quiet, audit.WithClock(clk.Now))
 	if err != nil {
@@ -103,14 +100,14 @@ func (e *env) fresh() time.Time { return e.clk.Now().Add(5 * time.Minute) }
 
 func TestPolicyMatrix(t *testing.T) {
 	e := newEnv(t)
-	userAdmin := UserActor("u-admin", ScopeAdmin, e.fresh())
-	userStale := UserActor("u-stale", ScopeAdmin, e.clk.Now().Add(-time.Minute))
-	userWrite := UserActor("u-write", ScopeWrite, e.fresh())
-	userRead := UserActor("u-read", ScopeRead, e.fresh())
-	tokAdmin := TokenActor("tok-admin", ScopeAdmin)
-	tokWrite := TokenActor("tok-write", ScopeWrite)
-	tokRead := TokenActor("tok-read", ScopeRead)
-	mcp := MCPActor("mcp-1")
+	userAdmin := UserActor("u-admin", RoleAdmin, ScopeAdmin, e.fresh())
+	userStale := UserActor("u-stale", RoleAdmin, ScopeAdmin, e.clk.Now().Add(-time.Minute))
+	userWrite := UserActor("u-write", RoleAdmin, ScopeWrite, e.fresh())
+	userRead := UserActor("u-read", RoleAdmin, ScopeRead, e.fresh())
+	tokAdmin := TokenActor("tok-admin", RoleAdmin, ScopeAdmin)
+	tokWrite := TokenActor("tok-write", RoleAdmin, ScopeWrite)
+	tokRead := TokenActor("tok-read", RoleAdmin, ScopeRead)
+	mcp := MCPActor("mcp-1", RoleAdmin)
 	hook := WebhookActor("hook-1", "app:web")
 	hookOther := WebhookActor("hook-2", "app:other")
 	sys := Actor{kind: KindSystem, id: "system"} // only the SystemInvoker builds this outside the package
@@ -171,7 +168,7 @@ func TestPolicyMatrix(t *testing.T) {
 
 func TestDeniedAttemptsAreAuditedAndRateLimited(t *testing.T) {
 	e := newEnv(t)
-	tok := TokenActor("tok-1", ScopeAdmin)
+	tok := TokenActor("tok-1", RoleAdmin, ScopeAdmin)
 	for i := 0; i < 15; i++ {
 		_, _ = e.reg.Invoke(ctx, tok, "t.destroy", raw("web"), Options{RequestID: "rq"})
 	}
@@ -189,10 +186,10 @@ func TestDeniedAttemptsAreAuditedAndRateLimited(t *testing.T) {
 
 func TestSessionOnlyRefusesTokens(t *testing.T) {
 	e := newEnv(t)
-	if _, err := e.reg.Invoke(ctx, TokenActor("t", ScopeAdmin), "t.session", raw("x"), Options{}); !errors.Is(err, ErrDenied) {
+	if _, err := e.reg.Invoke(ctx, TokenActor("t", RoleAdmin, ScopeAdmin), "t.session", raw("x"), Options{}); !errors.Is(err, ErrDenied) {
 		t.Fatalf("token on a SessionOnly action: %v", err)
 	}
-	if _, err := e.reg.Invoke(ctx, UserActor("u", ScopeWrite, e.fresh()), "t.session", raw("x"), Options{}); err != nil {
+	if _, err := e.reg.Invoke(ctx, UserActor("u", RoleAdmin, ScopeWrite, e.fresh()), "t.session", raw("x"), Options{}); err != nil {
 		t.Fatalf("user on a SessionOnly action: %v", err)
 	}
 }
@@ -233,7 +230,7 @@ func TestSystemInvokerRunsAsTheSystemActor(t *testing.T) {
 func TestInvokeAsChecksTheOriginalActorAtEnqueueAndAtRunTime(t *testing.T) {
 	e := newEnv(t)
 	inv := e.reg.SystemInvoker()
-	userAdmin := UserActor("u1", ScopeAdmin, e.fresh())
+	userAdmin := UserActor("u1", RoleAdmin, ScopeAdmin, e.fresh())
 	opts := Options{Confirm: "app:web"}
 
 	// Enqueue time: allowed now.
@@ -270,7 +267,7 @@ func TestInvokeAsChecksTheOriginalActorAtEnqueueAndAtRunTime(t *testing.T) {
 func TestInvokeAsDoesNotWidenATokensPolicy(t *testing.T) {
 	e := newEnv(t)
 	inv := e.reg.SystemInvoker()
-	tok := TokenActor("tok-9", ScopeAdmin)
+	tok := TokenActor("tok-9", RoleAdmin, ScopeAdmin)
 	if err := e.reg.Authorize(ctx, tok, "t.destroy", raw("web"), Options{}); !errors.Is(err, ErrDenied) {
 		t.Fatalf("enqueue check: %v", err)
 	}
@@ -291,7 +288,7 @@ func TestInvokeAsDoesNotWidenATokensPolicy(t *testing.T) {
 
 func TestInputIsDecodedStrictlyAndValidated(t *testing.T) {
 	e := newEnv(t)
-	u := UserActor("u", ScopeAdmin, e.fresh())
+	u := UserActor("u", RoleAdmin, ScopeAdmin, e.fresh())
 	bad := []json.RawMessage{
 		json.RawMessage(`{"name":"x","extra":1}`),
 		json.RawMessage(`{"name":"x"} {"name":"y"}`),
@@ -316,7 +313,7 @@ func TestInputIsDecodedStrictlyAndValidated(t *testing.T) {
 
 func TestDryRunNeverExecutes(t *testing.T) {
 	e := newEnv(t)
-	u := UserActor("u", ScopeAdmin, e.fresh())
+	u := UserActor("u", RoleAdmin, ScopeAdmin, e.fresh())
 	res, err := e.reg.Invoke(ctx, u, "t.destroy", raw("web"), Options{DryRun: true, Confirm: "app:web"})
 	if err != nil || res.Plan == nil || res.Plan.Summary != "would web" || res.Out != nil {
 		t.Fatalf("%+v %v", res, err)
@@ -333,7 +330,7 @@ func TestDryRunNeverExecutes(t *testing.T) {
 	st := newEnv(t)
 	Register(st.reg, Def[in, string]{Name: "t.nodry", Summary: "x", Risk: RiskMutate, Scope: ScopeWrite, Target: target,
 		Execute: func(context.Context, Call, in) (string, error) { t.Fatal("executed"); return "", nil }})
-	if _, err := st.reg.Invoke(ctx, UserActor("u", ScopeWrite, st.fresh()), "t.nodry", raw("x"), Options{DryRun: true}); !errors.Is(err, ErrNoDryRun) {
+	if _, err := st.reg.Invoke(ctx, UserActor("u", RoleAdmin, ScopeWrite, st.fresh()), "t.nodry", raw("x"), Options{DryRun: true}); !errors.Is(err, ErrNoDryRun) {
 		t.Errorf("no dry run: %v", err)
 	}
 }
@@ -342,7 +339,7 @@ func TestPanicBecomesAnErrorOutcome(t *testing.T) {
 	e := newEnv(t)
 	Register(e.reg, Def[in, string]{Name: "t.boom", Summary: "x", Risk: RiskMutate, Scope: ScopeWrite, Target: target,
 		Execute: func(context.Context, Call, in) (string, error) { panic("kaboom") }})
-	res, err := e.reg.Invoke(ctx, UserActor("u", ScopeWrite, e.fresh()), "t.boom", raw("x"), Options{})
+	res, err := e.reg.Invoke(ctx, UserActor("u", RoleAdmin, ScopeWrite, e.fresh()), "t.boom", raw("x"), Options{})
 	if err == nil || !strings.Contains(err.Error(), "panicked") || !res.Audited {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -354,7 +351,7 @@ func TestPanicBecomesAnErrorOutcome(t *testing.T) {
 	// A plain read that panics is also an error, not a crash.
 	Register(e.reg, Def[in, string]{Name: "t.boomread", Summary: "x", Risk: RiskRead, Scope: ScopeRead,
 		Execute: func(context.Context, Call, in) (string, error) { panic("read kaboom") }})
-	if _, err := e.reg.Invoke(ctx, TokenActor("t", ScopeRead), "t.boomread", raw("x"), Options{}); err == nil {
+	if _, err := e.reg.Invoke(ctx, TokenActor("t", RoleAdmin, ScopeRead), "t.boomread", raw("x"), Options{}); err == nil {
 		t.Error("a panicking read returned no error")
 	}
 }
@@ -382,7 +379,7 @@ func TestSensitiveReadWhoseIntentWriteFailsRevealsNothing(t *testing.T) {
 	reg := New(&failingSink{inner: e.log, failAt: 1}, quiet, WithClock(e.clk.Now))
 	Register(reg, Def[in, string]{Name: "secret.reveal", Summary: "x", Risk: RiskRead, Scope: ScopeAdmin, Sensitive: true, Target: target,
 		Execute: func(context.Context, Call, in) (string, error) { reveal.Add(1); return "THE-SECRET", nil }})
-	res, err := reg.Invoke(ctx, UserActor("u", ScopeAdmin, e.fresh()), "secret.reveal", raw("db"), Options{})
+	res, err := reg.Invoke(ctx, UserActor("u", RoleAdmin, ScopeAdmin, e.fresh()), "secret.reveal", raw("db"), Options{})
 	if !errors.Is(err, audit.ErrAuditUnavailable) || res.Out != nil || reveal.Load() != 0 {
 		t.Fatalf("out=%v err=%v reveals=%d", res.Out, err, reveal.Load())
 	}
@@ -390,7 +387,7 @@ func TestSensitiveReadWhoseIntentWriteFailsRevealsNothing(t *testing.T) {
 	reg2 := New(&failingSink{inner: e.log, failAt: 2}, quiet, WithClock(e.clk.Now))
 	Register(reg2, Def[in, string]{Name: "t.ok", Summary: "x", Risk: RiskMutate, Scope: ScopeWrite, Target: target,
 		Execute: func(context.Context, Call, in) (string, error) { return "done", nil }})
-	res, err = reg2.Invoke(ctx, UserActor("u", ScopeWrite, e.fresh()), "t.ok", raw("x"), Options{})
+	res, err = reg2.Invoke(ctx, UserActor("u", RoleAdmin, ScopeWrite, e.fresh()), "t.ok", raw("x"), Options{})
 	if !errors.Is(err, audit.ErrAuditOutcome) || res.Out != "done" || res.AuditOutcomeRecorded {
 		t.Fatalf("outcome failure: %+v %v", res, err)
 	}
@@ -409,7 +406,7 @@ func TestSentinelSecretNeverReachesTheDatabaseBytes(t *testing.T) {
 		Execute: func(_ context.Context, _ Call, i in) (string, error) {
 			return "", fmt.Errorf("connect failed using %s", i.Secret)
 		}})
-	_, err = reg.Invoke(ctx, UserActor("u", ScopeWrite, time.Now().Add(time.Hour)), "t.secret",
+	_, err = reg.Invoke(ctx, UserActor("u", RoleAdmin, ScopeWrite, time.Now().Add(time.Hour)), "t.secret",
 		json.RawMessage(`{"name":"db","secret":"`+sentinel+`"}`), Options{})
 	if err == nil {
 		t.Fatal("expected the action to fail")
@@ -471,7 +468,7 @@ func TestNestedSentinelSecretsNeverReachTheDatabaseBytes(t *testing.T) {
 		}})
 	body := `{"name":"db","vars":[{"key":"A","value":"SLICE-SENTINEL-77"}],"by_name":{"k":{"key":"K","value":"MAP-SENTINEL-77"}},
 		"ptr":{"key":"P","value":"PTR-SENTINEL-77"},"token":"EMBEDDED-SENTINEL-77"}`
-	if _, err := reg.Invoke(ctx, UserActor("u", ScopeWrite, time.Now().Add(time.Hour)), "t.nested", json.RawMessage(body), Options{}); err == nil {
+	if _, err := reg.Invoke(ctx, UserActor("u", RoleAdmin, ScopeWrite, time.Now().Add(time.Hour)), "t.nested", json.RawMessage(body), Options{}); err == nil {
 		t.Fatal("expected the action to fail")
 	}
 	st.Close()
@@ -509,7 +506,7 @@ func TestSystemInfoRSSOnlyWhenRead(t *testing.T) {
 		reg := New(e.log, quiet)
 		snap := tc.snap
 		RegisterBuiltins(reg, Deps{Version: "v", Started: time.Now(), Audit: e.log, DB: e.st.R, Docker: fakeDocker{}, ReadMem: func() memstat.Snapshot { return snap }})
-		res, err := reg.Invoke(ctx, MCPActor("m"), "system.info", nil, Options{})
+		res, err := reg.Invoke(ctx, MCPActor("m", RoleAdmin), "system.info", nil, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -534,7 +531,7 @@ func TestBuiltinsAndSystemInfoReturnsTheAuditHead(t *testing.T) {
 		e.log.Append(ctx, audit.Entry{ActorKind: "user", ActorID: "u", Action: "app.x", Target: "t", Risk: "mutate",
 			Phase: audit.PhaseIntent, Result: audit.ResultPending, ArgsJSON: "{}", RequestID: "r"})
 	}
-	res, err := reg.Invoke(ctx, MCPActor("m"), "system.info", nil, Options{})
+	res, err := reg.Invoke(ctx, MCPActor("m", RoleAdmin), "system.info", nil, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,15 +540,15 @@ func TestBuiltinsAndSystemInfoReturnsTheAuditHead(t *testing.T) {
 	if info.AuditRows != 3 || info.AuditHead != h.HashHex() || info.AuditHead == "" || info.Version != "v-test" || info.UptimeSeconds < 89 || info.Goroutines == 0 {
 		t.Fatalf("info %+v head %s", info, h.HashHex())
 	}
-	res, err = reg.Invoke(ctx, MCPActor("m"), "system.docker", nil, Options{})
+	res, err = reg.Invoke(ctx, MCPActor("m", RoleAdmin), "system.docker", nil, Options{})
 	if d := res.Out.(DockerInfo); err != nil || !d.Available || d.Engine != "25.0.0" || d.API != "1.44" {
 		t.Fatalf("docker %+v %v", res.Out, err)
 	}
 	// audit.verify is admin-only (a full scan) and reports the chain.
-	if _, err := reg.Invoke(ctx, TokenActor("t", ScopeRead), "audit.verify", nil, Options{}); !errors.Is(err, ErrDenied) {
+	if _, err := reg.Invoke(ctx, TokenActor("t", RoleAdmin, ScopeRead), "audit.verify", nil, Options{}); !errors.Is(err, ErrDenied) {
 		t.Errorf("audit.verify as a read token: %v", err)
 	}
-	res, err = reg.Invoke(ctx, TokenActor("t", ScopeAdmin), "audit.verify", nil, Options{})
+	res, err = reg.Invoke(ctx, TokenActor("t", RoleAdmin, ScopeAdmin), "audit.verify", nil, Options{})
 	if v := res.Out.(AuditVerifyResult); err != nil || !v.OK || v.Rows < 3 || v.Head == "" {
 		t.Fatalf("verify %+v %v", res.Out, err)
 	}
@@ -591,14 +588,14 @@ func TestSystemPanelCertIsAPublicRead(t *testing.T) {
 	// Without a panel (--proxy=false) the action does not exist.
 	bare := New(e.log, quiet)
 	RegisterBuiltins(bare, Deps{DB: e.st.R})
-	if _, err := bare.Invoke(ctx, TokenActor("t", ScopeRead), "system.panel_cert", nil, Options{}); err == nil {
+	if _, err := bare.Invoke(ctx, TokenActor("t", RoleAdmin, ScopeRead), "system.panel_cert", nil, Options{}); err == nil {
 		t.Error("system.panel_cert is registered without a panel")
 	}
 	reg := New(e.log, quiet)
 	RegisterBuiltins(reg, Deps{DB: e.st.R, PanelCert: func() PanelCert {
 		return PanelCert{Fingerprint: "AB:CD", Created: time.Unix(1, 0), NotAfter: time.Unix(2, 0), RenewSoon: true}
 	}})
-	res, err := reg.Invoke(ctx, TokenActor("t", ScopeRead), "system.panel_cert", nil, Options{})
+	res, err := reg.Invoke(ctx, TokenActor("t", RoleAdmin, ScopeRead), "system.panel_cert", nil, Options{})
 	if got, _ := res.Out.(PanelCert); err != nil || got.Fingerprint != "AB:CD" || !got.RenewSoon {
 		t.Fatalf("%+v %v", res.Out, err)
 	}
@@ -609,7 +606,7 @@ func TestSystemDockerShowsTheBindFactsOnlyWhenTheServerKnowsThem(t *testing.T) {
 	call := func(d Deps) DockerInfo {
 		reg := New(e.log, quiet)
 		RegisterBuiltins(reg, d)
-		res, err := reg.Invoke(ctx, TokenActor("t", ScopeRead), "system.docker", nil, Options{})
+		res, err := reg.Invoke(ctx, TokenActor("t", RoleAdmin, ScopeRead), "system.docker", nil, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -632,7 +629,7 @@ func TestSystemDockerShowsTheBindFactsOnlyWhenTheServerKnowsThem(t *testing.T) {
 	RegisterBuiltins(reg, Deps{DB: e.st.R, BindFacts: func() BindFacts {
 		return BindFacts{Enabled: true, Warnings: []string{"the bind root /srv is on a filesystem mounted without nosuid"}}
 	}})
-	res, err := reg.Invoke(ctx, TokenActor("a", ScopeAdmin), "system.docker", nil, Options{})
+	res, err := reg.Invoke(ctx, TokenActor("a", RoleAdmin, ScopeAdmin), "system.docker", nil, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +670,7 @@ func TestSystemDockerCounts(t *testing.T) {
 	}) (DockerInfo, string) {
 		reg := New(e.log, quiet)
 		RegisterBuiltins(reg, Deps{DB: e.st.R, Docker: d})
-		res, err := reg.Invoke(ctx, TokenActor("t", ScopeRead), "system.docker", nil, Options{})
+		res, err := reg.Invoke(ctx, TokenActor("t", RoleAdmin, ScopeRead), "system.docker", nil, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -700,5 +697,73 @@ func TestSystemDockerCounts(t *testing.T) {
 	// An impossible answer is not shown.
 	if _, raw := call(countingDocker{run: 5, total: 2}); strings.Contains(raw, "containers_") {
 		t.Fatalf("%s", raw)
+	}
+}
+
+// Unchanged answers in Execute's place and leaves no audit row; the policy still comes first.
+func TestAnUnchangedCallIsNotRecorded(t *testing.T) {
+	e := newEnv(t)
+	r := e.reg
+	rows := func() (n int) {
+		if err := e.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'test.unchanged' AND phase = 'intent'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	same, ran := true, 0
+	Register(r, Def[in, int]{
+		Name: "test.unchanged", Summary: "s", Risk: RiskMutate, Scope: ScopeAdmin,
+		Target:    target,
+		Unchanged: func(context.Context, Call, in) (int, bool) { return 7, same },
+		Execute:   func(context.Context, Call, in) (int, error) { ran++; return 8, nil },
+	})
+	admin := UserSessionActor("1", "s", RoleAdmin, ScopeAdmin, time.Time{})
+	res, err := r.Invoke(ctx, admin, "test.unchanged", json.RawMessage(`{"name":"a"}`), Options{})
+	if err != nil || res.Out != 7 || ran != 0 || res.Audited || rows() != 0 {
+		t.Fatal(res, err, ran, rows())
+	}
+	if _, err := r.Invoke(ctx, UserSessionActor("2", "t", RoleMember, ScopeRead, time.Time{}), "test.unchanged", json.RawMessage(`{"name":"a"}`), Options{}); !errors.Is(err, ErrDenied) {
+		t.Fatal(err)
+	}
+	same = false
+	res, err = r.Invoke(ctx, admin, "test.unchanged", json.RawMessage(`{"name":"a"}`), Options{})
+	if err != nil || ran != 1 || rows() != 1 {
+		t.Fatal(res, err, ran, rows())
+	}
+}
+
+// Unchanged skips the audit row and the guards: nothing that needs either may have it, and a
+// panic in it is caught like one in Execute.
+func TestUnchangedIsOnlyForAPlainMutateAction(t *testing.T) {
+	def := func() Def[in, int] {
+		return Def[in, int]{
+			Name: "test.same", Summary: "s", Risk: RiskMutate, Scope: ScopeAdmin, Target: target,
+			Unchanged: func(context.Context, Call, in) (int, bool) { panic("boom") },
+			Execute:   func(context.Context, Call, in) (int, error) { return 0, nil },
+		}
+	}
+	for name, change := range map[string]func(*Def[in, int]){
+		"read":           func(d *Def[in, int]) { d.Risk, d.Scope = RiskRead, ScopeRead },
+		"destructive":    func(d *Def[in, int]) { d.Risk = RiskDestructive },
+		"sensitive":      func(d *Def[in, int]) { d.Sensitive = true },
+		"removes access": func(d *Def[in, int]) { d.RemovesAccess = true },
+	} {
+		e := newEnv(t)
+		d := def()
+		change(&d)
+		func() {
+			defer func() {
+				if p := recover(); p == nil || !strings.Contains(fmt.Sprint(p), "Unchanged") {
+					t.Errorf("%s: %v", name, p)
+				}
+			}()
+			Register(e.reg, d)
+		}()
+	}
+	e := newEnv(t)
+	Register(e.reg, def())
+	admin := UserSessionActor("1", "s", RoleAdmin, ScopeAdmin, time.Time{})
+	if _, err := e.reg.Invoke(ctx, admin, "test.same", json.RawMessage(`{"name":"a"}`), Options{}); err == nil || !strings.Contains(err.Error(), "panicked") {
+		t.Error(err)
 	}
 }

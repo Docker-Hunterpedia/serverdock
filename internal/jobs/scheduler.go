@@ -44,7 +44,10 @@ type Config struct {
 	// wrote, so two different clocks would make a retry fire early or late.
 	Now func() time.Time
 	// OnDone, if set, is called on the worker's goroutine after a job's result was
-	// recorded (including a job left running by a shutdown). It must be cheap and
+	// recorded (including a job left running by a shutdown), and on the caller's when
+	// Cancel, CancelDeploy, the cancel of a session's or a person's jobs, or a newer deploy
+	// ended a queued job. A queued job that a service's delete, CancelServiceWork or a newer
+	// build ends gets no call. It must be cheap and
 	// must not block: the deploy package uses it to ask the reconciler for the
 	// per-service resync of the job's service. A panic in it is recovered.
 	OnDone func(Job)
@@ -191,9 +194,28 @@ func (s *Scheduler) NextWake() (time.Time, bool) {
 func (s *Scheduler) Enqueue(ctx context.Context, n NewJob) (int64, error) {
 	id, err := s.cfg.Store.Enqueue(ctx, n)
 	if err == nil {
+		if n.Kind == KindRestore || n.Kind == KindVolumeRestore {
+			s.yieldTests(ctx)
+		}
 		s.Notify()
 	}
 	return id, err
+}
+
+// ReasonGaveWay is why a restore test was cancelled that a restore or a build waited for.
+const ReasonGaveWay = "it was stopped so that a restore or a build did not have to wait"
+
+// yieldTests cancels the running restore test: only one long job runs at a time, and nobody
+// waits for a test. A failure is logged only; the job that was queued then waits as it would.
+func (s *Scheduler) yieldTests(ctx context.Context) {
+	var id int64
+	err := s.cfg.Store.st.R.QueryRowContext(ctx, `SELECT id FROM jobs WHERE state = 'running' AND kind IN `+restoreTestKindsSQL).Scan(&id)
+	if err == nil {
+		err = s.Cancel(context.WithoutCancel(ctx), id, ReasonGaveWay)
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) && !errors.Is(err, ErrNotCancellable) {
+		s.cfg.Log.Warn("a running restore test could not be stopped for a waiting job", "err", err.Error())
+	}
 }
 
 // EnqueueDeploy queues a deploy, closes the in-memory cancel of the running
@@ -206,6 +228,7 @@ func (s *Scheduler) EnqueueDeploy(ctx context.Context, n NewDeploy) (Enqueued, e
 	for _, id := range out.CancelRunning {
 		s.cancelRunning(id, "superseded")
 	}
+	s.ended(ctx, out.Superseded...)
 	s.Notify()
 	return out, nil
 }
@@ -219,6 +242,8 @@ func (s *Scheduler) Cancel(ctx context.Context, id int64, reason string) error {
 	}
 	if state == StateRunning {
 		s.cancelRunning(id, reason)
+	} else {
+		s.ended(ctx, id)
 	}
 	s.Notify()
 	return nil
@@ -237,6 +262,20 @@ func (s *Scheduler) EnqueueDelete(ctx context.Context, n NewDelete) (Deleted, er
 	}
 	s.Notify()
 	return out, nil
+}
+
+// CancelServiceWork cancels the work of a service another delete job takes along (see
+// Store.CancelServiceWork), and closes the running jobs' contexts and drain-cut signals.
+func (s *Scheduler) CancelServiceWork(ctx context.Context, service int64) error {
+	running, err := s.cfg.Store.CancelServiceWork(ctx, service)
+	if err != nil {
+		return err
+	}
+	for _, id := range running {
+		s.cancelRunning(id, ReasonDeleted)
+	}
+	s.Notify()
+	return nil
 }
 
 // DeleteSignal returns a channel that is closed when a service delete asks the
@@ -264,6 +303,8 @@ func (s *Scheduler) CancelDeploy(ctx context.Context, id int64, reason string, f
 	}
 	if state == StateRunning {
 		s.cancelRunning(id, reason)
+	} else {
+		s.ended(ctx, id)
 	}
 	s.Notify()
 	return state, nil
@@ -280,18 +321,21 @@ func (s *Scheduler) CancelSessionJobsTx(ctx context.Context, tx *sql.Tx, session
 	if len(sessions) > MaxSessionsPerCancel {
 		return nil, invalid("too many sessions")
 	}
-	running, n, err := s.cfg.Store.CancelSessionJobsTx(ctx, tx, sessions, reason)
+	running, queued, err := s.cfg.Store.CancelSessionJobsTx(ctx, tx, sessions, reason)
 	if err != nil {
 		return nil, err
 	}
-	return func() {
-		for _, id := range running {
-			s.cancelRunning(id, reason)
-		}
-		if n > 0 {
-			s.Notify()
-		}
-	}, nil
+	return s.afterCancel(ctx, running, queued, reason), nil
+}
+
+// CancelPersonJobsTx is Store.CancelPersonJobsTx with the in-memory cancel: the caller runs the
+// returned function only after the transaction committed.
+func (s *Scheduler) CancelPersonJobsTx(ctx context.Context, tx *sql.Tx, user int64, running bool, reason string) (afterCommit func(), err error) {
+	flagged, queued, err := s.cfg.Store.CancelPersonJobsTx(ctx, tx, user, running, reason)
+	if err != nil {
+		return nil, err
+	}
+	return s.afterCancel(ctx, flagged, queued, reason), nil
 }
 
 // CancelSessionJobs is CancelSessionJobsTx in its own transaction. It returns
@@ -303,17 +347,12 @@ func (s *Scheduler) CancelSessionJobs(ctx context.Context, sessions []string, re
 	var after func()
 	var count int
 	err := s.cfg.Store.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		running, n, err := s.cfg.Store.CancelSessionJobsTx(ctx, tx, sessions, reason)
+		running, queued, err := s.cfg.Store.CancelSessionJobsTx(ctx, tx, sessions, reason)
 		if err != nil {
 			return err
 		}
-		count = n
-		after = func() {
-			for _, id := range running {
-				s.cancelRunning(id, reason)
-			}
-			s.Notify()
-		}
+		count = len(running) + len(queued)
+		after = s.afterCancel(ctx, running, queued, reason)
 		return nil
 	})
 	if err != nil {
@@ -321,6 +360,35 @@ func (s *Scheduler) CancelSessionJobs(ctx context.Context, sessions []string, re
 	}
 	after()
 	return count, nil
+}
+
+// afterCancel is what a cancel of many jobs does once its transaction committed.
+func (s *Scheduler) afterCancel(ctx context.Context, running, queued []int64, reason string) func() {
+	return func() {
+		for _, id := range running {
+			s.cancelRunning(id, reason)
+		}
+		s.ended(ctx, queued...)
+		if len(running)+len(queued) > 0 {
+			s.Notify()
+		}
+	}
+}
+
+// ended calls the done hook for jobs that a cancel ended while they were queued: no worker
+// will. A running job's hook is its worker's.
+func (s *Scheduler) ended(ctx context.Context, ids ...int64) {
+	if s.cfg.OnDone == nil {
+		return
+	}
+	for _, id := range ids {
+		j, err := s.cfg.Store.Get(context.WithoutCancel(ctx), id)
+		if err != nil {
+			s.cfg.Log.Warn("jobs: a cancelled job could not be read; what waits for it is settled at the next start", "job", id, "err", err)
+			continue
+		}
+		s.done(j)
+	}
 }
 
 func (s *Scheduler) closeCutLocked(id int64) {
@@ -500,8 +568,8 @@ func (s *Scheduler) endPick() {
 	s.mu.Unlock()
 }
 
-// errJobTimeout is the cause of a long job cut off by the scheduler's watchdog.
-var errJobTimeout = errors.New("jobs: the job ran past its time limit")
+// ErrJobTimeout is the cause of a long job cut off by the scheduler's watchdog.
+var ErrJobTimeout = errors.New("jobs: the job ran past its time limit")
 
 // watchdog is the scheduler's limit for j: the job's timeout_s for the long kinds
 // (LongKinds), 0 for the others. A deploy enforces its own watchdog only before its
@@ -520,10 +588,10 @@ func (s *Scheduler) work(ctx context.Context, cancel context.CancelCauseFunc, j 
 	limit := watchdog(j)
 	stop := context.CancelFunc(func() {})
 	if limit > 0 {
-		rctx, stop = context.WithTimeoutCause(ctx, limit, errJobTimeout)
+		rctx, stop = context.WithTimeoutCause(ctx, limit, ErrJobTimeout)
 	}
 	err := s.safeRun(rctx, j)
-	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(rctx), errJobTimeout) {
+	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(rctx), ErrJobTimeout) {
 		err = fmt.Errorf("the job ran past its time limit (%s) and was stopped", limit)
 	}
 	stop()
@@ -576,9 +644,28 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 	cancelled := errors.As(cause, &cc)
 	// A failed write is tried once more. If it fails again the row stays
 	// "running" and the next boot's pass resolves it (plan 0004, Reconciler).
+	// The end of an adoption's job starts the way back, or says that it wants a person, so
+	// it is tried until it is written (plan 0044, SHOULD 4) or the server stops.
 	try := func(f func() error) error {
-		if err := f(); err != nil {
-			return f()
+		err := f()
+		if err != nil {
+			err = f()
+		}
+		// A move's job (a data deploy) is one too: its row stays open while the job says running.
+		if j.Kind != KindAdopt && j.Kind != KindAdoptReturn && j.Kind != KindDataDeploy {
+			return err
+		}
+		for wait := 100 * time.Millisecond; err != nil; wait = min(2*wait, 30*time.Second) {
+			s.cfg.Log.Error("jobs: the end of a job cannot be written; trying again", "job", j.ID, "err", err.Error())
+			select {
+			case <-s.stopped:
+				return err // the next start sees a job that is still running
+			case <-time.After(wait):
+			}
+			again, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			ctx = again
+			err = f()
+			cancel()
 		}
 		return nil
 	}
@@ -615,6 +702,59 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 	if err != nil {
 		s.cfg.Log.Error("jobs: record result (the boot pass will resolve it)", "job", j.ID, "err", err)
 	}
+	// The end of an adoption's job may have sent it back and flagged a running deploy.
+	// A write that was tried again left ctx behind it cancelled: this needs its own.
+	if j.Kind == KindAdopt {
+		fresh, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		s.cancelFlagged(fresh)
+	}
+}
+
+// CancelFlagged is for who called the package's ReturnTx in a transaction of its own.
+func (s *Scheduler) CancelFlagged(ctx context.Context) {
+	s.cancelFlagged(ctx)
+	s.Notify()
+}
+
+// cancelFlagged closes the context of every running job whose cancel was written by the
+// queue itself, where nothing held the in-memory cancel.
+func (s *Scheduler) cancelFlagged(ctx context.Context) {
+	rows, err := s.cfg.Store.st.R.QueryContext(ctx, `SELECT id, COALESCE(cancel_reason, '') FROM jobs WHERE state = 'running' AND cancel_requested = 1`)
+	if err != nil {
+		s.cfg.Log.Error("jobs: read the cancelled jobs", "err", err)
+		return
+	}
+	defer rows.Close()
+	flagged := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var reason string
+		if err := rows.Scan(&id, &reason); err != nil {
+			s.cfg.Log.Error("jobs: read the cancelled jobs", "err", err)
+			return
+		}
+		flagged[id] = reason
+	}
+	rows.Close()
+	for id, reason := range flagged {
+		s.cancelRunning(id, reason)
+	}
+}
+
+// ReturnTx is the package's ReturnTx with the in-memory cancel and the wake-up: the caller
+// runs the returned function only after the transaction committed.
+func (s *Scheduler) ReturnTx(ctx context.Context, tx *sql.Tx, adoption int64, by Actor) (afterCommit func(), err error) {
+	running, err := ReturnTx(ctx, tx, adoption, by, s.cfg.Store.now())
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		for _, id := range running {
+			s.cancelRunning(id, "the adoption is going back")
+		}
+		s.Notify()
+	}, nil
 }
 
 // stop pauses dispatching and cancels every running job's context.

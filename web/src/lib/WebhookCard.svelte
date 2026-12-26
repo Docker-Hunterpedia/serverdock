@@ -9,6 +9,7 @@
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import { copyText } from './copy';
+	import { holdWhile } from './leave';
 	import { loadErrorMessage } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
 	import { absolute } from './time';
@@ -19,7 +20,20 @@
 	let info: WebhookInfo | undefined = $state();
 	let loadError: string | null = $state(null);
 	let secret: string | null = $state(null);
+	/** Whose deliveries the next webhook accepts; the saved one's until the user picks another. */
+	let provider = $state('generic');
+	const NAMES: Record<string, string> = { generic: 'Your own signed calls', gitlab: 'GitLab', gitea: 'Gitea or Forgejo', bitbucket: 'Bitbucket Cloud' };
+	const SETUP: Record<string, string> = {
+		gitlab: 'In the project, Settings, Webhooks: paste the URL, put the secret in Secret token, and choose Push events. It needs GitLab 17.4 or newer, which sends the Idempotency-Key header.',
+		gitea: 'In the repository, Settings, Webhooks: add a Gitea (or Forgejo) webhook with the URL and the secret, content type application/json, push events.',
+		bitbucket: 'In the repository, Repository settings, Webhooks: add the URL with the secret and the Repository push trigger.'
+	};
 	let busy = $state(false);
+	let making = false;
+	holdWhile(
+		() => making,
+		() => ctx.say('Wait for the webhook: its secret is shown once.')
+	);
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
 
@@ -31,6 +45,7 @@
 			const out = await runAction<WebhookInfo>('webhooks.get', { service: ref }, c.signal);
 			if (c !== ctrl || ctx.ref !== ref) return;
 			info = out;
+			provider = out.provider ?? 'generic';
 			loadError = null;
 		} catch (e) {
 			if (c !== ctrl) return;
@@ -60,13 +75,14 @@
 			if (!ok) return;
 		}
 		step(`to ${replacing ? 'replace' : 'create'} the webhook of ${ref}`, 'Create webhook');
-		busy = true;
+		busy = making = true;
 		ctx.say(replacing ? 'Replacing the webhook…' : 'Creating the webhook…');
 		try {
-			const out = await withStepUp(() => runAction<WebhookCreated>('webhooks.create', { service: ref }));
+			const out = await withStepUp(() => runAction<WebhookCreated>('webhooks.create', { service: ref, provider }));
+			making = false;
 			if (ctx.ref !== ref) return;
 			secret = out.secret;
-			info = { service: out.service, exists: out.exists, path: out.path, created_at: out.created_at, last_used_at: out.last_used_at };
+			info = { service: out.service, exists: out.exists, provider: out.provider, path: out.path, created_at: out.created_at, last_used_at: out.last_used_at };
 			ctx.say(`Webhook ${replacing ? 'replaced' : 'created'}. The secret is shown once below: copy it now.`);
 			await tick();
 			document.getElementById('wh-secret-h')?.focus();
@@ -74,7 +90,7 @@
 			if (e instanceof Cancelled) ctx.say('Cancelled. The webhook was not changed.');
 			else if (ctx.ref === ref) await ctx.fail(e);
 		} finally {
-			busy = false;
+			busy = making = false;
 		}
 	}
 
@@ -128,6 +144,8 @@
 			<dl class="kv wide">
 				<dt>Status</dt>
 				<dd><span aria-hidden="true">●</span> Set up</dd>
+				<dt>Accepts</dt>
+				<dd data-testid="webhook-provider">{NAMES[info.provider ?? 'generic']}</dd>
 				<dt>URL</dt>
 				<dd><code data-testid="webhook-url">{webhookUrl(info.path)}</code></dd>
 				<dt>Created</dt>
@@ -136,14 +154,18 @@
 				<dd data-testid="webhook-last-used">{info.last_used_at ? absolute(info.last_used_at) : 'Never used'}</dd>
 			</dl>
 			<h3 class="sub">How to call it</h3>
+			{#if info.provider && info.provider !== 'generic'}
+				<p class="hint">{SETUP[info.provider]} A push to the source's branch builds it; <code>[skip ci]</code> in the commit message builds nothing.</p>
+			{:else}
 			<p class="hint">Send a POST with Content-Type <code>application/json</code>. The body may be empty or <code>{'{"commit":"<40 hex characters>"}'}</code> to build one commit; without it the branch's newest commit is built. Sign every call with the secret:</p>
 			<ul class="how">
 				<li><code>X-ServerDock-Timestamp</code>: the time in unix seconds, within 5 minutes of now.</li>
 				<li><code>X-ServerDock-Delivery</code>: a unique id of 8 to 64 characters for this call.</li>
 				<li><code>X-ServerDock-Signature</code>: <code>sha256=</code> followed by the hex of HMAC-SHA256 with the secret over <code>timestamp + "." + delivery + "." + body</code>.</li>
 			</ul>
+			{/if}
 		{:else}
-			<p>No webhook yet. A webhook lets a CI job or another tool start a build with one signed call.</p>
+			<p>No webhook yet. A webhook lets your git host, a CI job or another tool start a build.</p>
 			<p class="hint">Creating one needs a fresh two-factor code. The secret is shown once.</p>
 		{/if}
 
@@ -158,6 +180,14 @@
 				</div>
 			</section>
 		{/if}
+
+		<div class="field">
+			<label for="wh-provider">Who calls it</label>
+			<select id="wh-provider" bind:value={provider} aria-describedby="wh-provider-hint">
+				{#each Object.entries(NAMES) as [value, name] (value)}<option {value}>{name}</option>{/each}
+			</select>
+			<p id="wh-provider-hint" class="hint">A change takes effect when you {info.exists ? 'replace' : 'create'} the webhook.</p>
+		</div>
 
 		<div class="actions">
 			<button type="button" class={info.exists ? '' : 'primary'} onclick={create} aria-disabled={busy ? 'true' : undefined}>{info.exists ? 'Replace webhook' : 'Create webhook'}</button>
@@ -175,6 +205,10 @@
 		margin: 0 0 0.5rem;
 		padding-left: 1.25rem;
 		overflow-wrap: anywhere;
+	}
+	select {
+		min-height: var(--target);
+		max-width: 100%;
 	}
 	.secret {
 		margin: 1rem 0 0;

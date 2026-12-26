@@ -373,6 +373,16 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 			return err
 		}
 		id = cur.id
+		if len(in.Volumes) > 0 {
+			if err := refuseStatic(ctx, tx, id); err != nil {
+				return err
+			}
+		}
+		if err := jobs.RefuseSwitching(ctx, tx, id); errors.Is(err, jobs.ErrDataSwitching) {
+			return actions.Conflict("%s", dataSwitchingMessage)
+		} else if err != nil {
+			return err
+		}
 		if len(real) > 0 {
 			// Judged on what the transaction sees: the recorded sources must be the ones the
 			// check above resolved, or another save or deploy slipped in between.
@@ -418,6 +428,12 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 				return err
 			}
 		}
+		if err := d.checkMountsKeepFiles(ctx, tx, cur.id); err != nil {
+			return err
+		}
+		if err := checkSavedShape(ctx, tx, cur.id); err != nil { // a writable mount allows one copy
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE services SET updated_at = ? WHERE id = ?`, now, cur.id)
 		return err
 	})
@@ -436,16 +452,27 @@ func (d *svcDeps) setVolumes(ctx context.Context, in SetVolumesIn) (ServiceChang
 	if so.EffectiveStrategy == "stop_first" && row.strategy != "stop_first" {
 		notice += " This service has a writable volume, so its deploys stop the old version first: a short maintenance page while the new one starts."
 	}
+	// A cancelled or failed deploy leaves its image as the wanted one: whoever saves a folder
+	// is told what will first run beside it.
+	if len(binds) > 0 && row.activeDeploy.Valid {
+		var live string
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT COALESCE(json_extract(snapshot_json, '$.image_ref'), '') FROM deploys WHERE id = ?`, row.activeDeploy.Int64).Scan(&live); err != nil {
+			return ServiceChangeOut{}, err
+		}
+		if live != row.imageRef {
+			notice += " The next deploy runs " + row.imageRef + ", not the image that is running now (" + live + ")."
+		}
+	}
 	return ServiceChangeOut{Service: so, Applied: true, Notice: notice}, nil
 }
 
 // BindGateMessage is why an image change of a service with a bind mount is refused.
-const BindGateMessage = "this service has a bind mount, so changing what runs in it (the image's repository or registry, or a rollback to another repository) needs a signed-in session with fresh two-factor confirmation; API tokens cannot do it"
+const BindGateMessage = "this service has a bind mount, so changing what runs in it (the image's repository or registry, its command or a worker's, a build, or a rollback to another repository) needs an administrator's signed-in session with fresh two-factor confirmation; API tokens cannot do it"
 
 // bindGate is QM3b-11 (plan 0005, accepted by the maintainer): for a service that has a
-// bind mount, an action that changes WHAT runs there (services.set_source, an image
-// change through services.update, and a services.rollback to a deploy of another
-// repository) needs a signed-in user with fresh two-factor confirmation and denies
+// bind mount, an action that changes WHAT runs there (services.set_source,
+// services.set_command, services.set_processes (a new or changed command), builds.start, an image change through services.update, and a services.rollback to a deploy of another
+// repository) needs a signed-in administrator with fresh two-factor confirmation and denies
 // every token and MCP client, because swapping the image is the easiest way to read the
 // host files the bind exposes. It is a check inside the action (the action's own flag
 // is fixed per action, and the same actions need none for a service without a bind).
@@ -459,11 +486,51 @@ func (d *svcDeps) bindGate(ctx context.Context, q queryer, c actions.Call, servi
 	if n == 0 {
 		return nil
 	}
-	if c.Actor.Kind() != actions.KindUser {
+	return d.bindPerson(c)
+}
+
+// commandGate is bindGate for a command that runs in the live version: that one keeps a bind
+// mount which was removed from the service since, until the next deploy.
+func (d *svcDeps) commandGate(ctx context.Context, q queryer, c actions.Call, service int64) error {
+	var live bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services s JOIN deploys d ON d.id = s.active_deploy_id, json_each(d.snapshot_json, '$.mounts') m
+		WHERE s.id = ? AND json_extract(m.value, '$.kind') = 'bind')`, service).Scan(&live); err != nil {
+		return err
+	}
+	if live {
+		return d.bindPerson(c)
+	}
+	return d.bindGate(ctx, q, c, service)
+}
+
+func (d *svcDeps) bindPerson(c actions.Call) error { return bindPersonAt(c, d.Now()) }
+
+func bindPersonAt(c actions.Call, now time.Time) error {
+	if c.Actor.Role() == actions.RoleMember {
+		return &actions.DeniedError{Reason: MemberBindMessage}
+	}
+	if c.Actor.Kind() != actions.KindUser || !c.Actor.Admin() {
 		return &actions.DeniedError{Reason: BindGateMessage}
 	}
-	if !c.Actor.MFAFreshUntil().After(d.Now()) {
+	if !c.Actor.MFAFreshUntil().After(now) {
 		return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + BindGateMessage, Code: "mfa_required"}
 	}
 	return nil
+}
+
+// bindBuild is bindGate for the deploy a build queues, inside that transaction: who, not when.
+// An administrator's session (the job kept the fresh window it was queued with, and a build can
+// outlast it) or a webhook; no member and no token.
+func bindBuild(ctx context.Context, q queryer, c actions.Call, service int64) error {
+	var n int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM service_volumes WHERE service_id = ? AND kind = 'bind' AND detached_at IS NULL`, service).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 || c.Actor.Kind() == actions.KindWebhook || (c.Actor.Kind() == actions.KindUser && c.Actor.Admin()) {
+		return nil
+	}
+	if c.Actor.Role() == actions.RoleMember {
+		return &actions.DeniedError{Reason: MemberBindMessage}
+	}
+	return &actions.DeniedError{Reason: BindGateMessage}
 }

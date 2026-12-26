@@ -25,6 +25,13 @@ func TestSlimAgentDeps(t *testing.T) {
 		mod + "internal/agent/proxy", mod + "internal/store", mod + "internal/deploy", mod + "internal/actions",
 		mod + "internal/api", mod + "internal/servers", mod + "internal/jobs", mod + "internal/auth",
 		mod + "web",
+		// Plan 0040: the guard is for the edge proxy.
+		mod + "internal/guardops", mod + "internal/guard", mod + "internal/reqlog", mod + "internal/netdata",
+		mod + "internal/cfanalytics",
+		// Plan 0042: the database helpers and the other target kinds are the server's own.
+		mod + "internal/localops", mod + "internal/siteops", mod + "internal/backup/targets", "github.com/pkg/sftp", "golang.org/x/crypto/ssh",
+		// Plan 0043: no ports are forwarded on an enrolled server.
+		mod + "internal/agent/forward",
 	}
 	for _, dep := range strings.Fields(string(out)) {
 		for _, p := range prefixes {

@@ -26,6 +26,7 @@ const (
 	ReasonChannelRemoved      = "delivery.channel_removed"
 	ReasonChannelDisabled     = "delivery.channel_disabled"
 	ReasonChannelRetargeted   = "delivery.channel_retargeted"
+	ReasonChannelNarrowed     = "delivery.channel_narrowed"
 	ReasonDigestOff           = "delivery.digest_off"
 	ReasonUnknown             = "unknown"
 	maxVerdictReasonsRendered = 8
@@ -65,6 +66,24 @@ type DeliveryChannel struct {
 	Kind    string
 	Enabled bool
 	Target  string
+	// Projects and Services are the ids of the projects and apps whose alerts it gets, and
+	// Limited that a list was set even if nothing on it exists. None of them: every alert.
+	Projects []int64
+	Services []int64
+	Limited  bool
+}
+
+// narrowed reports whether a channel that received the alerts of was no longer receives
+// all of them with next.
+func narrowed(was, next DeliveryChannel) bool {
+	everything := func(c DeliveryChannel) bool { return !c.Limited && len(c.Projects) == 0 && len(c.Services) == 0 }
+	if everything(next) {
+		return false
+	}
+	lost := func(was, next []int64) bool {
+		return slices.ContainsFunc(was, func(id int64) bool { return !slices.Contains(next, id) })
+	}
+	return everything(was) || lost(was.Projects, next.Projects) || lost(was.Services, next.Services)
 }
 
 // DeliveryState is how alerts reach the admin: the channels and the daily digest switch.
@@ -79,6 +98,7 @@ type Settings struct {
 	Allowlist   AllowlistState
 	HooksStrict bool
 	Delivery    DeliveryState
+	Guard       GuardView
 }
 
 // Verdict is the answer of Classify.
@@ -105,6 +125,7 @@ var rules = map[string]rule{
 	"Allowlist":   ruleAllowlist,
 	"HooksStrict": ruleHooksStrict,
 	"Delivery":    ruleDelivery,
+	"Guard":       ruleGuard,
 }
 
 // Classify compares stored with proposed.
@@ -289,6 +310,14 @@ func ruleDelivery(stored, proposed Settings) result {
 			res.reasons = append(res.reasons, ReasonChannelDisabled)
 		case n.Kind != c.Kind || n.Target != c.Target:
 			res.reasons = append(res.reasons, ReasonChannelRetargeted)
+		}
+		if ok && n.Enabled {
+			if narrowed(c, n) {
+				res.reasons = append(res.reasons, ReasonChannelNarrowed)
+			}
+			if narrowed(n, c) {
+				res.tightens = true // it gets more than before
+			}
 		}
 	}
 	was := make(map[string]bool, len(s.Channels))

@@ -20,7 +20,7 @@ func (h *handlers) checkVolumeName(a VolumeArgs) error {
 	if !policy.ValidObjectID(a.Service) {
 		return opErr(agent.CodeInvalid, "service must be a positive id")
 	}
-	if err := policy.CheckVolumeDockerName(h.Instance, a.Service, a.Name); err != nil {
+	if err := policy.CheckDataVolumeName(h.Instance, a.Service, a.Name); err != nil {
 		return opErr(agent.CodePolicy, "%v", err)
 	}
 	return nil
@@ -34,13 +34,18 @@ func (h *handlers) volumeLabels(service int64) map[string]string {
 // the local driver, no driver options, and exactly our three labels with this
 // instance and service. A volume that fails is never touched.
 func (h *handlers) checkOurVolume(v dockerapi.VolumeInfo, service int64) error {
+	return CheckOwnVolume(v, h.Instance, service)
+}
+
+// CheckOwnVolume is the ownership rule of a service's volume, also for package localops.
+func CheckOwnVolume(v dockerapi.VolumeInfo, instance string, service int64) error {
 	switch {
 	case v.Driver != "local":
 		return opErr(agent.CodeRefusedUnowned, "the volume does not use the local driver")
 	case v.HasOptions:
 		return opErr(agent.CodeRefusedUnowned, "the volume has driver options")
 	case v.LabelsDropped || len(v.Labels) != 3 ||
-		v.Labels[LabelManaged] != "1" || v.Labels[LabelInstance] != h.Instance ||
+		v.Labels[LabelManaged] != "1" || v.Labels[LabelInstance] != instance ||
 		v.Labels[LabelService] != strconv.FormatInt(service, 10):
 		return opErr(agent.CodeRefusedUnowned, "the volume is not this service's ServerDock volume")
 	}
@@ -55,9 +60,17 @@ func (h *handlers) volumeEnsure(ctx context.Context, raw json.RawMessage, _ *age
 	if err := h.checkVolumeName(a); err != nil {
 		return nil, err
 	}
+	if a.MustExist && a.MustBeNew {
+		return nil, opErr(agent.CodeInvalid, "must_exist and must_be_new exclude each other")
+	}
+	if strings.Contains(a.Name, ".") && !a.MustExist && !a.MustBeNew {
+		return nil, opErr(agent.CodeInvalid, "a volume with a part is checked or made new, never ensured")
+	}
 	v, err := h.Docker.VolumeInspect(ctx, a.Name)
 	created := false
 	switch {
+	case errors.Is(err, dockerapi.ErrNotFound) && a.MustExist:
+		return nil, opErr(agent.CodeNotFound, "the volume does not exist")
 	case errors.Is(err, dockerapi.ErrNotFound):
 		// Docker's create is idempotent for a name that exists, so the result is
 		// checked like an existing volume (another creator may have won).
@@ -67,6 +80,8 @@ func (h *handlers) volumeEnsure(ctx context.Context, raw json.RawMessage, _ *age
 		created = true
 	case err != nil:
 		return nil, h.fail(ctx, agent.OpVolumeEnsure, err)
+	case a.MustBeNew:
+		return nil, opErr(agent.CodeConflict, "the volume already exists")
 	}
 	if err := h.checkOurVolume(v, a.Service); err != nil {
 		return nil, err
@@ -81,6 +96,9 @@ func (h *handlers) volumeRemove(ctx context.Context, raw json.RawMessage, _ *age
 	}
 	if err := h.checkVolumeName(a); err != nil {
 		return nil, err
+	}
+	if a.MustExist || a.MustBeNew {
+		return nil, opErr(agent.CodeInvalid, "must_exist and must_be_new are for volume_ensure")
 	}
 	v, err := h.Docker.VolumeInspect(ctx, a.Name)
 	if err != nil {
@@ -105,7 +123,9 @@ func (h *handlers) projectNetworkEnsure(ctx context.Context, raw json.RawMessage
 		return nil, opErr(agent.CodePolicy, "the network name must be %s-p<project>", NetworkName(h.Instance))
 	}
 	if h.Remote {
-		picked, err := h.pickProjectSubnet(ctx, a.Name)
+		h.netMu.Lock()
+		defer h.netMu.Unlock()
+		picked, err := h.pickProjectSubnet(ctx, a.Name, a.Subnet)
 		if err != nil {
 			return nil, err
 		}
@@ -184,7 +204,7 @@ func (h *handlers) checkVolumeMounts(ctx context.Context, spec dockerapi.CreateS
 			}
 			service = n
 		}
-		if err := policy.CheckVolumeDockerName(h.Instance, service, m.Source); err != nil {
+		if err := policy.CheckDataVolumeName(h.Instance, service, m.Source); err != nil {
 			return opErr(agent.CodePolicy, "volume mount refused: %v", err)
 		}
 		v, err := h.Docker.VolumeInspect(ctx, m.Source)

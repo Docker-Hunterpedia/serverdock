@@ -74,37 +74,13 @@ func (c *Client) ExecStdin(ctx context.Context, id string, stdin io.Reader, stdo
 	if !isHex64(id) {
 		return errors.New("dockerapi: exec start: a full exec id is required")
 	}
-	if c.socket == "" {
-		return errors.New("dockerapi: exec with stdin needs a socket client")
-	}
-	prefix, err := c.negotiate(ctx)
+	conn, br, err := c.hijackExec(ctx, id, false)
 	if err != nil {
 		return err
-	}
-	d := net.Dialer{Timeout: dialTimeout}
-	conn, err := d.DialContext(ctx, "unix", c.socket)
-	if err != nil {
-		return fmt.Errorf("dockerapi: %w", err)
 	}
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
-	body := `{"Detach":false,"Tty":false}`
-	req := "POST " + prefix + "/exec/" + id + "/start HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body
-	_ = conn.SetDeadline(time.Now().Add(c.short))
-	if _, err := io.WriteString(conn, req); err != nil {
-		return fmt.Errorf("dockerapi: exec start: %w", err)
-	}
-	br := bufio.NewReader(conn)
-	resp, err := http.ReadResponse(br, nil)
-	if err != nil {
-		return fmt.Errorf("dockerapi: exec start: %w", err)
-	}
-	if resp.StatusCode != http.StatusSwitchingProtocols && resp.StatusCode != http.StatusOK {
-		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
-		return newAPIError("exec start", resp.StatusCode, b)
-	}
-	_ = conn.SetDeadline(time.Time{})
 	src := &srcReader{r: stdin}
 	in := make(chan struct{})
 	go func() {
@@ -129,6 +105,47 @@ func (c *Client) ExecStdin(ctx context.Context, id string, stdin io.Reader, stdo
 		return fmt.Errorf("dockerapi: exec stream: %w", derr)
 	}
 	return nil // a process that stopped reading early tells it by its exit code
+}
+
+// hijackExec starts an exec and takes over the connection: what is written to conn is the
+// process's input, br reads its output. ctx bounds the start only; the caller closes conn.
+func (c *Client) hijackExec(ctx context.Context, id string, tty bool) (conn net.Conn, br *bufio.Reader, err error) {
+	if c.socket == "" {
+		return nil, nil, errors.New("dockerapi: an exec with input needs a socket client")
+	}
+	prefix, err := c.negotiate(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	d := net.Dialer{Timeout: dialTimeout}
+	conn, err = d.DialContext(ctx, "unix", c.socket)
+	if err != nil {
+		return nil, nil, fmt.Errorf("dockerapi: %w", err)
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer func() {
+		stop()
+		if err != nil {
+			conn.Close()
+		}
+	}()
+	body := `{"Detach":false,"Tty":` + strconv.FormatBool(tty) + `}`
+	req := "POST " + prefix + "/exec/" + id + "/start HTTP/1.1\r\nHost: docker\r\nContent-Type: application/json\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body
+	_ = conn.SetDeadline(time.Now().Add(c.short))
+	if _, err = io.WriteString(conn, req); err != nil {
+		return nil, nil, fmt.Errorf("dockerapi: exec start: %w", err)
+	}
+	br = bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("dockerapi: exec start: %w", err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols && resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		return nil, nil, newAPIError("exec start", resp.StatusCode, b)
+	}
+	_ = conn.SetDeadline(time.Time{})
+	return conn, br, nil
 }
 
 // srcReader remembers an error of the input itself (not of the connection).

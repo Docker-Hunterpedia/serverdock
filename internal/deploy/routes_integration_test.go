@@ -129,7 +129,8 @@ func TestIntegrationTwentyReloadsUnderLoadCauseNoNon2xx(t *testing.T) {
 
 	// The agent (real handlers, real Docker, the real applier) behind a hub session.
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent,
+	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, PanelOps: agentops.PanelOps,
+		DatabaseAccess:        func(context.Context) (bool, error) { return false, nil }, // as wired on this server
 		AllowLoopbackRegistry: true, Proxy: applier, Log: quiet,
 		AppSubnet: func(context.Context) (string, error) { return subnet, nil }})
 	if err != nil {

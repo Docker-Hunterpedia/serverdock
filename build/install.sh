@@ -6,7 +6,7 @@
 # Options: --version V  --yes  --install-docker  --reinstall  --downgrade-to V  --allow-below-floor
 #          --skip-check NAME  --docker-group NAME  --base-url URL
 # Agent mode (plan 0032, run by `serverdock servers install`): --agent [--proxy] --server URL --ca-fingerprint FP
-#          --enroll-token-file FILE --cleanup DIR [--force]. It installs the agent of a server that this hub manages.
+#          --enroll-token-file FILE --cleanup DIR [--force] [--docker-page own|view]. It installs the agent of a server that this hub manages.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -151,7 +151,7 @@ survey() {
 		if [ "$COMPLETE" = yes ]; then
 			tok=
 			if [ -f "$DATA/setup-token" ]; then tok=" The setup token is in a file: sudo cat $DATA/setup-token (docs/install.md)."; fi
-			refuse "ServerDock $iv is installed and complete. Update it with: sudo serverdock upgrade (repair it with: sudo serverdock upgrade --reinstall).$tok"
+			refuse "ServerDock $iv is installed and complete. Update it with: sudo serverdock update (repair it with: sudo serverdock upgrade --reinstall).$tok"
 		fi
 		say "ServerDock $iv is installed but the install is not complete (the unit is not ours, or not enabled and running, or a lifecycle event is pending). Continuing as a repair."
 	else
@@ -372,9 +372,8 @@ agent_main() {
 	set -- --server "$A_SERVER" --ca-fingerprint "$A_FP" --stage "$STAGE"
 	[ "$BASE_GIVEN" -eq 0 ] || set -- "$@" --release-base-url "$BASE"
 	[ -z "$A_TOKEN" ] || set -- "$@" --enroll-token-file "$A_TOKEN"
-	[ -z "$A_CLEANUP" ] || set -- "$@" --cleanup "$A_CLEANUP"
-	[ -z "$A_GROUP" ] || set -- "$@" --docker-group "$A_GROUP"
-	[ "$A_FORCE" -eq 0 ] || set -- "$@" --force
+	[ -z "$A_CLEANUP" ] || set -- "$@" --cleanup "$A_CLEANUP"; [ -z "$A_GROUP" ] || set -- "$@" --docker-group "$A_GROUP"
+	[ "$A_FORCE" -eq 0 ] || set -- "$@" --force; [ -z "$A_PAGE" ] || set -- "$@" --docker-page "$A_PAGE"
 	if [ "$A_PROXY" -eq 1 ]; then
 		# An edge server serves domains: the full serverdock binary, from the main manifest, as `agent --proxy`.
 		MF=serverdock-release.txt
@@ -419,13 +418,13 @@ usage() {
 	say "ServerDock installer. With options, end the command with: | sudo sh -s -- [options]"
 	say "Options: --version V --yes --install-docker --reinstall --downgrade-to V --allow-below-floor"
 	say "         --skip-check NAME --docker-group NAME --base-url URL --help"
-	say "Agent:   --agent [--proxy] --server URL --ca-fingerprint FP --enroll-token-file FILE --cleanup DIR [--force]"
+	say "Agent:   --agent [--proxy] --server URL --ca-fingerprint FP --enroll-token-file FILE --cleanup DIR [--force] [--docker-page own|view]"
 	say "Details: https://serverdock.oday-bakkour.com/install/"
 }
 
 main() {
 	VERSION=; INSTALL_DOCKER=0; REINSTALL=0; BELOW=0; BASE=$DEFAULT_BASE; SEEN_END=0; HELP=0
-	AGENT=0; MAIN_ONLY=; BASE_GIVEN=0; A_PROXY=0; A_FORCE=0; A_SERVER=; A_FP=; A_TOKEN=; A_CLEANUP=; A_GROUP=
+	AGENT=0; MAIN_ONLY=; BASE_GIVEN=0; A_PROXY=0; A_FORCE=0; A_SERVER=; A_FP=; A_TOKEN=; A_CLEANUP=; A_GROUP=; A_PAGE=
 	n=$#
 	while [ "$n" -gt 0 ]; do
 		a=$1; shift; n=$((n - 1))
@@ -438,7 +437,7 @@ main() {
 		--force) A_FORCE=1 ;;
 		--reinstall) MAIN_ONLY="$MAIN_ONLY $a"; REINSTALL=1; set -- "$@" --reinstall ;;
 		--allow-below-floor) MAIN_ONLY="$MAIN_ONLY $a"; BELOW=1; set -- "$@" --allow-below-floor ;;
-		--version | --downgrade-to | --skip-check | --docker-group | --base-url | --server | --ca-fingerprint | --enroll-token-file | --cleanup)
+		--version | --downgrade-to | --skip-check | --docker-group | --base-url | --server | --ca-fingerprint | --enroll-token-file | --cleanup | --docker-page)
 			[ "$n" -ge 1 ] || die "$a needs a value"
 			v=$1; shift; n=$((n - 1))
 			case $a in
@@ -450,6 +449,7 @@ main() {
 			--ca-fingerprint) matches 'sha256:[0-9a-f]{64}' "$v" || die "--ca-fingerprint must be sha256: and 64 lower-case hex digits"; A_FP=$v ;;
 			--enroll-token-file) matches '/[A-Za-z0-9._/-]{1,200}' "$v" || die "--enroll-token-file must be an absolute path of plain characters"; A_TOKEN=$v ;;
 			--cleanup) matches '/tmp/serverdock-root\.[A-Za-z0-9]{10}' "$v" || die "--cleanup must be the staging directory of serverdock servers install"; A_CLEANUP=$v ;;
+			--docker-page) matches 'own|view' "$v" || die "--docker-page is own or view here"; A_PAGE=$v ;;
 			--base-url) BASE=${v%/}; BASE_GIVEN=1
 				if matches 'https://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%-]+)*' "$BASE"; then :
 				elif matches 'http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?(/[A-Za-z0-9._~%-]+)*' "$BASE"; then PROTO='=https,http'
@@ -462,7 +462,7 @@ main() {
 	[ "$SEEN_END" -eq 1 ] || die "this script was cut off while it was downloaded, so nothing was run. Download it again."
 	if [ "$HELP" -eq 1 ]; then usage; exit 0; fi
 	if [ "$AGENT" -eq 1 ]; then agent_main; fi
-	[ "$A_PROXY$A_FORCE$A_SERVER$A_FP$A_TOKEN$A_CLEANUP" = "00" ] || die "--proxy, --force, --server, --ca-fingerprint, --enroll-token-file and --cleanup are options of --agent"
+	[ "$A_PROXY$A_FORCE$A_SERVER$A_FP$A_TOKEN$A_CLEANUP$A_PAGE" = "00" ] || die "--proxy, --force, --server, --ca-fingerprint, --enroll-token-file, --cleanup and --docker-page are options of --agent"
 	check_host
 	survey
 	make_stage

@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/limits"
@@ -32,6 +33,10 @@ type TokenInfo struct {
 	ID     int64
 	UserID int64
 	Scope  string
+	Role   actions.Role // the owner's (plan 0039)
+	// A one-app upload token and its app (plan 0044).
+	UploadOnly    bool
+	UploadService int64
 }
 
 // TokenVerifier checks a bearer token. It returns ErrTokenExpired for an expired
@@ -56,7 +61,7 @@ func (v storeTokens) VerifyToken(ctx context.Context, token string) (TokenInfo, 
 	if err != nil {
 		return TokenInfo{}, err
 	}
-	return TokenInfo{ID: c.ID, UserID: c.UserID, Scope: c.Scope}, nil
+	return TokenInfo{ID: c.ID, UserID: c.UserID, Scope: c.Scope, Role: c.Role, UploadOnly: c.UploadOnly, UploadService: c.UploadService}, nil
 }
 
 // PrincipalKind says how a request authenticated.
@@ -245,7 +250,8 @@ func (s *Server) outer(next http.Handler) http.Handler {
 func unsafeMethod(m string) bool { return m != http.MethodGet && m != http.MethodHead }
 
 // wrap applies, in order: Origin, content type, credential resolution by the
-// route's AuthKind, the Origin and CSRF rules for sessions, then the handler.
+// route's AuthKind, the Origin and CSRF rules for sessions, the body and the credential
+// once more (receive), then the handler.
 func (s *Server) wrap(rt Route) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// First of all, before any credential is read: whatever headers the request
@@ -255,9 +261,7 @@ func (s *Server) wrap(rt Route) http.Handler {
 			return
 		}
 		unsafe := unsafeMethod(r.Method)
-		if unsafe && s.cfg.WritesClosed != nil && rt.Pattern != "/api/v1/actions/{name}" && s.cfg.WritesClosed() {
-			w.Header().Set("Retry-After", "60")
-			WriteError(w, http.StatusServiceUnavailable, "updating", "ServerDock is updating itself; try again in a minute")
+		if unsafe && s.updating(w, rt) {
 			return
 		}
 		// Origin, when present, must be this very host over https, on every unsafe
@@ -298,6 +302,14 @@ func (s *Server) wrap(rt Route) http.Handler {
 			WriteError(w, http.StatusForbidden, "origin", "the request's Origin is not this server")
 			return
 		}
+		p, leave, ok := s.receive(w, r, rt, p)
+		if !ok {
+			return
+		}
+		defer leave()
+		if unsafe && s.updating(w, rt) { // it may have begun while the body arrived
+			return
+		}
 		rt.Handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
 	})
 }
@@ -312,7 +324,7 @@ func isJSON(ct string) bool {
 func (s *Server) resolve(w http.ResponseWriter, r *http.Request, rt Route) (*Principal, bool) {
 	p := &Principal{}
 	switch rt.Auth {
-	case Public, SetupOpen, DebugSocket, Signature:
+	case Public, SetupOpen, JoinOpen, DebugSocket, Signature:
 		// No credential. A presented session cookie is only remembered so a handler
 		// that mints a new session can revoke it; it authenticates nothing.
 		p.OldSessionSecret = cookieValue(r, SessionCookie)
@@ -404,4 +416,15 @@ func (s *Server) tokenPrincipal(w http.ResponseWriter, r *http.Request, p *Princ
 	}
 	p.Kind, p.Token = TokenPrincipal, info
 	return p, true
+}
+
+// updating answers 503 while ServerDock replaces itself: what is written now would be lost if
+// the update is rolled back. The actions' registry holds the same gate and answers itself.
+func (s *Server) updating(w http.ResponseWriter, rt Route) bool {
+	if s.cfg.WritesClosed == nil || rt.Pattern == "/api/v1/actions/{name}" || !s.cfg.WritesClosed() {
+		return false
+	}
+	w.Header().Set("Retry-After", "60")
+	WriteError(w, http.StatusServiceUnavailable, "updating", "ServerDock is updating itself; try again in a minute")
+	return true
 }

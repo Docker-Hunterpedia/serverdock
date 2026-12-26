@@ -64,7 +64,6 @@ type sealedRow struct {
 	col   Column
 	rowid int64
 	aad   string
-	val   []byte
 }
 
 type querier interface {
@@ -81,7 +80,8 @@ func tableExists(ctx context.Context, q querier, name string) (bool, error) {
 	return ok, rows.Err()
 }
 
-// readSealed returns every sealed value of every registered column.
+// readSealed returns where every sealed value of every registered column is, not the values: they are
+// read one row at a time (value), so that a re-key holds only one in memory (plan 0033 D10).
 func readSealed(ctx context.Context, q querier) ([]sealedRow, error) {
 	var out []sealedRow
 	for _, c := range SealedValues() {
@@ -99,7 +99,7 @@ func readSealed(ctx context.Context, q querier) ([]sealedRow, error) {
 		for _, k := range c.Key {
 			sel += `, CAST((` + k + `) AS TEXT)`
 		}
-		sel += `, "` + c.Column + `" FROM "` + c.Table + `" WHERE "` + c.Column + `" IS NOT NULL`
+		sel += ` FROM "` + c.Table + `" WHERE "` + c.Column + `" IS NOT NULL`
 		if c.Where != "" {
 			sel += ` AND (` + c.Where + `)`
 		}
@@ -117,7 +117,6 @@ func readSealed(ctx context.Context, q querier) ([]sealedRow, error) {
 				for i := range keys {
 					dest = append(dest, &keys[i])
 				}
-				dest = append(dest, &r.val)
 				if err := rows.Scan(dest...); err != nil {
 					return fmt.Errorf("secretbox: reading %s.%s: %w", c.Table, c.Column, err)
 				}
@@ -136,19 +135,45 @@ func readSealed(ctx context.Context, q querier) ([]sealedRow, error) {
 	return out, nil
 }
 
-func (r sealedRow) bytes() ([]byte, error) {
-	if !r.col.Base64 {
-		return r.val, nil
+// errEncoding is a stored value that is no base64: a damaged value, unlike a read that failed.
+var errEncoding = errors.New("not valid base64")
+
+// value reads the row's sealed value, decoded.
+func (r sealedRow) value(ctx context.Context, q querier) ([]byte, error) {
+	// The names passed safeIdent in readSealed.
+	rows, err := q.QueryContext(ctx, `SELECT "`+r.col.Column+`" FROM "`+r.col.Table+`" WHERE rowid = ?`, r.rowid)
+	if err != nil {
+		return nil, err
 	}
-	return base64.StdEncoding.DecodeString(string(r.val))
+	defer rows.Close()
+	if !rows.Next() {
+		return nil, errors.Join(sql.ErrNoRows, rows.Err())
+	}
+	var v []byte
+	if err := rows.Scan(&v); err != nil {
+		return nil, err
+	}
+	if !r.col.Base64 {
+		return v, rows.Err()
+	}
+	out, err := base64.StdEncoding.DecodeString(string(v))
+	if err != nil {
+		return nil, errEncoding
+	}
+	return out, rows.Err()
 }
 
-// openAll opens every row with open; it returns the plaintext count per class and the failures per class.
-func failuresOf(rows []sealedRow, open func(aad string, ct []byte) ([]byte, error)) map[string]int {
-	bad := map[string]int{}
+// checkAll opens every value with open, one at a time. It returns the failures per column and the
+// total size of the values; err is a read that failed, which says nothing about the values.
+func checkAll(ctx context.Context, q querier, rows []sealedRow, open func(aad string, ct []byte) ([]byte, error)) (bad map[string]int, size int64, err error) {
+	bad = map[string]int{}
 	for _, r := range rows {
-		ct, err := r.bytes()
+		ct, err := r.value(ctx, q)
+		if err != nil && !errors.Is(err, errEncoding) {
+			return nil, 0, fmt.Errorf("secretbox: a value of %s.%s could not be read: %w", r.col.Table, r.col.Column, err)
+		}
 		if err == nil {
+			size += int64(len(ct))
 			var pt []byte
 			pt, err = open(r.aad, ct)
 			clear(pt)
@@ -157,7 +182,7 @@ func failuresOf(rows []sealedRow, open func(aad string, ct []byte) ([]byte, erro
 			bad[r.col.Table+"."+r.col.Column]++
 		}
 	}
-	return bad
+	return bad, size, nil
 }
 
 func listBad(bad map[string]int) string {
@@ -254,14 +279,16 @@ func Rekey(ctx context.Context, cfg RekeyConfig) (RekeyResult, error) {
 	if err != nil {
 		return res, err
 	}
-	if bad := failuresOf(rows, from); len(bad) > 0 {
+	bad, sealedBytes, err := checkAll(ctx, cfg.DB, rows, from)
+	if err != nil {
+		return res, err
+	}
+	if len(bad) > 0 {
 		return res, refuse("values that do not open with key %s: %s. Nothing was changed", res.OldID, listBad(bad))
 	}
 	res.ByClass = map[string]int{}
-	var sealedBytes int64
 	for _, r := range rows {
 		res.ByClass[r.col.Table+"."+r.col.Column]++
-		sealedBytes += int64(len(r.val))
 	}
 	res.Rows = len(rows)
 	if err := hook("after-check"); err != nil {
@@ -285,7 +312,11 @@ func Rekey(ctx context.Context, cfg RekeyConfig) (RekeyResult, error) {
 		return res, fmt.Errorf("secretbox: free space: %w", err)
 	}
 	if have2 < need {
-		return res, refuse("not enough free space: %d bytes are needed (the snapshot %d plus the write-ahead log %d, plus 10%%) and %d are free", need, dbSize, walEst, have2)
+		msg := fmt.Sprintf("not enough free space: %d bytes are needed (the snapshot %d plus the write-ahead log %d, plus 10%%) and %d are free", need, dbSize, walEst, have2)
+		if left, _ := filepath.Glob(filepath.Join(cfg.DataDir, "backups", "pre-rekey-*.db")); len(left) > 0 {
+			msg += ". Copies left by earlier re-key runs take space; move or delete the ones you no longer need: " + strings.Join(left, ", ")
+		}
+		return res, refuse("%s", msg)
 	}
 
 	// 4. Snapshot.
@@ -360,7 +391,7 @@ func Rekey(ctx context.Context, cfg RekeyConfig) (RekeyResult, error) {
 	}
 
 	// 7. One synchronous=FULL write transaction.
-	if err := resealTx(ctx, cfg.DB, rows, from, to, hook); err != nil {
+	if err := resealTx(ctx, cfg.DB, len(rows), from, to, hook); err != nil {
 		var ac *afterCommitError
 		if !errors.As(err, &ac) {
 			return res, err
@@ -418,7 +449,7 @@ func syncFile(p string) error {
 	return f.Sync()
 }
 
-func resealTx(ctx context.Context, db *sql.DB, rows []sealedRow, from func(string, []byte) ([]byte, error), to *Box, hook func(string) error) (err error) {
+func resealTx(ctx context.Context, db *sql.DB, checked int, from func(string, []byte) ([]byte, error), to *Box, hook func(string) error) (err error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
@@ -467,13 +498,13 @@ func resealTx(ctx context.Context, db *sql.DB, rows []sealedRow, from func(strin
 	if err != nil {
 		return err
 	}
-	if len(fresh) != len(rows) {
-		return fmt.Errorf("secretbox: the number of sealed values changed during the re-key (%d, then %d)", len(rows), len(fresh))
+	if len(fresh) != checked {
+		return fmt.Errorf("secretbox: the number of sealed values changed during the re-key (%d, then %d)", checked, len(fresh))
 	}
 	for _, r := range fresh {
-		ct, err := r.bytes()
+		ct, err := r.value(ctx, conn)
 		if err != nil {
-			return fmt.Errorf("secretbox: a value of %s.%s is not valid", r.col.Table, r.col.Column)
+			return fmt.Errorf("secretbox: a value of %s.%s could not be read: %w", r.col.Table, r.col.Column, err)
 		}
 		pt, err := from(r.aad, ct)
 		if err != nil {

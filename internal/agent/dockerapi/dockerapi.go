@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -87,13 +88,45 @@ func New(socket string) *Client {
 	}
 	// A redirect is never followed: the daemon does not redirect, and a followed
 	// one could carry a request header (X-Registry-Auth) to another place.
-	hc := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	hc := &http.Client{Transport: newClosing(tr), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &Client{hc: hc, socket: socket, short: DefaultCallTimeout, slack: stopMargin, volRemove: VolumeRemoveTimeout}
 }
 
 // Close releases the client's idle connections. In-flight calls are not
-// interrupted (cancel their contexts); the client stays usable afterwards.
+// interrupted (cancel their contexts); the client stays usable afterwards, and
+// keeps no connection any more.
 func (c *Client) Close() { c.hc.CloseIdleConnections() }
+
+// closing is a transport that keeps idle connections until it is closed. An http.Transport
+// starts to keep them again with the next request, and a clean-up can outlive Close: its
+// connection would stay open for good, since they have no idle time limit.
+type closing struct {
+	keep, once *http.Transport
+	closed     atomic.Bool
+}
+
+func newClosing(keep *http.Transport) *closing {
+	once := keep.Clone()
+	once.DisableKeepAlives = true
+	return &closing{keep: keep, once: once}
+}
+
+func (t *closing) RoundTrip(r *http.Request) (*http.Response, error) {
+	if t.closed.Load() {
+		return t.once.RoundTrip(r)
+	}
+	resp, err := t.keep.RoundTrip(r)
+	if t.closed.Load() { // closed while it ran: do not keep this one either
+		t.keep.CloseIdleConnections()
+	}
+	return resp, err
+}
+
+// CloseIdleConnections is what http.Client.CloseIdleConnections calls.
+func (t *closing) CloseIdleConnections() {
+	t.closed.Store(true)
+	t.keep.CloseIdleConnections()
+}
 
 // parseAPI parses "major.minor".
 func parseAPI(v string) (major, minor int, err error) {
@@ -333,12 +366,18 @@ type versionFacts struct{ Version, APIVersion string }
 
 // infoFacts is what /info gives that ServerDock keeps.
 type infoFacts struct {
+	ID                string
 	MemTotal          int64
 	NCPU              int
 	Containers        int // all containers, running or not
 	ContainersRunning int
 	DockerRootDir     string // cleaned, for display (HostFacts)
-	rawRoot           string // as Docker sent it: the path itself, for the bind rules
+	// FirewallBackend is in /info from API 1.49.
+	FirewallBackend struct{ Driver string }
+	// DriverStatus and Containerd say whether images are in containerd's store, and where.
+	DriverStatus [][]string
+	Containerd   struct{ Address string }
+	rawRoot      string // as Docker sent it: the path itself, for the bind rules
 }
 
 // readInfo reads /info: memory, CPUs and the data root.
@@ -456,6 +495,22 @@ func (c *Client) logsOwned(ctx context.Context, id string, tail int, follow bool
 	if tail < agent.MinTail || tail > agent.MaxTail {
 		return errors.New("dockerapi: tail out of range")
 	}
+	followV := "0"
+	if follow {
+		followV = "1"
+	}
+	q := url.Values{"follow": {followV}, "stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(tail)}}
+	if !since.IsZero() {
+		q.Set("since", fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond()))
+	}
+	return c.readLogs(ctx, id, owner, q, w)
+}
+
+// readLogs is the log request with the query q, for logsOwned and logsWindow.
+func (c *Client) readLogs(ctx context.Context, id, owner string, q url.Values, w io.Writer) error {
+	if !agent.ValidContainerID(id) {
+		return errors.New("dockerapi: invalid container id")
+	}
 	esc := url.PathEscape(id)
 	var info struct {
 		ID     string `json:"Id"`
@@ -481,14 +536,6 @@ func (c *Client) logsOwned(ctx context.Context, id string, tail int, follow bool
 		esc = info.ID
 	} else if owner != "" {
 		return errors.New("dockerapi: inspect: no container id")
-	}
-	followV := "0"
-	if follow {
-		followV = "1"
-	}
-	q := url.Values{"follow": {followV}, "stdout": {"1"}, "stderr": {"1"}, "tail": {strconv.Itoa(tail)}}
-	if !since.IsZero() {
-		q.Set("since", fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond()))
 	}
 	resp, err := c.stream(ctx, http.MethodGet, "/containers/"+esc+"/logs?"+q.Encode(), nil)
 	if err != nil {
@@ -547,16 +594,43 @@ func (c *Client) DataRoot(ctx context.Context) (string, error) {
 	return i.rawRoot, nil
 }
 
+// ImageStore is where Docker keeps what it loads.
+type ImageStore struct {
+	Root string // the data root, as Docker sent it
+	// Containerd is set with the containerd image store; Socket is then containerd's.
+	Containerd bool
+	Socket     string
+}
+
+// ImageStore reads the data root and the image store from /info.
+func (c *Client) ImageStore(ctx context.Context) (ImageStore, error) {
+	i, err := c.readInfo(ctx)
+	if err != nil {
+		return ImageStore{}, err
+	}
+	s := ImageStore{Root: i.rawRoot, Socket: i.Containerd.Address}
+	for _, kv := range i.DriverStatus {
+		if len(kv) == 2 && kv[0] == "driver-type" && strings.HasPrefix(kv[1], "io.containerd.snapshotter.") {
+			s.Containerd = true
+		}
+	}
+	return s, nil
+}
+
 // HostFacts is what the control plane keeps about the Docker host (in memory):
 // the engine, its API, memory, CPUs and data root.
 type HostFacts struct {
-	Version string // the engine's version string, cleaned and capped (never parsed here)
+	// FirewallBackend is the daemon's firewall ("iptables", "nftables"); "" before API 1.49.
+	FirewallBackend string
+	Version         string // the engine's version string, cleaned and capped (never parsed here)
 	// DaemonAPIVersion is the newest API the daemon supports (/version ApiVersion),
 	// not the version the client negotiated (NegotiatedAPI).
 	DaemonAPIVersion string
 	MemTotal         int64 // bytes
 	NCPU             int
 	DockerRootDir    string
+	// ID is Docker's own id of this daemon ("" when it reports none).
+	ID string
 }
 
 // Facts reads /version and /info. Info and DataRoot are each one half of it.
@@ -574,7 +648,7 @@ func (c *Client) Facts(ctx context.Context) (HostFacts, error) {
 	if i.MemTotal <= 0 || i.NCPU <= 0 {
 		return HostFacts{}, errors.New("dockerapi: info: the daemon reported no memory or no CPUs")
 	}
-	return HostFacts{Version: v.Version, DaemonAPIVersion: v.APIVersion, MemTotal: i.MemTotal, NCPU: i.NCPU, DockerRootDir: i.DockerRootDir}, nil
+	return HostFacts{Version: v.Version, DaemonAPIVersion: v.APIVersion, MemTotal: i.MemTotal, NCPU: i.NCPU, DockerRootDir: i.DockerRootDir, FirewallBackend: agent.CleanText(i.FirewallBackend.Driver, 32), ID: agent.CleanText(i.ID, 64)}, nil
 }
 
 // ParseEngineVersion reads the major and minor number from the start of an

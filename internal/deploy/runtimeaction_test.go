@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -74,7 +76,8 @@ func (g *rtRig) put(n int, deploy int64, state, name string, restarts int) strin
 	id := cid(n)
 	g.routes.state.set(Container{ID: id, Service: g.ids["web"], Deploy: deploy, State: state, IP: "10.250.1.2"})
 	g.mu.Lock()
-	g.byID[id] = agentops.ContainerState{ID: id, Name: name, StartedAt: "2026-12-11T07:11:00.123Z", RestartCount: restarts}
+	g.byID[id] = agentops.ContainerState{ID: id, Name: name, StartedAt: "2026-12-11T07:11:00.123Z", RestartCount: restarts,
+		State: state, Running: state == StateRunning, Restarting: state == StateRestarting}
 	g.mu.Unlock()
 	return id
 }
@@ -110,14 +113,14 @@ func TestRuntimeLiveContainerAndLatestFigure(t *testing.T) {
 		t.Fatalf("latest %+v", l)
 	}
 	// Tokens of every scope and MCP read it.
-	for _, a := range []actions.Actor{readTok, adminTok, actions.MCPActor("m")} {
+	for _, a := range []actions.Actor{readTok, adminTok, actions.MCPActor("m", actions.RoleAdmin)} {
 		if _, err := g.run(a, "p/web"); err != nil {
 			t.Fatalf("%v", err)
 		}
 	}
 }
 
-func TestRuntimeSwitchRolesAndAtMostThreeInspects(t *testing.T) {
+func TestRuntimeSwitchRolesAndInspectsEach(t *testing.T) {
 	g := newRtRig(t, false)
 	g.deploys(2, 1, 2, 3, 4) // deploy ids 1..4; id 2 is live
 	g.put(1, 1, "exited", "sd-p-web-d1-a1", 0)
@@ -132,14 +135,49 @@ func TestRuntimeSwitchRolesAndAtMostThreeInspects(t *testing.T) {
 	for _, c := range o.Containers {
 		roles = append(roles, c.Role+":"+c.Name)
 	}
-	if got := strings.Join(roles, " "); got != "live:sd-p-web-d2-a1 candidate:sd-p-web-d4-a1 candidate:sd-p-web-d3-a1" {
+	if got := strings.Join(roles, " "); got != "live:sd-p-web-d2-a1 candidate:sd-p-web-d4-a1 candidate:sd-p-web-d3-a1 old:sd-p-web-d1-a1" {
 		t.Fatalf("%s", got)
 	}
-	if g.calls != 3 {
+	if g.calls != 4 {
 		t.Fatalf("inspect calls: %d", g.calls)
 	}
 	if o.CPUPct != nil || o.MemBytes != nil {
 		t.Fatalf("no collector: %+v", o)
+	}
+}
+
+// A version of several containers lists each with its name, in order, and how one that does
+// not run ended.
+func TestRuntimeOfSeveralContainers(t *testing.T) {
+	g := newRtRig(t, false)
+	g.deploys(1, 1)
+	for i, sl := range slotsOf(2, []Process{proc("worker")}) {
+		ip := "10.250.1." + strconv.Itoa(2+i)
+		mustExec(t, g.st, `INSERT INTO deploy_instances(deploy_id, k, process, replica, ip, live) VALUES (1, ?, ?, ?, ?, 0)`, sl.k, sl.process, sl.replica, ip)
+		name := instanceContainerName("p", "web", 1, 1, sl.k)
+		id := g.put(9-i, 1, StateRunning, name, 0) // ids in the other order
+		g.routes.state.set(Container{ID: id, Service: g.ids["web"], Deploy: 1, State: StateRunning, IP: ip})
+		if sl.process != "" {
+			g.byID[id] = agentops.ContainerState{ID: id, Name: name, ExitCode: 3}
+		} else {
+			g.byID[id] = agentops.ContainerState{ID: id, Name: name, Running: true}
+		}
+	}
+	o, err := g.run(readTok, "p/web")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range o.Containers {
+		exit := "-"
+		if c.ExitCode != nil {
+			exit = strconv.Itoa(*c.ExitCode)
+		}
+		got = append(got, c.Instance+" "+c.Name+" "+exit)
+	}
+	want := []string{"web.1 sd-p-web-d1-a1 -", "web.2 sd-p-web-d1-a1-i2 -", "worker.1 sd-p-web-d1-a1-i3 3"}
+	if !slices.Equal(got, want) || o.Note != "" {
+		t.Fatalf("%q %q", got, o.Note)
 	}
 }
 
@@ -226,5 +264,18 @@ func TestRuntimeDoesNotLeakGoroutines(t *testing.T) {
 	}
 	if after := runtime.NumGoroutine(); after > before+2 {
 		t.Fatalf("goroutines %d -> %d", before, after)
+	}
+}
+
+// The state map can lag behind: the row says what the inspect says, so that "running" never
+// stands beside an exit code.
+func TestRuntimeStateIsTheInspects(t *testing.T) {
+	g := newRtRig(t, false)
+	g.deploys(1, 1)
+	id := g.put(1, 1, StateRunning, "sd-p-web-d1-a1", 0)
+	g.byID[id] = agentops.ContainerState{ID: id, Name: "sd-p-web-d1-a1", State: "exited", ExitCode: 137}
+	o, err := g.run(readTok, "p/web")
+	if err != nil || o.Containers[0].State != "exited" || o.Containers[0].ExitCode == nil || *o.Containers[0].ExitCode != 137 {
+		t.Fatalf("%+v %v", o.Containers, err)
 	}
 }

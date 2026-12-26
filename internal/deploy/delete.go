@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,9 +18,16 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
-	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
+
+// liveGrace is the time the containers of service s get to stop: the larger of the saved one
+// and the live version's, which a serverdock.toml may have made longer (plan 0044).
+const liveGrace = `MAX(s.stop_grace_s, COALESCE((SELECT CASE WHEN json_valid(a.snapshot_json) THEN json_extract(a.snapshot_json, '$.stop_grace_s') END
+	FROM deploys a WHERE a.id = s.active_deploy_id), 0))`
+
+const stopGraceSQL = `SELECT ` + liveGrace + ` FROM services s WHERE s.id = ?`
 
 // This file is services.delete (queuing) and jobs.run_service_delete (running),
 // plan 0004 step 9.
@@ -43,6 +52,11 @@ type deletePayload struct {
 	Service       int64  `json:"service"`
 	Target        string `json:"target"`
 	DeleteVolumes bool   `json:"delete_volumes,omitempty"`
+	// The step of a preview's job (jobs.PreviewStep; the strict decoder reads no embedded struct).
+	Preview int64  `json:"preview,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	// Move is the failed move of a system clean-up (jobs.CheckMoveCleanup).
+	Move int64 `json:"move,omitempty"`
 }
 
 // ConfirmAgainMessage is why a delete job fails when its fresh-2FA window passed
@@ -112,16 +126,77 @@ type ServiceDeleteIn struct {
 	// DeleteVolumes also removes the service's named volumes (the detached ones too) and
 	// their data. It is asked for each delete and never remembered: a "delete again" after
 	// a refusal asks again. A volume that a container still uses is kept.
-	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted"`
+	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept; a preview's service has its volumes deleted whatever this says). A volume still in use by a container is kept. Bind mounts are never deleted"`
+	// Volumes is what the caller was shown, so that delete_volumes takes no volume nobody saw.
+	Volumes []string `json:"volumes,omitempty" doc:"with delete_volumes: the names of the volumes you saw (services.get: volumes and detached_volumes); when the service has others now, nothing is deleted (409 volumes_changed). A signed-in person has to send it; API tokens may not call this action at all"`
 	// Forget removes the service's rows of a REVOKED server without touching that server: its
 	// containers and volumes there are left as they are. Refused in any other state.
 	Forget bool `json:"forget,omitempty" doc:"for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay)"`
+	// KeepDNS keeps the DNS records of the service's domains at Cloudflare. Asked for each
+	// delete, like DeleteVolumes.
+	KeepDNS bool `json:"keep_dns,omitempty" doc:"keep ServerDock's DNS records of the service's domains at Cloudflare; they stop being ServerDock's (default false: they are deleted)"`
 }
 
 // Validate implements actions.Validator.
-func (in ServiceDeleteIn) Validate() error { _, _, err := splitRef(in.Service); return err }
+func (in ServiceDeleteIn) Validate() error {
+	if len(in.Volumes) > maxSeenNames {
+		return fmt.Errorf("volumes: at most %d names", maxSeenNames)
+	}
+	_, _, err := splitRef(in.Service)
+	return err
+}
+
+// maxSeenNames bounds a list of what the caller was shown.
+const maxSeenNames = 500
+
+// sameSet reports whether two lists name the same things.
+func sameSet(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
+}
+
+// CodeVolumesChanged is the 409 code of a delete whose volumes are not the ones the caller saw.
+const CodeVolumesChanged = "volumes_changed"
+
+// volumesAsSeen refuses when the service's named volumes, as services.get lists them, are not
+// the ones seen.
+func volumesAsSeen(ctx context.Context, tx *sql.Tx, service int64, seen []string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT name FROM service_volumes WHERE service_id = ? AND kind = 'volume'`, service)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var now []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return err
+		}
+		now = append(now, n)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !sameSet(now, seen) {
+		return actions.ConflictCode(CodeVolumesChanged, "The service's volumes are not the ones you were shown: nothing was deleted. Look at them again")
+	}
+	return nil
+}
 
 func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceDeleteIn) (DeleteOut, error) {
+	// A person confirms in a dialog, which names the volumes: one that does not send them (a page
+	// loaded before an upgrade) deletes no data. environments.delete does not come through here.
+	if c.Actor.Kind() == actions.KindUser && in.DeleteVolumes && !in.Forget && in.Volumes == nil {
+		return DeleteOut{}, actions.ConflictCode(CodeVolumesChanged, "say which volumes you were shown (volumes), or reload the page: nothing was deleted")
+	}
+	return d.queueDelete(ctx, c, in, nil)
+}
+
+// queueDelete is services.delete; inTx, when set, can still refuse in the enqueue's transaction
+// (environments.delete). Its errors keep jobs.ErrServiceDeleting.
+func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDeleteIn, inTx func(context.Context, *sql.Tx, int64) error) (DeleteOut, error) {
 	if d.Jobs == nil {
 		return DeleteOut{}, actions.Unavailable("deletes are not available on this server")
 	}
@@ -132,15 +207,45 @@ func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceDeleteIn
 	target := r.project + "/" + r.name
 	gerr := d.serverGate(ctx, r.id)
 	if in.Forget {
-		return d.forget(ctx, r, target, gerr)
+		return d.forget(ctx, r, target, gerr, in.KeepDNS)
 	}
 	if gerr != nil {
 		return DeleteOut{}, gerr
 	}
-	out, err := d.Jobs.EnqueueDelete(ctx, jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: r.graceS, DeleteVolumes: in.DeleteVolumes})
+	grace := r.graceS
+	if err := d.DB.R.QueryRowContext(ctx, stopGraceSQL, r.id).Scan(&grace); err != nil {
+		return DeleteOut{}, err
+	}
+	// A preview's volumes always go with their service: they can hold a copy of data, and
+	// nothing would name them once the service is gone.
+	preview, err := previewService(ctx, d.DB.R, r.id)
+	if err != nil {
+		return DeleteOut{}, err
+	}
+	n := jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: grace, DeleteVolumes: in.DeleteVolumes || preview}
+	n.InTx = func(ctx context.Context, tx *sql.Tx) error {
+		if inTx != nil {
+			if err := inTx(ctx, tx, r.id); err != nil {
+				return err
+			}
+		}
+		if in.DeleteVolumes && in.Volumes != nil {
+			if err := volumesAsSeen(ctx, tx, r.id, in.Volumes); err != nil {
+				return err
+			}
+		}
+		// The job's payload is the queue's own; what was asked about the records is kept beside
+		// it until the rows go, and every new request says it again.
+		v := ""
+		if in.KeepDNS {
+			v = "1"
+		}
+		return d.setMeta(ctx, tx, keepDNSKey(r.id), v)
+	}
+	out, err := d.Jobs.EnqueueDelete(ctx, n)
 	switch {
 	case errors.Is(err, jobs.ErrServiceDeleting):
-		return DeleteOut{}, actions.Conflict("%s is already being deleted", target)
+		return DeleteOut{}, deletingError{actions.Conflict("%s is already being deleted", target)}
 	case errors.Is(err, jobs.ErrActorSessionGone):
 		return DeleteOut{}, &actions.DeniedError{Reason: SessionGoneMessage}
 	case errors.Is(err, jobs.ErrInvalid):
@@ -150,6 +255,24 @@ func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceDeleteIn
 	}
 	return DeleteOut{Service: target, Job: out.JobID, Status: jobs.StateQueued, Cancelled: len(out.Cancelled), Flagged: len(out.CancelRunning)}, nil
 }
+
+// auditDelete records that a preview's volumes go, though the request did not ask.
+func (d *svcDeps) auditDelete(in ServiceDeleteIn) map[string]any {
+	r, err := d.load(context.Background(), d.DB.R, in.Service)
+	if err != nil {
+		return nil
+	}
+	if preview, err := previewService(context.Background(), d.DB.R, r.id); err != nil || !preview {
+		return nil
+	}
+	return map[string]any{"preview_volumes_deleted": true}
+}
+
+// deletingError is the refusal of a second delete; it keeps the reason apart for
+// environments.delete, which counts it as done.
+type deletingError struct{ error }
+
+func (e deletingError) Unwrap() []error { return []error{e.error, jobs.ErrServiceDeleting} }
 
 // confirmAgainError is the error of a delete job that the policy refused for want
 // of fresh two-factor confirmation: it reads as the plain sentence and is a denial.
@@ -224,6 +347,9 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 			rr, release := r.pick(ctx, srv)
 			defer release()
 			out, err := rr.runDelete(rr.leaseCtx(ctx), c, jobID)
+			if err == nil {
+				rr.removeGoneBuilt(ctx, p.Service)
+			}
 			// The service's rows are gone after a delete: nothing is left to settle.
 			return out, err
 		}
@@ -249,6 +375,18 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		return out, context.Cause(ctx)
 	}
 	defer unlock()
+	// A preview's delete asks its three facts again after the wait for the lock, before
+	// anything of the service is touched (plan 0045).
+	if step, ok := ctx.Value(previewDeleteKey{}).(jobs.PreviewStep); ok {
+		if err := jobs.CheckPreviewStep(ctx, r.cfg.DB.R, jobs.KindServiceDelete, p.Service, step); err != nil {
+			return out, err
+		}
+	}
+	if move, ok := ctx.Value(cleanupKey{}).(int64); ok {
+		if err := jobs.CheckMoveCleanup(ctx, r.cfg.DB.R, p.Service, move); err != nil {
+			return out, err
+		}
+	}
 	// One last look at a cancel (a session revoke, a supersede-like flag) before anything
 	// is touched: a cancelled delete that has not started changes nothing. From here on
 	// the delete runs to its end on a context cut off from the job's: every step has its
@@ -277,7 +415,7 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	grace := 10
 	var exists bool
 	qctx, qcancel := step(recordBound)
-	err = r.cfg.DB.R.QueryRowContext(qctx, `SELECT stop_grace_s FROM services WHERE id = ?`, p.Service).Scan(&grace)
+	err = r.cfg.DB.R.QueryRowContext(qctx, stopGraceSQL, p.Service).Scan(&grace)
 	qcancel()
 	switch {
 	case err == nil:
@@ -300,6 +438,41 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		}
 	}
 
+	// Nothing is stopped or removed while a public port may still name it (plan 0043).
+	if err := r.cfg.Routes.portsConfirm(ctx, p.Service); err != nil {
+		return fail("a public port of the service could not be closed, so nothing was deleted; delete again to retry")
+	}
+	if err := r.removeSite(ctx, p.Service); err != nil {
+		return fail("the files of the static site could not be removed; delete again to retry")
+	}
+
+	// 0b. The commands of the service: its scheduled jobs are stopped and none starts until the
+	// delete has ended, and what an earlier process left behind goes too (it holds volumes).
+	if r.cfg.HoldTasks != nil {
+		defer r.cfg.HoldTasks(ctx, p.Service)()
+	}
+	if err := r.endServiceTasks(ctx, p.Service); err != nil {
+		return fail("a command of the service could not be stopped: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, agent.CleanText(err.Error(), 160)))
+	}
+
+	// A database's pooler and upgrade helper go first (plan 0042): they hold the data.
+	if h := r.cfg.Hooks; h != nil {
+		if h.DeleteFirst != nil {
+			first, err := h.DeleteFirst(ctx, p.Service)
+			if err != nil {
+				return fail("what belongs to the service could not be read: " + agent.CleanText(err.Error(), 160))
+			}
+			for _, id := range first {
+				if err := r.removeFirst(ctx, p.Service, id); err != nil {
+					return fail("what belongs to the service could not be removed: " + agent.CleanText(err.Error(), 160))
+				}
+			}
+		}
+		if err := h.helpersGone(ctx, p.Service); err != nil {
+			return fail("an upgrade's helper could not be stopped: " + agent.CleanText(err.Error(), 160))
+		}
+	}
+
 	// 1. Containers: labelled with this service and owned by this install (the list
 	// marks anything else unowned, and the agent refuses it again on stop and remove).
 	lctx, lcancel := step(RemoveBound)
@@ -310,37 +483,70 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		return fail("Docker could not list the containers: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "no answer"))
 	}
 	svc := strconv.FormatInt(p.Service, 10)
-	for _, c := range list.Containers {
-		if c.Unowned || c.Labels.Service != svc {
+	ids := containersOfService(list, svc)
+	whys, errs := make([]string, len(ids)), make([]error, len(ids))
+	inParallel(len(ids), func(i int) { whys[i], errs[i] = r.stopAndRemove(step, ids[i], grace) })
+	failed := -1
+	for i, id := range ids {
+		if errs[i] != nil {
+			if failed < 0 {
+				failed = i
+			}
 			continue
 		}
-		sctx, cancel := step(time.Duration(grace)*time.Second + StopExtra)
-		err := r.cfg.Ops.ContainerStop(sctx, c.ID, grace)
-		cancel()
-		if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-			return fail("a container of the service could not be stopped: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "Docker did not answer"))
-		}
-		if !agentops.IsCode(err, agent.CodeNotFound) {
-			rctx, rcancel := step(RemoveBound)
-			err = r.cfg.Ops.ContainerRemove(rctx, c.ID)
-			rcancel()
-			if err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
-				return fail("a container of the service could not be removed: " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, err, "Docker did not answer"))
-			}
-		}
-		r.cfg.Tracker.Untrack(c.ID)
+		r.cfg.Tracker.Untrack(id)
 		out.Containers++
+	}
+	if failed >= 0 {
+		return fail("a container of the service could not be " + whys[failed] + ": " + serviceOpText(ctx, r.cfg.ServiceSecrets, p.Service, errs[failed], "Docker did not answer"))
 	}
 	r.cfg.Tracker.State().ClearUnknown(p.Service)
 
 	// 1b. The named volumes, AFTER the containers (a volume is not in use once its
 	// container is gone) and BEFORE the rows (a failure leaves the rows, so the delete
 	// can be run again). Under the service's lock like every volume operation.
+	// A volume does not come back: a preview's three facts are read once more right here.
+	if step, ok := ctx.Value(previewDeleteKey{}).(jobs.PreviewStep); ok && exists {
+		if err := jobs.CheckPreviewStep(ctx, r.cfg.DB.R, jobs.KindServiceDelete, p.Service, step); err != nil {
+			return fail(agent.CleanText(err.Error(), 160))
+		}
+	}
 	if exists {
 		notes, ferr := r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)
+		// What a failed move or copy made can still be held for a while by the agent's
+		// helper of the cut transfer: looked for a few times before the delete gives up.
+		_, left, err := madeByMove(ctx, r.cfg.DB.R, p.Service)
+		if err != nil {
+			return fail("the service could not be read")
+		}
+		held := func() bool {
+			return p.DeleteVolumes && slices.ContainsFunc(notes, func(n string) bool { return strings.HasSuffix(n, volumeInUse) })
+		}
+		// ctx no longer ends with the process (above), and a stop must not wait these minutes.
+		var stopping <-chan struct{}
+		if r.cfg.Stopping != nil {
+			stopping = r.cfg.Stopping()
+		}
+		for try := 1; left && ferr == nil && held() && try < leftTries; try++ {
+			select {
+			case <-stopping:
+				return fail("ServerDock is stopping, and a volume that the move made is still in use")
+			case <-time.After(leftWait):
+			}
+			notes, ferr = r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)
+		}
 		out.Volumes = notes
 		if ferr != nil {
 			return fail(ferr.Error())
+		}
+		// A preview does not leave data behind: the delete fails and is tried again.
+		if preview, err := previewService(ctx, r.cfg.DB.R, p.Service); err != nil {
+			return fail("the service could not be read")
+		} else if preview && slices.ContainsFunc(notes, func(n string) bool { return strings.HasSuffix(n, volumeInUse) }) {
+			return fail("a volume of the preview is in use by another container, so its data is still there")
+		} else if left && held() {
+			// The rows stay, so it is tried again when the server is next synced.
+			return fail("a volume that the move made is still in use, so its data is still there")
 		}
 	}
 
@@ -348,6 +554,15 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	if err := removeLogs(r.cfg.LogRoot, p.Service); err != nil {
 		r.cfg.Log.Warn("the deploy logs of a deleted service could not be removed", "service", p.Service, "err", err.Error())
 		return fail("the deploy logs could not be removed: " + agent.CleanText(err.Error(), 160))
+	}
+
+	if h := r.cfg.Preview; exists && h != nil && h.BeforeRemove != nil {
+		hctx, hcancel := step(RemoveBound)
+		err := h.BeforeRemove(hctx, p.Service)
+		hcancel()
+		if err != nil {
+			return fail("the service's built images could not be removed: " + agent.CleanText(err.Error(), 160))
+		}
 	}
 
 	// 3. The rows, as the mutate of ApplyRoutes: the route entry goes with them. Not a
@@ -392,7 +607,10 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 			}
 		}
 	}
+	// Outside the route lock: Cloudflare can take its time.
+	r.sweepRecords(ctx)
 	r.cfg.Tracker.State().ClearDeleteFailed(p.Service)
+	r.cfg.Tracker.State().SetFilesGone(p.Service, false)
 	out.Status = "deleted"
 	if len(out.Volumes) > 0 {
 		// The outcome of each volume is in the action's output and here; the audit row
@@ -401,6 +619,110 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		r.cfg.Log.Info("a service was deleted", "service", p.Target, "volumes", strings.Join(out.Volumes, "; "))
 	}
 	return out, nil
+}
+
+// firstLockBound is how long removeFirst waits for work of the other service that runs now.
+const firstLockBound = 10 * time.Minute
+
+// removeFirst deletes a service that goes with the one a delete job is deleting, inside that
+// job: it needs no other worker. It takes the same steps in the same order, but no volumes
+// (they are kept) and never the project, which still has the job's own service. Every step
+// can be run again, so a delete that was cut off is finished by the next one.
+func (r *Runner) removeFirst(ctx context.Context, held, service int64) error {
+	// Queued work of it must not start; running work is waited for under its lock.
+	if err := r.cfg.CancelWork(ctx, service); err != nil {
+		return errors.New("its jobs could not be cancelled")
+	}
+	lctx, lcancel := context.WithTimeout(ctx, firstLockBound)
+	unlock, err := r.cfg.Locks.LockAfter(lctx, held, service)
+	lcancel()
+	if err != nil {
+		return errors.New("it is busy")
+	}
+	defer unlock()
+	step := func(d time.Duration) (context.Context, context.CancelFunc) { return context.WithTimeout(ctx, d) }
+	var grace int
+	switch err := r.cfg.DB.R.QueryRowContext(ctx, stopGraceSQL, service).Scan(&grace); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return errors.New("its records could not be read")
+	}
+	rctx, rcancel := step(SwitchBound)
+	err = r.cfg.Routes.ReplaceOverride(rctx, service, Override{Kind: OverrideNotRunning})
+	rcancel()
+	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
+		return errors.New("the proxy could not confirm that its route was removed")
+	}
+	done := false
+	defer func() {
+		if !done { // as after a failed delete: the route follows the database again
+			cctx, ccancel := step(SwitchBound)
+			_ = r.cfg.Routes.ClearOverride(cctx, service)
+			ccancel()
+		}
+	}()
+	// As in runDelete: nothing of its container goes before the forwards and the site are gone.
+	if err := r.cfg.Routes.portsConfirm(ctx, service); err != nil {
+		return errors.New("its public ports could not be closed")
+	}
+	if err := r.removeSite(ctx, service); err != nil {
+		return errors.New("its files could not be removed")
+	}
+	if r.cfg.HoldTasks != nil {
+		defer r.cfg.HoldTasks(ctx, service)()
+	}
+	if err := r.endServiceTasks(ctx, service); err != nil {
+		return errors.New("a command of it could not be stopped")
+	}
+	cctx, ccancel := step(RemoveBound)
+	list, err := r.cfg.Ops.ContainerList(cctx)
+	ccancel()
+	if err != nil {
+		return errors.New("Docker could not list the containers")
+	}
+	svc := strconv.FormatInt(service, 10)
+	ids := containersOfService(list, svc)
+	whys, errs := make([]string, len(ids)), make([]error, len(ids))
+	inParallel(len(ids), func(i int) { whys[i], errs[i] = r.stopAndRemove(step, ids[i], grace) })
+	var failed error
+	for i, id := range ids {
+		if errs[i] != nil {
+			failed = cmp.Or(failed, errors.New("its container could not be "+whys[i]))
+			continue
+		}
+		r.cfg.Tracker.Untrack(id)
+	}
+	if failed != nil {
+		return failed
+	}
+	if err := removeLogs(r.cfg.LogRoot, service); err != nil {
+		return errors.New("its deploy logs could not be removed")
+	}
+	if h := r.cfg.Preview; h != nil && h.BeforeRemove != nil {
+		hctx, hcancel := step(RemoveBound)
+		err := h.BeforeRemove(hctx, service)
+		hcancel()
+		if err != nil {
+			return errors.New("its built images could not be removed")
+		}
+	}
+	dctx, dcancel := step(SwitchBound + ApplyBound)
+	defer dcancel()
+	err = r.cfg.Routes.DeleteRoutes(dctx, service, func() error {
+		_, derr := r.deleteRows(dctx, service)
+		return derr
+	})
+	var me *MutateError
+	switch {
+	case errors.As(err, &me):
+		return errors.New("its records could not be deleted")
+	case err != nil && !errors.Is(err, ErrRoutesNotReady):
+		r.cfg.Log.Warn("the proxy did not confirm the routes after a service delete", "service", service, "err", err.Error())
+	}
+	done = true
+	r.cfg.Log.Info("a service was deleted with the one it belongs to", "service", svc)
+	return nil
 }
 
 // deleteRows deletes the service (its deploys and stages go with it) and, when it
@@ -415,6 +737,17 @@ func (r *Runner) deleteRows(ctx context.Context, service int64) (projectGone boo
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
+			return err
+		}
+		if step, ok := ctx.Value(previewDeleteKey{}).(jobs.PreviewStep); ok {
+			if err := jobs.CheckPreviewStep(ctx, tx, jobs.KindServiceDelete, service, step); err != nil {
+				return err
+			}
+		}
+		if err := dropKeptRecords(ctx, tx, service); err != nil {
+			return err
+		}
+		if err := noteBuiltGone(ctx, tx, service, time.Now()); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, service); err != nil {
@@ -432,6 +765,9 @@ func (r *Runner) deleteRows(ctx context.Context, service int64) (projectGone boo
 		return false, err
 	}
 	r.cfg.OOM.Forget(service) // the service's coalescing timestamp goes with it
+	if r.cfg.ServiceDeleted != nil {
+		r.cfg.ServiceDeleted(service)
+	}
 	return projectGone, nil
 }
 
@@ -492,30 +828,48 @@ const VolumeRemoveBound = 6 * time.Minute
 // are never touched: they have no row here.
 func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) ([]string, error) {
 	qctx, cancel := context.WithTimeout(ctx, recordBound)
-	rows, err := r.cfg.DB.R.QueryContext(qctx, `SELECT name FROM service_volumes WHERE service_id = ? AND kind = 'volume' ORDER BY name`, service)
+	defer cancel()
+	// Every Docker volume the records name: the mounted ones (part and all) and the spare ones
+	// a restore or an upgrade left (plan 0042).
+	rows, err := r.cfg.DB.R.QueryContext(qctx, `SELECT name, part FROM service_volumes WHERE service_id = ?1 AND kind = 'volume'
+		UNION SELECT volume, part FROM spare_volumes WHERE service_id = ?1 ORDER BY 1, 2`, service)
 	if err != nil {
-		cancel()
 		return nil, errors.New("the service's volumes could not be read")
 	}
+	defer rows.Close()
+	var names []string
 	var shorts []string
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			rows.Close()
-			cancel()
+		var short, part string
+		if err := rows.Scan(&short, &part); err != nil {
 			return nil, errors.New("the service's volumes could not be read")
 		}
-		shorts = append(shorts, n)
+		names = append(names, volumeName(r.cfg.Instance, service, short, part))
+		shorts = append(shorts, short)
 	}
-	err = rows.Err()
-	rows.Close()
-	cancel()
-	if err != nil {
+	if rows.Err() != nil || rows.Close() != nil {
 		return nil, errors.New("the service's volumes could not be read")
 	}
 	var notes []string
-	for _, short := range shorts {
-		name := policy.VolumeDockerName(r.cfg.Instance, service, short)
+	// What a failed move left behind gives up only the volumes that move made (plan 0046):
+	// one of the same name that was there before is another app's data.
+	made, left, err := madeByMove(qctx, r.cfg.DB.R, service)
+	if err != nil {
+		return nil, errors.New("the service's volumes could not be read")
+	}
+	if left {
+		var own []string
+		for i, name := range names {
+			if made[shorts[i]] {
+				own = append(own, name)
+			} else {
+				notes = append(notes, "volume "+name+" not touched: the move has no record of making it (when the answer was lost it may be an empty one of its own)")
+			}
+		}
+		names = own
+	}
+	cancel()
+	for _, name := range names {
 		if !remove {
 			notes = append(notes, "volume "+name+" kept: delete_volumes off")
 			continue
@@ -528,6 +882,20 @@ func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) 
 		notes = append(notes, note)
 	}
 	return notes, nil
+}
+
+const volumeInUse = " kept: in use by another container"
+
+// About two minutes: as long as the agent gives itself to remove the helper of a cut copy.
+var (
+	leftTries = 9
+	leftWait  = 15 * time.Second
+)
+
+// previewService reports whether the service is in a preview's project.
+func previewService(ctx context.Context, q rowQuerier, service int64) (yes bool, err error) {
+	err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN services s ON s.project_id = v.project_id WHERE s.id = ?)`, service).Scan(&yes)
+	return yes, err
 }
 
 func (r *Runner) removeVolume(ctx context.Context, service int64, name string) (string, error) {
@@ -545,7 +913,7 @@ func (r *Runner) removeVolume(ctx context.Context, service int64, name string) (
 			}
 			return "volume " + name + " removed", nil // the first answer was a timeout: it is gone now
 		case agentops.IsCode(err, agent.CodeConflict):
-			return "volume " + name + " kept: in use by another container", nil
+			return "volume " + name + volumeInUse, nil
 		case agentops.IsCode(err, agent.CodeRefusedUnowned):
 			return "volume " + name + " kept: not ServerDock's (no ServerDock labels, another driver, options or owner)", nil
 		case isDockerTrouble(err):
@@ -624,14 +992,58 @@ func (d *svcDeps) deleteResult(ctx context.Context, in DeleteResultIn) (DeleteRe
 	return out, nil
 }
 
+// forgetRows removes a service's rows, touching nothing on its server.
+func forgetRows(ctx context.Context, tx *sql.Tx, service int64) error {
+	if err := dropKeptRecords(ctx, tx, service); err != nil {
+		return err
+	}
+	if err := noteBuiltGone(ctx, tx, service, time.Now()); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, service)
+	return err
+}
+
+// forgotten is what follows the commit of forgetRows. The rows are gone; so are the deploy
+// logs kept for them (the directory is the service's id) and the DNS records.
+func (d *svcDeps) forgotten(ctx context.Context, service int64) {
+	if err := removeLogs(d.LogRoot, service); err != nil && d.Log != nil {
+		d.Log.Warn("a forgotten service's deploy logs could not be removed", "service", service, "err", agent.CleanText(err.Error(), 120))
+	}
+	if d.DNS != nil && d.DNS.DB != nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
+		defer cancel()
+		if _, err := d.DNS.sweep(rctx, ""); err != nil && d.Log != nil {
+			d.Log.Warn("the DNS records of a forgotten service were not deleted yet", "err", agent.CleanText(err.Error(), 120))
+		}
+	}
+}
+
 // forget removes a service on a revoked server from ServerDock: its rows, and its project when it
 // was the last service. Nothing is sent to the server. It is refused for any other state of the
 // server (and for a service on this server), and while a job of the service is queued or running.
-func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate error) (DeleteOut, error) {
+func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate error, keepDNS bool) (DeleteOut, error) {
 	if gate == nil || !errors.Is(gate, ErrServerRevoked) && !isRevokedConflict(gate) {
 		return DeleteOut{}, actions.Conflict("forget is only for a service on a revoked server")
 	}
+	var names []any // of the service's domains, for what the answer says about their records
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		names = nil
+		rows, err := tx.QueryContext(ctx, `SELECT name FROM domains WHERE service_id = ?`, r.id)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				return err
+			}
+			names = append(names, n)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
 		var busy int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM deploys WHERE service_id = ? AND status IN ('queued', 'running')`, r.id).Scan(&busy); err != nil {
 			return err
@@ -643,23 +1055,144 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 		if err := tx.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, r.id).Scan(&project); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, r.id); err != nil {
+		if keepDNS {
+			if err := d.setMeta(ctx, tx, keepDNSKey(r.id), "1"); err != nil {
+				return err
+			}
+		}
+		if err := forgetRows(ctx, tx, r.id); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
+		_, err = tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
 		return err
 	})
 	if err != nil {
 		return DeleteOut{}, err
 	}
-	// The rows are gone; so are the deploy logs kept for them (the directory is the service's id).
-	if err := removeLogs(d.LogRoot, r.id); err != nil && d.Log != nil {
-		d.Log.Warn("a forgotten service's deploy logs could not be removed", "service", r.id, "err", agent.CleanText(err.Error(), 120))
+	d.forgotten(ctx, r.id)
+	status := "forgotten: the containers and volumes on the revoked server were not touched"
+	return DeleteOut{Service: target, Status: status + d.recordsLeft(context.WithoutCancel(ctx), names)}, nil
+}
+
+// recordsLeft names the DNS records of names that are still at Cloudflare after a forget.
+func (d *svcDeps) recordsLeft(ctx context.Context, names []any) string {
+	if d.DNS == nil || d.DNS.DB == nil || len(names) == 0 {
+		return ""
 	}
-	return DeleteOut{Service: target, Status: "forgotten: the containers and volumes on the revoked server were not touched"}, nil
+	rows, err := domainstore.DNSRecords(ctx, d.DB.R, `name IN (?`+strings.Repeat(", ?", len(names)-1)+`)`, names...)
+	if err != nil {
+		return ""
+	}
+	var changed, pending []string
+	for _, x := range rows {
+		s := x.Type + " " + x.Name + " " + shown(x.Type, x.Content)
+		switch x.State {
+		case domainstore.RecordChangedOutside:
+			changed = append(changed, s)
+		case domainstore.RecordDeletePending:
+			pending = append(pending, s)
+		}
+	}
+	var out string
+	if len(changed) > 0 {
+		out += ". These DNS records were changed in Cloudflare and still point to the revoked server's address; delete them there: " + strings.Join(changed, ", ")
+	}
+	if len(pending) > 0 {
+		out += ". These DNS records are not deleted yet; ServerDock tries again once a day: " + strings.Join(pending, ", ")
+	}
+	return out
 }
 
 func isRevokedConflict(err error) bool {
 	var ue *actions.UserError
 	return errors.As(err, &ue) && ue.Code == "server_revoked"
+}
+
+// keepDNSKey marks a service whose delete was asked to keep its DNS records.
+func keepDNSKey(service int64) string { return "dns_keep_service:" + strconv.FormatInt(service, 10) }
+
+// dropKeptRecords forgets the records of a service's domains before they are deleted, when the
+// delete asked to keep them: the trigger on the domains would queue them otherwise.
+func dropKeptRecords(ctx context.Context, tx *sql.Tx, service int64) error {
+	res, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, keepDNSKey(service))
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM dns_records WHERE kind <> 'challenge' AND domain_id IN (SELECT id FROM domains WHERE service_id = ?)`, service)
+	return err
+}
+
+// sweepRecords deletes the DNS records a service delete has queued, as the daily run would. A
+// failure leaves them for that run.
+func (r *Runner) sweepRecords(ctx context.Context) {
+	if r.cfg.Inv == nil {
+		return
+	}
+	var pending int
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM dns_records WHERE state = 'delete_pending'`).Scan(&pending); err != nil || pending == 0 {
+		return
+	}
+	sctx, cancel := context.WithTimeout(ctx, recordBudget)
+	defer cancel()
+	if _, err := r.cfg.Inv.Invoke(sctx, "dns.sweep_records", []byte(`{}`), actions.Options{}); err != nil {
+		r.cfg.Log.Warn("DNS records of a deleted service wait for the daily run", "err", agent.CleanText(err.Error(), 200))
+	}
+}
+
+// containersOfService are the listed containers that are ours and belong to the service.
+func containersOfService(list agentops.ListResult, service string) []string {
+	var ids []string
+	for _, c := range list.Containers {
+		if !c.Unowned && c.Labels.Service == service {
+			ids = append(ids, c.ID)
+		}
+	}
+	return ids
+}
+
+// stopAndRemove stops one container and removes it; one that is already gone is done. what
+// is the step that failed: stopped or removed.
+func (r *Runner) stopAndRemove(step func(time.Duration) (context.Context, context.CancelFunc), id string, grace int) (what string, err error) {
+	sctx, cancel := step(time.Duration(grace)*time.Second + StopExtra)
+	defer cancel()
+	err = r.cfg.Ops.ContainerStop(sctx, id, grace)
+	if agentops.IsCode(err, agent.CodeNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "stopped", err
+	}
+	rctx, rcancel := step(RemoveBound)
+	defer rcancel()
+	if err = r.cfg.Ops.ContainerRemove(rctx, id); err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
+		return "removed", err
+	}
+	return "", nil
+}
+
+// madeByMove says whether service is the new app a failed move left behind (not one that a
+// restore ended: that one is a person's to judge), and if so which of its volumes the move
+// made.
+func madeByMove(ctx context.Context, db *sql.DB, service int64) (made map[string]bool, left bool, err error) {
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE mode IN ('move', 'copy') AND to_service_id = ? AND state = 'failed'
+		AND reason_code IS NOT 'restored')`, service).Scan(&left); err != nil || !left {
+		return nil, left, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT volume FROM spare_volumes WHERE service_id = ? AND reason = 'move' AND state = 'ready'`, service)
+	if err != nil {
+		return nil, true, err
+	}
+	defer rows.Close()
+	made = map[string]bool{}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, true, err
+		}
+		made[v] = true
+	}
+	return made, true, rows.Err()
 }

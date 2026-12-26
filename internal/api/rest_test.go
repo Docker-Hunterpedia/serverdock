@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,25 +23,35 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/adopt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
+	"github.com/Docker-Hunterpedia/serverdock/internal/cfanalytics"
+	"github.com/Docker-Hunterpedia/serverdock/internal/changes"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
+	"github.com/Docker-Hunterpedia/serverdock/internal/explorer"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
+	"github.com/Docker-Hunterpedia/serverdock/internal/previews"
+	"github.com/Docker-Hunterpedia/serverdock/internal/push"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
+	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
+	"github.com/Docker-Hunterpedia/serverdock/internal/volumes"
+	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -84,10 +95,10 @@ func (r *recordingRunner) assertClean(t *testing.T) {
 		default:
 			t.Errorf("an HTTP request produced a %q actor for %s", c.kind, c.info.Name)
 		}
-		if c.kind == actions.KindToken && c.err == nil && (c.info.Sensitive || c.info.Risk == actions.RiskDestructive || c.info.SessionOnly || c.info.ConsoleOnly || c.info.JobOnly) {
+		if c.kind == actions.KindToken && c.err == nil && (c.info.Sensitive || c.info.Risk == actions.RiskDestructive || c.info.SessionOnly || c.info.ConsoleOnly || c.info.JobOnly || c.info.WebhookOnly) {
 			t.Errorf("a token ran %s (sensitive=%v destructive=%v session-only=%v console-only=%v)", c.info.Name, c.info.Sensitive, c.info.Risk == actions.RiskDestructive, c.info.SessionOnly, c.info.ConsoleOnly)
 		}
-		if (c.info.ConsoleOnly || c.info.JobOnly) && c.err == nil {
+		if (c.info.ConsoleOnly || c.info.JobOnly || c.info.WebhookOnly) && c.err == nil {
 			t.Errorf("a console-only or job-only action ran over HTTP: %s", c.info.Name)
 		}
 	}
@@ -163,6 +174,13 @@ func (stubPorts) ContainerPorts(context.Context) (agentops.PortsResult, error) {
 	return agentops.PortsResult{Containers: []agentops.PublishingContainer{}}, nil
 }
 
+// noDocker is adoption's agent on a server whose Docker does not answer.
+type noDocker struct{ adopt.Ops }
+
+func (noDocker) Inventory(context.Context) (agentops.InventoryResult, error) {
+	return agentops.InventoryResult{}, errors.New("no docker")
+}
+
 // registerServiceActions registers the step 7 actions over the fixture's store
 // with an applier and an exposure source that answer without Docker, and adds
 // the service p/x that the read actions of the policy matrix look up.
@@ -174,6 +192,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 		VALUES (1, 1, 1, 'deploy', '{}', 'failed', 'user', '1', 'x')`)
 	st.W.Exec(`INSERT OR IGNORE INTO builds(id, service_id, number, status, trigger, ref, actor_kind, actor_id, created_at)
 		VALUES (1, 1, 1, 'failed', 'user', 'main', 'user', '1', 'x')`)
+	st.W.Exec(`INSERT OR IGNORE INTO task_runs(id, service_id, kind, deploy_id, state, started_at, finished_at) VALUES (1, 1, 'before_deploy', 1, 'failed', 1, 1)`)
 	shield.Register(reg, shield.Deps{Checks: shield.NewHostChecks(shield.HostChecksDeps{FS: checks.OSFS{Root: os.TempDir()}, Now: now}),
 		Access: shield.NewAccess(context.Background(), shield.AccessDeps{Store: st, Now: now}), Surge: &shield.Surge{}, Now: now})
 	hostupdate.Register(reg, &hostupdate.Deps{FS: checks.OSFS{Root: os.TempDir()}, GID: 1, Hostname: "testhost"})
@@ -181,9 +200,13 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	if err != nil {
 		panic(err)
 	}
+	builds := &deploy.BuildEngine{DB: st, Box: box, Now: now}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
-		Exposure: stubPorts{}, Now: now, Builds: &deploy.BuildEngine{DB: st, Box: box, Now: now}})
+		Exposure: stubPorts{}, Now: now, Box: box, Builds: builds})
+	builds.RegisterUploads(reg, nil)
+	builds.RegisterImageHooks(reg, nil)
 	github.RegisterActions(reg, &github.App{DB: st, Box: box, Now: now})
+	previews.Register(reg, previews.Deps{DB: st, Box: box, Now: now})
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
 	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st, Now: now})
@@ -191,14 +214,35 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Now: now})
 	deploy.RegisterRegistryActions(reg, deploy.RegistryDeps{Resolver: &deploy.RegistryResolver{DB: st, Box: box}, Now: now})
 	housekeeping.RegisterActions(reg, housekeeping.StubDeps())
-	compose.Register(reg, compose.Deps{Registry: reg})
+	terminal.RegisterActions(reg, terminal.New(terminal.Config{DB: st, Registry: &terminal.Registry{}, Now: now, Log: slogDiscard(),
+		Target: func(context.Context, string, string) (int64, string, error) {
+			return 0, "", actions.NotFound("no such service")
+		}}))
+	explorer.RegisterActions(reg, explorer.New(explorer.Config{DB: st, Box: box, Log: slogDiscard(),
+		Target: func(context.Context, string) (int64, string, error) {
+			return 0, "", actions.NotFound("no such service")
+		},
+		Lock: func(context.Context, int64) (func(), error) { return func() {}, nil }}))
+	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box})
+	push.RegisterActions(reg, &push.Notifier{DB: st, Box: box, Keys: &push.Keys{DB: st, Box: box}, Sender: &push.Sender{}, Now: now})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
+	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Now: now})
+	templates.Register(reg, templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box}, Files: catalogfiles.FS})
+	databases.RegisterPooler(reg, databases.PoolerDeps{DB: st, Box: box, Registry: reg, Now: now})
 	bq, err := jobs.NewScheduler(jobs.Config{Store: jobs.NewStore(st, nil), Run: func(context.Context, jobs.Job) error { return nil }})
 	if err != nil {
 		panic(err)
 	}
+	asked, err := changes.New(context.Background(), st, reg, slogDiscard(), now)
+	if err != nil {
+		panic(err)
+	}
+	changes.Register(reg, asked)
 	st.W.Exec(`INSERT OR IGNORE INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x')`)
 	backup.Register(reg, &backup.Deps{DB: st, Box: box, Jobs: bq, Now: now})
+	volumes.Register(reg, &volumes.Deps{DB: st, Now: now})
+	adopt.Register(reg, adopt.Deps{DB: st, Ops: noDocker{}})
+	adopt.RegisterStart(reg, adopt.Deps{DB: st})
 }
 
 // registerM8Actions adds the plan 0011 (M8) actions for the OpenAPI document: metrics,
@@ -219,6 +263,10 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	dockerview.RegisterReads(reg, dv)
 	dockerview.RegisterPrune(reg, dv)
 	servers.Register(reg, servers.Deps{Registry: &servers.Registry{DB: st}})
+	deploy.RegisterNetdataActions(reg, &deploy.GuardDeps{DB: st})
+	deploy.RegisterGuardActions(reg, &deploy.GuardDeps{DB: st})
+	deploy.RegisterRequestActions(reg, &deploy.GuardDeps{DB: st})
+	cfanalytics.Register(reg, cfanalytics.Deps{DB: st})
 }
 
 // ---- helpers --------------------------------------------------------------------------------
@@ -302,9 +350,70 @@ func actionPath(name string) string { return "/api/v1/actions/" + name }
 
 // ---- the policy matrix over REST ---------------------------------------------------------------
 
+// validInputs holds the bodies of actions added since plan 0039: each track fills it from
+// its own test file (in an init), so they do not all edit the switch below.
+var validInputs = map[string]string{}
+
 // validInput is a body every registered action accepts (strict decoding rejects extras).
 func validInput(name string) string {
+	if in, ok := validInputs[name]; ok {
+		return in
+	}
 	switch name {
+	case "builds.upload_info":
+		return `{"service":"p/x"}`
+	case "builds.upload_begin":
+		return `{"service":"p/x","bytes":1,"unpacked_bytes":1}`
+	case "builds.start_upload":
+		return `{"service":"p/x","upload":"` + strings.Repeat("0", 32) + `","sha256":"` + strings.Repeat("0", 64) + `"}`
+	case "volumes.list":
+		return `{"service":"p/x"}`
+	case "volumes.backups":
+		return `{"service":"p/x","volume":"data"}`
+	case "volumes.schedule_set", "volumes.backup":
+		return `{"service":"p/x","volume":"data","mode":"stop"` + map[bool]string{true: `,"schedule":""}`, false: `}`}[name == "volumes.schedule_set"]
+	case "volumes.switch":
+		return `{"service":"p/x","volume":"data","to":1}`
+	case "volumes.remove_kept":
+		return `{"service":"p/x","spare":1}`
+	case "volumes.keep_current":
+		return `{"service":"p/x","volume":"data"}`
+	case "volumes.restore":
+		return `{"service":"p/x","backup":1}`
+	case "volumes.accept_copy":
+		return `{"service":"p/x","backup":1}`
+	case "explorer.enable", "explorer.disable", "explorer.tables", "explorer.keys":
+		return `{"service":"p/x"}`
+	case "explorer.rows":
+		return `{"service":"p/x","schema":"public","table":"t"}`
+	case "explorer.key":
+		return `{"service":"p/x","key":"YQ=="}`
+	case "terminal.open":
+		return `{"service":"p/x"}`
+	case "terminal.open_host":
+		return `{"code":"123456"}`
+	case "push.subscribe":
+		return `{"label":"phone","subscription":{"endpoint":"https://fcm.googleapis.com/fcm/send/x","p256dh":"BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4","auth":"BTBZMqHH6r4Tts7J_aSIgg"}}`
+	case "push.confirm":
+		return `{"endpoint":"https://fcm.googleapis.com/fcm/send/x"}`
+	case "push.update", "push.remove", "push.test":
+		return `{"id":"abcdefghijklmnopqrstuvwx"}`
+	case "terminal.end":
+		return `{"id":"abcdefghijklmnopqrstuvwx"}`
+	case "moves.plan", "moves.move", "moves.copy":
+		return `{"service":"p/x","server":"web9"}`
+	case "moves.get", "moves.cancel":
+		return `{"move":1}`
+	case "moves.go_back", "moves.back_plan":
+		return `{"service":"p/x"}`
+	case "adopt.go_back", "adopt.close":
+		return `{"project":"p"}`
+	case "adopt.plan":
+		return `{"containers":["` + strings.Repeat("0", 64) + `"]}`
+	case "adopt.start":
+		return `{"containers":["` + strings.Repeat("0", 64) + `"],"digest":"` + strings.Repeat("0", 64) + `","project":"p"}`
+	case "jobs.run_adopt":
+		return `{"job":1,"project":"p"}`
 	case "host.updates_upgrade":
 		return `{"list_sha256":"` + strings.Repeat("ab", 32) + `"}`
 	case "attention.dismiss":
@@ -322,14 +431,24 @@ func validInput(name string) string {
 	case "auth.passkey_register":
 		return `{"name":"laptop","response":{"credential_id":"AA","client_data_json":"AA","authenticator_data":"AA","public_key":"AA","algorithm":-7}}`
 	// The service actions: bodies that validate, against the fixture's service p/x.
-	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get", "services.auto_update_off":
+	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
 		return `{"service":"p/x"}`
+	case "projects.links":
+		return `{"project":"p"}`
 	case "services.env_set":
 		return `{"service":"p/x","base_version":0,"vars":[]}`
+	case "services.files_set":
+		return `{"service":"p/x","base_version":0,"files":[]}`
+	case "services.file_reveal":
+		return `{"service":"p/x","path":"/etc/app.conf"}`
 	case "services.env_reveal":
 		return `{"service":"p/x","name":"A"}`
 	case "registries.set", "registries.delete", "registries.set_servers":
 		return `{"host":"localhost:5000"}`
+	case "services.promote":
+		return `{"from":"p/x","to":"p/y"}`
+	case "projects.clone":
+		return `{"from":"p","to":"q","secrets":"names"}`
 	case "services.rollback":
 		return `{"service":"p/x","to":1}`
 	case "deploys.cancel", "deploys.get", "deploys.log":
@@ -342,8 +461,18 @@ func validInput(name string) string {
 		return `{"service":"p/x","strategy":"stop_first"}`
 	case "services.set_source":
 		return `{"service":"p/x","image_ref":"nginx"}`
+	case "services.set_static":
+		return `{"service":"p/x","spa":true}`
 	case "services.set_public_port":
 		return `{"service":"p/x","public_port":9000}`
+	case "ports.set":
+		return `{"service":"p/x","proto":"tcp","public_port":9000,"container_port":80,"public":true}`
+	case "databases.open_access":
+		return `{"service":"p/x","public_port":9000,"allow":["192.0.2.1"],"names":["db.example.com"]}`
+	case "databases.close_access":
+		return `{"service":"p/x"}`
+	case "ports.close", "ports.confirm", "ports.activity":
+		return `{"service":"p/x","proto":"tcp","public_port":9000}`
 	case "services.delete_result":
 		return `{"job":1}`
 	// M7b (plan 0010).
@@ -365,6 +494,20 @@ func validInput(name string) string {
 		return `{"name":"wild","chain_pem":"x","key_pem":"y"}`
 	case "certificates.get", "certificates.delete":
 		return `{"name":"wild"}`
+	case "internal_ca.create", "internal_ca.replace":
+		return `{"name":"home","zones":["corp.internal"]}`
+	case "internal_ca.remove":
+		return `{"name":"home","fingerprint":"0000000000000000000000000000000000000000000000000000000000000000","removed_everywhere":true}`
+	case "internal_ca.confirm":
+		return `{"name":"home","fingerprint":"0000000000000000000000000000000000000000000000000000000000000000"}`
+	case "internal_ca.confirm_server":
+		return `{"server":"web1","enrolled_at":"2026-01-01T00:00:00Z"}`
+	case "domains.use_internal_ca":
+		return `{"name":"app.example.org"}`
+	case "certificates.site_request", "certificates.renew_internal":
+		return `{"name":"app.example.org"}`
+	case "certificates.site_install":
+		return `{"name":"app.example.org","remove":true}`
 	case "certificates.inspect":
 		return `{"chain_pem":"x"}`
 	case "domains.use_certificate":
@@ -379,27 +522,109 @@ func validInput(name string) string {
 		return `{"service":"p/x"}`
 	case "services.set_resources":
 		return `{"service":"p/x","no_new_privileges":false}`
+	case "services.confirm_restored":
+		return `{"services":["p/x"]}`
+	case "services.set_processes":
+		return `{"service":"p/x","replicas":2}`
 	case "services.set_command":
 		return `{"service":"p/x","command":["app"]}`
+	case "services.set_run_options":
+		return `{"service":"p/x","run":{"user":"app"}}`
+	case "services.config_file":
+		return `{"service":"p/x"}`
+	case "services.set_config_file":
+		return `{"service":"p/x","enabled":false}`
+	// Scheduled jobs, deploy commands and site rules (plan 0037).
+	case "services.set_deploy_commands":
+		return `{"service":"p/x","before":{"command":["app"]}}`
+	case "services.command_output", "services.command_stop":
+		return `{"service":"p/x","run":1}`
+	// One-off commands (plan 0038).
+	case "services.run_command":
+		return `{"service":"p/x","command":["app"]}`
+	case "services.command_runs":
+		return `{"service":"p/x"}`
+	// Change requests and investigation (plan 0038).
+	case "changes.approve":
+		return `{"id":1,"digest":"` + strings.Repeat("a", 64) + `"}`
+	case "changes.reject":
+		return `{"id":1}`
+	case "investigate.deploy", "investigate.changes":
+		return `{"service":"p/x"}`
+	case "services.site", "cron.list", "cron.runs":
+		return `{"service":"p/x"}`
+	case "services.set_maintenance":
+		return `{"service":"p/x","on":true}`
+	case "services.set_login":
+		return `{"service":"p/x","username":"ana","password":"12345678"}`
+	case "services.remove_login":
+		return `{"service":"p/x","username":"ana"}`
+	case "services.set_redirects":
+		return `{"service":"p/x","redirects":[]}`
+	case "domains.set_redirect":
+		return `{"name":"www.example.com","to":"app.example.com"}`
+	case "cron.create", "cron.update":
+		return `{"service":"p/x","name":"n","schedule":"@daily","command":["app"]}`
+	case "cron.remove", "cron.run", "cron.stop":
+		return `{"service":"p/x","name":"n"}`
 	case "backups.target_set":
 		return `{"endpoint":"https://s3.example.com","region":"us-east-1","bucket":"bkt","access_key":"AKID","secret_key":"12345678"}`
+	case "backups.target_default":
+		return `{"id":1}`
+	case "backups.target_use":
+		return `{"service":"p/x","id":0}`
+	case "backups.target_probe_host":
+		return `{"host":"example.com"}`
+	case "backups.target_remove":
+		return `{"id":1,"name":"n"}`
 	case "backups.schedule_set":
 		return `{"service":"p/x","schedule":"@daily"}`
-	case "backups.list", "backups.run":
+	case "backups.list", "backups.run", "backups.test_restore", "databases.upgrade_check", "databases.upgrade_try", "databases.upgrade", "databases.upgrade_undo":
 		return `{"service":"p/x"}`
 	case "backups.restore":
 		return `{"service":"p/x","backup":1}`
+	case "databases.pooler_get", "databases.pooler_set", "databases.pooler_remove":
+		return `{"service":"p/x"}`
 	case "databases.create":
 		return `{"project":"p","name":"db","engine":"postgres"}`
 	case "compose.check", "compose.deploy":
 		return `{"project":"p","file":"services:\n  x:\n    image: nginx:1\n"}`
+	// Templates and registering a database (plan 0044, E).
+	case "databases.register":
+		return `{"service":"p/x"}`
+	case "templates.get":
+		return `{"template":"wordpress"}`
+	case "templates.install":
+		return `{"template":"wordpress","project":"p"}`
+	case "templates.claimed", "templates.status", "templates.update_check":
+		return `{"project":"p"}`
+	case "templates.update":
+		return `{"project":"p","digest":"` + strings.Repeat("a", 64) + `"}`
 	case "system.docker_ack":
 		return `{"version":"29.9.3"}`
+	// Previews (plan 0045).
+	case "previews.settings_get", "previews.hook_reset":
+		return `{"project":"p"}`
+	case "previews.list":
+		return `{}`
+	case "previews.rebuild", "previews.remove", "previews.compose_diff":
+		return `{"project":"p","number":1}`
+	case "previews.approve":
+		return `{"project":"p","number":1,"sha":"` + strings.Repeat("a", 40) + `"}`
+	case "previews.settings_set":
+		return `{"project":"p","enabled":false}`
+	case "previews.event":
+		return `{"project":"p","provider":"gitea","repo":"h/o/r","number":1,"action":"opened","head_ref":"x","head_sha":"` + strings.Repeat("a", 40) +
+			`","updated_at":"2026-01-01T00:00:00.000Z","deliveries":["id:11111111"]}`
 	// Builds (plan 0007).
 	case "services.set_git_source":
 		return `{"service":"p/x","git":{"repo_url":"https://github.com/o/r","branch":"main"}}`
-	case "builds.start", "builds.list", "webhooks.get", "webhooks.create", "webhooks.delete":
+	case "builds.start", "builds.list", "webhooks.get", "webhooks.create", "webhooks.delete", "image_hooks.get", "image_hooks.create", "image_hooks.delete":
 		return `{"service":"p/x"}`
+	case "ci.workflow":
+		return `{"service":"p/x","branch":"main"}`
+	case "services.deploy_image":
+		return `{"service":"p/x","image":"nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
 	case "builds.get", "builds.cancel", "builds.log":
 		return `{"service":"p/x","number":1}`
 	case "builds.settings_set":
@@ -422,8 +647,8 @@ func runsForReal(info actions.Info) bool {
 	if strings.HasPrefix(info.Name, "t.") {
 		return true
 	}
-	// env_reveal is run for real by its own tests, never by a matrix that has no secret to show; delete_result needs a finished delete job (its own tests make one).
-	return info.Risk == actions.RiskRead && info.Name != "audit.verify" && info.Name != "services.env_reveal" && info.Name != "services.delete_result"
+	// env_reveal and file_reveal are run for real by their own tests, never by a matrix that has no secret to show; delete_result needs a finished delete job (its own tests make one).
+	return info.Risk == actions.RiskRead && info.Name != "audit.verify" && info.Name != "services.env_reveal" && info.Name != "services.file_reveal" && info.Name != "services.delete_result"
 }
 
 // expectedStatus is the status the policy table prescribes for an HTTP actor
@@ -432,7 +657,7 @@ func expectedStatus(info actions.Info, cred string) int {
 	if cred == "none" {
 		return 401
 	}
-	if info.ConsoleOnly || info.JobOnly {
+	if info.ConsoleOnly || info.JobOnly || info.WebhookOnly {
 		return 404
 	}
 	switch cred {
@@ -456,6 +681,24 @@ func expectedStatus(info actions.Info, cred string) int {
 	panic(cred)
 }
 
+// memberStatus: a name outside member.go is refused; inside it the admin's rules apply, a write
+// token's for the token. For an own-account action the list replaces a session's scope check.
+func memberStatus(info actions.Info, cred string, ownAccount bool) int {
+	if info.ConsoleOnly || info.JobOnly || info.WebhookOnly {
+		return 404
+	}
+	if !actions.MemberMay(info.Name) {
+		return 403
+	}
+	if cred == "member token" {
+		return expectedStatus(info, "token write")
+	}
+	if !ownAccount && info.Scope > actions.ScopeWrite {
+		return 403
+	}
+	return expectedStatus(info, "session "+strings.TrimPrefix(cred, "member "))
+}
+
 func TestRESTActionPolicyMatrix(t *testing.T) {
 	f := newFixture(t, true)
 	f.rec.reset()
@@ -463,11 +706,16 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 	if len(list) < 20 {
 		t.Fatalf("%d actions registered", len(list))
 	}
+	// Plan 0039: a member's session, with and without a fresh code, and his write token.
+	mem := f.addMember("mo")
+	memberToken := f.memberToken(mem, "member write", "write")
+	_, ownList := actions.MemberActions()
 	for _, info := range list {
 		creds := map[string]restCred{
 			"none": {}, "token read": {token: f.tokens["token read"]}, "token write": {token: f.tokens["token write"]}, "token admin": {token: f.tokens["token admin"]},
+			"member token": {token: memberToken},
 		}
-		for _, cred := range []string{"none", "token read", "token write", "token admin", "session stale", "session fresh"} {
+		for _, cred := range []string{"none", "token read", "token write", "token admin", "session stale", "session fresh", "member stale", "member fresh", "member token"} {
 			t.Run(info.Name+"/"+cred, func(t *testing.T) {
 				c := creds[cred]
 				switch cred {
@@ -475,8 +723,18 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 					c = restCred{session: f.staleSession()}
 				case "session fresh":
 					c = restCred{session: f.freshSession()}
+				case "member stale":
+					c = restCred{session: f.loginMember(mem)}
+					f.st.W.Exec(`UPDATE sessions SET mfa_fresh_until = ? WHERE id_hash = ?`, f.clk.Now().Unix()-60, sha(c.session))
+				case "member fresh":
+					c = restCred{session: f.loginMember(mem)}
 				}
-				want := expectedStatus(info, cred)
+				var want int
+				if strings.HasPrefix(cred, "member ") {
+					want = memberStatus(info, cred, slices.Contains(ownList, info.Name))
+				} else {
+					want = expectedStatus(info, cred)
+				}
 				if want == 200 { // the cells that fail on purpose, to check the error mapping
 					switch info.Name {
 					case "t.leaky":
@@ -487,11 +745,34 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 403
 					case "t.limited":
 						want = 429
-					case "domains.check", "certificates.get":
+					case "domains.check", "certificates.get", "databases.access_ca", "adopt.plan", "internal_ca.get":
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
+					case "previews.compose_diff":
+						want = 404 // the fixture has no preview
+					case "terminal.open", "terminal.end":
+						want = 404 // the fixture's target finds no container, and there is no such terminal
+					case "explorer.enable", "explorer.disable":
+						want = 404 // the fixture's target finds no container
+					case "explorer.rows", "explorer.keys", "explorer.key":
+						want = 409 // the explorer is off for the fixture's database, which has no keys
+					case "ports.activity":
+						want = 404 // the fixture has no forwarded port
 					case "certificates.inspect":
 						want = 400 // the matrix has no certificate to read: the allowed call is refused as invalid input
+					case "templates.status", "templates.update_check":
+						want = 404 // the fixture has no project from a template
+					case "databases.upgrade_check":
+						want = 409 // the fixture's database has no known version
+					case "builds.upload_info":
+						want = 409 // the fixture's service is a database: it takes no upload
+					case "ci.workflow":
+						want = 409 // the fixture's service is a database: no CI job deploys it
+					case "moves.get":
+						want = 404 // the fixture has no move
 					}
+				}
+				if info.Name == "builds.upload_info" && cred == "token write" {
+					want = 403 // as the other upload actions: an admin token or a one-app token
 				}
 				if want >= 200 && want < 300 && !runsForReal(info) {
 					// A real, state-changing action: assert the decision without running it,
@@ -804,7 +1085,7 @@ func TestOpenAPIServedAndOmitsConsoleOnly(t *testing.T) {
 	paths := doc["paths"].(map[string]any)
 	for _, info := range f.reg.List() {
 		p, ok := paths["/api/v1/actions/"+info.Name]
-		if info.ConsoleOnly || info.JobOnly {
+		if info.ConsoleOnly || info.JobOnly || info.WebhookOnly {
 			if ok {
 				t.Errorf("%s is console-only or job-only and documented", info.Name)
 			}

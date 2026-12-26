@@ -1,0 +1,2 @@
+noted
+services.web.healthcheck.start_interval: no effect: the check runs at its interval from the start

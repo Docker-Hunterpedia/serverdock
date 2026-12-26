@@ -13,9 +13,9 @@
 # When: every night, on pushes to release branches, and on pull requests labelled `ci:full` (not every pull request;
 # a labelled pull request runs ubuntu-24.04 only). Adding the label `ci:full` starts it; adding any other label
 # starts nothing. While the label stays on, EVERY push to the pull request (event `synchronize`) starts it again and
-# cancels the run before: a full run of 31 jobs per push (the build job and 30 scenario jobs: 24 scenarios, and
+# cancels the run before: a full run of 32 jobs per push (the build job and 31 scenario jobs: 25 scenarios, and
 # the 6 Docker cases again with Docker 27). Take the label off to stop that. The nightly run and a push to a release
-# branch are 72 jobs (2 build jobs, and 70 scenario jobs: 3 runners x 24 scenarios less 14 that are not run on
+# branch are 75 jobs (2 build jobs, and 73 scenario jobs: 3 runners x 25 scenarios less 14 that are not run on
 # every runner, plus 12 Docker cases again with Docker 25 and 27). The step 16 release gate
 # is this workflow green on the release branch.
 #
@@ -140,6 +140,7 @@ jobs:
           - TestE2EMigrationCapReachedExit78
           - TestE2ELostTOTPAdminResetNewSetupToken
           - TestE2EUninstall
+          - TestE2EHostShell
         exclude:
           # The longest scenarios (a 10 minute cap; the interrupted installs: each cut scenario has its own 5 minute
           # cap per command and stays under the 50 minute test timeout) are not about the distribution: they run on
@@ -202,6 +203,17 @@ jobs:
           set -eu
           chmod +x bundle/e2e.test
           find bundle/release/site -type f -name 'serverdock-linux-*' -exec chmod +x {} +
+      # Some GitHub machines run a program of GitHub's own on 127.0.0.2:443. ServerDock is right to refuse such a host, so
+      # nothing can be tested there: say it at once instead of failing inside a scenario.
+      - name: ports 80 and 443 are free on this machine
+        run: |
+          set -eu
+          held="$(sudo ss -Hltnp '( sport = :80 or sport = :443 )')"
+          if [ -n "$held" ]; then
+            echo "::error::This GitHub machine already uses port 80 or 443. This is not a ServerDock failure: run the job again to get another machine."
+            printf '%s\n' "$held"
+            exit 1
+          fi
       - name: apt timeouts
         run: |
           set -eu

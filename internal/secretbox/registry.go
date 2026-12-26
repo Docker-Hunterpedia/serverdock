@@ -66,24 +66,31 @@ func AdminColumns() []Column {
 		{Table: "users", Column: "totp_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_seed"), Match: shape("users", "/totp_seed")},
 		{Table: "users", Column: "totp_pending_seed", Class: "users", Key: []string{"id"}, AAD: joinAAD("users/", "/totp_pending_seed"), Match: shape("users", "/totp_pending_seed")},
 		{Table: "setup_state", Column: "pending_seed", Class: "setup_state", Key: []string{"id"}, AAD: joinAAD("setup_state/", "/pending_seed"), Match: shape("setup_state", "/pending_seed")},
+		{Table: "member_invites", Column: "pending_seed", Class: "member_invites", Key: []string{"id"}, AAD: joinAAD("member_invites/", "/pending_seed"), Match: shape("member_invites", "/pending_seed")}, // plan 0039
 	}
 }
 
-// AppColumns lists the ciphertext columns of app data (environment variables,
+// versioned is a table of immutable versions of a service, sealed as
+// <table>/<service id>/v<version>.
+func versioned(table string) Column {
+	return Column{Table: table, Column: "ciphertext", Class: table, Key: []string{"service_id", "version"},
+		AAD: func(k []string) string { return table + "/" + k[0] + "/v" + k[1] }, Guard: table + "_immutable",
+		Match: func(aad string) bool {
+			rest, ok := strings.CutPrefix(aad, table+"/")
+			i := strings.Index(rest, "/v")
+			return ok && i > 0 && len(rest) > i+2
+		}}
+}
+
+// AppColumns lists the ciphertext columns of app data (environment variables, config files,
 // registry credentials and the private keys of stored certificates). `admin reset`
 // never touches them unless the operator passes --forget-app-secrets and the master
 // key is lost. Every column here counts for the start and `admin reset` refusal.
 func AppColumns() []Column {
 	gh := func(what string) func([]string) string { return joinAAD("github_app/", "/"+what) }
 	return []Column{
-		{Table: "service_env_versions", Column: "ciphertext", Class: "service_env_versions", Key: []string{"service_id", "version"},
-			AAD: func(k []string) string { return "service_env_versions/" + k[0] + "/v" + k[1] }, Guard: "service_env_versions_immutable",
-			Match: func(aad string) bool {
-				// service_env_versions/<service id>/v<version>
-				rest, ok := strings.CutPrefix(aad, "service_env_versions/")
-				i := strings.Index(rest, "/v")
-				return ok && i > 0 && len(rest) > i+2
-			}},
+		versioned("service_env_versions"),
+		versioned("service_file_versions"), // plan 0038: config files
 		{Table: "registries", Column: "secret", Class: "registries", Key: []string{"host"}, AAD: joinAAD("registries/", "/secret"), Match: shape("registries", "/secret")},
 		// Stored certificates (plan 0027). The old table keeps its entry until the next minor
 		// release drops it, so the start check and `admin reset` see both.
@@ -97,7 +104,32 @@ func AppColumns() []Column {
 		{Table: "github_app", Column: "webhook_secret", Class: "github_app", Key: []string{"app_id"}, AAD: gh("webhook_secret"), Match: shape("github_app", "/webhook_secret")},
 		{Table: "github_app", Column: "client_secret", Class: "github_app", Key: []string{"app_id"}, AAD: gh("client_secret"), Match: shape("github_app", "/client_secret")},
 		{Table: "backup_target", Column: "secret", Class: "backup_target", AAD: func([]string) string { return "backup_target/secret" }, Match: exact("backup_target/secret")},
+		// Plan 0042: one per backup target; NULL once the target is removed or its secret forgotten.
+		{Table: "backup_targets", Column: "secret", Class: "backup_targets", Key: []string{"id"}, AAD: joinAAD("backup_targets/", "/secret"), Match: shape("backup_targets", "/secret")},
 		{Table: "notify_channels", Column: "secret", Class: "notify_channels", Key: []string{"name"}, AAD: joinAAD("notify_channels/", ""), Match: shape("notify_channels", "")}, // plan 0011 (M8): webhook URL and key, bot token, SMTP password
+		// Plan 0041: a Cloudflare zone's token and a tunnel's own secret.
+		{Table: "dns_zones", Column: "token", Class: "dns_zones", Key: []string{"id"}, AAD: joinAAD("dns_zones/", "/token"), Match: shape("dns_zones", "/token")},
+		{Table: "tunnels", Column: "secret", Class: "tunnels", Key: []string{"id"}, AAD: joinAAD("tunnels/", "/secret"), Match: shape("tunnels", "/secret")},
+		// Plan 0040: the read-only analytics token of a Cloudflare zone, apart from 0041's.
+		{Table: "cf_analytics", Column: "token", Class: "cf_analytics", Key: []string{"id"}, AAD: joinAAD("cf_analytics/", "/token"), Match: shape("cf_analytics", "/token")},
+		// Plan 0044: the config file of a repository as builds read it, and what a Compose
+		// file said when its stack was last applied.
+		{Table: "service_config_files", Column: "body", Class: "service_config_files", Key: []string{"service_id", "sha256"},
+			AAD: func(k []string) string { return "service_config_files/" + k[0] + "/" + k[1] + "/body" }, Match: shape("service_config_files", "/body")},
+		{Table: "compose_stacks", Column: "applied", Class: "compose_stacks", Key: []string{"project_id"}, AAD: joinAAD("compose_stacks/", "/applied"), Match: shape("compose_stacks", "/applied")},
+		// Plan 0045: the variables of previews and their webhook's secret, the Compose file read
+		// at a commit, and the key of a CI deploy hook.
+		{Table: "preview_settings", Column: "env", Class: "preview_settings", Key: []string{"project_id"}, AAD: joinAAD("preview_settings/", "/env"), Match: shape("preview_settings", "/env")},
+		{Table: "preview_settings", Column: "hook_secret", Class: "preview_settings", Key: []string{"hook_public_id"}, AAD: joinAAD("preview_settings/", "/hook_secret"), Match: shape("preview_settings", "/hook_secret")},
+		{Table: "previews", Column: "compose_file", Class: "previews", Key: []string{"id"}, AAD: joinAAD("previews/", "/compose_file"), Match: shape("previews", "/compose_file")},
+		{Table: "image_hooks", Column: "secret", Class: "image_hooks", Key: []string{"public_id"}, AAD: joinAAD("image_hooks/", "/secret"), Match: shape("image_hooks", "/secret")},
+		// Plan 0046: the key of the internal CA's issuer. The root's key is never stored.
+		{Table: "internal_ca", Column: "issuer_key", Class: "internal_ca", Key: []string{"id"}, AAD: joinAAD("internal_ca/", "/issuer_key"), Match: shape("internal_ca", "/issuer_key")},
+		// Plan 0047: the explorer's read-only password, the panel's push identity and what a
+		// browser gave for push messages.
+		{Table: "database_readers", Column: "password_enc", Class: "database_readers", Key: []string{"service_id"}, AAD: joinAAD("database_readers/", "/password_enc"), Match: shape("database_readers", "/password_enc")},
+		{Table: "push_keys", Column: "private_enc", Class: "push_keys", Key: []string{"id"}, AAD: joinAAD("push_keys/", "/private_enc"), Match: shape("push_keys", "/private_enc")},
+		{Table: "push_subscriptions", Column: "sub_enc", Class: "push_subscriptions", Key: []string{"public_id"}, AAD: joinAAD("push_subscriptions/", "/sub_enc"), Match: shape("push_subscriptions", "/sub_enc")},
 	}
 }
 

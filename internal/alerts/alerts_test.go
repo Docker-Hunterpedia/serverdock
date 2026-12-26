@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 type fakeSender struct {
@@ -47,11 +48,7 @@ func (c *clock) add(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unloc
 
 func rig(t *testing.T) (*Engine, *fakeSender, *clock, *store.Store) {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	f := &fakeSender{chans: []notify.Channel{{ID: 1, Name: "ops", Kind: notify.KindWebhook, Sealed: true}}}
 	c := &clock{t: time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)}
 	e := &Engine{DB: st, Sender: f, Now: c.Now}
@@ -162,7 +159,7 @@ func TestAlertRecordsItsDeliveryOutcome(t *testing.T) {
 	}
 	reg := actions.New(al, slog.New(slog.DiscardHandler))
 	Register(reg, st)
-	res, err := reg.Invoke(context.Background(), actions.UserActor("1", actions.ScopeRead, time.Now().Add(time.Hour)), "alerts.recent", []byte(`{}`), actions.Options{})
+	res, err := reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeRead, time.Now().Add(time.Hour)), "alerts.recent", []byte(`{}`), actions.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,6 +298,65 @@ func TestNoGoroutineWhenIdle(t *testing.T) {
 	e.mu.Unlock()
 	if running {
 		t.Fatal("the worker is still running with an empty queue")
+	}
+}
+
+// A failed restore test alerts once per database with ServerDock's reason, apart from the
+// alert of a failed backup; a test that passes clears it and sends nothing.
+func TestRestoreTestFailureAlertsAndPassClears(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	e.RestoreTestFinished(1, "passed", "42 tables")
+	e.RestoreTestFinished(1, "failed", "the restore command failed (exit 1)")
+	e.Wait()
+	if f.count() != 1 || f.sent[0].Kind != KindRestoreTestFailed || !strings.Contains(f.sent[0].Text, "A test restore of a backup of shop/api failed: the restore command failed (exit 1). The live database was not touched") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	e.BackupFinished(1, true, false) // a good backup says nothing about the test
+	e.Wait()
+	resolved := func() (v any) {
+		if err := st.R.QueryRow(`SELECT resolved_at FROM alerts WHERE key = 'restore_test_failed:1'`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if resolved() != nil {
+		t.Fatal("a backup cleared the alert of the test")
+	}
+	e.RestoreTestFinished(1, "passed", "42 tables")
+	e.Wait()
+	if resolved() == nil || f.count() != 1 {
+		t.Fatalf("resolved %v, sent %+v", resolved(), f.sent)
+	}
+}
+
+// A test that did not run is not told like a backup that cannot be restored, and does not
+// touch the alert of one; a test that passes clears both.
+func TestRestoreTestThatDidNotRun(t *testing.T) {
+	e, f, c, st := rig(t)
+	seedService(t, st)
+	open := func() (n int) {
+		_ = st.R.QueryRow(`SELECT count(*) FROM alerts WHERE resolved_at IS NULL`).Scan(&n)
+		return n
+	}
+	e.RestoreTestFinished(1, "failed", "the restore command failed (exit 1)")
+	e.RestoreTestFinished(1, "not_run", "not enough free memory: 312 MB are free")
+	e.Wait()
+	c.add(26 * time.Hour)
+	e.RestoreTestFinished(1, "not_run", "not enough free memory: 298 MB are free") // the next night
+	e.Wait()
+	if f.count() != 2 || !f.sent[1].Quiet || strings.Contains(f.sent[1].Text, "312") || open() != 2 || !strings.Contains(f.sent[1].Title, "Restore test did not run") || !strings.Contains(f.sent[1].Text, "says nothing about the backup") || strings.Contains(f.sent[1].Text, "failed") {
+		t.Fatalf("%d open, sent %+v", open(), f.sent)
+	}
+	e.RestoreTestFinished(1, "passed", "42 tables")
+	e.Wait()
+	if f.count() != 2 || open() != 0 {
+		t.Fatalf("%d open, sent %+v", open(), f.sent)
+	}
+	e.RestoreTestFinished(1, "not_run", "the backup storage did not answer: s3: get object: HTTP 503 (SlowDown)")
+	e.Wait()
+	if f.count() != 3 || !strings.Contains(f.sent[2].Text, "was not tested: the backup storage did not answer. This says") {
+		t.Fatalf("sent %+v", f.sent)
 	}
 }
 
@@ -472,5 +528,149 @@ func TestUploadDomainWithoutAStoredCertificateResolvesItsOldAlert(t *testing.T) 
 	e.Wait()
 	if got := openAlertKeys(t, st); got != "cert_expiring:auto.example.com" {
 		t.Errorf("open alerts: %s", got)
+	}
+}
+
+// Plan 0037: a failing scheduled job is one alert until it runs well again.
+func TestFailedTaskAlertsOnceAndSuccessClears(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	const key = "task_failed:cron:7"
+	e.TaskFinished(key, 1, "nightly", "it ended with exit code 1", true)
+	e.TaskFinished(key, 1, "nightly", "it ended with exit code 1", true)
+	e.Wait()
+	if f.count() != 1 || f.sent[0].Kind != KindTaskFailed || !strings.Contains(f.sent[0].Text, `"nightly" of shop/api failed: it ended with exit code 1`) {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	e.TaskFinished(key, 1, "nightly", "", false)
+	e.TaskFinished("task_failed:after_deploy:1", 1, "", "it ran longer than 1m0s", true)
+	e.Wait()
+	var open int
+	if err := st.R.QueryRow(`SELECT COUNT(*) FROM alerts WHERE resolved_at IS NULL`).Scan(&open); err != nil || open != 1 {
+		t.Fatalf("%d open, %v", open, err)
+	}
+	if f.count() != 2 || !strings.Contains(f.sent[1].Text, "is live, but the command after its deploy failed") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+}
+
+// Plan 0042: a volume copy's problem alerts once per volume, and a good copy clears only its
+// own volume's alert and sends nothing.
+func TestVolumeCopyProblemsAlertPerVolume(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	open := func() (n int) {
+		if err := st.R.QueryRow(`SELECT count(*) FROM alerts WHERE resolved_at IS NULL AND kind = ?`, KindBackupFailed).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	e.VolumeCopyFinished(1, "data", "") // a good copy: nothing to send
+	e.VolumeCopyFinished(1, "data", "the upload made no progress")
+	e.VolumeCopyFinished(1, "media", "the copy did not finish within its time limit")
+	e.Wait()
+	if f.count() != 2 || open() != 2 || f.sent[0].Kind != KindBackupFailed || !strings.Contains(f.sent[0].Text, "the upload made no progress") {
+		t.Fatalf("%d open, sent %+v", open(), f.sent)
+	}
+	e.VolumeCopyFinished(1, "data", "")
+	e.Wait()
+	if open() != 1 || f.count() != 2 {
+		t.Fatalf("%d open, sent %+v", open(), f.sent)
+	}
+}
+
+// Where writes may be in a volume a person can delete, the alert says it.
+func TestDeployFailureAlertSaysWhereTheWritesAre(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	seedDeploy(t, st, 7, store.NewDataNote+"; it did not start")
+	e.DeployFinished(1, 7, "failed", "health", "health_failed", true)
+	e.Wait()
+	if f.count() != 1 || !strings.Contains(f.sent[0].Text, "in its kept volume") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+}
+
+func seedDeploy(t *testing.T, st *store.Store, number int, reason string) {
+	t.Helper()
+	exec(t, st, `INSERT INTO deploys(service_id, number, kind, snapshot_json, status, reason, actor_kind, actor_id, created_at) VALUES (1, ?, 'deploy', '{}', 'failed', ?, 'user', '1', 'x')`, number, reason)
+}
+
+// A notice of something done again on purpose is sent each time, also just after it was
+// resolved, and leaves the slots kept for failures alone.
+func TestEveryIsSentEachTimeAndSparesTheReserve(t *testing.T) {
+	e, f, _, _ := rig(t)
+	a := Alert{Key: "port_opened_by_token:tcp:5000", Kind: KindPortOpenedByToken, Title: "An API token opened tcp port 5000", Event: true, Every: true}
+	for range 2 {
+		e.Raise(a)
+		e.Resolve(a.Key)
+	}
+	e.Raise(a)
+	e.Raise(a) // the same again while open
+	e.Wait()
+	if f.count() != 4 {
+		t.Fatalf("sent %d, want 4", f.count())
+	}
+	for range HourlyCap {
+		e.Raise(a)
+	}
+	e.Wait()
+	before := f.count()
+	if before >= HourlyCap {
+		t.Fatalf("it took the reserve: %d sent", before)
+	}
+	e.Raise(Alert{Key: "backup_failed:1", Kind: KindBackupFailed, Title: "Backup failed", Event: true})
+	e.Wait()
+	if f.count() != before+1 {
+		t.Fatal("a failed backup is not sent")
+	}
+}
+
+// A preview's app raises no alert (plan 0045).
+func TestPreviewServiceRaisesNoAlert(t *testing.T) {
+	e, f, _, st := rig(t)
+	seedService(t, st)
+	exec(t, st, `INSERT INTO previews(id, base_project, number, project_id, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
+		VALUES (1, 'web', 1, 1, 'active', 0, 'b', ?, 'x', 'gitea', 'h', 'r', 'x', 'x', 'x')`, strings.Repeat("a", 40))
+	e.BackupFinished(1, true, true)
+	e.TaskFinished("t", 1, "job", "why", true)
+	e.DeployFinished(1, 1, "failed", "", "", true)
+	e.Wait()
+	if f.count() != 0 {
+		t.Fatalf("sent %+v", f.sent)
+	}
+}
+
+// A server that serves another certificate than recorded is said, also while the served one lasts long.
+func TestCertDiffers(t *testing.T) {
+	e, f, c, _ := rig(t)
+	now := c.Now()
+	e.Certs([]Cert{{Domain: "far.example.com", Upload: true, Differs: true, NotAfter: now.Add(200 * 24 * time.Hour)}})
+	e.Wait()
+	if f.count() != 1 || !strings.Contains(f.sent[0].Title, "Another certificate is served: far.example.com") {
+		t.Fatalf("sent %+v", f.sent)
+	}
+	e.Certs([]Cert{{Domain: "old.example.com", Upload: true, Differs: true, NotAfter: now.Add(48 * time.Hour)}})
+	e.Wait()
+	last := f.sent[len(f.sent)-1]
+	if !strings.Contains(last.Title, "expires in 2 days: old.example.com") || !strings.Contains(last.Text, "another certificate") {
+		t.Fatalf("sent %+v", last)
+	}
+}
+
+// The alert of a certificate made on a server says who can renew it: nobody uploads one.
+func TestCertExpiryOfServerMadeCertificates(t *testing.T) {
+	for want, c := range map[string]Cert{
+		"make a new signing request":                  {Upload: true, Site: true},
+		"The daily run could not sign it again":       {Upload: true, Site: true, Internal: true},
+		"signed by the replaced authority Home: swit": {Upload: true, Site: true, Internal: true, Replaced: "Home"},
+	} {
+		e, f, clk, _ := rig(t)
+		c.Domain, c.NotAfter = "a.example.com", clk.Now().Add(48*time.Hour)
+		e.Certs([]Cert{c})
+		e.Wait()
+		if f.count() != 1 || !strings.Contains(f.sent[0].Text, want) || strings.Contains(f.sent[0].Text, "upload a new one") {
+			t.Errorf("%s: %+v", want, f.sent)
+		}
 	}
 }

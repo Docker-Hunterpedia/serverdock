@@ -10,7 +10,7 @@ export const IDLE_RAM_MB = Math.round(Number.parseFloat(rowA('idle-ram').value))
 export const IDLE_CPU = rowA('idle-cpu').value;
 
 // The one install command (plan 0024 D3). Every copy in the README, the docs and install.sh is
-// compared with it by test/install-command.test.mjs, so no copy can point at another host.
+// compared with it by gate 9 of scripts/gates.mjs, so no copy can point at another host.
 export const INSTALL_URL = 'https://serverdock.oday-bakkour.com/install.sh';
 // The short address forwards (302, site/public/_redirects) to the installer of the latest GitHub release.
 // "Verify first" on the install page downloads from GitHub directly, for people who don't want the extra host.

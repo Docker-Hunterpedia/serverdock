@@ -34,9 +34,27 @@ type AppRoute struct {
 	Port int
 	// Upstream is "ip:port": an IPv4 literal, never a name or a socket.
 	Upstream string
+	// Pool are the addresses to share requests between when there are several containers
+	// (plan 0043, A); Upstream stays the first. Empty: only Upstream.
+	Pool []string
 	// Static is the page served when there is no upstream (the serverdock_app
 	// handler writes it; it never reaches the reverse_proxy).
 	Static *Static
+	// Rules are the app's site rules (plan 0037); nil: none.
+	Rules *SiteRules
+	// Site: the port serves a static site's files; then there is no upstream and no page.
+	Site *SiteRef
+	// Guard and Closed are as in Domain.
+	Guard  int64
+	Closed bool
+}
+
+// SiteRef names the published folder of a static site (plan 0043): it is served from the
+// agent's data folder, never from a path in a request.
+type SiteRef struct {
+	Service int64 `json:"service"`
+	Deploy  int64 `json:"deploy"`
+	SPA     bool  `json:"spa,omitempty"`
 }
 
 // Static is a fixed response.
@@ -111,7 +129,35 @@ type HostStatus struct {
 	NotAfter  time.Time
 	Issuer    string // the issuer's common name, cleaned, at most 128 bytes
 	SHA256    string // of the leaf
+	// Plan 0041: the wildcard whose certificate serves the name meanwhile, and the last
+	// failed order.
+	CoveredBy string
+	FailCode  string
+	FailedAt  time.Time
 }
+
+// DNS01Request is one TXT record an enrolled server asks the hub to set or remove, and
+// DNS01Done the answer to the one before (plan 0041). Op is "present" or "cleanup"; all
+// empty means nothing to do.
+type DNS01Request struct {
+	ID    int64  `json:"id,omitempty"`
+	Op    string `json:"op,omitempty"`
+	Name  string `json:"name,omitempty"`
+	Value string `json:"value,omitempty"`
+}
+
+// DNS01Done answers the request with that ID. Code is ServerDock's own word for a failure.
+type DNS01Done struct {
+	ID   int64  `json:"id"`
+	OK   bool   `json:"ok"`
+	Code string `json:"code,omitempty"`
+}
+
+// The values of DNS01Request.Op.
+const (
+	DNS01Present = "present"
+	DNS01Cleanup = "cleanup"
+)
 
 // UploadedCert is one entry of ListCertificates.
 type UploadedCert struct {
@@ -131,15 +177,42 @@ type Domain struct {
 	Host string
 	// Upstream is "ip:port" (an IPv4 literal, as for AppRoute) or empty.
 	Upstream string
+	// Pool is as in AppRoute. A table value.
+	Pool []string
 	// Static is the page served when there is no upstream; both empty means "not
 	// running" (the boot base config, before the first route apply).
 	Static *Static
+	// Site is as in AppRoute.
+	Site *SiteRef
 	// Test asks for test certificates (staging issuer).
 	Test bool
 	// Paused leaves the name out of the config (D10a): it keeps its route, and so
 	// its table entry, but gets no ACME order.
 	Paused bool
+	// Rules are the app's site rules and Redirect sends the whole name elsewhere (plan 0037).
+	// Table values: neither is in the config hash.
+	Rules    *SiteRules
+	Redirect *HostRedirect
+	// Plan 0041. Challenge is "" (HTTP-01) or ChallengeDNS; Via is "" (direct), ViaTunnel or
+	// ViaMoving. Both are config inputs. Proxied (the name is behind Cloudflare) is a table
+	// value. Block is a row that only stops a wildcard from answering for this name: a table
+	// value too, never automated.
+	Challenge string
+	Via       string
+	Proxied   bool
+	Block     bool
+	// Plan 0040. Guard is the service whose protection applies, 0: none. Closed: without that
+	// policy nobody is let in. Table values.
+	Guard  int64
+	Closed bool
 }
+
+// The values of Domain.Challenge and Domain.Via beside "".
+const (
+	ChallengeDNS = "dns"
+	ViaTunnel    = "tunnel"
+	ViaMoving    = "moving"
+)
 
 // ACME is the certificate-authority part of the config (D9). The zero value is
 // Let's Encrypt production with no contact e-mail.
@@ -175,11 +248,13 @@ type TLSPart struct {
 	// PanelFailedAt seeds the redirect's failure rule (D14); it is a table value, not
 	// a config input: it is in no hash and no Caddy JSON.
 	PanelFailedAt time.Time
+	// Tunnel: this server has a tunnel, so the proxy also listens on its socket (plan 0041).
+	Tunnel bool
 }
 
 // Empty reports whether the part adds nothing to the config.
 func (p TLSPart) Empty() bool {
-	return len(p.Domains) == 0 && p.PanelDomain == "" && len(p.Uploaded) == 0
+	return len(p.Domains) == 0 && p.PanelDomain == "" && len(p.Uploaded) == 0 && !p.Tunnel
 }
 
 // Hash is the config hash of the part (D3). It covers only inputs an admin
@@ -190,6 +265,8 @@ func (p TLSPart) Hash() string {
 		H string `json:"h"`
 		T bool   `json:"t,omitempty"`
 		P bool   `json:"p,omitempty"`
+		C string `json:"c,omitempty"`
+		V string `json:"v,omitempty"`
 	}
 	in := struct {
 		D  []d      `json:"d"`
@@ -197,9 +274,12 @@ func (p TLSPart) Hash() string {
 		PP bool     `json:"pp,omitempty"`
 		A  ACME     `json:"a"`
 		U  []string `json:"u"`
-	}{PD: p.PanelDomain, PP: p.PanelPaused, A: p.ACME}
+		T  bool     `json:"tun,omitempty"`
+	}{PD: p.PanelDomain, PP: p.PanelPaused, A: p.ACME, T: p.Tunnel}
 	for _, x := range p.Domains {
-		in.D = append(in.D, d{x.Host, x.Test, x.Paused})
+		if !x.Block {
+			in.D = append(in.D, d{x.Host, x.Test, x.Paused, x.Challenge, x.Via})
+		}
 	}
 	sort.Slice(in.D, func(i, j int) bool { return in.D[i].H < in.D[j].H })
 	in.U = append(in.U, p.Uploaded...)
@@ -226,15 +306,22 @@ func SetPublicCertCheck(f func(string) bool) { publicCert = f }
 // ValidName is the check every domain name sent to the proxy passes: braces are
 // refused first, the name must already be in its ASCII, lowercase form, and it
 // must qualify for a public certificate (E2, E3, D13).
-func ValidName(s string) error {
+func ValidName(s string) error { return validName(s, domains.ParseName) }
+
+// ValidDomainName is ValidName for an app domain of the edge proxy, which may be a wildcard
+// (domains.ParseDomainName, plan 0041) or a private name (domains.Private, plan 0046 G): one that
+// is served with an uploaded certificate only, so Automated never takes it.
+func ValidDomainName(s string) error { return validName(s, domains.ParseDomainName) }
+
+func validName(s string, parse func(string) (domains.Name, error)) error {
 	if !noBraces(s) {
 		return fmt.Errorf("a name holds a brace")
 	}
-	n, err := domains.ParseName(s)
+	n, err := parse(s)
 	if err != nil || n.ASCII != s {
 		return fmt.Errorf("%q is not a domain name in its ASCII form", clip(s))
 	}
-	if publicCert == nil || !publicCert(s) {
+	if !domains.Private(n.ASCII) && (publicCert == nil || !publicCert(s)) {
 		return fmt.Errorf("%q does not qualify for a public certificate", clip(s))
 	}
 	return nil
@@ -292,14 +379,26 @@ func (p TLSPart) Validate() error {
 		return fmt.Errorf("at most %d domains", MaxDomains)
 	}
 	seen := map[string]bool{}
+	given := map[string]bool{}
+	for _, u := range p.Uploaded {
+		given[u] = true
+	}
 	for _, d := range p.Domains {
-		if err := ValidName(d.Host); err != nil {
+		if err := ValidDomainName(d.Host); err != nil {
 			return err
+		}
+		// No authority is asked for a private name (plan 0046 G): it comes with a certificate
+		// that is uploaded, or only as a block row.
+		if domains.Private(d.Host) && !given[d.Host] && !d.Block {
+			return fmt.Errorf("a private name has no uploaded certificate")
 		}
 		if seen[d.Host] {
 			return fmt.Errorf("a domain appears twice")
 		}
 		seen[d.Host] = true
+		if d.Site != nil && (d.Upstream != "" || d.Static != nil) {
+			return fmt.Errorf("a domain has both a site and an upstream or a page")
+		}
 		if (d.Upstream != "") && d.Static != nil {
 			return fmt.Errorf("a domain has both an upstream and a page")
 		}
@@ -308,9 +407,25 @@ func (p TLSPart) Validate() error {
 				return err
 			}
 		}
+		if err := CheckPool(d.Upstream, d.Pool); err != nil {
+			return err
+		}
 		if d.Static != nil {
 			if err := checkStatic(d.Static); err != nil {
 				return err
+			}
+		}
+		if d.Rules != nil {
+			if err := d.Rules.Validate(); err != nil {
+				return err
+			}
+		}
+		if d.Redirect != nil {
+			if err := ValidName(d.Redirect.Host); err != nil {
+				return err
+			}
+			if d.Redirect.Host == d.Host {
+				return fmt.Errorf("a domain is redirected to itself")
 			}
 		}
 	}
@@ -338,6 +453,28 @@ func (p TLSPart) Validate() error {
 	return nil
 }
 
+// MaxPool is the most addresses one pool holds (the most containers of a service).
+const MaxPool = 20
+
+// CheckPool checks the addresses requests are shared between: only with an upstream, each
+// like it, at most MaxPool.
+func CheckPool(upstream string, pool []string) error {
+	switch {
+	case len(pool) == 0:
+		return nil
+	case upstream == "":
+		return fmt.Errorf("a pool needs an upstream")
+	case len(pool) > MaxPool:
+		return fmt.Errorf("a pool holds at most %d addresses", MaxPool)
+	}
+	for _, u := range pool {
+		if err := checkUpstream(u); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // checkUpstream: an IPv4 literal and a port, as for AppRoute.
 func checkUpstream(u string) error {
 	host, port, err := net.SplitHostPort(u)
@@ -359,6 +496,10 @@ func checkStatic(s *Static) error {
 	return nil
 }
 
+// NeedsCertificate reports whether a name reached by via has a certificate here: one that is
+// only reached through the tunnel has none (plan 0041). Cloudflare ends its TLS.
+func NeedsCertificate(via string) bool { return via != ViaTunnel }
+
 // Automated returns the names of p that may reach the tls app: not paused, valid
 // for a public certificate. A name Caddy would treat as local is left out here
 // whatever the caller did (E3, invariant (c)); the second result lists them.
@@ -368,11 +509,11 @@ func (p TLSPart) Automated(skip map[string]bool) (prod, test, left []string) {
 		up[u] = true
 	}
 	for _, d := range p.Domains {
-		if ValidName(d.Host) != nil {
+		if ValidDomainName(d.Host) != nil || (domains.Private(d.Host) && !up[d.Host] && !d.Block && NeedsCertificate(d.Via)) {
 			left = append(left, d.Host)
 			continue
 		}
-		if d.Paused || up[d.Host] || skip[d.Host] { // an uploaded name is never sent to a CA (D11); a panel host never gets a certificate here
+		if d.Block || d.Paused || up[d.Host] || skip[d.Host] || !NeedsCertificate(d.Via) { // an uploaded name is never sent to a CA (D11); a panel host never gets a certificate here
 			continue
 		}
 		if d.Test {
@@ -399,7 +540,7 @@ func (p TLSPart) Automated(skip map[string]bool) (prod, test, left []string) {
 func (p TLSPart) UploadedNames(skip map[string]bool) []string {
 	var out []string
 	for _, u := range p.Uploaded {
-		if ValidName(u) == nil && !skip[u] {
+		if ValidDomainName(u) == nil && !skip[u] {
 			out = append(out, u)
 		}
 	}

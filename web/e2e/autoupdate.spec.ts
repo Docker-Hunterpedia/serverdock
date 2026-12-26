@@ -17,7 +17,7 @@ const PAUSED = { ...ON, paused: true, paused_reason: '1.2.5 did not pass its hea
 async function open(page: Page, baseURL: string, auto: unknown) {
 	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', auto_update: auto }), []);
 	await mockAction(page, 'system.docker', { available: true, engine: '28.0.1', api: '1.48', mem_total_mb: 1024, ncpu: 2, acknowledged: '28.0.1' });
-	await page.goto(`${baseURL}/services/${REF}/settings`);
+	await page.goto(`${baseURL}/services/${REF}/settings?part=source`);
 	await expect(page.getByRole('heading', { name: 'Auto-update', level: 2 })).toBeVisible();
 }
 const section = (page: Page) => page.getByTestId('auto-update');

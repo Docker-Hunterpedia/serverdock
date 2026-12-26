@@ -691,3 +691,26 @@ func TestPendingUserRefusesAUsedUpRow(t *testing.T) {
 		t.Fatalf("a row with no tries left: %v", err)
 	}
 }
+
+// The password was right when it was read, and changed while it was being checked: the change
+// removed the waiting sign-ins, so this one must not come after it.
+func TestAPasswordChangedWhileItWasCheckedStartsNoSecondStep(t *testing.T) {
+	e := newEnv(t)
+	e.user(1)
+	u := UserRecord{ID: 1}
+	if err := e.st.R.QueryRow(`SELECT password_hash FROM users WHERE id = 1`).Scan(&u.PasswordHash); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.CreatePendingFor(ctx, u, "x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.s.ChangePassword(ctx, 1, "$fake$another", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.CreatePendingFor(ctx, u, "x"); !errors.Is(err, ErrPendingInvalid) {
+		t.Errorf("%v", err)
+	}
+	if n := e.count(`SELECT count(*) FROM auth_pending`); n != 0 {
+		t.Errorf("%d waiting sign-ins", n)
+	}
+}

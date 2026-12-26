@@ -39,7 +39,7 @@ func TestCheckIsAdminAndRateLimitedPerCredentialAndInstall(t *testing.T) {
 	in := DomainCheckIn{Name: "app.example.com"}
 	// Admin only: read and write tokens, MCP and a write-scope user are refused before anything runs.
 	for name, a := range map[string]actions.Actor{"read token": domReadTok, "write token": domWrite, "mcp": domMCP,
-		"write user": actions.UserSessionActor("2", "s2", actions.ScopeWrite, g.clock().Add(time.Hour)), "webhook": actions.WebhookActor("w", "app.example.com")} {
+		"write user": actions.UserSessionActor("2", "s2", actions.RoleAdmin, actions.ScopeWrite, g.clock().Add(time.Hour)), "webhook": actions.WebhookActor("w", "app.example.com")} {
 		if _, err := g.invoke(a, "domains.check", in); err == nil {
 			t.Errorf("%s ran domains.check", name)
 		}
@@ -65,12 +65,12 @@ func TestCheckIsAdminAndRateLimitedPerCredentialAndInstall(t *testing.T) {
 	}
 	// A refused name costs nothing.
 	for i := 0; i < 10; i++ {
-		if _, err := g.invoke(actions.TokenActor("77", actions.ScopeAdmin), "domains.check", DomainCheckIn{Name: "10.0.0.1"}); !errors.Is(err, actions.ErrInvalidInput) {
+		if _, err := g.invoke(actions.TokenActor("77", actions.RoleAdmin, actions.ScopeAdmin), "domains.check", DomainCheckIn{Name: "10.0.0.1"}); !errors.Is(err, actions.ErrInvalidInput) {
 			t.Fatalf("%v", err)
 		}
 	}
 	for i := 0; i < 6; i++ {
-		if _, err := g.invoke(actions.TokenActor("77", actions.ScopeAdmin), "domains.check", in); err != nil {
+		if _, err := g.invoke(actions.TokenActor("77", actions.RoleAdmin, actions.ScopeAdmin), "domains.check", in); err != nil {
 			t.Fatalf("after refused names, check %d: %v", i+1, err)
 		}
 	}
@@ -83,7 +83,7 @@ func TestCheckIsAdminAndRateLimitedPerCredentialAndInstall(t *testing.T) {
 	used := 1
 	var refused error
 	for i := 0; i < 30 && refused == nil; i++ {
-		_, err := g.invoke(actions.TokenActor(strings.Repeat("9", 1)+string(rune('a'+i)), actions.ScopeAdmin), "domains.check", in)
+		_, err := g.invoke(actions.TokenActor(strings.Repeat("9", 1)+string(rune('a'+i)), actions.RoleAdmin, actions.ScopeAdmin), "domains.check", in)
 		if err != nil {
 			refused = err
 			break
@@ -102,7 +102,7 @@ func TestCheckIsAdminAndRateLimitedPerCredentialAndInstall(t *testing.T) {
 func TestCheckValidatesTheNameBeforeAnyLookupAndLimit(t *testing.T) {
 	g := newDomRig(t)
 	calls := g.countingCheck()
-	for _, bad := range []string{"", "localhost", "10.0.0.1", "a b.example.com", "*.example.com", "exa{mple}.com", strings.Repeat("a", 300) + ".com"} {
+	for _, bad := range []string{"", "localhost", "10.0.0.1", "a b.example.com", "a.*.example.com", "*.com", "exa{mple}.com", strings.Repeat("a", 300) + ".com"} {
 		if _, err := g.invoke(domAdmin, "domains.check", DomainCheckIn{Name: bad}); !errors.Is(err, actions.ErrInvalidInput) {
 			t.Errorf("%q: %v", bad, err)
 		}
@@ -130,14 +130,14 @@ func TestCheckInFlightIsBounded(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, err := g.invoke(actions.TokenActor(string(rune('a'+i)), actions.ScopeAdmin), "domains.check", DomainCheckIn{Name: "app.example.com"})
+			_, err := g.invoke(actions.TokenActor(string(rune('a'+i)), actions.RoleAdmin, actions.ScopeAdmin), "domains.check", DomainCheckIn{Name: "app.example.com"})
 			errs <- err
 		}(i)
 	}
 	for running.Load() < 4 {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if _, err := g.invoke(actions.TokenActor("z", actions.ScopeAdmin), "domains.check", DomainCheckIn{Name: "app.example.com"}); !errors.Is(err, actions.ErrRateLimited) {
+	if _, err := g.invoke(actions.TokenActor("z", actions.RoleAdmin, actions.ScopeAdmin), "domains.check", DomainCheckIn{Name: "app.example.com"}); !errors.Is(err, actions.ErrRateLimited) {
 		t.Errorf("a fifth concurrent check: %v", err)
 	}
 	close(release)
@@ -149,7 +149,7 @@ func TestCheckInFlightIsBounded(t *testing.T) {
 		}
 	}
 	// A slot is free again.
-	if _, err := g.invoke(actions.TokenActor("y", actions.ScopeAdmin), "domains.check", DomainCheckIn{Name: "app.example.com"}); err != nil {
+	if _, err := g.invoke(actions.TokenActor("y", actions.RoleAdmin, actions.ScopeAdmin), "domains.check", DomainCheckIn{Name: "app.example.com"}); err != nil {
 		t.Errorf("%v", err)
 	}
 }
@@ -199,7 +199,7 @@ func TestCheckPassesTheUploadFactsOfTheDomain(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"auto.example.com", "up.example.com", "unknown.example.com"} {
-		g.must(actions.TokenActor(n, actions.ScopeAdmin), "domains.check", DomainCheckIn{Name: n})
+		g.must(actions.TokenActor(n, actions.RoleAdmin, actions.ScopeAdmin), "domains.check", DomainCheckIn{Name: n})
 	}
 	if len(seen) != 3 || seen[0] != nil || seen[2] != nil || seen[1] == nil || !seen[1].HasCert || seen[1].CloudflareOrigin {
 		t.Errorf("%+v", seen)

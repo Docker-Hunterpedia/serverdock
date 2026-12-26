@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { howLong } from '../../../../../../../lib/volumes';
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	import Mark from '../../../../../../../lib/Mark.svelte';
 	// The Deploy detail page (plan 0004 step 14): what a deploy did, its stages, the pull's
@@ -6,16 +7,21 @@
 	// the page is visible it asks deploys.get every 2 s (5 s once a pull has run 2 minutes);
 	// the polling lives in DeployWatch. Polling never moves focus; one status region
 	// announces stage changes and success, one alert announces a failure, once.
+	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
+	import { getService } from '../../../../../../../lib/services';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
+	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
+	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
-	import { ApiError, Cancelled, runAction, signedOutReason } from '../../../../../../../lib/api';
+	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
 	import { DeployWatch } from '../../../../../../../lib/deploywatch.svelte';
+	import { fromWords, loweredLines, notUsedLines } from '../../../../../../../lib/configfile';
 	import { takeCreated, type Created } from '../../../../../../../lib/flow.svelte';
 	import {
 		KIND_WORDS,
@@ -25,6 +31,7 @@
 		cancelDeploy,
 		cancelReason,
 		canRollBackTo,
+	cannotStart,
 		deployPath,
 		deployResult,
 		isUnfinished,
@@ -48,6 +55,7 @@
 	} from '../../../../../../../lib/services';
 	import type { QueuedDeploy } from '../../../../../../../lib/services';
 	import { rollbackSpec } from '../../../../../../../lib/rollback';
+	import { runMark, took } from '../../../../../../../lib/tasks';
 	import { absolute } from '../../../../../../../lib/time';
 
 	const project = $derived(page.params.project ?? '');
@@ -58,6 +66,7 @@
 	const watch = new DeployWatch();
 	let alerts: Alerts | undefined = $state();
 	let dialog: ConfirmDialog | undefined = $state();
+	let output: RunOutput | undefined = $state();
 	let busy = $state(false);
 	let fullLog = $state(false);
 
@@ -97,11 +106,30 @@
 		return () => document.removeEventListener('visibilitychange', onVisibility);
 	});
 	onDestroy(() => watch.destroy());
+	let stepUp: StepUpDialog | undefined = $state();
+	// A rollback asks for a fresh code while the database is open from outside.
+	onMount(() => {
+		setStepUpHandler(() => stepUp!.ask(`to roll back ${ref}`, 'Roll back'));
+		return () => setStepUpHandler(undefined);
+	});
 	beforeNavigate(() => dialog?.close());
 
 	const d = $derived(watch.data?.deploy);
+	// The service is asked once: beside a folder of the server a member has no rollback, and an app
+	// that was moved, or is held after a restore, is not started from here.
+	let folder = $state(false);
+	let noStart = $state(false);
+	$effect(() => {
+		const of = ref;
+		folder = noStart = false;
+		getService(of).then((s) => {
+			if (of !== ref) return;
+			folder = !isAdmin() && usesServerFolder(s);
+			noStart = cannotStart(s, isAdmin());
+		}, () => {});
+	});
 	const unfinished = $derived(d ? isUnfinished(d.status) : false);
-	const result = $derived(d ? deployResult(d) : undefined);
+	const result = $derived(d ? deployResult(d, watch.previous === 0) : undefined);
 	const reason = $derived(watch.data ? cancelReason(watch.data, watch.cancelAsked) : null);
 	const staleWhy = 'The status is unknown right now: this page could not reach the server. Use Check again.';
 	const stage = $derived(watch.data ? currentStage(watch.data) : '');
@@ -110,8 +138,14 @@
 	/** What is shown may be out of date: nothing on the page can be acted on until the server answers again. */
 	const stale = $derived(watch.unknown || !!watch.refused);
 	const retrying = $derived(watch.data?.stages.find((s) => isRetrying(s)));
+	/** How long an upgrade's copy of the data has run, as of the last answer: the server says no percentage, so none is shown. */
+	const converting = $derived.by(() => {
+		const s = unfinished ? watch.data?.stages.find((x) => x.stage === 'convert' && x.state === 'running') : undefined;
+		return s?.started_at ? howLong(Date.now() - Date.parse(s.started_at)) : undefined;
+	});
 	const strategy = $derived(d?.strategy || 'blue_green');
 	const cfg = $derived(watch.data?.config ?? undefined);
+	const file = $derived(watch.data?.config_file ?? undefined);
 	const logParts = $derived(watch.log.kind === 'text' ? splitLog(watch.log.log.text ?? '') : undefined);
 
 	async function say(error: string) {
@@ -122,7 +156,7 @@
 	}
 
 	async function fail(e: unknown) {
-		if (e instanceof Cancelled) return;
+		if (e instanceof Cancelled) return void (await watch.announce('Cancelled. Nothing was queued.'));
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) {
 			await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
@@ -155,7 +189,7 @@
 		}
 	}
 
-	async function redeploy() {
+	async function redeploy(why?: string) {
 		if (!d || busy || stale) return;
 		const forRef = ref;
 		const forNumber = number;
@@ -173,16 +207,28 @@
 			await say(`Deploy #${number} is no longer the live version, so Redeploy was not started. Redeploy it from the service page.`);
 			return;
 		}
+		// A static site has no container and no strategy; if the service cannot be read, the usual words stay.
+		const site = !!(await getService(forRef).catch(() => undefined))?.static;
+		if (forRef !== ref) return;
 		const ok = await dialog?.ask({
 			title: `Redeploy ${forRef}?`,
 			lines: [
-				`Redeploys the live version of ${forRef}: deploy #${cur.number} (${cur.image_ref}). It starts a new deploy that reuses that exact image with its settings, in a fresh container. Nothing is pulled again.`,
-				strategyConsequence(cur.strategy || 'blue_green')
+				...(why ? [why] : []),
+				`Redeploys the live version of ${forRef}: deploy #${cur.number} (${cur.image_ref}). It starts a new deploy that reuses that exact image with its settings${site ? '' : ', in a fresh container'}. Nothing is pulled again.`,
+				site ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(cur.strategy || 'blue_green')
 			],
 			confirm: 'Redeploy'
 		});
 		if (!ok || forRef !== ref) return;
-		await queue('Redeploy request sent, waiting for the answer…', () => runAction<QueuedDeploy>('services.redeploy', { service: forRef }), forRef);
+		let changed = '';
+		const send = () =>
+			runAction<QueuedDeploy>('services.redeploy', { service: forRef, deploy: cur.number }).catch((e) => {
+				changed = changedSince(e);
+				throw e;
+			});
+		await queue('Redeploy request sent, waiting for the answer…', send, forRef);
+		// Another version went live meanwhile: read again, and ask again or say that this deploy is not the live one.
+		if (changed && forRef === ref && forNumber === number) await redeploy(changed);
 	}
 
 	async function rollBack() {
@@ -193,7 +239,7 @@
 		if (forRef !== ref) return;
 		const ok = await dialog?.ask(spec);
 		if (!ok || forRef !== ref) return;
-		await queue('Rollback request sent, waiting for the answer…', () => runAction<QueuedDeploy>('services.rollback', { service: forRef, to: cur.number }), forRef);
+		await queue('Rollback request sent, waiting for the answer…', () => withStepUp(() => runAction<QueuedDeploy>('services.rollback', { service: forRef, to: cur.number })), forRef);
 	}
 
 	/** Queues the work, then opens the new deploy's page: it is queued, not done. */
@@ -228,6 +274,7 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={dialog} />
+<RunOutput bind:this={output} />
 
 {#if watch.notFound}
 	<PageHeading>Deploy not found</PageHeading>
@@ -236,7 +283,7 @@
 {:else}
 	<nav aria-label="Breadcrumb">
 		<ol class="crumbs" role="list">
-			<li><a href="/services">Services</a></li>
+			<li><a href="/">Projects</a></li>
 			<li><a href={servicePath({ project, name })}>{ref}</a></li>
 			<li><span aria-current="page">Deploy #{page.params.number}</span></li>
 		</ol>
@@ -302,7 +349,7 @@
 					<dd data-testid="deploy-reason">{supersededText(watch.data)}</dd>
 				{:else if d.status === 'failed' || (d.reason && d.status !== 'cancelled')}
 					<dt>Reason</dt>
-					<dd data-testid="deploy-reason">{d.reason ? sentence(d.reason) : 'No reason was recorded.'}{#if d.reason_code === 'oom'}{' '}<span data-testid="oom-hint">Raise the limit under <a href="{servicePath({ project, name })}/settings">Settings › Resources</a>, or find out why the app uses so much memory.</span>{/if}</dd>
+					<dd data-testid="deploy-reason">{d.reason ? sentence(d.reason) : 'No reason was recorded.'}{#if d.reason_code === 'oom'}{' '}<span data-testid="oom-hint">{#if isAdmin()}Raise the limit under <a href="{servicePath({ project, name })}/settings">Settings › Resources</a>, or find out why the app uses so much memory.{:else}An administrator can raise the limit; or find out why the app uses so much memory.{/if}</span>{/if}</dd>
 				{:else if d.status === 'cancelled'}
 					<dt>Reason</dt>
 					<dd data-testid="deploy-reason">It was cancelled.</dd>
@@ -333,6 +380,16 @@
 				<dd>{strategyWord(strategy)}{cfg?.strategy_forced ? ' (forced by a writable mount)' : ''}</dd>
 				<dt>Environment</dt>
 				<dd data-testid="deploy-env">{#if cfg?.env_version}Version {cfg.env_version} (names only; values are never shown here){:else}None: this deploy ran with no variables of its own.{/if}</dd>
+				{#if cfg?.file_version}<dt>Config files</dt><dd>Version {cfg.file_version}</dd>{/if}
+				{#if file}
+					<dt class="from-file">From {fromWords(file)}</dt>
+					<dd class="from-file" data-testid="deploy-config-file">
+						{#if file.lost}The file can no longer be read. Build again.{:else if !file.keys?.length && !file.not_used?.length}No setting{:else}
+							<ul>{#each file.keys as key (key)}<li><code>{key}</code></li>{/each}</ul>
+							{#each [...loweredLines(file), ...notUsedLines(file)] as line (line)}<p>{line}</p>{/each}
+						{/if}
+					</dd>
+				{/if}
 				<dt>Memory limit</dt>
 				<dd data-testid="deploy-memory">{!cfg ? 'Not recorded for this deploy' : cfg.memory_mb ? `${cfg.memory_mb.toLocaleString('en-US')} MB` : 'No limit'}</dd>
 				<dt>CPU limit</dt>
@@ -346,7 +403,7 @@
 					{:else if !cfg}Not recorded for this deploy{:else}None{/if}
 				</dd>
 				<dt>Triggered by</dt>
-				<dd>{d.triggered_by === 'user' ? 'You' : triggeredBy(d)}</dd>
+				<dd data-testid="deploy-by">{triggeredBy(d, me.username) === 'you' ? 'You' : triggeredBy(d, me.username)}</dd>
 				<dt>Created</dt>
 				<dd>{absolute(d.created_at)}</dd>
 				{#if d.started_at}<dt>Started</dt><dd>{absolute(d.started_at)}</dd>{/if}
@@ -357,6 +414,10 @@
 
 		<section aria-labelledby="h-stages" class="stack">
 			<h2 id="h-stages" class="sr">Stages</h2>
+			{#if d.status === 'queued' && watch.data.waits_for_build}
+				{@const ahead = watch.data.waits_for_build}
+				<p data-testid="waits-for-build">Waits for <a href="/services/{ahead.service.split('/').map(encodeURIComponent).join('/')}/builds">build #{ahead.build} of {ahead.service}</a>, which can be cancelled there.</p>
+			{/if}
 			{#if watch.data.stages.length === 0}
 				<p data-testid="no-stages">{d.status === 'queued' ? 'No stage has started: this deploy is queued and starts when the work ahead of it on this service has finished.' : 'No stage ran.'}</p>
 			{:else}
@@ -370,6 +431,10 @@
 						</li>
 					{/each}
 				</ol>
+			{/if}
+
+			{#if converting}
+				<p data-testid="convert-progress">Copying the data into the new version: {converting} so far at the last check. The database is down until the deploy ends; how long that takes is not known.</p>
 			{/if}
 
 			{#if pulling && !retrying}
@@ -393,16 +458,34 @@
 				<button type="button" data-testid="cancel-deploy" onclick={cancel} aria-disabled={reason || busy || stale ? 'true' : undefined} aria-describedby={reason || stale ? 'cancel-reason' : undefined}>Cancel deploy</button>
 			</div>
 			{#if reason || stale}<p id="cancel-reason" class="hint" data-testid="cancel-reason">{stale && !reason ? staleWhy : reason}</p>{/if}
-		{:else if d.active || canRollBackTo(d)}
+		{:else if !noStart && (d.active || (canRollBackTo(d) && !folder))}
 			<div class="toolbar" data-vanishes>
 				{#if d.active}
-					<button type="button" data-testid="redeploy" onclick={redeploy} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Redeploy</button>
+					<button type="button" data-testid="redeploy" onclick={() => redeploy()} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Redeploy</button>
 				{/if}
-				{#if canRollBackTo(d)}
+				{#if canRollBackTo(d) && !folder}
 					<button type="button" data-testid="rollback" onclick={rollBack} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Roll back to #{d.number}</button>
 				{/if}
 			</div>
+			{#if folder && !noStart && canRollBackTo(d)}<p class="hint">{FOLDER_REASON}</p>{/if}
 			{#if stale}<p id="act-stale" class="hint">{staleWhy}</p>{/if}
+		{/if}
+
+		{#if watch.data.commands?.length}
+			<div class="stack">
+				<Card id="cmds" title="Commands" testid="deploy-commands">
+					<ul class="rows act" role="list">
+						{#each watch.data.commands as r (r.id)}
+							{@const m = runMark(r)}
+							{@const what = stageLabel(r.kind)}
+							<li>
+								<span><Mark symbol={m.symbol} icon={m.icon} /> {what}: {m.word}<span class="small">{[r.reason, took(r) && `took ${took(r)}`].filter(Boolean).join(' · ')}</span></span>
+								{#if r.has_output}<button type="button" onclick={() => output?.show(ref, r, what.toLowerCase())}>Show output<span class="sr"> of {what.toLowerCase()}</span></button>{/if}
+							</li>
+						{/each}
+					</ul>
+				</Card>
+			</div>
 		{/if}
 
 		<div class="stack">
@@ -443,7 +526,13 @@
 	<div class="actions"><a class="button" href={servicePath({ project, name })}>Back to {ref}</a> <a class="button" href="/services">Back to Services</a></div>
 {/if}
 
+<StepUpDialog bind:this={stepUp} />
+
 <style>
+	/* The list of keys takes the card's whole width: beside its label it is a narrow column on a phone. */
+	.from-file {
+		grid-column: 1 / -1;
+	}
 	/* The stage grid (plan 0016 step 7): the current stage and a failed one have a 2 px border; a skipped one is
 	   dashed and says "Skipped" in words. Forced colours keep every border, so the word and the border carry it. */
 	.stagegrid {

@@ -58,8 +58,9 @@
 
 <div class="head">
 	<div>
+		<p class="eyebrow">Infrastructure</p>
 		<PageHeading>Servers</PageHeading>
-		<p class="sub">Where your apps run</p>
+		<p class="sub">Where your apps run · <a href="/moves">Moves of apps</a></p>
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => load(true)}>Refresh</button>

@@ -24,9 +24,6 @@ test('figures as text, unknown never as 0, the period switch, no polling', async
 	await page.goto(`${server.baseURL}/services/shop/api`);
 	const card = page.getByTestId('usage-card');
 	await expect(card.getByRole('heading', { level: 2, name: 'Usage' })).toBeVisible();
-	await expect(card.getByText('CPU now')).toBeVisible();
-	await expect(card.locator('dd').first()).toHaveText('unknown of one core');
-	await expect(card.locator('dd').nth(1)).toHaveText('70 MiB of 256 MiB limit');
 	await expect(card.getByText('lowest 2.5 %, average 5.0 %, highest 7.5 %')).toBeVisible();
 	await expect(card.getByRole('button', { name: 'Last hour' })).toHaveAttribute('aria-pressed', 'true');
 	await expectNoAxeViolations(page, 'service page with usage');

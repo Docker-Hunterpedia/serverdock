@@ -4,13 +4,14 @@
 	// again. A delete is destructive: a confirm dialog (or the typed reference), then a fresh two-factor code. The
 	// result is said only after the server answers, in the page's one status region.
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from './api';
+	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, withStepUp } from './api';
 	import Badge from './Badge.svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import FormDialog from './FormDialog.svelte';
 	import ResponsiveTable from './ResponsiveTable.svelte';
 	import StepUpDialog from './StepUpDialog.svelte';
+	import { can } from './me.svelte';
 	import { useService } from './servicectx.svelte';
 	import { imageParts, loadErrorMessage } from './services';
 	import {
@@ -59,7 +60,7 @@
 		}
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepUpFor, 'Delete'));
+		setStepUpHandler((why = stepUpFor, verb = 'Delete') => stepUp!.ask(why, verb)); // the promote card on this page asks too
 		void load();
 	});
 	onDestroy(() => {
@@ -73,13 +74,15 @@
 	const busyWhy = $derived(versions.find((v) => isBusyReason(v.why_not))?.why_not);
 	const deletable = $derived(deletableVersions(versions));
 	const deletableSize = $derived(sumSizes(deletable));
+	// Deleting versions needs an administrator; a member reads the list.
+	const may = can('services.remove_versions');
 	const columns = [
 		{ key: 'version', label: 'Version' },
 		{ key: 'image', label: 'Image' },
 		{ key: 'size', label: 'Size' },
 		{ key: 'state', label: 'State' },
 		{ key: 'rollback', label: 'Rollback' },
-		{ key: 'actions', label: 'Actions' }
+		...(may ? [{ key: 'actions', label: 'Actions' }] : [])
 	];
 	const others = (v: Version) => v.deploys.slice(1).map((n) => `#${n}`).join(', ');
 	/** Why this row's Delete is off (a version that is not deletable always carries the server's reason). */
@@ -91,6 +94,7 @@
 		const ref = ctx.ref;
 		const end = ctx.begin('Delete request sent, waiting for the answer…');
 		if (!end) return;
+		let changed = '';
 		stepUpFor = `to delete ${what} of ${ref}`;
 		try {
 			// The exact service reference goes in SD-Confirm; a fresh code is asked for if the window has passed.
@@ -109,18 +113,21 @@
 				await ctx.alert('Could not reach the server. The delete may or may not have happened: use Refresh to check.');
 			} else {
 				await ctx.fail(e);
-				if (e instanceof ApiError && e.status !== 401) void load(); // what the refusal was about may have changed
+				changed = changedSince(e);
+				if (changed) await load();
+				else if (e instanceof ApiError && e.status !== 401) void load(); // what the refusal was about may have changed
 			}
 		} finally {
 			stepUpFor = '';
 			end();
 		}
+		if (changed && ctx.ref === ref) await deleteAll(changed);
 	}
 
 	async function deleteOne(v: Version) {
 		if (!v.deletable || !ctx.idle()) return;
 		const ref = ctx.ref;
-		const ok = await confirmDialog?.ask(deleteOneSpec(ref, v));
+		const ok = await confirmDialog?.ask(deleteOneSpec(ref, v, !!ctx.service?.git));
 		if (!ok || ctx.ref !== ref) {
 			ctx.say('Cancelled. Nothing was deleted.');
 			return;
@@ -128,13 +135,14 @@
 		await remove({ image_ids: [v.image_id] }, `version #${versionNumber(v)}`);
 	}
 
-	async function deleteAll() {
+	async function deleteAll(why?: string) {
 		if (deletable.length === 0 || !ctx.idle()) return;
 		const ref = ctx.ref;
 		const n = deletable.length;
+		const ids = deletable.map((v) => v.image_id);
 		const here = deletable.filter((v) => v.if_deleted === 'unavailable');
 		const keptList = versions.filter((v) => v.state !== 'live' && !v.deletable).map((v) => `#${versionNumber(v)}: ${v.why_not ?? 'kept'}`);
-		const lines = [`${n} ${n === 1 ? 'version' : 'versions'}, ${upTo(deletableSize)}.`];
+		const lines = [...(why ? [why] : []), `${n} ${n === 1 ? 'version' : 'versions'}, ${upTo(deletableSize)}.`];
 		if (here.length) lines.push(`${here.length} ${here.length === 1 ? 'was' : 'were'} built here or ${here.length === 1 ? 'has' : 'have'} no recorded digest, so ${here.length === 1 ? 'it' : 'they'} can no longer be rolled back to (${here.map((v) => `#${versionNumber(v)}`).join(', ')}). The others are pulled again from their registry by digest.`);
 		else lines.push('Each is pulled again from its registry by digest when you roll back to it.');
 		lines.push('Recorded in the audit log. Next, a fresh two-factor code.');
@@ -154,7 +162,7 @@
 			ctx.say('Cancelled. Nothing was deleted.');
 			return;
 		}
-		await remove({ all_but_live: true }, 'versions');
+		await remove({ all_but_live: true, image_ids: ids }, 'versions');
 	}
 </script>
 
@@ -187,7 +195,7 @@
 					<b>#{versionNumber(v)}</b>{#if v.deploys.length > 1}{' '}<span class="small">also {others(v)}</span>{/if}
 				{:else if key === 'image'}
 					<code class="ref">{#each imageParts(versionRef(v)) as part, i (i)}{part}<wbr />{/each}</code>
-					{#if builtHere(versionRef(v))}<span class="small">built here from git</span>{/if}
+					{#if builtHere(versionRef(v))}<span class="small">built here from {ctx.service?.git ? 'git' : 'an upload'}</span>{/if}
 				{:else if key === 'size'}
 					{sizeCell(v.size)}
 				{:else if key === 'state'}
@@ -195,7 +203,7 @@
 					<Badge symbol={w.symbol} icon={w.icon} word={w.word} tone={w.tone} />
 					{#if v.shared_with?.length}<span class="small">Also used by {v.shared_with.join(', ')}</span>{/if}
 				{:else if key === 'rollback'}
-					{#if !v.rollback}<span aria-hidden="true">—</span><span class="sr">Not applicable: the live version</span>
+					{#if !v.rollback}<span aria-hidden="true">—</span><span class="sr">Not applicable: {v.state === 'live' ? 'the live version' : 'the app was moved'}</span>
 					{:else}{ifDeletedText(v)}{/if}
 				{:else if key === 'actions'}
 					{#if !v.deletable && !isBusyReason(v.why_not)}<span class="sr" id={whyId(v, view)}>{whyOff(v)}</span>{/if}
@@ -203,11 +211,13 @@
 				{/if}
 			{/snippet}
 		</ResponsiveTable>
+		{#if !may}<p class="hint">Deleting a version needs an administrator.</p>{:else}
 		<div class="foot">
 			<p id="kv-all-d" class="hint">Keeps only the live version. You confirm by typing {ctx.ref} and with a fresh two-factor code.</p>
-			<button type="button" class="danger-confirm" onclick={deleteAll} aria-disabled={deletable.length === 0 || ctx.busy ? 'true' : undefined} aria-describedby={deletable.length === 0 ? (busyWhy ? 'kv-busy kv-all-d' : 'kv-none kv-all-d') : 'kv-all-d'}>Delete all but live{deletableSize !== undefined ? ` (${upTo(deletableSize)})` : ''}</button>
+			<button type="button" class="danger-confirm" onclick={() => deleteAll()} aria-disabled={deletable.length === 0 || ctx.busy ? 'true' : undefined} aria-describedby={deletable.length === 0 ? (busyWhy ? 'kv-busy kv-all-d' : 'kv-none kv-all-d') : 'kv-all-d'}>Delete all but live{deletableSize !== undefined ? ` (${upTo(deletableSize)})` : ''}</button>
 		</div>
 		{#if deletable.length === 0 && !busyWhy && versions.length > 0}<p id="kv-none" class="hint">Nothing else can be deleted now: only the live version and versions that are in use or kept by another service remain.</p>{/if}
+		{/if}
 		<p class="hint">{data.note}</p>
 	{/if}
 </Card>

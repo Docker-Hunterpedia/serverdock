@@ -124,7 +124,7 @@ test.describe('setup, step 1', () => {
 		await page.route('**/api/v1/setup/enroll', (r) => r.abort());
 		await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
 		await page.getByRole('button', { name: 'Continue' }).click();
-		await expect(alert(page)).toContainText('Could not reach the server. Nothing was changed.');
+		await expect(alert(page)).toContainText('Could not reach the server. The request may or may not have gone through: check before trying again.');
 		await expect(page.getByLabel('Username')).toHaveValue('admin');
 		await expect(page.getByLabel('Password', { exact: true })).toHaveValue(PASSWORD);
 	});
@@ -290,14 +290,14 @@ test.describe('first run, over HTTPS, through the screens', () => {
 		await expect(summary).toContainText('10 recovery codes saved');
 		await expect(summary).toContainText('Skipped');
 		await expectNoAxeViolations(page, 'setup done');
-		await page.getByRole('button', { name: 'Go to the Overview' }).click();
+		await page.getByRole('button', { name: 'Go to your projects' }).click();
 
-		await expect(h1(page, 'Overview')).toBeVisible();
+		await expect(h1(page, 'Your projects')).toBeVisible();
 		await expect(page.getByTestId('self-status')).toContainText(OWN_FIGURES); // the new session works
 		await expectNoAxeViolations(page, 'Overview after first run');
 		// Setup is over: /setup sends a signed-in browser home...
 		await page.goto(url(server, '/setup'));
-		await expect(h1(page, 'Overview')).toBeVisible();
+		await expect(h1(page, 'Your projects')).toBeVisible();
 		// ...and one with no session to the sign-in screen.
 		const fresh = await page.context().browser()!.newContext({ ignoreHTTPSErrors: true });
 		const p2 = await fresh.newPage();
@@ -442,7 +442,7 @@ test.describe('sign in', () => {
 		await page.getByLabel('Username').fill('admin');
 		await page.getByLabel('Password').fill('not the password at all');
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-		await expect(alert(page)).toContainText('Wrong username or password. Check both and try again. Forgot it? Ask the server\'s operator to run serverdock admin reset.');
+		await expect(alert(page)).toContainText('Wrong username or password. Check both and try again. Forgot it? Ask an administrator. If none can help, ask the server\'s operator to run serverdock admin reset.');
 		await expect(page.getByLabel('Username')).toHaveValue('admin');
 		await expect(page.getByLabel('Password')).toHaveValue('');
 		await expectNoAxeViolations(page, 'sign in, wrong credentials');
@@ -471,7 +471,7 @@ test.describe('sign in', () => {
 		// The next code (setup used the current one; the server allows one step ahead).
 		await code.fill(totp(admin.secret, Date.now() + 30_000));
 		await page.getByRole('button', { name: 'Verify' }).click();
-		await expect(h1(page, 'Overview')).toBeVisible();
+		await expect(h1(page, 'Your projects')).toBeVisible();
 		await expect(page.getByTestId('self-status')).toContainText(OWN_FIGURES);
 	});
 
@@ -486,7 +486,7 @@ test.describe('sign in', () => {
 		await expectNoAxeViolations(page, 'two-factor, recovery mode');
 		await field.fill(admin.recoveryCodes[0]);
 		await page.getByRole('button', { name: 'Verify' }).click();
-		await expect(h1(page, 'Overview')).toBeVisible();
+		await expect(h1(page, 'Your projects')).toBeVisible();
 	});
 
 	test('busy: aria-busy, a status message, aria-disabled, and no second request', async ({ page, server, admin }) => {
@@ -524,7 +524,7 @@ test.describe('sign in', () => {
 		await page.getByLabel('Password').fill('whatever password');
 		await page.route('**/api/v1/auth/login', (r) => r.abort());
 		await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-		await expect(alert(page)).toContainText('Could not reach the server. Nothing was changed.');
+		await expect(alert(page)).toContainText('Could not reach the server. Try again.');
 		await expect(page.getByLabel('Username')).toHaveValue('admin');
 		await page.unroute('**/api/v1/auth/login');
 		await page.route('**/api/v1/auth/login', (r) => r.fulfill({ status: 503, headers: { 'Retry-After': '2' }, contentType: 'application/json', body: '{"error":{"code":"busy","message":"x","request_id":"r"}}' }));
@@ -651,7 +651,7 @@ test.describe('step 12 review fixes', () => {
 		expect(new URL(page.url()).pathname).toBe('/setup');
 		await page.getByLabel('I have saved these codes').check();
 		await leave(); // saved: navigation is allowed (signed in, so /login goes home)
-		await expect(h1(page, 'Overview')).toBeVisible();
+		await expect(h1(page, 'Your projects')).toBeVisible();
 	});
 
 	test('expiry moves focus to the alert; the countdown stays readable and a locked submit says the time left', async ({ page, server, admin }) => {
@@ -744,14 +744,14 @@ test.describe('step 12 review fixes', () => {
 		});
 		await page.getByLabel('Code from your authenticator').fill(totp(admin.secret, Date.now() + 30_000));
 		await page.getByRole('button', { name: 'Verify' }).click();
-		await expect(h1(page, 'Overview')).toBeVisible();
+		await expect(h1(page, 'Your projects')).toBeVisible();
 		await expect(page.getByRole('alert').filter({ hasText: 'The audit record' })).toContainText('The audit record for this action could not be written'); // the page's own (empty) error region is a second alert
 		await expect(page.getByRole('status').filter({ hasText: 'wrong two-factor code was entered' })).toBeVisible();
 		await expectNoAxeViolations(page, 'Overview with banners');
 		await page.getByRole('button', { name: 'Dismiss audit warning' }).click();
-		await expect(h1(page, 'Overview')).toBeFocused();
+		await expect(h1(page, 'Your projects')).toBeFocused();
 		await page.getByRole('button', { name: 'Dismiss sign-in notice' }).click();
-		await expect(h1(page, 'Overview')).toBeFocused();
+		await expect(h1(page, 'Your projects')).toBeFocused();
 		await expect(page.getByRole('button', { name: /Dismiss/ })).toHaveCount(0);
 	});
 

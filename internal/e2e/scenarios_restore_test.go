@@ -58,7 +58,7 @@ func (h *host) prepareRestore() *restoreRun {
 	h.restartAndWait()
 	p, _ := h.firstAdmin()
 	run.acc = p.acc
-	h.appWithDomain(p, "oldapp", portOld, "old.e2e.test")
+	h.appWithDomain(p, "oldapp", portOld, "old.example.com")
 	h.waitServing("the old app", time.Minute, publicPortGet(portOld))
 	inCopy := map[string]bool{} // the containers that exist when the copy is made
 	for _, c := range h.managedContainers() {
@@ -194,8 +194,13 @@ func (h *host) afterRestore(run *restoreRun, from string) {
 	if got, want := h.schemaNumber(), h.set.Base; got != want {
 		h.t.Errorf("schema %d after the restore, want %d", got, want)
 	}
-	if n := h.lifecycleRows(relset.Old, from); n != 1 {
-		h.t.Errorf("%d lifecycle rows to %s from %q, want 1", n, relset.Old, from)
+	// The copy brings back the first install's own row, which is also "to OLD from unknown".
+	rows := 1
+	if from == "unknown" {
+		rows = 2
+	}
+	if n := h.lifecycleRowsAtLeast(relset.Old, from, rows); n != rows {
+		h.t.Errorf("%d lifecycle rows to %s from %q, want %d", n, relset.Old, from, rows)
 	}
 	// The container of the app deployed after the copy is removed by the first start; the old app is back.
 	h.waitFor("the newer app's container to be removed", 3*time.Minute, 3*time.Second, func() bool {

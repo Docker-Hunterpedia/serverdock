@@ -5,13 +5,14 @@
 	// and a fresh two-factor code (the page's step-up handler). The result is said once it is known, item by item;
 	// nothing here claims success before the answer. Volumes start with nothing ticked and have no Select all.
 	import { tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, withStepUp } from './api';
-	import { bytes, confirmText, outcomeWord, readPreview, utcDate, utcTime, type Kind, type Preview, type PreviewItem, type PruneResult } from './docker';
+	import { ApiError, Cancelled, runAction, withStepUp, type ActionInput } from './api';
+	import { bytes, confirmText, on, outcomeWord, readPreview, utcDate, utcTime, type Kind, type Preview, type PreviewItem, type PruneResult } from './docker';
+	import AgentOld from './AgentOld.svelte';
 	import Field from './Field.svelte';
 	import { currentOpener } from './opener';
 
-	type Props = { onDone: () => void };
-	let { onDone }: Props = $props();
+	type Props = { server: string; onDone: () => void };
+	let { server, onDone }: Props = $props();
 
 	const uid = $props.id();
 	let dialog: HTMLDialogElement | undefined = $state();
@@ -19,6 +20,8 @@
 	let closeBtn: HTMLButtonElement | undefined = $state();
 	let field: HTMLInputElement | undefined = $state();
 	let kind = $state<Kind>('containers');
+	/** The server the dialog was opened for: the address can change while it is open. */
+	let at = $state('');
 	let phase: 'loading' | 'error' | 'ready' | 'running' | 'done' = $state('loading');
 	let preview: Preview | undefined = $state();
 	let loadError = $state('');
@@ -27,6 +30,8 @@
 	let ack = $state(false);
 	let result: PruneResult | undefined = $state();
 	let failure = $state('');
+	let agentOld = $state(false);
+	const tooOld = (e: unknown) => e instanceof ApiError && e.code === 'server_agent_old';
 	let unsure = $state(false);
 	let status = $state('');
 	let hint = $state('');
@@ -53,7 +58,7 @@
 	const items = $derived(preview?.items ?? []);
 	const chosen = $derived(items.filter((i) => picked[i.ref]));
 	const sendItems = $derived(kind === 'build_cache' ? (preview?.build_cache ? [{ ref: 'build_cache', fingerprint: preview.build_cache.cutoff }] : []) : chosen.map((i) => ({ ref: i.ref, fingerprint: i.fingerprint })));
-	const want = $derived(confirmText(kind, sendItems));
+	const want = $derived(confirmText(kind, sendItems, at));
 	const matches = $derived(typed.trim() === want && sendItems.length > 0 && (kind !== 'volumes' || ack));
 	const total = $derived(chosen.reduce((a, i) => a + (i.bytes ?? 0), 0));
 	const unknownSize = $derived(chosen.some((i) => i.bytes == null));
@@ -63,6 +68,7 @@
 	export async function open(k: Kind) {
 		opener = currentOpener();
 		kind = k;
+		at = server;
 		phase = 'loading';
 		preview = undefined;
 		picked = {};
@@ -70,6 +76,7 @@
 		ack = false;
 		result = undefined;
 		failure = '';
+		agentOld = false;
 		unsure = false;
 		loadError = '';
 		changed = false;
@@ -80,7 +87,7 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
-			const p = await readPreview(k, c.signal);
+			const p = await readPreview(k, at, c.signal);
 			if (c !== ctrl) return;
 			preview = p;
 			picked = Object.fromEntries(p.items.map((i) => [i.ref, !!i.preselect]));
@@ -89,9 +96,15 @@
 		} catch (e) {
 			if (c !== ctrl) return;
 			loadError = e instanceof ApiError ? e.message : 'Docker could not be read.';
+			agentOld = tooOld(e);
 			phase = 'error';
 			status = '';
 		}
+	}
+
+	/** The page moved on: closed, unless a removal runs. */
+	export function close() {
+		if (dialog?.open && phase !== 'running') finish();
 	}
 
 	function finish() {
@@ -118,11 +131,12 @@
 		}
 		phase = 'running';
 		failure = '';
+		agentOld = false;
 		status = 'Removing…';
-		const input: Record<string, unknown> = { kind, items: sendItems };
+		const input: ActionInput<'docker.prune'> = { kind, items: sendItems, ...on(at) };
 		if (kind === 'build_cache') input.cutoff = preview!.build_cache!.cutoff;
 		try {
-			const out = await withStepUp(() => runAction<PruneResult>('docker.prune', input, undefined, want));
+			const out = await withStepUp(() => runAction<PruneResult>('docker.prune', input, undefined, want), `to remove from Docker${at ? ` on ${at}` : ''}`, 'Remove');
 			result = out;
 			changed = true;
 			status = out.summary;
@@ -134,6 +148,7 @@
 				field?.focus();
 				return;
 			}
+			agentOld = tooOld(err);
 			if (err instanceof ApiError && err.code === 'network') {
 				unsure = true;
 				changed = true;
@@ -159,7 +174,7 @@
 		images: "No container uses these images, and they are not ServerDock's. Untagged ones are ticked. A tagged image can usually be pulled again, so it is your choice.",
 		volumes: '',
 		networks: "No container, running or stopped, uses these networks, and they are not ServerDock's. Networks use no disk space.",
-		build_cache: "This is the cache of builds run with Docker on this server (for example docker build). ServerDock's own build cache is emptied in Settings › Housekeeping."
+		build_cache: "This is the cache of builds run with Docker on the server itself (for example docker build). ServerDock's own build cache is emptied in Settings › Housekeeping."
 	};
 	const verb = $derived(kind === 'volumes' ? 'Delete' : kind === 'build_cache' ? 'Empty' : 'Remove');
 	const confirmLabel = $derived(kind === 'build_cache' ? 'Empty build cache' : `${verb} ${noun(sendItems.length)}`);
@@ -167,7 +182,7 @@
 
 <dialog bind:this={dialog} aria-labelledby="pd-h-{uid}" aria-describedby="pd-d-{uid}" oncancel={(e) => { e.preventDefault(); if (phase !== 'running') finish(); }} onclose={() => (phase === 'running' ? dialog?.showModal() : undefined)}>
 	<form onsubmit={submit} novalidate aria-busy={phase === 'loading' || phase === 'running'}>
-		<h2 id="pd-h-{uid}">{TITLES[kind]}</h2>
+		<h2 id="pd-h-{uid}">{TITLES[kind]}{at ? ` on ${at}` : ''}</h2>
 		<div id="pd-d-{uid}">
 			{#if kind === 'volumes'}
 				<p class="warn"><b><StatusIcon name="warn" /> This deletes data.</b> A volume holds an app's files, such as a database. No container uses these now, but an app you start later may expect them. ServerDock has no backup of them. Tick each one you are sure about. At most 20 at a time.</p>
@@ -181,6 +196,7 @@
 			<p>Reading Docker…</p>
 		{:else if phase === 'error'}
 			<p role="alert" class="unknown"><span aria-hidden="true">◌</span> <span><b>Status unknown:</b> {loadError} Close this and use Refresh to try again. Nothing was removed.</span></p>
+			{#if agentOld}<AgentOld server={at} />{/if}
 		{:else if preview && phase !== 'done'}
 			<p class="why">Read at {utcTime(preview.sampled_at)}. {kind === 'containers' ? 'Containers that start before you confirm are kept. ' : ''}{preview.users_checked ? "The container list was too long to read whole, so each item's users were read one by one. " : ''}{preview.note ?? ''}</p>
 			{#if kind === 'build_cache'}
@@ -218,7 +234,7 @@
 			{#if sendItems.length > 0}
 				<Field
 					id="pd-t-{uid}"
-					label={kind === 'volumes' && sendItems.length === 1 ? `Type the volume's name, ${want}, to confirm` : `Type ${want} to confirm`}
+					label={kind === 'volumes' && sendItems.length === 1 && !at ? `Type the volume's name, ${want}, to confirm` : `Type ${want} to confirm`}
 					bind:value={typed}
 					bind:el={field}
 					hint="The number follows what you tick. Then you confirm with a two-factor code. Recorded in the audit log."
@@ -230,6 +246,7 @@
 				<div class="result strong" role={unsure ? 'alert' : 'alert'}>
 					<h3>{#if unsure}<span aria-hidden="true">◌</span>{:else}<StatusIcon name="warn" />{/if} {unsure ? 'The removal may or may not have happened.' : 'Nothing was removed.'}</h3>
 					<p>{failure}</p>
+					{#if agentOld}<AgentOld server={at} />{/if}
 				</div>
 			{:else if result}
 				<div class="result" class:strong={stoppedOrUnsure} role={stoppedOrUnsure ? 'alert' : 'status'}>

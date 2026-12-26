@@ -68,6 +68,7 @@ This page is about the hub. To add a **remote server**, use `serverdock servers 
 - **Edge (`--proxy`):** the full `serverdock` binary as `serverdock agent --proxy`, for a server that serves its own domains on ports 80 and 443.
 - Options of `--agent`: `--server URL --ca-fingerprint FP --enroll-token-file FILE [--proxy] [--force] [--install-docker] [--base-url URL] [--version V]`. The options of the hub install (`--reinstall`, `--downgrade-to`, `--skip-check`, `--allow-below-floor`, `--yes`) are refused with `--agent`.
 - A re-run keeps the identity and the recorded release address and repairs the unit. Uninstall of an agent is by hand: `systemctl disable --now serverdock-agent`, remove the unit, `/etc/serverdock-agent` and `/var/lib/serverdock-agent`, and `userdel serverdock-agent`.
+- If the server had a Cloudflare tunnel, its container keeps running without the agent, and the Cloudflare account still reaches this machine and its network. Remove it and its network, on a server that runs no ServerDock panel: `docker rm -f $(docker ps -aq --filter label=serverdock.tunnel)` and `docker network rm $(docker network ls -q --filter label=serverdock.tunnel)`. Then delete the tunnel in your Cloudflare account.
 
 The guide [Add a server](guides/add-a-server.md) has the whole flow, including upgrades.
 
@@ -103,7 +104,7 @@ sudo -u serverdock serverdock state restore /path/to/state-<time>.sdstate
 sudo systemctl start serverdock
 ```
 
-The passphrase is read from the terminal (or the first line of standard input). The restore refuses while the server runs, refuses an archive made by a newer ServerDock, and moves what it replaces to `DATA/backups/pre-restore-<time>/` (delete that once you are sure: it holds the old master key). It records the restore in the restored database's audit log. On a fresh install, install first, then restore the same way.
+The passphrase is read from the terminal (or the first line of standard input). The restore refuses while the server runs, refuses an archive made by a newer ServerDock, and moves what it replaces to `DATA/backups/pre-restore-<time>/` (delete that once you are sure: it holds the old master key). It records the restore in the restored database's audit log. A restore also signs everyone out, revokes every API token, cancels queued jobs and deletes open invitations, then lists who can sign in and which servers are enrolled (with when and from where each enrolled): create the API tokens again. A server removed, revoked or enrolled again since the backup would be accepted with its old certificate. Where the database that is replaced can still be read, the restore revokes such a server (also one that renewed its certificate since) and names it; a machine that is still yours has to be enrolled again. Where it cannot (a fresh install, another machine, or sometimes after the server was stopped by force), the restore says so and names the servers: revoke those you do not want before you start it. If you restored the wrong archive first, the state from before is in the first `pre-restore-` folder. Passwords, two-factor setups and roles are those of the backup's date. People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts. On a fresh install, install first, then restore the same way. If a restore is interrupted, run it again before you start the server, and keep every `pre-restore-` folder until that worked: the first one holds the old master key.
 
 > [!WARNING]
 > Restoring an older state makes the reconciler remove the containers of apps the older database does not know (architecture.md, Failure-handling rules). Apps deployed after the archive was made are removed and must be deployed again.
@@ -135,6 +136,10 @@ sudo serverdock upgrade --version X.Y.Z --downgrade-to X.Y.Z
 
 It refuses while the database is newer than the target version.
 
+An older version or database may not know which apps are "Only these" or "Only through Cloudflare": they can then be open to everyone, also on enrolled servers. `state restore` and `upgrade --downgrade-to` list them and ask you to type `open`; `--yes` does not answer that.
+
+An older database does not know what was made since. At the next start ServerDock removes the containers and networks of those apps, on enrolled servers too, but keeps their volumes. An older version can also give a new app the id of one of them, so that it starts on that volume. Before you create anything, look at `docker volume ls --filter dangling=true --filter label=serverdock.service` on each server, and copy or remove those volumes. The list can also hold the volume of an app that is only stopped.
+
 ## Master key recovery
 
 Every secret in the database is sealed with `DATA/keys/master.key`. Keep a copy in your state backup (it is included, encrypted).
@@ -143,7 +148,7 @@ Every secret in the database is sealed with `DATA/keys/master.key`. Keep a copy 
 
 What it protects: a copy of the old key file taken **without** the database no longer opens future copies of the database. What it does not protect: whoever had the old key **and** a copy of the database or a state archive already has those secrets. After a re-key, rotate the secrets themselves (registry passwords, git tokens, webhook secrets, the GitHub App's key, notification and S3 secrets, API tokens), set up two-factor sign-in again (`admin reset`), consider deleting S3 backups and state archives made before it (they still open with the retired key), delete the `pre-rekey` snapshot once a new state backup is verified, and **take a new state backup**.
 
-**A database from before a re-key.** Restoring an older database (a pre-update snapshot after a rollback, a pre-migrate copy, the pre-re-key snapshot) leaves it sealed with a retired key. The server then refuses to start (exit 78) and says so. Run `serverdock admin rekey-master --resume` to re-seal it with the current key; it is safe to run again after a crash ("nothing to resume" when done). `serverdock state restore` says so and prints this command (it does not run it). If you copy a snapshot over `serverdock.db` by hand, stop the server and delete `serverdock.db-wal` and `serverdock.db-shm` first: a leftover log from the old file is not valid for the copy. `state restore` also keeps the master key it replaces in `DATA/keys/retired/`, so S3 backups made with it still open.
+**A database from before a re-key.** Restoring an older database (a pre-update snapshot after a rollback, a pre-migrate copy, the pre-re-key snapshot) leaves it sealed with a retired key. The server then refuses to start (exit 78) and says so. Run `serverdock admin rekey-master --resume` to re-seal it with the current key; it is safe to run again after a crash ("nothing to resume" when done). `serverdock state restore` says so and prints this command (it does not run it). If you copy a snapshot over `serverdock.db` by hand, stop the server and delete `serverdock.db-wal` and `serverdock.db-shm` first: a leftover log from the old file is not valid for the copy. `state restore` also keeps the master key it replaces in `DATA/keys/retired/`, so S3 backups made with it still open. A restored database also brings back server certificates that were revoked or replaced after it was made: before you start the server, run `serverdock servers list` and revoke what should not be there (`serverdock servers revoke NAME`; it works while the server is stopped).
 
 **An interrupted re-key** is repaired at the next start: before the transaction committed the new key is discarded; after it, the rename is finished. If the key files and the database do not match at all, the server refuses to start and keeps both files; do not delete either, and open an issue with `serverdock doctor` output.
 
@@ -154,6 +159,8 @@ What it protects: a copy of the old key file taken **without** the database no l
 ## Lost password or authenticator
 
 On the server: `sudo systemctl stop serverdock`, then `sudo -u serverdock serverdock admin reset`, then start the service. A new setup token is written to `/var/lib/serverdock/setup-token`.
+
+`admin reset` removes **every** account, members included. It names them before it asks, and you invite them again afterwards. If only one person lost their authenticator, do not reset: see [People](guides/people.md#lost-access).
 
 ## Uninstall
 

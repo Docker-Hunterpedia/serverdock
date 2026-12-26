@@ -1,4 +1,4 @@
-// Command serverdock is the single ServerDock binary: server | agent | audit | admin | servers | state | install | upgrade | update | uninstall | doctor | status | start | stop | bench | verify-manifest | version.
+// Command serverdock is the single ServerDock binary: server | app | agent | audit | admin | servers | state | install | upgrade | update | uninstall | host-shell | doctor | status | start | stop | bench | verify-manifest | version.
 package main
 
 import (
@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/appcli"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
@@ -28,6 +29,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return versionMain(args[1:], stdout, stderr)
 	case "server":
 		return serverMain(args[1:], stderr)
+	case "app":
+		restrictUmask()
+		return appcli.Main(args[1:], stdout, stderr)
+	case "up":
+		restrictUmask()
+		return appcli.Up(args[1:], stdout, stderr)
 	case "agent":
 		return agentMain(args[1:], stderr)
 	case "audit":
@@ -37,6 +44,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "access":
 		restrictUmask()
 		return accessMain(args[1:], stdout, stderr)
+	case "shield":
+		restrictUmask()
+		return shieldMain(args[1:], stdout, stderr)
 	case "install":
 		return installMain(args[1:], stdout, stderr)
 	case "upgrade":
@@ -64,6 +74,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return hostUpdateMain(args[1:], stdout, stderr)
 	case "host-updates":
 		return hostUpdatesMain(args[1:], stdout, stderr)
+	case "host-shell", "host-shell-session":
+		return hostShellMain(args, stdout, stderr)
 	case "verify-manifest":
 		return verifyManifestMain(args[1:], stdout, stderr, release.ProductionKeys)
 	case "-h", "--help", "help":
@@ -77,5 +89,5 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "usage: serverdock <server|agent|audit|admin|access|servers|state|install|upgrade|update|uninstall|host-updates|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
+	fmt.Fprintln(w, "usage: serverdock <server|app|up|agent|audit|admin|access|shield|servers|state|install|upgrade|update|uninstall|host-updates|host-shell|doctor|status|start|stop|bench|verify-manifest|version> [flags]")
 }

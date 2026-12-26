@@ -2,7 +2,9 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -152,6 +154,108 @@ func TestPickRunsOneLongJobAtATime(t *testing.T) {
 	}
 }
 
+// A restore test is a long job with a lock of its own: queued by a backup that still runs,
+// it starts only after that backup, and then holds up no deploy of the same service.
+func TestRestoreTestWaitsForItsBackupAndLocksNoService(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	a := e.service(t, "a")
+	bk, _, err := e.js.EnqueueScheduledBackup(ctx, a, time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, ok, _ := e.js.Pick(ctx, "boot"); !ok || j.ID != bk {
+		t.Fatalf("picked %d", j.ID)
+	}
+	p := RestoreTestPayload{Service: a, Backup: 5}
+	rt, ins, err := e.js.EnqueueScheduledRestoreTest(ctx, p)
+	if err != nil || !ins {
+		t.Fatalf("%v %v", ins, err)
+	}
+	if _, ins, err := e.js.EnqueueScheduledRestoreTest(ctx, p); err != nil || ins {
+		t.Fatalf("a second test of the same service was queued: %v", err)
+	}
+	if _, ins, err := e.js.EnqueueScheduledRestoreTest(ctx, RestoreTestPayload{Service: a + 1, Backup: 6}); err != nil || !ins {
+		t.Fatalf("another service's test: %v %v", ins, err)
+	}
+	if yes, err := e.js.RestoreTestPending(ctx, a); err != nil || !yes {
+		t.Fatalf("pending: %v %v", yes, err)
+	}
+	if j, ok, _ := e.js.Pick(ctx, "boot"); ok {
+		t.Fatalf("%s started while the backup ran", j.Kind)
+	}
+	if err := e.js.Finish(ctx, bk, StateSucceeded, ""); err != nil {
+		t.Fatal(err)
+	}
+	j, ok, _ := e.js.Pick(ctx, "boot")
+	if !ok || j.ID != rt || j.LockKey != RestoreTestLockKey || j.Kind != KindRestoreTestScheduled {
+		t.Fatalf("%+v %v", j, ok)
+	}
+	d, err := e.js.EnqueueDeploy(ctx, deploy(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j, ok, _ := e.js.Pick(ctx, "boot"); !ok || j.ID != d.JobID {
+		t.Fatalf("a deploy waits for the restore test: %+v", j)
+	}
+	if j, ok, _ := e.js.Pick(ctx, "boot"); ok {
+		t.Fatalf("a second restore test runs beside the first: %+v", j)
+	}
+	if _, _, err := e.js.EnqueueScheduledRestoreTest(ctx, RestoreTestPayload{Service: a}); err == nil {
+		t.Fatal("a test of no backup was queued")
+	}
+}
+
+// Nobody waits for a restore test: a running one is stopped by a restore or a build, a queued
+// one starts after every other due job, and a backup leaves both alone.
+func TestRestoreTestGivesWay(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	a, b := e.service(t, "a"), e.service(t, "b")
+	var mu sync.Mutex
+	var order []string
+	free := make(chan struct{})
+	s, _ := start(t, e, func(ctx context.Context, j Job) error {
+		mu.Lock()
+		order = append(order, j.Kind)
+		mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		case <-free:
+			return nil
+		}
+	}, nil)
+	first, _, err := e.js.EnqueueScheduledRestoreTest(ctx, RestoreTestPayload{Service: a, Backup: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := e.js.EnqueueScheduledRestoreTest(ctx, RestoreTestPayload{Service: b, Backup: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.OpenGate()
+	waitFor(t, "the first test", func() bool { return e.state(t, first) == StateRunning })
+	if _, err := s.Enqueue(ctx, NewJob{Kind: KindBackup, LockKey: LockKey(b), Actor: testActor, Payload: json.RawMessage(`{}`), TimeoutS: 60}); err != nil {
+		t.Fatal(err)
+	}
+	if j, _ := e.js.Get(ctx, first); j.State != StateRunning || j.CancelRequested {
+		t.Fatalf("a backup stopped the test: %+v", j)
+	}
+	restore, err := s.Enqueue(ctx, NewJob{Kind: KindRestore, LockKey: LockKey(a), Actor: testActor, Payload: json.RawMessage(`{}`), TimeoutS: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the test stopped", func() bool { return e.state(t, first) == StateCancelled })
+	close(free)
+	waitFor(t, "the rest", func() bool { return e.state(t, second) == StateSucceeded && e.state(t, restore) == StateSucceeded })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(order) != 4 || order[3] != KindRestoreTestScheduled {
+		t.Fatalf("order %v", order)
+	}
+}
+
 // When a build job ends failed or cancelled, the same transaction ends its build row.
 func TestBuildBackstopEndsTheRow(t *testing.T) {
 	e := newEnv(t)
@@ -205,10 +309,34 @@ func TestLongJobWatchdog(t *testing.T) {
 	if !strings.Contains(msg, "time limit") {
 		t.Fatalf("error %q", msg)
 	}
-	for kind, want := range map[string]bool{KindBuild: true, KindBackup: true, KindBackupScheduled: true, KindRestore: true, KindHousekeeping: true,
+	for kind, want := range map[string]bool{KindBuild: true, KindBackup: true, KindBackupScheduled: true, KindRestore: true, KindRestoreTest: true, KindRestoreTestScheduled: true, KindHousekeeping: true,
 		KindDeploy: false, KindRestart: false, KindServiceDelete: false, KindUpdate: false, KindDomainsPause: false} {
 		if got := watchdog(Job{Kind: kind, TimeoutS: 60}) > 0; got != want {
 			t.Errorf("%s: watchdog %v, want %v", kind, got, want)
+		}
+	}
+}
+
+// A build of an upload (plan 0044) names a whole archive, has no commit and is a person's
+// or a token's, never a webhook's.
+func TestNewBuildUploadIsChecked(t *testing.T) {
+	good := newBuild(1)
+	good.Upload = &BuildUpload{ID: strings.Repeat("a", 32), SHA256: strings.Repeat("b", 64), Bytes: 1}
+	if err := good.validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, spoil := range map[string]func(*NewBuild){
+		"id":       func(n *NewBuild) { n.Upload.ID = "a" },
+		"checksum": func(n *NewBuild) { n.Upload.SHA256 = "" },
+		"size":     func(n *NewBuild) { n.Upload.Bytes = 0 },
+		"commit":   func(n *NewBuild) { n.Commit = strings.Repeat("c", 40) },
+	} {
+		n := good
+		u := *good.Upload
+		n.Upload = &u
+		spoil(&n)
+		if err := n.validate(); err == nil {
+			t.Errorf("%s: accepted", name)
 		}
 	}
 }

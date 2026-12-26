@@ -49,3 +49,17 @@ updates:
     groups:
       site-deploy:
         patterns: ["*"]
+  # The images of the templates (plan 0044, E): one pull request per image. The templates
+  # workflow decides; templates/images.lock gets the new digest by hand with the merge.
+  - package-ecosystem: docker-compose
+    directories: ["/templates/*"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+    # A new major version of a database is an upgrade a person makes, not a bump.
+    ignore:
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      - dependency-name: mysql
+        update-types: ["version-update:semver-major"]

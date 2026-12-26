@@ -1,0 +1,2 @@
+refused
+services.web.volumes[0]: a read-only folder holds settings or code, which a new volume would not have: put its files in config files on the service page, or build them into the image

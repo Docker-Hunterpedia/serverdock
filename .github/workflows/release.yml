@@ -94,6 +94,7 @@ jobs:
           fi
           printf '%s\n' "$GITHUB_SHA" >source-commit.txt
           cp "$RUNNER_TEMP/out/notes.md" notes.md
+          cp ../NOTICE NOTICE
           ls -l
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -142,17 +143,17 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           SERVERDOCK_RELEASE_BINARY="$PWD/dist/serverdock-linux-$ARCH" go test -count=1 -run '^TestReleaseBinaryHoldsOnly80And443$' ./cmd/serverdock
-      - name: the release binary was built with exactly -tags=spa and holds no test hook
+      - name: the release binary was built with exactly -tags=spa,nobadger,nomysql,nopgx and holds no test hook
         env:
           ARCH: ${{ matrix.arch }}
         run: |
           set -eu
           bin="dist/serverdock-linux-$ARCH"
-          # The tag list recorded in the binary (go version -m) is exactly spa: a build with the test-key tag would add
+          # The tag list recorded in the binary (go version -m) is exactly spa and the three that leave out database drivers (ADR 0036): a build with the test-key tag would add
           # releasetestkeys, and a build without the web interface would have no tags at all.
           tags=$(go version -m "$bin" | awk '$1 == "build" && $2 ~ /^-tags=/ { print $2 }')
-          if [ "$tags" != "-tags=spa" ]; then
-            echo "the binary was built with '$tags', want exactly -tags=spa" >&2
+          if [ "$tags" != "-tags=spa,nobadger,nomysql,nopgx" ]; then
+            echo "the binary was built with '$tags', want exactly -tags=spa,nobadger,nomysql,nopgx" >&2
             exit 1
           fi
           # None of the end-to-end test hooks (internal/e2e, plan 0009 step 11) is in the binary: the test-keys
@@ -164,7 +165,7 @@ jobs:
               exit 1
             fi
           done
-          echo "$bin: -tags=spa, no test hook"
+          echo "$bin: -tags=spa,nobadger,nomysql,nopgx, no test hook"
       - name: the slim agent binary was built with no tags and holds no test hook
         env:
           ARCH: ${{ matrix.arch }}
@@ -213,7 +214,7 @@ jobs:
           TAG: ${{ needs.build.outputs.tag }}
         run: |
           set -eu
-          # The SBOM is built with the same tags as the binary (-tags=spa), and that tag embeds web/build, which
+          # The SBOM is built with the same tags as the binary (-tags=spa,nobadger,nomysql,nopgx), and that tag embeds web/build, which
           # must exist. Its contents do not matter here (the module list does not depend on them), so a
           # one-file placeholder stands in; web/build is ignored by git.
           mkdir -p web/build
@@ -221,7 +222,7 @@ jobs:
           go mod graph >"$RUNNER_TEMP/graph.before"
           # The tool names the main module by the nearest tag; a dry run has none, so it gets a local one.
           git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null || git tag "$TAG"
-          GOFLAGS='-mod=readonly -tags=spa' CGO_ENABLED=0 GOOS=linux "$RUNNER_TEMP/tools/cyclonedx-gomod" app -json -main cmd/serverdock -output "$RUNNER_TEMP/sbom.cdx.json" .
+          GOFLAGS='-mod=readonly -tags=spa,nobadger,nomysql,nopgx' CGO_ENABLED=0 GOOS=linux "$RUNNER_TEMP/tools/cyclonedx-gomod" app -json -main cmd/serverdock -output "$RUNNER_TEMP/sbom.cdx.json" .
       - name: go.mod, go.sum and go mod graph are unchanged
         run: |
           set -eu
@@ -310,4 +311,4 @@ jobs:
             --title "ServerDock $VERSION" --notes-file dist/notes.md \
             dist/serverdock-linux-amd64 dist/serverdock-linux-arm64 dist/install.sh dist/docker.asc \
             dist/serverdock-agent-linux-amd64 dist/serverdock-agent-linux-arm64 dist/serverdock-agent-release.txt \
-            dist/serverdock-release.txt dist/SHA256SUMS dist/source-commit.txt sbom/sbom.cdx.json
+            dist/serverdock-release.txt dist/SHA256SUMS dist/source-commit.txt dist/NOTICE sbom/sbom.cdx.json

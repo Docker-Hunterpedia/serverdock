@@ -278,7 +278,7 @@
 	<Alerts error={summary} {links} {status} bind:this={alerts} />
 	{#if dirty}<p class="note unsaved" data-testid="storage-unsaved"><span aria-hidden="true">○</span> You have unsaved storage changes. Leaving this page asks first.</p>{/if}
 	{#if offer}
-		<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>
+		{#if !ctx.noStart}<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>{/if}
 	{/if}
 
 	{#if shown.length === 0}
@@ -306,7 +306,7 @@
 						<td data-label="Path in the container"><code>{r.target}</code></td>
 						<td data-label="Access">{r.read_only ? 'Read-only' : 'Read-write'}</td>
 						<td data-label="State">
-							<span class="nowrap"><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span>
+							<span><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span>
 							{#if r.state === 'detached'}<span class="hint block-hint">Removed from the service. The data is kept; add the same name to reattach it.</span>{/if}
 						</td>
 						<td class="nolabel">
@@ -339,10 +339,10 @@
 	{/if}
 
 	<div class="notices" data-testid="storage-notices">
-		<p class="warn-line"><StatusIcon name="warn" /> ServerDock does not back up volumes yet. Back up this data yourself until backups arrive in milestone 6.</p>
+		<p class="warn-line"><StatusIcon name="warn" /> A volume is copied only when you back it up, by hand or on a schedule, under Volume backups on this page.</p>
 		<p class="hint">A service with a writable mount deploys stop-first. If a deploy is interrupted, the old container may already have been stopped with at most {svc.stop_grace_s} s of stop grace.</p>
 		<p class="hint">Read-only is recursive only where the kernel supports it (Linux 5.12 or later). On an older kernel, a mount inside the bind path can stay writable.</p>
-		{#if writable && svc.strategy !== 'stop_first'}<p class="hint" data-testid="storage-forces"><span aria-hidden="true">◆</span> {sourceOf(writable)} is writable: once saved, the next deploy runs stop-first.</p>{/if}
+		{#if writable && svc.strategy !== 'stop_first'}<p class="hint" data-testid="storage-forces"><span aria-hidden="true">◆</span> {sourceOf(writable)} is writable{dirty ? ': once saved, the next deploy runs stop-first.' : ', so deploys run stop-first.'}</p>{/if}
 	</div>
 
 	<div class="actions">
@@ -395,9 +395,6 @@
 	}
 	.kind {
 		font-weight: 700;
-	}
-	.nowrap {
-		white-space: nowrap;
 	}
 	.block-hint {
 		display: block;

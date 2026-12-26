@@ -280,10 +280,10 @@ func (g *domRig) advance(d time.Duration) {
 }
 
 var (
-	domAdmin   = actions.TokenActor("9", actions.ScopeAdmin)
-	domWrite   = actions.TokenActor("8", actions.ScopeWrite)
-	domMCP     = actions.MCPActor("m")
-	domReadTok = actions.TokenActor("7", actions.ScopeRead)
+	domAdmin   = actions.TokenActor("9", actions.RoleAdmin, actions.ScopeAdmin)
+	domWrite   = actions.TokenActor("8", actions.RoleAdmin, actions.ScopeWrite)
+	domMCP     = actions.MCPActor("m", actions.RoleAdmin)
+	domReadTok = actions.TokenActor("7", actions.RoleAdmin, actions.ScopeRead)
 )
 
 func (g *domRig) user(fresh bool) actions.Actor {
@@ -291,7 +291,7 @@ func (g *domRig) user(fresh bool) actions.Actor {
 	if fresh {
 		until = g.clock().Add(5 * time.Minute)
 	}
-	return actions.UserSessionActor("1", "sess-1", actions.ScopeAdmin, until)
+	return actions.UserSessionActor("1", "sess-1", actions.RoleAdmin, actions.ScopeAdmin, until)
 }
 
 func newDomRig(t *testing.T) *domRig { return newDomRigCfg(t, nil) }
@@ -347,7 +347,7 @@ func newDomRigCfg(t *testing.T, mod func(*DomainConfig)) *domRig {
 		t.Fatal(err)
 	}
 	g.chk = &switchableCheck{}
-	RegisterServiceActions(g.reg, ServiceDeps{DB: st, Routes: g.routes, DomainStore: g.ds, Now: g.clock, Log: log, Check: g.chk,
+	RegisterServiceActions(g.reg, ServiceDeps{DB: st, Box: box, Routes: g.routes, DomainStore: g.ds, Now: g.clock, Log: log, Check: g.chk,
 		ResolveAlert: func(k string) { g.resMu.Lock(); g.resolved = append(g.resolved, k); g.resMu.Unlock() }})
 	g.svc = addServiceTo(t, st, ensureProject(t, st), "web")
 	g.svc2 = addServiceTo(t, st, ensureProject(t, st), "api")

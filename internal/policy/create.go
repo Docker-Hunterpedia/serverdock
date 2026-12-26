@@ -23,6 +23,20 @@ const (
 	LabelService  = "serverdock.service"
 	LabelDeploy   = "serverdock.deploy"
 	LabelAttempt  = "serverdock.attempt"
+	// LabelTask takes the place of LabelAttempt on a task container (a scheduled job, or a
+	// command before or after a deploy): the id of its task_runs row. A task container is
+	// never a version of the app: the ownership rule of the deploy containers refuses it, so
+	// it is never routed to, adopted, restarted or removed by that code.
+	LabelTask = "serverdock.task"
+	// LabelRestoreTest marks the throwaway database of a restore test: the id of its
+	// restore_tests row. Such a container carries no project, service or deploy label, so no
+	// code that looks for a service's containers can take it for the live database.
+	LabelRestoreTest = "serverdock.restore_test"
+	// LabelProcess marks a container of an extra process (plan 0043), with the process's
+	// name: the one deploy container that joins its project network without an alias. Its
+	// key is outside serverdock.* on purpose: it is no part of the ownership rule, so a
+	// ServerDock that does not know it still owns, and removes, the container.
+	LabelProcess = "io.serverdock.process"
 )
 
 // CreateExpect is what the checker knows about the create it is judging.
@@ -43,6 +57,8 @@ type CreateExpect struct {
 	IPRange string // optional; the network's dynamic range as Docker reports it
 
 	Project, Service, Deploy, Attempt string // label values (decimal ids)
+	// Task is the task id of a task container (CheckTask*), where Attempt is empty.
+	Task string
 	// ContainerPort is the service's port. 0 means "not stated": the agent
 	// accepts any single TCP port or none. Worker (control plane, a service with
 	// no HTTP entry) requires ExposedPorts to be absent.
@@ -70,10 +86,20 @@ type ExactCreate struct {
 	MemoryMB        int           // Memory and MemorySwap = MemoryMB MiB; 0: both absent
 	CPUsMilli       int           // NanoCpus = CPUsMilli x 10^6; 0: absent
 	NoNewPrivileges bool          // SecurityOpt = ["no-new-privileges:true"]; false: absent
+	NoRaw           bool          // CapDrop = ["NET_RAW"]; false: absent
 	ProjectNetwork  string        // the second endpoint's network name; "": none
 	Alias           string        // that endpoint's one alias (the service name)
+	Process         string        // LabelProcess, for an extra process; "": the label is absent
 	// Cmd is the expanded argv (plan 0008); empty: Cmd absent (the image's own command).
 	Cmd []string
+	// Entrypoint is the whole argv of a task container, or the run options' entrypoint of
+	// an app's; empty: absent (the image's own).
+	Entrypoint []string
+	// The other run options (plan 0044); a zero value expects the field to be absent.
+	User, WorkingDir string
+	Init             bool
+	ShmMB            int
+	Health           *HealthCheck
 }
 
 // Limits on the body the checker is willing to parse. The one allowed shape is
@@ -86,24 +112,40 @@ const (
 )
 
 var (
-	networkNameRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`) })
-	imageIDRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^sha256:[0-9a-f]{64}$`) })
-	instanceRe    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{32}$`) })
-	idLabelRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[1-9][0-9]{0,17}$`) })
+	// processLabelRe is the shape of an extra process's name, as it is saved.
+	processLabelRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z][a-z0-9-]{0,19}$`) })
+	networkNameRe  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`) })
+	imageIDRe      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^sha256:[0-9a-f]{64}$`) })
+	instanceRe     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{32}$`) })
+	idLabelRe      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[1-9][0-9]{0,17}$`) })
 )
 
 // CheckCreateControlPlane is CheckCreate as the control plane runs it at the
 // deploy's check stage: exactly five labels (managed, project, service, deploy,
 // attempt) with the expected values. The agent adds serverdock.instance later.
 func CheckCreateControlPlane(body []byte, exp CreateExpect) error {
-	return checkCreate(body, exp, false)
+	return checkCreate(body, exp, false, false)
+}
+
+// CheckTaskControlPlane is CheckCreateControlPlane for a task container (LabelTask). It is
+// the same default-deny check with these differences: the task label takes the place of the
+// attempt, the restart policy must be "no", the argv is the Entrypoint (required, Cmd
+// absent), no port may be exposed, and neither endpoint may carry an address or an alias
+// (the container takes a dynamic address and no name resolves to it).
+func CheckTaskControlPlane(body []byte, exp CreateExpect) error {
+	return checkCreate(body, exp, false, true)
+}
+
+// CheckTaskAgent is CheckTaskControlPlane as the agent runs it, on the exact bytes it sends.
+func CheckTaskAgent(body []byte, exp CreateExpect) error {
+	return checkCreate(body, exp, true, true)
 }
 
 // CheckCreateAgent is CheckCreate as the agent runs it on the exact bytes it
 // sends to Docker: exactly six labels, the sixth being serverdock.instance with
 // this install's id.
 func CheckCreateAgent(body []byte, exp CreateExpect) error {
-	return checkCreate(body, exp, true)
+	return checkCreate(body, exp, true, false)
 }
 
 // checkCreate is default-deny on the final Docker create body, down to the
@@ -112,21 +154,25 @@ func CheckCreateAgent(body []byte, exp CreateExpect) error {
 // Docker would each pick one) and every path must match the allowlist exactly.
 // A key that is not on the list, however spelled, refuses the body. Errors name
 // a path or a key (cleaned and cut) and never echo a value.
-func checkCreate(body []byte, exp CreateExpect, agent bool) error {
-	if err := exp.validate(agent); err != nil {
+func checkCreate(body []byte, exp CreateExpect, agent, task bool) error {
+	if err := exp.validate(agent, task); err != nil {
 		return err
 	}
 	root, err := parseStrict(body)
 	if err != nil {
 		return err
 	}
-	if err := keysOf(root, "body", []string{"Image", "Labels", "HostConfig", "NetworkingConfig"}, []string{"ExposedPorts", "Env", "Cmd"}); err != nil {
+	may := []string{"ExposedPorts", "Env", "Cmd", "Entrypoint", "User", "WorkingDir", "Healthcheck"}
+	if task {
+		may = []string{"Env", "Entrypoint", "User", "WorkingDir"}
+	}
+	if err := keysOf(root, "body", []string{"Image", "Labels", "HostConfig", "NetworkingConfig"}, may); err != nil {
 		return err
 	}
 	if s, ok := root["Image"].(string); !ok || s != exp.ImageID {
 		return errors.New("Image must be the expected image id")
 	}
-	if err := checkLabels(root["Labels"], exp, agent); err != nil {
+	if err := checkLabels(root["Labels"], exp, agent, task); err != nil {
 		return err
 	}
 	ids := idsOf(root["Labels"], exp)
@@ -141,23 +187,30 @@ func checkCreate(body []byte, exp CreateExpect, agent bool) error {
 	if err := checkEnv(root, ids, exp.Exact); err != nil {
 		return err
 	}
-	if err := checkCmd(root, exp.Exact); err != nil {
+	if task {
+		if err := checkEntrypoint(root, exp.Exact); err != nil {
+			return err
+		}
+	} else if err := checkCmd(root, exp.Exact); err != nil {
 		return err
 	}
-	if err := checkHostConfig(root["HostConfig"], exp, ids); err != nil {
+	if err := checkHostConfig(root["HostConfig"], exp, ids, task); err != nil {
 		return err
 	}
-	return checkNetworking(root["NetworkingConfig"], exp, ids)
+	if err := checkRunOptions(root, exp.Exact, task); err != nil {
+		return err
+	}
+	return checkNetworking(root["NetworkingConfig"], exp, ids, task)
 }
 
 // labelIDs are the label values the body carries, already checked by
 // checkLabels (against the expectations when it has them).
-type labelIDs struct{ project, service, deploy string }
+type labelIDs struct{ project, service, deploy, process string }
 
 func idsOf(labels any, exp CreateExpect) labelIDs {
 	m, _ := labels.(map[string]any)
 	get := func(k string) string { s, _ := m[k].(string); return s }
-	return labelIDs{project: get(LabelProject), service: get(LabelService), deploy: get(LabelDeploy)}
+	return labelIDs{project: get(LabelProject), service: get(LabelService), deploy: get(LabelDeploy), process: get(LabelProcess)}
 }
 
 // checkEnv judges the optional Env array. Absent is allowed unless the control
@@ -180,7 +233,7 @@ func checkEnv(root map[string]any, ids labelIDs, ex *ExactCreate) error {
 	return nil
 }
 
-func (e CreateExpect) validate(agent bool) error {
+func (e CreateExpect) validate(agent, task bool) error {
 	if !networkNameRe().MatchString(e.Network) || reservedNetwork(e.Network) {
 		return errors.New("incomplete expectations: network")
 	}
@@ -188,17 +241,23 @@ func (e CreateExpect) validate(agent bool) error {
 		return errors.New("incomplete expectations: image id")
 	}
 	ip, err := netip.ParseAddr(e.IP)
-	if err != nil || !ip.Is4() || ip.String() != e.IP {
+	switch {
+	case task && (e.IP != "" || e.Attempt != "" || e.ContainerPort != 0):
+		return errors.New("incomplete expectations: a task has no address, attempt or port")
+	case !task && (err != nil || !ip.Is4() || ip.String() != e.IP || e.Task != ""):
 		return errors.New("incomplete expectations: address")
 	}
 	if (agent || e.Instance != "") && !instanceRe().MatchString(e.Instance) {
 		return errors.New("incomplete expectations: instance")
 	}
-	if err := StaticAddr(e.Subnet, e.Gateway, e.IPRange, ip); err != nil {
+	last := struct{ name, val string }{"attempt", e.Attempt}
+	if task {
+		last = struct{ name, val string }{"task", e.Task}
+	} else if err := StaticAddr(e.Subnet, e.Gateway, e.IPRange, ip); err != nil {
 		return fmt.Errorf("address refused: %w", err)
 	}
 	for _, v := range []struct{ name, val string }{
-		{"project", e.Project}, {"service", e.Service}, {"deploy", e.Deploy}, {"attempt", e.Attempt},
+		{"project", e.Project}, {"service", e.Service}, {"deploy", e.Deploy}, last,
 	} {
 		switch {
 		case v.val == "" && !agent:
@@ -228,21 +287,40 @@ func reservedNetwork(n string) bool {
 	return strings.HasPrefix(l, "container:")
 }
 
-func checkLabels(v any, exp CreateExpect, agent bool) error {
+func checkLabels(v any, exp CreateExpect, agent, task bool) error {
 	m, ok := v.(map[string]any)
 	if !ok {
 		return errors.New("Labels must be an object")
 	}
 	want := []string{LabelManaged, LabelProject, LabelService, LabelDeploy, LabelAttempt}
+	if task {
+		want[4] = LabelTask
+	}
 	if agent {
 		want = append(want, LabelInstance)
 	}
-	if err := keysOf(m, "Labels", want, nil); err != nil {
+	var may []string
+	if !task {
+		may = []string{LabelProcess}
+	}
+	if err := keysOf(m, "Labels", want, may); err != nil {
 		return err
+	}
+	process, isProcess := m[LabelProcess]
+	if isProcess {
+		// "web" is the main process, which has the service's name and no mark.
+		if s, ok := process.(string); !ok || s == "web" || !processLabelRe().MatchString(s) {
+			return errors.New("label io.serverdock.process must name an extra process")
+		}
+	}
+	if ex := exp.Exact; ex != nil {
+		if s, _ := process.(string); s != ex.Process {
+			return errors.New("label io.serverdock.process has an unexpected value")
+		}
 	}
 	expected := map[string]string{
 		LabelProject: exp.Project, LabelService: exp.Service, LabelDeploy: exp.Deploy, LabelAttempt: exp.Attempt,
-		LabelInstance: exp.Instance,
+		LabelInstance: exp.Instance, LabelTask: exp.Task,
 	}
 	for _, k := range want {
 		s, ok := m[k].(string)
@@ -289,13 +367,13 @@ func checkExposed(v any, port int) error {
 	return nil
 }
 
-func checkHostConfig(v any, exp CreateExpect, ids labelIDs) error {
+func checkHostConfig(v any, exp CreateExpect, ids labelIDs, task bool) error {
 	hc, ok := v.(map[string]any)
 	if !ok {
 		return errors.New("HostConfig must be an object")
 	}
 	if err := keysOf(hc, "HostConfig", []string{"RestartPolicy", "LogConfig", "NetworkMode", "PidsLimit"},
-		[]string{"Mounts", "Memory", "MemorySwap", "NanoCpus", "SecurityOpt"}); err != nil {
+		append([]string{"Mounts", "Memory", "MemorySwap", "NanoCpus", "SecurityOpt", "CapDrop"}, runHostKeys(task)...)); err != nil {
 		return err
 	}
 	rp, ok := hc["RestartPolicy"].(map[string]any)
@@ -305,8 +383,12 @@ func checkHostConfig(v any, exp CreateExpect, ids labelIDs) error {
 	if err := keysOf(rp, "HostConfig.RestartPolicy", []string{"Name"}, []string{"MaximumRetryCount"}); err != nil {
 		return err
 	}
-	if rp["Name"] != "unless-stopped" {
-		return errors.New("HostConfig.RestartPolicy.Name must be unless-stopped")
+	restart := "unless-stopped"
+	if task {
+		restart = "no"
+	}
+	if rp["Name"] != restart {
+		return errors.New("HostConfig.RestartPolicy.Name must be " + restart)
 	}
 	if n, ok := rp["MaximumRetryCount"]; ok && n != json.Number("0") {
 		return errors.New("HostConfig.RestartPolicy.MaximumRetryCount must be 0")
@@ -343,10 +425,13 @@ func checkHostConfig(v any, exp CreateExpect, ids labelIDs) error {
 	if err := checkLimits(hc, exp.Exact); err != nil {
 		return err
 	}
+	if err := checkCapDrop(hc, exp.Exact); err != nil {
+		return err
+	}
 	return checkSecurityOpt(hc, exp.Exact)
 }
 
-func checkNetworking(v any, exp CreateExpect, ids labelIDs) error {
+func checkNetworking(v any, exp CreateExpect, ids labelIDs, task bool) error {
 	nc, ok := v.(map[string]any)
 	if !ok {
 		return errors.New("NetworkingConfig must be an object")
@@ -368,12 +453,15 @@ func checkNetworking(v any, exp CreateExpect, ids labelIDs) error {
 			extra = append(extra, k)
 		}
 	}
-	if err := checkProjectEndpoint(ec, extra, exp, ids); err != nil {
+	if err := checkProjectEndpoint(ec, extra, exp, ids, task); err != nil {
 		return err
 	}
 	ep, ok := ec[exp.Network].(map[string]any)
 	if !ok {
 		return errors.New("the endpoint config must be an object")
+	}
+	if task {
+		return keysOf(ep, "the endpoint config", nil, nil) // a dynamic address
 	}
 	if err := keysOf(ep, "the endpoint config", []string{"IPAMConfig"}, nil); err != nil {
 		return err

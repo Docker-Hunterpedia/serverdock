@@ -90,7 +90,7 @@
 				view.stepVerb = 'Confirm';
 				await setTask('state_backup', on);
 				await view.load();
-				return on ? 'The daily backup is on.' : 'The daily backup is off. The Overview says so once the newest archive is more than 48 hours old.';
+				return on ? 'The daily backup is on.' : 'The daily backup is off. The Projects page says so once the newest archive is more than 48 hours old.';
 			},
 			'Nothing was changed: '
 		);
@@ -104,7 +104,7 @@
 				view.stepVerb = 'Confirm';
 				await setTask('state_backup_upload', on);
 				await view.load();
-				return on ? 'Off-site copies are on. The next state backup is copied to the S3 target.' : 'Off-site copies are off. State backups stay on this server only.';
+				return on ? 'Off-site copies are on. The next state backup is copied to the target chosen under Storage.' : 'Off-site copies are off. State backups stay on this server only.';
 			},
 			'Nothing was changed: '
 		);
@@ -114,7 +114,7 @@
 			async () => {
 				await showDismissed();
 				await view.load();
-				return 'Dismissed notices and the Getting started checklist are shown again on the Overview.';
+				return 'Dismissed notices and the Getting started checklist are shown again on the Projects page.';
 			},
 			'Nothing was changed: '
 		);
@@ -136,7 +136,7 @@
 					<span aria-hidden="true">◇</span> <strong>Stored only on this server</strong>, in <code>{m.backup.directory}</code>. If this server's disk is lost, so are they: copy them off it by hand.
 				</p>
 			{:else}
-				<p class="txt" data-testid="has-remote">Archives are written to <code>{m.backup.directory}</code> and copied to your S3 target.</p>
+				<p class="txt" data-testid="has-remote">Archives are written to <code>{m.backup.directory}</code> and copied to the target chosen under Storage.</p>
 			{/if}
 			<dl class="kv">
 				<dt>Passphrase</dt>
@@ -160,7 +160,7 @@
 			<Card id="offsite" title="Copies off this server">
 				<p class="txt">Each copy holds everything needed to rebuild this server, including its master key and every secret, encrypted with your backup passphrase. Anyone who can read the bucket and knows the passphrase can open it.</p>
 				<dl class="kv" data-testid="offsite">
-					<dt>Copy to S3</dt>
+					<dt>Copy off this server</dt>
 					<dd>{r.enabled ? (r.passphrase_strength === 'strong' ? 'On' : 'On, waiting for a stronger passphrase') : 'Off'}{#if !r.target_configured}{' · '}no S3 target is saved. <a href="/settings/backups/storage">Set one in Storage</a>{/if}</dd>
 					<dt>Passphrase</dt>
 					<dd>{strengthWords(r.passphrase_strength)}</dd>
@@ -178,7 +178,7 @@
 		{/if}
 
 		<Card id="notices" title="Notices">
-			<p class="txt">A notice you dismissed on the Overview stays hidden in every browser, and so does the Getting started checklist.</p>
+			<p class="txt">A notice you dismissed on the Projects page stays hidden in every browser, and so does the Getting started checklist.</p>
 			<div class="acts"><button type="button" onclick={showAgain} aria-disabled={view.busy ? 'true' : undefined}>Show dismissed notices</button></div>
 		</Card>
 		<p class="txt">Database backups and their schedules are on each database's Backups tab. <a href="/databases">Go to Databases</a></p>

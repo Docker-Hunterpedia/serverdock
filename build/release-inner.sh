@@ -50,7 +50,7 @@ for arch in amd64 arm64; do
 	GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -mod=readonly -trimpath \
 		-ldflags "-s -w -X main.version=$VERSION_STAMP -X main.floor=$FLOOR" \
 		-o "$DIST/serverdock-agent-linux-$arch" ./cmd/serverdock-agent
-	GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -mod=readonly -tags spa -trimpath \
+	GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build -mod=readonly -tags spa,nobadger,nomysql,nopgx -trimpath \
 		-ldflags "-s -w -X main.version=$VERSION_STAMP -X main.floor=$FLOOR" \
 		-o "$DIST/serverdock-linux-$arch" ./cmd/serverdock
 done

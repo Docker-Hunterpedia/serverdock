@@ -1,13 +1,10 @@
 name: ci
 on:
   push:
-    # release/** also runs the Docker RC job (integration-rc below).
     branches: [main, "release/**"]
   pull_request:
-    # ready_for_review is not in the default set; it starts the bench when a draft is marked ready.
-    types: [opened, synchronize, reopened, ready_for_review]
   schedule:
-    - cron: "17 3 * * *" # nightly full bench on main, amd64 + arm64
+    - cron: "17 3 * * *" # the nightly full run on main, amd64 + arm64
   workflow_dispatch:
 
 permissions:
@@ -21,20 +18,82 @@ concurrency:
 env:
   GOVULNCHECK_VERSION: v1.10.0
 
-# Scope: each job runs only for the work it checks (the `changes` job decides, with
-# .github/scripts/ci-scope.sh and bench-needed.sh):
-#   go    Go, module, workflow, CI-script or bench files, or a repo file a Go test
-#         reads (docs/security.md, docs/api/): lint-test, build, integration.
-#   web   web/ or docs/api/, or anything that sets go: web, e2e-ui, e2e-docker.
-#   bench bench-needed.sh: bench, and integration together with go.
-# Docs, Markdown and site/-only changes run none of them; the required checks pass
-# as skipped (lint-test) or as a no-op (build, bench-gate), never by being absent.
-# Pushes to main use the same scope (the diff from the previous main). The nightly
-# schedule and workflow_dispatch run everything. On a PR, the label `ci:full` runs
-# everything: add it, then push or re-run the workflow.
+# Two kinds of run; the `changes` job decides.
+#   short  pull requests and pushes to main: lint, go-test (without -race), lint-test and web.
+#          Each runs only for a change it checks (.github/scripts/ci-scope.sh):
+#            go   Go, module, workflow, CI-script or bench files, or a repo file a Go test reads
+#            web  web/ or docs/api/, or anything that sets go
+#          Docs, Markdown and site/-only changes set neither: lint-test is skipped.
+#          No browser test, no build and no bench: build and bench-gate are required checks, so they
+#          still report, in a few seconds.
+#   full   every job: the nightly schedule, workflow_dispatch, a push to release/**, and a pull request
+#          with the label `ci:full` (add it, then push or re-run the workflow).
+# Required checks: lint-test, build (amd64), build (arm64), bench-gate.
 
 jobs:
+  # The required check: green only when the static checks and every part of the Go tests are.
   lint-test:
+    needs: [changes, lint, go-test]
+    if: always() && needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: lint and all parts of go-test succeeded
+        env:
+          LINT: ${{ needs.lint.result }}
+          GO_TEST: ${{ needs.go-test.result }}
+        run: |
+          echo "lint: $LINT, go-test: $GO_TEST"
+          test "$LINT" = success && test "$GO_TEST" = success
+
+  # The Go tests in parts that run at the same time. A short run has three parts, without -race. A full run
+  # has six, with -race. "rest" is every package no other part names, so a new one is never forgotten.
+  go-test:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ needs.changes.outputs.full == 'true' && 35 || 15 }} # a pull request never waits longer
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["deploy","cmd","heavy","state","rest","testhooks"]' || '["deploy","cmd","rest"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # internal/deploy and cmd/serverdock are too long for one process each: split-tests.sh runs them in
+      # parts at the same time and checks that every test gave a result. testhooks: the tag build with the
+      # lock-order checker, over the whole package, so any lock taken out of order fails the run (TestMain).
+      - name: go test (${{ matrix.part }})
+        env:
+          PART: ${{ matrix.part }}
+          FULL: ${{ needs.changes.outputs.full }}
+        run: |
+          set -euo pipefail
+          race=() split=()
+          if [ "$FULL" = true ]; then race=(-race); else split=(--no-race); fi
+          case "$PART" in
+          deploy) .github/scripts/split-tests.sh "${split[@]}" ./internal/deploy 4 ;;
+          cmd) .github/scripts/split-tests.sh "${split[@]}" ./cmd/serverdock 4 ;;
+          heavy) go test -race -timeout 20m ./internal/api ./internal/auth ./internal/backup ./internal/jobs ;;
+          state) go test -race -timeout 20m ./internal/store ./internal/shield ./internal/actions ./internal/alerts ./internal/dockerview ;;
+          rest)
+            # A full run has parts of their own for more packages than deploy and cmd.
+            apart=deploy
+            [ "$FULL" != true ] || apart='deploy|api|auth|backup|jobs|store|shield|actions|alerts|dockerview'
+            all=$(go list ./...)
+            mapfile -t pkgs < <(grep -vE "^[^/]+/[^/]+/[^/]+/(internal/($apart)|cmd/serverdock)\$" <<<"$all")
+            go test "${race[@]}" -timeout 20m "${pkgs[@]}"
+            ;;
+          testhooks)
+            .github/scripts/split-tests.sh ./internal/deploy 4 testhooks
+            go test -race -tags testhooks -count=1 -timeout 20m ./internal/agentops
+            ;;
+          *) echo "unknown part $PART"; exit 1 ;;
+          esac
+
+  lint:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
@@ -46,6 +105,9 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
+      - run: go vet -tags integration ./... # the Docker tests compile, also when none of them runs for a change
+      - name: every Docker integration test is run by a job
+        run: .github/scripts/integration-covered.sh
       - name: workflows, actionlint (pinned release, checked by SHA-256) and the SHA-pin check
         # actionlint runs here only and is never part of the module. The ignores are two shellcheck notes about
         # older scripts in this file (an unused loop variable, separate redirects); new scripts must be clean.
@@ -65,22 +127,15 @@ jobs:
         env:
           SERVERDOCK_SCRIPT_TOOLS: "1"
         run: go test -count=1 -v -run 'TestScriptsAre|TestScriptsPass|TestDockerKey|TestScriptStamped|TestScriptRefusesUnstamped|TestWrapperTemplate|TestWrapperUsesNoTmpfs|TestWrapperVerifies|TestScriptCurl' ./cmd/serverdock
-      - name: bench trigger and CI scope script tests, and the govulncheck filter (./... skips .github)
+      - name: CI script tests, and the govulncheck filter (./... skips .github)
         run: |
           go vet ./.github/scripts/vulnfilter
           go test -count=1 ./.github/scripts/vulnfilter
-          .github/scripts/bench-needed_test.sh
           .github/scripts/ci-scope_test.sh
-          .github/scripts/docker-rc-needed_test.sh
           .github/scripts/binary-size_test.sh
           .github/scripts/agent-legs_test.sh
-      # internal/deploy alone takes 330 to 600 s under -race on a runner (874 tests, none slow, no hang: plan 0019 added
-      # about 40 s), so the 10 min default of go test is too close; the integration steps use 20 min for the same reason.
-      - run: go test -race -timeout 20m ./...
-      - name: test hooks and the lock-order checker (the tag build that only internal/testbin and this step use)
-        # The whole package, so the checker sees every runner, resync, watcher and
-        # delete test: any lock taken out of order fails the run (TestMain).
-        run: go test -race -tags testhooks -count=1 -timeout 20m ./internal/deploy ./internal/agentops
+          .github/scripts/split-tests_test.sh
+          .github/scripts/busy-port-rerun_test.sh
       - name: govulncheck, with the narrow accepted list (.github/vuln-accepted.json, maintainer accepted 2026-12-11)
         # JSON mode exits 0 with findings, so the filter decides: it fails on any called finding that is not
         # accepted, on a stale, fixed or expired entry, and on an empty stream; pipefail catches a failed scan.
@@ -91,11 +146,10 @@ jobs:
 
   # build/install.sh and the root wrapper run in real Debian and Ubuntu containers (plan 0009 step 7),
   # against a local HTTPS release server with throwaway test keys, a stub systemctl and a stub binary. The
-  # tests are off unless SERVERDOCK_CONTAINER_TESTS is set. Not a required check until the maintainer
-  # makes it one (a new job leaves branch protection unchanged).
+  # tests are off unless SERVERDOCK_CONTAINER_TESTS is set. Full runs only; not a required check.
   install-scripts:
     needs: changes
-    if: needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -134,7 +188,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - name: svelte-check
         run: npm run check
-      - name: type-check the screenshot capture (mocked API answers against api-types.ts)
+      - name: type-check the browser tests' seed data (mocked API answers against api-types.ts)
         run: npm run check:e2e
       - name: build, gzip and check the 250 KB JavaScript budget
         run: npm run build
@@ -149,7 +203,7 @@ jobs:
         run: npm audit --audit-level=high
       - name: report sizes
         run: |
-          js=$(find build -name '*.js' -exec gzip -9 -c {} + | wc -c)
+          js=$(find build -name '*.js.gz' -exec cat {} + | wc -c)
           echo "web build: JavaScript gzip-9 total $js bytes" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -158,26 +212,23 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Playwright + axe against the real binary (-tags spa) on high ports with a temp
+  # Full runs only. Playwright + axe against the real binary (-tags spa) on high ports with a temp
   # data directory: the A5 projects (desktop, phone, 320 px, 200% zoom, dark,
   # reduced motion, forced colours, WebKit). Zero axe violations, no CSP violations.
-  # Three jobs: the UI projects in three shards (no Docker needed), the real-Docker
+  # Three jobs: the UI projects in six shards (no Docker needed), the real-Docker
   # flows apart (a Docker network or container appearing changes the host's network
   # interfaces, and Chromium aborts every other test's in-flight requests when that
   # happens: net::ERR_NETWORK_CHANGED), and one small job that reads every report so
   # the flaky limit stays global.
   e2e-ui:
-    needs: web
+    needs: [changes, web]
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60 # the browser install can take 20+ min when the runner's apt mirror is slow (seen on
-    # 2026-12-02 and 2026-12-10). With three shards a shard grew to 22-24 min of tests (about 1250 each after the
-    # phase 1 specs), and a slow install then hit the old 40-min ceiling mid-run (PR #63). With the phase 2 specs a
-    # shard of four is about 27 min again (PR #77: an 18-min install plus 26.7 min of tests, every one passed, was
-    # cut off at 45), so 60 leaves room for that plus a slow install.
+    timeout-minutes: 60 # the browser install can take 20+ min when the runner's apt mirror is slow; a shard is about 25 to 35 min
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -194,9 +245,12 @@ jobs:
           path: web/build
       - name: build the binary with the app embedded
         run: |
-          CGO_ENABLED=0 go build -tags spa -trimpath -o bin/serverdock ./cmd/serverdock
+          CGO_ENABLED=0 go build -tags spa,nobadger,nomysql,nopgx -trimpath -o bin/serverdock ./cmd/serverdock
           bin/serverdock version | tee /dev/stderr | grep -q ' ui=spa$'
       - run: npm ci --ignore-scripts
+        working-directory: web
+      - name: write SvelteKit's tsconfig (npm ci --ignore-scripts does not), which the terminal proof's build reads
+        run: npx svelte-kit sync
         working-directory: web
       - name: install the browsers
         # One plain install: a retry cannot help against a slow apt mirror (the first
@@ -205,12 +259,12 @@ jobs:
         # fails instead of hanging.
         run: |
           printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
-          npx playwright install --with-deps chromium webkit
+          npx playwright install --with-deps chromium webkit firefox
         working-directory: web
-      - name: playwright (UI projects, one shard of 4)
+      - name: playwright (UI projects, one shard of 6)
         env:
           SHARD: ${{ matrix.shard }}
-        run: E2E_SET=ui E2E_REPORT="ui-$SHARD" npx playwright test --shard="$SHARD/4"
+        run: E2E_SET=ui E2E_REPORT="ui-$SHARD" npx playwright test --shard="$SHARD/6"
         working-directory: web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -230,9 +284,10 @@ jobs:
           retention-days: 7
 
   e2e-docker:
-    needs: web
+    needs: [changes, web]
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15 # takes about 8 min in CI: about 1.9x
+    timeout-minutes: 25 # about 8 min, and up to 9 more when the apt mirror is slow (seen once: the browser install took 8m22s and the job was cut off at 15)
     env:
       # registry:2, pinned by digest (the same multi-arch index as the integration job).
       REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
@@ -254,7 +309,7 @@ jobs:
           path: web/build
       - name: build the binary with the app embedded
         run: |
-          CGO_ENABLED=0 go build -tags spa -trimpath -o bin/serverdock ./cmd/serverdock
+          CGO_ENABLED=0 go build -tags spa,nobadger,nomysql,nopgx -trimpath -o bin/serverdock ./cmd/serverdock
           bin/serverdock version | tee /dev/stderr | grep -q ' ui=spa$'
       - run: npm ci --ignore-scripts
         working-directory: web
@@ -305,10 +360,9 @@ jobs:
         run: docker logs sd-registry || true
 
   # Reads every shard's report once, so "more than 3 flaky tests" counts the whole run.
-  # When the scope has no web work, e2e-ui and e2e-docker are skipped and this job passes.
   e2e:
     needs: [changes, e2e-ui, e2e-docker]
-    if: always()
+    if: always() && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -348,153 +402,6 @@ jobs:
         run: node e2e/flaky-report.mjs
         working-directory: web
 
-  # Screenshots of the real dashboard for the public website (plan 0014, Revision 3). Two jobs, so the
-  # fast path never waits for the `web` job. `screens-hash` compares the hash of the inputs with the
-  # committed manifest in seconds. `screens-capture` runs only when the set is stale, or on a push to
-  # main that may have changed a view (bench-relevant, screenshots or openapi.json), or nightly: it
-  # captures into a scratch folder, compares bytes with the committed files and uploads the refresh
-  # artifact `site-screens` (changed files plus the manifest). Nothing is ever pushed from CI; the
-  # refresh procedure is in CONTRIBUTING.md. WARNING WEEK: continue-on-error, not a required check.
-  # Once main shows the same bytes for an unchanged hash for a clean week, remove continue-on-error
-  # from BOTH `screens-capture` and `screens` (the aggregator below), and the maintainer makes the job
-  # `screens` required. Require `screens`, not `screens-capture`: a required job that is skipped counts
-  # as passing, and screens-capture is skipped on the fast path and whenever `web` or `screens-hash`
-  # fails. `screens` always runs and fails in those cases.
-  screens-hash:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      stale: ${{ steps.state.outputs.stale }}
-      paths: ${{ steps.paths.outputs.paths }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: site/.nvmrc
-      - id: state
-        run: node site/scripts/screens.mjs state
-      - id: paths
-        # On a push: did the committed screenshots or the API description change? (verify them on main)
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          paths=false
-          if [ "$EVENT" = push ]; then
-            if [ "${BEFORE#0000000}" = "$BEFORE" ] && git fetch --no-tags --depth=1 origin "$BEFORE" 2>/dev/null; then
-              git diff --name-only "$BEFORE" HEAD | grep -Eq '^(site/public/screens/|docs/api/openapi\.json$)' && paths=true
-            else
-              paths=true
-            fi
-          fi
-          echo "paths=$paths" >> "$GITHUB_OUTPUT"
-
-  screens-capture:
-    needs: [changes, screens-hash, web]
-    if: >-
-      needs.screens-hash.outputs.stale == 'true' ||
-      needs.screens-hash.outputs.paths == 'true' ||
-      github.event_name == 'schedule' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.bench == 'true')
-    runs-on: ubuntu-latest
-    continue-on-error: true # warning week (plan 0014, Revision 3)
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    env:
-      ON_MAIN: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'schedule' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: ${{ !(github.event_name == 'push' || github.event_name == 'schedule') && 1 || 0 }} # main verifies the growth entry from history (0 = full; `cond && 0 || 1` is always 1, since 0 is falsy)
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: web/.nvmrc
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: web-build
-          path: web/build
-      - name: build the binary with the app embedded
-        run: |
-          CGO_ENABLED=0 go build -tags spa -trimpath -o bin/serverdock ./cmd/serverdock
-          bin/serverdock version | tee /dev/stderr | grep -q ' ui=spa$'
-      - run: npm ci --ignore-scripts
-        working-directory: web
-      - name: install Chromium
-        run: npx playwright install --with-deps chromium
-        working-directory: web
-      - name: capture the six views (dark and light) into a scratch folder
-        env:
-          SCREENS_OUT: ${{ runner.temp }}/screens-raw
-        run: npm run screens
-        working-directory: web
-      - name: compare with the committed set and write the refresh artifact
-        env:
-          RUN_ID: ${{ github.run_id }}
-          RAW: ${{ runner.temp }}/screens-raw
-          OUT: ${{ runner.temp }}/screens-out
-        run: |
-          set -eu
-          RUNNER_IMAGE="$(printf '%s-%s' "${ImageOS:-unknown}" "${ImageVersion:-unknown}" | tr -c 'A-Za-z0-9._ -' '_' | cut -c1-64)"
-          chromium_bin="$(cd web && node -e "import('@playwright/test').then((m) => console.log(m.chromium.executablePath()))")"
-          CHROMIUM="$("$chromium_bin" --version | tr -c 'A-Za-z0-9._ -' '_' | sed 's/[ _]*$//' | cut -c1-64)"
-          export RUNNER_IMAGE CHROMIUM
-          flags=""
-          [ "$ON_MAIN" = true ] && flags="--main"
-          status=0
-          node site/scripts/screens.mjs finish --raw "$RAW" --committed site/public/screens --out "$OUT" $flags || status=$?
-          if [ "$ON_MAIN" = true ]; then node site/scripts/screens.mjs verify-growth || status=$?; fi
-          exit "$status"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: site-screens
-          path: ${{ runner.temp }}/screens-out
-          if-no-files-found: ignore
-          retention-days: 7
-
-  # The one job to require: always runs, and fails when the hash job did not succeed, or the set is
-  # stale (or main needs verifying) and the capture did not succeed.
-  screens:
-    needs: [changes, screens-hash, screens-capture]
-    if: always()
-    runs-on: ubuntu-latest
-    continue-on-error: true # warning week, like screens-capture
-    timeout-minutes: 5
-    steps:
-      - name: the screenshots are fresh, or were captured and match
-        env:
-          HASH_RESULT: ${{ needs.screens-hash.result }}
-          CAPTURE_RESULT: ${{ needs.screens-capture.result }}
-          STALE: ${{ needs.screens-hash.outputs.stale }}
-          WEB: ${{ needs.changes.outputs.web }}
-          CHANGES_RESULT: ${{ needs.changes.result }}
-        run: |
-          [ "$CHANGES_RESULT" = success ] || { echo "changes job did not succeed"; exit 1; }
-          echo "screens-hash: $HASH_RESULT (stale: $STALE), screens-capture: $CAPTURE_RESULT"
-          [ "$HASH_RESULT" = success ] || { echo "the hash job did not succeed"; exit 1; }
-          case "$CAPTURE_RESULT" in
-            success) ;;
-            skipped)
-              if [ "$STALE" = true ] && [ "$WEB" = true ]; then
-                echo "the screenshots are stale and the capture did not run (did the web job fail?)"; exit 1
-              elif [ "$STALE" = true ]; then
-                # Stale on the base already: this change touches no screenshot input.
-                echo "::warning::the screenshots on the base branch are stale; refresh them (CONTRIBUTING.md). Not caused by this change."
-              fi ;;
-            *) echo "the capture job did not succeed"; exit 1 ;;
-          esac
-
   # Required as "build (amd64)" and "build (arm64)". A skipped matrix job reports one
   # unexpanded "build" check, so the job always runs when its inputs are ready and its
   # steps are a no-op without Go changes. It fails closed without a scope decision or
@@ -503,7 +410,7 @@ jobs:
   build:
     needs: [changes, lint-test, web]
     if: >-
-      !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.go != 'true' ||
+      !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.full != 'true' ||
       (needs.lint-test.result == 'success' && needs.web.result == 'success'))
     runs-on: ubuntu-latest
     strategy:
@@ -513,81 +420,80 @@ jobs:
       - name: the scope decision exists
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
-          GO: ${{ needs.changes.outputs.go }}
+          FULL: ${{ needs.changes.outputs.full }}
           WEB_RESULT: ${{ needs.web.result }}
         run: |
           [ "$CHANGES_RESULT" = success ] || { echo "changes job did not succeed"; exit 1; }
-          case "$GO" in
+          case "$FULL" in
             true) ;;
-            false) echo "no Go changes: build not needed" | tee -a "$GITHUB_STEP_SUMMARY" ;;
-            *) echo "changes job gave no go decision"; exit 1 ;;
+            false) echo "not built here: both binaries are built nightly, on release/** and with the label ci:full" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "changes job gave no decision"; exit 1 ;;
           esac
-          # web is not a required check: without Go changes this job stands in for it.
+          # web is not a required check: in a short run this job stands in for it.
           case "$WEB_RESULT" in
             success|skipped) ;;
             *) echo "web job: $WEB_RESULT"; exit 1 ;;
           esac
-      - if: needs.changes.outputs.go == 'true'
+      - if: needs.changes.outputs.full == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - if: needs.changes.outputs.go == 'true'
+      - if: needs.changes.outputs.full == 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - if: needs.changes.outputs.go == 'true'
+      - if: needs.changes.outputs.full == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-build
           path: web/build
-      - if: needs.changes.outputs.go == 'true'
+      - if: needs.changes.outputs.full == 'true'
         name: build
         env:
           CGO_ENABLED: "0"
           GOOS: linux
           GOARCH: ${{ matrix.goarch }}
-        run: go build -tags spa -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::8}" -o serverdock-linux-${{ matrix.goarch }} ./cmd/serverdock
-      - if: needs.changes.outputs.go == 'true'
+        run: go build -tags spa,nobadger,nomysql,nopgx -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::8}" -o serverdock-linux-${{ matrix.goarch }} ./cmd/serverdock
+      - if: needs.changes.outputs.full == 'true'
         name: assert the app is embedded (ui=spa)
         run: |
           f=serverdock-linux-${{ matrix.goarch }}
-          go version -m "$f" | grep -q -- '-tags=spa' || { echo "built without -tags spa"; exit 1; }
+          go version -m "$f" | grep -q -- '-tags=spa,nobadger,nomysql,nopgx$' || { echo "built without -tags spa,nobadger,nomysql,nopgx"; exit 1; }
           if [ "${{ matrix.goarch }}" = amd64 ]; then ./"$f" version | tee /dev/stderr | grep -q ' ui=spa$'; fi
-      - if: needs.changes.outputs.go == 'true'
+          go test -count=1 -tags spa,nobadger,nomysql,nopgx ./web
+          # The Go job has no web build, so this one skips itself there.
+          set -o pipefail; go test -count=1 -v -run '^TestBuiltSPAIsServedAndMeetsTheCSP$' ./internal/api | tee spa-test.log; grep -q -- '--- PASS: TestBuiltSPAIsServedAndMeetsTheCSP' spa-test.log
+      - if: needs.changes.outputs.full == 'true'
         name: report sizes
         run: |
           f=serverdock-linux-${{ matrix.goarch }}
           raw=$(stat -c %s "$f"); gz=$(gzip -9 -c "$f" | wc -c)
           echo "$f raw=$raw gzip9=$gz"
           echo "| $f | $raw | $gz |" >> "$GITHUB_STEP_SUMMARY"
-      - if: needs.changes.outputs.go == 'true' && matrix.goarch == 'amd64'
-        name: release binary size is within the ceiling (ADR 0029, 23 MB gzip -9)
-        run: .github/scripts/binary-size.sh serverdock-linux-amd64 | tee -a "$GITHUB_STEP_SUMMARY"
-      - if: needs.changes.outputs.go == 'true'
+      - if: needs.changes.outputs.full == 'true' && matrix.goarch == 'amd64'
+        name: release binary sizes are within their ceilings (ADR 0051, 28 MB gzip -9; the slim agent 4.45 MB)
+        shell: bash # with pipefail: without it, tee hides the check's result
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          .github/scripts/binary-size.sh serverdock-linux-amd64 | tee -a "$GITHUB_STEP_SUMMARY"
+          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_SHA::8} -X main.floor=0.1.0" -o "$RUNNER_TEMP/serverdock-agent" ./cmd/serverdock-agent
+          .github/scripts/binary-size.sh "$RUNNER_TEMP/serverdock-agent" agent | tee -a "$GITHUB_STEP_SUMMARY"
+      - if: needs.changes.outputs.full == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: serverdock-linux-${{ matrix.goarch }}
           path: serverdock-linux-${{ matrix.goarch }}
 
-  # Decides the scope for the whole workflow: go and web (.github/scripts/ci-scope.sh,
-  # see the top of this file), and whether the (slow) bench needs to run
-  # (.github/scripts/bench-needed.sh):
-  # only when Go code, module files, bench/web files, workflows or CI scripts
-  # changed. Docs-only and site/-only (the public website) changes skip it. A
-  # docs-only increment reuses a passing bench-gate of this workflow. The same
-  # decision gates the integration job. .github/workflows/site.yml still counts.
+  # Decides the kind of run and, for a short one, the scope (the top of this file).
   changes:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read # gh run list / view
       pull-requests: read # the ci:full label
     outputs:
-      bench: ${{ steps.diff.outputs.bench }}
-      reason: ${{ steps.diff.outputs.reason }}
+      full: ${{ steps.diff.outputs.full }}
       go: ${{ steps.diff.outputs.go }}
       web: ${{ steps.diff.outputs.web }}
       scope: ${{ steps.diff.outputs.scope }}
-      docker_rc: ${{ steps.diff.outputs.docker_rc }}
-      docker_rc_reason: ${{ steps.diff.outputs.docker_rc_reason }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -596,54 +502,120 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
-          ACTION: ${{ github.event.action }}
-          BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.event.after }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           SHA: ${{ github.sha }}
           PR: ${{ github.event.pull_request.number }}
           REF: ${{ github.ref }}
-          BASE_REF: ${{ github.base_ref }}
         run: |
           full=
-          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
-            full="scheduled or manual full run"
-          elif [ "$EVENT" = pull_request ]; then
+          case "$EVENT" in
+          schedule | workflow_dispatch) full="scheduled or manual run" ;;
+          push) case "$REF" in refs/heads/release/*) full="release branch" ;; esac ;;
+          pull_request)
             # Read the labels now (not from the event), so a re-run sees a label added later.
-            # If the lookup fails, run everything.
             if labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels?per_page=100" --jq '.[].name'); then
-              printf '%s\n' "$labels" | grep -qx 'ci:full' && full="label ci:full"
+              if grep -qx 'ci:full' <<<"$labels"; then full="label ci:full"; fi
             else
               full="could not read the PR labels: running everything"
             fi
-          fi
+            ;;
+          esac
           if [ -n "$full" ]; then
-            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
+            printf 'full=true\ngo=true\nweb=true\nscope=%s\n' "$full" >> "$GITHUB_OUTPUT"
           else
-            .github/scripts/bench-needed.sh
+            echo full=false >> "$GITHUB_OUTPUT"
             .github/scripts/ci-scope.sh
-            .github/scripts/docker-rc-needed.sh
           fi
-          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(full|go|web|scope)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
 
-  # Docker integration tests (-tags integration): the real Docker on the runner
-  # and a local registry:2 on loopback, with the test app image built from
-  # internal/agent/dockerapi/testdata/app and pushed to it. Runs when `changes`
-  # says code changed (the bench decision, and go), so a docs-only, web-only or
-  # site/-only PR skips it; a skipped job is not a failure. Not needed by the bench jobs.
-  integration:
-    needs: [changes]
-    if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
+  # The Compose suite against Docker (plan 0044 B): the Compose CLI reads every accepted case as
+  # ServerDock does, and six stacks applied by a real server have, by docker inspect, the command,
+  # variables, mounts, limits, user and health check of their file. The cases themselves and
+  # docs/compose-support.md are checked by go-test.
+  compose-suite:
+    needs: changes
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 50 # the integration go test has its own 20 min limit (internal/deploy takes 330 to 600 s under -race)
+    timeout-minutes: 20
+    env:
+      # registry:2, pinned by digest (the same multi-arch index as the integration job).
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: start a local registry on 127.0.0.1:5000 and push the test app image
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && break
+            [ "$i" = 30 ] && { echo "registry did not start"; docker logs sd-registry; exit 1; }
+            sleep 1
+          done
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: the same reading and the same effect, both checked to have run
+        run: |
+          set -euo pipefail
+          docker compose version
+          go test -tags integration -count=1 -timeout 12m -v -run '^TestIntegrationComposeSame(Reading|Effect)$' ./internal/compose ./cmd/serverdock 2>&1 | grep -v '^{' | tee compose.log
+          .github/scripts/pass-check.sh compose.log TestIntegrationComposeSameReading TestIntegrationComposeSameEffect
+
+  # Plan 0044, adoption with the real server: it is killed at the adoption's steps, and at every
+  # container start the old and the new app are checked not to run together. A job of its own:
+  # about 20 minutes, which the integration job has no room for.
+  integration-adopt:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      # registry:2, pinned by digest (the same multi-arch index as the integration job).
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: start a local registry on 127.0.0.1:5000 and push the test app image
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && break
+            [ "$i" = 30 ] && { echo "registry did not start"; docker logs sd-registry; exit 1; }
+            sleep 1
+          done
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: adoption with the real server, killed at its steps, checked to have run
+        run: |
+          set -euo pipefail
+          docker pull -q alpine
+          sudo chown "$(id -un)" /srv # the tests make the old app's folders there; ServerDock refuses one that every user can write to
+          go test -tags integration -count=1 -timeout 30m -v -run '^TestIntegrationAdopt(EndToEnd|AfterAStateRestore|KeepsTheOnlyCopy)$' ./cmd/serverdock 2>&1 | grep -v '^ *{' | tee adopt-e2e.log
+          .github/scripts/pass-check.sh adopt-e2e.log TestIntegrationAdoptEndToEnd TestIntegrationAdoptAfterAStateRestore TestIntegrationAdoptKeepsTheOnlyCopy
+
+  # The Docker integration tests of the packages (the real Docker on the runner and a local registry:2); the
+  # real-program suites are in `integration` below.
+  integration-packages:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55 # about 30 min with the Railpack step (2026-12-25); each go test has its own limit
     permissions:
       contents: read
     env:
       # registry:2, pinned by digest (the multi-arch index).
       REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
       SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
-      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
-      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
+      SD_IPV6_REQUIRED: "1" # plan 0043 E: a runner without IPv6 fails these tests, never skips them
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -672,13 +644,149 @@ jobs:
           fi
       - name: go test -race -tags integration
         # Only packages that have integration-tagged tests; add new ones here.
-        run: go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/deploy/... ./internal/build/...
+        # internal/deploy: its Docker tests alone, one after another; go-test (deploy) runs the others.
+        run: |
+          go test -race -tags integration -count=1 -timeout 20m -skip '^TestRealCancelledLoadStopsAndFreesSpace$' ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/uploads ./internal/siteops
+      - name: go test -race -tags integration, a cancelled load frees its space
+        # Alone: it measures the free space of the whole machine, and the packages above pull images at the same time.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestRealCancelledLoadStopsAndFreesSpace$' ./internal/build 2>&1 | grep -v '^{' | tee load-cancel.log
+          .github/scripts/pass-check.sh load-cancel.log TestRealCancelledLoadStopsAndFreesSpace
+      - name: go test -race -tags integration, uploads share nothing in the builder
+        # Plan 0044: by name, so that a test that was skipped or renamed fails the run.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 15m -v -run '^TestReal(BuildsOfTwoAppsShareNothing|UploadsNeverShareTheirFiles|UploadsShareNoCacheWithGitBuilds)$' ./internal/build 2>&1 | grep -v '^{' | tee uploads-share.log
+          # A cancelled Git build ends in the builder too; its repository is served by the test (testhooks).
+          go test -race -tags integration,testhooks -count=1 -timeout 10m -v -run '^TestReal(CancelledGitBuildStops|PreviewCachesAndSource|PreviewBuildsOnlyItsRefsCommit)$' ./internal/build 2>&1 | grep -v '^{' | tee -a uploads-share.log
+          .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds TestRealCancelledGitBuildStops TestRealPreviewCachesAndSource TestRealPreviewBuildsOnlyItsRefsCommit
+      - name: go test -race -tags integration, Railpack on the real BuildKit
+        # Plan 0045, 45-D: the pinned frontend and base images, from ghcr.io. About 500 MB are downloaded.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          go test -race -tags integration,testhooks -count=1 -timeout 20m -v -run '^TestRealRailpackNodeAndStatic$' ./internal/build 2>&1 | grep -v '^{' | tee railpack.log
+          .github/scripts/pass-check.sh railpack.log TestRealRailpackNodeAndStatic
+      - name: go test -race -tags integration, internal/deploy
+        # Also TestRealDeployFromAConfigFile (plan 0044): a deploy from serverdock.toml on the real
+        # BuildKit, with the profile loaded above.
+        if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
+        run: .github/scripts/split-tests.sh ./internal/deploy 0 integration
+      - name: adoption on real containers, checked to have run (plan 0044)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          sudo chown "$(id -un)" /srv # the tests make the old app's folders there; ServerDock refuses one that every user can write to
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAdopt' ./internal/adopt 2>&1 | grep -v '^{' | tee adopt.log
+          .github/scripts/pass-check.sh adopt.log TestIntegrationAdoptPlan TestIntegrationAdoptRead TestIntegrationAdoptRunAndKills
+      - name: app network isolation over IPv6, checked to have run (plan 0043)
+        # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          docker version
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAppNetworkIPv6(Isolation|RealDecision)$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6.log
+          .github/scripts/pass-check.sh ipv6.log TestIntegrationAppNetworkIPv6Isolation TestIntegrationAppNetworkIPv6RealDecision
+      - name: app network isolation over IPv6 on Docker 27 (plan 0043)
+        # The oldest Engine ServerDock makes IPv6 networks on, in a container of its own; only this test,
+        # which restarts that Docker once and probes again.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/dind27"; mkdir -p "$d"
+          docker run -d --privileged --name sd-dind27 -v "$d:/run/sd" -e DOCKER_TLS_CERTDIR= \
+            docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce dockerd -H unix:///run/sd/docker.sock >/dev/null
+          for i in $(seq 1 60); do
+            docker exec sd-dind27 docker -H unix:///run/sd/docker.sock version >/dev/null 2>&1 && break
+            [ "$i" = 60 ] && { echo "Docker 27 did not start"; docker logs sd-dind27; exit 1; }
+            sleep 1
+          done
+          sudo chmod 0666 "$d/docker.sock"
+          DOCKER_HOST="unix://$d/docker.sock" docker version
+          server=$(DOCKER_HOST="unix://$d/docker.sock" docker version --format '{{.Server.Version}}')
+          [[ "$server" == 27.* ]] || { echo "this is Docker $server, not 27"; exit 1; }
+          docker save "$SD_TEST_APP_IMAGE" | DOCKER_HOST="unix://$d/docker.sock" docker load
+          DOCKER_HOST="unix://$d/docker.sock" DOCKER_SOCK="$d/docker.sock" SD_IPV6_DOCKER_CONTAINER=sd-dind27 \
+            go test -race -tags integration -count=1 -timeout 5m -v -run '^TestIntegrationAppNetworkIPv6Isolation$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6-27.log
+          .github/scripts/pass-check.sh ipv6-27.log TestIntegrationAppNetworkIPv6Isolation
+          docker rm -f -v sd-dind27 >/dev/null
+      - name: registry log on failure
+        if: failure()
+        run: docker logs sd-registry || true
+
+  # The integration suites of the real program (-tags integration): the real Docker on the runner
+  # and a local registry:2 on loopback, with the test app image built from
+  # internal/agent/dockerapi/testdata/app and pushed to it. Full runs only, as every Docker suite.
+  integration:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # kill: the panel's own server is killed, a static site, the Docker restart. remote: enrolled servers and previews.
+        part: [kill, remote]
+    runs-on: ubuntu-latest
+    timeout-minutes: 65 # the packages' tests are in integration-packages; each go test has its own limit
+    permissions:
+      contents: read
+    env:
+      # registry:2, pinned by digest (the multi-arch index).
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      SD_IPV6_REQUIRED: "1" # plan 0043 E: a runner without IPv6 fails these tests, never skips them
+      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
+      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: start a local registry on 127.0.0.1:5000
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && exit 0
+            sleep 1
+          done
+          echo "registry did not start"; docker logs sd-registry; exit 1
+      - name: build and push the test app image
+        run: |
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: load the BuildKit AppArmor profile (what serverdock install does on Ubuntu 23.10 and later)
+        # The runners restrict unprivileged user namespaces; rootless BuildKit needs this profile (ADR 0021).
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo install -m 0644 internal/build/apparmor/serverdock-buildkit /etc/apparmor.d/serverdock-buildkit
+            sudo apparmor_parser -r /etc/apparmor.d/serverdock-buildkit
+          fi
+      # TestKillNinePublicPorts runs a real Postgres: pinned, as in integration-db.
+      - name: pull the pinned Postgres image
+        if: ${{ !cancelled() && matrix.part == 'kill' }}
+        run: |
+          set -euo pipefail
+          docker pull -q postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+          docker tag postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94 postgres:17.6-alpine
       - name: go test -race -tags integration, the kill -9 suite (plan 0004 step 10)
+        if: ${{ !cancelled() && matrix.part == 'kill' }}
         # The real binary (built with the test hooks by internal/testbin) is killed with
         # SIGKILL at every blue-green and stop-first stage and started again; -v prints
         # the OUTAGE lines (SIGKILL to the first 2xx).
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
+      - name: a static site built from a repository folder, checked to have run (plan 0043)
+        if: ${{ !cancelled() && matrix.part == 'kill' }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 15m -v -run '^TestStaticSiteFromARepository$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee static.log
+          .github/scripts/pass-check.sh static.log TestStaticSiteFromARepository
       - name: start a TLS registry on the Docker bridge for the remote-agent tests
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
         # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
         # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
         # for Docker, and nothing from the key directory is printed or uploaded (plan 0036 D10).
@@ -704,6 +812,7 @@ jobs:
           docker push "$gw:5443/sd-testapp:1" >/dev/null
           echo "SD_TEST_REMOTE_APP_IMAGE=$gw:5443/sd-testapp:1" >>"$GITHUB_ENV"
       - name: Pebble for the remote-agent tests (the pinned images; certificates and binaries taken out of them)
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
         run: |
           docker pull "$PEBBLE_IMAGE"
           docker pull "$CHALLTESTSRV_IMAGE"
@@ -721,7 +830,16 @@ jobs:
           echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
           echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
           echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
+      - name: a preview of a branch from its event to its removal, checked to have run (plan 0045)
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
+        # Pebble (above) issues the previews' certificates; the second run uses the remote-agent rig.
+        run: |
+          set -euo pipefail
+          SD_PEBBLE_REQUIRED=1 PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 \
+            go test -race -tags integration -count=1 -timeout 25m -v -run '^TestPreview(OfABranch|OnAnEnrolledServer)$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee preview.log
+          .github/scripts/pass-check.sh preview.log TestPreviewOfABranch TestPreviewOnAnEnrolledServer
       - name: the M10b remote integration tests (plan 0036)
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
         # -v prints the PASS lines the next step checks. No test-hook variable is set here: the tests pass
         # each hook only to the child that needs it (plan 0036 D1).
         env:
@@ -731,21 +849,59 @@ jobs:
           PEBBLE_WFE_NONCEREJECT: "0"
         run: |
           go test -race -tags integration -count=1 -timeout 25m -v \
-            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp)$' \
+            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp|RemoteVolumes)$' \
             ./cmd/serverdock 2>&1 | grep -v '^{' | tee m10b.log
           exit "${PIPESTATUS[0]}"
       - name: the M10b tests passed (not skipped)
-        if: always()
-        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp
+        if: always() && matrix.part == 'remote'
+        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp TestIntegrationRemoteVolumes
       - name: upload the M10b log
-        if: always()
+        if: always() && matrix.part == 'remote'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: m10b-log
           path: m10b.log
           if-no-files-found: ignore
           retention-days: 14
+      - name: the certificate renewal and re-key tests (plan 0046)
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
+        # The same prerequisites as the M10b tests, and the same rule: a test that is skipped fails the job.
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+        run: |
+          go test -race -tags integration -count=1 -timeout 20m -v \
+            -run '^TestIntegration(AgentRenews|RenewKillNine|RenewHubRestored|TwoAgentsOneIdentity|RekeyResumeRealProgram)$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee renewal.log
+          status="${PIPESTATUS[0]}"
+          .github/scripts/pass-check.sh renewal.log TestIntegrationAgentRenews TestIntegrationRenewKillNine TestIntegrationRenewHubRestored TestIntegrationTwoAgentsOneIdentity TestIntegrationRekeyResumeRealProgram
+          exit "$status"
+      - name: upload the renewal log
+        if: always() && matrix.part == 'remote'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renewal-log
+          path: renewal.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: an own certificate on an enrolled server (plan 0046)
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
+        # The same prerequisites as the M10b tests, and the same rule: a test that is skipped fails the job.
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+        run: |
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationRemoteOwnCertificate$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee owncert.log
+          status="${PIPESTATUS[0]}"
+          .github/scripts/pass-check.sh owncert.log TestIntegrationRemoteOwnCertificate
+          exit "$status"
       - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
+        if: ${{ !cancelled() && matrix.part == 'kill' }}
         # Last, and alone: it restarts the daemon (and so stops the registry).
         env:
           SD_TEST_DOCKER_RESTART: "1"
@@ -754,6 +910,123 @@ jobs:
         if: failure()
         run: docker logs sd-registry || true
 
+  # The tests against the real images of the databases and of the tunnel (plans 0041 and 0042): the health and
+  # password ops, the dump commands, the tunnel's container. They skip where an image is missing, so this job pulls
+  # each one by digest and fails when a test was skipped. Beside `integration`, so it adds no waiting.
+  # Keep the versions in step with internal/databases and internal/tunnel: another version fails as a skip.
+  integration-db:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    # Its steps' own -timeout add up to 65 minutes: the job must outlast them, so that
+    # a test that hangs is named by go test and not lost when the job is cut.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    env:
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: pull the pinned images
+        run: |
+          set -euo pipefail
+          while read -r image digest; do
+            docker pull -q "${image%:*}@$digest"
+            docker tag "${image%:*}@$digest" "$image"
+          done <<'IMAGES'
+          postgres:17.6-alpine sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+          mysql:8.4.6 sha256:869218921e61d6c3c89820955d63cca42971f0e3e6c1e2792247bbd944ebc6e9
+          redis:7.4.5-alpine sha256:bb186d083732f669da90be8b0f975a37812b15e913465bb14d845db72a4e3e08
+          mongo:8.0.40 sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+          clickhouse/clickhouse-server:26.8.73-alpine sha256:5552f1ac43dc172821bcf083ba1f13f368b8c318920a43b0d10ce68b8b08be69
+          cloudflare/cloudflared:pinned sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+          busybox:1 sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5
+          postgres:18.7-alpine sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+          mysql:9.7 sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
+          mysql:9.7.4 sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
+          redis:8.8.6-alpine sha256:4b830f6ad71812b89ad3b7763b41db50258020b466deed3be33cfd60b40a0180
+          IMAGES
+      - name: the test app in a local registry on 127.0.0.1:5000
+        run: |
+          set -euo pipefail
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:5000/v2/ >/dev/null
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: go test -race -tags integration, with the real images
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 20m -v ./internal/localops ./internal/tunnel 2>&1 | grep -v '^{' | tee db.log
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationDumpScripts$' ./internal/backup 2>&1 | grep -v '^{' | tee -a db.log
+          go test -race -tags integration -count=1 -timeout 15m -v -run '^TestIntegration' ./internal/databases 2>&1 | grep -v '^{' | tee -a db.log
+          mapfile -t names < <(grep -hoE '^func TestIntegration[A-Za-z0-9_]+' internal/localops/*_integration_test.go internal/databases/*_integration_test.go | awk '{print $2}')
+          .github/scripts/pass-check.sh db.log TestIntegrationDumpScripts "${names[@]}"
+      - name: go test -race -tags integration, MongoDB, ClickHouse and PgBouncer end to end, and a preview's copy of data
+        if: ${{ !cancelled() }}
+        env:
+          SD_TEST_DATABASES: "1"
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 20m -v -run '^TestIntegration(DocumentAndColumnDatabases|Pooler|DatabaseAccessFromOutside|PreviewDatabaseCopy|PreviewRedisCopy|PreviewMongoCopy)$' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee e2e.log
+          .github/scripts/pass-check.sh e2e.log TestIntegrationDocumentAndColumnDatabases TestIntegrationPooler TestIntegrationDatabaseAccessFromOutside TestIntegrationPreviewDatabaseCopy TestIntegrationPreviewRedisCopy TestIntegrationPreviewMongoCopy
+
+  # Major-version upgrades of databases, end to end: the built binary, both versions' real images, kill -9 at
+  # every step (plan 0042, D). Its own job: it takes about half an hour, and runs as root, as some failures are
+  # made with a small filesystem mounted over a volume.
+  integration-db-upgrades:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: pull the pinned images
+        run: |
+          set -euo pipefail
+          while read -r image digest; do
+            docker pull -q "${image%:*}@$digest"
+            docker tag "${image%:*}@$digest" "$image"
+          done <<'IMAGES'
+          postgres:17.6-alpine sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+          postgres:18.7-alpine sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+          mysql:8.4.6 sha256:869218921e61d6c3c89820955d63cca42971f0e3e6c1e2792247bbd944ebc6e9
+          mysql:9.7.4 sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
+          redis:7.4.5-alpine sha256:bb186d083732f669da90be8b0f975a37812b15e913465bb14d845db72a4e3e08
+          redis:8.8.6-alpine sha256:4b830f6ad71812b89ad3b7763b41db50258020b466deed3be33cfd60b40a0180
+          IMAGES
+      - name: go test -tags integration, the upgrades
+        env:
+          SD_TEST_UPGRADES: "1"
+        run: |
+          set -euo pipefail
+          mapfile -t names < <(grep -hoE '^func TestIntegrationUpgrade[A-Za-z0-9_]+' cmd/serverdock/*_integration_test.go | awk '{print $2}')
+          # One process per test, so a failure shows early. They take 1 to 5 minutes each,
+          # about 17 minutes together. As root, because one mounts a small disk. The sudo of
+          # ubuntu-26.04 ignores -E, so what the tests need is passed by name; they build the
+          # program themselves, as root in a checkout of another user, so without VCS stamping.
+          failed=0
+          root="sudo env PATH=$PATH SD_TEST_UPGRADES=$SD_TEST_UPGRADES GOFLAGS=-buildvcs=false"
+          # root has no build cache yet: fill it here, not inside the first test's time limit.
+          $root CGO_ENABLED=0 "$(command -v go)" build -trimpath -tags testhooks,nobadger,nomysql,nopgx -o /dev/null ./cmd/serverdock
+          for name in "${names[@]}"; do
+            go test -tags integration -count=1 -timeout 12m -v -exec "$root" -run "^$name\$" ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee -a upgrades.log || failed=1
+          done
+          .github/scripts/pass-check.sh upgrades.log "${names[@]}"
+          exit "$failed"
+
   # The Docker RC leg (plan 0005 step 12): the integration tests again, against the newest
   # Engine on Docker's `test` apt channel (usually a release candidate), so a Docker change
   # that breaks ServerDock shows up before it is released. It is its own job, not a second
@@ -761,14 +1034,15 @@ jobs:
   # the maintainer requires; this one is NEVER required. `continue-on-error` keeps a red RC
   # from failing the workflow run: at each release the maintainer reads this job's summary,
   # and the RC must be green or have a written note naming the Docker bug (CONTRIBUTING.md,
-  # "Release checklist"). It runs on the nightly schedule, on release branches (a push to
-  # release/** or a PR into one), and on PRs that change internal/agent/dockerapi,
-  # internal/agentops or this workflow (.github/scripts/docker-rc-needed.sh decides).
+  # "Release checklist"). It runs in full runs only.
   # KEEP THE STEPS FROM "start a local registry" ON IN STEP WITH `integration` ABOVE (the M10b steps too).
+  # One exception (plan 0046 E6): "the certificate renewal and re-key tests" and the upload of its log run
+  # in `integration` only; they test ServerDock's own programs, not the Docker Engine.
+  # So does the Docker 27 IPv6 step (plan 0043): it brings its own Engine.
   # Rule 11 (never pull_request_target) applies: nothing here sees a secret.
   integration-rc:
     needs: [changes]
-    if: needs.changes.outputs.docker_rc == 'true' && needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     continue-on-error: true # never a required check, and a red RC does not fail the run
@@ -778,6 +1052,7 @@ jobs:
       # registry:2, pinned by digest (the same multi-arch index as the integration job).
       REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
       SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      SD_IPV6_REQUIRED: "1" # plan 0043 E: a runner without IPv6 fails these tests, never skips them
       PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
       CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
       # Docker's apt signing key ("Docker Release (CE deb) <docker@docker.com>"). The key
@@ -882,9 +1157,176 @@ jobs:
       - name: go test -race -tags integration
         # integration_m3b_test.go and its record tests are in these packages: the first RC run
         # records what the newest engine does (plan 0005 Revision 3).
-        run: go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/deploy/... ./internal/build/...
+        run: |
+          go test -race -tags integration -count=1 -timeout 20m -skip '^TestRealCancelledLoadStopsAndFreesSpace$' ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/uploads ./internal/siteops
+      - name: go test -race -tags integration, a cancelled load frees its space
+        # Alone: it measures the free space of the whole machine, and the packages above pull images at the same time.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestRealCancelledLoadStopsAndFreesSpace$' ./internal/build 2>&1 | grep -v '^{' | tee load-cancel.log
+          .github/scripts/pass-check.sh load-cancel.log TestRealCancelledLoadStopsAndFreesSpace
+      - name: go test -race -tags integration, uploads share nothing in the builder
+        # Plan 0044: by name, so that a test that was skipped or renamed fails the run.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 15m -v -run '^TestReal(BuildsOfTwoAppsShareNothing|UploadsNeverShareTheirFiles|UploadsShareNoCacheWithGitBuilds)$' ./internal/build 2>&1 | grep -v '^{' | tee uploads-share.log
+          # A cancelled Git build ends in the builder too; its repository is served by the test (testhooks).
+          go test -race -tags integration,testhooks -count=1 -timeout 10m -v -run '^TestReal(CancelledGitBuildStops|PreviewCachesAndSource|PreviewBuildsOnlyItsRefsCommit)$' ./internal/build 2>&1 | grep -v '^{' | tee -a uploads-share.log
+          .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds TestRealCancelledGitBuildStops TestRealPreviewCachesAndSource TestRealPreviewBuildsOnlyItsRefsCommit
+      - name: go test -race -tags integration, internal/deploy
+        if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
+        run: .github/scripts/split-tests.sh ./internal/deploy 0 integration
+      - name: app network isolation over IPv6, checked to have run (plan 0043)
+        # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          docker version
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAppNetworkIPv6(Isolation|RealDecision)$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6.log
+          .github/scripts/pass-check.sh ipv6.log TestIntegrationAppNetworkIPv6Isolation TestIntegrationAppNetworkIPv6RealDecision
+      # TestKillNinePublicPorts runs a real Postgres: pinned, as in integration-db.
+      - name: pull the pinned Postgres image
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          docker pull -q postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+          docker tag postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94 postgres:17.6-alpine
       - name: go test -race -tags integration, the kill -9 suite
+        if: ${{ !cancelled() }}
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
+      - name: start a TLS registry on the Docker bridge for the remote-agent tests
+        if: ${{ !cancelled() }}
+        # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
+        # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
+        # for Docker, and nothing from the key directory is printed or uploaded (plan 0036 D10).
+        run: |
+          set -euo pipefail
+          gw=$(docker network inspect bridge --format '{{ (index .IPAM.Config 0).Gateway }}')
+          d=$(mktemp -d "$RUNNER_TEMP/m10b-ca.XXXXXX")
+          chmod 0700 "$d"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/ca.key" -out "$d/ca.crt" -days 2 -subj "/CN=m10b test CA" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -keyout "$d/reg.key" -out "$d/reg.csr" -subj "/CN=m10b test registry" >/dev/null 2>&1
+          printf 'subjectAltName=IP:%s\nbasicConstraints=CA:FALSE\n' "$gw" >"$d/ext.cnf"
+          openssl x509 -req -in "$d/reg.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -out "$d/reg.crt" -days 2 -extfile "$d/ext.cnf" >/dev/null 2>&1
+          rm -f "$d/ca.key"
+          sudo install -D -m 0644 "$d/ca.crt" "/etc/docker/certs.d/$gw:5443/ca.crt"
+          docker run -d --name sd-registry-tls -p "$gw:5443:5000" -v "$d:/certs:ro" \
+            -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/reg.crt -e REGISTRY_HTTP_TLS_KEY=/certs/reg.key "$REGISTRY_IMAGE" >/dev/null
+          for i in $(seq 1 30); do
+            curl -fsS --cacert "$d/ca.crt" "https://$gw:5443/v2/" >/dev/null 2>&1 && break
+            [ "$i" = 30 ] && { echo "the TLS registry did not start"; docker logs sd-registry-tls; exit 1; }
+            sleep 1
+          done
+          docker tag "$SD_TEST_APP_IMAGE" "$gw:5443/sd-testapp:1"
+          docker push "$gw:5443/sd-testapp:1" >/dev/null
+          echo "SD_TEST_REMOTE_APP_IMAGE=$gw:5443/sd-testapp:1" >>"$GITHUB_ENV"
+      - name: Pebble for the remote-agent tests (the pinned images; certificates and binaries taken out of them)
+        if: ${{ !cancelled() }}
+        run: |
+          docker pull "$PEBBLE_IMAGE"
+          docker pull "$CHALLTESTSRV_IMAGE"
+          certs="$RUNNER_TEMP/pebble-certs"; bins="$RUNNER_TEMP/pebble-bin"
+          mkdir -p "$certs" "$bins"
+          id=$(docker create "$PEBBLE_IMAGE")
+          docker cp "$id:/test/certs/localhost/cert.pem" "$certs/cert.pem"
+          docker cp "$id:/test/certs/localhost/key.pem" "$certs/key.pem"
+          docker cp "$id:/test/certs/pebble.minica.pem" "$certs/pebble.minica.pem"
+          docker cp "$id:/app" "$bins/pebble"
+          docker rm "$id"
+          id=$(docker create "$CHALLTESTSRV_IMAGE")
+          docker cp "$id:/app" "$bins/challtestsrv"
+          docker rm "$id"
+          echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
+          echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
+          echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
+      - name: the M10b remote integration tests (plan 0036)
+        if: ${{ !cancelled() }}
+        # -v prints the PASS lines the next step checks. No test-hook variable is set here: the tests pass
+        # each hook only to the child that needs it (plan 0036 D1).
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+        run: |
+          go test -race -tags integration -count=1 -timeout 25m -v \
+            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp|RemoteVolumes)$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee m10b.log
+          exit "${PIPESTATUS[0]}"
+      - name: the M10b tests passed (not skipped)
+        if: always()
+        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp TestIntegrationRemoteVolumes
+      - name: upload the M10b log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: m10b-log
+          path: m10b.log
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
+        if: ${{ !cancelled() }}
+        # Last, and alone: it restarts the daemon (and so stops the registry).
+        env:
+          SD_TEST_DOCKER_RESTART: "1"
+        run: go test -race -tags integration -count=1 -v -run 'TestDaemonRestartKeepsRoutesCorrect' ./internal/deploy
+      - name: result in the summary
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          echo "**Docker RC leg on ${RC_VERSION:-(engine not installed)}: $JOB_STATUS.** Not a required check; at a release it must be green or have a written Docker-bug note." >> "$GITHUB_STEP_SUMMARY"
+      - name: registry log on failure
+        if: failure()
+        run: docker logs sd-registry || true
+
+  # Plan 0046 A: the kill tests of moving an app between servers, in two jobs side by side: each
+  # case has its own ServerDock and agents and takes a minute or two. One Docker daemon, as the
+  # other remote-agent suites.
+  integration-moves-kill:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        # The steps of a move take 26 minutes, the other three tests 9.
+        part: [steps, others]
+    permissions:
+      contents: read
+    env:
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
+      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: start a local registry on 127.0.0.1:5000
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && exit 0
+            sleep 1
+          done
+          echo "registry did not start"; docker logs sd-registry; exit 1
+      - name: build and push the test app image
+        run: |
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: load the BuildKit AppArmor profile (a move builds a built app again)
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo install -m 0644 internal/build/apparmor/serverdock-buildkit /etc/apparmor.d/serverdock-buildkit
+            sudo apparmor_parser -r /etc/apparmor.d/serverdock-buildkit
+          fi
       - name: start a TLS registry on the Docker bridge for the remote-agent tests
         # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
         # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
@@ -928,41 +1370,118 @@ jobs:
           echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
           echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
           echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
-      - name: the M10b remote integration tests (plan 0036)
-        # -v prints the PASS lines the next step checks. No test-hook variable is set here: the tests pass
-        # each hook only to the child that needs it (plan 0036 D1).
+      - name: ServerDock killed at each step of a move (plan 0046)
+        # A test that is skipped fails the job. No test-hook variable is set here (plan 0036 D1).
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+          PART: ${{ matrix.part }}
+        run: |
+          if [ "$PART" = steps ]; then
+            tests=(TestIntegrationMoveKillNine)
+            go test -race -tags integration -count=1 -timeout 40m -v -run '^TestIntegrationMoveKillNine$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee moves.log
+            status="${PIPESTATUS[0]}"
+          else
+            tests=(TestIntegrationMoveKillNineInTheBuild TestIntegrationMoveKillNineDomains TestIntegrationMoveKillNineOfACopy)
+            go test -race -tags integration -count=1 -timeout 40m -v -run '^TestIntegrationMoveKillNine(InTheBuild|Domains|OfACopy)$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee moves.log
+            status="${PIPESTATUS[0]}"
+          fi
+          .github/scripts/pass-check.sh moves.log "${tests[@]}"
+          exit "$status"
+      - name: registry log on failure
+        if: failure()
+        run: docker logs sd-registry || true
+
+  integration-moves-servers:
+    needs: [changes]
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
+      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: start a local registry on 127.0.0.1:5000
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && exit 0
+            sleep 1
+          done
+          echo "registry did not start"; docker logs sd-registry; exit 1
+      - name: build and push the test app image
+        run: |
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: start a TLS registry on the Docker bridge for the remote-agent tests
+        # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
+        # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
+        # for Docker, and nothing from the key directory is printed or uploaded (plan 0036 D10).
+        run: |
+          set -euo pipefail
+          gw=$(docker network inspect bridge --format '{{ (index .IPAM.Config 0).Gateway }}')
+          d=$(mktemp -d "$RUNNER_TEMP/m10b-ca.XXXXXX")
+          chmod 0700 "$d"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/ca.key" -out "$d/ca.crt" -days 2 -subj "/CN=m10b test CA" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -keyout "$d/reg.key" -out "$d/reg.csr" -subj "/CN=m10b test registry" >/dev/null 2>&1
+          printf 'subjectAltName=IP:%s\nbasicConstraints=CA:FALSE\n' "$gw" >"$d/ext.cnf"
+          openssl x509 -req -in "$d/reg.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -out "$d/reg.crt" -days 2 -extfile "$d/ext.cnf" >/dev/null 2>&1
+          rm -f "$d/ca.key"
+          sudo install -D -m 0644 "$d/ca.crt" "/etc/docker/certs.d/$gw:5443/ca.crt"
+          docker run -d --name sd-registry-tls -p "$gw:5443:5000" -v "$d:/certs:ro" \
+            -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/reg.crt -e REGISTRY_HTTP_TLS_KEY=/certs/reg.key "$REGISTRY_IMAGE" >/dev/null
+          for i in $(seq 1 30); do
+            curl -fsS --cacert "$d/ca.crt" "https://$gw:5443/v2/" >/dev/null 2>&1 && break
+            [ "$i" = 30 ] && { echo "the TLS registry did not start"; docker logs sd-registry-tls; exit 1; }
+            sleep 1
+          done
+          docker tag "$SD_TEST_APP_IMAGE" "$gw:5443/sd-testapp:1"
+          docker push "$gw:5443/sd-testapp:1" >/dev/null
+          echo "SD_TEST_REMOTE_APP_IMAGE=$gw:5443/sd-testapp:1" >>"$GITHUB_ENV"
+      - name: Pebble for the remote-agent tests (the pinned images; certificates and binaries taken out of them)
+        run: |
+          docker pull "$PEBBLE_IMAGE"
+          docker pull "$CHALLTESTSRV_IMAGE"
+          certs="$RUNNER_TEMP/pebble-certs"; bins="$RUNNER_TEMP/pebble-bin"
+          mkdir -p "$certs" "$bins"
+          id=$(docker create "$PEBBLE_IMAGE")
+          docker cp "$id:/test/certs/localhost/cert.pem" "$certs/cert.pem"
+          docker cp "$id:/test/certs/localhost/key.pem" "$certs/key.pem"
+          docker cp "$id:/test/certs/pebble.minica.pem" "$certs/pebble.minica.pem"
+          docker cp "$id:/app" "$bins/pebble"
+          docker rm "$id"
+          id=$(docker create "$CHALLTESTSRV_IMAGE")
+          docker cp "$id:/app" "$bins/challtestsrv"
+          docker rm "$id"
+          echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
+          echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
+          echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
+      - name: a server that goes away or is enrolled again during a move (plan 0046)
+        # A test that is skipped fails the job. No test-hook variable is set here (plan 0036 D1).
         env:
           SD_M10B_REQUIRED: "1"
           SD_PEBBLE_REQUIRED: "1"
           PEBBLE_VA_NOSLEEP: "1"
           PEBBLE_WFE_NONCEREJECT: "0"
         run: |
-          go test -race -tags integration -count=1 -timeout 25m -v \
-            -run '^TestIntegration(RemoteDeployAndDomain|AgentKillNineMatrix|RemoteServesWithoutHub|TwoInstancesOnOneHost|RevokeStopsTheNextOp)$' \
-            ./cmd/serverdock 2>&1 | grep -v '^{' | tee m10b.log
-          exit "${PIPESTATUS[0]}"
-      - name: the M10b tests passed (not skipped)
-        if: always()
-        run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp
-      - name: upload the M10b log
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: m10b-log
-          path: m10b.log
-          if-no-files-found: ignore
-          retention-days: 14
-      - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
-        # Last, and alone: it restarts the daemon (and so stops the registry).
-        env:
-          SD_TEST_DOCKER_RESTART: "1"
-        run: go test -race -tags integration -count=1 -v -run 'TestDaemonRestartKeepsRoutesCorrect' ./internal/deploy
-      - name: result in the summary
-        if: always()
-        env:
-          JOB_STATUS: ${{ job.status }}
-        run: |
-          echo "**Docker RC leg on ${RC_VERSION:-(engine not installed)}: $JOB_STATUS.** Not a required check; at a release it must be green or have a written Docker-bug note." >> "$GITHUB_STEP_SUMMARY"
+          go test -race -tags integration -count=1 -timeout 45m -v \
+            -run '^TestIntegrationMove(ServerGone|EnrolledAgain|KeepsAVolumeThatWasThere)$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee moves.log
+          status="${PIPESTATUS[0]}"
+          .github/scripts/pass-check.sh moves.log TestIntegrationMoveServerGone TestIntegrationMoveEnrolledAgain TestIntegrationMoveKeepsAVolumeThatWasThere
+          exit "$status"
       - name: registry log on failure
         if: failure()
         run: docker logs sd-registry || true
@@ -971,7 +1490,7 @@ jobs:
   # must be dispatched once on the release candidate tag ref (RELEASING.md). Never on a PR, so never a required check.
   integration-m10b-full:
     needs: [changes]
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -1081,9 +1600,9 @@ jobs:
   # restart would stop the containers. The measurement tests print their numbers with
   # "PEAK", "IDLECPU", "LAG" and "GOROUTINES" prefixes (in the log and the job summary).
   pebble:
-    # `web` only runs for a web change: its build is used when it ran, and built here when it did not.
+    # The web job's build is used when it succeeded, and built here when it did not.
     needs: [changes, web]
-    if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.go == 'true' || needs.changes.outputs.web == 'true') }}
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.full == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -1130,7 +1649,7 @@ jobs:
         if: needs.changes.outputs.go == 'true'
         # TestContactDefaultFromPebbleIsClassified runs its own child process (certmagic remembers a contact for the life of the process).
         run: |
-          go test -race -count=1 -v -timeout 20m -run 'TestPebbleImageIssuesOneCertificate|TestPebbleIssuesOverHTTP01|TestPebbleIssuesOverTLSALPN01|TestIssuanceFailureLeavesAppsAndPanelServing|TestDeployDuringIssuanceCausesNoLoad|TestDeployWhilePauseRecordedCausesNoLoad|TestAddDomainUnderLoadIsOneLoad|TestCertificateSurvivesRestartWithoutReissue|TestRemovedAndReaddedDomainReusesTheStoredCert|TestTestToProductionServesTheProductionCert|TestNoEmailWithExistingDefaultAccount|TestContactDefaultFromPebbleIsClassified|TestEmptyUsersDefaultFolderIsRemovedAtStart|TestIssuanceOverIPv6Only|TestHSTSHeaderOnTheRealPanelDomain|TestKeepIPFlagKeepsTheIPPanel|TestIPPanelAnswersAgainWhenTheDomainCertExpires|TestUploadedCertServedAndReplacedUnderLoad|TestConcurrentCertStatusDuringLoadsIsRaceFree|TestChallengeAnsweredOnTheHTTPSServer|TestFailedDomainChangeKeepsWorkingDomainsServing|TestEventSubscribedOnceDeliveredOnce' ./internal/agent/proxy 2>&1 | grep -v '^{' | tee pebble-agent.log
+          go test -race -count=1 -v -timeout 20m -run 'TestPebbleImageIssuesOneCertificate|TestPebbleIssuesOverHTTP01|TestPebbleIssuesAWildcardOverDNS01|TestPebbleIssuesOverTLSALPN01|TestIssuanceFailureLeavesAppsAndPanelServing|TestDeployDuringIssuanceCausesNoLoad|TestDeployWhilePauseRecordedCausesNoLoad|TestAddDomainUnderLoadIsOneLoad|TestCertificateSurvivesRestartWithoutReissue|TestRemovedAndReaddedDomainReusesTheStoredCert|TestTestToProductionServesTheProductionCert|TestNoEmailWithExistingDefaultAccount|TestContactDefaultFromPebbleIsClassified|TestEmptyUsersDefaultFolderIsRemovedAtStart|TestIssuanceOverIPv6Only|TestHSTSHeaderOnTheRealPanelDomain|TestKeepIPFlagKeepsTheIPPanel|TestIPPanelAnswersAgainWhenTheDomainCertExpires|TestUploadedCertServedAndReplacedUnderLoad|TestConcurrentCertStatusDuringLoadsIsRaceFree|TestChallengeAnsweredOnTheHTTPSServer|TestFailedDomainChangeKeepsWorkingDomainsServing|TestEventSubscribedOnceDeliveredOnce' ./internal/agent/proxy 2>&1 | grep -v '^{' | tee pebble-agent.log
           exit "${PIPESTATUS[0]}"
       - name: the control-plane suite (the whole server over Pebble)
         if: needs.changes.outputs.go == 'true'
@@ -1155,7 +1674,7 @@ jobs:
         working-directory: web
       - name: build the binary with the app embedded
         run: |
-          CGO_ENABLED=0 go build -tags spa -trimpath -o bin/serverdock ./cmd/serverdock
+          CGO_ENABLED=0 go build -tags spa,nobadger,nomysql,nopgx -trimpath -o bin/serverdock ./cmd/serverdock
           bin/serverdock version | grep -q ' ui=spa$'
       - name: cache Playwright browsers (the UI step below)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0, the same pin as site.yml
@@ -1200,20 +1719,15 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # One job per scenario and runner. ubuntu-latest gates; the arm64 runner
-  # reports only and runs nightly (schedule) or on manual dispatch, not per push.
+  # Full runs only. One job per scenario and runner. ubuntu-latest gates; the arm64 runner
+  # reports only and runs nightly (schedule) or on manual dispatch.
   # Scenarios 2 and 4 gate; 1 and 3 are report only (ADR 0008).
-  # Draft PRs skip the bench: it runs when the PR is marked ready and on every
-  # push after that, on every push to main, and nightly.
   bench:
-    needs: [lint-test, changes, web]
-    # lint-test is skipped for a web-only change, which still benches (the app is embedded).
+    needs: [changes, web] # beside the Go tests, not after them
     if: >-
       !cancelled() &&
-      needs.changes.outputs.bench == 'true' &&
-      needs.web.result == 'success' &&
-      (needs.lint-test.result == 'success' || needs.lint-test.result == 'skipped') &&
-      !(github.event_name == 'pull_request' && github.event.pull_request.draft)
+      needs.changes.outputs.full == 'true' &&
+      needs.web.result == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -1245,16 +1759,10 @@ jobs:
           name: bench-${{ matrix.runner }}-s${{ matrix.scenario }}
           path: bench/results/
 
-  # The one required check for the bench. It always runs (on a draft PR it fails on
-  # purpose, below) and fails closed: a skipped, cancelled or failed dependency
-  # can never read as a pass. (The
-  # expanded "bench (...)" checks do not exist when the matrix is skipped, so
-  # they cannot be required.)
-  # On a draft PR the bench is skipped and the gate FAILS on purpose ("the bench
-  # has not run on this code"). It must not be skipped: GitHub counts a skipped
-  # required check as passing, which would leave a green gate on the head SHA
-  # until the ready_for_review run replaces it. A draft cannot be merged, so the
-  # red gate costs nothing; marking the PR ready runs the full bench.
+  # The required check for the bench. It always runs and fails closed: in a full run a skipped,
+  # cancelled or failed bench is never a pass. (The expanded "bench (...)" checks do not exist when the
+  # matrix is skipped, so they cannot be required.) A short run has no bench and passes with a line
+  # that says so.
   bench-gate:
     needs: [changes, bench]
     if: always() # never !cancelled(): a skipped gate counts as passing
@@ -1263,23 +1771,15 @@ jobs:
       contents: read
     env:
       CHANGES_RESULT: ${{ needs.changes.result }}
-      BENCH_NEEDED: ${{ needs.changes.outputs.bench }}
+      FULL: ${{ needs.changes.outputs.full }}
       BENCH_RESULT: ${{ needs.bench.result }}
-      REASON: ${{ needs.changes.outputs.reason }}
-      EVENT: ${{ github.event_name }}
-      DRAFT: ${{ github.event.pull_request.draft }}
     steps:
       - run: |
-          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ]; then
-            echo "draft PR: the bench has not run on this code (it runs when the PR is marked ready)"
-            echo "bench: not run (draft PR)" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
           [ "$CHANGES_RESULT" = success ] || { echo "changes job did not succeed"; exit 1; }
-          if [ "$BENCH_NEEDED" = true ] && [ "$BENCH_RESULT" != success ]; then
-            echo "bench required but result is $BENCH_RESULT"; exit 1
-          fi
-          if [ "$BENCH_NEEDED" != true ] && [ "$BENCH_NEEDED" != false ]; then
-            echo "changes job gave no bench decision"; exit 1
-          fi
-          echo "bench: $BENCH_NEEDED ($REASON)" >> "$GITHUB_STEP_SUMMARY"
+          case "$FULL" in
+          true)
+            [ "$BENCH_RESULT" = success ] || { echo "bench required but result is $BENCH_RESULT"; exit 1; }
+            echo "bench: passed" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+          false) echo "bench: not run here; it runs nightly, on release/** and with the label ci:full" | tee -a "$GITHUB_STEP_SUMMARY" ;;
+          *) echo "changes job gave no decision"; exit 1 ;;
+          esac

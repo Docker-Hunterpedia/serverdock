@@ -4,12 +4,11 @@ import Base from '../../layouts/Base.astro';
 import DocsNav from '../../components/DocsNav.astro';
 import { loadDoc } from '../../lib/load-doc';
 import { REPO } from '../../config';
-import { DOCS_NAV } from '../../nav';
 
 const gh = (path: string) => `${REPO}/${path.endsWith('/') ? 'tree' : 'blob'}/main/${path}`;
 const group = async (ids: string[]) => Promise.all(ids.map((id) => loadDoc(id)));
 const start = await group(['docs/vision', 'docs/features', 'docs/architecture', 'docs/roadmap']);
-const security = await group(['docs/security', 'docs/security-evidence', 'docs/security-risks']);
+const security = await group(['docs/security', 'docs/security-evidence', 'docs/security-risks', 'docs/security-unattended']);
 const design = await group(['docs/ui']);
 const adrs = (await getCollection('docs')).filter((d) => d.id.startsWith('docs/decisions/')).map((d) => d.id).sort();
 const decisions = (await group(adrs)).map((d) => {
@@ -25,6 +24,7 @@ const about: Record<string, string> = {
 	'/docs/security/': 'The threat model: what we protect, the trust boundaries, the rules.',
 	'/docs/security-evidence/': 'The evidence: the tests and review notes that pin each control, milestone by milestone.',
 	'/docs/security-risks/': 'The known gaps, the risks we know about and carry, and the open items from the Phase 0 review.',
+	'/docs/security-unattended/': 'Everything ServerDock may remove or change with nobody at the keyboard, and why.',
 	'/docs/ui/': 'The screens and the principles behind them.',
 };
 const line = (d: { route: string; description: string }) => about[d.route] ?? d.description;
@@ -36,59 +36,52 @@ const records = [
 	{ path: 'docs/research/', label: 'Research', text: 'The sources and measurements behind the claims, with dates.' },
 	{ path: 'docs/wireframes/', label: 'Wireframes', text: 'The screens as first sketched.' },
 ];
+const guides = [['templates', 'Templates'], ['databases', 'Databases'], ['cli', 'Command line'], ['mcp', 'AI clients (MCP)'], ['add-a-server', 'Add a server']] as const;
+const doc = (d: { route: string; title: string; description: string }) => ({ href: d.route, label: name(d.title), text: line(d), external: false });
+const hubs = [
+	{ id: 'start-here', title: 'Start here', items: [
+		{ href: '/docs/guides/first-deploy/', label: 'Your first deploy', text: 'From a fresh server to a running app.', external: false },
+		{ href: '/docs/install/', label: 'Install reference', text: 'Requirements, every file it writes, update and uninstall.', external: false },
+		...start.map(doc),
+	] },
+	{ id: 'guides', title: 'Guides on GitHub', items: guides.map(([slug, label]) => ({ href: gh(`docs/guides/${slug}.md`), label, text: `docs/guides/${slug}.md`, external: true })) },
+	{ id: 'security', title: 'Security', items: [...security.map(doc), { href: '/security/', label: 'Security policy', text: 'How to report a vulnerability, and what is in scope.', external: false }] },
+	{ id: 'reference', title: 'Reference', items: [
+		...design.map(doc),
+		{ href: gh('docs/api/openapi.json'), label: 'REST API (OpenAPI 3.1)', text: 'The machine-readable description of the API, generated from the code.', external: true },
+		{ href: '/docs/compose-support/', label: 'Compose support', text: 'What a Compose file may hold.', external: false },
+		...records.map((r) => ({ href: gh(r.path), label: r.label, text: r.text, external: true })),
+	] },
+];
 ---
 
-<Base title="Docs" description="The ServerDock docs, published from the repository at build time: vision, features, architecture, roadmap, the threat model, the UI guide and every architecture decision." path="/docs/" docs>
-	<DocsNav slot="sidebar" items={[...DOCS_NAV]} current="/docs/" />
-	<div class="page-head">
-		<h1>Docs</h1>
-		<p class="lead">These pages are built from the files in the repository's <code>docs/</code> folder, so they match the repo. Each page links to its source on GitHub.</p>
-	</div>
-
-	<div class="hub">
-		<section class="card card--wide" aria-labelledby="start-here">
-			<h2 id="start-here">Start here</h2>
-			<ul class="hub-list hub-list--cols" role="list">
-				{start.map((d) => <li><a href={d.route}>{name(d.title)}</a><p>{line(d)}</p></li>)}
-			</ul>
-		</section>
-
-		<section class="card" aria-labelledby="security">
-			<h2 id="security">Security</h2>
-			<ul class="hub-list" role="list">
-				{security.map((d) => <li><a href={d.route}>{name(d.title)}</a><p>{line(d)}</p></li>)}
-				<li><a href="/security/">Security policy</a><p>How to report a vulnerability, and what is in scope.</p></li>
-			</ul>
-		</section>
-
-		<section class="card" aria-labelledby="design">
-			<h2 id="design">Design</h2>
-			<ul class="hub-list" role="list">
-				{design.map((d) => <li><a href={d.route}>{name(d.title)}</a><p>{line(d)}</p></li>)}
-			</ul>
-		</section>
-
-		<section class="card" aria-labelledby="reference">
-			<h2 id="reference">Reference</h2>
-			<ul class="hub-list" role="list">
-				<li><a href={gh('docs/api/openapi.json')}>REST API (OpenAPI 3.1)<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a><p>The machine-readable description of the REST API, generated from the code.</p></li>
-			</ul>
-		</section>
-
-		<section class="card card--wide" aria-labelledby="decisions">
-			<h2 id="decisions">Decisions</h2>
-			<p class="card-lead">Every architecture decision, in the order it was made.</p>
-			<ol class="adr-list" role="list">
-				{decisions.map((d) => <li><a href={d.route}><span class="adr-n">{d.num}</span><span>{d.title}</span></a></li>)}
-			</ol>
-		</section>
-
-		<section class="card card--wide" aria-labelledby="records">
-			<h2 id="records">Engineering records</h2>
-			<p class="card-lead">These are not published as pages. They are on GitHub.</p>
-			<ul class="hub-list hub-list--cols" role="list">
-				{records.map((r) => <li><a href={gh(r.path)}>{r.label}<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a><p>{r.text}</p></li>)}
-			</ul>
-		</section>
+<Base title="Docs" description="The ServerDock docs, published from the repository at build time: install, first deploy, architecture, the threat model and every architecture decision." path="/docs/">
+	<div class="sec">
+		<div class="wrap docs">
+			<DocsNav current="/docs/" />
+			<div class="docs-main docs-main--wide">
+				<div class="doc-head">
+					<h1>Docs</h1>
+					<p class="lead">Built from the files in the repository’s <code>docs/</code> folder, so they match the repo. Each page links to its source.</p>
+				</div>
+				<div class="hub">
+					{hubs.map((h) => (
+						<section aria-labelledby={h.id}>
+							<h2 id={h.id}>{h.title}</h2>
+							<ul class="grid grid--2" role="list">
+								{h.items.map((i) => <li class="hub-list"><a href={i.href}>{i.label}{i.external && <span class="ext" aria-hidden="true"></span>}</a><p>{i.text}</p></li>)}
+							</ul>
+						</section>
+					))}
+					<section aria-labelledby="decisions">
+						<h2 id="decisions">Decisions</h2>
+						<p class="note">Every architecture decision, in the order it was made.</p>
+						<ol class="adr" role="list">
+							{decisions.map((d) => <li><a href={d.route}><span>{d.num}</span><span>{d.title}</span></a></li>)}
+						</ol>
+					</section>
+				</div>
+			</div>
+		</div>
 	</div>
 </Base>

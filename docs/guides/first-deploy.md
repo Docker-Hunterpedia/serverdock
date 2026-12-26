@@ -9,7 +9,7 @@ This guide takes a fresh server to a running app on HTTPS. It covers what Server
 
 | Item | Why |
 |---|---|
-| A Linux VPS with 1 GB RAM or more (Ubuntu 24.04 or Debian 12 tested) | ServerDock idles at about 54 MB beside your apps |
+| A Linux VPS with 1 GB RAM or more (Ubuntu 24.04 or Debian 12 tested) | ServerDock idles at about 77 MB beside your apps |
 | Docker Engine 25 or newer | The installer offers to install it from Docker's repository |
 | Ports 80 and 443 open | HTTPS certificates and your apps |
 | A domain name (optional, recommended) | Automatic HTTPS, passkeys and a panel without certificate warnings |
@@ -60,6 +60,26 @@ Safer still: reach the panel through an SSH tunnel (`ssh -L 8443:localhost:443 y
 
 Your app is live at `https://app.example.com`.
 
+With a Cloudflare zone, ServerDock can make the record for you, and get wildcard certificates: [DNS with Cloudflare](dns-cloudflare.md). A server with no public IP can use a [Cloudflare Tunnel](cloudflare-tunnel.md).
+
+For a name only your own network knows, such as `wiki.corp.internal`, no public authority issues a certificate: see [the internal CA](internal-ca.md).
+
+### Visitor addresses and IPv6
+
+Visitors can reach your sites over IPv6: ServerDock's proxy listens on IPv4 and IPv6, so add an `AAAA` record if your server has an IPv6 address. **The containers themselves are IPv4 only**; IPv6 for container networks is not built yet. Your app gets the visitor's address, IPv6 included, in `X-Forwarded-For`.
+
+Behind a proxy, that header holds:
+
+| The visitor comes | The app gets |
+|---|---|
+| directly | the visitor's address |
+| through Cloudflare, on a domain marked as proxied | the address Cloudflare names |
+| through the server's own Cloudflare tunnel | the address Cloudflare names |
+| through your own proxy, named under **The way in** on the app's Protection tab | the address your proxy names |
+| through Cloudflare on a domain that is not marked | Cloudflare's address |
+
+An address that Cloudflare names is a claim: anyone with a Cloudflare account can send any address. Do not grant rights because of it. Cloudflare's own headers, such as `CF-Connecting-IP`, are removed from direct connections from public addresses. If you switched on "Remove visitor IP headers" at Cloudflare, ServerDock cannot tell visitors apart.
+
 ## 6. Back up
 
 1. In **Settings › Backups**, set a **backup passphrase**. ServerDock then backs up its own state (the database, keys and settings) every day, encrypted with it. Keep the passphrase somewhere safe: without it a backup cannot be opened.
@@ -76,12 +96,38 @@ ServerDock does not run `docker compose`. It reads the Compose file with its own
 - Running `docker compose up` by hand would start a second copy of every service that ServerDock does not manage.
 - To see everything a project runs, use `docker ps --filter 'name=^sd-<project>-'` (on the service's General tab, Runtime › Commands for the server has it ready to copy).
 
-The rules the reader enforces are in [ADR 0014](../decisions/0014-compose.md).
+### Applying a file again
+
+A second apply of a stack first compares. **Check the file** lists, for every service, each setting where the app and the file differ, and what becomes of it:
+
+- **The file's value is used** when only the file changed it since it was last applied.
+- **It stays as it is** when you changed it on the service page and the file still says what it said before.
+- **You choose** when both changed it, or when ServerDock does not know what the file said before. Nothing is applied until every such question has an answer.
+
+A variable the file uses and you do not give is listed. The app keeps its own value unless you choose to leave it empty. Secret values are never shown. A file never deletes a service, a volume or data.
+
+### Put your folder's data into the new volume
+
+A Compose file that mounts a folder of your project (`./data:/data`) gets a new volume here. ServerDock reads nothing from your folder, so the volume starts with what the image has at that path. To copy your data in, deploy the stack, then run these on the server, in the folder that holds your Compose file. The example is the service `web` of the project `shop`.
+
+1. Find the container: `sudo docker ps --filter 'name=^sd-shop-web-' --format '{{.Names}}'`
+2. Stop it, so that nothing writes while you copy: `sudo docker stop <name>`. The app is down from here.
+3. Copy the folder's content to the path the volume is mounted at: `sudo docker cp -a ./data/. <name>:/data`
+4. Start it again with **Restart** on the service page.
+
+- Files with the same name are replaced. Others that the app wrote on its first start stay.
+- The files keep the owner numbers they have on the server. An app that runs as another user may not be able to write them.
+- Do not copy the files of a database that is still running somewhere else: stop it first, or use its own dump and restore.
+
+What a file may hold is on [the support page](../compose-support.md). The rules are in [ADR 0014](../decisions/0014-compose.md) and [ADR 0041](../decisions/0041-compose-what-wins.md).
 
 ## Next steps
 
 - **Roll back:** every deploy is a snapshot; **Roll back to #N** runs an earlier one again.
-- **API and AI clients:** create a token in Settings › Security › API tokens. Scripts use the [REST API](../api/openapi.json); AI clients use the read-only [MCP endpoint](mcp.md).
+- **API and AI clients:** create a token in Settings › Security › API tokens. Scripts use the [REST API](../api/openapi.json); AI clients use the [MCP endpoint](mcp.md): they read, and ask a person to approve a change.
+- **Look inside:** a [terminal in an app's container](terminal.md), a [shell on the server](server-shell.md), and the [data explorer](databases.md#looking-at-the-data) for a database.
+- **More than one server or app:** [add a server](add-a-server.md), [move an app](moving-apps.md), [build elsewhere](builds-elsewhere.md), [previews of pull requests](previews.md), [take over apps that already run](adopting.md).
+- **On your phone:** [alerts as notifications](phone-app.md).
 - **Updating the server:** [Safely update the server](safe-server-updates.md) (apt, Docker and restarts).
 - **Updating ServerDock:** Settings › Updates › **Update now**. `sudo serverdock update` on the server shows the update state.
 - **Restoring ServerDock itself:** state backups are copied to your S3 target; see [Restore from S3](restore-from-s3.md).

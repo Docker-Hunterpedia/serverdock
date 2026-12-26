@@ -78,7 +78,11 @@ func (d Deps) localRow(ctx context.Context) (ServerOut, error) {
 	if err != nil {
 		return ServerOut{}, err
 	}
-	return ServerOut{Name: "local", Kind: "local", State: StateEnrolled, Connected: true, Status: "connected", Projects: p, Services: sv, HubVersion: d.HubVersion}, nil
+	o := ServerOut{Name: "local", Kind: "local", State: StateEnrolled, Connected: true, Status: "connected", Projects: p, Services: sv, HubVersion: d.HubVersion}
+	if d.LocalIPv6 != nil {
+		o.AppIPv6 = appIPv6(d.LocalIPv6())
+	}
+	return o, nil
 }
 
 // fillRemote adds the live and recorded facts of one remote server to its row.
@@ -118,6 +122,11 @@ func (d Deps) fillRemote(ctx context.Context, s Server, o *ServerOut) (agent.Ser
 	}
 	if raw != "" && json.Unmarshal([]byte(raw), &info) == nil {
 		o.Caps, o.DockerVersion, o.DockerRootFreeBytes = info.Caps, info.Docker.Engine, info.DockerRootFreeBytes
+		o.Arch, o.Builder = agent.CleanText(info.Arch, 16), info.Builder
+		// A warning is a reason the server needs attention (plan 0043, E).
+		if o.AppIPv6 = appIPv6(info.IPv6); o.AppIPv6 != nil && o.AppIPv6.Warning != "" && o.Attention == "" {
+			o.Attention = o.AppIPv6.Warning
+		}
 		if u := info.LastUpgrade; u != nil {
 			o.LastUpgrade = &LastUpgradeOut{From: u.From, To: u.To, Phase: u.Phase, Reason: u.Reason, At: u.At}
 			// A rollback or a kept-despite-timeout is something the operator must see (D5).

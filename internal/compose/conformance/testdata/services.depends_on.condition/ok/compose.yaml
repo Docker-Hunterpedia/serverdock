@@ -1,0 +1,8 @@
+services:
+  web:
+    image: nginx:1.27
+    depends_on:
+      db:
+        condition: service_started
+  db:
+    image: postgres:17.6-alpine

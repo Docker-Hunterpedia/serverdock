@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync/atomic"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -37,14 +38,59 @@ func (s *Session) Call(ctx context.Context, op string, args any, onLine func(age
 	if op == agent.OpHello {
 		return nil, errors.New("hub: hello is run once by the session itself")
 	}
-	return s.call(ctx, op, args, onLine, false)
+	return s.call(ctx, op, args, onLine, false, nil, nil, nil)
+}
+
+// DataFunc reads the raw data an op sends before its result line, from data, exactly up to its
+// end, and then takes the result. It calls result once: the payload, or why the op failed.
+type DataFunc = func(data *bufio.Reader, result func() (json.RawMessage, error)) error
+
+// CallData runs a data op (OpSpec.Data). Nothing the data says counts before result answered
+// without an error. When read returns early with an error the stream is closed, which ends the
+// op on the agent.
+func (s *Session) CallData(ctx context.Context, op string, args any, read DataFunc) error {
+	if spec, ok := s.specFor(op); !ok || !spec.Data || read == nil {
+		return ErrUnknownOp
+	}
+	_, err := s.call(ctx, op, args, nil, false, read, nil, nil)
+	return err
+}
+
+// InputFunc writes an input op's data to w. An error ends the op; the function marks the data
+// as incomplete itself (agentops.FrameWriter.Abort) or leaves the end unsent.
+type InputFunc = func(w io.Writer) error
+
+// CallInput runs an input op (OpSpec.Input): write sends the data after the request line, and
+// the result follows. A result that arrives early (a refusal) makes write's next write fail.
+func (s *Session) CallInput(ctx context.Context, op string, args any, write InputFunc) (json.RawMessage, error) {
+	if spec, ok := s.specFor(op); !ok || !spec.Input || write == nil {
+		return nil, ErrUnknownOp
+	}
+	return s.call(ctx, op, args, nil, false, nil, write, nil)
+}
+
+// DuplexFunc runs a duplex op's two directions: w is what the agent reads after the request
+// line, r is what it sends before its result line, which result reads; it is called once, at
+// the end of r's data. Writes must come from one goroutine at a time, and the function
+// returns only after its own goroutines are done with w and r.
+type DuplexFunc = func(w io.Writer, r *bufio.Reader, result func() (json.RawMessage, error)) error
+
+// CallDuplex runs a duplex op (OpSpec.Duplex, plan 0047). run must call result before it
+// returns without an error; when it returns early with an error the stream is closed, which
+// ends the op on the agent. ctx or the op's timeout ends a read that hangs.
+func (s *Session) CallDuplex(ctx context.Context, op string, args any, run DuplexFunc) error {
+	if spec, ok := s.specFor(op); !ok || !spec.Duplex || run == nil {
+		return ErrUnknownOp
+	}
+	_, err := s.call(ctx, op, args, nil, false, nil, nil, run)
+	return err
 }
 
 // ErrOpTimeout is returned when an op ran past its own timeout (as opposed to
 // the caller's context ending).
 var ErrOpTimeout = errors.New("hub: the operation timed out")
 
-func (s *Session) call(ctx context.Context, op string, args any, onLine func(agent.Line), quiet bool) (json.RawMessage, error) {
+func (s *Session) call(ctx context.Context, op string, args any, onLine func(agent.Line), quiet bool, read DataFunc, write InputFunc, duplex DuplexFunc) (json.RawMessage, error) {
 	spec, ok := s.specFor(op)
 	if !ok {
 		return nil, ErrUnknownOp
@@ -79,6 +125,15 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 		return nil, err
 	}
 	defer st.Close()
+	if spec.Data && read == nil { // after openStream: what may not be called at all says that first
+		return nil, errors.New("hub: this op sends data: use CallData")
+	}
+	if spec.Input && write == nil {
+		return nil, errors.New("hub: this op takes data: use CallInput")
+	}
+	if spec.Duplex && duplex == nil {
+		return nil, errors.New("hub: this op runs both ways: use CallDuplex")
+	}
 	if spec.Timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeoutCause(ctx, spec.Timeout, ErrOpTimeout)
@@ -94,7 +149,36 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 	if _, err := st.Write(req); err != nil {
 		return nil, ctxOr(ctx, err)
 	}
-	raw, err := s.readResult(ctx, st, spec, onLine)
+	br := bufio.NewReaderSize(st, 4096)
+	var raw json.RawMessage
+	switch {
+	case duplex != nil:
+		var answered bool
+		w := &inputWriter{st: st, ctx: ctx}
+		err = duplex(w, br, func() (json.RawMessage, error) {
+			answered = true
+			raw, err := s.readResult(ctx, st, br, spec, nil)
+			w.answered.Store(true)
+			_ = st.SetWriteDeadline(time.Unix(1, 0)) // wakes a write that hangs
+			return raw, err
+		})
+		if err == nil && !answered {
+			err = protoErr("the data was not followed to its result")
+		}
+	case write != nil:
+		raw, err = s.sendInput(ctx, st, br, spec, write)
+	case read == nil:
+		raw, err = s.readResult(ctx, st, br, spec, onLine)
+	default:
+		var answered bool
+		err = read(br, func() (json.RawMessage, error) {
+			answered = true
+			return s.readResult(ctx, st, br, spec, onLine)
+		})
+		if err == nil && !answered {
+			err = protoErr("the data was not followed to its result")
+		}
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, context.Cause(ctx)
@@ -107,6 +191,56 @@ func (s *Session) call(ctx context.Context, op string, args any, onLine func(age
 	return raw, nil
 }
 
+// sendInput sends an input op's data while it listens for the result, which ends the sending.
+func (s *Session) sendInput(ctx context.Context, st *stream, br *bufio.Reader, spec agent.OpSpec, write InputFunc) (json.RawMessage, error) {
+	w := &inputWriter{st: st, ctx: ctx, ended: make(chan struct{})}
+	var raw json.RawMessage
+	var rerr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		raw, rerr = s.readResult(ctx, st, br, spec, nil)
+		w.answered.Store(true)
+		close(w.ended)
+		_ = st.SetWriteDeadline(time.Unix(1, 0)) // wakes a write that hangs
+	}()
+	werr := write(w)
+	if werr != nil && w.answered.Load() {
+		werr = nil // the result says why
+	}
+	if werr != nil {
+		st.shut() // the agent sees the end of the data missing
+	}
+	<-done
+	var oe *agent.OpError
+	switch {
+	case errors.As(rerr, &oe): // the agent's own reason says more
+		return nil, rerr
+	case werr != nil:
+		return nil, werr
+	}
+	return raw, rerr
+}
+
+type inputWriter struct {
+	st       *stream
+	ctx      context.Context
+	answered atomic.Bool
+	ended    chan struct{} // closed once the agent has answered
+}
+
+// Answered is closed once the agent has answered: a sender that waits on a slow source can
+// stop waiting (plan 0045).
+func (w *inputWriter) Answered() <-chan struct{} { return w.ended }
+
+func (w *inputWriter) Write(p []byte) (int, error) {
+	_ = w.st.SetWriteDeadline(time.Now().Add(agent.DataWriteTimeout))
+	if w.answered.Load() || w.ctx.Err() != nil { // checked after the deadline was set, so the watch is never undone
+		_ = w.st.SetWriteDeadline(time.Now().Add(time.Second))
+	}
+	return w.st.Write(p)
+}
+
 func ctxOr(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return context.Cause(ctx)
@@ -114,8 +248,7 @@ func ctxOr(ctx context.Context, err error) error {
 	return err
 }
 
-func (s *Session) readResult(ctx context.Context, st *stream, spec agent.OpSpec, onLine func(agent.Line)) (json.RawMessage, error) {
-	br := bufio.NewReaderSize(st, 4096)
+func (s *Session) readResult(ctx context.Context, st *stream, br *bufio.Reader, spec agent.OpSpec, onLine func(agent.Line)) (json.RawMessage, error) {
 	limit := spec.MaxLineBytes()
 	var total, progress int
 	for {

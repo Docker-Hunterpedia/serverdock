@@ -15,10 +15,12 @@
 package alerts
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"log/slog"
 	"math"
 	"sort"
@@ -45,7 +47,14 @@ const (
 	KindUpdateAvailable = "update_available"
 	// Phase 1 integration: a failed database backup (M6) and a ShieldDock episode.
 	KindBackupFailed = "backup_failed"
-	KindShield       = "shield"
+	// KindAdoption is an old app that could not be brought back (plan 0044).
+	KindAdoption = "adoption_attention"
+	// KindRestoreTestFailed is a backup that a restore test could not restore, or a test that
+	// could not run (plan 0038 G).
+	KindRestoreTestFailed = "restore_test_failed"
+	KindShield            = "shield"
+	// Plan 0037: a scheduled job, or the command after a deploy, that failed.
+	KindTaskFailed = "task_failed"
 	// Plan 0021: an auto-update's result (loud on a failure) and a change of a policy
 	// (always quiet). The keys are built by internal/autoupdate.
 	KindAutoUpdate       = "auto_update"
@@ -64,6 +73,35 @@ const (
 	KindServerCertExpiring = "server_cert_expiring"
 	KindServerTakeover     = "server_session_takeover"
 	KindServerOldCert      = "server_old_cert_in_use"
+	// Plan 0039: an invited person became a member (loud: it is new access to the server).
+	KindPersonJoined = "person_joined"
+	// Plan 0039: a member was made an administrator (loud).
+	KindAdminAdded = "admin_added"
+	// Plan 0041: a Cloudflare token that no longer works, records that still point at a revoked
+	// server, a server whose DNS-01 requests are refused, a tunnel that is not connected, and a
+	// server whose certificates could not be asked for a week.
+	KindDNSTokenFailed     = "dns_token_failed"
+	KindDNSRevokedServer   = "dns_revoked_server"
+	KindDNS01Refused       = "dns01_refused"
+	KindTunnelDown         = "tunnel_down"
+	KindServerCertsUnknown = "server_certs_unchecked"
+	// Plan 0041: the panel was restored from a backup and changes nothing at Cloudflare.
+	KindDNSRestoreHold = "dns_restore_hold"
+	// KindInternalCAEnding: the root of an internal CA ends within 90 days (plan 0046).
+	KindInternalCAEnding = "internal_ca_ending"
+	// KindInternalCAConfirm: the internal CA waits for an admin before it signs: for a server,
+	// or for itself after a restore (plan 0046).
+	KindInternalCAConfirm = "internal_ca_confirm"
+	// KindPortRefusals: a public port refused many connections (plan 0043).
+	KindPortRefusals = "port_refusals"
+	// KindPortUnconfirmed: closing or limiting a public port is not confirmed (plan 0043).
+	KindPortUnconfirmed = "port_unconfirmed"
+	// KindPortOpenedByToken: an API token opened a port to everyone (plan 0043).
+	KindPortOpenedByToken = "port_opened_by_token"
+	// KindDatabaseAccessClosed: ServerDock removed the access to a database from outside.
+	KindDatabaseAccessClosed = "database_access_closed"
+	// KindCIDeploy: a CI job asked for a deploy (plan 0045).
+	KindCIDeploy = "ci_deploy"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -105,8 +143,11 @@ type Alert struct {
 	Kind       string
 	Service    int64  // 0: not about one service
 	ServiceRef string // "<project>/<service>"
-	Title      string
-	Detail     string
+	// Also lists further services the alert is about (a certificate that several services
+	// use), so it reaches the channels of their projects too.
+	Also   []int64
+	Title  string
+	Detail string
 	// Quiet marks an alert known not to need action at once: it is sent silently.
 	// Handled marks one that healed itself: it is not sent on its own and goes into the
 	// daily digest. Both zero is loud, so a code path that forgets to say never
@@ -117,6 +158,124 @@ type Alert struct {
 	// failed backup), not one ongoing condition: every occurrence with a new detail is
 	// sent, behind the flap guard only.
 	Event bool
+	// Every marks a notice that is sent each time, the flap guard aside: what it reports
+	// was done again, on purpose. It never takes the slots kept for failures.
+	Every bool
+}
+
+// DNS01Refused says why ServerDock stopped making DNS records that a server asks for (plan
+// 0041). key tells the reasons apart: "" for a server that keeps asking for what it may not.
+func DNS01Refused(server, key, why string) Alert {
+	return Alert{Key: KindDNS01Refused + ":" + strings.ToLower(server) + key, Kind: KindDNS01Refused,
+		Title: "DNS checks for " + server + " are refused", Detail: why}
+}
+
+// InternalCAEnding says that devices need a new root soon (plan 0046 G).
+func InternalCAEnding(id int64, name string, end time.Time) Alert {
+	return Alert{Key: KindInternalCAEnding + ":" + strconv.FormatInt(id, 10), Kind: KindInternalCAEnding,
+		Title:  "The internal CA " + name + " ends soon",
+		Detail: "Its root is valid until " + end.UTC().Format("2 January 2006") + ". Replace the authority, install the new root on your devices, then switch the names."}
+}
+
+// ConfirmSentence is how a server that waits for the internal CA is named to a person, also
+// after a restore, when nothing says that it was enrolled a second time.
+func ConfirmSentence(server, enrolledAt, enrolledFrom string) string {
+	if at, err := time.Parse(time.RFC3339, enrolledAt); err == nil {
+		enrolledAt = at.UTC().Format("2 January 2006 at 15:04 UTC")
+	}
+	return "Confirm " + server + ". It was enrolled on " + enrolledAt + " from " + cmp.Or(enrolledFrom, "an unknown address") + "."
+}
+
+// InternalCAConfirm says that a server gets no certificate of the internal CA until an admin
+// confirms it (plan 0046 G).
+func InternalCAConfirm(server, enrolledAt, enrolledFrom string) Alert {
+	return Alert{Key: KindInternalCAConfirm + ":" + strings.ToLower(server), Kind: KindInternalCAConfirm,
+		Title:  "Confirm " + server + " for the internal CA",
+		Detail: ConfirmSentence(server, enrolledAt, enrolledFrom) + " The internal CA signs nothing for it until an administrator does. Confirm only if this is your server."}
+}
+
+// InternalCARestored says that after a restore the internal CA signs nothing until an admin
+// confirms it (plan 0046 G).
+func InternalCARestored(name, fingerprint string) Alert {
+	return Alert{Key: KindInternalCAConfirm + ":ca/restored", Kind: KindInternalCAConfirm,
+		Title:  "Confirm the internal CA " + name + " after the restore",
+		Detail: "ServerDock was restored from a backup. Is this still the authority your devices trust? The SHA-256 of its root is " + fingerprint + ". Nothing is signed until an administrator confirms it under Settings > Certificates, or replaces it."}
+}
+
+// InternalCAServedDiffers says that a name was not signed again, because its server serves a
+// certificate the panel does not know of.
+func InternalCAServedDiffers(domain string) Alert {
+	return Alert{Key: KindInternalCAConfirm + ":served/" + domain, Kind: KindInternalCAConfirm,
+		Title:  "Not signed again: " + domain,
+		Detail: "The server of " + domain + " serves another certificate than the one ServerDock has on record, and it is still valid. ServerDock may have been restored to an older state, or have stopped between installing a certificate and recording it. To replace it, use the internal CA on the domain's Certificate page."}
+}
+
+// ServerCertsUnchecked is the line for a server whose certificates nobody could ask about
+// for days: a renewal that fails there would otherwise go unnoticed (plan 0041).
+func ServerCertsUnchecked(server string, days int) Alert {
+	return Alert{Key: KindServerCertsUnknown + ":" + strings.ToLower(server), Kind: KindServerCertsUnknown,
+		Title:  "Certificates on " + server + " are not being checked",
+		Detail: server + " could not be asked about its certificates for " + strconv.Itoa(days) + " days. Connect it, or a renewal that fails there will go unnoticed."}
+}
+
+// TunnelDownKey is the alert of one server's tunnel ("": this server).
+func TunnelDownKey(server string) string { return KindTunnelDown + ":" + strings.ToLower(server) }
+
+// TunnelDown says that the daily run found a tunnel without a connection (plan 0041).
+func TunnelDown(server, reason string) Alert {
+	on := "this server"
+	if server != "" {
+		on = server
+	}
+	return Alert{Key: TunnelDownKey(server), Kind: KindTunnelDown,
+		Title:  "The Cloudflare tunnel of " + on + " is not connected",
+		Detail: "Sites that go through it may not answer. " + reason + ". This is checked once a day; an outside uptime check notices sooner."}
+}
+
+// TunnelRevokedKey is the alert of a revoked server whose tunnel nobody has ended.
+func TunnelRevokedKey(server string) string {
+	return KindTunnelDown + ":revoked:" + strings.ToLower(server)
+}
+
+// TunnelRevoked says that a revoked server's tunnel is still there: revoking ends the server's
+// link to the panel, not its cloudflared.
+func TunnelRevoked(server, detail string) Alert {
+	return Alert{Key: TunnelRevokedKey(server), Kind: KindTunnelDown,
+		Title:  "The revoked server " + server + " may still run its Cloudflare tunnel",
+		Detail: detail}
+}
+
+// DNSRestoreHoldKey is the alert of the hold after a restore.
+const DNSRestoreHoldKey = KindDNSRestoreHold
+
+// DNSRestoreHold says that the hold is on (plan 0041).
+func DNSRestoreHold() Alert {
+	return Alert{Key: DNSRestoreHoldKey, Kind: KindDNSRestoreHold,
+		Title:  "DNS changes are on hold after a restore",
+		Detail: "This panel was restored from a backup. If the old machine still runs, both would change the same DNS records. Confirm in Settings > DNS that this machine replaces the old one."}
+}
+
+// DNSTokenFailedKey and DNSTokenExpiringKey are the alerts of one zone's token.
+func DNSTokenFailedKey(zone string) string { return KindDNSTokenFailed + ":" + zone }
+
+// DNSTokenExpiringKey is the alert of a token close to its end.
+func DNSTokenExpiringKey(zone string) string { return KindDNSTokenFailed + ":expiring:" + zone }
+
+// DNSTokenFailed says that Cloudflare refuses a zone's token, or that it was removed.
+func DNSTokenFailed(zone string) Alert {
+	return Alert{Key: DNSTokenFailedKey(zone), Kind: KindDNSTokenFailed,
+		Title:  "Cloudflare token for " + zone + " does not work",
+		Detail: "DNS records and DNS checks of " + zone + " cannot be done. Replace the token in Settings > DNS. Existing certificates work until they expire."}
+}
+
+// DNSTokenExpiring says that a zone's token ends soon.
+func DNSTokenExpiring(zone string, ends, now time.Time) Alert {
+	title := fmt.Sprintf("Cloudflare token for %s ends in %d days", zone, int(ends.Sub(now).Hours()/24))
+	if !ends.After(now) {
+		title = "Cloudflare token for " + zone + " has ended"
+	}
+	return Alert{Key: DNSTokenExpiringKey(zone), Kind: KindDNSTokenFailed, Title: title,
+		Detail: "The token of " + zone + " ends on " + ends.UTC().Format("2006-01-02") + ". Make a new one at Cloudflare and replace it in Settings > DNS."}
 }
 
 // Sender is what delivers: *notify.Store.
@@ -151,6 +310,13 @@ type Engine struct {
 	loaded  bool
 
 	afterSendForTest func() // tests: runs between the digest's send and its mark
+
+	// Plan 0047 E3 (phone.go): the phones, the pushes that wait for the queue to empty and
+	// the send times of the last hour.
+	phones  Phones
+	waiting map[string]phoneJob
+	order   []string
+	pushed  []time.Time
 
 	stop chan struct{} // closed by Close: a caller waiting on queued work stops waiting
 }
@@ -208,19 +374,24 @@ func (e *Engine) enqueue(fn func(context.Context)) bool {
 func (e *Engine) work() {
 	for {
 		e.mu.Lock()
-		if len(e.queue) == 0 {
+		var fn func(context.Context)
+		switch {
+		case len(e.queue) > 0:
+			fn = e.queue[0]
+			e.queue[0] = nil
+			e.queue = e.queue[1:]
+			if len(e.queue) == 0 {
+				e.queue = nil
+			}
+		case len(e.order) > 0: // a phone is taken only when no alert waits: mail never waits for a phone
+			fn = e.nextPhone()
+		default:
 			e.running = false
 			if e.idle != nil {
 				e.idle.Broadcast()
 			}
 			e.mu.Unlock()
 			return
-		}
-		fn := e.queue[0]
-		e.queue[0] = nil
-		e.queue = e.queue[1:]
-		if len(e.queue) == 0 {
-			e.queue = nil
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		e.cancel = cancel
@@ -256,7 +427,7 @@ func (e *Engine) Close() {
 	if n := len(e.queue); n > 0 {
 		e.log().Warn("alerts: stopping; queued alert facts were dropped", "dropped", n)
 	}
-	e.queue = nil
+	e.queue, e.waiting, e.order = nil, nil, nil
 	if e.cancel != nil {
 		e.cancel()
 	}
@@ -290,6 +461,40 @@ func (e *Engine) Wait() {
 
 // Raise queues an occurrence.
 func (e *Engine) Raise(a Alert) { e.enqueue(func(ctx context.Context) { e.raise(ctx, a) }) }
+
+// Record writes an alert in the caller's transaction, so that what it reports and the
+// report are one change. Raise sends it; SendRecorded sends one that a stop left unsent.
+func Record(ctx context.Context, tx *sql.Tx, a Alert, now time.Time) error {
+	var svc any
+	if a.Service > 0 {
+		svc = a.Service
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO alerts(key, kind, service_id, title, detail, first_at, last_at, count, quiet) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 0)
+		ON CONFLICT(key) DO UPDATE SET title = excluded.title, detail = excluded.detail, service_id = excluded.service_id, last_at = excluded.last_at,
+		resolved_at = NULL, last_sent_at = NULL, push_sent_at = NULL, send_state = NULL, digested_at = NULL`,
+		a.Key, a.Kind, svc, a.Title, a.Detail, now.Unix(), now.Unix())
+	return err
+}
+
+// SendRecorded raises the alerts of a kind that were recorded and never sent.
+func (e *Engine) SendRecorded(ctx context.Context, kind string) error {
+	if e == nil {
+		return nil
+	}
+	rows, err := e.DB.R.QueryContext(ctx, `SELECT key, ifnull(service_id, 0), title, detail FROM alerts WHERE kind = ? AND send_state IS NULL AND resolved_at IS NULL`, kind)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		a := Alert{Kind: kind}
+		if err := rows.Scan(&a.Key, &a.Service, &a.Title, &a.Detail); err != nil {
+			return err
+		}
+		e.Raise(a)
+	}
+	return rows.Err()
+}
 
 // Resolve queues the end of a condition (nothing is sent).
 func (e *Engine) Resolve(key string) { e.enqueue(func(ctx context.Context) { e.resolve(ctx, key) }) }
@@ -352,9 +557,17 @@ func (e *Engine) takeSlot(now time.Time, loud bool) bool {
 
 // raise runs on the worker: record, dedupe, cap, send.
 func (e *Engine) raise(ctx context.Context, a Alert) {
+	// A preview's app raises no alert (plan 0045); only a removal that fails does, and that
+	// one names no service.
+	if a.Service > 0 {
+		var preview bool
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services s JOIN previews v ON v.project_id = s.project_id WHERE s.id = ?)`, a.Service).Scan(&preview); err == nil && preview {
+			return
+		}
+	}
 	now := e.now()
 	e.loadOpen(ctx)
-	var lastSent sql.NullInt64
+	var lastSent, lastPushed sql.NullInt64
 	var wasOpen bool // the row existed and was not resolved
 	var sendState sql.NullString
 	var oldDetail string
@@ -368,7 +581,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	}
 	err := e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		var resolvedAt sql.NullInt64
-		err := tx.QueryRowContext(ctx, `SELECT last_sent_at, resolved_at, detail, send_state FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent, &resolvedAt, &oldDetail, &sendState)
+		err := tx.QueryRowContext(ctx, `SELECT last_sent_at, resolved_at, detail, send_state, push_sent_at FROM alerts WHERE key = ?`, a.Key).Scan(&lastSent, &resolvedAt, &oldDetail, &sendState, &lastPushed)
 		wasOpen = err == nil && !resolvedAt.Valid
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -393,37 +606,49 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		e.outcome(ctx, a.Key, SendDigest, nil, nil, 0) // never sent on its own: the daily digest carries it
 		return
 	}
-	if lastSent.Valid && now.Sub(time.Unix(lastSent.Int64, 0)) < DedupeWindow {
+	// Whether a delivery is due is decided once for the channels, on last_sent_at, and once
+	// for the phones, on push_sent_at: a push never stops the retry of a failed mail, and a
+	// failed mail never makes the phone buzz again.
+	mail, repeat := due(a, now, lastSent, wasOpen && sendState.String == SendSent, oldDetail)
+	loud := !a.Quiet && !a.Every
+	phone := false
+	var phones Phones
+	if loud {
+		if phones = e.phoneSender(); phones != nil && phones.Gets(ctx, a.Kind) {
+			phone, _ = due(a, now, lastPushed, wasOpen, oldDetail)
+		} else {
+			phones = nil
+		}
+	}
+	if !mail && !phone {
 		e.suppress(ctx, a.Key)
 		return
-	}
-	// One notification per ongoing problem: an open alert that was delivered is not sent
-	// again, except an event with a new detail, a loud one as a reminder (a little under
-	// RemindAfter, so a daily check still reminds), or a quiet one whose detail changed.
-	// An alert whose last send failed, was capped or had no channel is tried again.
-	repeat := false
-	if wasOpen && lastSent.Valid && sendState.String == SendSent {
-		age := now.Sub(time.Unix(lastSent.Int64, 0))
-		switch {
-		case a.Event && a.Detail != oldDetail:
-		case !a.Quiet && age >= RemindAfter-DedupeWindow:
-			repeat = true
-		case a.Quiet && !a.Event && a.Detail != oldDetail:
-		default:
-			e.suppress(ctx, a.Key)
-			return
-		}
 	}
 	chans, err := e.Sender.Enabled(ctx)
 	if err != nil {
 		e.log().Warn("alerts: the channels could not be read", "err", err.Error())
 		return
 	}
+	chans = e.route(ctx, a, chans)
+	job := phoneJob{alert: a, only: len(chans) == 0}
 	if len(chans) == 0 {
-		e.outcome(ctx, a.Key, SendNoChannels, nil, nil, 0) // shown in the panel; nothing to send to
+		switch {
+		case phone:
+			e.queuePhone(job) // its outcome is the alert's
+		case phones == nil:
+			e.outcome(ctx, a.Key, SendNoChannels, nil, nil, 0) // shown in the panel; nothing to send to
+		default:
+			e.suppress(ctx, a.Key)
+		}
 		return
 	}
-	if !e.takeSlot(now, !a.Quiet) {
+	if phone {
+		e.queuePhone(job)
+	}
+	if !mail {
+		return // the phones are behind, the channels are not
+	}
+	if !e.takeSlot(now, loud) {
 		e.suppress(ctx, a.Key)
 		e.outcome(ctx, a.Key, SendCapped, nil, nil, 0)
 		e.log().Warn("alerts: hourly notification cap reached; the alert is shown in the panel only", "kind", a.Kind)
@@ -433,7 +658,7 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 	if repeat {
 		title = "Still happening: " + title
 	}
-	m := notify.Message{Kind: a.Kind, Title: title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet, Thread: notify.ThreadID(e.Install + "\x00" + a.Key), Repeat: repeat}
+	m := notify.Message{Kind: a.Kind, Title: title, Text: a.Detail, Service: a.ServiceRef, At: now, Quiet: a.Quiet, Thread: e.thread(a.Key), Repeat: repeat}
 	var sentTo, failures []string
 	for _, c := range chans {
 		if err := e.Sender.SendTo(ctx, c, m); err == nil {
@@ -448,6 +673,64 @@ func (e *Engine) raise(ctx context.Context, a Alert) {
 		return
 	}
 	e.outcome(ctx, a.Key, SendSent, sentTo, failures, now.Unix())
+}
+
+// due decides whether an occurrence is delivered, given when the last one was (sent) and
+// whether the alert stayed open since a delivery (delivered). repeat: it is a reminder.
+// One notification per ongoing problem: an open alert that was delivered is not sent
+// again, except an event with a new detail, a loud one as a reminder (a little under
+// RemindAfter, so a daily check still reminds), or a quiet one whose detail changed.
+// An alert whose last send failed, was capped or had no channel is tried again.
+func due(a Alert, now time.Time, sent sql.NullInt64, delivered bool, oldDetail string) (send, repeat bool) {
+	if !sent.Valid {
+		return true, false
+	}
+	age := now.Sub(time.Unix(sent.Int64, 0))
+	if !a.Every && age < DedupeWindow {
+		return false, false
+	}
+	if !delivered {
+		return true, false
+	}
+	switch {
+	case a.Every || a.Event && a.Detail != oldDetail:
+		return true, false
+	case !a.Quiet && age >= RemindAfter-DedupeWindow:
+		return true, true
+	case a.Quiet && !a.Event && a.Detail != oldDetail:
+		return true, false
+	}
+	return false, false
+}
+
+// route keeps the channels an alert goes to: those for every alert, and those that name an
+// app it is about or that app's project. An alert about no app goes to every channel. One
+// about an app that was just deleted, or whose project cannot be read (a database error),
+// goes to the channels for every alert only: never to a channel that is limited to others.
+// So does the list of image updates, which names apps of every project.
+// None left: the alert is shown as not sent.
+func (e *Engine) route(ctx context.Context, a Alert, chans []notify.Channel) []notify.Channel {
+	var projects, services []int64
+	unknown := false
+	for _, service := range append([]int64{a.Service}, a.Also...) {
+		if service < 1 {
+			continue
+		}
+		var p int64
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT project_id FROM services WHERE id = ?`, service).Scan(&p); err != nil {
+			unknown = true
+			continue
+		}
+		projects, services = append(projects, p), append(services, service)
+	}
+	var out []notify.Channel
+	for _, c := range chans {
+		// With nothing known of the apps of an alert that has some, it is not one "about no app".
+		if c.Everything() || a.Kind != KindUpdateAvailable && (!unknown || len(services) > 0) && c.Gets(projects, services) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Send states (alerts.send_state): what became of the alert's last delivery.
@@ -551,6 +834,14 @@ func (e *Engine) DeployFinished(service int64, number int, status, stage, code s
 				d += " (" + code + ")"
 			}
 			d += ". The previous version, if any, was kept. Open the deploy in the panel for its log."
+			// Fixed words of our own at the start of the reason, never the rest of it.
+			var reason string
+			_ = e.DB.R.QueryRowContext(ctx, `SELECT COALESCE(reason, '') FROM deploys WHERE service_id = ? AND number = ?`, service, number).Scan(&reason)
+			for _, note := range []string{store.NewDataNote, store.OtherDataNote} {
+				if strings.HasPrefix(reason, note) {
+					d += " Note: " + note + "."
+				}
+			}
 			e.raise(ctx, Alert{Key: key, Kind: KindDeployFailed, Service: service, ServiceRef: ref, Title: "Deploy failed: " + ref, Detail: d, Event: true})
 		})
 	}
@@ -582,6 +873,92 @@ func (e *Engine) BackupFinished(service int64, scheduled, failed bool) {
 	})
 }
 
+// VolumeCopyFinished is the volume copies' hook (plan 0042): one alert per service and volume,
+// which the next good copy clears. problem is ServerDock's own words, "" when it went well.
+func (e *Engine) VolumeCopyFinished(service int64, volume, problem string) {
+	if e == nil || service < 1 {
+		return
+	}
+	key := fmt.Sprintf("%s:%d:volume:%s", KindBackupFailed, service, volume)
+	if problem == "" {
+		e.Resolve(key)
+		return
+	}
+	e.enqueue(func(ctx context.Context) {
+		ref, _, ok := e.serviceRef(ctx, service)
+		if !ok {
+			return
+		}
+		e.raise(ctx, Alert{Key: key, Kind: KindBackupFailed, Service: service, ServiceRef: ref, Title: "Volume backup: " + volume + " of " + ref,
+			Detail: agent.CleanText("At "+e.now().UTC().Format("2006-01-02 15:04 UTC")+": "+problem+".", 480), Event: true})
+	})
+}
+
+// RestoreTestFinished is the backup runner's hook for restore tests. A test that fails opens
+// one alert per database, which a test that passes clears; reason is ServerDock's own words,
+// never what the database printed. A test that did not run (state not_run) says so in an alert
+// of its own: it must not read like a backup that cannot be restored.
+func (e *Engine) RestoreTestFinished(service int64, state, reason string) {
+	if e == nil || service < 1 {
+		return
+	}
+	key := fmt.Sprintf("%s:%d", KindRestoreTestFailed, service)
+	skipped := key + ":not_run"
+	a := Alert{Key: key, Kind: KindRestoreTestFailed, Service: service, Event: true}
+	title, first, last := "Restore test failed: ", "A test restore of a backup of %s failed: ", "The live database was not touched. Open the database in the panel to test again."
+	switch state {
+	case "passed":
+		e.Resolve(key)
+		e.Resolve(skipped)
+		return
+	case "failed":
+		e.Resolve(skipped)
+	default:
+		// Every backup may meet it again, so it is told once and quietly, and without the numbers
+		// after the colon, which differ each time.
+		a.Key, a.Event, a.Quiet = skipped, false, true
+		reason, _, _ = strings.Cut(reason, ":")
+		title, first, last = "Restore test did not run: ", "A backup of %s was not tested: ", "This says nothing about the backup. The database's page has the details."
+	}
+	e.enqueue(func(ctx context.Context) {
+		ref, _, ok := e.serviceRef(ctx, service)
+		if !ok {
+			return
+		}
+		a.ServiceRef, a.Title = ref, title+ref
+		a.Detail = fmt.Sprintf(first, ref) + strings.TrimSuffix(reason, ".") + ". " + last
+		e.raise(ctx, a)
+	})
+}
+
+// TaskFinished is the hook of a scheduled job (name is the job's) or of the command after a
+// deploy (name is empty). A failure opens one alert per job, which stays open until a run
+// ends well; reason is ServerDock's fixed words, never what the command printed.
+func (e *Engine) TaskFinished(key string, service int64, name, reason string, failed bool) {
+	if e == nil || service < 1 || key == "" {
+		return
+	}
+	if !failed {
+		e.Resolve(key)
+		return
+	}
+	e.enqueue(func(ctx context.Context) {
+		ref, _, ok := e.serviceRef(ctx, service)
+		if !ok {
+			return
+		}
+		a := Alert{Key: key, Kind: KindTaskFailed, Service: service, ServiceRef: ref}
+		if name != "" {
+			a.Title = "Scheduled job failed: " + ref
+			a.Detail = "The scheduled job \"" + name + "\" of " + ref + " failed: " + reason + ". It runs again at its next time. Open the app's scheduled jobs in the panel for the output."
+		} else {
+			a.Title = "Command after the deploy failed: " + ref
+			a.Detail = "The new version of " + ref + " is live, but the command after its deploy failed: " + reason + ". Open the deploy in the panel for the output."
+		}
+		e.raise(ctx, a)
+	})
+}
+
 // ShieldEpisode delivers a ShieldDock alert episode (plan 0015 D11; Phase 1
 // integration): episode is the episode's own key (it names the check and when the
 // episode opened), so each episode is recorded and sent once; title and detail are
@@ -610,27 +987,31 @@ func (e *Engine) ShieldEpisodeWith(episode, title, detail string, quiet, handled
 
 // ContainerChanged is the reconciler's hook, called after it updated its state map for
 // a container event (it must not block: it only queues). state is Docker's word
-// (running, restarting, exited, created, dead, ...).
-func (e *Engine) ContainerChanged(service, deploy int64, state string) {
+// (running, restarting, exited, created, dead, ...). live is given for a version that has
+// several containers.
+func (e *Engine) ContainerChanged(service, deploy int64, state string, live ...Live) {
 	if e == nil || service < 1 || deploy < 1 {
 		return
 	}
-	e.enqueue(func(ctx context.Context) { e.containerChanged(ctx, service, deploy, state) })
+	e.enqueue(func(ctx context.Context) { e.containerChanged(ctx, service, deploy, state, live...) })
 }
 
-func (e *Engine) containerChanged(ctx context.Context, service, deploy int64, state string) {
+func (e *Engine) containerChanged(ctx context.Context, service, deploy int64, state string, live ...Live) {
 	key := fmt.Sprintf("%s:%d", KindUnhealthy, service)
 	ref, active, ok := e.serviceRef(ctx, service)
 	if !ok || active != deploy {
 		return // not the live version (a candidate, an old version being stopped)
 	}
-	if state == "running" {
-		e.resolve(ctx, key)
+	if len(live) == 1 && live[0].Wanted > 1 {
+		e.severalChanged(ctx, service, ref, state, live[0])
 		return
 	}
-	// Outside a job only: a deploy, restart or delete stops containers on purpose.
-	var busy int
-	if err := e.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE lock_key = ? AND state IN ('running', 'queued')`, fmt.Sprintf("service:%d", service)).Scan(&busy); err != nil || busy > 0 {
+	if state == "running" {
+		e.resolve(ctx, key)
+		e.resolve(ctx, partKey(service)) // left by a version that had several containers
+		return
+	}
+	if e.busy(ctx, service) {
 		return
 	}
 	var title, d string
@@ -643,6 +1024,14 @@ func (e *Engine) containerChanged(ctx context.Context, service, deploy int64, st
 		d = "The live version of " + ref + " is " + state + " and was not stopped by ServerDock. Its logs are in the panel."
 	}
 	e.raise(ctx, Alert{Key: key, Kind: KindUnhealthy, Service: service, ServiceRef: ref, Title: title, Detail: d})
+}
+
+// busy reports whether a job of the service is queued or runs: a deploy, restart or delete
+// stops containers on purpose. A count that cannot be read counts as busy.
+func (e *Engine) busy(ctx context.Context, service int64) bool {
+	var n int
+	err := e.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE lock_key = ? AND state IN ('running', 'queued')`, fmt.Sprintf("service:%d", service)).Scan(&n)
+	return err != nil || n > 0
 }
 
 // Usage is one service's 10-minute average. CPU is % of one core (NaN: unknown); Mem
@@ -672,18 +1061,29 @@ func (e *Engine) rollup(ctx context.Context, us []Usage) {
 	for _, u := range us {
 		var memMB, cpusMilli sql.NullInt64
 		var p, n string
-		if err := e.DB.R.QueryRowContext(ctx, `SELECT p.name, s.name, s.memory_mb, s.cpus_milli FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, u.Service).
-			Scan(&p, &n, &memMB, &cpusMilli); err != nil {
+		var snapshot sql.NullString
+		if err := e.DB.R.QueryRowContext(ctx, `SELECT p.name, s.name, s.memory_mb, s.cpus_milli, d.snapshot_json FROM services s JOIN projects p ON p.id = s.project_id
+			LEFT JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, u.Service).
+			Scan(&p, &n, &memMB, &cpusMilli, &snapshot); err != nil {
 			continue
 		}
 		ref := p + "/" + n
+		memOf, noMem := "its memory limit", "the host's memory (it has no limit)"
+		cpuOf, noCPU := "its CPU limit", "the host's CPUs (it has no limit)"
+		// The usage is the sum over the containers, so it is compared with the sum of their limits.
+		if mem, cpus, containers := VersionLimits(snapshot.String); containers > 1 {
+			memMB = sql.NullInt64{Int64: mem, Valid: mem > 0}
+			cpusMilli = sql.NullInt64{Int64: cpus, Valid: cpus > 0}
+			memOf, noMem = "the memory limits of its containers together", "the host's memory (not every container has a limit)"
+			cpuOf, noCPU = "the CPU limits of its containers together", "the host's CPUs (not every container has a limit)"
+		}
 		if u.Mem >= 0 {
 			limit, of := int64(0), ""
 			switch {
 			case memMB.Valid:
-				limit, of = memMB.Int64<<20, "its memory limit"
+				limit, of = memMB.Int64<<20, memOf
 			case hostOK && hostMem > 0:
-				limit, of = hostMem, "the host's memory (it has no limit)"
+				limit, of = hostMem, noMem
 			}
 			if limit > 0 {
 				pct := float64(u.Mem) * 100 / float64(limit)
@@ -701,9 +1101,9 @@ func (e *Engine) rollup(ctx context.Context, us []Usage) {
 			cores, of := 0.0, ""
 			switch {
 			case cpusMilli.Valid:
-				cores, of = float64(cpusMilli.Int64)/1000, "its CPU limit"
+				cores, of = float64(cpusMilli.Int64)/1000, cpuOf
 			case hostOK && ncpu > 0:
-				cores, of = float64(ncpu), "the host's CPUs (it has no limit)"
+				cores, of = float64(ncpu), noCPU
 			}
 			if cores > 0 {
 				pct := u.CPU / cores
@@ -773,7 +1173,16 @@ type Cert struct {
 	// the alert is then one per certificate, not one per domain.
 	StoredID   int64
 	StoredName string
+	// Differs: the server serves another certificate than the recorded one; NotAfter is that of
+	// the served one (plan 0046 D).
+	Differs bool
+	// Site: its key was made on its server, so no upload replaces it; Internal: the internal
+	// CA signed it, under the name Replaced if that authority signs no more.
+	Site, Internal bool
+	Replaced       string
 }
+
+const otherCert = "serves another certificate than the one ServerDock recorded, as after restoring the server or ServerDock: install the current one again."
 
 // CertKeyPrefix is the alert key prefix of a stored certificate: "cert_expiring:cert:<id>".
 const CertKeyPrefix = KindCertExpiring + ":cert:"
@@ -801,6 +1210,7 @@ func (e *Engine) Certs(cs []Cert) {
 			name     string
 			notAfter time.Time
 			service  int64
+			also     []int64
 			domains  []string
 		}
 		stored := map[int64]*group{}
@@ -817,6 +1227,7 @@ func (e *Engine) Certs(cs []Cert) {
 				order = append(order, c.StoredID)
 			}
 			g.domains = append(g.domains, c.Domain)
+			g.also = append(g.also, c.Service)
 		}
 		for _, c := range cp {
 			if c.StoredID != 0 {
@@ -832,12 +1243,17 @@ func (e *Engine) Certs(cs []Cert) {
 			}
 			key := KindCertExpiring + ":" + c.Domain
 			left := c.NotAfter.Sub(now)
-			if left >= CertDays*24*time.Hour {
+			if left >= CertDays*24*time.Hour && !c.Differs {
 				e.resolve(ctx, key)
 				continue
 			}
 			days := int(left.Hours() / 24)
 			var title, d string
+			if c.Differs && left >= CertDays*24*time.Hour {
+				e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: c.Service, Title: "Another certificate is served: " + c.Domain,
+					Detail: "The server of " + c.Domain + " " + otherCert + " It expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."})
+				continue
+			}
 			if left <= 0 {
 				title = "Certificate expired: " + c.Domain
 				d = "The certificate of " + c.Domain + " expired on " + c.NotAfter.UTC().Format("2006-01-02") + ". Browsers refuse the site."
@@ -845,7 +1261,15 @@ func (e *Engine) Certs(cs []Cert) {
 				title = fmt.Sprintf("Certificate expires in %d days: %s", days, c.Domain)
 				d = "The certificate of " + c.Domain + " expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."
 			}
-			if c.Upload {
+			if c.Differs {
+				d += " The server " + otherCert
+			} else if c.Internal && c.Replaced != "" {
+				d += " It was signed by the replaced authority " + c.Replaced + ": switch it to the internal CA again, on the domain's page."
+			} else if c.Internal {
+				d += " The daily run could not sign it again: the domain's page in the panel says why."
+			} else if c.Site {
+				d += " It was signed by your own authority: make a new signing request on the domain's page."
+			} else if c.Upload {
 				d += " It is an uploaded certificate: upload a new one in the panel."
 			} else {
 				d += " Automatic renewal has not succeeded: the domain's page in the panel says why."
@@ -879,7 +1303,7 @@ func (e *Engine) Certs(cs []Cert) {
 				d = "The certificate " + g.name + " expires on " + g.notAfter.UTC().Format("2006-01-02") + ". It is used by " + strings.Join(list, ", ") + more + "."
 			}
 			d += " It is a stored certificate: replace it in Settings > Certificates."
-			e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: g.service, Title: title, Detail: d})
+			e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: g.service, Also: g.also, Title: title, Detail: d})
 		}
 		// The resolve rule: an open stored-certificate alert whose certificate is unused or gone.
 		e.loadOpen(ctx)
@@ -906,7 +1330,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, auto_update or auto_update_policy (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`
@@ -914,7 +1338,7 @@ type AlertOut struct {
 	LastAt      string   `json:"last_at"`
 	Count       int      `json:"count" doc:"how many times it happened"`
 	LastSentAt  string   `json:"last_sent_at,omitempty" doc:"when it was last sent on a channel; absent: never sent (no channel, or all failed)"`
-	SendState   string   `json:"send_state,omitempty" doc:"what became of its last delivery: sent, no_channels (no enabled channel), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded)"`
+	SendState   string   `json:"send_state,omitempty" doc:"what became of its last delivery: sent, no_channels (no enabled channel for it), failed (every channel refused it; send_error says why), capped (the hourly cap held it back) or digest (held for the daily digest); absent: not known (an alert from before this was recorded)"`
 	SentTo      []string `json:"sent_to,omitempty" doc:"the channels that accepted the last send"`
 	SendError   string   `json:"send_error,omitempty" doc:"why channels refused the last send: <channel>: <fixed text>, separated by ; (never a URL, token or server reply)"`
 	Suppressed  int      `json:"suppressed" doc:"occurrences not sent: at most one notification per alert an hour, and at most 30 an hour in all"`
@@ -940,7 +1364,10 @@ func Register(r *actions.Registry, db *store.Store) {
 	actions.Register(r, actions.Def[actions.None, RecentOut]{
 		Name: "alerts.recent", Summary: "The 50 most recent alerts (failed deploys, stopped services, high usage, low disk, expiring certificates) with how often each happened and whether it was sent. One notification per problem; a reminder after 24 hours if it is still open.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (RecentOut, error) {
+		Execute: func(ctx context.Context, c actions.Call, _ actions.None) (RecentOut, error) {
+			// An adoption's alert names what ran beside ServerDock and why: only for those who
+			// may list the containers. A read token or an AI client gets the bare fact.
+			full := c.Actor.Kind() == actions.KindSystem || c.Actor.Admin()
 			rows, err := db.R.QueryContext(ctx, `SELECT a.kind, COALESCE(p.name || '/' || s.name, ''), a.title, a.detail, a.first_at, a.last_at, a.count, a.last_sent_at, a.suppressed, a.resolved_at,
 				COALESCE(a.send_state, ''), COALESCE(a.sent_to, ''), COALESCE(a.send_error, ''), a.quiet
 				FROM alerts a LEFT JOIN services s ON s.id = a.service_id LEFT JOIN projects p ON p.id = s.project_id ORDER BY a.last_at DESC LIMIT 50`)
@@ -957,6 +1384,9 @@ func Register(r *actions.Registry, db *store.Store) {
 				var quiet int
 				if err := rows.Scan(&a.Kind, &a.Service, &a.Title, &a.Detail, &first, &last, &a.Count, &sent, &a.Suppressed, &resolved, &a.SendState, &sentTo, &a.SendError, &quiet); err != nil {
 					return RecentOut{}, err
+				}
+				if a.Kind == KindAdoption && !full {
+					a.Detail = "Open Docker, then Adopt running containers, in the panel."
 				}
 				a.Handled = a.SendState == SendDigest
 				a.NeedsAction = quiet == 0 && !a.Handled

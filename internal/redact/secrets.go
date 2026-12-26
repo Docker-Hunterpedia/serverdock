@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 )
@@ -59,6 +60,42 @@ func ForSecrets(values ...string) *Redactor {
 	return New(forms...)
 }
 
+// maxFilePiece bounds one registered piece of a secret file's line.
+const maxFilePiece = 1 << 10
+
+// FileLines are the values to hide for the text of a secret config file: its lines of 8 bytes
+// or more, without the space around them, a long one in pieces of 1 KiB. The text is never one
+// value: a reader that drops as much as the longest secret from a cut output would drop all.
+func FileLines(content string) []string {
+	var out []string
+	for _, line := range strings.FieldsFunc(content, func(r rune) bool { return r == '\n' || r == '\r' }) {
+		if t := strings.TrimSpace(line); t == "" {
+			continue
+		} else if len(t) >= minPiece {
+			line = t
+		}
+		if len(line) < minPiece {
+			continue
+		}
+		for len(line) >= maxFilePiece+minPiece {
+			n := maxFilePiece
+			for n > maxFilePiece-utf8.UTFMax && !utf8.RuneStart(line[n]) {
+				n-- // never inside a character
+			}
+			out, line = append(out, line[:n]), line[n:]
+		}
+		out = append(out, line)
+	}
+	// A SCRAM secret stands for a password wherever it shows, also without the quotes its file
+	// puts around it (plan 0042, the pooler's userlist).
+	for _, f := range strings.FieldsFunc(content, func(r rune) bool { return r == '"' || r <= ' ' }) {
+		if strings.HasPrefix(f, "SCRAM-SHA-256$") && len(f) <= maxFilePiece {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // jsonInner is v as a JSON string without the quotes.
 func jsonInner(v string, escapeHTML bool) string {
 	var b bytes.Buffer
@@ -87,7 +124,10 @@ func (r *Redactor) maxForm() int {
 // Writer returns a writer that redacts what is written through it before
 // passing it to w. It holds back the last (longest form - 1) bytes between
 // writes, so a secret split across two writes is still found; Close flushes
-// them and does not close w. A nil or empty Redactor passes bytes through.
+// them and does not close w. A nil or empty Redactor passes bytes through, and
+// so does one whose values are all 1 byte long: nothing has to be held back for
+// them, and the writer takes "nothing held back" as "nothing to do". No caller
+// hides a value that short (policy.MinSecretLen is 8); String hides it.
 func (r *Redactor) Writer(w io.Writer) Truncator {
 	return &redactWriter{r: r, w: w, hold: max(r.maxForm()-1, 0)}
 }

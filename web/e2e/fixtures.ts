@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, test as base, type Page } from '@playwright/test';
+import { expect, test as base, type Locator, type Page } from '@playwright/test';
 import { isDockerServer, signInWithRecoveryCode, startServer, totp, type Admin, type TestServer } from './server';
 
 /** The panel's one phone breakpoint (plan 0016 D6, R10): below 900 CSS px the top bar and Menu replace the sidebar. */
@@ -16,6 +16,25 @@ export const target = (page: Page) => (isPhone(page) ? 44 : 36);
 export const OWN_FIGURES = process.platform === 'linux' ? /\d+ MB RAM/ : /RAM ◌ unknown · /;
 /** The self figures after a failed or paused poll: only "unknown", no RAM or CPU. */
 export const OWN_FIGURES_UNKNOWN = /^ServerDock itself\s*◌ unknown$/;
+
+/**
+ * The home page (Projects) has loaded: its figures are there. Needs attention and Getting started are on it; the
+ * server's rings, facts, busiest services and recent activity are on Infrastructure > Monitoring.
+ */
+export const homeLoaded = (page: Page) => expect(page.locator('dl [data-fact="services"]')).toBeVisible();
+
+/** Signs out as a person does: the account menu at the end of the top bar. */
+export async function signOut(page: Page) {
+	await page.getByRole('banner').getByRole('button', { name: 'Account menu' }).click();
+	await page.getByRole('banner').getByRole('button', { name: 'Sign out' }).click();
+}
+
+/** The variables of a service are one text, NAME=value on each line (Service > Environment and New service). */
+export const envBox = (page: Page) => page.getByRole('textbox', { name: /^Environment variables of / });
+/** The lock beside a line of that text: pressed when the variable is a secret. */
+export const secretLock = (page: Page, name: string) => page.getByRole('button', { name: `Secret: ${name}`, exact: true });
+/** What stands in that text for the value of a saved secret. */
+export const KEPT = '••••••••';
 
 export const AXE_TAGS = ['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa', 'best-practice'];
 
@@ -130,18 +149,23 @@ export const test = base.extend<Fixtures>({
 			});
 			const cancelledByNavigation = (msg: string) =>
 				Date.now() - lastNav < 3000 && (msg === 'TypeError: Load failed' || msg === 'Load failed' || / due to access control checks\.$/.test(msg));
+			// The same for an app file it was still loading ahead. WebKit can say so before the request itself is reported,
+			// so it is judged at the end: a problem once any app file failed for another reason or was answered with an error.
+			const cancelledFile = (msg: string) => Date.now() - lastNav < 3000 && /^((Type)?Error: )?(Unable to preload CSS for |Importing a module script failed\.$)/.test(msg);
+			const fileErrors: string[] = [];
 			page.on('pageerror', (e) => {
 				if (stopping.value || cancelledByNavigation(e.message)) return;
-				problems.push('pageerror: ' + e.message);
+				(cancelledFile(e.message) ? fileErrors : problems).push('pageerror: ' + e.message);
 			});
 			page.on('console', (m) => {
 				if (m.type() !== 'error' || stopping.value) return;
 				// The browser itself logs every 4xx/5xx answer of an API call; tests that
 				// provoke one on purpose assert the screen, not this line.
 				if (m.text().startsWith('Failed to load resource') && m.location().url.includes('/api/v1/')) return;
-				problems.push('console: ' + m.text() + (m.location().url ? ` (at ${m.location().url})` : ''));
+				(cancelledFile(m.text()) ? fileErrors : problems).push('console: ' + m.text() + (m.location().url ? ` (at ${m.location().url})` : ''));
 			});
 			await use(problems);
+			if (assetTrouble.some((a) => !a.endsWith('failed: Load request cancelled'))) problems.push(...fileErrors);
 			if (problems.length && assetTrouble.length) problems.push('app files that failed or answered non-2xx: ' + assetTrouble.join('; '));
 			if (allowed.value) problems.splice(0, problems.length, ...problems.filter((p) => !p.startsWith('API 5')));
 			expect(problems, 'CSP violations, page errors or console errors').toEqual([]);
@@ -154,6 +178,15 @@ export { expect };
 // Seen in Playwright's macOS WebKit (not verified in Safari itself): Safari on macOS skips links and buttons when tabbing unless Option is held; Playwright's macOS
 // WebKit follows that. Linux WebKit (CI) and every other browser tab through them, so only
 // webkit-on-darwin presses Alt+Tab, which walks the same order. Use this for Tab-order tests.
+/** A confirmation with a text field opens on Cancel, or on its heading (at the top) when it is taller than the screen. */
+export async function expectDialogStart(dialog: Locator) {
+	await expect(dialog).toBeVisible();
+	// The confirm and form dialogs have a focusable heading for this.
+	const tall = await dialog.evaluate((e) => !!e.querySelector('h2[tabindex="-1"]') && e.scrollHeight > e.clientHeight);
+	await expect(tall ? dialog.getByRole('heading') : dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	if (tall) expect(await dialog.evaluate((e) => e.scrollTop), 'the dialog opens at its top').toBe(0);
+	return tall;
+}
 export const tab = (page: Page) =>
 	page.keyboard.press(process.platform === 'darwin' && page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab');
 

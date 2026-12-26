@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/tunnel"
 )
 
 // `serverdock uninstall [--purge] [--dry-run] [--yes]` (plan 0009 step 8, D16). It takes the
@@ -61,10 +63,12 @@ func uninstallMain(args []string, stdout, stderr io.Writer) int {
 	return runUninstall(context.Background(), env, o)
 }
 
+var installIDRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{32}$`)
+})
+
 // readInstallID is meta.install_id, the id the app containers, networks and volumes carry
 // as their serverdock.instance label. "" when it cannot be read (no database yet).
-var installIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
-
 func readInstallID(dir string) string {
 	ro, err := store.OpenReadOnly(dir, readOnlyOptions(dir))
 	if err != nil {
@@ -74,7 +78,7 @@ func readInstallID(dir string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var id sql.NullString
-	if err := ro.DB.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'install_id'`).Scan(&id); err != nil || !installIDRe.MatchString(id.String) {
+	if err := ro.DB.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'install_id'`).Scan(&id); err != nil || !installIDRe().MatchString(id.String) {
 		return ""
 	}
 	return id.String
@@ -109,6 +113,7 @@ func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) 
 type uninstallPlan struct {
 	Unit      bool     // our unit file
 	HostUnits bool     // our server update units or the opt-out marker (plan 0030 D6)
+	HostShell bool     // the server shell's permission file or units (plan 0047 B)
 	DropIns   bool     // left alone, only named
 	Bin       []string // names in DATA/bin to remove
 	Wrapper   bool
@@ -118,15 +123,20 @@ type uninstallPlan struct {
 	Data      bool     // purge
 	Etc       bool     // purge
 	User      bool     // purge
+	Tunnel    []string // the Cloudflare tunnel's containers (plan 0041)
 }
 
 func (p uninstallPlan) empty() bool {
-	return !p.Unit && !p.HostUnits && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User
+	return !p.Unit && !p.HostUnits && !p.HostShell && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
 }
 
 var (
-	binRemovableRe = regexp.MustCompile(`^(serverdock|serverdock-release-.+\.txt|serverdock-release-.+\.txt\.sig)$`)
-	keyFileRe      = regexp.MustCompile(`^[0-9a-f]{16}\.pem$`)
+	binRemovableRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(serverdock|serverdock-release-.+\.txt|serverdock-release-.+\.txt\.sig)$`)
+	})
+	keyFileRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9a-f]{16}\.pem$`)
+	})
 )
 
 func (e *installEnv) listNames(abs string) []string {
@@ -176,7 +186,7 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 	if st.DataKind == "dir" {
 		if st.BinKind == "dir" {
 			for _, n := range e.listNames(instData + "/bin") {
-				if binRemovableRe.MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
+				if binRemovableRe().MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
 					p.Bin = append(p.Bin, n)
 				}
 			}
@@ -190,12 +200,20 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 	if e.hostMarker() {
 		p.HostUnits = true
 	}
+	conf, _, _ := lstatKind(e.p(hostShellConf))
+	p.HostShell = conf != "" || e.ourShellUnits()
+	if !p.HostShell {
+		// The files can be gone while systemd still holds the socket or a shell.
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		p.HostShell = e.shellLeft(ctx)
+	}
 	p.Wrapper = e.ourWrapper()
 	p.AppArmor = e.ourAppArmorProfile()
 	ck, _, _ := lstatKind(e.p(instCLI))
 	p.Cache = ck != ""
 	for _, n := range e.listNames(instKeys) {
-		if keyFileRe.MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
+		if keyFileRe().MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
 			p.KeyFiles = append(p.KeyFiles, n)
 		}
 	}
@@ -214,8 +232,18 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	if p.Unit {
 		e.say("  - the service: it is stopped and disabled, and %s is removed", instUnit)
 	}
+	if len(p.Tunnel) > 0 {
+		var names []string
+		for _, n := range p.Tunnel {
+			names = append(names, safeWord(n))
+		}
+		e.say("  - the Cloudflare tunnel's container (%s): it is stopped and removed, with its network. The tunnel stays listed in your Cloudflare account.", strings.Join(names, ", "))
+	}
 	if p.HostUnits {
 		e.say("  - the server update units (serverdock-host-update-*): their path units are stopped and disabled, the six unit files and %s are removed", checks.HostUpdatesOffMarker)
+	}
+	if p.HostShell {
+		e.say("  - the shell on the server: it is turned off, open shells end, and its two units are removed")
 	}
 	if len(p.Bin) > 0 && !p.Data {
 		e.say("  - the program and its signed manifests in %s/bin (%s)", instData, strings.Join(p.Bin, ", "))
@@ -258,11 +286,46 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	e.say("")
 }
 
-func (e *installEnv) printAppResources(ctx context.Context) {
-	instance := ""
-	if e.Life.InstallID != nil {
-		instance = e.Life.InstallID(e.p(instData))
+// installID is this install's id, or "" when it cannot be read.
+func (e *installEnv) installID() string {
+	if e.Life.InstallID == nil {
+		return ""
 	}
+	return e.Life.InstallID(e.p(instData))
+}
+
+// listTunnelContainers names the containers of this install's tunnel.
+func listTunnelContainers(ctx context.Context, instance string) ([]string, error) {
+	c := dockerapi.New(dockerapi.DefaultSocket)
+	defer c.Close()
+	list, err := c.ContainerList(ctx, dockerapi.ListOptions{All: true, Labels: []string{tunnel.Label + "=" + instance}})
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, s := range list {
+		name := s.ID[:12]
+		if len(s.Names) > 0 {
+			name = s.Names[0]
+		}
+		out = append(out, name)
+	}
+	return out, nil
+}
+
+// removeTunnel stops and removes them, with their network, image and the credentials' files.
+func removeTunnel(ctx context.Context, data, instance string) error {
+	c := dockerapi.New(dockerapi.DefaultSocket)
+	defer c.Close()
+	run := tunnel.New(c, instance, data, nil)
+	if run == nil {
+		return errors.New("no instance id")
+	}
+	return run.Ensure(ctx, nil)
+}
+
+func (e *installEnv) printAppResources(ctx context.Context) {
+	instance := e.installID()
 	filter := "label=serverdock.managed=1"
 	if instance != "" {
 		filter = "label=serverdock.instance=" + instance
@@ -317,6 +380,9 @@ func runUninstall(ctx context.Context, e *installEnv, o uninstallOpts) int {
 		e.say("serverdock uninstall: it must run as root. Run: sudo serverdock uninstall. Nothing was changed.")
 		return 1
 	}
+	if !o.DryRun && refusedInHostShell(e.Out, e.p("/proc"), "uninstall") {
+		return 1
+	}
 	if !o.DryRun { // a dry run reads only
 		unlock, ref := e.acquireLock()
 		if ref != nil {
@@ -342,6 +408,15 @@ func runUninstall(ctx context.Context, e *installEnv, o uninstallOpts) int {
 		return 1
 	}
 	pl := e.planUninstall(st, o)
+	instance := e.installID()
+	if instance != "" && e.Life.Tunnel != nil {
+		cctx, cancel := context.WithTimeout(ctx, limitBinary)
+		pl.Tunnel, err = e.Life.Tunnel(cctx, instance)
+		cancel()
+		if err != nil {
+			e.say("Docker did not answer, so it is not known whether a Cloudflare tunnel runs here. After the uninstall, check: docker ps -a --filter %s", shQuote("label="+tunnel.Label+"="+instance))
+		}
+	}
 	if pl.empty() {
 		e.say("ServerDock is not installed here: no service unit, program, wrapper, cache or release keys were found. Nothing to do.")
 		return 0
@@ -584,6 +659,10 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 			step{name: "unit", fn: func() error { return removeIfExists(e.p(instUnit)) }},
 		)
 	}
+	if p.HostShell {
+		// Before the wrapper goes: an open shell ends with it.
+		steps = append(steps, step{name: "host-shell", fn: func() error { return e.hostShellOff(ctx) }})
+	}
 	if p.HostUnits {
 		steps = append(steps, step{name: "host-units", fn: func() error {
 			if err := e.hostUnitsOff(ctx); err != nil {
@@ -607,6 +686,20 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 		}
 		return nil
 	}})
+	// After the stop, so that nothing starts it again.
+	if len(p.Tunnel) > 0 && e.Life.RemoveTunnel != nil {
+		steps = append(steps, step{name: "tunnel", fn: func() error {
+			instance := e.installID()
+			e.logf("remove the tunnel's container")
+			cctx, cancel := context.WithTimeout(ctx, limitTunnel)
+			defer cancel()
+			if err := e.Life.RemoveTunnel(cctx, e.p(instData), instance); err != nil {
+				// The rest of the uninstall does not depend on it.
+				e.say("The Cloudflare tunnel's container could not be removed. Remove it with: docker rm -f $(docker ps -aq --filter %s)", shQuote("label="+tunnel.Label+"="+instance))
+			}
+			return nil
+		}})
+	}
 	if o.Purge {
 		if p.Data {
 			steps = append(steps, step{name: "purge-data", fn: e.purgeDataEntries})
@@ -756,7 +849,7 @@ func (e *installEnv) removeBinFiles() error {
 		return err
 	}
 	for _, n := range names {
-		if binRemovableRe.MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
+		if binRemovableRe().MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
 			e.logf("remove bin/%s", n)
 			if err := r.Remove(filepath.Join("bin", n)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
@@ -769,7 +862,7 @@ func (e *installEnv) removeBinFiles() error {
 
 func (e *installEnv) removeKeyFiles() error {
 	for _, n := range e.listNames(instKeys) {
-		if keyFileRe.MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
+		if keyFileRe().MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
 			e.logf("remove key %s", n)
 			if err := removeIfExists(e.p(filepath.Join(instKeys, n))); err != nil {
 				return err

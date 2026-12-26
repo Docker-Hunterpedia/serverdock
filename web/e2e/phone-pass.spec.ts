@@ -42,7 +42,7 @@ test('on a phone the top bar names the service and its state, and the page keeps
 	const bar = page.getByRole('banner');
 	await expect(bar.locator('p.bar-title')).toHaveText('shop/api');
 	await expect(bar.getByRole('heading')).toHaveCount(0);
-	await expect(bar.getByRole('button', { name: 'Menu' })).toBeVisible();
+	await expect(bar.getByRole('button', { name: 'Menu', exact: true })).toBeVisible();
 	await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toHaveCount(1);
 	await expectNoAxeViolations(page, 'phone top bar on a service page');
 	// off a service page the bar goes back to the product name

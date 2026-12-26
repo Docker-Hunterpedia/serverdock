@@ -1,13 +1,13 @@
 #!/bin/sh
-# Decide which parts of ci.yml a change needs (the bench has its own script,
-# bench-needed.sh). Two answers:
+# Decide which parts of ci.yml a change needs in a short run (a full run runs everything).
+# Two answers:
 #
 #   go   Go code, module files, workflows, CI scripts, bench files, or a repo
 #        file Go embeds or a Go test reads (docs/security.md, docs/api/,
-#        web/dist/). Runs lint-test, build and integration.
+#        web/dist/). Runs lint and go-test (gate: lint-test).
 #   web  The web app (web/), the API description its types come from
-#        (docs/api/), the committed screenshots and their script, or anything
-#        that sets go (e2e runs the real binary). Runs web and the e2e jobs.
+#        (docs/api/), or anything
+#        that sets go. Runs web.
 #
 # EVERY path outside the Go tree that a //go:embed or a Go test reads must be
 # listed in GO_READS below; anything else under docs/, site/ or web/ is not Go.
@@ -20,8 +20,7 @@
 # Output: "go=true|false", "web=true|false" and "scope=..." appended to
 # $GITHUB_OUTPUT.
 #
-# Like bench-needed.sh it uses git pathspecs and exit codes, never parsed path
-# text, and any doubt (unknown base, git error) means "run it".
+# It uses git pathspecs and exit codes, never parsed path text, and any doubt (unknown base, git error) means "run it".
 set -u
 
 ZERO=0000000000000000000000000000000000000000
@@ -36,8 +35,8 @@ has_commit() {
 	[ -n "$1" ] && [ "$1" != "$ZERO" ] && git cat-file -e "$1^{commit}" 2>/dev/null
 }
 
-GO_READS='docs/security.md docs/api/ web/dist/ web/.nvmrc web/package.json web/vite.config.ts'
-WEB_READS='web/ docs/api/ site/public/screens/ site/scripts/screens.mjs'
+GO_READS='docs/security.md docs/security-unattended.md docs/compose-support.md docs/api/ web/dist/ web/.nvmrc web/package.json web/vite.config.ts'
+WEB_READS='web/ docs/api/'
 
 base=${BASE:-}
 head=${SHA:-HEAD}

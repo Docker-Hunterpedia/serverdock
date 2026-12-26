@@ -87,7 +87,7 @@ async function signInUI(page: Page, origin: string, admin: Admin, n: number) {
 	await page.getByRole('button', { name: /recovery code/i }).click();
 	await page.locator('#recovery').fill(admin.recoveryCodes[n]);
 	await page.getByRole('button', { name: /verify|sign in|confirm/i }).first().click();
-	await expect(page.getByRole('heading', { name: 'Overview', level: 1 })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Your projects', level: 1 })).toBeVisible();
 }
 
 test('add a domain and see it become Secure; no requests once it is', async ({ browserName }, info) => {
@@ -106,7 +106,7 @@ test('add a domain and see it become Secure; no requests once it is', async ({ b
 		const row = page.locator('[data-row="shop.example.com"]:visible');
 		await expect(row).toContainText('Setting up HTTPS');
 		await expect(row).toContainText('Secure', { timeout: 150_000 });
-		await expect(page.getByRole('status').first()).toContainText("shop.example.com: Secure. Let's Encrypt issued the certificate.");
+		await expect(page.getByRole('status').filter({ hasText: "shop.example.com: Secure. Let's Encrypt issued the certificate." })).toBeVisible();
 		await expectNoAxeViolations(page, 'Domains, Secure after Pebble');
 		// Served on its name, with a certificate Pebble issued.
 		// The proxy serves the name with the certificate Pebble issued: a TLS handshake for it succeeds against Pebble's root.
@@ -146,8 +146,8 @@ test('set the panel domain with step-up and land on it; the IP redirects, loopba
 		await step.getByLabel('Code from your authenticator').fill(await freshCode(admin.secret));
 		await step.getByRole('button', { name: 'Use panel.example.com' }).click();
 		await expect(step).toBeHidden();
-		await expect(page.getByRole('status').first()).toContainText('ServerDock is getting a certificate for panel.example.com', { timeout: 60_000 });
-		await expect(page.getByRole('status').first()).toContainText('now has a trusted certificate', { timeout: 150_000 });
+		await expect(page.getByRole('status').filter({ hasText: 'ServerDock is getting a certificate for panel.example.com' })).toBeVisible({ timeout: 60_000 });
+		await expect(page.getByRole('status').filter({ hasText: 'now has a trusted certificate' })).toBeVisible({ timeout: 150_000 });
 		const open = page.getByRole('link', { name: 'Open the panel at https://panel.example.com' });
 		await expect(open).toBeVisible();
 		await open.click();

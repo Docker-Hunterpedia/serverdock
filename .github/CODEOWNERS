@@ -5,31 +5,26 @@
 # The public website's security-relevant files (plan 0014): headers and CSP, the
 # build gates, the docs allowlist, and the deploy CLI with its lockfile.
 /site/public/_headers @Docker-Hunterpedia
+/site/public/site.js @Docker-Hunterpedia
 /site/scripts/gates.mjs @Docker-Hunterpedia
 /site/src/docs.config.ts @Docker-Hunterpedia
 /site/deploy/ @Docker-Hunterpedia
-/site/budgets.json @Docker-Hunterpedia
-/site/scripts/page-weight.mjs @Docker-Hunterpedia
 /site/public/.well-known/ @Docker-Hunterpedia
 /site/package.json @Docker-Hunterpedia
 /site/package-lock.json @Docker-Hunterpedia
 /site/astro.config.mjs @Docker-Hunterpedia
 
-# Screenshots of the real dashboard (plan 0014, Revision 3): the capture spec, the committed images
-# with their manifest (growth entries), and the alt text and captions.
-/web/e2e/screens.capture.ts @Docker-Hunterpedia
+# Screenshots of the dashboard with demo data, and the script that takes them.
 /site/public/screens/ @Docker-Hunterpedia
-/site/src/data/screens.json @Docker-Hunterpedia
-/site/scripts/screens.mjs @Docker-Hunterpedia
-/web/playwright.screens.config.ts @Docker-Hunterpedia
+/site/scripts/screens-local.mjs @Docker-Hunterpedia
 
 # The docs pipeline's path checks: the link rewriter (outside-the-repo and symlink rules) and the image endpoint (plan 0014 step 3)
 /site/src/lib/rewrite-links.mjs @Docker-Hunterpedia
 /site/src/pages/docs-assets/[...path].ts @Docker-Hunterpedia
 
-# Wireframes shown on Home (plan 0014, Revision 4, R4-10): the encoded files with their manifest, their text data,
-# and the encoder with its WebP helper. The gates (13 and 5) are what hold; see Step 6 review fixes, D1.
-/site/public/wireframes/ @Docker-Hunterpedia
-/site/src/data/wireframes.json @Docker-Hunterpedia
-/site/scripts/wireframes.mjs @Docker-Hunterpedia
+# The image encoder of the screenshots.
 /site/scripts/webp.mjs @Docker-Hunterpedia
+
+# The Claude Code plugin (plan 0047): instructions that run on users' computers.
+/plugins/ @Docker-Hunterpedia
+/.claude-plugin/ @Docker-Hunterpedia

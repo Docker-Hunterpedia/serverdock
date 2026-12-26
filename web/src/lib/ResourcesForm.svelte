@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { overriddenNotice } from './configfile';
+	import { unlessLost } from './labels';
 	import StatusIcon from './StatusIcon.svelte';
 	// Service > Settings > Resources (plan 0005 step 14): the memory and CPU limits and the no-new-privileges switch.
 	// The host's totals come from system.docker; they are a convenience, and the server checks the limits again at
@@ -6,12 +8,13 @@
 	import { tick, untrack } from 'svelte';
 	import { ApiError, runAction } from './api';
 	import Alerts from './Alerts.svelte';
+	import { focusStatus } from './focus';
 	import Field from './Field.svelte';
 	import { cpusText, mutationMessage, type DockerInfo, type ServiceChange, type SetResourcesInput } from './services';
 	import { parseCpus, parseMemory } from './mounts';
 	import type { ServiceCtx } from './servicectx.svelte';
 
-	let { ctx, docker }: { ctx: ServiceCtx; docker: DockerInfo | undefined } = $props();
+	let { ctx, docker, from }: { ctx: ServiceCtx; docker: DockerInfo | undefined; from: (key: string) => string } = $props();
 	const first = untrack(() => ctx.service!);
 
 	let mem = $state(first.memory_mb ? String(first.memory_mb) : '');
@@ -74,9 +77,12 @@
 			const out = await runAction<ServiceChange>('services.set_resources', input);
 			ctx.service = out.service;
 			const parts = [m.value ? `memory ${m.value.toLocaleString('en-US')} MB` : 'no memory limit', c.milli ? `CPU ${cpusText(c.milli)}` : 'no CPU limit', `no new privileges ${nnp ? 'on' : 'off'}`];
-			status = `Saved. The limits apply at the next deploy: ${parts.join(', ')}.`;
-			offer = true;
+			status = overriddenNotice(out.notice) || `Saved. The limits apply at the next deploy: ${parts.join(', ')}.`;
+			// Deploy now has something to apply unless the file wins over all that changed.
+			offer = !overriddenNotice(out.notice) || overriddenNotice(out.notice).includes('The other changes apply at the next deploy.');
 			await ctx.load(false);
+			await tick();
+			alerts?.focusStatus();
 		} catch (err) {
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
@@ -86,7 +92,7 @@
 			const msg = mutationMessage(err).replace(/^[a-z_.]+:\s*/i, '');
 			if (err.status === 400 && /memory/i.test(msg)) await fail('The limits were not saved. Fix the field below and try again.', { mem: msg });
 			else if (err.status === 400 && /cpu/i.test(msg)) await fail('The limits were not saved. Fix the field below and try again.', { cpu: msg });
-			else await fail(`Nothing was saved: ${msg}`, {});
+			else await fail(unlessLost(err.code, 'Nothing was saved: ', msg), {});
 		} finally {
 			busy = false;
 		}
@@ -94,7 +100,9 @@
 
 	async function deployNow() {
 		await ctx.deployNow();
-		if (!ctx.error) offer = false;
+		if (ctx.error) return;
+		offer = false;
+		await focusStatus();
 	}
 </script>
 
@@ -103,11 +111,11 @@
 	<p class="note">Changes are saved now and used by the next deploy.</p>
 	<Alerts error={summary} {links} {status} bind:this={alerts} />
 	{#if offer}
-		<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>
+		{#if !ctx.noStart}<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>{/if}
 	{/if}
 	<form novalidate onsubmit={save} oninput={clear}>
-		<Field id="r-mem" label="Memory limit (MB)" bind:value={mem} inputmode="numeric" error={errors.mem} hint={memHint} describedby={mem.trim() === '' ? 'r-nomem' : undefined} />
-		<Field id="r-cpu" label="CPU limit (CPUs)" bind:value={cpu} inputmode="decimal" error={errors.cpu} hint={cpuHint} />
+		<Field id="r-mem" label="Memory limit (MB)" bind:value={mem} inputmode="numeric" error={errors.mem} hint={memHint + from('app.memory')} describedby={mem.trim() === '' ? 'r-nomem' : undefined} />
+		<Field id="r-cpu" label="CPU limit (CPUs)" bind:value={cpu} inputmode="decimal" error={errors.cpu} hint={cpuHint + from('app.cpus')} />
 		{#if mem.trim() === ''}
 			<p id="r-nomem" class="hint warn-line">
 				<StatusIcon name="warn" />
@@ -115,7 +123,7 @@
 			</p>
 		{/if}
 		<div class="switch">
-			<label class="chk"><input type="checkbox" role="switch" id="r-nnp" aria-describedby="r-nnp-h" bind:checked={nnp} /> No new privileges <span aria-hidden="true" class="state">: {nnp ? 'On' : 'Off'}</span></label>
+			<label class="chk"><input type="checkbox" role="switch" id="r-nnp" aria-describedby="r-nnp-h" bind:checked={nnp} /> <span>No new privileges <span aria-hidden="true" class="state">: {nnp ? 'On' : 'Off'}</span></span></label>
 		</div>
 		<p id="r-nnp-h" class="hint indent">
 			Stops processes in the container from gaining more privileges, for example through setuid programs. Off by default: some images start as root and then switch users, and need it off.

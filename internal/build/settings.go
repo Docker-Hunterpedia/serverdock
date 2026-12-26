@@ -29,6 +29,10 @@ func Defaults() Settings {
 // PidsLimit bounds the processes of the BuildKit container.
 const PidsLimit = 1024
 
+// OOMScoreAdj is the BuildKit container's: when the server runs out of memory, the kernel
+// takes the build before an app. Its processes, the RUN steps among them, inherit it.
+const OOMScoreAdj = 1000
+
 // Validate checks the ranges.
 func (s Settings) Validate() error {
 	switch {
@@ -49,7 +53,7 @@ func (s Settings) Validate() error {
 // configKey changes when a setting that is part of the container changes, so the
 // next build recreates it (the label serverdock.builder.config).
 func (s Settings) configKey() string {
-	return fmt.Sprintf("m%d-c%d-g%d-p%d", s.MemoryMB, s.CPUsMilli, s.CacheMB, PidsLimit)
+	return fmt.Sprintf("m%d-c%d-g%d-p%d-o%d", s.MemoryMB, s.CPUsMilli, s.CacheMB, PidsLimit, OOMScoreAdj)
 }
 
 var metaKeys = []string{"build.memory_mb", "build.cpus_milli", "build.cache_mb", "build.concurrency", "build.timeout_s"}
@@ -106,4 +110,30 @@ func SaveSettings(ctx context.Context, tx Execer, s Settings) error {
 		}
 	}
 	return nil
+}
+
+// builderKey is the meta key of the default builder for a processor (plan 0045).
+func builderKey(arch string) string { return "build.server." + arch }
+
+// BuilderArchs are the processors a default builder can be chosen for.
+var BuilderArchs = []string{"amd64", "arm64"}
+
+// DefaultBuilder is the server chosen to build for arch, "" when none is.
+func DefaultBuilder(ctx context.Context, q Querier, arch string) (string, error) {
+	var name string
+	err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, builderKey(arch)).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return name, err
+}
+
+// SaveDefaultBuilder chooses the server that builds for arch; "" chooses none.
+func SaveDefaultBuilder(ctx context.Context, tx Execer, arch, name string) error {
+	if name == "" {
+		_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, builderKey(arch))
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, builderKey(arch), name)
+	return err
 }

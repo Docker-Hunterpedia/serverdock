@@ -110,28 +110,31 @@ type Domain struct {
 	CertKeyLost     bool
 	CertPutRefused  bool
 	CertificateID   int64 // the stored certificate an upload domain uses; 0 for none (plan 0027)
+	ServedByID      int64 // the stored wildcard whose certificate serves a preview's name; 0 for none (plan 0045)
 	DNSCheckJSON    string
 	DNSCheckedAt    string
 	CreatedAt       string
+	Challenge       string // how the certificate is proved: "http" or "dns" (plan 0041)
+	Via             string // "direct", "tunnel" or "moving"
 }
 
 const domainCols = `id, name, kind, service_id, cert_source, test_certs, route_error, acme_started_at, cert_error_code, cert_error_detail,
 	cert_error_at, cert_retry_after, cert_obtained_at, cert_fail_times, acme_paused, acme_pause_streak, acme_le_paused, paused_until,
-	cert_key_lost, cert_put_refused, dns_check_json, dns_checked_at, created_at, certificate_id`
+	cert_key_lost, cert_put_refused, dns_check_json, dns_checked_at, created_at, certificate_id, challenge, via, served_by_id`
 
 type rowScanner interface{ Scan(...any) error }
 
 func scanDomain(r rowScanner) (Domain, error) {
 	var d Domain
-	var svc, certID sql.NullInt64
+	var svc, certID, servedBy sql.NullInt64
 	var routeErr, started, code, detail, errAt, retry, obtained, until, dns, dnsAt sql.NullString
 	var test, paused, le, lost, refused int
 	err := r.Scan(&d.ID, &d.Name, &d.Kind, &svc, &d.CertSource, &test, &routeErr, &started, &code, &detail, &errAt, &retry, &obtained,
-		&d.CertFailTimes, &paused, &d.AcmePauseStreak, &le, &until, &lost, &refused, &dns, &dnsAt, &d.CreatedAt, &certID)
+		&d.CertFailTimes, &paused, &d.AcmePauseStreak, &le, &until, &lost, &refused, &dns, &dnsAt, &d.CreatedAt, &certID, &d.Challenge, &d.Via, &servedBy)
 	if err != nil {
 		return Domain{}, err
 	}
-	d.ServiceID, d.CertificateID = svc.Int64, certID.Int64
+	d.ServiceID, d.CertificateID, d.ServedByID = svc.Int64, certID.Int64, servedBy.Int64
 	d.TestCerts, d.AcmePaused, d.AcmeLEPaused, d.CertKeyLost, d.CertPutRefused = test == 1, paused == 1, le == 1, lost == 1, refused == 1
 	d.RouteError, d.AcmeStartedAt, d.CertErrorCode, d.CertErrorDetail = routeErr.String, started.String, code.String, detail.String
 	d.CertErrorAt, d.CertRetryAfter, d.CertObtainedAt, d.PausedUntil = errAt.String, retry.String, obtained.String, until.String
@@ -146,6 +149,14 @@ type AddIn struct {
 	Source     string // SourceACME (default) or SourceUpload
 	TestCerts  bool   // only with SourceACME
 	PanelHosts []string
+	// Gated says the caller ran the fresh two-factor check, as RemoveTx's does. Without it a
+	// wildcard, and a name that another server's DNS check covers, is refused (ErrNameNeedsGate).
+	Gated bool
+	// DNSZone, when set, is the stored Cloudflare zone the certificate is proved in by DNS-01
+	// (plan 0041). A wildcard with an automatic certificate needs one.
+	DNSZone int64
+	// InTx, if set, runs in the transaction after the insert; its error undoes it.
+	InTx func(ctx context.Context, tx *sql.Tx, d Domain) error
 }
 
 // Add validates the name (D16, including "not a --panel-host name"), enforces the caps
@@ -167,7 +178,7 @@ func (s *Store) Add(ctx context.Context, in AddIn) (Domain, error) {
 // addTx is Add inside the caller's write transaction (step 6's services.create adds a
 // service and its domain in one).
 func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error) {
-	n, err := domains.CheckAppDomain(in.Raw, in.PanelHosts)
+	n, err := domains.CheckAppDomainName(in.Raw, in.PanelHosts)
 	if err != nil {
 		return Domain{}, err
 	}
@@ -183,6 +194,9 @@ func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error)
 	}
 	if in.ServiceID <= 0 {
 		return Domain{}, ErrNoService
+	}
+	if err := privateAllowed(ctx, tx, n.ASCII, src); err != nil {
+		return Domain{}, err
 	}
 	stamp := s.stamp()
 	var started any
@@ -203,8 +217,22 @@ func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error)
 	if err := s.checkCaps(ctx, tx, in.ServiceID); err != nil {
 		return Domain{}, err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO domains(name, kind, service_id, cert_source, test_certs, acme_started_at, created_at)
-		VALUES (?, 'app', ?, ?, ?, ?, ?)`, n.ASCII, in.ServiceID, src, test, started, stamp)
+	if !in.Gated {
+		if domains.IsWildcard(n.ASCII) {
+			return Domain{}, ErrNameNeedsGate
+		}
+		if covered, err := coveredElsewhere(ctx, tx, n.ASCII, in.ServiceID); err != nil {
+			return Domain{}, err
+		} else if covered {
+			return Domain{}, ErrNameNeedsGate
+		}
+	}
+	challenge, zone := "http", sql.NullInt64{}
+	if in.DNSZone != 0 {
+		challenge, zone = "dns", sql.NullInt64{Int64: in.DNSZone, Valid: true}
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO domains(name, kind, service_id, cert_source, test_certs, acme_started_at, created_at, challenge, zone_id)
+		VALUES (?, 'app', ?, ?, ?, ?, ?, ?, ?)`, n.ASCII, in.ServiceID, src, test, started, stamp, challenge, zone)
 	if err != nil {
 		if isUnique(err) {
 			return Domain{}, ErrExists
@@ -215,7 +243,28 @@ func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error)
 	if err != nil {
 		return Domain{}, err
 	}
-	return scanDomain(tx.QueryRowContext(ctx, `SELECT `+domainCols+` FROM domains WHERE id = ?`, id))
+	d, err := scanDomain(tx.QueryRowContext(ctx, `SELECT `+domainCols+` FROM domains WHERE id = ?`, id))
+	if err == nil && in.InTx != nil {
+		err = in.InTx(ctx, tx, d)
+	}
+	return d, err
+}
+
+// coveredElsewhere reports whether a DNS-01 name on another server than serviceID's covers
+// name: that server could get a certificate for it (plan 0041, "covered by B" is B or any name
+// below it, with a star or not).
+func coveredElsewhere(ctx context.Context, tx *sql.Tx, name string, serviceID int64) (bool, error) {
+	var covered bool
+	err := tx.QueryRowContext(ctx, `
+		WITH b(base, server) AS (
+			SELECT CASE WHEN substr(dm.name, 1, 2) = '*.' THEN substr(dm.name, 3) ELSE dm.name END, ifnull(p.server_name, '')
+			FROM domains dm JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id
+			WHERE dm.challenge = 'dns')
+		SELECT EXISTS(SELECT 1 FROM b
+			WHERE (?1 = base OR substr(?1, -length(base) - 1) = '.' || base)
+			AND server <> (SELECT ifnull(p.server_name, '') FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?2) COLLATE NOCASE)`,
+		name, serviceID).Scan(&covered)
+	return covered, err
 }
 
 // checkCaps refuses a new row for serviceID when the service has MaxPerService domains
@@ -236,11 +285,17 @@ func (s *Store) checkCaps(ctx context.Context, tx *sql.Tx, serviceID int64) erro
 	return nil
 }
 
-// dbName is the key of every database lookup: the ASCII form ParseName gives. It does
+// ErrNameNeedsGate is a name that only a caller who ran the fresh two-factor check may add.
+var ErrNameNeedsGate = errors.New("domainstore: this name needs the fresh two-factor check")
+
+// ErrNoZone refuses an automatic certificate for a wildcard with no usable Cloudflare zone.
+var ErrNoZone = errors.New("a wildcard needs a stored Cloudflare zone for its name (Settings > DNS), or an uploaded certificate")
+
+// dbName is the key of every database lookup: the ASCII form ParseDomainName gives. It does
 // not strip a port or a bracket (that is NormaliseHost's job, for Host headers), so
 // "a.example.com:8080" finds nothing, and a Unicode name finds its Punycode row.
 func dbName(name string) (string, error) {
-	n, err := domains.ParseName(name)
+	n, err := domains.ParseDomainName(name)
 	if err != nil {
 		return "", ErrNotFound
 	}

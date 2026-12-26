@@ -25,7 +25,8 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { byteLength } from '../../../../lib/env';
-	import { intField, loadErrorMessage, mutationMessage } from '../../../../lib/services';
+	import { intField, loadErrorMessage, notDone } from '../../../../lib/services';
+	import { listServers, type ServerRow } from '../../../../lib/servers';
 	import { absolute } from '../../../../lib/time';
 
 	let status = $state('');
@@ -64,7 +65,7 @@
 			await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
 			return;
 		}
-		await problem(`${what}${mutationMessage(e)}`);
+		await problem(notDone(what, e));
 	}
 
 	// ---- build limits -----------------------------------------------------------
@@ -78,20 +79,24 @@
 	let lerrors: Record<string, string> = $state({});
 	let lbusy = $state(false);
 
-	function fill(s: BuildSettings) {
-		mem = String(s.memory_mb);
-		cpu = cpusText(s.cpus_milli);
-		cache = String(s.cache_mb);
-		timeout = String(s.timeout_s);
+	/** After a load, was is what the fields were last filled from: what somebody changed since is kept. */
+	function fill(s: BuildSettings, was?: BuildSettings) {
+		const next = (now: string, old: string | undefined, to: string) => (old === undefined || now === old ? to : now);
+		mem = next(mem, was && String(was.memory_mb), String(s.memory_mb));
+		cpu = next(cpu, was && cpusText(was.cpus_milli), cpusText(s.cpus_milli));
+		cache = next(cache, was && String(was.cache_mb), String(s.cache_mb));
+		timeout = next(timeout, was && String(was.timeout_s), String(s.timeout_s));
 	}
 	async function loadLimits(c: AbortController) {
 		try {
-			const out = await runAction<{ image: string; settings: BuildSettings }>('builds.settings_get', {}, c.signal);
+			const out = await runAction<BuildsOut>('builds.settings_get', {}, c.signal);
 			if (c !== ctrl) return;
+			fillBuilders(out);
 			image = out.image;
+			const was = limits;
 			limits = out.settings;
 			limitsError = null;
-			fill(out.settings);
+			fill(out.settings, was);
 		} catch (e) {
 			if (c !== ctrl) return;
 			const msg = await loadErrorMessage(e);
@@ -135,6 +140,69 @@
 			await fail(err, 'Not saved: ');
 		} finally {
 			lbusy = false;
+		}
+	}
+
+	// ---- builder servers (plan 0045) ---------------------------------------------
+	type BuildsOut = { image: string; settings: BuildSettings; server_amd64: string; server_arm64: string };
+	const ARCHS = ['amd64', 'arm64'] as const;
+	type Arch = (typeof ARCHS)[number];
+	let servers: ServerRow[] | undefined = $state();
+	let serversError: string | null = $state(null);
+	let chosen: Record<Arch, string> = $state({ amd64: '', arm64: '' });
+	let saved: Record<Arch, string> = $state({ amd64: '', arm64: '' });
+	let bbusy = $state(false);
+	let refused: Arch | undefined = $state();
+
+	/** A choice that was not saved stays; sent are those a save has just answered for. */
+	function fillBuilders(out: BuildsOut, sent: Arch[] = []) {
+		const next = { amd64: out.server_amd64, arm64: out.server_arm64 };
+		for (const a of ARCHS) if (sent.includes(a) || chosen[a] === saved[a]) chosen[a] = next[a];
+		saved = next;
+	}
+	async function loadServers(c: AbortController) {
+		try {
+			const out = await listServers(c.signal);
+			if (c !== ctrl) return;
+			servers = out.servers.filter((s) => s.kind !== 'local');
+			serversError = null;
+		} catch (e) {
+			if (c !== ctrl) return;
+			const msg = await loadErrorMessage(e);
+			if (msg !== undefined) serversError = msg;
+		}
+	}
+	/** What the server list knows of a choice; the save asks the server itself. */
+	function serverWords(s: ServerRow): string {
+		const facts = [s.arch ?? 'processor not known', s.builder ? 'builder on' : 'not a builder'];
+		if (s.status === 'revoked') facts.push('revoked');
+		else if (s.status !== 'connected') facts.push('not connected');
+		return `${s.name} (${facts.join(', ')})`;
+	}
+	function chosenWords(arch: Arch): string {
+		const s = servers?.find((x) => x.name === chosen[arch]);
+		if (!chosen[arch]) return 'No builder is chosen.';
+		return s ? `Chosen: ${serverWords(s)}.` : `Chosen: ${chosen[arch]}, which is not in the server list.`;
+	}
+	async function saveBuilders(e: SubmitEvent) {
+		e.preventDefault();
+		if (bbusy) return;
+		bbusy = true;
+		await say('Saving…');
+		try {
+			// Only what changed: an unchanged builder that is offline must not stop a change of the other.
+			const changed = ARCHS.filter((a) => chosen[a] !== saved[a]);
+			const out = await runAction<BuildsOut>('builds.set_builders', Object.fromEntries(changed.map((a) => [`server_${a}`, chosen[a]])));
+			refused = undefined;
+			fillBuilders(out, changed);
+			await say('Saved. The choice applies from the next build.');
+		} catch (err) {
+			await fail(err, 'Not saved: ');
+			const said = err instanceof ApiError ? err.message : '';
+			refused = ARCHS.find((a) => chosen[a] !== saved[a] && chosen[a] && said.includes(chosen[a]));
+			if (refused) links = [{ id: `b-builder-${refused}`, text: `Builder for ${refused}: ${chosen[refused]}` }];
+		} finally {
+			bbusy = false;
 		}
 	}
 
@@ -340,6 +408,7 @@
 		setStepUpHandler(() => stepUp!.ask(stepWhy, 'Confirm'));
 		const c = (ctrl = new AbortController());
 		void loadLimits(c);
+		void loadServers(c);
 		void loadGithub(c);
 		void loadTokens(c);
 		void completeFromReturn();
@@ -350,6 +419,7 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		void loadLimits(c);
+		void loadServers(c);
 		void loadGithub(c);
 		void loadTokens(c);
 	}
@@ -372,12 +442,12 @@
 <ConfirmDialog bind:this={confirmDialog} />
 <StepUpDialog bind:this={stepUp} />
 
-{#if limitsError || githubError || tokensError}
-	<p class="note" data-testid="builds-load-error"><span aria-hidden="true">◌</span> Status unknown: some of this page could not be loaded. {limitsError ?? githubError ?? tokensError}</p>
+{#if limitsError || serversError || githubError || tokensError}
+	<p class="note" data-testid="builds-load-error"><span aria-hidden="true">◌</span> Status unknown: some of this page could not be loaded. {limitsError ?? serversError ?? githubError ?? tokensError}</p>
 	<p><button type="button" onclick={retry}>Try again</button></p>
 {/if}
 
-<div class="stack">
+<div class="duo">
 	<Card landmark={false} id="c-limits" title="Build limits" testid="card-limits">
 		{#if !limits}
 			<p class="note">{limitsError ? 'The limits could not be read.' : 'Loading the limits…'}</p>
@@ -389,7 +459,7 @@
 				<dt>Builds at once</dt>
 				<dd data-testid="build-concurrency">1 <span class="small">One running slot is shared by builds, backups, restores and housekeeping, so a worker always stays free for deploys. More builds wait in the queue.</span></dd>
 			</dl>
-			<form novalidate onsubmit={saveLimits} aria-busy={lbusy} class="form">
+			<form novalidate onsubmit={saveLimits} aria-busy={lbusy} class="form two">
 				<Field id="b-mem" label="Memory (MB)" bind:value={mem} inputmode="numeric" autocomplete="off" error={lerrors.mem} hint="256 to 16384. The container has no swap: a build that needs more fails." />
 				<Field id="b-cpu" label="CPU (CPUs)" bind:value={cpu} inputmode="decimal" autocomplete="off" error={lerrors.cpu} hint="0.25 to 16, for example 1 or 0.5." />
 				<Field id="b-cache" label="Build cache cap (MB)" bind:value={cache} inputmode="numeric" autocomplete="off" error={lerrors.cache} hint="512 to 102400. Older cache is removed to stay under it." />
@@ -398,9 +468,38 @@
 			</form>
 		{/if}
 	</Card>
-</div>
 
-<div class="stack">
+	<Card landmark={false} id="c-builders" title="Builder servers" testid="card-builders">
+		{#if !limits || !servers}
+			<p class="note">{limitsError || serversError ? 'Status unknown: the builders could not be read.' : 'Loading the builders…'}</p>
+		{:else}
+			<p class="hint">A build for a server runs on the builder chosen for that server's processor. With none chosen it runs on this server, when this server has that processor, and is refused otherwise. A builder that cannot be used fails the build: it does not run here instead. A folder you send is built on this server.</p>
+			<p class="hint">Root on a builder server can read the source, the Git token and all variables of the apps built there, and controls every image it builds. The image travels through this server. A builder has limits of its own: the limits above are this server's, except the longest build.</p>
+			<p class="hint">A server becomes a builder on its own console, as root: <code>serverdock-agent builder on</code></p>
+			{#if servers.length === 0 && !saved.amd64 && !saved.arm64}
+				<p data-testid="builders-empty"><span aria-hidden="true">○</span> No other servers yet: builds run on this server. <a href="/servers">Add a server</a></p>
+			{:else}
+				<form novalidate onsubmit={saveBuilders} aria-busy={bbusy} data-hold={bbusy} class="form">
+					{#each ARCHS as arch (arch)}
+						<div class="field">
+							<label for="b-builder-{arch}">Builder for {arch}</label>
+							<select id="b-builder-{arch}" bind:value={chosen[arch]} aria-describedby="b-builder-{arch}-now" aria-invalid={refused === arch ? 'true' : undefined} onchange={() => (refused = refused === arch ? undefined : refused)}>
+								<option value="">None chosen</option>
+								{#if saved[arch] && !servers.some((s) => s.name === saved[arch])}<option value={saved[arch]}>{saved[arch]} (not in the server list)</option>{/if}
+								{#each servers as s (s.name)}<option value={s.name}>{serverWords(s)}</option>{/each}
+							</select>
+							<p id="b-builder-{arch}-now" class="hint">{chosenWords(arch)}</p>
+							{#if servers.some((s) => s.name === saved[arch] && s.status === 'revoked')}
+								<p class="warn"><StatusIcon name="warn" /> {saved[arch]} is revoked: builds for {arch} fail until you choose another builder or none.</p>
+							{/if}
+						</div>
+					{/each}
+					<div class="actions"><button type="submit" class="primary" aria-disabled={bbusy ? 'true' : undefined}>{bbusy ? 'Saving…' : 'Save builders'}</button></div>
+				</form>
+			{/if}
+		{/if}
+	</Card>
+
 	<Card landmark={false} id="c-github" title="GitHub App" testid="card-github">
 		{#if githubError}
 			<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the GitHub App. {githubError}</p>
@@ -488,6 +587,15 @@
 </Dialog>
 
 <style>
+	.two {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+		gap: 0 1.5rem;
+		align-items: start;
+	}
+	.two > .actions {
+		grid-column: 1 / -1;
+	}
 	.form {
 		max-width: 36rem;
 		margin-top: 0.75rem;

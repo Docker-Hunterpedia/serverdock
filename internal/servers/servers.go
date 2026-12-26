@@ -235,6 +235,14 @@ func (r *Registry) Enroll(ctx context.Context, token string, csrDER []byte, from
 			`UPDATE servers SET instance_id = NULL, app_subnet = NULL, info_json = NULL WHERE name = ?`,
 			`UPDATE projects SET subnet = NULL WHERE server_name = ?`,
 			`DELETE FROM registry_servers WHERE server_name = ?`,
+			// Plan 0045: what deleted apps left on the old machine (meta rows built_gone:<id>).
+			`DELETE FROM meta WHERE CASE WHEN substr(key, 1, 11) = 'built_gone:' THEN json_extract(value, '$.server') END = ? COLLATE NOCASE`,
+			// Nor is it the builder that was chosen: who gets the code is chosen anew.
+			`DELETE FROM meta WHERE key IN ('build.server.amd64', 'build.server.arm64') AND value = ? COLLATE NOCASE`,
+			// Plan 0041: a new machine never gets the old address or tunnel credentials; the
+			// lost row keeps the tunnel's id, so the page can say what to delete.
+			`DELETE FROM server_addresses WHERE server_name = ?`,
+			`UPDATE tunnels SET secret = NULL, state = 'lost', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE server_name = ? AND state <> 'lost'`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, name); err != nil {
 				return err
@@ -308,6 +316,11 @@ func (r *Registry) Revoke(ctx context.Context, name string) (string, error) {
 				next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_base_serial = NULL, next_issued_at = NULL, renewed_at = NULL,
 				replaced_serial = NULL, replaced_at = NULL, takeover_at = NULL, old_cert_seen_at = NULL, addr_changed_at = NULL
 				WHERE name = ?`, stamp(r.now()), stored)
+		if err != nil {
+			return err
+		}
+		// Plan 0046 G: what an admin confirmed for the internal CA ends with the access.
+		_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key = 'internal_ca_confirmed:' || lower(?)`, stored)
 		return err
 	})
 	return stored, err

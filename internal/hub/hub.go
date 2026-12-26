@@ -3,6 +3,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -271,6 +272,12 @@ func (s *Session) Closed() <-chan struct{} { return s.ys.CloseChan() }
 // Serial is the certificate serial the session authenticated with ("" for the local
 // agent).
 func (s *Session) Serial() string { return s.cred.serial }
+
+// CertKeyIs reports whether spki (DER) is the public key of the certificate the session
+// authenticated with.
+func (s *Session) CertKeyIs(spki []byte) bool {
+	return len(s.cred.spki) != 0 && bytes.Equal(s.cred.spki, spki)
+}
 
 // Replaced reports whether s is no longer the hub's current session for its name.
 func (h *Hub) Replaced(s *Session) bool {
@@ -635,22 +642,44 @@ func (h *Hub) List() []Info {
 // half-closes (FIN) it; the agent cancels its Docker request when it sees that.
 // Cancelling ctx closes it.
 func (s *Session) Logs(ctx context.Context, container string, tail int) (io.ReadCloser, error) {
-	return s.logs(ctx, container, tail, true)
+	return s.logs(ctx, container, tail, true, agent.LogWindow{})
 }
 
 // LogsOnce is Logs that ends after the tail (follow=false). It needs a v1
 // session: the `follow` field is never sent to a v0 agent, which would refuse
 // it, so on a v0 or not-yet-negotiated session it fails with ErrNeedsV1.
 func (s *Session) LogsOnce(ctx context.Context, container string, tail int) (io.ReadCloser, error) {
-	return s.logs(ctx, container, tail, false)
+	return s.logs(ctx, container, tail, false, agent.LogWindow{})
+}
+
+// ErrNoPastLogs: the server's agent cannot read a log about a past time (no logs/1).
+var ErrNoPastLogs = errors.New("hub: this server's agent cannot look at a past time yet")
+
+// ErrAgentConnecting: the agent has just connected and has not said yet what it can do.
+var ErrAgentConnecting = errors.New("hub: this server's agent has just connected; try again in a moment")
+
+// LogsWindow is LogsOnce about a past time (plan 0047). An enrolled agent without logs/1 is
+// never sent the fields. A stream that holds only agent.LogWindowFullLine says that there
+// was too much output before win.Until.
+func (s *Session) LogsWindow(ctx context.Context, container string, tail int, win agent.LogWindow) (io.ReadCloser, error) {
+	if win == (agent.LogWindow{}) {
+		return s.LogsOnce(ctx, container, tail)
+	}
+	if s.ID != LocalID && !s.Facts().HasCap(agent.CapLogs) {
+		if !isClosed(s.synced) {
+			return nil, ErrAgentConnecting
+		}
+		return nil, ErrNoPastLogs
+	}
+	return s.logs(ctx, container, tail, false, win)
 }
 
 // ErrNeedsV1 is returned for an op or option that needs protocol v1 on a
 // session that is v0 (an M1/M2 agent) or whose handshake has not finished.
 var ErrNeedsV1 = errors.New("hub: this agent does not support this operation (protocol v0)")
 
-func (s *Session) logs(ctx context.Context, container string, tail int, follow bool) (io.ReadCloser, error) {
-	op := agent.Op{Op: agent.OpLogs, Container: container, Tail: tail}
+func (s *Session) logs(ctx context.Context, container string, tail int, follow bool, win agent.LogWindow) (io.ReadCloser, error) {
+	op := agent.Op{Op: agent.OpLogs, Container: container, Tail: tail, Since: win.Since, Until: win.Until, Timestamps: win.Timestamps}
 	if !follow {
 		if err := s.waitHello(ctx); err != nil {
 			return nil, err
@@ -709,7 +738,7 @@ func (s *Session) HelloDone() <-chan struct{} { return s.helloDone }
 // is not a protocol violation.
 func (s *Session) hello(ctx context.Context) {
 	defer s.helloOnce.Do(func() { close(s.helloDone) })
-	raw, err := s.call(ctx, agent.OpHello, agent.HelloArgs{HubMaxV: agent.ProtocolVersion}, nil, true)
+	raw, err := s.call(ctx, agent.OpHello, agent.HelloArgs{HubMaxV: agent.ProtocolVersion}, nil, true, nil, nil, nil)
 	if err != nil {
 		s.log.Debug("agent speaks protocol v0 (logs only)", "agent", s.ID, "err", err)
 		return

@@ -1,0 +1,275 @@
+// The importer writes templates/community.zip from a checkout of github.com/Dokploy/templates
+// (MIT; docs/decisions, ADR 0051). It is a tool for a person with a checkout:
+//
+//	go run ./internal/templates/importer -src <checkout> -logos <dir of <id>.webp> -commit <sha>
+//
+// Nothing of the checkout is run, and it is never linked into the server. A template is taken
+// only when it can be said in our format without guessing and the Compose reader accepts it.
+package main
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing/fstest"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
+)
+
+func main() {
+	src := flag.String("src", "", "a checkout of github.com/Dokploy/templates")
+	logos := flag.String("logos", "", "a folder with <id>.webp pictures")
+	commit := flag.String("commit", "", "the checkout's commit")
+	out := flag.String("out", "templates/community.zip", "the file to write")
+	ours := flag.String("ours", "templates", "the folder of the tested templates")
+	verbose := flag.Bool("v", false, "say for each template left out why")
+	flag.Parse()
+	if *src == "" || *logos == "" || *commit == "" {
+		flag.Usage()
+		os.Exit(2)
+	}
+	if err := run(*src, *logos, *commit, *out, *ours, *verbose, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "importer:", err)
+		os.Exit(1)
+	}
+}
+
+// meta is what one template says about itself (meta.json, or meta.json of the whole
+// collection).
+type meta struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Tags        []string `json:"tags"`
+	Links       struct {
+		GitHub  string `json:"github"`
+		Website string `json:"website"`
+		Docs    string `json:"docs"`
+	} `json:"links"`
+}
+
+// skipped is why a template is left out: a short reason, which is counted.
+type skipped struct{ why, detail string }
+
+func (s skipped) Error() string { return s.why + ": " + s.detail }
+
+func skip(why, format string, args ...any) error { return skipped{why, fmt.Sprintf(format, args...)} }
+
+// picture reads a logo; anything that is not a small WebP counts as none.
+func picture(dir, id string) []byte {
+	data, err := os.ReadFile(filepath.Join(dir, id+".webp"))
+	if err != nil || len(data) < 16 || len(data) > 64<<10 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return nil
+	}
+	return data
+}
+
+// repo is the owner/name of a GitHub address, in lower case.
+func repo(url string) string {
+	_, path, ok := strings.Cut(strings.ToLower(url), "github.com/")
+	if !ok {
+		return ""
+	}
+	parts := strings.Split(path, "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[0] + "/" + strings.TrimSuffix(parts[1], ".git")
+}
+
+type file struct {
+	name string
+	data []byte
+}
+
+func run(src, logos, commit, out, ours string, verbose bool, log io.Writer) error {
+	blueprints := filepath.Join(src, "blueprints")
+	dirs, err := os.ReadDir(blueprints)
+	if err != nil {
+		return err
+	}
+	tested, err := templates.Catalog(os.DirFS(ours))
+	if err != nil {
+		return err
+	}
+	previous := readPrevious(out)
+	idx := templates.Index{Commit: commit, Templates: []templates.Entry{}, Logos: []string{}}
+	var files []file
+	why := map[string]int{}
+	seen := map[string]bool{}
+	ourRepo := map[string]string{} // repository to our id
+	for _, t := range tested {
+		seen[t.ID] = true
+		if r := repo(t.Source); r != "" {
+			ourRepo[r] = t.ID
+		}
+	}
+	ourLogo := map[string][]byte{}
+	rewritten := 0
+	for _, d := range dirs { // ReadDir sorts by name
+		if !d.IsDir() {
+			continue
+		}
+		upstream := d.Name()
+		var m meta
+		raw, err := os.ReadFile(filepath.Join(blueprints, upstream, "meta.json"))
+		if err == nil {
+			err = json.Unmarshal(raw, &m)
+		}
+		if err != nil {
+			why["no readable meta.json"]++
+			continue
+		}
+		id := strings.NewReplacer("_", "-", ".", "-").Replace(strings.ToLower(upstream))
+		own := ourRepo[repo(m.Links.GitHub)]
+		if own == "" && slices.ContainsFunc(tested, func(t *templates.Template) bool { return t.ID == id }) {
+			own = id
+		}
+		if own != "" {
+			// The same app as a tested template: ours stays, with the collection's picture.
+			if p := picture(logos, upstream); p != nil && (ourLogo[own] == nil || upstream == own) {
+				ourLogo[own] = p
+			}
+			why["ServerDock has a tested template of the app"]++
+			continue
+		}
+		c, err := convert(filepath.Join(blueprints, upstream), id, m)
+		if err == nil && seen[id] {
+			err = skip("the name is taken", "%s", id)
+		}
+		var t *templates.Template
+		if err == nil {
+			t, err = c.check(previous)
+		}
+		if err != nil {
+			var s skipped
+			if !errors.As(err, &s) {
+				s = skipped{"refused by the Compose reader or the template reader", err.Error()}
+			}
+			why[s.why]++
+			if verbose {
+				fmt.Fprintf(log, "left out %s: %s: %s\n", upstream, s.why, s.detail)
+			}
+			continue
+		}
+		seen[id] = true
+		rewritten += c.rewritten
+		files = append(files, file{id + "/compose.yaml", c.compose}, file{id + "/template.toml", c.toml})
+		logo := picture(logos, upstream)
+		if logo != nil {
+			files = append(files, file{id + "/logo.webp", logo})
+		}
+		idx.Templates = append(idx.Templates, templates.Entry{ID: id, Name: t.Name, Version: t.Version, AppVersion: t.AppVersion, Summary: t.Summary,
+			Category: t.Category, Origin: t.Origin, Logo: logo != nil, Needs: t.Needs, Databases: t.Databases})
+	}
+	for _, id := range slices.Sorted(maps.Keys(ourLogo)) {
+		idx.Logos = append(idx.Logos, id)
+		files = append(files, file{id + "/logo.webp", ourLogo[id]})
+	}
+	slices.SortFunc(idx.Templates, func(a, b templates.Entry) int { return strings.Compare(a.ID, b.ID) })
+	index, err := json.Marshal(idx)
+	if err != nil {
+		return err
+	}
+	files = append(files, file{"index.json", index})
+	if err := write(out, files); err != nil {
+		return err
+	}
+	fmt.Fprintf(log, "taken: %d of %d templates (%d values rewritten from fixed passwords), %d pictures for tested templates\n", len(idx.Templates), len(dirs), rewritten, len(idx.Logos))
+	for _, k := range slices.SortedFunc(maps.Keys(why), func(a, b string) int { return why[b] - why[a] }) {
+		fmt.Fprintf(log, "left out %4d: %s\n", why[k], k)
+	}
+	return nil
+}
+
+// write makes the archive the same, byte for byte, from the same files.
+func write(path string, files []file) error {
+	slices.SortFunc(files, func(a, b file) int { return strings.Compare(a.name, b.name) })
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	for _, f := range files {
+		method := zip.Deflate
+		if strings.HasSuffix(f.name, ".webp") {
+			method = zip.Store // it is compressed already
+		}
+		w, err := z.CreateHeader(&zip.FileHeader{Name: f.name, Method: method})
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(f.data); err != nil {
+			return err
+		}
+	}
+	if err := z.Close(); err != nil {
+		return err
+	}
+	return os.WriteFile(path, buf.Bytes(), 0o644)
+}
+
+// readPrevious is the archive that is there, for the versions of the templates: nothing of
+// it when there is none.
+func readPrevious(path string) fs.FS {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fstest.MapFS{}
+	}
+	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		return fstest.MapFS{}
+	}
+	return z
+}
+
+// check gives the template its version and reads it as the installer does. The version
+// grows only when what would be installed changed, so that no update is offered for a
+// template whose upstream did not change.
+func (c *converted) check(previous fs.FS) (*templates.Template, error) {
+	version := 1
+	old, err := fs.ReadFile(previous, c.id+"/template.toml")
+	if err == nil {
+		var was document
+		if _, err := toml.Decode(string(old), &was); err == nil {
+			fmt.Sscan(was.Version, &version)
+			c.doc.Version = was.Version
+			now, err := c.encode()
+			oldFile, ferr := fs.ReadFile(previous, c.id+"/compose.yaml")
+			if err != nil {
+				return nil, err
+			}
+			// Words about the app may change; what is installed is the file and its values.
+			same := ferr == nil && bytes.Equal(oldFile, c.compose) && sameInstall(was, c.doc) && len(now) > 0
+			if !same {
+				version++
+			}
+		}
+	}
+	c.doc.Version = fmt.Sprint(version)
+	read := func() (*templates.Template, error) {
+		var err error
+		if c.toml, err = c.encode(); err != nil {
+			return nil, err
+		}
+		return templates.CheckCommunity(fstest.MapFS{
+			c.id + "/template.toml": {Data: c.toml}, c.id + "/compose.yaml": {Data: c.compose},
+		}, c.id)
+	}
+	return read()
+}
+
+func sameInstall(a, b document) bool {
+	x, _ := json.Marshal([]any{a.Web, a.Needs, a.Database, a.Variable})
+	y, _ := json.Marshal([]any{b.Web, b.Needs, b.Database, b.Variable})
+	return bytes.Equal(x, y)
+}

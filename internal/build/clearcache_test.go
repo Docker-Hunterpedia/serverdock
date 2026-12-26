@@ -31,7 +31,7 @@ func preparedBuilder(t *testing.T) (*Builder, *fakeDocker) {
 
 func TestClearCacheRefusedWhileABuildRuns(t *testing.T) {
 	b, f := preparedBuilder(t)
-	_, release, err := b.acquire(context.Background(), Defaults(), NewLogBuffer(nil))
+	_, release, err := b.acquire(context.Background(), Defaults(), NewLogBuffer(nil), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestClearCacheRefusedWhileABuildRuns(t *testing.T) {
 	if !errors.Is(err, ErrBuildActive) || removed || f.volCalls != 0 {
 		t.Fatalf("removed %v err %v volume calls %d", removed, err, f.volCalls)
 	}
-	release()
+	release(false)
 }
 
 func TestClearCacheRetiresTheContainerAndRemovesTheVolume(t *testing.T) {
@@ -127,4 +127,16 @@ func TestClearCacheNeverRemovesAVolumeWithoutTheBuilderLabel(t *testing.T) {
 	if !errors.As(err, &ce) || !ce.Conflict || f.volCalls != 0 {
 		t.Fatalf("%v, volume calls %d", err, f.volCalls)
 	}
+}
+
+// Systems L3: a build that waits while caches are removed can be cancelled.
+func TestBuildWaitingForTheBuilderCanBeCancelled(t *testing.T) {
+	b := &Builder{}
+	b.mu.Lock()
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, _, err := b.acquireCache(ctx, Settings{}, "v", nil, false); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	b.mu.Unlock()
 }

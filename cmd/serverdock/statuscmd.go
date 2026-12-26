@@ -89,7 +89,7 @@ func statusDatabase(dir string, since time.Time) (checks.StatusDB, error) {
 		}
 		return nil
 	}
-	if err := one(`SELECT EXISTS (SELECT 1 FROM users WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, &out.AdminSetUp); err != nil {
+	if err := one(`SELECT EXISTS (SELECT 1 FROM users WHERE scope = 'admin' AND password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL)`, &out.AdminSetUp); err != nil {
 		return checks.StatusDB{}, err
 	}
 	var setupRow bool
@@ -314,6 +314,10 @@ func serviceMain(name string, args []string, stdout, stderr io.Writer, do func(c
 	fs.SetOutput(stderr)
 	if code, done := parseNoArgs(fs, name, args, stderr); done {
 		return code
+	}
+	// Before the check for root: "run it with sudo" would be the wrong advice in that shell.
+	if name == "stop" && refusedInHostShell(stderr, ownProc, name) {
+		return 1
 	}
 	if os.Geteuid() != 0 {
 		fmt.Fprintf(stderr, "serverdock %s: this changes the system service, so it needs root. Run: sudo serverdock %s\n", name, name)

@@ -1,4 +1,5 @@
 import { request, test, type APIRequestContext } from '@playwright/test';
+import { serverEnv } from './test-env';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
@@ -28,15 +29,30 @@ export function totp(secret: string, at = Date.now()): string {
 	return (n % 1_000_000).toString().padStart(6, '0');
 }
 
+const LANES = 16;
+const LANE = Number(process.env.TEST_PARALLEL_INDEX ?? LANES - 1) % LANES;
+/** The ports given last, oldest first. Not all of them ever: a lane has about 440, two per test, so a worker would run out. */
+const given = new Set<number>();
+const REMEMBER = 100;
+/** A free port, never one of the last hundred: the system may hand out again the one it just got back. */
 export async function freePort(): Promise<number> {
-	return new Promise((res, rej) => {
-		const s = createServer();
-		s.once('error', rej);
-		s.listen(0, '127.0.0.1', () => {
-			const { port } = s.address() as { port: number };
-			s.close(() => res(port));
+	for (let i = 0; i < 20_000; i++) {
+		const port = await new Promise<number>((res, rej) => {
+			const s = createServer();
+			s.once('error', rej);
+			s.listen(0, '127.0.0.1', () => {
+				const { port } = s.address() as { port: number };
+				s.close(() => res(port));
+			});
 		});
-	});
+		// Two servers of ServerDock can listen on one port at once (Caddy sets SO_REUSEPORT), and each then gets some of the
+		// requests. So a worker takes only the ports of its own lane. Halved, since Linux hands out odd ports here.
+		if (given.has(port) || (port >> 1) % LANES !== LANE) continue;
+		given.add(port);
+		if (given.size > REMEMBER) given.delete(given.values().next().value!);
+		return port;
+	}
+	throw new Error(`no free port for lane ${LANE} of ${LANES}`);
 }
 
 export type Admin = { secret: string; recoveryCodes: string[]; cookies: string; username: string };
@@ -75,7 +91,7 @@ export type ServerOptions = {
 	http?: number;
 	/** More server flags (--acme-directory and --acme-ca-root for Pebble). */
 	extraArgs?: string[];
-	/** More environment (SSL_CERT_FILE: the roots this server trusts). */
+	/** More environment (SSL_CERT_FILE: the roots this server trusts), over the default of test-env.ts. */
 	env?: Record<string, string>;
 };
 
@@ -89,7 +105,7 @@ export type ServerOptions = {
  * flight (net::ERR_NETWORK_CHANGED). So the server gets a Docker socket that does
  * not exist, unless a test opts in with `dockerSocket`.
  */
-export async function startServer(fixed?: ServerOptions): Promise<TestServer> {
+export async function startServer(fixed?: ServerOptions, tries = 3): Promise<TestServer> {
 	const bin = resolve(process.env.SERVERDOCK_BIN ?? '../bin/serverdock');
 	const v = spawnSync(bin, ['version'], { encoding: 'utf8' });
 	if (v.status !== 0 || !v.stdout.includes('ui=spa')) {
@@ -120,7 +136,7 @@ export async function startServer(fixed?: ServerOptions): Promise<TestServer> {
 			...(subnet ? ['--app-subnet', subnet] : []),
 			...(fixed?.extraArgs ?? [])
 		],
-		{ stdio: ['ignore', 'ignore', 'pipe'], ...(fixed?.env ? { env: { ...process.env, ...fixed.env } } : {}) }
+		{ stdio: ['ignore', 'ignore', 'pipe'], env: serverEnv(process.env, fixed?.env) }
 	);
 	spawned.add(child);
 	if (realDocker) dockerOrigins.add(baseURL);
@@ -131,21 +147,23 @@ export async function startServer(fixed?: ServerOptions): Promise<TestServer> {
 	const stop = async () => {
 		await api.dispose();
 		child.kill('SIGTERM');
-		await new Promise((r) => (child.exitCode !== null ? r(null) : child.once('exit', r)));
+		await new Promise((r) => (ended(child) ? r(null) : child.once('exit', r)));
 		dockerOrigins.delete(baseURL);
 		if (realDocker) removeDockerLeftovers(join(data, 'serverdock.db'), fixed!.dockerSocket!);
 		rmSync(dir, { recursive: true, force: true });
 	};
 	let ready = false;
-	for (let i = 0; i < 160 && !ready; i++) {
+	for (let i = 0; i < 160 && !ready && !ended(child); i++) {
 		try {
-			ready = (await api.get('/api/v1/setup/status')).ok();
+			ready = (await api.get('/api/v1/setup/status', { timeout: 5_000 })).ok() && !ended(child); // not another server's answer
 		} catch {
 			await new Promise((r) => setTimeout(r, 250));
 		}
 	}
 	if (!ready) {
 		await stop();
+		// Another program (often the browser itself) took a free port between freePort and the server's start.
+		if (tries > 1 && !(fixed?.https && fixed.http) && log.includes('address already in use')) return startServer(fixed, tries - 1);
 		throw new Error('the server did not come up:\n' + log.slice(-2000));
 	}
 	const tokenFile = join(data, 'setup-token');
@@ -228,8 +246,9 @@ function removeDockerLeftovers(dbPath: string, socket: string) {
 	}
 	if (!/^[0-9a-f]{32}$/.test(id)) return;
 	const docker = (...args: string[]) => spawnSync('docker', ['-H', `unix://${socket}`, ...args], { encoding: 'utf8' });
-	for (const c of docker('ps', '-aq', '--filter', `label=serverdock.instance=${id}`).stdout.split(/\s+/).filter(Boolean)) docker('rm', '-f', '-v', c);
-	docker('network', 'rm', `serverdock-${id.slice(0, 8)}`);
+	for (const c of (docker('ps', '-aq', '--filter', `label=serverdock.instance=${id}`).stdout ?? '').split(/\s+/).filter(Boolean)) docker('rm', '-f', '-v', c);
+	// Its networks (one of its own, one per project) and volumes too: what stays takes a subnet from later runs.
+	for (const kind of ['network', 'volume']) for (const x of (docker(kind, 'ls', '-q', '--filter', `label=serverdock.instance=${id}`).stdout ?? '').split(/\s+/).filter(Boolean)) docker(kind, 'rm', x);
 }
 
 /**
@@ -266,6 +285,9 @@ process.on('exit', () => {
 });
 
 const TMP_PREFIX = 'sdpw-';
+
+/** It has exited, or a signal ended it (then exitCode stays null). */
+const ended = (child: ChildProcess) => child.exitCode !== null || child.signalCode !== null;
 
 function spawnBound(bin: string, args: string[], opts: Parameters<typeof spawn>[2]): ChildProcess {
 	if (process.platform === 'linux' && spawnSync('setpriv', ['--version']).status === 0) {

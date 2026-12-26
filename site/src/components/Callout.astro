@@ -1,9 +1,9 @@
 ---
-interface Props { kind?: 'info' | 'warn'; title?: string; }
-const { kind = 'info', title = kind === 'warn' ? 'Warning' : 'Note' } = Astro.props;
+interface Props { title: string }
+const { title } = Astro.props;
 ---
 
-<div class={`callout callout--${kind}`}>
-	<p class="callout-title">{title}</p>
+<div class="callout">
+	<p><strong>{title}</strong></p>
 	<slot />
 </div>

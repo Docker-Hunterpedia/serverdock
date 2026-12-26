@@ -7,8 +7,8 @@ import type { Notice } from './api';
 export const flow = $state({ username: '', pendingUntil: 0 });
 export const flash = $state<{ notice?: Notice; audit?: string }>({});
 
-/** True while recovery codes are on screen and not yet marked saved (the nav Sign out asks first). */
-export const guard = $state({ unsavedCodes: false });
+/** True while recovery codes, or a secret that is shown once, are on screen and not yet marked saved (the nav Sign out asks first). */
+export const guard = $state({ unsavedCodes: false, unsavedSecret: false });
 
 /**
  * What the Deploy page shows once after "Create and deploy": which service and deploy

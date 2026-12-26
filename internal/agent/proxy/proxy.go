@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +21,8 @@ import (
 	_ "github.com/caddyserver/caddy/v2/modules/caddyhttp"
 	_ "github.com/caddyserver/caddy/v2/modules/caddyhttp/reverseproxy"
 	_ "github.com/caddyserver/caddy/v2/modules/filestorage"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 )
 
 // GracePeriod bounds how long Caddy waits for in-flight requests on shutdown
@@ -182,8 +185,8 @@ func (c Config) validateEdge() error {
 		return fmt.Errorf("proxy: the edge proxy takes no public-port routes")
 	case c.Upstream != "":
 		return fmt.Errorf("proxy: the edge proxy has no control-plane upstream")
-	case len(c.TLS.Uploaded) > 0 || c.TLS.PanelDomain != "":
-		return fmt.Errorf("proxy: the edge proxy takes no uploaded certificate and no panel domain")
+	case c.TLS.PanelDomain != "":
+		return fmt.Errorf("proxy: the edge proxy has no panel domain")
 	}
 	return c.validateTLS()
 }
@@ -235,6 +238,12 @@ func (c Config) validateApps() error {
 			return fmt.Errorf("proxy: app port %d appears twice", a.Port)
 		}
 		seen[a.Port] = true
+		if a.Site != nil {
+			if a.Upstream != "" || a.Static != nil {
+				return fmt.Errorf("proxy: app port %d: a site has no upstream and no page", a.Port)
+			}
+			continue
+		}
 		if (a.Upstream == "") == (a.Static == nil) {
 			return fmt.Errorf("proxy: app port %d needs exactly one of an upstream and a static page", a.Port)
 		}
@@ -376,6 +385,9 @@ func BuildConfig(c Config) ([]byte, error) {
 			cfg["apps"].(m)["pki"] = m{"certificate_authorities": m{"local": m{"install_trust": false}}}
 		}
 	}
+	if s := c.tunnelServer(limits); s != nil {
+		httpApp["servers"].(m)["tunnel"] = s
+	}
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, err
@@ -391,7 +403,8 @@ func BuildConfig(c Config) ([]byte, error) {
 // serverdock_http in its edge form (ACME HTTP-01 is answered by Caddy before the handler;
 // no probe path, no panel hosts). :443 sends every request to the host table (the
 // serverdock_app handler in host mode) and one reverse_proxy. There is no fallback or
-// default SNI and no panel leaf: a handshake for a name with no certificate fails.
+// default SNI and no panel leaf: a handshake for a name with no certificate fails. Its
+// uploaded names are those of certificates made on this server (plan 0046 D).
 func (c Config) edgeServers(httpApp m, limits func(m) m) {
 	registerDomainModules()
 	registerAppHandler()
@@ -409,7 +422,7 @@ func (c Config) edgeServers(httpApp m, limits func(m) m) {
 			"listen":                  []string{c.Edge.HTTPSListen},
 			"routes":                  []m{{"handle": []m{{"handler": appHandlerName, "mode": modeHost}, app}}},
 			"protocols":               []string{"h1", "h2"},
-			"tls_connection_policies": []m{{"protocol_min": "tls1.2"}},
+			"tls_connection_policies": c.connectionPolicies(),
 		}),
 	}
 }
@@ -435,6 +448,9 @@ func (e *notLoadedError) Unwrap() error { return e.err }
 func Load(c Config) error {
 	loadAttempts.Add(1)
 	b, err := BuildConfig(c)
+	if err == nil {
+		err = c.prepareTunnel()
+	}
 	if err != nil {
 		return &notLoadedError{err}
 	}
@@ -455,6 +471,21 @@ func logLevel(l string) string {
 // noCacheTag is a certificate tag no certificate in the cache has.
 const noCacheTag = "serverdock-uploaded"
 
+// panelNames are the names the panel answers to: the --panel-host names and its domain.
+func (c Config) panelNames() []string {
+	var out []string
+	if c.Panel != nil {
+		for k := range panelSet(c.Panel.Hosts) {
+			out = append(out, k)
+		}
+	}
+	if c.TLS.PanelDomain != "" && !slices.Contains(out, c.TLS.PanelDomain) {
+		out = append(out, c.TLS.PanelDomain)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // connectionPolicies is the HTTPS server's TLS connection policies. With uploaded names
 // the first policy matches exactly those names and selects only certificates tagged
 // noCacheTag: none is, so certmagic finds nothing in its cache for them and asks the
@@ -465,18 +496,57 @@ const noCacheTag = "serverdock-uploaded"
 // would shadow the upload until it expires. Plan 0006 Revision 7 review fixes.
 func (c Config) connectionPolicies() []m {
 	base := func() m {
+		if c.Panel == nil { // the edge proxy has no panel leaf to fall back on
+			return m{"protocol_min": "tls1.2"}
+		}
 		return m{
 			"protocol_min": "tls1.2",
 			"default_sni":  SNI, // handshakes without SNI (IP literals)
 			"fallback_sni": SNI, // SNI that matches no loaded certificate
 		}
 	}
+	var skip map[string]bool
+	if c.Panel != nil {
+		skip = panelSet(c.Panel.Hosts)
+	}
+	var exact, wild []string
+	for _, u := range c.TLS.UploadedNames(skip) {
+		if domains.IsWildcard(u) {
+			wild = append(wild, u)
+		} else {
+			exact = append(exact, u)
+		}
+	}
 	policies := []m{}
-	if up := c.TLS.UploadedNames(panelSet(c.Panel.Hosts)); len(up) > 0 {
+	uploads := func(names []string) {
 		p := base()
-		p["match"] = m{"sni": up}
+		p["match"] = m{"sni": names}
 		p["certificate_selection"] = m{"any_tag": []string{noCacheTag}}
 		policies = append(policies, p)
+	}
+	if len(exact) > 0 {
+		uploads(exact)
+	}
+	if len(wild) > 0 {
+		// The SNI matcher takes wildcards: every other exact name is matched first, so it keeps
+		// its own certificate (plan 0041).
+		var others []string
+		for _, d := range c.TLS.Domains {
+			if !d.Block && !domains.IsWildcard(d.Host) && !slices.Contains(exact, d.Host) {
+				others = append(others, d.Host)
+			}
+		}
+		// The panel's names are never an uploaded wildcard's either: an app's upload must not
+		// take over (or, expired, lock) the panel.
+		others = append(others, c.panelNames()...)
+		if len(others) > 0 {
+			sort.Strings(others)
+			others = slices.Compact(others)
+			p := base()
+			p["match"] = m{"sni": others}
+			policies = append(policies, p)
+		}
+		uploads(wild)
 	}
 	return append(policies, base())
 }

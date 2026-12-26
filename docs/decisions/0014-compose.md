@@ -18,3 +18,5 @@
 - No new dependency; a Compose feature arrives only when someone writes its reader rule and its policy test.
 - Stacks that use unsupported features are refused with a list, which is honest but means some real-world files need edits. The Phase 2 "Compose conformance test suite" item measures how many.
 - `services.set_command` (argv only, with `$(NAME)` references to the service's own variables) is added to the service model so that Compose `command` can be honoured without a shell.
+
+What a second apply takes from the file and what stays from the app is [ADR 0041](0041-compose-what-wins.md) (plan 0044).

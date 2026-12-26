@@ -20,6 +20,8 @@ const (
 	CodeContactDefault  = "acme_contact_default"
 	CodeIdentifierPause = "acme_identifier_paused"
 	CodeOther           = "acme_other"
+	// CodeDNSFailed is a DNS-01 check that failed before Let's Encrypt said anything (plan 0041).
+	CodeDNSFailed = "dns_failed"
 )
 
 // ACME problem types (RFC 8555 §6.7), the only ones the classifier knows.
@@ -122,6 +124,10 @@ func PortalHostAllowed(host string) bool {
 // the type decides, and the detail is only read for the three shapes below.
 func ClassifyProblem(problemType, detail string) Problem {
 	p := Problem{Code: CodeOther, Detail: StripTokens(detail)}
+	if code, ok := strings.CutPrefix(problemType, checkProblemPrefix); ok && IsDNSCheckCode(code) {
+		p.Code, p.Detail = code, ""
+		return p
+	}
 	switch problemType {
 	case problemConnection:
 		p.Code = CodeConnection

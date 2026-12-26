@@ -272,8 +272,13 @@ func (r *remoteRig) killRow(a *rigAgent, server, ref, host, name string, row m10
 			if d.Code != deploy.CodeServerDisconnected || d.AppSafe != deploy.AppSafeNo {
 				t.Errorf("after the job: %s app_safe %q, want server_disconnected, no", d.Code, d.AppSafe)
 			}
-			if att != deploy.AttentionPreviousDown {
-				t.Errorf("after the job: attention %q, want %q", att, deploy.AttentionPreviousDown)
+			// At the health gate the new container runs and cannot be removed: nothing may start beside it.
+			want := deploy.AttentionPreviousDown
+			if row.Point == "health:before" {
+				want = deploy.AttentionVersionsKept
+			}
+			if att != want {
+				t.Errorf("after the job: attention %q, want %q", att, want)
 			}
 		}
 		if point == "health:before" && endedIn > 20*time.Second {

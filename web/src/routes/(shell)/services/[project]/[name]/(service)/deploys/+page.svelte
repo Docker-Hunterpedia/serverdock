@@ -4,10 +4,12 @@
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import KeptVersions from '../../../../../../../lib/KeptVersions.svelte';
-	import { runAction } from '../../../../../../../lib/api';
+	import PromoteCard from '../../../../../../../lib/PromoteCard.svelte';
+	import { runAction, withStepUp } from '../../../../../../../lib/api';
+	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
 	import { queuedMessage, useService } from '../../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../../lib/rollback';
-	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, imageParts, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../../lib/services';
+	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, imageParts, isKept, neverLiveBefore, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../../lib/services';
 	import { absolute } from '../../../../../../../lib/time';
 
 	const ctx = useService();
@@ -17,6 +19,7 @@
 	// (cardsWhenTight), so the actions are never cut off.
 	let dialog: ConfirmDialog | undefined = $state();
 
+	const folder = $derived(!isAdmin() && usesServerFolder(ctx.service));
 	const columns = [
 		{ key: 'number', label: 'Deploy' },
 		{ key: 'result', label: 'Result' },
@@ -31,17 +34,18 @@
 		const ref = ctx.ref;
 		// A rollback keeps the settings (and the strategy) the target deploy recorded.
 		const strategy = d.strategy || svc.strategy;
-		const spec = await rollbackSpec(ref, d, strategy);
+		const spec = await rollbackSpec(ref, d, strategy, svc);
 		if (ctx.ref !== ref) return;
 		const ok = await dialog?.ask(spec);
 		if (!ok || ctx.ref !== ref) return;
 		const end = ctx.begin('Rollback request sent, waiting for the answer…');
 		if (!end) return;
 		try {
-			const q = await runAction<QueuedDeploy>('services.rollback', { service: ref, to: d.number });
+			// The page's one code dialog belongs to KeptVersions below; a rollback asks for a code while the database is open from outside.
+			const q = await withStepUp(() => runAction<QueuedDeploy>('services.rollback', { service: ref, to: d.number }), `to roll back ${ref}`, 'Roll back');
 			if (ctx.ref !== ref) return;
 			await ctx.load(false);
-			ctx.say(queuedMessage(`Rollback to #${d.number}`, q));
+			ctx.say([queuedMessage(`Rollback to #${d.number}`, q), q.warning].filter(Boolean).join(' '));
 		} catch (e) {
 			if (ctx.ref === ref) await ctx.fail(e);
 		} finally {
@@ -58,6 +62,7 @@
 	{:else if ctx.deploys}
 		{#if ctx.loadError}<p class="note"><span aria-hidden="true">◌</span> Status unknown: this list may be out of date.</p>{/if}
 		<p class="note">Newest first, times in UTC. Use Refresh to follow a running deploy, or open its Details.</p>
+		{#if folder}<p class="note">{FOLDER_REASON}</p>{/if}
 		<ResponsiveTable
 			hideCaption
 			cardsWhenTight
@@ -72,7 +77,7 @@
 				{#if key === 'number'}
 					#{r.number}{#if r.kind !== 'deploy'}{' '}<span class="small dkind">{KIND_WORDS[r.kind] ?? r.kind}</span>{/if}
 				{:else if key === 'result'}
-					{@const res = deployResult(r)}
+					{@const res = deployResult(r, neverLiveBefore(ctx.deploys ?? [], r.number))}
 					<Badge symbol={res.symbol} icon={res.icon} word={res.word} tone={r.status === 'failed' ? 'strong' : res.word === 'Unknown' ? 'dashed' : 'normal'} />
 					<span class="small">{stagesSummary(r)}</span>
 					{#if r.status === 'failed' && r.reason}<span class="small">{r.reason}</span>{/if}
@@ -82,11 +87,13 @@
 				{:else if key === 'when'}
 					{@const [day, time] = absolute(r.created_at).split(/ (.*)/)}
 					<span class="nw">{day}</span>{#if time}{' '}<span class="nw">{time}</span>{/if}
-					<span class="small">by {triggeredBy(r)}</span>
+					<span class="small">by {triggeredBy(r, me.username)}</span>
 				{:else if key === 'actions'}
 					<span class="acts row-acts">
 						<a href={deployPath(ctx.project, ctx.name, r.number)} aria-label="Details of deploy #{r.number}">Details</a>
-						{#if canRollBackTo(r)}
+						{#if folder && canRollBackTo(r) && !ctx.noStart}
+							<span class="gone">Needs an administrator<span class="sr"> to roll back to #{r.number}</span></span>
+						{:else if canRollBackTo(r) && !ctx.noStart}
 							<button type="button" onclick={() => rollBack(r)} aria-disabled={ctx.busy ? 'true' : undefined}>Roll back<span class="sr"> to #{r.number}</span></button>
 						{:else if r.was_live && !r.active && r.rollback === 'unavailable'}
 							<span class="gone">Image deleted: can't roll back</span>
@@ -100,7 +107,10 @@
 	{/if}
 </Card>
 
-{#key ctx.ref}<KeptVersions />{/key}
+{#key ctx.ref}
+	{#if !ctx.noStart}<PromoteCard />{/if}
+	{#if !isKept(ctx.service)}<KeptVersions />{/if}
+{/key}
 
 <style>
 	.nw {

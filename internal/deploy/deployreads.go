@@ -10,8 +10,10 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -26,6 +28,8 @@ type DeployReadDeps struct {
 	Progress func(deploy int64) (agentops.PullProgress, bool)
 	// Logs reads the deploy logs; nil means none are kept on this server.
 	Logs *DeployLogs
+	// Box opens the serverdock.toml a deploy names, to say which settings came from it.
+	Box *secretbox.Box
 }
 
 // DeploysListIn is the input of deploys.list.
@@ -61,12 +65,15 @@ type DeployItem struct {
 	ImageRemoved bool `json:"image_removed" doc:"ServerDock removed this deploy's image from the server (disk cleanup or a version delete)"`
 	// Rollback is present only for a deploy that was live once and is not live now.
 	Rollback string `json:"rollback,omitempty" doc:"present for a version that was live once and is not live now: ready (ServerDock did not remove its image; Docker may still have lost it), pull_again (removed, but its registry digest pulls it again) or unavailable (removed and built here, or no digest: it cannot be rolled back to)"`
-	Active   bool   `json:"active" doc:"this is the service's live deploy"`
-	WasLive  bool   `json:"was_live" doc:"the deploy committed once: it can be rolled back to"`
-	LogKept  bool   `json:"log_kept" doc:"a deploy log file exists (read it with deploys.log)"`
+	// SchemaAhead is read from ServerDock's own rows, so it is there for every server.
+	SchemaAhead int  `json:"schema_ahead,omitempty" doc:"present where rollback is: how many later deploys ran a command that may have changed the database; a rollback does not undo them"`
+	Active      bool `json:"active" doc:"this is the service's live deploy"`
+	WasLive     bool `json:"was_live" doc:"the deploy committed once: it can be rolled back to"`
+	LogKept     bool `json:"log_kept" doc:"a deploy log file exists (read it with deploys.log)"`
 	// TriggeredBy is the kind of caller that queued the deploy: user, token, mcp,
 	// webhook or system. It never names a user or a token.
 	TriggeredBy  string `json:"triggered_by,omitempty" doc:"who queued it: user, token, mcp, webhook or system"`
+	By           string `json:"by,omitempty" doc:"the person or token that queued it, for example alice or alice, token ci; only for a signed-in session, so no AI client gets a name"`
 	Strategy     string `json:"strategy,omitempty" doc:"blue_green or stop_first: the strategy this deploy's settings recorded (a rollback to it keeps it)"`
 	SupersededBy int    `json:"superseded_by,omitempty" doc:"for a superseded deploy: the number of the deploy that replaced it in the queue"`
 	CreatedAt    string `json:"created_at"`
@@ -121,6 +128,7 @@ type PullProgressOut struct {
 // version 2 snapshots has none of it.
 type DeployConfigOut struct {
 	EnvVersion      int        `json:"env_version,omitempty" doc:"the number of the environment variables version this deploy runs with; 0 or absent: none"`
+	FileVersion     int        `json:"file_version,omitempty" doc:"the number of the config files version this deploy runs with; 0 or absent: none"`
 	StrategyForced  bool       `json:"strategy_forced,omitempty" doc:"the service's setting was blue_green, but a writable mount made this deploy stop_first"`
 	Mounts          []MountOut `json:"mounts,omitempty"`
 	MemoryMB        int        `json:"memory_mb,omitempty"`
@@ -143,7 +151,13 @@ type DeploysGetOut struct {
 	Stages      []StageItem      `json:"stages"`
 	Progress    *PullProgressOut `json:"progress,omitempty" doc:"the pull's latest progress, only while the deploy is pulling"`
 	Cancellable bool             `json:"cancellable" doc:"deploys.cancel would take effect now (false inside switch, commit, drain and stop_old, once a cancel was asked, and after the end)"`
+	Commands    []TaskOut        `json:"commands,omitempty" doc:"the commands that ran before and after this deploy, oldest first; read what one printed with services.command_output"`
+	Differs     []string         `json:"differs_from_live,omitempty" doc:"the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, files, storage, memory, cpus, no_new_privileges, command, run_options, config_file, deploy_commands"`
 	Config      *DeployConfigOut `json:"config,omitempty" doc:"what the deploy's snapshot froze: env version number, mounts, limits (absent when it froze none)"`
+	FromFile    *FromFileOut     `json:"config_file,omitempty" doc:"what the deploy took from serverdock.toml: names of settings and numbers that were lowered"`
+	WaitsFor    []string         `json:"waits_for,omitempty" doc:"while queued: the apps (<project>/<service>) whose deploys have to succeed first"`
+	Ahead       *BuildAhead      `json:"waits_for_build,omitempty" doc:"while queued: the running build of this app that has to end first"`
+	by          string           // the queuing actor's id, for Deploy.By
 }
 
 // DeploysLogOut is the output of deploys.log.
@@ -168,15 +182,19 @@ func RegisterDeployReadActions(r *actions.Registry, deps DeployReadDeps) {
 	actions.Register(r, actions.Def[DeploysListIn, DeploysListOut]{
 		Name: "deploys.list", Summary: "List a service's deploys, newest first: status, stage, reason, whether it was once live, whether a log is kept.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, in DeploysListIn) (DeploysListOut, error) {
-			return d.list(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in DeploysListIn) (DeploysListOut, error) {
+			return d.list(ctx, in, c.Actor.Kind() == actions.KindUser)
 		},
 	})
 	actions.Register(r, actions.Def[DeploysGetIn, DeploysGetOut]{
 		Name: "deploys.get", Summary: "One deploy: its stages, the live progress of its image pull, and whether it can be cancelled now.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
-		Execute: func(ctx context.Context, _ actions.Call, in DeploysGetIn) (DeploysGetOut, error) {
-			return d.get(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in DeploysGetIn) (DeploysGetOut, error) {
+			out, err := d.get(ctx, in)
+			if err == nil && c.Actor.Kind() == actions.KindUser {
+				out.Deploy.By = auth.ActorNames(ctx, d.DB.R)(out.Deploy.TriggeredBy, out.by)
+			}
+			return out, err
 		},
 	})
 	actions.Register(r, actions.Def[DeploysGetIn, DeploysLogOut]{
@@ -191,21 +209,23 @@ func RegisterDeployReadActions(r *actions.Registry, deps DeployReadDeps) {
 
 const deployItemCols = `d.id, d.service_id, d.number, d.kind, d.status, d.stage, d.reason_code, d.reason, d.app_safe, json_extract(d.snapshot_json, '$.image_ref'),
 	d.image_id, d.repo_digest, COALESCE(d.id = s.active_deploy_id, 0), d.committed_at IS NOT NULL, d.created_at, d.started_at, d.finished_at,
-	d.actor_kind, COALESCE((SELECT x.number FROM deploys x WHERE x.id = d.superseded_by), 0), COALESCE(json_extract(d.snapshot_json, '$.strategy'), ''),
-	d.image_removed_at IS NOT NULL, CASE WHEN d.image_removed_at IS NOT NULL THEN d.snapshot_json END`
+	d.actor_kind, d.actor_id, COALESCE((SELECT x.number FROM deploys x WHERE x.id = d.superseded_by), 0), COALESCE(json_extract(d.snapshot_json, '$.strategy'), ''),
+	d.image_removed_at IS NOT NULL, CASE WHEN d.image_removed_at IS NOT NULL THEN d.snapshot_json END,
+	EXISTS(SELECT 1 FROM app_moves m WHERE m.from_service_id = d.service_id AND m.state IN ` + appWaits + `)`
 
 type itemRow struct {
 	id, service int64
+	actorID     string
 	item        DeployItem
 }
 
 func scanItem(s rowScanner, extra ...any) (itemRow, error) {
 	var r itemRow
 	var stage, code, reason, safe, image, imageID, digest, started, finished sql.NullString
-	var active, was, removed bool
+	var active, was, removed, moved bool
 	var removedSnap sql.NullString
 	dst := append([]any{&r.id, &r.service, &r.item.Number, &r.item.Kind, &r.item.Status, &stage, &code, &reason, &safe, &image, &imageID, &digest,
-		&active, &was, &r.item.CreatedAt, &started, &finished, &r.item.TriggeredBy, &r.item.SupersededBy, &r.item.Strategy, &removed, &removedSnap}, extra...)
+		&active, &was, &r.item.CreatedAt, &started, &finished, &r.item.TriggeredBy, &r.actorID, &r.item.SupersededBy, &r.item.Strategy, &removed, &removedSnap, &moved}, extra...)
 	if err := s.Scan(dst...); err != nil {
 		return r, err
 	}
@@ -213,7 +233,7 @@ func scanItem(s rowScanner, extra ...any) (itemRow, error) {
 	r.item.ImageRef, r.item.ImageID, r.item.RepoDigest = image.String, imageID.String, digest.String
 	r.item.Active, r.item.WasLive, r.item.StartedAt, r.item.FinishedAt = active, was, started.String, finished.String
 	r.item.ImageRemoved = removed
-	if was && !active {
+	if was && !active && !moved { // a moved app offers no Rollback (plan 0046): Go back is the way
 		r.item.Rollback = rollbackState(removed, removedSnap, imageID, digest)
 	}
 	return r, nil
@@ -232,7 +252,7 @@ func (d *deployReads) serviceID(ctx context.Context, ref string) (int64, error) 
 	return id, err
 }
 
-func (d *deployReads) list(ctx context.Context, in DeploysListIn) (DeploysListOut, error) {
+func (d *deployReads) list(ctx context.Context, in DeploysListIn, withNames bool) (DeploysListOut, error) {
 	svc, err := d.serviceID(ctx, in.Service)
 	if err != nil {
 		return DeploysListOut{}, err
@@ -249,6 +269,7 @@ func (d *deployReads) list(ctx context.Context, in DeploysListIn) (DeploysListOu
 	defer rows.Close()
 	kept := d.Logs.Kept(svc)
 	out := DeploysListOut{Service: in.Service, Deploys: []DeployItem{}}
+	var actors []string
 	for rows.Next() {
 		r, err := scanItem(rows)
 		if err != nil {
@@ -256,8 +277,32 @@ func (d *deployReads) list(ctx context.Context, in DeploysListIn) (DeploysListOu
 		}
 		r.item.LogKept = kept[r.id]
 		out.Deploys = append(out.Deploys, r.item)
+		actors = append(actors, r.actorID)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return DeploysListOut{}, err
+	}
+	rows.Close()
+	for i := range out.Deploys {
+		if err := d.schemaAhead(ctx, svc, &out.Deploys[i]); err != nil {
+			return DeploysListOut{}, err
+		}
+	}
+	if withNames {
+		names := auth.ActorNames(ctx, d.DB.R)
+		for i := range out.Deploys {
+			out.Deploys[i].By = names(out.Deploys[i].TriggeredBy, actors[i])
+		}
+	}
+	return out, nil
+}
+
+// schemaAhead counts the releases a rollback to item would leave in the database.
+func (d *deployReads) schemaAhead(ctx context.Context, service int64, item *DeployItem) (err error) {
+	if item.Rollback != "" {
+		item.SchemaAhead, err = releasesAfter(ctx, d.DB.R, service, item.Number)
+	}
+	return err
 }
 
 func (d *deployReads) one(ctx context.Context, ref string, number int, extra ...any) (itemRow, error) {
@@ -274,15 +319,35 @@ func (d *deployReads) one(ctx context.Context, ref string, number int, extra ...
 	return r, err
 }
 
+// fromFile is what the deploy of s took from its file.
+func (d *deployReads) fromFile(ctx context.Context, service int64, s Snapshot) *FromFileOut {
+	lost := &FromFileOut{Commit: s.Commit, Keys: []string{}, Lost: true}
+	file, err := readStored(ctx, d.DB.R, d.Box, service, s.ConfigFileID)
+	if err != nil {
+		return lost
+	}
+	out, err := fromFileOf(ctx, d.DB.R, d.Box, service, file, s)
+	if err != nil {
+		return lost
+	}
+	return out
+}
+
 func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, error) {
 	var cancelAsked, hasJob bool
 	r, err := d.one(ctx, in.Service, in.Number, &cancelAsked, &hasJob)
 	if err != nil {
 		return DeploysGetOut{}, err
 	}
-	out := DeploysGetOut{Service: in.Service, Deploy: r.item, Stages: []StageItem{}}
+	out := DeploysGetOut{Service: in.Service, Deploy: r.item, Stages: []StageItem{}, by: r.actorID}
 	r.item.LogKept = d.Logs.Kept(r.service)[r.id]
+	if err := d.schemaAhead(ctx, r.service, &r.item); err != nil {
+		return DeploysGetOut{}, err
+	}
 	out.Deploy = r.item
+	if out.Ahead, err = buildAhead(ctx, d.DB.R, "deploys", r.id); err != nil {
+		return DeploysGetOut{}, err
+	}
 	rows, err := d.DB.R.QueryContext(ctx, `SELECT stage, state, started_at, finished_at, detail FROM deploy_stages WHERE deploy_id = ? ORDER BY rowid`, r.id)
 	if err != nil {
 		return DeploysGetOut{}, err
@@ -300,17 +365,36 @@ func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, 
 	if err := rows.Err(); err != nil {
 		return DeploysGetOut{}, err
 	}
+	rows.Close()
+	if out.Commands, err = tasksWhere(ctx, d.DB.R, `t.deploy_id = ? ORDER BY t.id`, r.id); err != nil {
+		return DeploysGetOut{}, err
+	}
 	live := r.item.Status == StatusQueued || r.item.Status == StatusRunning
 	if live && r.item.Stage == StagePull && d.Progress != nil {
 		if p, ok := d.Progress(r.id); ok {
 			out.Progress = &PullProgressOut{Layers: p.Layers, LayersDone: p.LayersDone, Bytes: p.Bytes, BytesTotal: p.BytesTotal, Status: agent.CleanText(p.Status, 64)}
 		}
 	}
+	if r.item.Status == StatusQueued {
+		if out.WaitsFor, err = d.waitsFor(ctx, r.id); err != nil {
+			return DeploysGetOut{}, err
+		}
+	}
 	out.Cancellable = live && hasJob && !cancelAsked && CancellableStage(r.item.Stage)
 	var raw string
-	if err := d.DB.R.QueryRowContext(ctx, `SELECT snapshot_json FROM deploys WHERE id = ?`, r.id).Scan(&raw); err == nil {
+	var active sql.NullString
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT d.snapshot_json, l.snapshot_json FROM deploys d JOIN services s ON s.id = d.service_id
+		LEFT JOIN deploys l ON l.id = s.active_deploy_id AND l.id != d.id WHERE d.id = ?`, r.id).Scan(&raw, &active); err == nil {
+		if own, err := ParseSnapshot(raw); err == nil && own.ConfigFileID != 0 {
+			out.FromFile = d.fromFile(ctx, r.service, own)
+		}
+		if own, err := ParseSnapshot(raw); err == nil && active.Valid {
+			if now, err := ParseSnapshot(active.String); err == nil {
+				out.Differs = snapshotDiffers(own, now)
+			}
+		}
 		if snap, err := ParseSnapshot(raw); err == nil && snap.hasV2Fields() {
-			c := &DeployConfigOut{EnvVersion: snap.EnvVersion, StrategyForced: snap.StrategyForced, MemoryMB: snap.MemoryMB, CPUsMilli: snap.CPUsMilli, NoNewPrivileges: snap.NoNewPrivileges}
+			c := &DeployConfigOut{EnvVersion: snap.EnvVersion, FileVersion: snap.FileVersion, StrategyForced: snap.StrategyForced, MemoryMB: snap.MemoryMB, CPUsMilli: snap.CPUsMilli, NoNewPrivileges: snap.NoNewPrivileges}
 			for _, m := range snap.Mounts {
 				c.Mounts = append(c.Mounts, MountOut{Kind: m.Kind, Source: m.Source, Target: m.Target, ReadOnly: m.ReadOnly})
 			}
@@ -396,4 +480,25 @@ func digestPullable(snapshot string, imageID, digest sql.NullString) bool {
 		return false
 	}
 	return true
+}
+
+// waitsFor names the apps whose jobs the queued deploy still waits for (jobs, job_waits).
+func (d *deployReads) waitsFor(ctx context.Context, deploy int64) ([]string, error) {
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT DISTINCT p.name || '/' || s.name FROM deploys d
+		JOIN job_waits w ON w.job_id = d.job_id JOIN jobs j ON j.id = w.after_job_id AND j.state <> 'succeeded'
+		JOIN services s ON j.lock_key = 'service:' || s.id JOIN projects p ON p.id = s.project_id
+		WHERE d.id = ? ORDER BY 1`, deploy)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		out = append(out, ref)
+	}
+	return out, rows.Err()
 }

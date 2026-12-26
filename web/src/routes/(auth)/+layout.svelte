@@ -4,6 +4,6 @@
 	let { children } = $props();
 </script>
 
-<AuthCard wide={page.url.pathname.startsWith('/setup')}>
+<AuthCard wide={/^\/(setup|join)/.test(page.url.pathname)}>
 	{@render children()}
 </AuthCard>

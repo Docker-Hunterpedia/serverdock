@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strconv"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -22,6 +24,13 @@ const (
 	opReadTimeout = 10 * time.Second
 	// DefaultKeepAlive is the yamux keepalive interval.
 	DefaultKeepAlive = 30 * time.Second
+)
+
+// Variables so that a test can shorten them: how long YamuxConfig keeps a half-closed stream,
+// and the write limit of the result line of an op without raw data.
+var (
+	closeTimeout  = 10 * time.Second
+	resultTimeout = WriteTimeout
 )
 
 // MaxAgentStreams bounds the log streams one agent serves at once; a stream
@@ -40,7 +49,7 @@ func YamuxConfig(keepAlive time.Duration) *yamux.Config {
 	cfg.LogOutput = io.Discard
 	cfg.AcceptBacklog = 8
 	cfg.StreamOpenTimeout = 10 * time.Second
-	cfg.StreamCloseTimeout = 10 * time.Second
+	cfg.StreamCloseTimeout = closeTimeout
 	cfg.EnableKeepAlive = keepAlive > 0
 	if keepAlive > 0 {
 		cfg.KeepAliveInterval = keepAlive
@@ -58,6 +67,12 @@ type LogSource interface {
 // asked for follow=false needs one; without it the request is refused.
 type FollowLogSource interface {
 	LogsFollow(ctx context.Context, container string, tail int, follow bool, w io.Writer) error
+}
+
+// WindowLogSource is a LogSource that can read about a past time (plan 0047), never
+// following. An agent that announces logs/1 has one.
+type WindowLogSource interface {
+	LogsWindow(ctx context.Context, container string, tail int, win LogWindow, w io.Writer) error
 }
 
 // Mode says which ops a serving agent builds its handler table from.
@@ -148,6 +163,21 @@ func (t opTable) lookup(name string) (OpSpec, bool) {
 
 type opTable map[string]opEntry
 
+// requestLimit is the limit of a v1 request line that starts with start.
+func (t opTable) requestLimit(start []byte) int {
+	for name, e := range t {
+		if e.spec.MaxRequest == 0 {
+			continue
+		}
+		for v := 1; v <= ProtocolVersion; v++ {
+			if bytes.HasPrefix(start, []byte(requestPrefix+strconv.Itoa(v)+`,"op":"`+name+`",`)) {
+				return e.spec.MaxRequest
+			}
+		}
+	}
+	return MaxRequestLine
+}
+
 func (c Config) hello(ctx context.Context, args json.RawMessage, o *Out) (any, error) {
 	r, err := c.helloResult(ctx, args, o)
 	if err == nil && c.Mode == ModeEnrolled && c.OnHello != nil {
@@ -180,7 +210,12 @@ func (c Config) helloResult(_ context.Context, args json.RawMessage, _ *Out) (an
 // streams from the control plane. keepAlive <= 0 disables keepalives (used for
 // the in-memory local pipe). It returns when the session ends.
 func Serve(ctx context.Context, conn net.Conn, cfg Config, keepAlive time.Duration, log *slog.Logger) error {
-	sess, err := yamux.Server(GuardPings(conn), YamuxConfig(keepAlive))
+	yc := YamuxConfig(keepAlive)
+	// The agent closes a stream right after its result. After raw data the hub may still have
+	// all of it to read while it sends a part to a slow target, and a shorter limit would
+	// reset the stream under it. The hub's end keeps YamuxConfig's own.
+	yc.StreamCloseTimeout = DataWriteTimeout
+	sess, err := yamux.Server(GuardPings(conn), yc)
 	if err != nil {
 		return fmt.Errorf("yamux server: %w", err)
 	}
@@ -230,12 +265,14 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 	defer st.Close()
 	_ = st.SetReadDeadline(time.Now().Add(opReadTimeout))
 	br := bufio.NewReaderSize(st, 4096)
-	line, err := ReadLine(br, MaxRequestLine)
+	// Only a line that starts as MarshalRequest writes an op with a larger limit is read past
+	// MaxRequestLine, so nothing else a peer sends costs more memory than before.
+	line, err := readLine(br, MaxRequestLine, table.requestLimit)
 	if err != nil {
 		if errors.Is(err, ErrLineTooLong) {
 			// Too long for either protocol: a v1-style reply is the only
 			// well-formed one, and a v0 hub ignores it.
-			writeResult(st, nil, &OpError{Code: CodeInvalid, Msg: "request line too long"})
+			writeResult(st, nil, &OpError{Code: CodeInvalid, Msg: msgRequestTooLong})
 		}
 		return
 	}
@@ -249,7 +286,7 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 		}()
 	}
 	if IsV1Request(line) {
-		serveV1(cctx, st, line, table, startWatch, cancel, log)
+		serveV1(cctx, st, br, line, table, startWatch, cancel, log)
 		return
 	}
 	op, err := ParseOp(line)
@@ -260,7 +297,14 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 	startWatch()
 	w := &deadlineWriter{st: st, cancel: cancel}
 	var lerr error
-	if !op.Following() {
+	if win := op.Window(); win != (LogWindow{}) {
+		wl, ok := cfg.Logs.(WindowLogSource)
+		if !ok {
+			writeLine(st, "serverdock-agent: a past time is not supported by this log source")
+			return
+		}
+		lerr = wl.LogsWindow(cctx, op.Container, op.Tail, win, w)
+	} else if !op.Following() {
 		fl, ok := cfg.Logs.(FollowLogSource)
 		if !ok {
 			writeLine(st, "serverdock-agent: follow=false is not supported by this log source")
@@ -274,6 +318,10 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 		writeLine(st, "serverdock-agent: refused_unowned: this container is not managed by this agent")
 		return
 	}
+	if errors.Is(lerr, ErrLogWindowFull) {
+		writeLine(st, LogWindowFullLine)
+		return
+	}
 	if lerr != nil && cctx.Err() == nil {
 		log.Warn("log stream failed", "container", op.Container, "err", lerr)
 		writeLine(st, "serverdock-agent: log stream failed")
@@ -282,7 +330,7 @@ func handleStream(ctx context.Context, st *yamux.Stream, cfg Config, table opTab
 
 // serveV1 answers one v1 request: strict parse, handler lookup in this mode's
 // table, the op's timeout, and exactly one result line.
-func serveV1(ctx context.Context, st *yamux.Stream, line []byte, table opTable, startWatch func(), cancel context.CancelFunc, log *slog.Logger) {
+func serveV1(ctx context.Context, st *yamux.Stream, br *bufio.Reader, line []byte, table opTable, startWatch func(), cancel context.CancelFunc, log *slog.Logger) {
 	// The table is what this process serves: a local-only op on a remote agent
 	// is not in it, so it is refused exactly like an unknown op.
 	req, err := parseV1Request(line, table.lookup)
@@ -292,13 +340,29 @@ func serveV1(ctx context.Context, st *yamux.Stream, line []byte, table opTable, 
 	}
 	entry := table[req.Op]
 	h, spec := entry.h, entry.spec
-	startWatch()
+	// The result of a data op waits behind its data in the same window.
+	limit := resultTimeout
+	if spec.Data || spec.Duplex {
+		limit = DataWriteTimeout
+	}
+	if !spec.Input && !spec.Duplex { // such an op's handler reads the stream itself
+		startWatch()
+	}
 	if spec.Timeout > 0 {
 		var c context.CancelFunc
 		ctx, c = context.WithTimeout(ctx, spec.Timeout)
 		defer c()
 	}
-	out := &Out{st: st, spec: spec, cancel: cancel}
+	out := &Out{st: st, br: br, spec: spec, cancel: cancel, watch: startWatch}
+	// What an input op did not read is drained after the result, so that the hub is never left
+	// writing into a stream nobody reads and the result is not lost with it.
+	defer func() {
+		if (spec.Input || spec.Duplex) && !out.inputDone {
+			_ = st.Close() // half close: the hub sees the end after the result
+			_ = st.SetReadDeadline(time.Now().Add(WriteTimeout))
+			_, _ = io.Copy(io.Discard, br)
+		}
+	}()
 	res, err := h(ctx, req.Args, out)
 	if err != nil {
 		var oe *OpError
@@ -306,7 +370,7 @@ func serveV1(ctx context.Context, st *yamux.Stream, line []byte, table opTable, 
 			log.Warn("op failed", "op", req.Op, "err", err)
 			oe = &OpError{Code: CodeDocker, Msg: "operation failed"}
 		}
-		writeResult(st, nil, oe)
+		writeResultWithin(st, nil, oe, limit)
 		return
 	}
 	after := func() {}
@@ -316,10 +380,10 @@ func serveV1(ctx context.Context, st *yamux.Stream, line []byte, table opTable, 
 	b, err := json.Marshal(res)
 	if err != nil || len(b) > spec.maxResult() {
 		log.Warn("op result unusable", "op", req.Op, "size", len(b))
-		writeResult(st, nil, &OpError{Code: CodeInvalid, Msg: "result too large"})
+		writeResultWithin(st, nil, &OpError{Code: CodeInvalid, Msg: "result too large"}, limit)
 		return
 	}
-	writeResult(st, b, nil)
+	writeResultWithin(st, b, nil, limit)
 	after()
 }
 
@@ -332,15 +396,118 @@ type WithAfter struct {
 
 // Out lets a v1 handler send progress and event lines.
 type Out struct {
-	mu       sync.Mutex // handlers may report progress from several goroutines
-	st       *yamux.Stream
-	spec     OpSpec
-	cancel   context.CancelFunc
-	progress int
+	mu        sync.Mutex // handlers may report progress from several goroutines
+	st        *yamux.Stream
+	br        *bufio.Reader
+	watch     func()
+	inputDone bool
+	spec      OpSpec
+	cancel    context.CancelFunc
+	progress  int
 }
 
 // ErrOutLimit is returned by Out when a line would break the protocol caps.
 var ErrOutLimit = errors.New("agent: progress line over the op's limits")
+
+// DataWriteTimeout is the write limit of an op's raw data: above the limit of one part of an
+// upload (5 minutes), since the hub reads no faster than the target takes it.
+const DataWriteTimeout = 6 * time.Minute
+
+// Data is where the handler of a data op writes its frames; no progress line may be sent
+// between them. Once ctx is done a write that hangs returns at once; release ends that watch.
+func (o *Out) Data(ctx context.Context) (w io.Writer, release func(), err error) {
+	if !o.spec.Data {
+		return nil, nil, ErrOutLimit
+	}
+	stop := context.AfterFunc(ctx, func() { _ = o.st.SetWriteDeadline(time.Unix(1, 0)) })
+	return dataWriter{o, ctx}, func() { stop() }, nil
+}
+
+type dataWriter struct {
+	o   *Out
+	ctx context.Context
+}
+
+func (d dataWriter) Write(p []byte) (int, error) {
+	_ = d.o.st.SetWriteDeadline(time.Now().Add(DataWriteTimeout))
+	if d.ctx.Err() != nil { // checked after the deadline was set, so the watch is never undone
+		// What is left to say (the abort mark) gets a short limit, not the data's.
+		_ = d.o.st.SetWriteDeadline(time.Now().Add(WriteTimeout))
+	}
+	n, err := d.o.st.Write(p)
+	if err != nil {
+		d.o.cancel()
+	}
+	return n, err
+}
+
+// InputIdle is how long an input op waits for the next piece of its data.
+const InputIdle = 6 * time.Minute
+
+// Input is what the hub sends after the request line, for an input op. Once ctx is done a read
+// that hangs returns at once. The handler calls done when it has read its data to the end; the
+// stream is watched for the hub's cancel from then on. release ends the ctx watch.
+func (o *Out) Input(ctx context.Context) (r io.Reader, done, release func(), err error) {
+	if !o.spec.Input {
+		return nil, nil, nil, ErrOutLimit
+	}
+	stop := context.AfterFunc(ctx, func() { _ = o.st.SetReadDeadline(time.Unix(1, 0)) })
+	done = func() {
+		if !o.inputDone {
+			o.inputDone = true
+			stop()
+			_ = o.st.SetReadDeadline(time.Time{})
+			o.watch()
+		}
+	}
+	return inputReader{o, ctx}, done, func() { stop() }, nil
+}
+
+type inputReader struct {
+	o   *Out
+	ctx context.Context
+}
+
+func (i inputReader) Read(p []byte) (int, error) {
+	_ = i.o.st.SetReadDeadline(time.Now().Add(InputIdle))
+	if err := i.ctx.Err(); err != nil { // checked after the deadline was set, so the watch is never undone
+		return 0, err
+	}
+	n, err := i.o.br.Read(p)
+	if err != nil {
+		i.o.cancel()
+	}
+	return n, err
+}
+
+// Duplex is the stream of a duplex op, after the request line: r is what the hub sends, w is
+// what it reads before the result line. A read has no idle limit (the op's own rules say when
+// a silent stream ends); a write that the hub does not read ends the stream after
+// DataWriteTimeout. The op's Timeout and a stream the hub closes end both, with ctx
+// cancelled. A stream the hub closes is noticed only while r is being read, so ctx ends only
+// then: the reader of r must never wait for anything but the stream. Writes must come from one goroutine at a time, and the handler returns only after
+// its reader of r has. No progress line may be sent. release ends the watch of ctx.
+func (o *Out) Duplex(ctx context.Context) (r io.Reader, w io.Writer, release func(), err error) {
+	if !o.spec.Duplex {
+		return nil, nil, nil, ErrOutLimit
+	}
+	// Once ctx is done a read returns at once; what is left to say gets a short limit.
+	stop := context.AfterFunc(ctx, func() {
+		_ = o.st.SetReadDeadline(time.Unix(1, 0))
+		_ = o.st.SetWriteDeadline(time.Now().Add(WriteTimeout))
+	})
+	return duplexReader{o}, dataWriter{o, ctx}, func() { stop() }, nil
+}
+
+type duplexReader struct{ o *Out }
+
+func (d duplexReader) Read(p []byte) (int, error) {
+	n, err := d.o.br.Read(p)
+	if err != nil {
+		d.o.cancel()
+	}
+	return n, err
+}
 
 // Progress sends one progress line (at most MaxProgressLine bytes, at most the
 // op's MaxProgressLines lines).
@@ -388,6 +555,10 @@ func (o *Out) send(l Line, v any, progress bool) error {
 
 // writeResult writes the result line: ok with payload r, or the error.
 func writeResult(st *yamux.Stream, r json.RawMessage, e *OpError) {
+	writeResultWithin(st, r, e, resultTimeout)
+}
+
+func writeResultWithin(st *yamux.Stream, r json.RawMessage, e *OpError, limit time.Duration) {
 	l := Line{T: LineResult}
 	ok := e == nil
 	l.OK = &ok
@@ -409,7 +580,7 @@ func writeResult(st *yamux.Stream, r json.RawMessage, e *OpError) {
 	if err != nil {
 		return
 	}
-	writeLine(st, string(b))
+	writeLineWithin(st, string(b), limit)
 }
 
 // cutRune returns s cut to at most n bytes on a rune boundary.
@@ -423,8 +594,10 @@ func cutRune(s string, n int) string {
 	return s[:n]
 }
 
-func writeLine(st *yamux.Stream, s string) {
-	_ = st.SetWriteDeadline(time.Now().Add(WriteTimeout))
+func writeLine(st *yamux.Stream, s string) { writeLineWithin(st, s, WriteTimeout) }
+
+func writeLineWithin(st *yamux.Stream, s string, limit time.Duration) {
+	_ = st.SetWriteDeadline(time.Now().Add(limit))
 	_, _ = st.Write([]byte(s + "\n"))
 }
 

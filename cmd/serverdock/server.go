@@ -23,17 +23,22 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/adopt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/forward/ports"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentupgrade"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/api"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup"
+	"github.com/Docker-Hunterpedia/serverdock/internal/cfanalytics"
+	"github.com/Docker-Hunterpedia/serverdock/internal/changes"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
@@ -41,6 +46,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/guardops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -51,16 +57,23 @@ import (
 	notifych "github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/previews"
 	"github.com/Docker-Hunterpedia/serverdock/internal/registry"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/settingssum"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
+	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
+	"github.com/Docker-Hunterpedia/serverdock/internal/uploads"
+	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 	"github.com/Docker-Hunterpedia/serverdock/web"
 )
 
@@ -114,9 +127,14 @@ type serverConfig struct {
 	// mounts may come from (plan 0005, Policy: Bind mounts). None (the default)
 	// means bind mounts are off.
 	BindRoots []string
+	// BackupRoots are the --backup-root directories: the only places, besides the default
+	// one, a local backup target may be.
+	BackupRoots []string
 	// ProjectPool is --project-pool: where a project's network range (a /25) is chosen
 	// for projects that have none yet. Empty means the first free /25 of 10.250.0.0/16.
 	ProjectPool string
+	// AppIPv6 is --app-ipv6=on (plan 0043, E).
+	AppIPv6 bool
 	// ACME holds the certificate-authority flags (plan 0006 step 8): --acme-directory,
 	// --acme-ca-root and the hidden --tls-issuer. The contact e-mail is a setting.
 	ACME acmeFlags
@@ -194,7 +212,7 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.SetOutput(stderr)
 	fs.StringVar(&c.Data, "data", "/var/lib/serverdock", "data directory")
 	fs.StringVar(&c.Listen, "listen", ":80", "public listen address (served by the embedded proxy)")
-	var hosts, bindRoots stringList
+	var hosts, bindRoots, backupRoots stringList
 	fs.StringVar(&c.HTTPSListen, "https-listen", ":443", "panel HTTPS listen address (served by the embedded proxy). --listen only redirects to it, using this port as seen inside the process: behind Docker port mapping (for example -p 8443:443) the redirect points at 443")
 	fs.Var(&hosts, "panel-host", "extra DNS name or IP address of the panel, added to its certificate; repeatable")
 	fs.StringVar(&c.ControlSocket, "control-socket", "", "control-plane unix socket (default DATA/run/cp.sock; 0600 inside a 0700 directory)")
@@ -207,7 +225,9 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	fs.StringVar(&c.AppSubnet, "app-subnet", "", "subnet of the app network, /24 to /20 (default: the first free /24 in 10.250.0.0/16). Used at first start only; it is never changed afterwards")
 	fs.BoolVar(&c.AllowLoopbackRegistry, "allow-loopback-registry", false, "allow image references that name a registry on localhost, 127.0.0.0/8 or ::1 (off by default; link-local and cloud metadata addresses are always refused)")
 	fs.Var(&bindRoots, "bind-root", "a host directory that services may bind-mount from; repeatable (off by default: with no --bind-root there are no bind mounts). It must be an existing directory that only root and ServerDock's user can reach (chmod o-rwx) on a nosuid,nodev mount, and not inside ServerDock's data directory or Docker's; see docs/architecture.md, Bind mounts")
+	fs.Var(&backupRoots, "backup-root", "a host directory local backup targets may be in; repeatable. The rules of --bind-root apply, and the two may not contain each other. One that cannot be used is left out until the next start. Under systemd it also needs ReadWritePaths=")
 	fs.StringVar(&c.ProjectPool, "project-pool", "", "range the per-project networks (a /25 each) are chosen from, /16 to /25 in private space (default: the first free /25 of 10.250.0.0/16). Only projects that have no range yet are affected; it is never changed afterwards")
+	appIPv6 := fs.String("app-ipv6", "off", agentcmd.AppIPv6Help)
 	fs.StringVar(&c.ACME.Directory, "acme-directory", "", acmeDirectoryHelp)
 	fs.StringVar(&c.ACME.CARootFile, "acme-ca-root", "", acmeCARootHelp)
 	fs.StringVar(&c.ACME.Issuer, "tls-issuer", "", "for tests and the bench: internal issues certificates from a throwaway local CA that nothing trusts")
@@ -231,7 +251,17 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 			return c, fmt.Errorf("--bind-root %q must be an absolute path", r)
 		}
 	}
+	var ipErr error
+	if c.AppIPv6, ipErr = agentcmd.ParseAppIPv6(*appIPv6); ipErr != nil {
+		return c, ipErr
+	}
 	c.BindRoots = bindRoots
+	for _, r := range backupRoots {
+		if r == "" || r[0] != '/' {
+			return c, fmt.Errorf("--backup-root %q must be an absolute path", r)
+		}
+	}
+	c.BackupRoots = backupRoots
 	c.AgentSANs = sans
 	c.PanelHosts = hosts
 	if err := c.withDefaults(); err != nil {
@@ -327,7 +357,9 @@ type serverAddrs struct {
 	reg     *actions.Registry
 	routes  *deploy.Routes
 	booter  *deploy.Booter
-	rec     *deploy.Reconciler
+	// terminals is the list of the open terminals, for the test of what ends them.
+	terminals *terminal.Registry
+	rec       *deploy.Reconciler
 	// sched, jobStore and db are the job scheduler (the real one, wired to the
 	// registry), its store and the database, for the tests of that wiring.
 	sched    *jobs.Scheduler
@@ -420,6 +452,10 @@ func plural(n int, one, many string) string {
 	}
 	return many
 }
+
+// terminalNoticeGrace is how long a stop waits, only with a terminal open, before Caddy
+// is stopped.
+const terminalNoticeGrace = 300 * time.Millisecond
 
 // runServer runs the control plane until ctx is cancelled. Shutdown order:
 // the local agent (and with it Caddy) stops first, then the control plane.
@@ -647,10 +683,22 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 
 	// cpCtx bounds the control plane (HTTP servers); it outlives the agent.
+	// A retried server sync that is running is waited for, after its context has ended.
+	waitSyncs := func() {}
+	defer func() { waitSyncs() }()
 	cpCtx, cpCancel := context.WithCancel(context.Background())
 	defer cpCancel()
-	agentCtx, agentCancel := context.WithCancel(ctx)
+	// The agent, and Caddy with it, ends with ctx. With a terminal open it waits a moment
+	// first, so that the page still hears that ServerDock restarts.
+	terminals := &terminal.Registry{}
+	agentCtx, agentCancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer agentCancel()
+	defer context.AfterFunc(ctx, func() {
+		if terminals.Open() > 0 {
+			time.Sleep(terminalNoticeGrace)
+		}
+		agentCancel()
+	})()
 
 	maxSessions := cfg.AgentMaxSessions
 	if maxSessions <= 0 {
@@ -663,6 +711,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// hooks and the takeover signals are late-bound because they need the runner's locks and the
 	// alert engine.
 	var serverSync atomic.Pointer[deploy.ServerSync]
+	var previewsLate atomic.Pointer[previews.Previews] // set below, for OnSynced
 	hubOpts := []hub.Option{hub.WithMaxSessions(maxSessions), hub.WithLocalVersion(version)}
 	if mgr != nil {
 		serverReg.Signer = mgr // only a real CA: a nil *pki.Manager in the interface would not be nil
@@ -739,9 +788,31 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
+	// Previews (plan 0045): one set of hooks for the runner and the builds, filled by 45-B.
+	previewHooks := &deploy.PreviewHooks{Build: builds.engine.PreviewBuild}
+	builds.engine.Preview = previewHooks
 	var backupRunner *backup.Runner // set below, before the scheduler runs (plan 0008)
+	tr := newTracks()               // plan 0042; wired below, before the scheduler runs
 	// The S3 dialer of the backups (plan 0008): the outbound-URL rule on every dial.
 	s3Dial := s3Dialer(st, docker)
+	dirs, err := backupDirs(cfg, docker, binds)
+	if err != nil {
+		return err
+	}
+	for _, u := range dirs.Unusable {
+		log.Warn("a --backup-root is left out until the next start", "root", u.Root, "reason", u.Reason)
+	}
+	var adoptRun *adopt.Runner     // made with the actions; the jobs run only after that
+	var alertEngine *alerts.Engine // made below; a job that ends and the people actions raise through it
+	// Plan 0046: one app is settled by the resync of the server it is on.
+	resyncApp := func(server string, service int64) {
+		if server == "" {
+			rec.ResyncService(service)
+		} else if ss := serverSync.Load(); ss != nil {
+			bg.Go(func() { ss.AfterJob(context.Background(), server, service) })
+		}
+	}
+	var moveSched deploy.MoveCleaner // the scheduler, for the delete of a failed move's new app
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
@@ -760,14 +831,48 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 		switch j.Kind {
 		case jobs.KindBuild:
+			if j.Actor.Kind == string(actions.KindSystem) { // a preview's build (plan 0045)
+				return runner.Run(ctx, j)
+			}
 			return builds.engine.Run(ctx, j)
-		case jobs.KindBackup, jobs.KindRestore, jobs.KindBackupScheduled:
+		case jobs.KindBackup, jobs.KindRestore, jobs.KindBackupScheduled, jobs.KindRestoreTest, jobs.KindRestoreTestScheduled:
 			return backupRunner.Run(ctx, j)
+		case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore:
+			return tr.VolumeJobs(ctx, j)
+		case jobs.KindAdopt, jobs.KindAdoptReturn:
+			return adoptRun.Run(ctx, j)
 		}
 		return runner.Run(ctx, j)
 	},
 		OnDone: func(j jobs.Job) {
-			builds.engine.DeployDone(j) // a GitHub build's final commit status (non-blocking)
+			builds.engine.DeployDone(j) // a build's final commit status (non-blocking)
+			// Previews are told after the resync below, also of a job that will be retried or
+			// that a shutdown stopped; the hook must not block.
+			defer func() {
+				if previewHooks.JobDone != nil {
+					previewHooks.JobDone(j)
+				}
+			}()
+			if j.Kind == jobs.KindAdoptReturn {
+				sendAdoptionAlerts(context.WithoutCancel(ctx), alertEngine, log)
+			}
+			// Plan 0046: a move's job ends for two apps.
+			if err := deploy.SettleMoves(context.WithoutCancel(ctx), st, moveSched, j.ID, time.Now()); err != nil {
+				log.Warn("a failed move could not be settled", "job", j.ID, "err", err.Error())
+			}
+			if err := deploy.RecordMove(context.WithoutCancel(ctx), st, auditLog, j.ID, false); err != nil {
+				log.Warn("the audit log could not be written for a move", "job", j.ID, "err", err.Error())
+			}
+			moved, err := deploy.MoveAppsOfJob(context.Background(), st, j.ID)
+			if err != nil {
+				log.Warn("the apps of a finished move could not be read; the next resync settles them", "job", j.ID, "err", err.Error())
+			}
+			for _, a := range moved {
+				resyncApp(a.Server, a.Service)
+			}
+			if len(moved) > 0 && tr.Hooks.MoveSettle != nil {
+				bg.Go(func() { tr.Hooks.MoveSettle(cpCtx) })
+			}
 			svc := deploy.ServiceOfJob(j)
 			if runner == nil {
 				rec.ResyncService(svc)
@@ -780,11 +885,36 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				log.Warn("a finished job's server could not be read; its service is not settled now", "job", j.ID, "err", agent.CleanText(err.Error(), 120))
 			case srv.Local:
 				rec.ResyncService(svc)
+				if j.Kind == jobs.KindServiceDelete {
+					// Plan 0046: what a failed move left here is queued again, also while the
+					// events stream stays up and so no full resync asks.
+					cleanupLaterHere(context.Background(), jobStore, rec, j.ID, svc, func() (bool, error) {
+						if cpCtx.Err() != nil {
+							return false, nil
+						}
+						return deploy.RetryMoveCleanup(cpCtx, st, moveSched, "")
+					}, log)
+				}
+			case j.Kind == jobs.KindServiceDelete:
+				// Plan 0046: what a failed move left is queued again after the server's next good
+				// sync (OnSynced), which nothing else would ask for while its agent stays connected.
+				if ss := serverSync.Load(); ss != nil {
+					askAfterDelete(context.Background(), jobStore, ss, j.ID, srv.Name)
+				}
+			case j.Kind == jobs.KindVolumeBackup || j.Kind == jobs.KindVolumeBackupScheduled || j.Kind == jobs.KindVolumeRestore:
+				// Plan 0042 B7. Only now: while the job's row says running, a resync starts nothing
+				// of its service. Deploys do this at their own end.
+				if ss := serverSync.Load(); ss != nil {
+					bg.Go(func() { ss.AfterJob(context.Background(), srv.Name, svc) })
+				}
 			}
 		}})
 	if err != nil {
 		return err
 	}
+	moveSched = deploy.MoveCleaner{Scheduler: sched, LogRoot: filepath.Join(cfg.Data, "deploy-logs"), Ready: func(server string) bool {
+		return server == "" || resolver.Check(cpCtx, deploy.RemoteServer(server)) == nil
+	}}
 	// The domain part of the routes (plan 0006): on only with the embedded proxy.
 	domStore := domainstore.New(st, box)
 	// Plan 0027: the one-way move of per-domain uploads into stored certificates. It needs the
@@ -801,15 +931,35 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	// Settle the jobs a previous process left running (database only, before the
 	// scheduler can start anything), so none holds its service's lock key forever.
+	// Services whose job was cut off are looked at again after their grace time (read before
+	// the jobs are settled).
+	lateLooks, err := deploy.InterruptedStops(ctx, st, sched.BootID())
+	if err != nil {
+		return fmt.Errorf("reading the interrupted jobs: %w", err)
+	}
 	if n, err := deploy.ResolveInterrupted(ctx, st, sched.BootID(), time.Now(), auditLog); err != nil {
 		return fmt.Errorf("resolving interrupted jobs: %w", err)
 	} else if n > 0 {
 		log.Warn("jobs interrupted by the last stop were settled", "jobs", n)
 	}
+	// Plan 0046: after a state restore, before anything can start an app.
+	if n, err := deploy.HoldRestored(ctx, st, time.Now()); err != nil {
+		return fmt.Errorf("holding the restored apps: %w", err)
+	} else if n > 0 {
+		log.Info("apps of the restored state wait until they are seen running or confirmed", "apps", n)
+	}
 	if n, err := deploy.SettleAutoUpdateMarkers(ctx, st, time.Now()); err != nil {
 		return fmt.Errorf("settling automatic updates: %w", err)
 	} else if n > 0 {
 		log.Warn("automatic updates interrupted by the last stop were settled", "updates", n)
+	}
+	// Plan 0046: a move that the last stop cut ends here; its new app's delete waits for the scheduler.
+	// The apps are not resynced here: the first sync does that.
+	if _, err := deploy.SettleLostMoves(ctx, st, moveSched, auditLog, time.Now()); err != nil {
+		log.Warn("a cut-off move could not be settled", "err", err.Error())
+	}
+	if err := deploy.SettleMoves(ctx, st, moveSched, 0, time.Now()); err != nil {
+		log.Warn("a cut-off move could not be settled", "err", err.Error())
 	}
 	cfg.hooks.event("resolved")
 	// panelUp is closed once the local agent has loaded the panel: the Booter does
@@ -837,14 +987,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				RenewSoon: time.Until(panel.NotAfter) < pki.PanelRenewBefore}
 		}
 	}
-	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun, PanelDomain: routes.PanelDomain})
+	reg := newServerRegistry(auditLog, log, deps, authStore, auth.ActionDeps{Hasher: hasher, PasswordGate: lim.AccountPassword, Jobs: sched, PersonJobs: sched, OnPromoted: func(id int64, name string) { promotedAlert(alertEngine)(id, name) }, OnReenrolled: routes.ReenrolledOn, OnReenrollBegun: routes.ReenrollBegun, PanelDomain: routes.PanelDomain})
 	registerLifecycleAction(reg, st)
 	if cfg.hooks.Registry != nil {
 		cfg.hooks.Registry(reg)
 	}
 	// M7b: state backups, the housekeeping job and the self-update (plan 0010).
 	reg.SetWriteGate(gate.Closed)
-	maint = &maintenance{data: cfg.Data, version: version, st: st, jobs: jobStore, sched: sched, log: log, now: time.Now, boot: upd, box: box}
+	maint = &maintenance{data: cfg.Data, version: version, st: st, jobs: jobStore, sched: sched, log: log, now: time.Now, boot: upd, box: box, backupRoots: dirs.Unusable, bindRoots: binds.Unusable(), portProblems: routes.PortProblems}
 	maint.upd = &updater{Data: cfg.Data, Version: version, Floor: floor, BaseURL: cfg.ReleaseBaseURL, HTTP: cfg.update.HTTP, Keys: cfg.update.Keys,
 		RootKeys: cfg.update.RootKeys, DB: st, Jobs: jobStore, Sched: sched, Gate: gate, Exit: stopForUpdate, Log: log,
 		SelfCheck: cfg.update.SelfCheck, Wait: cfg.update.Wait, Poll: cfg.update.Poll, OnDeferred: maint.noteDeferred,
@@ -875,7 +1025,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// sends dialled through netpolicy, alerts raised where the facts arrive (no timer).
 	notifyStore := newNotifyStore(st, box, docker, version, log)
 	notifych.Register(reg, notifyStore)
-	alertEngine := &alerts.Engine{DB: st, Sender: notifyStore, Log: log, Host: hostTotals(engine), Install: installID}
+	alertEngine = &alerts.Engine{DB: st, Sender: notifyStore, Log: log, Host: hostTotals(engine), Install: installID}
 	// A change that weakens alert delivery is announced loudly first (plan 0018 E18).
 	notifyStore.Announce = alertEngine.Announce
 	maint.announce = alertEngine.Announce
@@ -900,32 +1050,151 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return collector.HostCPU()
 		}})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st})
-	builds.engine.Jobs = sched
+	builds.engine.Jobs, builds.engine.PanelDomain = sched, routes.PanelDomain
 	// builds.sweep(schedCtx) (a Docker stop of a BuildKit container left running) waits for
 	// the end of an update trial, with the scheduler below: no Docker action in a trial.
 	github.RegisterActions(reg, builds.github)
 	// ShieldDock (plan 0015 Phase 1): host checks, the panel IP allowlist, alert episodes.
 	shieldDeps := newShield(ctx, &cfg, st, auditLog, log, shieldNotifier(alertEngine))
+	var guardSync atomic.Pointer[deploy.GuardDeps] // plan 0040, set below
+	shieldDeps.AppProtection = func(ctx context.Context) string {
+		if g := guardSync.Load(); g != nil {
+			return g.AppProtection(ctx)
+		}
+		return "not_available"
+	}
 	shield.Register(reg, shieldDeps)
 	// The daily digest (plan 0018 N-2) rides the housekeeping job: no timer of its own.
 	maint.shieldDigest = shieldDigestTask(shieldDeps, alertEngine)
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Builds: builds.engine,
+	// The scheduled jobs of the apps (plan 0037): one timer, armed only while a job is on. It
+	// gets its runner below, once that exists.
+	taskEnded := func(ev deploy.TaskEvent) {
+		id := ev.Service
+		if ev.Kind == deploy.TaskCron {
+			id = ev.Cron
+		}
+		alertEngine.TaskFinished(deploy.TaskAlertKey(ev.Kind, id), ev.Service, ev.Name, ev.Reason, ev.Failed)
+	}
+	cronJobs := deploy.NewCron(deploy.CronConfig{Resolver: resolver, OnTask: taskEnded, Log: log})
+	dnsSide := &deploy.DNS{DB: st, Box: box, Log: log, Now: time.Now, Install: installID, Notice: alertEngine.Notice, Resolve: alertEngine.Resolve, Servers: resolver, Life: cpCtx} // plan 0041
+	// A hold after a restore with nothing to protect ends here; one that stands raises its alert.
+	if err := dnsSide.AtStart(ctx); err != nil {
+		log.Warn("the Cloudflare hold could not be checked", "err", err.Error())
+	}
+	var trackLocks *deploy.ServiceLocks // set below, with the runner's
+	var liveLogs *deploy.LiveLogs       // made below; a terminal asks it which container to open
+	// Plan 0047: what takes a person's access away ends their terminals at once.
+	authStore.OnRevoked(func(r auth.Revoked) {
+		terminals.EndFor(terminal.Of{Session: r.Session, User: r.User, ExceptSession: r.Except}, terminal.SignedOut)
+	})
+	routes.SessionsEnded = func(keep string) {
+		terminals.EndFor(terminal.Of{All: true, ExceptSession: keep}, terminal.SignedOut)
+	}
+	tr.wire(trackDeps{Stopping: ctx, DB: st, Box: box, Ops: opsClient, Jobs: sched, Reg: reg, Instance: installID, Log: log, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore,
+		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) },
+		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
+		VolumeAlert: alertEngine.VolumeCopyFinished,
+		Auth:        authStore, Hub: h, Terminals: terminals, Alerts: alertEngine, PanelHosts: cfg.PanelHosts, Outbound: notifyPolicy(st, docker),
+		LiveLogs: func() *deploy.LiveLogs { return liveLogs }})
+	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
+	builds.engine.Servers = resolver
+	previewKit := &deploy.PreviewKit{}
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Audit: auditLog, ResyncApp: resyncApp, PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
-		Exposure: opsClient, Binds: binds, Containers: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
+		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
+	})
+	// "serverdock up" (plan 0044): the archives wait in DATA/uploads for their builds.
+	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot), InUse: deploy.UploadsInUse(st), Log: log})
+	builds.engine.Uploads = ups
+	builds.engine.RegisterUploads(reg, ups)
+	builds.engine.RegisterImageHooks(reg, func(a alerts.Alert) { // plan 0045: CI deploys
+		alertEngine.Raise(a)
+		alertEngine.Resolve(a.Key) // a notice, not a standing problem
 	})
 	// Compose stacks (plan 0008): compose.deploy calls the service actions above as the same actor.
-	compose.Register(reg, compose.Deps{Registry: reg})
+	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved})
+	deploy.RegisterPreviewGuard(reg, st) // plan 0045: previews and the servers of forks
+	// Previews (plan 0045): their event and the preview hooks call Settle.
+	previewRows := &previews.Previews{Ctx: ctx, DB: st, Jobs: sched, Kit: previewKit, Box: box, Log: log, Resolve: alertEngine.Resolve,
+		Status: builds.engine.SendPreviewStatus, Caches: builds.builder,
+		Images: docker,
+		// backupRunner is made below: it is looked at when a copy is asked for.
+		ReadFile: builds.engine.ReadPreviewFile,
+		CopyData: func(ctx context.Context, source, target, id int64, begin func() error) error {
+			return backupRunner.CopyInto(ctx, source, target, id, begin)
+		},
+		NewestBackup: func(ctx context.Context, source int64) (int64, error) {
+			return backupRunner.NewestReadBack(ctx, source)
+		},
+		HostMemory: func() int64 {
+			n, _ := memTotal()
+			return int64(n)
+		},
+		PanelDockerID: func(ctx context.Context) (string, error) {
+			f, err := docker.Facts(ctx)
+			return f.ID, err
+		},
+		Alert: func(key, title, detail string) {
+			alertEngine.Raise(alerts.Alert{Key: key, Kind: alerts.KindTaskFailed, Title: title, Detail: detail})
+		}}
+	previewRows.Hooks(previewHooks)
+	previewsLate.Store(previewRows)
+	previews.Register(reg, previews.Deps{DB: st, Box: box, Log: log, Settle: previewRows.Settle,
+		Installation: builds.github.InstallationFor, PanelDockerID: previewRows.PanelDockerID,
+		HostMemory: func() int64 {
+			n, _ := memTotal()
+			return int64(n)
+		}})
+	// Previews that a restart or an earlier day left behind (the scheduler has not started).
+	previewRows.Boot(ctx)
+	// Templates and adoption (plan 0044): their actions.
+	templateWork := templates.NewBackground()
+	defer templateWork.Stop() // before the store's close
+	templateDeps := templates.Deps{Deps: compose.Deps{Registry: reg, DB: st, Box: box, ReservedPorts: reserved}, Files: catalogfiles.FS,
+		Password: opsClient.AppPassword, Background: templateWork}
+	templateDeployed := templates.Register(reg, templateDeps)
+	adoptDeps := adopt.Deps{DB: st, Log: log, Ops: opsClient, Policy: cfg.policyOptions(), Auth: registries.ForPull, Instance: installID, Host: engine,
+		Free: func(ctx context.Context) (uint64, error) {
+			dir, err := docker.DataRoot(ctx)
+			if err != nil {
+				return 0, err
+			}
+			return agentupgrade.FreeBytes(dir)
+		},
+		Box: box, Jobs: jobStore, Notify: sched.Notify, Refresh: authStore, Data: cfg.Data, Audit: auditLog,
+		Flagged: func() { sched.CancelFlagged(cpCtx) },
+		Resolve: alertEngine.Resolve}
+	adopt.Register(reg, adoptDeps)
+	adoptRun = adopt.RegisterStart(reg, adoptDeps)
 	// One-click databases (plan 0008): services made from pinned templates, through the same actions.
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg})
+	databases.RegisterRegistration(reg, databases.Deps{DB: st, Registry: reg, Open: func(ctx context.Context, service int64) (bool, error) {
+		return runner.DatabaseOpen(ctx, service)
+	}})
 	// Database backups (plan 0008): the actions, and the runner of the backup jobs. Locks is
 	// the deploy runner's, set below once it exists.
-	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
+	backupDeps := &backup.Deps{DB: st, Box: box, Ops: opsClient, Jobs: sched, S3Dial: s3Dial, Dirs: dirs, Refresh: authStore, Log: log, OnFinished: alertEngine.BackupFinished,
+		OnTested: alertEngine.RestoreTestFinished, HoldDatabase: routes.HoldDatabase, MemAvailable: memAvailable, MemTotal: memTotal,
 		OpenWrapped: func(aad string, ct []byte) ([]byte, error) { return secretbox.OpenBackup(cfg.Data, box, aad, ct) }}
+	backupDeps.Replacing, backupDeps.Restored = templates.Restoring(templateDeps)
+	lowest := uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot)
+	backupDeps.FreeDisk = func() (uint64, error) { return lowest(cfg.Data) }
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that
 	// queued it) and the reconciler (its two system-only actions).
 	inv := reg.SystemInvoker()
 	sysInv = inv
+	adoptRun.SetInvoker(inv)
+	if dnsSide != nil {
+		dnsSide.Moves = func(ctx context.Context, name string) error {
+			raw, err := json.Marshal(deploy.MovesIn{Name: name})
+			if err != nil {
+				return err
+			}
+			_, err = inv.Invoke(ctx, "domains.finish_moves", raw, actions.Options{})
+			return err
+		}
+	}
 	// Plan 0020: state archives are copied to this target; Getting started reads the first service.
 	maint.offsite = backupOffsite{d: backupDeps}
 	maint.panelDomain = routes.PanelDomain
@@ -942,6 +1211,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}
 	builds.engine.Inv, builds.engine.Refresh = inv, authStore
 	backupRunner.SetInvoker(inv)
+	tr.SetInvoker(inv)
 	// What the installer noted about this version (DATA/lifecycle.json) becomes audit rows now, after migrations.
 	recordLifecycle(ctx, cfg.Data, version, st, inv, log)
 	// The update steps that need the database: record a rollback, finish a "done"
@@ -965,10 +1235,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		gate.Close()
 	}
 	locks := &deploy.ServiceLocks{}
+	trackLocks = locks
 	backupDeps.Locks = locks
 	// Queue the next run of every backup schedule that has none (one pass at start).
 	if err := backupDeps.EnsureSchedules(ctx); err != nil {
 		log.Warn("backup schedules could not be queued", "err", err.Error())
+	}
+	if err := tr.VolumeStart(ctx); err != nil {
+		log.Warn("the volume copy schedules could not be queued", "err", err.Error())
 	}
 	// One network per project (plan 0005 step 9): its range is chosen once from the pool,
 	// the runner ensures it and joins each container to it at create, and the resync
@@ -980,7 +1254,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return fmt.Errorf("--project-pool: %w", err)
 		}
 	}
-	projects := deploy.NewProjectNets(deploy.ProjectNetsConfig{DB: st, Instance: installID, Ops: opsClient, Docker: docker, Pool: pool, Log: log})
+	routes.ProjectPool = pool // plan 0040
+	// Plan 0043: ports that need a person, and no retry once the server stops.
+	portAlerts(ctx, routes, alertEngine, log)
+	sendAdoptionAlerts(ctx, alertEngine, log) // of a state restore, or a stop before they went out
+	routes.DatabaseCheck = deploy.DatabaseCheck(st, box, routes.DatabaseAuthority, refusalChecks)
+	defer routes.StopPorts()
+	projects := deploy.NewProjectNets(deploy.ProjectNetsConfig{DB: st, Instance: installID, Ops: opsClient, Docker: docker, Pool: pool, Log: log, Made: routes.ResendPorts})
 	projectLocks := &deploy.ProjectLocks{}
 	// Deploy logs (step 11): the tail of a container's output is kept before it is removed.
 	logs := &deploy.DeployLogs{Root: filepath.Join(cfg.Data, "deploy-logs"), DB: st, Src: localLogs{h: h}, Log: log, Secrets: secrets.For}
@@ -991,35 +1271,94 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return err
 		},
 		Report: func(r deploy.RestartCheckReport) { alertEngine.RestartChecked(restartAlert(r)) }})
+	gateOpen := make(chan struct{}) // closed once the agent has answered and the job queue runs
 	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
-		OpenGate: sched.OpenGate, PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
+		OpenGate: sync.OnceFunc(func() { sched.OpenGate(); close(gateOpen) }), PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
-		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log})
+		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log, Instance: installID, Hooks: tr.Hooks, Late: lateLooks})
 	deploy.RegisterReconcilerActions(reg, rec)
 	var caPEM func() []byte
 	if mgr != nil {
 		caPEM = mgr.CAPEM
 	}
-	ss := deploy.NewServerSync(deploy.SyncConfig{DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
-		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService,
-		Domains: domStore, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
+	settleLostMoves := func(ctx context.Context) {
+		apps, err := deploy.SettleLostMoves(ctx, st, moveSched, auditLog, time.Now())
+		if err != nil {
+			log.Warn("a move whose end was not written could not be settled", "err", err.Error())
+		}
+		for _, a := range apps {
+			resyncApp(a.Server, a.Service)
+		}
+	}
+	ss := deploy.NewServerSync(deploy.SyncConfig{DNS: dnsSide, DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
+		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService, Instance: installID, Hooks: tr.Hooks,
+		Domains: domStore, DNS01: dnsSide, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
 		Renew: serverReg, Disconnect: h.CloseSession, CAPEM: caPEM,
 		QueueOffline: func(ctx context.Context, server string) error {
 			_, _, err := sched.EnqueueServerOfflineCheck(ctx, server, jobs.ServerOfflineDelay)
 			return err
-		}, Stopping: func() bool { return cpCtx.Err() != nil }, Log: log})
+		}, OnSynced: func(server string) {
+			cronJobs.SweepServer(server)
+			// Plan 0046: a move whose end was not written, and what a failed move left there.
+			settleLostMoves(cpCtx)
+			// The names of a moved app that wait for this server, after a disconnect or a
+			// power cut. Apart: this call holds the sync's slot.
+			startMoveSettle(cpCtx, &bg, tr.Hooks.MoveSettle)
+			held, err := deploy.RetryMoveCleanup(cpCtx, st, moveSched, server)
+			if held {
+				if ss := serverSync.Load(); ss != nil {
+					ss.LeftOpen(server, cleanupLeftOpen)
+				}
+			}
+			if err != nil {
+				log.Warn("what a failed move left on a server is not removed yet", "server", server, "err", err.Error())
+			}
+			if p := previewsLate.Load(); p != nil {
+				p.ServerBack(server)
+			}
+		},
+		QueueNetdata: func(ctx context.Context, server string) {
+			if g := guardSync.Load(); g != nil {
+				g.AfterSync(ctx, server)
+			}
+		}, Stopping: func() bool { return cpCtx.Err() != nil }, Life: cpCtx, Log: log})
+	waitSyncs = ss.Wait
 	serverSync.Store(ss)
 	afterAutoUpdate := func(context.Context) {} // set below, once the housekeeping that queues the next update exists
 	deploy.RegisterRestartActions(reg, restartWatch)
 	runner = deploy.NewRunner(deploy.RunnerConfig{DB: st, Jobs: jobStore, Inv: inv, Refresh: authStore, Locks: locks, Log: log,
 		Ops: opsClient, Alloc: deploy.NewAllocator(st, opsClient, appNet), Tracker: routes, Routes: routes, Stopping: sched.Stopping, Net: booter, AppNet: appNet,
-		DeleteSignal: sched.DeleteSignal, LogRoot: logs.Root, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
+		DeleteSignal: sched.DeleteSignal, CancelWork: sched.CancelServiceWork, LogRoot: logs.Root,
+		ServiceDeleted: func(service int64) {
+			terminals.EndFor(terminal.Of{Service: service}, terminal.ContainerStopped)
+		}, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
-		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: alertEngine.DeployFinished,
-		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss})
+		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: func(service int64, number int, status, stage, code string, final bool) {
+			alertEngine.DeployFinished(service, number, status, stage, code, final)
+			templateDeployed(service, status)
+			if previewHooks.Deployed != nil {
+				previewHooks.Deployed(service, status)
+			}
+		},
+		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, HoldNewTasks: cronJobs.HoldNew, Hooks: tr.Hooks,
+		Preview: previewHooks})
+	cronJobs.SetRunner(runner)
+	deploy.WireMoveRunner(tr.Hooks, runner)
+	// What a failed move left on this server is queued again once it was resynced.
+	resynced := tr.Hooks.Resynced
+	tr.Hooks.Resynced = func(ctx context.Context) {
+		if resynced != nil {
+			resynced(ctx)
+		}
+		settleLostMoves(ctx)
+		if _, err := deploy.RetryMoveCleanup(ctx, st, moveSched, ""); err != nil {
+			log.Warn("what a failed move left on this server is not removed yet", "err", err.Error())
+		}
+	}
+	adoptRun.SetApps(adopt.Deploys{Queue: deploy.AdoptDeploys{DB: st, Queue: sched, Box: box, Hooks: tr.Hooks}, Runner: runner, Kick: rec.ResyncService})
 	deploy.RegisterJobActions(reg, runner)
-	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs})
+	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs, Box: box})
 	// Metrics (plan 0011): one 15 s ticker in the server process (never in agent mode).
 	// Housekeeping (plan 0011 steps 3 and 4): disk cleanup and the image update check,
 	// run daily as tasks of M7b's housekeeping job (no timer of its own), and live logs
@@ -1031,18 +1370,28 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return deploy.Gated(ctx, dfGate, opsClient.DiskUsage)
 		}})
 	builds.engine.Disk = diskUse
-	dailyHK := &deploy.Housekeeping{DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
+	var dailyHK *deploy.Housekeeping
+	dailyCerts := func(ctx context.Context, server string, hosts []string) ([]agentops.HostCertStatus, error) {
+		return dailyHK.DailyCertStatus(ctx, server, hosts)
+	}
+	dailyHK = &deploy.Housekeeping{Servers: resolver, Gate: dfGate, Hooks: tr.Hooks, DNS: dnsSide, DB: st, Ops: opsClient, Registries: registries, Run: inv, Log: log, Disk: diskUse,
 		Tags: &registry.Client{Creds: registries, AllowLoopback: cfg.AllowLoopbackRegistry}, AutoUpdate: autoHub, Backups: backupRunner, Sched: sched, Queue: sched,
-		Daily: dailyWithRestartCheck(dailyHook(alertEngine, routes, st, domStore, log), shieldDeps), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
+		Daily: dailyWithBuildSweep(dailyWithRestartCheck(dailyWithDNS(dailyHook(alertEngine, routes, st, domStore, dailyCerts, log), dnsSide, log), shieldDeps), builds.builder.Sweep, builds.engine.UntagLateImages, builds.engine.CleanBuiltImages), Notice: noticeHook(alertEngine), Resolve: alertEngine.Resolve}
 	dailyHK.ServerCerts = ss.DailyServerCerts
+	restOfDaily := dailyHK.Daily
+	dailyHK.Daily = func(ctx context.Context) {
+		previewRows.Daily(ctx)
+		restOfDaily(ctx)
+	}
+	dailyHK.SiteCerts = ss.CertStatus
 	afterAutoUpdate = dailyHK.AfterAutoUpdate
 	deploy.RegisterHousekeepingActions(reg, dailyHK)
 	// The Docker page (plan 0022): a lazy read with a 45 s cache, nothing runs unless a page asks.
-	dockerView := dockerview.New(dockerview.Deps{DB: st, Full: opsClient, Gate: dfGate, HK: dailyHK, Audit: auditLog, Life: ctx, Log: log, Install: installID,
+	dockerView := dockerview.New(dockerview.Deps{DB: st, Full: opsClient, Servers: resolver, Gate: dfGate, HK: dailyHK, Audit: auditLog, Life: ctx, Log: log, Install: installID,
 		Managed: func(ctx context.Context) (map[string]string, error) { return deploy.ManagedImages(ctx, st.R) }})
 	dailyHK.OnRemoved = dockerView.DropAfterRemoval // a cleanup or a version removal makes the Docker page's answers stale
 	dockerview.Register(reg, dockerView)
-	serverDeps := servers.Deps{Registry: serverReg, Disconnect: h.Disconnect, HubVersion: version, Live: func(name string, seq uint64) (servers.Live, bool) {
+	serverDeps := servers.Deps{Registry: serverReg, Resolve: alertEngine.Resolve, LocalIPv6: maint.appIPv6.Load, Disconnect: h.Disconnect, HubVersion: version, Live: func(name string, seq uint64) (servers.Live, bool) {
 		st, ok := ss.Status(name)
 		if !ok || st.Seq != seq {
 			return servers.Live{}, false // none yet for this session: it is still being checked
@@ -1059,6 +1408,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}, Forget: func(name string) {
 		ss.Forget(name)
 		resolver.Forget(name)
+		if err := deploy.ForgetRevokedMoves(cpCtx, st, moveSched.LogRoot, time.Now()); err != nil {
+			log.Warn("what a failed move left on a revoked server is still listed", "server", name, "err", err.Error())
+		}
 	}, Sync: func(ctx context.Context, name string) (servers.SyncResult, error) {
 		st, err := serverSync.Load().CheckNow(ctx, name)
 		switch {
@@ -1086,14 +1438,28 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		serverDeps.Upgrade, serverDeps.Upgrading = up.Upgrade, resolver.Upgrading
 		serverDeps.Renew = ss.RenewNow
 	}
+	serverDeps.Tunnel = dnsSide.RevokedTunnel
+	serverDeps.Records = dnsSide.RevokedRecords // plan 0041
 	servers.Register(reg, serverDeps)
 	dockerview.RegisterReads(reg, dockerView)
 	dockerview.RegisterPrune(reg, dockerView)
 	maint.daily = dailyHK
-	liveLogs := &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService, Servers: ss}
+	liveLogs = &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService, Servers: ss, Deploys: logs}
 	deploy.RegisterLogActions(reg, liveLogs)
+	// Plan 0040: each registers nothing until its track fills it.
+	guardDeps := &deploy.GuardDeps{DB: st, Box: box, Data: cfg.Data, Log: log, Routes: routes, Servers: ss, Ops: opsClient,
+		Live: liveLogs, Jobs: sched, Alerts: alertEngine, Outbound: notifyPolicy(st, docker)}
+	guardDeps.Episodes, guardDeps.Run = shieldDeps.Episodes, inv
+	shieldDeps.Access.OnRefused(func(ctx context.Context) { go guardDeps.ApplyConsoleRequests(context.WithoutCancel(ctx)) })
+	guardSync.Store(guardDeps)
+	dailyHK.Guard = guardDeps
+	deploy.RegisterGuardActions(reg, guardDeps)
+	deploy.RegisterRequestActions(reg, guardDeps)
+	deploy.RegisterNetdataActions(reg, guardDeps)
+	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log,
+		HidePath: func(p string) string { return reqlog.HidePath(p, nil, false) }})
 	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
-		OnRollup: rollupHook(alertEngine, engine, cfg.Data)})
+		OnRollup: withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
 	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st, Routes: routes, Collector: collector, Inspect: opsClient.ContainerInspect, Servers: ss})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
@@ -1106,6 +1472,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		recordKeepIPFlag(bctx, st, inv, cfg.PanelKeepIP, log)
 		bootTLS, bootKeepIP = bootDomains(bctx, st, cfg.ACME, routes, domStore, inv, log)
 		bcancel()
+		proxy.SetSiteRoot(filepath.Join(cfg.Data, "sites")) // plan 0043
 		applier = proxy.NewApplier(proxy.Config{
 			DataDir: cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Panel: panelProxy(panel, cfg),
 			TLS: bootTLS, KeepIP: bootKeepIP,
@@ -1113,17 +1480,52 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			LogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
 		})
 	}
-	ops, err := localOps(docker, installID, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, log)
+	// Plan 0040: the guard of this server's apps, with its saved policies in force before any
+	// route is applied.
+	var guard agentops.Guard
+	if applier != nil {
+		if guard = guardops.New(cfg.Data, applier, log); guard != nil {
+			guard.Load(ctx)
+			defer guard.Close()
+		}
+	}
+	ca, caCert := databaseCA(cfg.Data)
+	routes.PrepareDatabaseCA = func() error { _, err := ca(); return err }
+	forwarder := publicPorts(alertEngine, ports.Options{Log: log, CA: ca})
+	defer forwarder.Close()
+	// Nothing is open yet, so no database's port is still closing.
+	if err := deploy.ForgetClosingMarks(ctx, st); err != nil {
+		log.Warn("the database ports that were closing could not be forgotten", "err", err.Error())
+	}
+	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, agentForwarder(forwarder), projectRange(pool), caCert, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, maint.noteIPv6, binds.Copyable, log)
 	if err != nil {
 		return err
 	}
+	if applier != nil {
+		// Plan 0046 D: a restored database may name certificates whose keys are not here
+		// (an archive holds none). They are not installed, and the pages must say so.
+		if err := domStore.DropMissingSiteCerts(ctx, proxy.HasSiteCert); err != nil {
+			log.Warn("the certificates made on this server could not be checked", "err", err)
+		}
+	}
+	asked, err := changes.New(ctx, st, reg, log, nil)
+	if err != nil {
+		return err
+	}
+	changes.Register(reg, asked)
+	mcpConfig := mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked, LogCalls: auditLog.Recent}
+	tr.MCP(&mcpConfig)
 	srv := api.New(api.Config{
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
-		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain}),
+		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine)}),
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
-		MCP:      mcp.New(mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log}),
-		LiveLogs: liveLogs,
+		RefusedPush: func(ctx context.Context, service, commit string) error {
+			return deploy.NoteRefusedPush(ctx, st, service, commit, time.Now())
+		},
+		MCP:      mcp.New(mcpConfig),
+		LiveLogs: liveLogs, Uploads: ups, TerminalAttach: tr.TerminalAttach,
+		TemplateLogo: func(id string) ([]byte, bool, error) { return templates.Logo(catalogfiles.FS, id) },
 	})
 	started = true
 	cpErr := make(chan error, 3)
@@ -1157,7 +1559,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		addrs.Listen, addrs.HTTPS = cfg.Listen, cfg.HTTPSListen
 	}
 	addrs.hub, addrs.servers, addrs.reg, addrs.routes, addrs.booter, addrs.rec = h, serverReg, reg, routes, booter, rec
-	addrs.sched, addrs.jobStore, addrs.db = sched, jobStore, st
+	addrs.sched, addrs.jobStore, addrs.db, addrs.terminals = sched, jobStore, st, terminals
 	// The scheduler runs from here; its gate is closed until the boot succeeds.
 	// It stops BEFORE the local agent (below): a deploy that is cancelled by the
 	// shutdown removes its candidate through that agent.
@@ -1177,12 +1579,27 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		cfg.hooks.trial("scheduler-start")
 		cfg.hooks.trial("buildkit-sweep")
 		builds.sweep(schedCtx, &bg)
+		bg.Go(func() {
+			if err := ups.Sweep(schedCtx); err != nil && schedCtx.Err() == nil {
+				log.Warn("the old uploads could not be swept", "err", err.Error())
+			}
+		})
 		// The backups the boot pass ended: alerts, and their incomplete uploads aborted
 		// (bounded, best effort; S3, so not during a trial).
 		bg.Go(func() {
 			bctx, cancel := context.WithTimeout(schedCtx, 2*time.Minute)
 			defer cancel()
 			backupDeps.SettleInterrupted(bctx, processStart)
+			deploy.AlertInterrupted(bctx, st, processStart, alertEngine.DeployFinished)
+			tr.VolumeSettle(bctx, processStart)
+			// The container of a restore test that was cut off is found by its label, once the
+			// agent answers.
+			select {
+			case <-gateOpen:
+				backupRunner.SweepRestoreTests(schedCtx)
+				tr.Start(schedCtx)
+			case <-schedCtx.Done():
+			}
 		})
 		// One housekeeping row on the scheduler's timer (no new timer): queued only when
 		// none is, so a restart never moves the daily run.
@@ -1233,7 +1650,24 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// then Sync, which opens the route gate. One short-lived goroutine, joined
 	// below; if Docker is down it logs and ends, and the actions retry it lazily.
 	var boot sync.WaitGroup
+	bootDone := make(chan struct{})
+	// The scheduled jobs start after the boot run (or its failure): before that the local agent
+	// may not answer yet. They stop after the scheduler (a delete holds them) and before the
+	// local agent; the runs that are going stay, and the next start waits for them again.
+	cronCtx, cronCancel := context.WithCancel(context.Background())
+	defer cronCancel()
+	cronDone := make(chan struct{})
+	go func() {
+		defer close(cronDone)
+		select {
+		case <-bootDone:
+		case <-cronCtx.Done():
+			return
+		}
+		cronJobs.Run(cronCtx)
+	}()
 	boot.Go(func() {
+		defer close(bootDone)
 		select {
 		case <-panelUp:
 		case <-agentCtx.Done():
@@ -1248,6 +1682,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		defer cancel()
 		if err := booter.Run(bctx); err != nil && agentCtx.Err() == nil {
 			log.Warn("app network and routes are not ready yet; they are retried when a service action needs them", "err", err.Error())
+		}
+		if cfg.Proxy { // this server's Cloudflare tunnel, in the background: it may pull an image
+			boot.Go(func() {
+				if err := dnsSide.EnsureTunnel(agentCtx, ""); err != nil && agentCtx.Err() == nil {
+					log.Warn("the Cloudflare tunnel of this server is not as wanted", "err", err.Error())
+				}
+			})
 		}
 	})
 	// The health request (D7) goes through the real path: the proxy on the loopback
@@ -1285,6 +1726,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}
 			healthClose()
 			hb.Stop() // nothing runs in the background after READY
+			// From here on this database says which server certificates are current. Not
+			// sooner: after a start that failed, a second restore must still warn.
+			if _, err := st.W.ExecContext(agentCtx, `DELETE FROM meta WHERE key = ?`, statebackup.ServersUncheckedKey); err != nil {
+				log.Warn("the mark of a restore without a server check could not be cleared; the next start tries again", "err", err.Error())
+			}
 			if trial {
 				// The trial passed: done, the snapshot deleted, the job settled, the file
 				// archived; only then the scheduler, the reconciler and the boot run start.
@@ -1315,11 +1761,22 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	_ = notify.Stopping()
+	// Open terminals say "ServerDock restarted" through Caddy, which stops with the agent
+	// below: give them a moment, or the page only sees its connection drop.
+	if terminals.Open() > 0 {
+		time.Sleep(terminalNoticeGrace)
+	}
 	schedCancel()
 	select {
 	case <-schedDone:
 	case <-time.After(shutdownGrace):
 		log.Error("the job scheduler did not stop in time")
+	}
+	cronCancel()
+	select {
+	case <-cronDone:
+	case <-time.After(shutdownGrace):
+		log.Error("the scheduled jobs did not stop in time")
 	}
 	recCancel()
 	select {
@@ -1377,4 +1834,27 @@ func agentConnectURL(sans []string, listen string) string {
 		return ""
 	}
 	return "wss://" + net.JoinHostPort(sans[0], port) + agent.ConnectPath
+}
+
+// projectRange is the range project networks are made from: --project-pool or the default.
+func projectRange(pool netip.Prefix) netip.Prefix {
+	if pool.IsValid() {
+		return pool
+	}
+	return netip.MustParsePrefix(deploy.DefaultPool)
+}
+
+// sendAdoptionAlerts sends the alerts that were recorded with an adoption's state.
+func sendAdoptionAlerts(ctx context.Context, engine *alerts.Engine, log *slog.Logger) {
+	if err := engine.SendRecorded(ctx, alerts.KindAdoption); err != nil {
+		log.Warn("alerts: a recorded alert could not be sent", "err", err.Error())
+	}
+}
+
+// startMoveSettle runs settle (deploy.DataHooks.MoveSettle, nil: none) apart and returns at
+// once: a sync's callback holds that sync's slot. A stop waits for it through bg.
+func startMoveSettle(ctx context.Context, bg *sync.WaitGroup, settle func(context.Context)) {
+	if settle != nil {
+		bg.Go(func() { settle(ctx) })
+	}
 }

@@ -1,0 +1,20 @@
+:root {
+	color-scheme: light dark;
+	font-family: system-ui, sans-serif;
+	line-height: 1.5;
+}
+main {
+	max-width: 32rem;
+	margin: 4rem auto;
+	padding: 0 1rem;
+	overflow-wrap: break-word;
+}
+h1 {
+	font-size: 1.5rem;
+}
+a {
+	/* The text's own colour: a browser's link colour is too faint on its dark page. The underline says it is a link. */
+	color: CanvasText;
+	display: inline-block;
+	padding: 0.625rem 0;
+}

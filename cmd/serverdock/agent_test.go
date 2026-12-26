@@ -145,6 +145,9 @@ func TestRemoteDepsAreLeastPrivilege(t *testing.T) {
 	if d.AllowLoopbackRegistry {
 		t.Error("the loopback registry is allowed")
 	}
+	if d.PanelOps != nil {
+		t.Error("the panel's own ops are wired: they are local-only")
+	}
 	if d.CheckCreate == nil {
 		t.Error("no create policy")
 	}
@@ -254,6 +257,11 @@ func TestProxyStateSavedAndAppliedBeforeDial(t *testing.T) {
 			time.Sleep(100 * time.Millisecond)
 		}
 		return 0
+	}
+	// The listeners open a moment before the saved routes are applied, and until then every name
+	// is 421: ask once the agent says that it applied them.
+	for i := 0; i < 100 && !strings.Contains(logs.String(), "applied the saved proxy routes"); i++ {
+		time.Sleep(100 * time.Millisecond)
 	}
 	// The saved domain is known (503 "being set up": no certificate yet); any other name is 421.
 	if got := status("off.example.com"); got != 503 {

@@ -32,13 +32,38 @@ const (
 	KindBackup          = "backup"
 	KindRestore         = "restore"
 	KindBackupScheduled = "backup_scheduled"
+	// Plan 0038 G: a backup restored into a throwaway container and read back, asked for by a
+	// user, or queued by a scheduled backup (run as the system).
+	KindRestoreTest          = "restore_test"
+	KindRestoreTestScheduled = "restore_test_scheduled"
+	// RestoreTestLockKey is the lock key of both: one test at a time on the installation, and
+	// never a service's lock, so a test holds up no deploy and mutes no alert of its database.
+	RestoreTestLockKey = "restore_test"
+	// Plan 0042: a copy of a volume asked for by a user, a scheduled one (run as the system),
+	// and the restore of one into a new volume. All hold the service's lock key.
+	KindVolumeBackup          = "volume_backup"
+	KindVolumeBackupScheduled = "volume_backup_scheduled"
+	KindVolumeRestore         = "volume_restore"
+	// KindDataDeploy is a deploy that switches the service's data: a switch, an upgrade or an
+	// undo. It neither replaces a waiting deploy nor is replaced by one.
+	KindDataDeploy = "data_deploy"
+	// KindAdopt moves a running app over to ServerDock and KindAdoptReturn gives it back
+	// (plan 0044, D). Both lock AdoptLockKey.
+	KindAdopt       = "adopt"
+	KindAdoptReturn = "adopt_return"
+	// Plan 0045: reading a preview's Compose file and copying its database data. Both are
+	// queued by ServerDock only (preview.go), under the preview's lock key.
+	KindPreviewRead = "preview_read"
+	KindPreviewSeed = "preview_seed"
 )
 
 // LongKinds are the kinds that share one running slot (Store.Pick): a build, a backup
-// (manual or scheduled), a restore and the daily housekeeping. Of the two workers one
+// (manual or scheduled), a restore, a restore test and the daily housekeeping. Of the two workers one
 // always stays free for deploys, restarts and deletes. This replaces the build
 // concurrency setting of plan 0007 D13 (builds now run one at a time).
-var LongKinds = []string{KindBuild, KindBackup, KindBackupScheduled, KindRestore, KindHousekeeping, KindAutoUpdate}
+var LongKinds = []string{KindBuild, KindBackup, KindBackupScheduled, KindRestore, KindRestoreTest, KindRestoreTestScheduled, KindHousekeeping, KindAutoUpdate, KindNetdataRefresh,
+	KindVolumeBackup, KindVolumeBackupScheduled, KindVolumeRestore, KindDataDeploy, KindAdopt,
+	KindPreviewRead, KindPreviewSeed}
 
 // Job states. There is deliberately no "unknown": a job interrupted by a restart
 // is always resolved by the boot pass (failed or succeeded).

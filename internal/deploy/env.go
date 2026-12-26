@@ -175,8 +175,8 @@ type EnvRevealOut struct {
 
 // ---- registration ----
 
-// RegisterEnvActions registers services.env_get, services.env_set and
-// services.env_reveal. It is NOT called by the server yet (step 7 does it). It
+// RegisterEnvActions registers services.env_get, services.env_set,
+// services.env_reveal and projects.links. It is NOT called by the server yet (step 7 does it). It
 // panics on a missing database.
 func RegisterEnvActions(r *actions.Registry, deps EnvDeps) {
 	if deps.DB == nil {
@@ -193,6 +193,14 @@ func RegisterEnvActions(r *actions.Registry, deps EnvDeps) {
 		Name: "services.env_get", Summary: "A service's environment variables: names, whether each is a secret, and the values of plain variables. Secret values and their lengths are never returned.",
 		Risk: actions.RiskRead, Scope: actions.ScopeWrite,
 		Execute: func(ctx context.Context, _ actions.Call, in ServiceRefIn) (EnvGetOut, error) { return e.get(ctx, in) },
+	})
+	// The same power as env_get: it says something about secret values.
+	actions.Register(r, actions.Def[ProjectLinksIn, ProjectLinksOut]{
+		Name: "projects.links", Summary: "Which services of a project use which others: the names of the variables whose value has another service of the project as a host. No value is returned.",
+		Risk: actions.RiskRead, Scope: actions.ScopeWrite,
+		Execute: func(ctx context.Context, _ actions.Call, in ProjectLinksIn) (ProjectLinksOut, error) {
+			return e.links(ctx, in)
+		},
 	})
 	actions.Register(r, actions.Def[EnvSetIn, EnvSetOut]{
 		Name: "services.env_set", Summary: "Replace a service's environment variables (the complete list). The change applies at the next deploy.",
@@ -339,7 +347,8 @@ func versionNumber(ctx context.Context, q rowQuerier, service, id int64) (int, e
 // fail turns an internal failure into what the caller may see.
 func (e *envActions) fail(err error, op string) error {
 	var ue *actions.UserError
-	if errors.As(err, &ue) {
+	var denied *actions.DeniedError
+	if errors.As(err, &ue) || errors.As(err, &denied) {
 		return err
 	}
 	e.Log.Error("env: "+op+" failed", "err", fmt.Sprintf("%T", err)) // the type only: nothing here may carry a value
@@ -407,6 +416,9 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		if err := policy.ValidateEnvSet(pv); err != nil {
 			return actions.InvalidInput("%v", err)
 		}
+		if err := checkDatabaseVars(ctx, tx, st.id, next); err != nil {
+			return err
+		}
 		out = EnvSetOut{Service: in.Service}
 		stamp := e.Now().UTC().Format(timeLayout)
 
@@ -414,6 +426,14 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		if (st.curID != 0 && sameVars(cur.Vars, next)) || (st.curID == 0 && len(next) == 0 && !st.lost) {
 			out.Version, out.Applied, out.Notice = st.curNumber, st.applied(), "No changes."
 			return nil
+		}
+		// Beside a bind mount, a variable that can run code is a person's to set.
+		person := func(c actions.Call) error { return bindPersonAt(c, e.Now()) }
+		if err := envGate(ctx, tx, c, st.id, cur.Vars, next, person); err != nil {
+			return err
+		}
+		if err := accessGate(ctx, tx, c, st.id, e.Now()); err != nil {
+			return err
 		}
 		// Rule 2: it equals the live deploy's version (or the live deploy has no
 		// variables and the set is empty): point back at it, write no version.
@@ -456,7 +476,7 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		if err := pruneEnvVersions(ctx, tx, st.id, id); err != nil {
 			return err
 		}
-		out.Version, out.Applied, out.Notice = version, false, "Saved. Deploy to apply."
+		out.Version, out.Applied, out.Notice = version, false, savedText(ctx, tx, st.id, "Saved. Deploy to apply.")
 		return nil
 	})
 	if err != nil {
@@ -550,7 +570,7 @@ func pruneEnvVersions(ctx context.Context, tx *sql.Tx, service, current int64) e
 		AND id NOT IN (
 			SELECT CAST(json_extract(d.snapshot_json, '$.env_version_id') AS INTEGER) FROM deploys d
 			WHERE d.service_id = ?1 AND json_extract(d.snapshot_json, '$.env_version_id') IS NOT NULL
-			AND (d.status IN ('queued', 'running') OR d.id = (SELECT active_deploy_id FROM services WHERE id = ?1)))`,
+			AND (d.status IN ('queued', 'running') OR d.id = (SELECT active_deploy_id FROM services WHERE id = ?1) OR d.id = `+keptVersion("?1")+`))`,
 		service, current, KeepEnvVersions)
 	return err
 }

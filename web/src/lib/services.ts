@@ -1,11 +1,14 @@
 // Services in the SPA: the types of services.list and system.exposure (see
 // docs/api/openapi.json), the state words with their symbols (word plus symbol,
 // never colour alone), and the helpers the Services list, New service and Overview share.
+import type { ProjectRef } from './environments';
 import { goto } from '$app/navigation';
-import { ApiError, NETWORK_MESSAGE, runAction, signedOutReason } from './api';
+import { ApiError, NETWORK_MESSAGE, UNREACHABLE, runAction, signedOutReason } from './api';
+import { plain as plainName, unlessLost } from './labels';
 import type { components } from './api-types';
 import { absolute } from './time';
 import type { IconName, Mark } from './mark';
+import { names, partlyBack, summary as containers, visitorsServed } from './processes';
 
 /** The first-deploy guide (plan 0012): where every empty state about services points. */
 export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md';
@@ -13,7 +16,7 @@ export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/m
 export const MCP_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/mcp.md';
 export const SEC6_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
 
-export type ServiceState = 'not_deployed' | 'running' | 'restarting' | 'exited' | 'missing' | 'unknown';
+export type ServiceState = 'published' | 'not_deployed' | 'running' | 'restarting' | 'exited' | 'missing' | 'unknown' | 'moved';
 
 // The shapes come from the generated API types (docs/api/openapi.json); only the
 // state word is narrowed to the words the API documents.
@@ -28,7 +31,8 @@ export type CreateInput = Schemas['ServicesCreateInput'];
 export type CreateOutput = Omit<Schemas['ServicesCreateOutput'], 'service'> & { service: Service };
 
 export const listServices = (signal?: AbortSignal) => runAction<{ services: Service[] }>('services.list', {}, signal).then((r) => r.services);
-export const listProjects = (signal?: AbortSignal) => runAction<{ projects: { name: string }[] }>('projects.list', {}, signal).then((r) => r.projects.map((p) => p.name));
+export const listProjectRefs = (signal?: AbortSignal) => runAction<{ projects: ProjectRef[] }>('projects.list', {}, signal).then((r) => r.projects);
+export const listProjects = (signal?: AbortSignal) => listProjectRefs(signal).then((r) => r.map((p) => p.name));
 export const getExposure = (signal?: AbortSignal) => runAction<Exposure>('system.exposure', {}, signal);
 
 // The server checks (system.checks, plan 0009 D16a): supervision, free disk space for DATA and the clock.
@@ -61,9 +65,12 @@ const STATES: Record<ServiceState, Mark> = {
 	exited: { icon: 'error', word: 'Exited' },
 	missing: { symbol: '◆', word: 'Missing' },
 	unknown: { symbol: '◌', word: 'Unknown' },
-	not_deployed: { symbol: '○', word: 'Not deployed' }
+	not_deployed: { symbol: '○', word: 'Not deployed' },
+	published: { symbol: '●', word: 'Published' },
+	// Moved to another server (plan 0046): stopped, its data kept for the way back.
+	moved: { symbol: '→', word: 'Moved' }
 };
-export const STATE_ORDER: ServiceState[] = ['running', 'restarting', 'exited', 'missing', 'unknown', 'not_deployed'];
+export const STATE_ORDER: ServiceState[] = ['running', 'published', 'restarting', 'exited', 'missing', 'unknown', 'not_deployed', 'moved'];
 export function stateInfo(state: string): Mark {
 	return STATES[state as ServiceState] ?? STATES.unknown;
 }
@@ -127,18 +134,27 @@ export function suggestedPort(imageRef: string): { image: string; port: number }
 	return port ? { image, port } : undefined;
 }
 
+/** The database let a wrong password in (its own field, beside needs_attention): the lists and the banners say the same. */
+export const DATABASE_OPEN = 'This database accepted a wrong password over the network: its own access rules let others in. Correct them inside the database, then deploy it again.';
+export const DATABASE_UNCHECKED = 'Whether this database refuses a wrong password could not be checked yet. Every deploy tries it until there is an answer.';
+
 /** What needs attention on a service, one entry per reason (the Overview list). */
 export type Attention = { symbol?: string; icon?: IconName; text: string };
 export function attentionOf(s: Service): Attention[] {
 	const out: Attention[] = [];
 	const l = s.last_deploy;
+	if (s.restore_held) out.push({ icon: 'warn', text: 'Held after a restore: nothing of it starts by itself until an administrator confirms it or deploys it.' });
 	if (l && l.status === 'failed') {
 		const safe = l.app_safe === 'yes' ? 'the previous version kept serving' : l.app_safe === 'no' ? 'the app is not safe' : 'whether the app is safe is unknown';
 		out.push({ icon: 'error', text: `Last deploy #${l.number} failed (${safe}).` });
 	}
-	if (s.state === 'missing') out.push({ symbol: '◆', text: 'The live version’s container is missing.' });
-	if (s.state === 'exited') out.push({ icon: 'error', text: 'The live version has exited.' });
-	if (s.state === 'restarting') out.push({ icon: 'warn', text: 'The live version keeps restarting.' });
+	if (s.instances?.length) {
+		// Decided from all containers: the state alone is the worst of them.
+		const c = containers(s.instances);
+		if (c.down.length) out.push({ icon: c.webUp ? 'warn' : 'error', text: `${c.running} of ${c.of} containers run. Not running: ${names(c.down)}. ${visitorsServed(s.instances)}` });
+	} else if (s.state === 'missing') out.push({ symbol: '◆', text: 'The live version’s container is missing.' });
+	if (!s.instances?.length && s.state === 'exited') out.push({ icon: 'error', text: 'The live version has exited.' });
+	if (!s.instances?.length && s.state === 'restarting') out.push({ icon: 'warn', text: 'The live version keeps restarting.' });
 	if (s.state === 'unknown') out.push({ symbol: '◌', text: "ServerDock cannot confirm this service's state with Docker right now." });
 	if (s.route_error) out.push({ icon: 'error', text: `Route problem: ${s.route_error}` });
 	// The server decides when this shows: until the next successful deploy, or for 24 hours.
@@ -153,12 +169,17 @@ export function attentionOf(s: Service): Attention[] {
 		}
 		out.push({ icon: 'error', text: `A process in ${s.service} ran out of memory at ${at}${detail}.` });
 	}
+	if (s.database_open) out.push({ icon: 'error', text: DATABASE_OPEN });
+	else if (s.database_unchecked) out.push({ icon: 'warn', text: DATABASE_UNCHECKED });
 	switch (s.needs_attention) {
+		case 'site_files_missing':
+			out.push({ icon: 'error', text: 'The site’s files are missing and could not be published again. Open it and use Redeploy.' });
+			break;
 		case 'delete_interrupted':
 			out.push({ icon: 'warn', text: 'A delete did not finish. Delete the service again to finish it.' });
 			break;
 		case 'versions_kept':
-			out.push({ icon: 'warn', text: 'Two versions may be running after an unfinished stop-first deploy. ServerDock settles this by itself; try again once the service has settled.' });
+			out.push({ icon: 'warn', text: 'A deploy or an upgrade was left unfinished: two versions may be running, or a database helper could not be removed. ServerDock settles this by itself; try again once the service has settled.' });
 			break;
 		case 'delete_confirm_again':
 			out.push({ icon: 'warn', text: 'A delete of this service needed a fresh confirmation and did not run. Nothing was deleted. Open the service and use Delete again.' });
@@ -167,7 +188,10 @@ export function attentionOf(s: Service): Attention[] {
 			out.push({ icon: 'error', text: 'A database restore did not finish, so the database may be partly restored. Open it under Databases and restore again.' });
 			break;
 		case 'previous_version_down':
-			out.push({ icon: 'error', text: 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back.' });
+			{
+				const partly = partlyBack(s.instances);
+				out.push(partly ? { icon: 'warn', text: partly } : { icon: 'error', text: 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back.' });
+			}
 			break;
 		case undefined:
 		case '':
@@ -182,8 +206,10 @@ export const VERSIONS_KEPT_FRAGMENT = 'two versions of this service may be runni
 /** A refused action's message; the versions_kept refusal gets the next step added. */
 export function actionMessage(message: string): string {
 	if (!message.includes(VERSIONS_KEPT_FRAGMENT)) return message;
-	// The server ends with "try again afterwards": say it once, with the next step.
-	return `${message.replace(/[;,.]?\s*try again afterwards\.?\s*$/i, '').replace(/[.\s]+$/, '')}. Try again once the service has settled.`;
+	// An older message ends with "try again afterwards": say it once, with the next step. A newer one says its own.
+	const rest = message.replace(/[;,.]?\s*try again afterwards\.?\s*$/i, '');
+	if (/try again/i.test(rest)) return rest;
+	return `${rest.replace(/[.\s]+$/, '')}. Try again once the service has settled.`;
 }
 
 /** Maps a load error to the page's message; a 401 goes to the Signed-out screen and returns undefined. */
@@ -194,7 +220,7 @@ export async function loadErrorMessage(e: unknown): Promise<string | undefined> 
 		await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
 		return undefined;
 	}
-	return e.code === 'network' ? NETWORK_MESSAGE : e.message;
+	return e.code === 'network' ? UNREACHABLE : e.message;
 }
 
 // ---- the service detail page (plan 0004 step 13) --------------------------------
@@ -207,7 +233,7 @@ export const getService = (ref: string, signal?: AbortSignal) => runAction<Servi
 export const listDeploys = (ref: string, signal?: AbortSignal) => runAction<{ deploys: DeployItem[] }>('deploys.list', { service: ref }, signal).then((r) => r.deploys);
 
 /** One result per deploy: word plus symbol, never colour alone. */
-export function deployResult(d: DeployItem): Mark {
+export function deployResult(d: DeployItem, neverLive = false): Mark {
 	switch (d.status) {
 		case 'queued':
 			return { symbol: '○', word: 'Queued' };
@@ -221,7 +247,8 @@ export function deployResult(d: DeployItem): Mark {
 			if (d.reason_code === 'interrupted') return { symbol: '◌', word: 'Interrupted' };
 			if (d.app_safe === 'yes') return { icon: 'error', word: 'Failed · app safe' };
 			if (d.app_safe === 'no') return { icon: 'error', word: 'Failed · app not safe' };
-			return { icon: 'error', word: 'Failed · app safety unknown' };
+			// A first version that failed had no app to be safe or not.
+			return { icon: 'error', word: neverLive ? 'Failed' : 'Failed · app safety unknown' };
 		case 'succeeded':
 			return d.active ? { symbol: '●', word: 'Live' } : { symbol: '○', word: 'Replaced' };
 		default:
@@ -231,6 +258,20 @@ export function deployResult(d: DeployItem): Mark {
 
 /** Only a deploy that was once live, and is not live now, can be rolled back to. */
 /** ...unless its image was deleted and cannot be pulled again (built here, or no digest): the server refuses it with a 409. */
+/** Nothing of the app is started from here: it was moved away, or a restore holds it and only an administrator ends that. */
+export const cannotStart = (s: { state?: string; restore_held?: boolean; move_left?: string } | undefined, admin: boolean) => s?.state === 'moved' || !!s?.move_left || (!admin && !!s?.restore_held);
+
+/** Kept only: moved away, or left by a move that failed. Its page is its history and Delete (plan 0046). */
+export const isKept = (s: { state?: string; move_left?: string } | undefined) => s?.state === 'moved' || !!s?.move_left;
+
+/** Whether what a server holds is known now: this one, or one that is connected and checked. */
+export const sureOfServer = (s: { server?: string; server_status?: string }) => !s.server || s.server === 'local' || s.server_status === 'connected';
+
+/** Said where a moved app would be started or changed to run here (plan 0046). */
+export const MOVED_REASON = 'This app was moved to another server, so it cannot be changed to run here.';
+
+export const LEFT_REASON = 'A move that failed left this app behind, so nothing of it can be changed or started.';
+
 export const canRollBackTo = (d: DeployItem) => d.was_live && !d.active && d.rollback !== 'unavailable';
 
 const STAGES: Record<string, string> = {
@@ -238,12 +279,16 @@ const STAGES: Record<string, string> = {
 	check: 'checks',
 	maintenance: 'maintenance page',
 	stop_old_first: 'stopping the old version',
+	convert: 'copying the data into the new version',
+	before_deploy: 'command before going live',
 	start: 'starting the new version',
 	health: 'health check',
+	extract: 'publishing the files',
 	switch: 'switching traffic',
 	commit: 'recording the switch',
 	drain: 'draining the old version',
 	stop_old: 'stopping the old version',
+	after_deploy: 'command after the deploy',
 	done: 'done'
 };
 /** What a deploy got to, from its stage and status (the stage list itself is the Deploy page's). */
@@ -263,7 +308,9 @@ export function stagesSummary(d: DeployItem): string {
 
 // "by you" in the deploys table, as the Overview says it (the deploy detail capitalises it).
 const TRIGGERS: Record<string, string> = { user: 'you', token: 'API token', mcp: 'MCP client', webhook: 'Webhook', system: 'ServerDock itself' };
-export const triggeredBy = (d: DeployItem) => (d.kind === 'auto_update' ? 'Auto-update' : (TRIGGERS[d.triggered_by ?? ''] ?? 'Unknown'));
+/** `by` is the person or token by name (plan 0039); `mine`, the signed-in name, reads "you". */
+export const triggeredBy = (d: DeployItem, mine?: string) =>
+	d.kind === 'auto_update' ? 'Auto-update' : d.by ? (d.triggered_by === 'user' && d.by === mine ? 'you' : plainName(d.by)) : (TRIGGERS[d.triggered_by ?? ''] ?? 'Unknown');
 
 export const KIND_WORDS: Record<string, string> = { deploy: 'Deploy', redeploy: 'Redeploy', rollback: 'Rollback', auto_update: 'Auto-update' };
 
@@ -313,9 +360,12 @@ export function intField(v: string, lo: number, hi: number): number | 'bad' | un
 /** The shape of services.update's input that the Settings form sends. */
 export type UpdateInput = Schemas['ServicesUpdateInput'];
 
+/** A refused change under the words for it, such as "Not saved: ". */
+export const notDone = (prefix: string, e: ApiError) => unlessLost(e.code, prefix, mutationMessage(e));
+
 /** What a service-detail action failure says: a network failure is not a "nothing changed" claim. */
 export function mutationMessage(e: ApiError): string {
-	if (e.code === 'network') return 'Could not reach the server. The request may or may not have gone through: use Refresh to check before trying again.';
+	if (e.code === 'network') return NETWORK_MESSAGE;
 	return actionMessage(e.message);
 }
 
@@ -346,12 +396,16 @@ const STAGE_LABELS: Record<string, string> = {
 	check: 'Checks',
 	maintenance: 'Show the maintenance page',
 	stop_old_first: 'Stop the old version first',
+	convert: 'Copy the data into the new version',
+	before_deploy: 'Command before going live',
 	start: 'Start the new version',
 	health: 'Health check',
+	extract: 'Publish the files',
 	switch: 'Switch traffic',
 	commit: 'Record the switch',
 	drain: 'Drain the old version',
-	stop_old: 'Retire the old version'
+	stop_old: 'Retire the old version',
+	after_deploy: 'Command after the deploy'
 };
 
 /** The same stages in a sentence ("Deploy #4: health check started."): never an imperative. */
@@ -360,12 +414,16 @@ const STAGE_NOUNS: Record<string, string> = {
 	check: 'checks',
 	maintenance: 'maintenance page',
 	stop_old_first: 'first stop of the old version',
+	convert: 'copy of the data into the new version',
+	before_deploy: 'command before going live',
 	start: 'start of the new version',
 	health: 'health check',
+	extract: 'publishing of the files',
 	switch: 'traffic switch',
 	commit: 'recording of the switch',
 	drain: 'draining of the old version',
-	stop_old: 'retirement of the old version'
+	stop_old: 'retirement of the old version',
+	after_deploy: 'command after the deploy'
 };
 export const stageNoun = (stage: string) => STAGE_NOUNS[stage] ?? stage;
 export const stageLabel = (stage: string) => STAGE_LABELS[stage] ?? stage;
@@ -431,6 +489,8 @@ export type AppSafety = {
 	/** For an announcement: "Your app is safe: #2 kept serving." */
 	sentence: string;
 };
+/** No version before n was ever live. The list is the newest 50: a full one that does not reach #1 cannot tell. */
+export const neverLiveBefore = (list: DeployItem[], n: number) => (list.length < 50 || list.some((d) => d.number === 1)) && previousLive(list, n) === undefined;
 const UNSURE = 'ServerDock could not confirm whether the previous version kept serving. Check the service before relying on it.';
 function verdict(mark: { symbol?: string; icon?: IconName }, lead: 'safe' | 'not safe' | 'unknown', detail: string): AppSafety {
 	return { ...mark, text: `${lead}, ${detail}`.replace(/^unknown, /, 'unknown: ').replace(/^not safe, /, 'not safe: '), sentence: `Your app ${lead === 'unknown' ? 'status is' : 'is'} ${lead}: ${detail}` };
@@ -451,6 +511,8 @@ export function appSafetyText(d: DeployGet['deploy'], previous?: number, started
 			: plain('…', 'the current version keeps serving until the new one is healthy, then traffic switches.');
 	}
 	if (d.status === 'succeeded') return d.active ? plain('●', 'the new version is live.') : plain('○', 'this version was live and has since been replaced.');
+	// previous 0: the history holds no version that was ever live before this one.
+	if (d.status === 'failed' && previous === 0 && d.app_safe === 'unknown' && d.reason_code !== 'interrupted') return plain('○', 'nothing was taken down: no version of this app was live before this deploy.');
 	const kept = previous ? `#${previous} kept serving.` : 'the previous version kept serving.';
 	switch (d.app_safe) {
 		case 'yes':
@@ -604,10 +666,13 @@ export const REGISTRY_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdo
 /** What changed since the live deploy, in words (services.get's pending_changes). */
 const PENDING_WORDS: Record<string, string> = {
 	environment: 'variables',
+	files: 'config files',
 	storage: 'storage',
 	memory: 'memory limit',
 	cpus: 'CPU limit',
-	no_new_privileges: 'no new privileges'
+	no_new_privileges: 'no new privileges',
+	copies: 'copies',
+	processes: 'workers'
 };
 export function pendingText(list: string[] | undefined): string {
 	const words = (list ?? []).map((p) => PENDING_WORDS[p] ?? p);

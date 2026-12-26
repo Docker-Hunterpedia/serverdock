@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,11 +11,15 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/adopt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -48,6 +53,11 @@ type restoreIn struct {
 	AuditHead string    `json:"audit_head"`
 	AuditRows int64     `json:"audit_rows"`
 	Kept      string    `json:"kept,omitempty"`
+
+	Ended statebackup.Ended `json:"ended"`
+	// Why servers are revoked afterwards, or why none was.
+	ServersChecked bool     `json:"server_certs_checked"`
+	ServersRevoked []string `json:"servers_revoked,omitempty"`
 }
 
 func (restoreIn) Validate() error { return nil }
@@ -68,11 +78,21 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		}
 		return 2
 	}
+	if !*rehearse && refusedInHostShell(stderr, ownProc, "state restore") {
+		return 1
+	}
 	if fs.NArg() != 1 {
 		fmt.Fprintln(stderr, stateUsage)
 		return 2
 	}
 	archive := fs.Arg(0)
+	// SQLite's file: URLs need an absolute path, and so does a command printed for later.
+	abs, err := filepath.Abs(*data)
+	if err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore:", err)
+		return 1
+	}
+	*data = abs
 	if !*rehearse && !*yes && !tty {
 		fmt.Fprintln(stderr, "serverdock state restore: this is not a terminal, so it cannot ask for confirmation; run it from a terminal, or pass --yes")
 		return 2
@@ -123,15 +143,25 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		return 1
 	}
 	if !*yes {
-		fmt.Fprintf(stdout, "This replaces the database, DATA/keys and DATA/pki in %s with the archive's. What is replaced is kept in %s/backups/pre-restore-<time>/.\n", *data, strings.TrimSuffix(*data, "/"))
-		fmt.Fprintln(stdout, "If the archive is older than your apps, the next start removes the containers of apps the archive does not know.")
-		fmt.Fprint(stdout, "Type restore to continue: ")
+		printRestoreWarning(*data, stdout)
 		line, _ := in.ReadString('\n')
 		if strings.TrimSpace(line) != "restore" {
 			unlock()
 			fmt.Fprintln(stderr, "serverdock state restore: not confirmed; nothing was changed")
 			return 1
 		}
+	}
+	// Plan 0040: the older database may not know which apps are restricted. --yes does not
+	// answer this one.
+	ask := func(question string) (string, bool) {
+		fmt.Fprint(stdout, question)
+		line, err := in.ReadString('\n')
+		return strings.TrimSpace(line), err == nil || line != ""
+	}
+	if !confirmRestricted(*data, ask, stdout) {
+		unlock()
+		fmt.Fprintln(stderr, "serverdock state restore: not confirmed; nothing was changed")
+		return 1
 	}
 	res, err := statebackup.Restore(ctx, statebackup.RestoreConfig{Data: *data, Archive: archive, Passphrase: pass, KnownSchema: store.KnownSchema()})
 	unlock()
@@ -142,6 +172,20 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		}
 		return 1
 	}
+	// Said at once: it has happened, and what follows can fail.
+	fmt.Fprintln(stdout, "Everyone was signed out, queued jobs were cancelled and open invitations deleted. Every API token was revoked: make new ones. Unused server enrolment tokens were cleared.")
+	fmt.Fprintf(stdout, "Everyone has the password, authenticator, passkeys and recovery codes of %s. Changes and removals since then are undone: make them again. Do the same for webhook secrets, site logins, and git and registry credentials.\n",
+		res.Facts.Created.UTC().Format("2006-01-02 15:04 UTC"))
+	printCertCheck(res, stdout)
+	if res.Ended.CloudflareHold {
+		fmt.Fprintln(stdout, "Cloudflare changes are on hold: if the old machine still runs, both would change the same DNS records. ServerDock changes nothing at Cloudflare until an administrator confirms in Settings > DNS that this machine replaces the old one.")
+	}
+	if res.Ended.Previews > 0 {
+		_, _ = fmt.Fprintf(stdout, "Previews of pull requests: %d are removed when ServerDock starts, with their volumes. The next push, or Create preview, makes one again. A volume of a preview made after this backup is not in it and stays: see the previews guide.\n", res.Ended.Previews)
+	}
+	if res.Ended.Unclaimed > 0 {
+		fmt.Fprintf(stdout, "Apps from templates whose first account was claimed: %d. All count as not claimed again: the archive has no volumes, so such an app can start empty, with its first account open to whoever comes first. In maintenance now, because they stood in public: %d. For each: add a site login, deploy, end maintenance, make or check your account, claim it on the project's page, and only then remove the login.\n", res.Ended.Unclaimed, res.Ended.Maintenance)
+	}
 	// Open the restored database the way a start would (migrations with their backup),
 	// then record the restore in its audit log.
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
@@ -151,6 +195,16 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		return 1
 	}
 	defer stor.Close()
+	if err := res.RaiseNewIDs(ctx, stor.W); err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the id counters of new tables could not be raised; run the restore again before you start the server:", err)
+		return 1
+	}
+	if err := printPeople(ctx, stor.R, stdout); err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the list of people could not be read:", err)
+	}
+	if err := printEnrolled(ctx, stor.R, *data, stdout); err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the list of servers could not be read:", err)
+	}
 	auditLog, err := audit.New(stor, log)
 	if err != nil {
 		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but its audit log could not be opened:", err)
@@ -171,8 +225,13 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	if i := strings.LastIndex(name, "/"); i >= 0 {
 		name = name[i+1:]
 	}
+	var revokedNames []string
+	for _, s := range res.Revoked {
+		revokedNames = append(revokedNames, s.Name)
+	}
 	raw, _ := json.Marshal(restoreIn{Archive: name, Created: res.Facts.Created, Version: res.Facts.Version, Schema: res.Facts.Schema,
-		AuditHead: res.Facts.AuditHead, AuditRows: res.Facts.AuditRows, Kept: res.Kept})
+		AuditHead: res.Facts.AuditHead, AuditRows: res.Facts.AuditRows, Kept: res.Kept, Ended: res.Ended,
+		ServersChecked: res.ServersChecked, ServersRevoked: revokedNames})
 	out, err := reg.SystemInvoker().Invoke(ctx, actStateRestored, raw, actions.Options{})
 	if err != nil {
 		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the audit row could not be written:", err)
@@ -182,6 +241,11 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		res.Facts.Created.UTC().Format("2006-01-02 15:04 UTC"), res.Facts.Version, res.Facts.Schema, res.Facts.AuditRows, out.AuditIntentID)
 	if res.Kept != "" {
 		fmt.Fprintf(stdout, "What was replaced is in %s. It holds the old master key: delete it once you are sure.\n", res.Kept)
+	}
+	// An archive from before an adoption knows nothing of the old app that was stopped, and
+	// takes the new one for an orphan (plan 0044, D).
+	if err := adopt.PrintByHand(stdout, *data); err != nil {
+		fmt.Fprintln(stderr, "serverdock state restore: the commands of an adoption could not be read from DATA/adoptions:", err)
 	}
 	// The replaced master keys stay usable for S3 backups made with them (plan 0033 D8).
 	if res.Kept != "" {
@@ -206,6 +270,116 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	fmt.Fprintln(stdout, "Servers whose certificates were renewed after this archive was made must be enrolled again (their new certificates are not in it); see docs/install.md#master-key-recovery.")
 	fmt.Fprintln(stdout, "Start the server: sudo systemctl start serverdock")
 	return 0
+}
+
+// printPeople names everyone who can sign in to the restored database, with their
+// role: the archive may hold somebody who was removed after it was made, and only
+// the operator knows that.
+func printPeople(ctx context.Context, db *sql.DB, w io.Writer) error {
+	rows, err := db.QueryContext(ctx, `SELECT username, scope FROM users
+		WHERE password_hash IS NOT NULL AND totp_confirmed_at IS NOT NULL AND removed_at IS NULL ORDER BY scope <> 'admin', username`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var people []string
+	for rows.Next() {
+		var name, scope string
+		if err := rows.Scan(&name, &scope); err != nil {
+			return err
+		}
+		role := "member"
+		if scope == "admin" {
+			role = "administrator"
+		}
+		people = append(people, fmt.Sprintf("  %s (%s)", name, role))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(people) == 0 {
+		fmt.Fprintln(w, "Nobody in the restored database can sign in.")
+		return nil
+	}
+	fmt.Fprintf(w, "People who can sign in:\n%s\nIf anyone should not be here, remove them in Settings › People right after you start the server.\n", strings.Join(people, "\n"))
+	return nil
+}
+
+// printRestoreWarning says what a restore changes and asks for the confirming word.
+func printRestoreWarning(data string, w io.Writer) {
+	fmt.Fprintf(w, "This replaces the database, DATA/keys and DATA/pki in %s with the archive's. What is replaced is kept in %s/backups/pre-restore-<time>/.\n", data, strings.TrimSuffix(data, "/"))
+	fmt.Fprintln(w, "If the archive is older than your apps, the next start removes the containers of apps the archive does not know.")
+	fmt.Fprintln(w, "It signs everyone out, cancels queued jobs, deletes open invitations and revokes every API token: tokens have to be made again, and scripts that use one stop working until then.")
+	fmt.Fprintln(w, "People removed after this backup was made can sign in again with their old password and authenticator. Remove them again as soon as the server starts.")
+	fmt.Fprint(w, "Type restore to continue: ")
+}
+
+// serverLine is a server with when and from where it enrolled.
+func serverLine(name, enrolled, address string) string {
+	var at []string
+	if len(enrolled) >= 10 {
+		at = append(at, "enrolled "+enrolled[:10])
+	}
+	if address != "" {
+		at = append(at, "from "+address)
+	}
+	if len(at) == 0 {
+		return "  " + name
+	}
+	return "  " + name + " (" + strings.Join(at, " ") + ")"
+}
+
+// printCertCheck says what became of the server certificates of the archive. It is said
+// right after the restore: a later step can fail.
+func printCertCheck(res statebackup.Restored, w io.Writer) {
+	lines := func(servers []statebackup.RevokedServer) string {
+		var out []string
+		for _, s := range servers {
+			out = append(out, serverLine(s.Name, s.Enrolled, s.Address))
+		}
+		return strings.Join(out, "\n")
+	}
+	if len(res.Revoked) > 0 {
+		_, _ = fmt.Fprintf(w, "Revoked by this restore:\n%s\nThe database that was replaced did not have the certificate the archive has for them: they were revoked, removed, enrolled again or renewed since. Their old certificates are refused. A machine that is still yours has to be enrolled again (Settings > Servers); its apps keep running meanwhile.\n", lines(res.Revoked))
+	}
+	if len(res.Unchecked) > 0 {
+		_, _ = fmt.Fprintf(w, "Which server certificates are current could not be checked:\n%s\nA server removed, revoked or enrolled again since this archive is accepted with its old certificate.\n", lines(res.Unchecked))
+	}
+}
+
+// printEnrolled names the enrolled servers of the restored database. The revoke command
+// works while ServerDock is stopped.
+func printEnrolled(ctx context.Context, db *sql.DB, data string, w io.Writer) error {
+	rows, err := db.QueryContext(ctx, `SELECT name, COALESCE(enrolled_at, ''), COALESCE(enrolled_from, '') FROM servers WHERE state = 'enrolled' ORDER BY name`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var names []string
+	for rows.Next() {
+		var n, at, from string
+		if err := rows.Scan(&n, &at, &from); err != nil {
+			return err
+		}
+		names = append(names, serverLine(n, at, from))
+	}
+	if err := rows.Err(); err != nil || len(names) == 0 {
+		return err
+	}
+	// The command must run as the data's owner (refuseRootOnForeignData).
+	sudo := "sudo "
+	if st, err := os.Stat(data); err == nil {
+		if sys, ok := st.Sys().(*syscall.Stat_t); ok && sys.Uid != 0 {
+			who := "'#" + strconv.Itoa(int(sys.Uid)) + "'"
+			if u, err := user.LookupId(strconv.Itoa(int(sys.Uid))); err == nil {
+				who = u.Username
+			}
+			sudo = "sudo -u " + who + " "
+		}
+	}
+	fmt.Fprintf(w, "Enrolled servers:\n%s\nRevoke any that should not be here before starting: %sserverdock servers revoke NAME --data %s\n",
+		strings.Join(names, "\n"), sudo, shellQuote(data))
+	return nil
 }
 
 // readPassphrase reads one line. On a terminal it prompts and reads with echo off
@@ -257,7 +431,9 @@ func printRehearsal(w io.Writer, archive string, r statebackup.Report) {
 		fmt.Fprintf(w, "  audit chain: PROBLEM (first broken row %d)\n", r.AuditBroken)
 	}
 	fmt.Fprintf(w, "  audit head matches the archive's record: %s\n", word(r.HeadMatches))
-	if r.MigrateError != "" {
+	if r.PrepareError != "" {
+		fmt.Fprintf(w, "  preparing the database for a restore: PROBLEM: %s\n", r.PrepareError)
+	} else if r.MigrateError != "" {
 		fmt.Fprintf(w, "  migrations on a scratch copy: PROBLEM: %s\n", r.MigrateError)
 	} else {
 		fmt.Fprintf(w, "  migrations on a scratch copy: ok (to schema %d)\n", r.MigratedTo)

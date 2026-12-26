@@ -13,6 +13,8 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -39,7 +41,7 @@ const (
 )
 
 // lostKeyHint is the one recovery sentence every lost-or-wrong-key refusal ends with.
-const lostKeyHint = "Restore the key from a backup; `serverdock admin reset` clears the admin sign-in data, and with `--forget-app-secrets` also deletes the app environment variables, registry credentials, stored certificate keys, build credentials (git tokens, webhook secrets, the GitHub App) and the S3 backup target the lost key protected"
+const lostKeyHint = "Restore the key from a backup; `serverdock admin reset` clears the admin sign-in data, and with `--forget-app-secrets` also deletes the app environment variables, config files, registry credentials, stored certificate keys, build credentials (git tokens, webhook secrets, the GitHub App) and the S3 backup target the lost key protected"
 
 // ErrWrongKey is returned by Open when the ciphertext was sealed under a
 // different key than the one loaded.
@@ -51,8 +53,9 @@ var ErrCorrupt = errors.New("secretbox: the ciphertext cannot be opened (wrong r
 
 // Box seals and opens values under one master key.
 type Box struct {
-	aead  cipher.AEAD
-	keyID [keyIDLen]byte
+	macKey []byte
+	aead   cipher.AEAD
+	keyID  [keyIDLen]byte
 }
 
 // New returns a Box for a 32-byte key.
@@ -69,9 +72,22 @@ func New(key []byte) (*Box, error) {
 		return nil, err
 	}
 	sum := sha256.Sum256(key)
-	b := &Box{aead: aead}
+	mac, err := hkdf.Key(sha256.New, key, nil, "serverdock mac", sha256.Size)
+	if err != nil {
+		return nil, fmt.Errorf("secretbox: %w", err)
+	}
+	b := &Box{aead: aead, macKey: mac}
 	copy(b.keyID[:], sum[:keyIDLen])
 	return b, nil
+}
+
+// MAC is an HMAC-SHA256 of data for one purpose, under a key derived from this box's own.
+func (b *Box) MAC(purpose string, data []byte) []byte {
+	sub := hmac.New(sha256.New, b.macKey)
+	sub.Write([]byte(purpose))
+	m := hmac.New(sha256.New, sub.Sum(nil))
+	m.Write(data)
+	return m.Sum(nil)
 }
 
 // Seal encrypts plaintext for the place named by aad.

@@ -1,0 +1,2 @@
+noted
+services.web.networks: every stack has one private network of its own

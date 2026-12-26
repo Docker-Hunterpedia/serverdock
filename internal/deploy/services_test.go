@@ -81,10 +81,12 @@ func newSvcRig(t *testing.T, mod ...func(*ServiceDeps)) *svcRig {
 }
 
 var (
-	adminActor = func() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)) }
-	readTok    = actions.TokenActor("1", actions.ScopeRead)
-	writeTok   = actions.TokenActor("2", actions.ScopeWrite)
-	adminTok   = actions.TokenActor("3", actions.ScopeAdmin)
+	adminActor = func() actions.Actor {
+		return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+	}
+	readTok  = actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead)
+	writeTok = actions.TokenActor("2", actions.RoleAdmin, actions.ScopeWrite)
+	adminTok = actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin)
 )
 
 type m = map[string]any
@@ -847,6 +849,18 @@ func TestTokenScopesForServiceActions(t *testing.T) {
 	allowed("write", writeTok, "services.update", m{"service": "p/web", "container_port": 81}) // not exposed yet
 	allowed("admin", adminTok, "services.update", m{"service": "p/exposed", "container_port": 81})
 
+	// A domain exposes a service as a public port does.
+	must[ServiceChangeOut](g, "services.create", m{"project": "p", "name": "named", "image_ref": "nginx", "container_port": 80})
+	mustExec(t, g.st, `INSERT INTO domains(name, kind, service_id, cert_source, created_at) SELECT 'named.example.com', 'app', id, 'acme', 'x' FROM services WHERE name = 'named'`)
+	if _, err := callAs[any](g, writeTok, "services.update", m{"service": "p/named", "container_port": 81}); !errors.Is(err, actions.ErrDenied) {
+		t.Errorf("a write token changed the container port behind a domain: %v", err)
+	}
+	if got := g.get("p/named"); *got.ContainerPort != 80 {
+		t.Errorf("container port %d", *got.ContainerPort)
+	}
+	allowed("write", writeTok, "services.update", m{"service": "p/named", "container_port": 80})
+	allowed("admin", adminTok, "services.update", m{"service": "p/named", "container_port": 81})
+
 	// admin token: all of them.
 	allowed("admin", adminTok, "services.create", createIn("a1"))
 	allowed("admin", adminTok, "services.set_source", web(m{"image_ref": "redis:7"}))
@@ -858,7 +872,7 @@ func TestTokenScopesForServiceActions(t *testing.T) {
 	wantKind(t, err, actions.ErrInvalidInput)
 
 	// MCP clients are read-only.
-	mcp := actions.MCPActor("m1")
+	mcp := actions.MCPActor("m1", actions.RoleAdmin)
 	allowed("mcp", mcp, "services.list", m{})
 	denied("mcp", mcp, "services.update", web(m{"strategy": "blue_green"}))
 	denied("mcp", mcp, "services.create", createIn("m1"))
@@ -907,27 +921,67 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		"services.delete": {actions.RiskDestructive, actions.ScopeAdmin},
 		// Plan 0005 step 8: storage is admin, mutate and Sensitive (fresh 2FA, no tokens).
 		"services.set_volumes": {actions.RiskMutate, actions.ScopeAdmin},
+		// Plan 0038: one-off commands are what runs in production; their output needs write, as a job's does.
+		"services.run_command": {actions.RiskMutate, actions.ScopeAdmin}, "services.command_stop": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.command_runs": {actions.RiskRead, actions.ScopeWrite},
+		"investigate.overview":  {actions.RiskRead, actions.ScopeRead}, "investigate.deploy": {actions.RiskRead, actions.ScopeRead}, "investigate.changes": {actions.RiskRead, actions.ScopeRead},
+		"services.promote": {actions.RiskMutate, actions.ScopeWrite}, // another repository needs admin: TestPromoteOfAnotherImageNeedsAnAdminWhoSaysSo
+		"projects.clone":   {actions.RiskMutate, actions.ScopeAdmin},
+		// Plan 0039: making an environment is as sensitive as a clone; adopting one is admin.
+		"environments.create": {actions.RiskMutate, actions.ScopeAdmin}, "environments.set": {actions.RiskMutate, actions.ScopeAdmin},
+		"environments.get": {actions.RiskRead, actions.ScopeRead}, "environments.diff": {actions.RiskRead, actions.ScopeWrite},
+		"environments.delete": {actions.RiskDestructive, actions.ScopeAdmin},
 		// What a finished delete did to each volume (read by the Storage screen).
 		"services.delete_result": {actions.RiskRead, actions.ScopeAdmin},
 		// Plan 0005 step 10: limits are admin, mutate, not Sensitive (no secret, no host path).
 		"services.set_resources": {actions.RiskMutate, actions.ScopeAdmin},
 		// Plan 0008: the command is admin, mutate, not Sensitive (it holds $(NAME) references, never a value).
-		"services.set_command": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_command":     {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_run_options": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_processes":   {actions.RiskMutate, actions.ScopeAdmin},
+		// Plan 0044: the switch of serverdock.toml chooses what runs; reading the file is audited.
+		"services.set_config_file": {actions.RiskMutate, actions.ScopeAdmin}, "services.config_file": {actions.RiskRead, actions.ScopeAdmin},
 		// Plan 0021: turning auto-update on and resuming it are sensitive; turning it off is write scope.
 		"services.auto_update_set": {actions.RiskMutate, actions.ScopeAdmin}, "services.auto_update_resume": {actions.RiskMutate, actions.ScopeAdmin},
 		"services.auto_update_off": {actions.RiskMutate, actions.ScopeWrite},
+		// Plan 0037: what runs, who may open the app and where it sends visitors are admin;
+		// maintenance, a run now and a stop are write. Output needs write, as deploys.log does.
+		"services.files_get": {actions.RiskRead, actions.ScopeWrite}, "services.files_set": {actions.RiskMutate, actions.ScopeAdmin}, "services.file_reveal": {actions.RiskRead, actions.ScopeAdmin},
+		"services.set_deploy_commands": {actions.RiskMutate, actions.ScopeAdmin}, "services.command_output": {actions.RiskRead, actions.ScopeWrite},
+		"services.site": {actions.RiskRead, actions.ScopeRead}, "services.set_maintenance": {actions.RiskMutate, actions.ScopeWrite},
+		"services.set_static": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_login":  {actions.RiskMutate, actions.ScopeAdmin}, "services.remove_login": {actions.RiskMutate, actions.ScopeAdmin},
+		"services.set_redirects": {actions.RiskMutate, actions.ScopeAdmin},
+		"cron.list":              {actions.RiskRead, actions.ScopeRead}, "cron.runs": {actions.RiskRead, actions.ScopeRead},
+		"cron.create": {actions.RiskMutate, actions.ScopeAdmin}, "cron.update": {actions.RiskMutate, actions.ScopeAdmin}, "cron.remove": {actions.RiskMutate, actions.ScopeAdmin},
+		"cron.run": {actions.RiskMutate, actions.ScopeWrite}, "cron.stop": {actions.RiskMutate, actions.ScopeWrite},
+		// Plan 0043, D: opening is a signed-in person's with a fresh code; closing only takes away.
+		"databases.open_access": {actions.RiskMutate, actions.ScopeAdmin}, "databases.close_access": {actions.RiskMutate, actions.ScopeAdmin},
+		"databases.access_ca": {actions.RiskRead, actions.ScopeAdmin},
+		// Plan 0046: ending a restore's hold is a signed-in admin's with a fresh code.
+		"services.confirm_restored": {actions.RiskMutate, actions.ScopeAdmin},
+		// Plan 0046, A: a move is a signed-in admin's with the typed name and a fresh code.
+		"moves.plan": {actions.RiskRead, actions.ScopeAdmin}, "moves.back_plan": {actions.RiskRead, actions.ScopeAdmin}, "moves.list": {actions.RiskRead, actions.ScopeAdmin},
+		"moves.get": {actions.RiskRead, actions.ScopeAdmin}, "moves.copy": {actions.RiskMutate, actions.ScopeAdmin}, "moves.cancel": {actions.RiskMutate, actions.ScopeAdmin},
+		"moves.move": {actions.RiskDestructive, actions.ScopeAdmin}, "moves.go_back": {actions.RiskDestructive, actions.ScopeAdmin},
+		// Plan 0046 G: reading is admin; what changes the authority or whom it signs for is a
+		// signed-in admin's with a fresh code.
+		"internal_ca.get": {actions.RiskRead, actions.ScopeAdmin}, "internal_ca.create": {actions.RiskMutate, actions.ScopeAdmin},
+		"internal_ca.replace": {actions.RiskMutate, actions.ScopeAdmin}, "internal_ca.remove": {actions.RiskDestructive, actions.ScopeAdmin},
+		"internal_ca.confirm": {actions.RiskMutate, actions.ScopeAdmin}, "internal_ca.confirm_server": {actions.RiskMutate, actions.ScopeAdmin},
 	}
-	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true}
+	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true, "databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true, "moves.copy": true}
+	sessionOnly := map[string]bool{"databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true, "moves.move": true, "moves.go_back": true, "moves.copy": true}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)
-		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly || info.System != "" {
+		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly != sessionOnly[name] || info.System != "" {
 			t.Errorf("%s: %+v", name, info)
 		}
 	}
 	got := 0
 	for _, info := range g.reg.List() {
 		if !strings.HasPrefix(info.Name, "domains.") && !strings.HasPrefix(info.Name, "acme.") &&
-			!strings.HasPrefix(info.Name, "panel.") && !strings.HasPrefix(info.Name, "certificates.") && info.Name != "auth.totp_reenrol_dismiss" { // the domain, acme, panel and certificate actions have their own tests
+			!strings.HasPrefix(info.Name, "panel.") && !strings.HasPrefix(info.Name, "certificates.") && info.Name != "auth.totp_reenrol_dismiss" && !strings.HasPrefix(info.Name, "dns.") && !strings.HasPrefix(info.Name, "tunnel.") && !strings.HasPrefix(info.Name, "ports.") { // the domain, acme, panel, certificate, DNS, tunnel and port actions have their own tests
 			got++
 		}
 	}

@@ -30,7 +30,7 @@ func domainConfig(st *store.Store, ds *domainstore.Store, client *agentops.Clien
 		Store: ds, Certs: client, Jobs: sched,
 		PanelHosts: func() []string { return cfg.PanelHosts },
 		ACME:       domainACME(st, cfg),
-		Status:     client.CertStatus,
+		Status:     client.CertStatusFailures, // this binary's agent: covered_by too
 		KeepIPFlag: cfg.PanelKeepIP,
 	}
 }
@@ -144,6 +144,8 @@ func runSystemJob(ctx context.Context, inv *actions.SystemInvoker, j jobs.Job) e
 		name = "domains.resume_acme"
 	case jobs.KindAutoUpdate:
 		name = "autoupdate.run"
+	case jobs.KindNetdataRefresh:
+		name = "netdata.run_refresh" // plan 0040
 	default:
 		return errors.New("not a system job")
 	}
@@ -213,6 +215,13 @@ type lateServers struct {
 }
 
 var errServersStarting = errors.New("the servers are still starting")
+
+// DNS01Changed tells the running server sync that a server's DNS-01 names changed.
+func (l lateServers) DNS01Changed(server string) {
+	if ss := l.p.Load(); ss != nil {
+		ss.DNS01Changed(server)
+	}
+}
 
 func (l lateServers) DomainRoutes(ctx context.Context, server string) (*deploy.Routes, *deploy.Lease, error) {
 	if ss := l.p.Load(); ss != nil {

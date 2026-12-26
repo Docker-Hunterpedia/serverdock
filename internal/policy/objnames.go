@@ -61,3 +61,33 @@ func CheckVolumeDockerName(instance string, service int64, name string) error {
 	}
 	return nil
 }
+
+// CheckDataVolumeName is CheckVolumeDockerName that also accepts the hidden part a restore or
+// an upgrade puts after the name: "...-<name>.<8 hex>" (plan 0042). The dot is refused in every
+// user and Compose name, so no name a person chooses has this shape.
+func CheckDataVolumeName(instance string, service int64, name string) error {
+	if base, part, ok := strings.Cut(name, "."); ok {
+		if !ValidVolumePart(part) || part == "" {
+			return errors.New("a volume part is eight lowercase hex characters")
+		}
+		name = base
+	}
+	return CheckVolumeDockerName(instance, service, name)
+}
+
+// ValidVolumePart reports whether part is "" (the first volume of a name) or eight lowercase
+// hex characters (service_volumes.part).
+func ValidVolumePart(part string) bool {
+	if part == "" {
+		return true
+	}
+	if len(part) != 8 {
+		return false
+	}
+	for _, c := range part {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}

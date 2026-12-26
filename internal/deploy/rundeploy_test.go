@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -32,6 +33,7 @@ const testImageID = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 // fcont is one container of the fake Docker.
 type fcont struct {
+	env             []string // as created
 	id, name        string
 	labels          map[string]string
 	ip              string
@@ -50,6 +52,15 @@ type fcont struct {
 // log and per-op failure hooks. It also counts proxy_apply (which the runner has no
 // way to call: RunnerOps does not have it), and is the allocator's Lister.
 type fakeOps struct {
+	volSizes            []dockerapi.VolumeSize // plan 0046
+	diskFree, diskTotal int64
+	version             string                 // the image's version label
+	noEngines           bool                   // the image is no database's
+	dbAsked             []agentops.DBReadyArgs // plan 0042
+	dbRefused           bool
+	dbNotReady          int // how many times db_ready says no first
+	fakeTasks
+	fakeSites
 	mu          sync.Mutex
 	calls       []string
 	ctxErrs     map[string][]error         // ctx.Err() seen by an op, by op name (a fresh context has none)
@@ -63,24 +74,33 @@ type fakeOps struct {
 	pullPrivate []bool   // the allow_private of each pull, in order
 	proxyCalls  atomic.Int32
 
-	pullFn       func(ctx context.Context, ref string, on func(agentops.PullProgress)) (agentops.PullResult, error)
-	createFn     func(ctx context.Context, name string, spec dockerapi.CreateSpec, ip string) (agentops.CreateResult, error, bool) // handled
-	startFn      func(c *fcont)                                                                                                    // after start: change the state (crash, ...)
-	healthFn     func(ctx context.Context, a agentops.HealthArgs) (agentops.HealthResult, error)
-	inspectFn    func(ctx context.Context, id string) (agentops.ContainerState, error, bool)
-	listErr      error
-	removeErr    error
-	restartAfter []error                              // ctx.Err() of each restart after its hook ran
-	stopAfter    []error                              // ctx.Err() of each stop after its hook ran
-	startWait    func(ctx context.Context, id string) // blocks inside container_start (a slow start)
-	restartFn    func(c *fcont, grace int) error      // container_restart: nil leaves the container running
-	stopGraceFn  func(grace int)
-	stopErrFn    func(id string) error // an error for a stop of this container id
-	startErrFn   func(id string) error // an error for a start of this container id
-	imagesGone   atomic.Bool           // the local image store has no image (inspect by id says not found)
-	netMissing   atomic.Bool           // the app network is "pruned": create and network_inspect say so
-	labelsSeen   []map[string]string
-	specs        []dockerapi.CreateSpec // every create the runner sent
+	pullFn        func(ctx context.Context, ref string, on func(agentops.PullProgress)) (agentops.PullResult, error)
+	createFn      func(ctx context.Context, name string, spec dockerapi.CreateSpec, ip string) (agentops.CreateResult, error, bool) // handled
+	startFn       func(c *fcont)                                                                                                    // after start: change the state (crash, ...)
+	healthFn      func(ctx context.Context, a agentops.HealthArgs) (agentops.HealthResult, error)
+	imageVersions map[string]string // by image id
+	inspectFn     func(ctx context.Context, id string) (agentops.ContainerState, error, bool)
+	listErr       error
+	removeErr     error
+	removeFn      func(id string) error                // an error for a removal of this container id
+	restartAfter  []error                              // ctx.Err() of each restart after its hook ran
+	stopAfter     []error                              // ctx.Err() of each stop after its hook ran
+	startWait     func(ctx context.Context, id string) // blocks inside container_start (a slow start)
+	restartFn     func(c *fcont, grace int) error      // container_restart: nil leaves the container running
+	stopGraceFn   func(grace int)
+	stopErrFn     func(id string) error // an error for a stop of this container id
+	startErrFn    func(id string) error // an error for a start of this container id
+	imagesGone    atomic.Bool           // the local image store has no image (inspect by id says not found)
+	imageLabels   []string              // reserved label keys the image reports
+	arch          string                // the processor the image reports
+	archs         map[string]string     // by reference, where it differs
+	railpack      atomic.Bool           // the image says Railpack built it
+	netMissing    atomic.Bool           // the app network is "pruned": create and network_inspect say so
+	labelsSeen    []map[string]string
+	specs         []dockerapi.CreateSpec // every create the runner sent
+	// Config files (plan 0038): what files_put wrote into each container, and its error.
+	files    map[string][]agentops.FileMount
+	filesErr error
 	// afterNetInspect, if set, runs after a successful network_inspect.
 	afterNetInspect func()
 	// removeHook, if set, runs at the start of every container_remove.
@@ -92,6 +112,13 @@ type fakeOps struct {
 	vols         map[string]int64
 	volInUse     map[string]bool
 	volEnsureFn  func(name string) error
+	gone         map[string]bool // volumes that do not exist
+	newFails     map[string]bool // volumes whose name is taken
+	dbOpen       bool            // the database takes any password
+	dbChecked    []agentops.DBCheckArgs
+	dbErr        error
+	unmade       bool // a volume with a part does not exist until it is named made
+	made         string
 	volRemoveFn  func(name string) error
 	volRemoveSeq []string // the volume_remove calls, in order
 
@@ -167,7 +194,12 @@ func (f *fakeOps) ImagePullAuth(ctx context.Context, ref, auth string, allowPriv
 		return f.pullFn(ctx, ref, on)
 	}
 	on(agentops.PullProgress{Layers: 2, LayersDone: 2, Bytes: 100, BytesTotal: 100, Status: "done"})
-	return agentops.PullResult{ImageID: testImageID, RepoDigest: "x@sha256:" + strings.Repeat("b", 64)}, nil
+	// As the agent does: a digest of the repository that was pulled.
+	repo := "x"
+	if r, err := policy.ParseRef(ref); err == nil {
+		repo = r.Repository()
+	}
+	return agentops.PullResult{ImageID: testImageID, RepoDigest: repo + "@sha256:" + strings.Repeat("b", 64)}, nil
 }
 
 func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agentops.ImageInfo, error) {
@@ -175,7 +207,11 @@ func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agen
 	if byID && f.imagesGone.Load() {
 		return agentops.ImageInfo{}, &agent.OpError{Code: agent.CodeNotFound, Msg: "no such image"}
 	}
-	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}}, nil
+	engines := map[string]string{"mysql": "9.7.4"}
+	if f.noEngines {
+		engines = nil
+	}
+	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: engines, Arch: cmp.Or(f.archs[ref], f.arch), Railpack: f.railpack.Load(), Version: cmp.Or(f.version, f.imageVersions[ref])}, nil
 }
 
 func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, _ string) (agentops.CreateResult, error) {
@@ -218,7 +254,7 @@ func (f *fakeOps) makeContainer(name string, spec dockerapi.CreateSpec, ip strin
 		}
 	}
 	f.n++
-	c := &fcont{id: fmt.Sprintf("%064x", f.n), name: name, ip: ip, image: testImageID, labels: map[string]string{}}
+	c := &fcont{id: fmt.Sprintf("%064x", f.n), name: name, ip: ip, image: testImageID, labels: map[string]string{}, env: spec.Env}
 	for k, v := range spec.Labels {
 		c.labels[k] = v
 	}
@@ -230,6 +266,26 @@ func (f *fakeOps) find(id string) *fcont {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.cs[id]
+}
+
+func (f *fakeOps) FilesPut(ctx context.Context, id string, files []agentops.FileMount) error {
+	f.rec(ctx, "files_put", id[:8])
+	if err := dead(ctx); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.filesErr != nil {
+		return f.filesErr
+	}
+	if c := f.cs[id]; c == nil || c.running {
+		return &agent.OpError{Code: agent.CodeConflict, Msg: "files are written only into a container that was never started"}
+	}
+	if f.files == nil {
+		f.files = map[string][]agentops.FileMount{}
+	}
+	f.files[id] = append(f.files[id], files...)
+	return nil
 }
 
 func (f *fakeOps) ContainerStart(ctx context.Context, id string) error {
@@ -332,6 +388,11 @@ func (f *fakeOps) ContainerRemove(ctx context.Context, id string) error {
 	if f.removeErr != nil {
 		return f.removeErr
 	}
+	if f.removeFn != nil {
+		if err := f.removeFn(id); err != nil {
+			return err
+		}
+	}
 	if f.cs[id] == nil {
 		return &agent.OpError{Code: agent.CodeNotFound, Msg: "not found"}
 	}
@@ -401,6 +462,26 @@ func (f *fakeOps) ContainerList(ctx context.Context) (agentops.ListResult, error
 				Deploy: c.labels[agentops.LabelDeploy], Attempt: c.labels[agentops.LabelAttempt]}})
 	}
 	return agentops.ListResult{Containers: out}, nil
+}
+
+// VolumeMustExist is volume_ensure with must_exist.
+func (f *fakeOps) VolumeMustExist(ctx context.Context, name string, _ int64) error {
+	f.rec(ctx, "volume_must_exist", name)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gone[name] || f.unmade && name != f.made && strings.Contains(name, ".") {
+		return &agent.OpError{Code: agent.CodeNotFound, Msg: "the volume does not exist"}
+	}
+	return nil
+}
+
+// VolumeCreateNew is volume_ensure with must_be_new (a move's volume).
+func (f *fakeOps) VolumeCreateNew(ctx context.Context, name string, _ int64) error {
+	f.rec(ctx, "volume_create_new", name)
+	if f.newFails[name] {
+		return &agent.OpError{Code: agent.CodeConflict, Msg: "the volume already exists"}
+	}
+	return dead(ctx)
 }
 
 // VolumeEnsure is volume_ensure: the volume comes into being (owned by service) unless a hook says no.
@@ -590,23 +671,24 @@ func (n *fakeNet) NetworkGone() {
 // ---- the rig ----
 
 type rrig struct {
-	t       *testing.T
-	st      *store.Store
-	ops     *fakeOps
-	net     *fakeNet
-	routes  *Routes
-	px      *fakeProxy
-	runner  *Runner
-	reg     *actions.Registry
-	js      *jobs.Store
-	sched   *jobs.Scheduler
-	stop    func()
-	refresh *fakeRefresh
-	svc     int64
-	svcs    map[string]int64
-	clk     func() time.Time // the registry's clock
-	onDone  func(jobs.Job)   // the scheduler's OnDone, if a test sets it
-	host    HostFactsSource  // the host totals the service actions use (services())
+	retryDelay time.Duration // between two attempts of a job; 0: 10 ms
+	t          *testing.T
+	st         *store.Store
+	ops        *fakeOps
+	net        *fakeNet
+	routes     *Routes
+	px         *fakeProxy
+	runner     *Runner
+	reg        *actions.Registry
+	js         *jobs.Store
+	sched      *jobs.Scheduler
+	stop       func()
+	refresh    *fakeRefresh
+	svc        int64
+	svcs       map[string]int64
+	clk        func() time.Time // the registry's clock
+	onDone     func(jobs.Job)   // the scheduler's OnDone, if a test sets it
+	host       HostFactsSource  // the host totals the service actions use (services())
 }
 
 type rigOpt func(*RunnerConfig)
@@ -635,6 +717,7 @@ func newRRig(t *testing.T, opts ...rigOpt) *rrig {
 			}
 			return g.sched.Stopping()
 		},
+		CancelWork: func(ctx context.Context, service int64) error { return g.sched.CancelServiceWork(ctx, service) },
 		DeleteSignal: func(job int64) <-chan struct{} {
 			if g.sched == nil {
 				return nil
@@ -666,7 +749,7 @@ func (g *rrig) service(name string) int64 {
 // start runs the scheduler (the gate is open unless hold is set).
 func (g *rrig) start(hold bool) {
 	g.t.Helper()
-	sched, err := jobs.NewScheduler(jobs.Config{Store: g.js, Run: g.runner.Run, OnDone: g.onDone, RetryDelay: func(int) time.Duration { return 10 * time.Millisecond }})
+	sched, err := jobs.NewScheduler(jobs.Config{Store: g.js, Run: g.runner.Run, OnDone: g.onDone, RetryDelay: func(int) time.Duration { return max(g.retryDelay, 10*time.Millisecond) }})
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -700,9 +783,9 @@ func (g *rrig) deploy(svc int64, mods ...snapMod) (int64, int64) {
 	}
 	var out jobs.Enqueued
 	if g.sched != nil {
-		out, err = g.sched.EnqueueDeploy(context.Background(), jobs.NewDeploy{ServiceID: svc, Kind: "deploy", Snapshot: raw, Settings: s.Settings(), Actor: jobs.ActorOf(actions.TokenActor("1", actions.ScopeWrite))})
+		out, err = g.sched.EnqueueDeploy(context.Background(), jobs.NewDeploy{ServiceID: svc, Kind: "deploy", Snapshot: raw, Settings: s.Settings(), Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite))})
 	} else {
-		out, err = g.js.EnqueueDeploy(context.Background(), jobs.NewDeploy{ServiceID: svc, Kind: "deploy", Snapshot: raw, Settings: s.Settings(), Actor: jobs.ActorOf(actions.TokenActor("1", actions.ScopeWrite))})
+		out, err = g.js.EnqueueDeploy(context.Background(), jobs.NewDeploy{ServiceID: svc, Kind: "deploy", Snapshot: raw, Settings: s.Settings(), Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite))})
 	}
 	if err != nil {
 		g.t.Fatal(err)
@@ -1831,3 +1914,26 @@ func TestPausePointsAtEveryStageBoundary(t *testing.T) {
 }
 
 var _ = json.Marshal
+
+// DBReady answers as the test says (dbReady: by default at once).
+// DBCheck answers the wrong password of checkOpen: refused unless dbOpen.
+func (f *fakeOps) DBCheck(_ context.Context, a agentops.DBCheckArgs) (agentops.DBCheckResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dbChecked = append(f.dbChecked, a)
+	return agentops.DBCheckResult{OK: f.dbOpen}, f.dbErr
+}
+
+func (f *fakeOps) DBReady(ctx context.Context, a agentops.DBReadyArgs) (agentops.DBReadyResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dbAsked = append(f.dbAsked, a)
+	if f.dbRefused {
+		return agentops.DBReadyResult{Refused: true, Detail: "the database does not accept the password of its variables"}, nil
+	}
+	if f.dbNotReady > 0 {
+		f.dbNotReady--
+		return agentops.DBReadyResult{Detail: "the database does not answer on the network yet"}, nil
+	}
+	return agentops.DBReadyResult{Ready: true}, nil
+}

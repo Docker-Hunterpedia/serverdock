@@ -1,0 +1,4 @@
+services:
+  web:
+    image: nginx:1.27
+    logging: {options: {max-size: 1m}}

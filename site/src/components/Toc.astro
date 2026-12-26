@@ -1,12 +1,17 @@
 ---
-interface Item { href: string; label: string; }
-interface Props { items: Item[]; }
+// "On this page": a column on wide screens, a closed <details> on narrow ones.
+interface Item { href: string; label: string }
+interface Props { items: Item[] }
 const { items } = Astro.props;
 ---
 
-<nav class="toc" aria-label="On this page">
-	<h2>On this page</h2>
-	<ul>
-		{items.map((i) => <li><a href={i.href}>{i.label}</a></li>)}
-	</ul>
-</nav>
+<div class="toc">
+	<nav class="toc-wide" aria-label="On this page">
+		<h2>On this page</h2>
+		<ul>{items.map((i) => <li><a href={i.href}>{i.label}</a></li>)}</ul>
+	</nav>
+	<details class="toc-narrow">
+		<summary>On this page</summary>
+		<nav aria-label="On this page, list"><ul>{items.map((i) => <li><a href={i.href}>{i.label}</a></li>)}</ul></nav>
+	</details>
+</div>

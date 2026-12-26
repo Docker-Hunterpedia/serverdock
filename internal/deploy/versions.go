@@ -24,6 +24,7 @@ const (
 	VersionKeptElsewhere = "kept_elsewhere"
 	VersionOverLimit     = "over_limit"
 	VersionMissing       = "missing"
+	VersionForGoingBack  = "kept_for_going_back"
 )
 
 // MaxRemoveVersions bounds one services.remove_versions request.
@@ -38,19 +39,23 @@ const versionsNote = "Sizes include layers shared with other images, so deleting
 // versionsTruncatedNote is added when Docker's image list was cut.
 const versionsTruncatedNote = "Docker has more than 2,000 images; sizes may be missing for some versions."
 
+// CodeVersionsChanged is the 409 code of a removal of all versions that would take others than the caller saw.
+const CodeVersionsChanged = "versions_changed"
+
 // VersionOut is one version (one image) of a service.
 type VersionOut struct {
-	ImageID    string   `json:"image_id"`
-	Refs       []string `json:"refs" doc:"the image's tags, else the reference it was deployed as"`
-	Deploys    []int    `json:"deploys" doc:"the numbers of the deploys that ran this image while live, newest first; the first names the version"`
-	LastLiveAt string   `json:"last_live_at,omitempty"`
-	Size       *int64   `json:"size,omitempty" doc:"bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0"`
-	State      string   `json:"state" doc:"live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server)"`
-	SharedWith []string `json:"shared_with,omitempty" doc:"other services with a deploy of this image that was live"`
-	Deletable  bool     `json:"deletable"`
-	WhyNot     string   `json:"why_not,omitempty"`
-	Rollback   string   `json:"rollback,omitempty" doc:"the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target"`
-	IfDeleted  string   `json:"if_deleted" doc:"what deleting the version leaves: pull_again (every deploy of it has a registry digest that pulls it again) or unavailable (built here, or a deploy without a digest: it cannot be rolled back to once deleted)"`
+	ImageID     string   `json:"image_id"`
+	Refs        []string `json:"refs" doc:"the image's tags, else the reference it was deployed as"`
+	Deploys     []int    `json:"deploys" doc:"the numbers of the deploys that ran this image while live, newest first; the first names the version"`
+	LastLiveAt  string   `json:"last_live_at,omitempty"`
+	Size        *int64   `json:"size,omitempty" doc:"bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0"`
+	State       string   `json:"state" doc:"live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server); kept_for_going_back (the app was moved, and this is the version that going back deploys)"`
+	SharedWith  []string `json:"shared_with,omitempty" doc:"other services with a deploy of this image that was live"`
+	Deletable   bool     `json:"deletable"`
+	WhyNot      string   `json:"why_not,omitempty"`
+	SchemaAhead int      `json:"schema_ahead,omitempty" doc:"how many later deploys ran a command that may have changed the database; a rollback to this version does not undo them. Left out for the live version"`
+	Rollback    string   `json:"rollback,omitempty" doc:"the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target, and for every version of an app that was moved"`
+	IfDeleted   string   `json:"if_deleted" doc:"what deleting the version leaves: pull_again (every deploy of it has a registry digest that pulls it again) or unavailable (built here, or a deploy without a digest: it cannot be rolled back to once deleted)"`
 }
 
 // VersionsOut is the output of services.versions.
@@ -66,8 +71,8 @@ type VersionsOut struct {
 // RemoveVersionsIn is the input of services.remove_versions.
 type RemoveVersionsIn struct {
 	Service    string   `json:"service" doc:"<project>/<service>"`
-	ImageIDs   []string `json:"image_ids,omitempty" doc:"1 to 10 image ids (sha256:...) of the service's versions, from services.versions"`
-	AllButLive bool     `json:"all_but_live,omitempty" doc:"delete every version that can be deleted now (the live version stays). Give this or image_ids, not both"`
+	ImageIDs   []string `json:"image_ids,omitempty" doc:"1 to 10 image ids (sha256:...) of the service's versions, from services.versions. With all_but_live: every id you were shown as deletable"`
+	AllButLive bool     `json:"all_but_live,omitempty" doc:"delete every version that can be deleted now (the live version stays). With image_ids, those are what you were shown: when others can be deleted now, nothing is removed (409 versions_changed). Without image_ids, whatever can be deleted when the call arrives"`
 }
 
 // Validate implements actions.Validator.
@@ -75,8 +80,8 @@ func (in RemoveVersionsIn) Validate() error {
 	if _, _, err := splitRef(in.Service); err != nil {
 		return err
 	}
-	if (len(in.ImageIDs) == 0) == !in.AllButLive {
-		return errors.New("give either image_ids or all_but_live:true")
+	if len(in.ImageIDs) == 0 && !in.AllButLive {
+		return errors.New("give image_ids or all_but_live:true")
 	}
 	seen := map[string]bool{}
 	for _, id := range in.ImageIDs {
@@ -85,7 +90,7 @@ func (in RemoveVersionsIn) Validate() error {
 		}
 		seen[id] = true
 	}
-	if len(seen) > MaxRemoveVersions {
+	if in.AllButLive && len(seen) > maxSeenNames || !in.AllButLive && len(seen) > MaxRemoveVersions {
 		return fmt.Errorf("at most %d image ids", MaxRemoveVersions)
 	}
 	return nil
@@ -96,7 +101,7 @@ type RemovedVersionOut struct {
 	ImageID string `json:"image_id"`
 	Deploys []int  `json:"deploys"`
 	Size    *int64 `json:"size,omitempty"`
-	Outcome string `json:"outcome" doc:"removed, gone (it was already missing), removed_unrecorded (removed, but the record could not be written: its rollback may show Ready until the next cleanup) or refused (Docker kept it: a container uses it, or it has more than one tag)"`
+	Outcome string `json:"outcome" doc:"removed, gone (it was already missing), removed_unrecorded (removed, but the record could not be written: its rollback may show Ready until the next cleanup) or refused (Docker kept it: a container uses it, or it also has a name ServerDock did not give it)"`
 }
 
 // RemoveVersionsOut is the output of services.remove_versions.
@@ -116,6 +121,7 @@ type svcVersions struct {
 	sizes   map[string]int64
 	busy    bool
 	ps      planState
+	server  string // the enrolled server the service runs on; "" is this one
 }
 
 // versions reads one service's versions: indexed queries, keepSet and one image list.
@@ -130,14 +136,23 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 	}
 	var svcID int64
 	var keep int
-	var live sql.NullString
-	err = h.DB.R.QueryRowContext(ctx, `SELECT s.id, s.keep_versions, (SELECT image_id FROM deploys WHERE id = s.active_deploy_id)
-		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&svcID, &keep, &live)
+	var live, server, goingBack sql.NullString
+	var moved bool
+	err = h.DB.R.QueryRowContext(ctx, `SELECT s.id, s.keep_versions, (SELECT image_id FROM deploys WHERE id = s.active_deploy_id), p.server_name,
+		(SELECT image_id FROM deploys WHERE id = `+keptVersion("s.id")+`), EXISTS (SELECT 1 FROM app_moves m WHERE m.from_service_id = s.id AND m.state IN `+appWaits+`)
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, name).Scan(&svcID, &keep, &live, &server, &goingBack, &moved)
 	if errors.Is(err, sql.ErrNoRows) {
 		return sv, actions.NotFound("no service %s", ref)
 	}
 	if err != nil {
 		return sv, err
+	}
+	if server.String != "" {
+		// Everything below reads this server's Docker, which does not hold the app's images.
+		sv.server = server.String
+		sv.out = VersionsOut{Service: ref, KeepVersions: keep, LiveImageID: live.String, Versions: []VersionOut{},
+			Note: "This app runs on " + sv.server + ". The images kept there are not listed here, and cannot be deleted from here."}
+		return sv, nil
 	}
 	busyN, err := busyJobs(ctx, h.DB.R)
 	if err != nil {
@@ -191,7 +206,7 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 	shared := map[string][]string{}
 	srows, err := h.DB.R.QueryContext(ctx, `SELECT DISTINCT d.image_id, p.name || '/' || s.name FROM deploys d
 		JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id
-		WHERE d.service_id <> ? AND d.committed_at IS NOT NULL AND d.image_removed_at IS NULL
+		WHERE d.service_id <> ? AND d.committed_at IS NOT NULL AND d.image_removed_at IS NULL AND d.server_name IS NULL
 		AND d.image_id IN (SELECT image_id FROM deploys WHERE service_id = ? AND image_id IS NOT NULL) ORDER BY 1, 2`, svcID, svcID)
 	if err != nil {
 		return sv, err
@@ -255,6 +270,8 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 			v.State = VersionMissing
 		case isLive:
 			v.State = VersionLive
+		case g.image == goingBack.String:
+			v.State = VersionForGoingBack
 		case w != nil && w.InUse:
 			v.State = VersionInUse
 		case w != nil && containsID(w.Window, svcID):
@@ -267,8 +284,11 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 		// Same contract as deploys.list (D6): a listed version that is not live is Ready (its
 		// image is on this server; the ones marked removed are not here), the live version
 		// carries none. IfDeleted is the warning for deleting it.
-		if !isLive {
+		if !isLive && !moved {
 			v.Rollback = RollbackReady
+			if v.SchemaAhead, err = releasesAfter(ctx, h.DB.R, svcID, g.numbers[0]); err != nil {
+				return sv, err
+			}
 		}
 		v.IfDeleted = RollbackUnavailable
 		if g.pullable {
@@ -276,6 +296,8 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 		}
 		_, recorded := sv.ps.managed[g.image]
 		switch {
+		case v.State == VersionForGoingBack:
+			v.WhyNot = "Kept for going back"
 		case isLive || (w != nil && w.Live):
 			v.WhyNot = "Live versions and versions a deploy is using are never deleted"
 		case !recorded:
@@ -286,6 +308,17 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 			v.WhyNot = "Live versions and versions a deploy is using are never deleted"
 		case len(v.SharedWith) > 0:
 			v.WhyNot = "Also used by " + strings.Join(v.SharedWith, ", ") + ": delete it there, or lower that service's setting"
+		case w != nil:
+			// Another app's newest upload, which may never have been live there (so it is not in
+			// SharedWith, and not listed there): removing it here would leave its Deploy without it.
+			who, err := h.otherServices(ctx, w.Upload, svcID)
+			if err != nil {
+				return sv, err
+			}
+			if len(who) > 0 {
+				names := strings.Join(who, ", ")
+				v.WhyNot = "Also the newest upload of " + names + ", which Deploy there runs: kept until it has a newer upload"
+			}
 		}
 		v.Deletable = v.WhyNot == ""
 		sv.numbers[g.image] = g.numbers
@@ -293,6 +326,22 @@ func (h *Housekeeping) versions(ctx context.Context, ref string) (svcVersions, e
 	}
 	sv.out = out
 	return sv, nil
+}
+
+// otherServices names the services in ids, leaving out self.
+func (h *Housekeeping) otherServices(ctx context.Context, ids []int64, self int64) ([]string, error) {
+	var out []string
+	for _, id := range ids {
+		if id == self {
+			continue
+		}
+		var name string
+		if err := h.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, id).Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
+	}
+	return out, nil
 }
 
 func containsID(ids []int64, id int64) bool {
@@ -308,6 +357,9 @@ func containsID(ids []int64, id int64) bool {
 // every deletable version; an id the service does not have is NotFound, one that cannot
 // be deleted is a Conflict (nothing is removed either way).
 func (sv svcVersions) chosen(in RemoveVersionsIn) ([]VersionOut, error) {
+	if sv.server != "" {
+		return nil, actions.Conflict("%s runs on %s: its images there cannot be deleted from here", in.Service, sv.server)
+	}
 	if sv.busy {
 		return nil, actions.Conflict("%s", BusyVersionsMessage)
 	}
@@ -316,6 +368,15 @@ func (sv svcVersions) chosen(in RemoveVersionsIn) ([]VersionOut, error) {
 		for _, v := range sv.out.Versions {
 			if v.Deletable {
 				out = append(out, v)
+			}
+		}
+		if len(in.ImageIDs) > 0 {
+			ids := make([]string, len(out))
+			for i, v := range out {
+				ids[i] = v.ImageID
+			}
+			if !sameSet(ids, in.ImageIDs) {
+				return nil, actions.ConflictCode(CodeVersionsChanged, "The versions that can be deleted are not the ones you were shown: nothing was removed. Look at them again")
 			}
 		}
 		return out, nil

@@ -8,13 +8,16 @@ VERSION_STAMP := $(patsubst v%,%,$(VERSION))
 FLOOR := $(shell tr -d ' \t\r\n' < build/FLOOR)
 LDFLAGS := -s -w -X main.version=$(VERSION_STAMP) -X main.floor=$(FLOOR)
 DIST ?= dist
+comma := ,
 GOVULNCHECK_VERSION := v1.10.0
 
-.PHONY: build test lint vuln fmt bench openapi web dev web-types e2e screens release-build release-manifest release-install-script release-verify
+.PHONY: build test lint vuln fmt bench guard-bench guard-load openapi web dev web-types e2e release-build release-manifest release-install-script release-verify
 # build embeds the real app when web/build exists (run `make web` first); without
 # it the binary has the placeholder page and `serverdock version` says ui=placeholder.
+# The other tags are Caddy's own release tags: its certificate library then links no Badger, MySQL or PostgreSQL
+# driver, which ServerDock never opens (ADR 0036: 1.9 MB less, gzip -9).
 build:
-	CGO_ENABLED=0 go build $(if $(wildcard web/build/index.html),-tags spa) -trimpath -ldflags "$(LDFLAGS)" -o bin/serverdock ./cmd/serverdock
+	CGO_ENABLED=0 go build -tags $(if $(wildcard web/build/index.html),spa$(comma))nobadger,nomysql,nopgx -trimpath -ldflags "$(LDFLAGS)" -o bin/serverdock ./cmd/serverdock
 	@bin/serverdock version
 
 test:
@@ -35,6 +38,18 @@ fmt:
 bench:
 	bench/run.sh
 
+# The CPU gates of the app protection, with a count below what the limits allow.
+guard-bench:
+	go test -run '^$$' -bench 'Benchmark(GuardOff|GuardOn|GuardTenRules|GuardFull|GuardFullBanTable|RequestIDOnly)$$' -benchtime=50000x ./internal/agent/proxy
+	go test -run '^$$' -bench '^BenchmarkGuardHeap$$' -benchtime=3x ./internal/agent/proxy
+
+# The load test of the app protection (plan 0040): one process per phase, so that the
+# memory of "off" can be taken from the others. Takes about five minutes.
+guard-load:
+	@for phase in off core full blocked; do \
+		SERVERDOCK_GUARD_LOAD=$$phase go test -tags testhooks -count=1 -run '^TestGuardLoad$$' -v ./internal/agent/proxy | grep -E 'phase |FAIL|guard_load_test|^ok' || exit 1; \
+	done
+
 # Regenerate docs/api/openapi.json (the golden file TestOpenAPIGolden compares against).
 openapi:
 	go test ./internal/api -run TestOpenAPIGolden -update
@@ -52,17 +67,9 @@ web-types:
 	cd web && npm run types
 
 # Playwright + axe against bin/serverdock (run `make web build` first; first time:
-# cd web && npx playwright install chromium webkit).
+# cd web && npx playwright install chromium webkit firefox).
 e2e:
 	cd web && npx playwright test
-
-# Preview the website's screenshots (plan 0014): builds the web UI and the binary, then runs the capture
-# into a scratch folder (SCREENS_OUT, default /tmp/serverdock-screens), never into site/public/screens/.
-# Local captures differ from CI in fonts and rendering: only the CI artifact `site-screens` may be committed.
-SCREENS_OUT ?= /tmp/serverdock-screens
-screens: web build
-	cd web && npx playwright install chromium && SCREENS_OUT=$(SCREENS_OUT) npm run screens
-	@echo "preview written to $(SCREENS_OUT); commit only the CI artifact (see CONTRIBUTING.md, Refresh screenshots)"
 
 # The release targets need VERSION on the command line (make release-build VERSION=0.1.0 or 0.1.0-rc.1).
 # A value from git describe (a commit, "-dirty") is never a release version.

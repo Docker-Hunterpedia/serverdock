@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/Docker-Hunterpedia/serverdock/internal/autoupdate"
@@ -15,7 +16,9 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
@@ -51,6 +54,14 @@ type PortLister interface {
 
 // ServiceDeps are what the service actions need.
 type ServiceDeps struct {
+	// Audit takes the rows about a move itself (RecordMove). Nil: none.
+	Audit audit.Appender
+	// PreviewKit, when set, is filled for previews (plan 0045).
+	PreviewKit *PreviewKit
+	// TemplateResets says which variables a copy of a template's project starts over with,
+	// by service (plan 0044): what a claim of the first account had written. May be nil.
+	TemplateResets func(template string) map[string]map[string]string
+
 	DB     *store.Store
 	Routes *Routes
 	// Boot opens Routes' boot gate when it is still closed (network_ensure, then
@@ -89,10 +100,18 @@ type ServiceDeps struct {
 	// Containers lists this install's containers (*agentops.Client): the overlap rule
 	// counts every container's bind sources. Nil refuses a bind entry (no answer, no save).
 	Containers ContainerLister
+	// Images looks for a built image before it is deployed again. Nil: the deploy's own
+	// pull stage finds out.
+	Images ImageLooker
 	// Host gives the Docker host's totals (*Engine) for services.set_resources, which
 	// refuses a memory or CPU limit above them. Nil: a limit cannot be saved (503); a
 	// request that clears the limits needs nothing.
 	Host HostFactsSource
+	// Hooks are plan 0042's data hooks (nil: none).
+	Hooks *DataHooks
+	// ResyncApp asks for the resync of one app on its server ("" : this one), so that what
+	// should run is started and what should not is removed (plan 0046). Nil in tests.
+	ResyncApp func(server string, service int64)
 	// Jobs queues deploys (services.deploy, services.create with deploy:true) and
 	// cancels them (deploys.cancel): *jobs.Scheduler. Nil means deploys are not
 	// available: those actions answer 503.
@@ -102,6 +121,8 @@ type ServiceDeps struct {
 	// DomainStore turns the domain actions on (plan 0006). Routes must have its domain
 	// part set (Routes.SetDomains); with either missing they answer "not available".
 	DomainStore *domainstore.Store
+	// DNS is the DNS provider side of the domain actions (plan 0041); nil does nothing.
+	DNS *DNS
 	// PanelAddrs returns the addresses the panel is reachable on, for the
 	// exposure check. It is called only when the cache is refreshed.
 	PanelAddrs func() []netip.Addr
@@ -114,6 +135,8 @@ type ServiceDeps struct {
 	// ResolveAlert ends an open alert by key at once (plan 0027, D12: a certificate's expiry
 	// alert when it is deleted or its last domain leaves). Nil: the daily check does it.
 	ResolveAlert func(key string)
+	// Cron runs the scheduled jobs (plan 0037). Nil: they can be saved but do not run here.
+	Cron *Cron
 	// Gate is the queue-time look at an enrolled server (*Resolver.Check): a deploy, restart or
 	// delete of a service on a server that is offline, revoked, pending, too old, changed or
 	// still being checked answers 409 with the reason. Nil: a service on another server is refused.
@@ -153,9 +176,11 @@ type exposureCache struct {
 
 // ProjectOut is one entry of projects.list.
 type ProjectOut struct {
-	Name      string `json:"name"`
-	Services  int    `json:"services"`
-	CreatedAt string `json:"created_at"`
+	Name          string `json:"name"`
+	Environment   string `json:"environment" doc:"production, or the name of the environment this project is"`
+	EnvironmentOf string `json:"environment_of" doc:"the production project this is an environment of; empty for production"`
+	Services      int    `json:"services"`
+	CreatedAt     string `json:"created_at"`
 }
 
 // ProjectsOut is the output of projects.list.
@@ -166,7 +191,7 @@ type ProjectsOut struct {
 // HealthIn is the health check of a service, in a request. Every field is
 // optional: create fills in defaults, update keeps what it is not given.
 type HealthIn struct {
-	Kind     string  `json:"kind,omitempty" doc:"http, tcp or running (default: tcp with a container port, running without)"`
+	Kind     string  `json:"kind,omitempty" doc:"http, tcp, running or container (Docker's own health check); default: tcp with a container port, running without"`
 	Path     *string `json:"path,omitempty" doc:"http only: starts with /, at most 256 bytes"`
 	TimeoutS *int    `json:"timeout_s,omitempty" doc:"5 to 600, default 60"`
 	Passes   *int    `json:"passes,omitempty" doc:"consecutive passes, 1 to 10, default 3"`
@@ -194,6 +219,8 @@ type ServiceOut struct {
 	Service       string    `json:"service" doc:"<project>/<service>: the name every service action takes"`
 	Project       string    `json:"project"`
 	Name          string    `json:"name"`
+	Environment   string    `json:"environment" doc:"production, or the name of the environment its project is"`
+	EnvironmentOf string    `json:"environment_of" doc:"the production project its project is an environment of; empty for production"`
 	ImageRef      string    `json:"image_ref" doc:"the image the next deploy uses"`
 	ContainerPort *int      `json:"container_port" doc:"the port the app listens on; null for a worker"`
 	PublicPort    *int      `json:"public_port" doc:"the host port the proxy serves; null when not exposed"`
@@ -202,16 +229,32 @@ type ServiceOut struct {
 	DrainS        int       `json:"drain_s"`
 	StopGraceS    int       `json:"stop_grace_s"`
 	KeepVersions  int       `json:"keep_versions" doc:"how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)"`
-	// State is what the control plane sees now: not_deployed, running, restarting,
+	// State is what the control plane sees now: not_deployed, moved, running, restarting,
 	// exited, missing, or unknown (the events stream is down, or the first resync
 	// has not finished).
-	State          string         `json:"state" doc:"not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished)"`
+	State string `json:"state" doc:"not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone"`
+	// Static is set for a static site: it has no container.
+	Static         *StaticSpec    `json:"static,omitempty" doc:"set for a static site: the folder it publishes and whether unknown paths get index.html"`
 	ActiveDeploy   *int           `json:"active_deploy" doc:"the number of the live deploy, if any"`
 	LastDeploy     *LastDeployOut `json:"last_deploy" doc:"the newest deploy of any kind and result; null when the service was never deployed"`
 	NeedsAttention string         `json:"needs_attention,omitempty"`
 	// EnvLost: the variables were deleted with a lost master key (admin reset
 	// --forget-app-secrets); deploying is refused until they are saved again.
-	EnvLost bool `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
+	EnvLost     bool            `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
+	RestoreHeld bool            `json:"restore_held,omitempty" doc:"ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand"`
+	MoveID      int64           `json:"move_id,omitempty" doc:"set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list"`
+	MoveLeft    string          `json:"move_left,omitempty" doc:"set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again"`
+	RefusedPush *RefusedPushOut `json:"refused_push,omitempty" doc:"a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live"`
+	// DatabaseOpen stands beside NeedsAttention, not in it.
+	DatabaseOpen bool `json:"database_open,omitempty" doc:"the database accepted a wrong password over the network: its own access rules let anyone in"`
+	// DatabaseUnchecked is set until a recorded database answered the check.
+	DatabaseUnchecked bool `json:"database_unchecked,omitempty" doc:"whether the database refuses a wrong password could not be checked yet"`
+	// FilesLost is the same for the config files (plan 0038).
+	FilesLost bool `json:"files_lost,omitempty" doc:"the service's config files were lost with the master key; save them again before deploying"`
+	// Database: made by databases.create, so it is not promoted.
+	Database bool `json:"database,omitempty" doc:"the service is a database that ServerDock manages (databases.list)"`
+	// Engine of such a database.
+	DatabaseEngine string `json:"database_engine,omitempty" doc:"the engine of such a database, as databases.list names it"`
 	// DNSName is the name the project's other services reach this one at (its service
 	// name: the alias on the project's network). A service gets it at its next deploy.
 	DNSName string `json:"dns_name,omitempty" doc:"the name other services of the project reach this one at: its service name. It starts to answer at the service's next deploy; during a blue-green deploy it also answers from the new version until the old one stops"`
@@ -223,17 +266,27 @@ type ServiceOut struct {
 	DetachedVolumes []DetachedVolumeOut `json:"detached_volumes,omitempty" doc:"named volumes that were removed from the service and whose data is kept; a delete with delete_volumes removes them too (services.get only)"`
 	// EffectiveStrategy is what the next deploy would run with; it differs from
 	// strategy when a writable volume forces stop_first.
-	EffectiveStrategy string `json:"effective_strategy,omitempty" doc:"blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)"`
+	EffectiveStrategy string           `json:"effective_strategy,omitempty" doc:"blue_green or stop_first: what the next deploy runs with (a writable volume forces stop_first)"`
+	ContainersWanted  int              `json:"containers_wanted,omitempty" doc:"how many containers the live version has, when it has several and their state is known"`
+	ContainersRunning *int             `json:"containers_running,omitempty" doc:"how many of them run now: 2 of 3 running"`
+	Instances         []InstanceStatus `json:"instances,omitempty" doc:"each container of the live version, when it has several"`
+	RestartEstimateS  int              `json:"restart_estimate_s,omitempty" doc:"about how many seconds a restart of several containers takes, one at a time"`
+	Restart           *RestartStatus   `json:"restart,omitempty" doc:"set while a restart of several containers runs"`
+	LastRestart       *LastRestart     `json:"last_restart,omitempty" doc:"services.get only: how the last restart ended; left out while one is queued or runs, and when there was none"`
+	Replicas          int              `json:"replicas,omitempty" doc:"the saved copies of the web process; left out when it is 1"`
+	Processes         []Process        `json:"processes,omitempty" doc:"the saved extra processes; left out when there are none"`
 	// PendingChanges names what was changed since the live deploy and applies at the
 	// next deploy: environment, storage, memory, cpus, no_new_privileges. Empty when
 	// nothing is live.
-	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, storage, memory, cpus, no_new_privileges"`
+	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options"`
 	// The limits as saved (the next deploy uses them; 0 is no limit) and the OOM entry.
 	MemoryMB        int  `json:"memory_mb,omitempty" doc:"the memory limit the next deploy uses, in MB; absent when there is none"`
 	CPUsMilli       int  `json:"cpus_milli,omitempty" doc:"the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none"`
 	NoNewPrivileges bool `json:"no_new_privileges,omitempty" doc:"the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with"`
 	// Command is the argv the next deploy runs (plan 0008), unexpanded; absent: the image's own.
 	Command []string `json:"command,omitempty" doc:"the argv the next deploy runs instead of the image's own command; $(NAME) names one of the service's variables and is filled in at container create (the value is never shown)"`
+	// Run is the run options the next deploy uses (plan 0044); absent: the image's own.
+	Run *RunOptions `json:"run,omitempty"`
 	// LastOOMAt is when a process of the service last ran out of memory (the events
 	// stream saw it; at most one write a minute). An out-of-memory event during a gap in
 	// the stream is missed.
@@ -260,9 +313,14 @@ type ServiceOut struct {
 	AutoUpdate *AutoUpdateOut `json:"auto_update,omitempty" doc:"the auto-update policy: whether the service can have one (available, why_not), its level, window, pause, the update found and the last result"`
 	// Git is the service's git source (plan 0007): set when it builds from a
 	// repository instead of deploying an image. services.get only.
-	Git       *GitSourceOut `json:"git,omitempty" doc:"set when the service builds from a git repository (services.get only)"`
-	CreatedAt string        `json:"created_at"`
-	UpdatedAt string        `json:"updated_at"`
+	// Plan 0037. The rest of the site rules is services.site's.
+	Maintenance  bool           `json:"maintenance,omitempty" doc:"maintenance mode is on: visitors see the maintenance page"`
+	Protected    bool           `json:"protected,omitempty" doc:"visitors must sign in to open the app"`
+	BeforeDeploy *DeployCommand `json:"before_deploy,omitempty" doc:"the command that runs in the new version before it takes traffic; when it fails the deploy stops"`
+	AfterDeploy  *DeployCommand `json:"after_deploy,omitempty" doc:"the command that runs once the new version is live; when it fails the version stays and you get an alert"`
+	Git          *GitSourceOut  `json:"git,omitempty" doc:"set when the service builds from a git repository (services.get only)"`
+	CreatedAt    string         `json:"created_at"`
+	UpdatedAt    string         `json:"updated_at"`
 }
 
 // OOMOut is the out-of-memory entry of a service. It makes no claim that the
@@ -346,6 +404,21 @@ type ServiceRefIn struct {
 // Validate implements actions.Validator.
 func (in ServiceRefIn) Validate() error { _, _, err := splitRef(in.Service); return err }
 
+// RedeployIn is the input of services.redeploy.
+type RedeployIn struct {
+	Service string `json:"service" doc:"<project>/<service>"`
+	Deploy  int    `json:"deploy,omitempty" doc:"the number of the live deploy you saw; when another version runs now, nothing is deployed (409 live_changed). Without it, whatever runs when the call arrives is deployed again"`
+}
+
+// Validate implements actions.Validator.
+func (in RedeployIn) Validate() error {
+	if in.Deploy < 0 {
+		return errors.New("deploy is a deploy's number")
+	}
+	_, _, err := splitRef(in.Service)
+	return err
+}
+
 // splitRef parses "<project>/<service>".
 func splitRef(s string) (project, service string, err error) {
 	p, sv, ok := strings.Cut(s, "/")
@@ -374,7 +447,7 @@ type ServiceCreateIn struct {
 	StopGraceS    *int      `json:"stop_grace_s,omitempty" doc:"0 to 300, default 10"`
 	KeepVersions  *int      `json:"keep_versions,omitempty" doc:"1 to 10, default 10: how many older versions (images) cleanup keeps for rollback besides the live one"`
 	Deploy        bool      `json:"deploy,omitempty" doc:"true queues the service's first deploy right after it is created"`
-	Server        string    `json:"server,omitempty" doc:"the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. Only image services can run on another server"`
+	Server        string    `json:"server,omitempty" doc:"the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. A static site and a public port are for this server only; an image built here is sent to that server, whose agent has to be new enough"`
 	Domain        string    `json:"domain,omitempty" doc:"a domain to add with the service (automatic certificate); needs a container port. One transaction and one proxy configuration load"`
 	// Env are the service's first variables, saved with the service as env version 1
 	// in one transaction (no half-created service). The values are secrets as far as
@@ -384,6 +457,10 @@ type ServiceCreateIn struct {
 	// deploying image_ref, which must then be empty. With deploy:true the first build
 	// is queued; it deploys when it succeeds.
 	Git *GitSourceIn `json:"git,omitempty" doc:"build the service from a Dockerfile in this git repository instead of deploying an image (image_ref must then be empty); with deploy:true the first build is queued"`
+	// Upload makes a service that has neither yet: "serverdock up" brings its first image.
+	Upload bool `json:"upload,omitempty" doc:"make a service without an image or a repository; its first image comes from serverdock up (image_ref, git, server and deploy must then be empty)"`
+	// StaticCreate is track 43-C's (static.go).
+	StaticCreate
 }
 
 // Validate implements actions.Validator. It checks everything that does not
@@ -398,6 +475,9 @@ func (in ServiceCreateIn) Validate() error {
 	if err := policy.ValidateName(in.Name); err != nil {
 		return fmt.Errorf("name: %w", err)
 	}
+	if in.Upload && (in.ImageRef != "" || in.Git != nil || in.Server != "" || in.Deploy || in.staticSpec() != nil) {
+		return errors.New("upload: give no image_ref, git, server, static or deploy: serverdock up brings the first version")
+	}
 	if in.Git != nil {
 		if in.ImageRef != "" {
 			return errors.New("image_ref: leave it empty for a service that builds from git")
@@ -410,15 +490,32 @@ func (in ServiceCreateIn) Validate() error {
 			// (services.set_git_source): the repository's Dockerfile can read it.
 			return errors.New("git: attach a stored git token with services.set_git_source (it needs fresh two-factor confirmation)")
 		}
-	} else if _, err := policy.ParseRef(in.ImageRef); err != nil {
+		if in.Git.StatusCredential != "" || in.Git.statusProvider() != "" {
+			return errors.New("git: set up commit statuses with services.set_git_source (it needs fresh two-factor confirmation)")
+		}
+	} else if _, err := policy.ParseRef(in.ImageRef); err != nil && !in.Upload {
 		return fmt.Errorf("image_ref: %w", err)
 	}
 	if _, err := in.settings(); err != nil {
 		return err
 	}
+	if spec := in.staticSpec(); spec != nil {
+		if err := spec.valid(); err != nil {
+			return err
+		}
+		if in.ContainerPort != nil {
+			return errors.New("container_port: a static site has no container")
+		}
+		if in.Server != "" {
+			return errors.New("server: a static site runs on this server only")
+		}
+	}
 	if in.Domain != "" {
-		if in.ContainerPort == nil {
+		if in.ContainerPort == nil && in.staticSpec() == nil {
 			return errors.New("domain: a domain needs a container port")
+		}
+		if strings.HasPrefix(strings.TrimSpace(in.Domain), "*.") {
+			return errors.New("domain: a wildcard cannot be given here; create the service, then add the name on its Domains page")
 		}
 		if _, err := domains.ParseName(in.Domain); err != nil {
 			return errors.New("domain: the domain name isn't valid")
@@ -457,7 +554,7 @@ func (in ServiceCreateIn) settings() (svcSettings, error) {
 			return s, err
 		}
 	}
-	if in.PublicPort != nil && in.ContainerPort == nil {
+	if in.PublicPort != nil && in.ContainerPort == nil && in.staticSpec() == nil {
 		return s, errors.New("public_port needs a container_port: say which port the app listens on")
 	}
 	base := HealthOut{Kind: "running", TimeoutS: 60, Passes: 3}
@@ -547,12 +644,12 @@ func mergeHealth(base HealthOut, in *HealthIn, hasPort bool) (HealthOut, error) 
 		if h.Path != "" {
 			return h, errors.New("health.path is for the http kind only")
 		}
-	case "running":
+	case "running", HealthContainer:
 		if h.Path != "" {
 			return h, errors.New("health.path is for the http kind only")
 		}
 	default:
-		return h, errors.New("health.kind must be http, tcp or running")
+		return h, errors.New("health.kind must be http, tcp, running or container")
 	}
 	if err := policy.ValidateHealthTimeoutS(h.TimeoutS); err != nil {
 		return h, err
@@ -611,8 +708,8 @@ func (in ServiceUpdateIn) Validate() error {
 		}
 	}
 	if h := in.Health; h != nil {
-		if h.Kind != "" && h.Kind != "http" && h.Kind != "tcp" && h.Kind != "running" {
-			return errors.New("health.kind must be http, tcp or running")
+		if h.Kind != "" && h.Kind != "http" && h.Kind != "tcp" && h.Kind != "running" && h.Kind != HealthContainer {
+			return errors.New("health.kind must be http, tcp, running or container")
 		}
 		if h.Path != nil && *h.Path != "" {
 			if err := policy.ValidateHealthPath(*h.Path); err != nil {
@@ -673,7 +770,7 @@ func (in PublicPortIn) Validate() error {
 
 // RegisterServiceActions registers the step 7 actions. It panics on a missing
 // database or Routes (a wiring bug fails at start).
-func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
+func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnvironment {
 	if deps.DB == nil || deps.Routes == nil {
 		panic("deploy: RegisterServiceActions needs a database and Routes")
 	}
@@ -684,6 +781,13 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		deps.Log = slog.New(slog.DiscardHandler)
 	}
 	d := &svcDeps{ServiceDeps: deps, exp: exposureCache{sem: make(chan struct{}, 1)}}
+	if deps.PreviewKit != nil {
+		deps.PreviewKit.d = d
+	}
+	r.SetGuard(d.heldGuard) // an adoption's services (plan 0044)
+	registerConfirmRestored(r, d)
+	r.SetGuard(d.moveGuard) // plan 0046 A
+	registerMoveActions(r, d)
 	refTarget := func(in ServiceRefIn) string { return in.Service }
 
 	actions.Register(r, actions.Def[actions.None, ProjectsOut]{
@@ -704,10 +808,18 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 			if err != nil {
 				return ServiceOut{}, err
 			}
-			return d.out(ctx, row)
+			o, err := d.out(ctx, row)
+			if err != nil || o.Restart != nil {
+				return o, err
+			}
+			o.LastRestart, err = d.lastRestart(ctx, row.id)
+			return o, err
 		},
 	})
 	d.registerAutoUpdate(r)
+	registerInvestigate(r, d)
+	registerPromoteActions(r, d)
+	registerEnvironmentActions(r, d)
 	actions.Register(r, actions.Def[ServiceCreateIn, ServiceChangeOut]{
 		Name: "services.create", Summary: "Create a service from an image (creates the project if it is new). With deploy:true it also queues the first deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: ServiceCreateIn.target,
@@ -737,6 +849,16 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		},
 	})
 	registerSetCommand(r, d)
+	registerSetRunOptions(r, d)
+	registerProcessActions(r, d)
+	registerStaticActions(r, d)
+	registerPortActions(r, d)
+	registerDatabaseAccess(r, d)
+	registerDeployCommandActions(r, d)
+	registerFileActions(r, d)
+	registerSiteActions(r, d)
+	registerCronActions(r, d)
+	registerOneOffActions(r, d)
 	actions.Register(r, actions.Def[ServiceSourceIn, ServiceChangeOut]{
 		Name: "services.set_source", Summary: "Change which image repository or registry a service deploys. Takes effect at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in ServiceSourceIn) string { return in.Service },
@@ -774,6 +896,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ExposureOut, error) { return d.exposure(ctx) },
 	})
+	return d.createEnvironment
 }
 
 // ---- reading ----
@@ -784,7 +907,15 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	ld.number, ld.kind, ld.status, ld.reason_code, ld.app_safe, json_extract(ld.snapshot_json, '$.image_ref'), ld.created_at, ld.finished_at,
 	d.snapshot_json, s.env_lost, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.env_version_id, ev.version,
 	s.last_oom_at, (SELECT MAX(x.finished_at) FROM deploys x WHERE x.service_id = s.id AND x.status = 'succeeded'),
-	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name`
+	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
+	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id),
+	s.file_version_id, s.files_lost, COALESCE((SELECT engine FROM databases db WHERE db.service_id = s.id), ''),
+	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, s.database_open, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id AND db.open_unchecked), s.run_json, ` + instancesColumn + `,
+	EXISTS(SELECT 1 FROM app_moves m WHERE m.from_service_id = s.id AND m.state IN ` + appWaits + `), s.restore_hold,
+	(SELECT COALESCE(m.to_server, '') FROM app_moves m WHERE m.to_service_id = s.id AND m.state = 'failed' AND m.reason_code IS NOT 'restored' LIMIT 1),
+	s.refused_push_at, s.refused_push_commit, s.refused_push_reason,
+	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state = 'switched' AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
+		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1)`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -822,10 +953,37 @@ type svcRow struct {
 	oomSnap              sql.NullString
 	// command is services.command_json (plan 0008).
 	command sql.NullString
+	// Plan 0043.
+	replicas          int
+	processes, static sql.NullString
+	run               sql.NullString // services.run_json (plan 0044)
+	instances         sql.NullString // instancesColumn
 	// keepVersions is services.keep_versions (plan 0019).
 	keepVersions int
 	// server is projects.server_name: null when the service runs on this server.
 	server sql.NullString
+	// Plan 0037: maintenance mode, the commands around a deploy, how many logins protect the app.
+	maintenance               bool
+	maintenanceMsg            string
+	beforeDeploy, afterDeploy sql.NullString
+	logins                    int
+	// Plan 0038: the config files.
+	fileID       sql.NullInt64
+	filesLost    bool
+	database     bool
+	engine       string
+	databaseOpen bool // services.database_open (plan 0042)
+	unchecked    bool // databases.open_unchecked (plan 0044)
+	// Plan 0039: the project's environment.
+	environment, environmentOf string
+	// Plan 0046: the app was moved and is kept for the way back; a restore holds it.
+	moved, restoreHeld bool
+	// leftOn is set for the new app of a failed move: its server, "" is this one.
+	leftOn sql.NullString
+	// A push that started nothing (refusedpush.go).
+	refusedAt, refusedCommit, refusedReason sql.NullString
+	// moveID is the move that says why the app is moved, left behind or restored.
+	moveID sql.NullInt64
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -839,12 +997,18 @@ type rowScanner interface{ Scan(dest ...any) error }
 
 func scanService(s rowScanner) (svcRow, error) {
 	var r svcRow
-	var lost, nnp int
+	var lost, nnp, maint int
 	err := s.Scan(&r.id, &r.project, &r.name, &r.imageRef, &r.containerPort, &r.publicPort, &r.healthKind, &r.healthPath,
 		&r.timeoutS, &r.passes, &r.strategy, &r.drainS, &r.graceS, &r.activeDeploy, &r.activeNumber, &r.activeIP, &r.attention, &r.created, &r.updated,
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
-		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server)
-	r.envLost, r.nnp = lost == 1, nnp == 1
+		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
+		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.engine,
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.refusedAt, &r.refusedCommit, &r.refusedReason, &r.moveID)
+	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
+	r.database = r.engine != ""
+	if r.database { // plan 0042: the older ones too
+		r.timeoutS = max(r.timeoutS, databaseHealthTimeoutS)
+	}
 	return r, err
 }
 
@@ -925,8 +1089,20 @@ type DetachedVolumeOut struct {
 // frozenOf is the service's configuration as its row (and its mounts) say, with no
 // further query.
 func frozenOf(r svcRow, mounts []SnapMount) frozen {
-	return frozen{envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
-		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command)}
+	// Like the command, what cannot be read is shown as not set; a deploy refuses it.
+	var processes []Process
+	var static *StaticSpec
+	if r.processes.Valid {
+		_ = json.Unmarshal([]byte(r.processes.String), &processes)
+	}
+	if r.static.Valid {
+		_ = json.Unmarshal([]byte(r.static.String), &static)
+	}
+	run, _ := parseRunOptions(r.run)
+	return frozen{run: run, replicas: r.replicas, processes: processes, static: static, envID: r.envID.Int64, envNumber: int(r.envNumber.Int64), lost: r.envLost, mounts: mounts,
+		memoryMB: int(r.memoryMB.Int64), cpusMilli: int(r.cpusMilli.Int64), nnp: r.nnp, command: commandOf(r.command),
+		before: storedDeployCommand(r.beforeDeploy), after: storedDeployCommand(r.afterDeploy),
+		fileID: r.fileID.Int64, filesLost: r.filesLost}
 }
 
 // outWith is out with the service's mounts already read (services.list reads them
@@ -934,6 +1110,7 @@ func frozenOf(r svcRow, mounts []SnapMount) frozen {
 func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) ServiceOut {
 	o := ServiceOut{
 		Service: r.project + "/" + r.name, Project: r.project, Name: r.name, ImageRef: r.imageRef,
+		Environment: r.environment, EnvironmentOf: r.environmentOf,
 		ContainerPort: intPtr(r.containerPort), PublicPort: intPtr(r.publicPort),
 		Health:   HealthOut{Kind: r.healthKind, Path: r.healthPath.String, TimeoutS: r.timeoutS, Passes: r.passes},
 		Strategy: r.strategy, DrainS: r.drainS, StopGraceS: r.graceS, KeepVersions: r.keepVersions,
@@ -945,21 +1122,48 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.State, o.LastKnownState, o.StateAgeS = d.remoteState(ctx, r)
 	} else {
 		o.State = d.state(r)
+		// Another reason stays as it is: the state says "missing" whatever the reason says.
+		if o.NeedsAttention == "" && r.static.Valid && d.Routes.State().FilesGone(r.id) {
+			o.NeedsAttention = AttentionSiteMissing
+		}
 	}
+	d.fillInstances(ctx, &o, r)
 	if r.server.Valid {
 		o.Server = r.server.String
 		o.Metrics = "not_available"
 		o.ServerStatus = d.serverStatus(r.server.String)
 	}
-	o.EnvLost = r.envLost
+	o.EnvLost, o.FilesLost, o.Database = r.envLost, r.filesLost, r.database
+	o.DatabaseEngine = r.engine
+	o.RestoreHeld = r.restoreHeld
+	if r.refusedAt.Valid {
+		o.RefusedPush = &RefusedPushOut{At: r.refusedAt.String, Commit: r.refusedCommit.String, Reason: r.refusedReason.String}
+	}
+	o.MoveID = r.moveID.Int64
+	if r.leftOn.Valid {
+		o.MoveLeft = "from a move that failed, will be removed"
+		if r.leftOn.String != "" {
+			o.MoveLeft += " when " + agent.CleanText(r.leftOn.String, 64) + " is back"
+		}
+	}
+	// Before the first deploy there is nothing to check.
+	o.DatabaseOpen, o.DatabaseUnchecked = r.databaseOpen, r.unchecked && r.activeDeploy.Valid
 	o.Volumes = volumesOf(mounts)
 	o.DNSName = r.name
 	o.EffectiveStrategy = r.strategy
 	f := frozenOf(r, mounts)
 	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
-	o.PendingChanges = pendingChanges(f, r.activeSnap)
+	o.PendingChanges = pendingChanges(d.asTheFileSays(ctx, r.id, f, r.activeSnap), r.activeSnap)
 	o.MemoryMB, o.CPUsMilli, o.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
+	if f.replicas > 1 {
+		o.Replicas = f.replicas
+	}
+	o.Processes = f.processes
+	o.Static = f.static
 	o.Command = f.command
+	o.Run = f.run
+	o.Maintenance, o.Protected = r.maintenance, r.logins > 0
+	o.BeforeDeploy, o.AfterDeploy = f.before, f.after
 	if r.lastOOM.Valid {
 		o.LastOOMAt = r.lastOOM.String
 		if at, ok := OOMEntry(r.lastOOM.String, r.lastOK.String, d.Now()); ok {
@@ -1016,6 +1220,9 @@ func pendingChanges(f frozen, active sql.NullString) []string {
 	if f.envID != snap.EnvVersionID {
 		out = append(out, "environment")
 	}
+	if f.fileID != snap.FileVersionID {
+		out = append(out, "files")
+	}
 	same := len(f.mounts) == len(snap.Mounts)
 	for i := 0; same && i < len(f.mounts); i++ {
 		same = f.mounts[i] == snap.Mounts[i]
@@ -1035,6 +1242,18 @@ func pendingChanges(f frozen, active sql.NullString) []string {
 	if !slices.Equal(f.command, snap.Command) {
 		out = append(out, "command")
 	}
+	if !f.run.equal(snap.Run) {
+		out = append(out, "run_options")
+	}
+	if max(f.replicas, 1) != max(snap.Replicas, 1) {
+		out = append(out, "copies")
+	}
+	if !slices.EqualFunc(f.processes, snap.Processes, Process.equal) {
+		out = append(out, "processes")
+	}
+	if !f.static.equal(snap.Static) {
+		out = append(out, "static")
+	}
 	return out
 }
 
@@ -1048,11 +1267,46 @@ func SharesPanelAddressMessage(port int) string {
 		"Once domains arrive, give the panel and your apps their own names.", port)
 }
 
+// fillInstances lists the containers of a live version that has several, and counts the ones
+// that run. It needs a state that was read now: for unknown there is nothing to count.
+func (d *svcDeps) fillInstances(ctx context.Context, o *ServiceOut, r svcRow) {
+	wanted := parseInstances(r.instances.String)
+	if len(wanted) < 2 || o.State == ServiceUnknown || !r.activeDeploy.Valid {
+		return
+	}
+	routes := d.Routes
+	if r.server.Valid {
+		if routes = d.Servers.View(ctx, r.server.String).Routes; routes == nil {
+			return
+		}
+	}
+	o.Instances = instanceStatuses(routes.State().snapshot(), r.id, r.activeDeploy.Int64, wanted)
+	if at, ok := routes.restartOf(r.id); ok {
+		o.Restart = &RestartStatus{Container: at.container, Of: at.of}
+		for i, w := range wanted {
+			if w.ip == at.resting {
+				o.Instances[i].Visitors = VisitorsResting
+			}
+		}
+	}
+	running := runningCount(o.Instances)
+	o.ContainersWanted, o.ContainersRunning = len(wanted), &running
+	o.RestartEstimateS = restartEstimate(ctx, d.DB.R, r.id, wanted, o.DrainS)
+}
+
+// notRunning is the state of a service without a live version.
+func notRunning(r svcRow) string {
+	if r.moved {
+		return "moved"
+	}
+	return "not_deployed"
+}
+
 // state is the service's state as the control plane sees it: from the state map
 // (a container of this service and its live deploy at the deploy's address).
 func (d *svcDeps) state(r svcRow) string {
 	if !r.activeDeploy.Valid {
-		return "not_deployed"
+		return notRunning(r)
 	}
 	if d.StreamUp != nil && !d.StreamUp() {
 		return ServiceUnknown
@@ -1066,7 +1320,7 @@ func (d *svcDeps) state(r svcRow) string {
 // sync; none when the server has not synced since the start). It never shows this server's map.
 func (d *svcDeps) remoteState(ctx context.Context, r svcRow) (state, last string, ageS *int64) {
 	if !r.activeDeploy.Valid {
-		return "not_deployed", "", nil
+		return notRunning(r), "", nil
 	}
 	if d.Servers == nil {
 		return ServiceUnknown, "", nil
@@ -1093,6 +1347,20 @@ func stateFromMap(routes *Routes, r svcRow) string {
 	if !routes.Ready() || routes.State().Unknown(r.id) {
 		return ServiceUnknown
 	}
+	if r.static.Valid { // no container: the files are there, or the resync said they are not
+		switch {
+		case !r.activeDeploy.Valid:
+			return ServiceMissing
+		case routes.State().FilesGone(r.id):
+			return ServiceMissing
+		case routes.State().FilesUnseen(r.id):
+			return ServiceUnknown
+		}
+		return ServicePublished
+	}
+	if wanted := parseInstances(r.instances.String); len(wanted) > 1 {
+		return overallState(instanceStatuses(routes.State().snapshot(), r.id, r.activeDeploy.Int64, wanted))
+	}
 	seen := false
 	for _, c := range routes.State().snapshot() {
 		if c.Service != r.id || c.Deploy != r.activeDeploy.Int64 {
@@ -1115,8 +1383,8 @@ func stateFromMap(routes *Routes, r svcRow) string {
 }
 
 func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
-	rs, err := d.DB.R.QueryContext(ctx, `SELECT p.name, p.created_at, (SELECT COUNT(*) FROM services s WHERE s.project_id = p.id)
-		FROM projects p ORDER BY p.name`)
+	rs, err := d.DB.R.QueryContext(ctx, `SELECT p.name, p.environment, COALESCE(p.environment_of, ''), p.created_at,
+		(SELECT COUNT(*) FROM services s WHERE s.project_id = p.id) FROM projects p ORDER BY p.name`)
 	if err != nil {
 		return ProjectsOut{}, err
 	}
@@ -1124,7 +1392,7 @@ func (d *svcDeps) projects(ctx context.Context) (ProjectsOut, error) {
 	out := ProjectsOut{Projects: []ProjectOut{}}
 	for rs.Next() {
 		var p ProjectOut
-		if err := rs.Scan(&p.Name, &p.CreatedAt, &p.Services); err != nil {
+		if err := rs.Scan(&p.Name, &p.Environment, &p.EnvironmentOf, &p.CreatedAt, &p.Services); err != nil {
 			return ProjectsOut{}, err
 		}
 		out.Projects = append(out.Projects, p)
@@ -1206,6 +1474,14 @@ func (d *svcDeps) checkPort(ctx context.Context, q rowQuerier, port int, self in
 	switch {
 	case err == nil:
 		return actions.Conflict("port %d is already used by %s", port, owner)
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
+	err = q.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM port_forwards f JOIN services s ON s.id = f.service_id
+		JOIN projects p ON p.id = s.project_id WHERE f.proto = 'tcp' AND f.public_port = ?`, port).Scan(&owner)
+	switch {
+	case err == nil:
+		return actions.Conflict("port %d is a public port of %s", port, owner)
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
 	}
@@ -1228,8 +1504,21 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 		if inst, err = d.Builds.githubInstallation(ctx, *in.Git); err != nil {
 			return ServiceChangeOut{}, err
 		}
+	} else if in.Upload {
+		pull = placeholderImage
 	} else if pull, err = d.checkImage(in.ImageRef); err != nil {
 		return ServiceChangeOut{}, err
+	}
+	var static sql.NullString
+	if spec := in.staticSpec(); spec != nil {
+		if err := d.checkStaticCreate(ctx, in); err != nil {
+			return ServiceChangeOut{}, err
+		}
+		b, err := json.Marshal(spec)
+		if err != nil {
+			return ServiceChangeOut{}, err
+		}
+		static = sql.NullString{String: string(b), Valid: true}
 	}
 	if in.Deploy && d.Jobs == nil {
 		return ServiceChangeOut{}, actions.Unavailable("deploys are not available on this server")
@@ -1248,6 +1537,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 	}
 	if in.Domain != "" {
 		if err := d.needDomains(); err != nil {
+			return ServiceChangeOut{}, err
+		}
+	}
+	if in.Git != nil || in.Upload {
+		if err := d.builtImageGate(ctx, in.Project, in.Server); err != nil {
 			return ServiceChangeOut{}, err
 		}
 	}
@@ -1298,11 +1592,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 				return actions.Conflict("project %s is on %s; choose %s or another project name", in.Project, where, where)
 			}
 			if have.Valid {
-				// A project on another server runs image services only, with no public port:
+				// A project on another server has no static sites and no public ports:
 				// the checks hold whether the server was named or came from the project.
 				switch {
-				case in.Git != nil:
-					return actions.Conflict("%s runs image services only: a service that builds from git can run on this server", have.String)
+				case in.staticSpec() != nil:
+					return actions.Conflict("%s cannot publish static sites: they run on this server", have.String)
 				case in.PublicPort != nil:
 					return actions.Conflict("public ports are not available on %s: its apps are served on their own domains", have.String)
 				case in.Domain != "":
@@ -1321,10 +1615,10 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 				path = set.health.Path
 			}
 			res, err := tx.ExecContext(ctx, `INSERT INTO services(project_id, name, image_ref, container_port, public_port, health_kind, health_path,
-				health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, keep_versions, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, keep_versions, static_json, created_at, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				pid, in.Name, pull, in.ContainerPort, in.PublicPort, set.health.Kind, path,
-				set.health.TimeoutS, set.health.Passes, set.strategy, set.drainS, set.stopGraceS, set.keepVersions, now, now)
+				set.health.TimeoutS, set.health.Passes, set.strategy, set.drainS, set.stopGraceS, set.keepVersions, static, now, now)
 			if err != nil {
 				if isUnique(err) {
 					return actions.Conflict("service %s/%s or its public port is already taken", in.Project, in.Name)
@@ -1335,8 +1629,17 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			if err != nil {
 				return err
 			}
+			if err := newAppGuard(ctx, tx, id, d.Now()); err != nil {
+				return err
+			}
+			if in.PublicPort != nil || in.Domain != "" {
+				if err := keptShut(ctx, tx, id); err != nil {
+					return err
+				}
+			}
+			var toRailpack bool
 			if in.Git != nil {
-				if err := d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
+				if toRailpack, err = d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
 					return err
 				}
 			}
@@ -1346,8 +1649,16 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 					return mapDomainErr(err)
 				}
 			}
+			// After the variables of the request, so that a PORT of theirs is kept.
+			port := func() error {
+				if !toRailpack {
+					return nil
+				}
+				_, err := addPort(ctx, tx, d.Box, id, c.Actor, now)
+				return err
+			}
 			if len(in.Env) == 0 {
-				return nil
+				return port()
 			}
 			// The variables, in the same transaction: the service row first (the version
 			// belongs to it), then version 1, then the pointer (a trigger refuses a
@@ -1360,8 +1671,10 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			if err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE services SET env_version_id = ? WHERE id = ?`, vid, id)
-			return err
+			if _, err = tx.ExecContext(ctx, `UPDATE services SET env_version_id = ? WHERE id = ?`, vid, id); err != nil {
+				return err
+			}
+			return port()
 		})
 	}
 	var routeErr error
@@ -1387,6 +1700,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 		return ServiceChangeOut{}, err
 	}
 	applied, notice := d.outcome(routeInvolved, row.publicPort, routeErr)
+	if in.Domain != "" {
+		if n, err := domains.ParseDomainName(in.Domain); err == nil {
+			notice = strings.TrimSpace(notice + " " + d.applyWildcardServers(ctx, "", []string{n.ASCII}, nil))
+		}
+	}
 	so, oerr := d.out(ctx, row)
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
@@ -1449,12 +1767,18 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 		pull = p
 	}
 	var id int64
+	var before savedSettings
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		cur, err := d.load(ctx, tx, in.Service)
 		if err != nil {
 			return err
 		}
 		id = cur.id
+		if in.ContainerPort != nil || in.Health != nil || in.Strategy != nil {
+			if err := refuseStatic(ctx, tx, cur.id); err != nil {
+				return err
+			}
+		}
 		image := cur.imageRef
 		if in.ImageRef != nil {
 			if git, err := hasGit(ctx, tx, cur.id); err != nil {
@@ -1471,16 +1795,27 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 				if err := d.bindGate(ctx, tx, c, cur.id); err != nil {
 					return err
 				}
+				if err := accessGate(ctx, tx, c, cur.id, d.Now()); err != nil {
+					return err
+				}
 			}
 			image = pull
 		}
 		cport := cur.containerPort
 		if in.ContainerPort != nil {
 			// The container port decides where an exposed service's traffic goes:
-			// for a service that has a public port, changing it is a "where is it
-			// exposed" decision, so it needs admin scope (a write token may not).
-			if cur.publicPort.Valid && (!cur.containerPort.Valid || cur.containerPort.Int64 != int64(*in.ContainerPort)) && c.Actor.Scope() < actions.ScopeAdmin {
-				return &actions.DeniedError{Reason: "changing the container port of a service that has a public port needs an admin token or a signed-in session"}
+			// for a service that has a public port or a domain, changing it is a "where
+			// is it exposed" decision, so it needs admin scope (a write token may not).
+			if (!cur.containerPort.Valid || cur.containerPort.Int64 != int64(*in.ContainerPort)) && c.Actor.Scope() < actions.ScopeAdmin {
+				exposed := cur.publicPort.Valid
+				if !exposed {
+					if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains WHERE service_id = ?)`, cur.id).Scan(&exposed); err != nil {
+						return err
+					}
+				}
+				if exposed {
+					return &actions.DeniedError{Reason: "changing the container port of a service that has a public port or a domain needs an administrator"}
+				}
 			}
 			cport = sql.NullInt64{Int64: int64(*in.ContainerPort), Valid: true}
 		}
@@ -1515,14 +1850,35 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 				}
 			}
 		}
+		if cport.Valid && cport != cur.containerPort {
+			// A forwarded port must not become the web port (plan 0043, D).
+			exposed := cur.publicPort.Valid
+			if !exposed {
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM domains WHERE service_id = ?)`, cur.id).Scan(&exposed); err != nil {
+					return err
+				}
+			}
+			if exposed {
+				if err := checkWebPort(ctx, tx, cur.id, int(cport.Int64)); err != nil {
+					return err
+				}
+			}
+		}
 		var path any
 		if h.Path != "" {
 			path = h.Path
 		}
+		if err := checkDatabaseRef(ctx, tx, cur.id, image); err != nil {
+			return err
+		}
+		before, _ = d.savedSettings(ctx, cur.id) // what is committed: this write is not yet
 		_, err = tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, container_port = ?, health_kind = ?, health_path = ?,
 			health_timeout_s = ?, health_passes = ?, strategy = ?, drain_s = ?, stop_grace_s = ?, keep_versions = ?, updated_at = ? WHERE id = ?`,
 			image, cport, h.Kind, path, h.TimeoutS, h.Passes, strategy, drain, grace, keep, d.stamp(), cur.id)
-		return err
+		if err != nil {
+			return err
+		}
+		return checkSavedGate(ctx, tx, cur.id)
 	})
 	if err != nil {
 		return ServiceChangeOut{}, err
@@ -1535,7 +1891,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
+	notice := d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")
+	if drift := portDrift(ctx, d.DB.R, d.Box, id, 0); drift != "" {
+		notice += " " + drift + "."
+	}
+	return ServiceChangeOut{Service: so, Applied: true, Notice: notice}, nil
 }
 
 func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {
@@ -1552,10 +1912,30 @@ func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourc
 		if err := d.bindGate(ctx, tx, c, cur.id); err != nil {
 			return err
 		}
+		if err := accessGate(ctx, tx, c, cur.id, d.Now()); err != nil {
+			return err
+		}
 		id = cur.id
+		if err := checkDatabaseRef(ctx, tx, cur.id, pull); err != nil {
+			return err
+		}
+		if cur.static.Valid {
+			var spec StaticSpec
+			if err := json.Unmarshal([]byte(cur.static.String), &spec); err != nil {
+				return errors.New("the stored static setting cannot be read")
+			}
+			if folderSite(spec) {
+				return actions.Conflict("%s", staticSourceMessage)
+			}
+		}
 		// Setting an image ends building from git (plan 0007): the git source and the
 		// webhook go with it, in the same transaction.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM webhooks WHERE service_id = ?`, cur.id); err != nil {
+			return err
+		}
+		// A serverdock.toml switched off stays off when a Git source comes back (plan 0044).
+		if _, err := tx.ExecContext(ctx, `UPDATE services SET config_file_off = (SELECT g.config_path IS NULL FROM git_sources g WHERE g.service_id = services.id)
+			WHERE id = ? AND EXISTS(SELECT 1 FROM git_sources WHERE service_id = services.id)`, cur.id); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM git_sources WHERE service_id = ?`, cur.id); err != nil {
@@ -1633,10 +2013,13 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 		if err := d.needProxy(); err != nil {
 			return ServiceChangeOut{}, err
 		}
-		if !cur.containerPort.Valid {
-			return ServiceChangeOut{}, actions.InvalidInput("the service has no container port: set one with services.update first")
+		if !hasWebPort(ctx, d.DB.R, cur) {
+			return ServiceChangeOut{}, actions.InvalidInput("the service has no container port: set one with services.update first, or deploy a version whose serverdock.toml names one")
 		}
 		if err := d.checkPort(ctx, d.DB.R, *in.PublicPort, cur.id); err != nil {
+			return ServiceChangeOut{}, err
+		}
+		if err := checkWebPort(ctx, d.DB.R, cur.id, 0); err != nil {
 			return ServiceChangeOut{}, err
 		}
 		want = sql.NullInt64{Int64: int64(*in.PublicPort), Valid: true}
@@ -1691,13 +2074,18 @@ func (d *svcDeps) setPublicPort(ctx context.Context, in PublicPortIn) (ServiceCh
 // route lock is taken) and takes no service or allocation lock.
 func (d *svcDeps) writePort(ctx context.Context, id int64, port sql.NullInt64) error {
 	err := d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if port.Valid {
+			if err := keptShut(ctx, tx, id); err != nil {
+				return err
+			}
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE services SET public_port = ?, updated_at = ? WHERE id = ?`, port, d.stamp(), id)
 		return err
 	})
 	if isUnique(err) {
 		return actions.Conflict("that public port is already used by another service")
 	}
-	return err
+	return portRefusal(err)
 }
 
 // retryPort is "Try again": it sends the route list again (Routes.Refresh). The

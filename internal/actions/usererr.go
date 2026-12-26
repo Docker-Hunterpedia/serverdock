@@ -32,6 +32,8 @@ type UserError struct {
 	// Code, when set, is the machine-readable error code the REST layer answers with
 	// instead of the kind's default (for example "needs_ack" on a 409).
 	Code string
+	// Names, when set, is the list the SPA asks about, answered beside the error.
+	Names []string
 }
 
 func (e *UserError) Error() string        { return e.Msg }

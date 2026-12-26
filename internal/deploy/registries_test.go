@@ -493,15 +493,15 @@ func TestRegistriesSetServersPolicyAndShape(t *testing.T) {
 	mustExec(t, r.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, created_at, updated_at) VALUES ('web1', 'enrolled', '01', '01', 'x', 'x', 'x', 'x')`)
 	mustExec(t, r.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('new1', 'pending', 'x', 'x')`)
 	in := m{"host": "ghcr.io", "servers": []string{"web1"}}
-	stale := actions.UserSessionActor("1", "s1", actions.ScopeAdmin, time.Now().Add(-time.Minute))
-	write := actions.UserSessionActor("1", "s1", actions.ScopeWrite, time.Now().Add(time.Hour))
-	for name, a := range map[string]actions.Actor{"stale 2FA": stale, "write scope": write, "admin token": actions.TokenActor("t", actions.ScopeAdmin),
-		"mcp": actions.MCPActor("m"), "webhook": actions.WebhookActor("h", "x.example.com")} {
+	stale := actions.UserSessionActor("1", "s1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	write := actions.UserSessionActor("1", "s1", actions.RoleAdmin, actions.ScopeWrite, time.Now().Add(time.Hour))
+	for name, a := range map[string]actions.Actor{"stale 2FA": stale, "write scope": write, "admin token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin),
+		"mcp": actions.MCPActor("m", actions.RoleAdmin), "webhook": actions.WebhookActor("h", "x.example.com")} {
 		if _, err := callAs[RegistrySetServersOut](r.svcRig, a, "registries.set_servers", in); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	fresh := actions.UserSessionActor("1", "s1", actions.ScopeAdmin, time.Now().Add(time.Hour))
+	fresh := actions.UserSessionActor("1", "s1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	if _, err := callAs[RegistrySetServersOut](r.svcRig, fresh, "registries.set_servers", m{"host": "ghcr.io", "servers": []string{"new1"}}); err == nil {
 		t.Error("a pending server was accepted")
 	}

@@ -90,7 +90,7 @@ func TestWriteAtomic(t *testing.T) {
 
 func TestSecretPaths(t *testing.T) {
 	got := strings.Join(SecretPaths(), " ")
-	for _, want := range []string{"keys/", "pki/", "caddy/", "setup-token", "agent.token", "backups/"} {
+	for _, want := range []string{"keys/", "pki/", "caddy/", "setup-token", "agent.token", "backups/", "run/tunnel/", "ports-ca/", "site-certs/"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s", want)
 		}

@@ -19,6 +19,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 type nopProxy struct{}
@@ -34,18 +35,16 @@ func (hostFacts) Facts(context.Context) (dockerapi.HostFacts, error) {
 }
 
 type rig struct {
-	t   *testing.T
-	st  *store.Store
-	reg *actions.Registry
+	box  *secretbox.Box
+	t    *testing.T
+	st   *store.Store
+	reg  *actions.Registry
+	deps Deps
 }
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	st, err := store.Open(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.Open(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	al, err := audit.New(st, log)
 	if err != nil {
@@ -62,11 +61,14 @@ func newRig(t *testing.T) *rig {
 	}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, nopProxy{}, log), Box: box, Jobs: sched, Host: hostFacts{}, ReservedPorts: []int{8443}, Log: log})
 	deploy.RegisterEnvActions(reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
-	Register(reg, Deps{Registry: reg})
-	return &rig{t: t, st: st, reg: reg}
+	d := Deps{Registry: reg, DB: st, Box: box}
+	Register(reg, d)
+	return &rig{box: box, t: t, st: st, reg: reg, deps: d}
 }
 
-var admin = func() actions.Actor { return actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(time.Hour)) }
+var admin = func() actions.Actor {
+	return actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+}
 
 func (g *rig) call(a actions.Actor, name string, in any) (any, error) {
 	g.t.Helper()
@@ -140,6 +142,12 @@ func TestComposeDeployCreatesThenUpdates(t *testing.T) {
 	// service that left the file is kept.
 	in["file"] = strings.Replace(stackFile, "128m", "256m", 1) + "  # same\n"
 	in["deploy"] = false
+	// The second apply needs what compose.check saw.
+	chk, err := g.call(admin(), "compose.check", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in["digest"] = chk.(CheckOut).Digest
 	out, err = g.call(admin(), "compose.deploy", in)
 	if err != nil {
 		t.Fatal(err)
@@ -165,10 +173,10 @@ func TestComposeDeployPolicy(t *testing.T) {
 	g := newRig(t)
 	in := map[string]any{"project": "shop", "file": stackFile, "variables": []any{pw}}
 	// Tokens are denied (it sets storage), and a user needs fresh two-factor.
-	if _, err := g.call(actions.TokenActor("t", actions.ScopeAdmin), "compose.deploy", in); !errors.Is(err, actions.ErrDenied) {
+	if _, err := g.call(actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin), "compose.deploy", in); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("token: %v", err)
 	}
-	stale := actions.UserActor("1", actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
 	if _, err := g.call(stale, "compose.deploy", in); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("stale 2FA: %v", err)
 	}
