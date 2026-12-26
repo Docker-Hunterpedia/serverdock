@@ -267,7 +267,9 @@ func previewCopy(t *testing.T, project, subnet string, cut int, dbs []seedDB) {
 		if err := r.proc.Cmd.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
-		_ = r.proc.Cmd.Wait()
+		if _, err := r.proc.Wait(time.Minute); err != nil { // the rig itself waits for the process: a second Cmd.Wait is a race
+			t.Fatal(err)
+		}
 	}
 	if cut == cutDownload {
 		select {
