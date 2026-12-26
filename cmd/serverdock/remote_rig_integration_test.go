@@ -207,6 +207,11 @@ func (r *remoteRig) redact(s string) string {
 
 func (r *remoteRig) startHub() {
 	r.t.Helper()
+	r.startHubTry(0)
+}
+
+func (r *remoteRig) startHubTry(try int) {
+	r.t.Helper()
 	r.releaseHub()
 	umaskMu.Lock()
 	old := syscall.Umask(0)
@@ -216,6 +221,14 @@ func (r *remoteRig) startHub() {
 	r.hub = p
 	for _, w := range []string{"control plane listening", "proxy listening"} {
 		if err := p.WaitLog(w, 60*time.Second); err != nil {
+			// The ports are reserved and let go: while the hub is down an outgoing connection can
+			// take one as its own port. The same again is tried, as for an agent's proxy.
+			if try < 4 && strings.Contains(p.Logs(), "address already in use") {
+				p.Stop()
+				time.Sleep(time.Second)
+				r.startHubTry(try + 1)
+				return
+			}
 			r.t.Fatalf("the hub did not start: %v", fmt.Errorf("%s", r.redact(err.Error())))
 		}
 	}

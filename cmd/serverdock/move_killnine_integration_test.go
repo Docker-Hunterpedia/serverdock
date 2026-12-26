@@ -29,11 +29,21 @@ import (
 // cutting the relay between the agent and the daemon's socket, so its containers run on.
 //
 // Not here: K10 and arriving names (moves refuse domains yet).
+//
+// To run them: SD_TEST_APP_IMAGE, SD_TEST_REMOTE_APP_IMAGE (a TLS registry on the Docker bridge)
+// and Pebble as for the other remote-agent tests (job integration-moves of ci.yml sets them up),
+// then for one group, here the cases where only Docker goes away:
+//
+//	go test -tags integration -count=1 -timeout 20m -v \
+//	  -run '^TestIntegrationMoveServerGone$/./^docker-away$' ./cmd/serverdock
 
 // moveMarker is what version 1 writes into its volume.
 const (
 	moveMarker = "data-of-the-old-app"
 	newMarker  = "written-after-the-move"
+	// backWithin is the time within which exactly one of the two apps must run, and nothing of a
+	// failed move be left, once every server is there again.
+	backWithin = 3 * time.Minute
 )
 
 // cable is a relay that can be cut: open connections are closed and new ones are refused until it
@@ -223,6 +233,30 @@ func (m *moveRig) row() (state, reason string, stopped bool) {
 	return
 }
 
+// askMove reads the plan and confirms it with every tick it asks for.
+func (m *moveRig) askMove(ref string, in map[string]any) map[string]any {
+	m.t.Helper()
+	confirmed(in, m.admin.must("moves.plan", in), m.t)
+	m.admin.reauth()
+	return m.admin.mustConfirm("moves.move", ref, in)
+}
+
+// confirmed puts a plan's value and its ticks into the confirmation.
+func confirmed(in, plan map[string]any, t *testing.T) {
+	t.Helper()
+	if ready, _ := plan["ready"].(bool); !ready {
+		t.Fatalf("blocked: %v", plan["blocks"])
+	}
+	var accept []string
+	ticks, _ := plan["ticks"].([]any)
+	for _, v := range ticks {
+		tick, _ := v.(map[string]any)
+		key, _ := tick["key"].(string)
+		accept = append(accept, key)
+	}
+	in["accept"], in["plan"] = accept, plan["plan"]
+}
+
 // move asks for the move and remembers the new app.
 func (m *moveRig) move() {
 	m.t.Helper()
@@ -231,20 +265,7 @@ func (m *moveRig) move() {
 	if m.route.to == "" {
 		in["server"] = "local"
 	}
-	plan := m.admin.must("moves.plan", in)
-	var accept []string
-	ticks, _ := plan["ticks"].([]any)
-	for _, t := range ticks {
-		tick, _ := t.(map[string]any)
-		key, _ := tick["key"].(string)
-		accept = append(accept, key)
-	}
-	in["accept"] = accept
-	if ready, _ := plan["ready"].(bool); !ready {
-		m.t.Fatalf("the move is blocked: %v", plan["blocks"])
-	}
-	m.admin.reauth()
-	out := m.admin.mustConfirm("moves.move", ref, in)
+	out := m.askMove(ref, in)
 	job, _ := out["job"].(float64)
 	m.job = int64(job)
 	newRef, _ := out["service"].(string)
@@ -257,8 +278,10 @@ func (m *moveRig) move() {
 func (m *moveRig) goBack() {
 	m.t.Helper()
 	ref := m.refOf(m.newSvc)
+	in := map[string]any{"service": ref}
+	confirmed(in, m.admin.must("moves.back_plan", in), m.t)
 	m.admin.reauth()
-	out := m.admin.mustConfirm("moves.go_back", ref, map[string]any{"service": ref})
+	out := m.admin.mustConfirm("moves.go_back", ref, in)
 	job, _ := out["job"].(float64)
 	m.job = int64(job)
 }
@@ -281,7 +304,7 @@ func (m *moveRig) oneRuns(oldRuns bool) string {
 	m.t.Helper()
 	var id string
 	var seen string
-	deadline := time.Now().Add(4 * time.Minute)
+	deadline := time.Now().Add(backWithin)
 	for time.Now().Before(deadline) {
 		a, b := m.runningOf(m.instance(m.route.from), m.oldSvc), m.runningOf(m.instance(m.route.to), m.newSvc)
 		seen = "old " + i64s(int64(len(a))) + ", new " + i64s(int64(len(b)))
@@ -302,7 +325,7 @@ func (m *moveRig) oneRuns(oldRuns bool) string {
 func (m *moveRig) gone(side string, svc int64) {
 	m.t.Helper()
 	var left string
-	deadline := time.Now().Add(4 * time.Minute)
+	deadline := time.Now().Add(backWithin)
 	for time.Now().Before(deadline) {
 		ref, ctrs, vol := m.refOf(svc), m.containers(m.instance(side), svc), m.hasVolume(m.volume(side, svc))
 		if ref == "" && len(ctrs) == 0 && !vol {
@@ -386,26 +409,28 @@ func (m *moveRig) switchedThenBack() {
 	m.isReturned()
 }
 
-// after judges the end of a cut move, then does what a person does next: a new try after a
-// failure, the way back after a switch.
+// after judges the end of a cut move by what runs and what data it has, not by the row alone,
+// then does what a person does next: a new try after a failure, the way back after a switch. An
+// end other than want fails the test, and what runs is still looked at.
 func (m *moveRig) after(want string) {
 	m.t.Helper()
-	switch state := m.settled(); {
-	case want != "" && state != want:
+	state := m.settled()
+	if want != "" && state != want {
 		_, reason, _ := m.row()
-		m.t.Fatalf("the move ended %q %q, want %q", state, reason, want)
-	case state == "switched":
+		m.t.Errorf("the move ended %q %q, want %q", state, reason, want)
+	}
+	if state == "switched" {
 		m.isSwitched()
 		m.switchedThenBack()
-	default:
-		m.isFailed()
-		m.move()
-		if st := m.settled(); st != "switched" {
-			_, reason, _ := m.row()
-			m.t.Fatalf("the second try ended %q %q", st, reason)
-		}
-		m.isSwitched()
+		return
 	}
+	m.isFailed()
+	m.move()
+	if st := m.settled(); st != "switched" {
+		_, reason, _ := m.row()
+		m.t.Fatalf("the second try ended %q %q", st, reason)
+	}
+	m.isSwitched()
 }
 
 // killHub ends ServerDock with SIGKILL, starts it again and waits for every server.
@@ -462,8 +487,7 @@ func TestIntegrationMoveKillNine(t *testing.T) {
 			"health": map[string]any{"kind": "tcp", "timeout_s": 60, "passes": 1}, "deploy": true})
 		m.waitSucceeded("other/app", 1, 4*time.Minute)
 		m.arm("pull:before")
-		m.admin.reauth()
-		m.admin.mustConfirm("moves.move", "other/app", map[string]any{"service": "other/app", "server": outward.to})
+		m.askMove("other/app", map[string]any{"service": "other/app", "server": outward.to})
 		m.waitPaused("pull:before", 2*time.Minute)
 		m.move()
 		var job string
