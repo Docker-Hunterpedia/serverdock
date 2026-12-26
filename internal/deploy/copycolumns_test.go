@@ -28,8 +28,8 @@ var copyColumns = map[string]map[string]string{
 		// Plan 0042: the copy has its own, new database, and the check after a switch is about the data that was switched.
 		"database_open": reset,
 		"run_json":      copied,
-		// Plan 0046: only a state restore holds an app.
-		"restore_hold": reset,
+		// Plan 0046: only a state restore holds an app, and a push refused was refused on the original.
+		"restore_hold": reset, "refused_push_at": reset, "refused_push_commit": reset, "refused_push_reason": reset,
 	},
 	"git_sources": {
 		"service_id": reset, "kind": copied, "repo_url": copied, "branch": copied, "dockerfile": copied, "context_dir": copied,

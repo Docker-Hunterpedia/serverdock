@@ -206,7 +206,8 @@ func (s *Store) DropMissingSiteCerts(ctx context.Context, has func(host string) 
 // LoseSiteCert marks the certificate of a domain that its server said it does not hold.
 func (s *Store) LoseSiteCert(ctx context.Context, server, name string) error {
 	var id int64
-	err := s.DB.R.QueryRowContext(ctx, `SELECT s.id `+siteOf+` AND s.chain_pem IS NOT NULL AND d.name = ? AND ifnull(s.server_name, '') = ? COLLATE NOCASE`, name, server).Scan(&id)
+	err := s.DB.R.QueryRowContext(ctx, `SELECT s.id FROM site_certificates s JOIN domains d ON d.id = s.domain_id
+		WHERE s.chain_pem IS NOT NULL AND d.name = ? AND ifnull(s.server_name, '') = ? COLLATE NOCASE`, name, server).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

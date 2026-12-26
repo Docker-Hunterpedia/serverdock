@@ -12,6 +12,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -27,15 +28,19 @@ const CodeServerAway = "server_away"
 
 // GoBackIn names one of the two apps of a switched move.
 type GoBackIn struct {
-	Service string   `json:"service" doc:"<project>/<service>: the moved app, or the one it was moved from"`
-	Plan    string   `json:"plan,omitempty" doc:"the plan value of the moves.back_plan answer that was read"`
-	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now"`
+	Service     string   `json:"service" doc:"<project>/<service>: the moved app, or the one it was moved from"`
+	Plan        string   `json:"plan,omitempty" doc:"the plan value of the moves.back_plan answer that was read"`
+	Accept      []string `json:"accept,omitempty" doc:"the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now"`
+	AcceptNames []string `json:"accept_names,omitempty" doc:"the names on other servers that a DNS check on the old server covers again, as moves.back_plan listed them in covered_names"`
 }
 
 // Validate implements actions.Validator.
 func (in GoBackIn) Validate() error {
 	if len(in.Plan) > 64 {
 		return errors.New("plan is the value that moves.back_plan answered")
+	}
+	if len(in.AcceptNames) > domains.MaxTotal {
+		return errors.New("accept_names holds more names than there can be")
 	}
 	if len(in.Accept) > 3 {
 		return errors.New("too many ticks")
@@ -85,6 +90,15 @@ func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func()
 		}
 	}
 	if err := samePin(ctx, r.cfg.DB.R, m.fromServer, m.fromPin); err != nil {
+		return release, err
+	}
+	// The old server answers the names before the moved app stops and before any record.
+	old, oldDone := r.pick(ctx, OfProject(m.fromServer, m.fromServer != ""))
+	if old.pickErr == nil {
+		old.serveArriving(ctx, m.fromServer)
+	}
+	oldDone()
+	if err := certsHeld(ctx, r.cfg.DB.R, m.to, m.fromServer); err != nil {
 		return release, err
 	}
 	if m.to == 0 {
@@ -186,14 +200,16 @@ type backMove struct {
 	namesStay      string // why the projects' names cannot be swapped back, "" if they can or need not
 }
 
-// judgeBack finds the move and every reason against going back that the database knows.
+// judgeBack finds the move and every reason against going back that the database knows. It
+// is the newest one that touches the app: of an app moved twice, the middle one goes back the
+// second move first.
 func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove, error) {
 	var m backMove
 	var to, dep sql.NullInt64
 	var from sql.NullInt64
 	err := q.QueryRowContext(ctx, `SELECT id, from_service_id, to_service_id, from_ref, to_ref, COALESCE(from_server, ''), COALESCE(to_server, ''),
 			COALESCE(from_instance, ''), COALESCE(from_cert_serial, ''), COALESCE(to_instance, ''), COALESCE(to_cert_serial, ''), from_deploy_id, COALESCE(up_at, '')
-		FROM app_moves WHERE mode = 'move' AND state = 'switched' AND (to_service_id = ?1 OR from_service_id = ?1) ORDER BY to_service_id = ?1 DESC, id DESC LIMIT 1`, service).
+		FROM app_moves WHERE mode = 'move' AND state = 'switched' AND (to_service_id = ?1 OR from_service_id = ?1) ORDER BY id DESC LIMIT 1`, service).
 		Scan(&m.id, &from, &to, &m.fromRef, &m.toRef, &m.fromServer, &m.toServer, &m.fromPin.instance, &m.fromPin.serial, &m.toPin.instance, &m.toPin.serial, &dep, &m.upAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return m, actions.Conflict("this app has not been moved, so there is nothing to go back to")
@@ -236,12 +252,10 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 			m.fromRef + " and " + m.toRef + " each have an address for CI: remove the one of " + m.fromRef + " first"},
 		// The job would fail on each of these.
 		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND state = 'found')`, []any{m.from},
-			"ServerDock found newer data of " + m.fromRef + " that its records do not know: choose which to use first"},
+			"ServerDock found newer data of " + m.fromRef + " that its records do not know: keep its current data first (volumes.keep_current); the newer data can be switched to after going back"},
 		{`SELECT env_lost FROM services WHERE id = ?`, []any{m.from}, "the variables of " + m.fromRef + " were lost with the master key: save them again first"},
 		{`SELECT files_lost FROM services WHERE id = ?`, []any{m.from}, "the config files of " + m.fromRef + " were lost with the master key: save them again first"},
 		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key IN ('service:' || ?, 'service:' || ?) AND state IN ('queued', 'running'))`, []any{m.from, m.to}, "a job of one of the two apps is queued or running"},
-		// Domains do not change hands yet (plan 0046 A6): a name added since would be left without an app.
-		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, []any{m.to}, "remove the domains of the moved app first: going back does not take them along yet"},
 		// Handed over, it would serve nothing on an enrolled server and stay taken.
 		{`SELECT ?2 <> '' AND ?3 = '' AND EXISTS (SELECT 1 FROM services WHERE id = ?1 AND public_port IS NOT NULL)`, []any{m.to, m.fromServer, m.toServer},
 			"remove the public port of the moved app first: an app on another server has none"},
@@ -336,6 +350,13 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		if err != nil {
 			return err
 		}
+		// A name that cannot go back is said before anything about the plan's value.
+		if len(planned.Blocks) > 0 {
+			return actions.Conflict("%s", planned.Blocks[0])
+		}
+		if why := d.siteGate(ctx, again.fromServer, planned.Domains); why != "" {
+			return actions.Conflict("%s", why)
+		}
 		if in.Plan != planned.Plan {
 			return errPlanChanged()
 		}
@@ -347,6 +368,9 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 				return actions.ConflictCode(CodeServerAway, "%s cannot be asked to stop the app. It may still run there until that server is back: accept that to go back", agent.CleanText(m.toServer, 64))
 			}
 			return actions.ConflictCode(t.Key, "tick %q first: %s", t.Key, t.Text)
+		}
+		if err := d.moveTrust(ctx, tx, m.to, m.fromServer, in.AcceptNames); err != nil {
+			return err
 		}
 		// What the job acts on: what was asked for, not what would be needed by now.
 		back := []string{}

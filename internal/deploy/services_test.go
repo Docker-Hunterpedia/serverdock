@@ -961,16 +961,18 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		// Plan 0046: ending a restore's hold is a signed-in admin's with a fresh code.
 		"services.confirm_restored": {actions.RiskMutate, actions.ScopeAdmin},
 		// Plan 0046, A: a move is a signed-in admin's with the typed name and a fresh code.
-		"moves.plan": {actions.RiskRead, actions.ScopeAdmin}, "moves.back_plan": {actions.RiskRead, actions.ScopeAdmin}, "moves.list": {actions.RiskRead, actions.ScopeAdmin},
+		"moves.plan": {actions.RiskRead, actions.ScopeAdmin}, "moves.list": {actions.RiskRead, actions.ScopeAdmin},
+		"moves.get": {actions.RiskRead, actions.ScopeAdmin}, "moves.copy": {actions.RiskMutate, actions.ScopeAdmin}, "moves.cancel": {actions.RiskMutate, actions.ScopeAdmin},
 		"moves.move": {actions.RiskDestructive, actions.ScopeAdmin}, "moves.go_back": {actions.RiskDestructive, actions.ScopeAdmin},
+		"moves.back_plan": {actions.RiskRead, actions.ScopeAdmin},
 		// Plan 0046 G: reading is admin; what changes the authority or whom it signs for is a
 		// signed-in admin's with a fresh code.
 		"internal_ca.get": {actions.RiskRead, actions.ScopeAdmin}, "internal_ca.create": {actions.RiskMutate, actions.ScopeAdmin},
 		"internal_ca.replace": {actions.RiskMutate, actions.ScopeAdmin}, "internal_ca.remove": {actions.RiskDestructive, actions.ScopeAdmin},
 		"internal_ca.confirm": {actions.RiskMutate, actions.ScopeAdmin}, "internal_ca.confirm_server": {actions.RiskMutate, actions.ScopeAdmin},
 	}
-	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true, "databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true}
-	sessionOnly := map[string]bool{"databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true, "moves.move": true, "moves.go_back": true}
+	sensitive := map[string]bool{"services.set_volumes": true, "services.auto_update_set": true, "services.auto_update_resume": true, "services.file_reveal": true, "projects.clone": true, "environments.create": true, "databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true, "moves.copy": true}
+	sessionOnly := map[string]bool{"databases.open_access": true, "services.confirm_restored": true, "internal_ca.create": true, "internal_ca.replace": true, "internal_ca.remove": true, "internal_ca.confirm": true, "internal_ca.confirm_server": true, "moves.move": true, "moves.go_back": true, "moves.copy": true}
 	for name, w := range want {
 		info, ok := g.reg.Lookup(name)
 		if !ok || info.Risk != w.risk || info.Scope != w.scope || info.Sensitive != sensitive[name] || info.SessionOnly != sessionOnly[name] || info.System != "" {

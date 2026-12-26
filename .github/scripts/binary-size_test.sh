@@ -8,11 +8,11 @@ trap 'rm -rf "$tmp"' EXIT
 fails=0
 printf 'hello' >"$tmp/bin"
 
-if BINARY_SIZE_FAKE_GZIP=25499999 sh "$script" "$tmp/bin" >"$tmp/out" 2>&1; then :; else echo "FAIL: under the ceiling must pass"; fails=$((fails + 1)); fi
-grep -q 'gzip9=25499999' "$tmp/out" || { echo "FAIL: the size is printed"; fails=$((fails + 1)); }
-if BINARY_SIZE_FAKE_GZIP=25500000 sh "$script" "$tmp/bin" >/dev/null 2>&1; then :; else echo "FAIL: exactly the ceiling must pass"; fails=$((fails + 1)); fi
-if BINARY_SIZE_FAKE_GZIP=25500001 sh "$script" "$tmp/bin" >"$tmp/out" 2>&1; then echo "FAIL: over the ceiling must fail"; fails=$((fails + 1)); fi
-grep -q 'above the 25500000 byte ceiling' "$tmp/out" || { echo "FAIL: the failure says why"; fails=$((fails + 1)); }
+if BINARY_SIZE_FAKE_GZIP=26499999 sh "$script" "$tmp/bin" >"$tmp/out" 2>&1; then :; else echo "FAIL: under the ceiling must pass"; fails=$((fails + 1)); fi
+grep -q 'gzip9=26499999' "$tmp/out" || { echo "FAIL: the size is printed"; fails=$((fails + 1)); }
+if BINARY_SIZE_FAKE_GZIP=26500000 sh "$script" "$tmp/bin" >/dev/null 2>&1; then :; else echo "FAIL: exactly the ceiling must pass"; fails=$((fails + 1)); fi
+if BINARY_SIZE_FAKE_GZIP=26500001 sh "$script" "$tmp/bin" >"$tmp/out" 2>&1; then echo "FAIL: over the ceiling must fail"; fails=$((fails + 1)); fi
+grep -q 'above the 26500000 byte ceiling' "$tmp/out" || { echo "FAIL: the failure says why"; fails=$((fails + 1)); }
 sh "$script" "$tmp/bin" >"$tmp/out" 2>&1 || { echo "FAIL: a real small file passes"; fails=$((fails + 1)); }
 grep -q 'raw=5 ' "$tmp/out" || { echo "FAIL: raw size printed"; fails=$((fails + 1)); }
 if BINARY_SIZE_FAKE_GZIP=4450000 sh "$script" "$tmp/bin" agent >/dev/null 2>&1; then :; else echo "FAIL: the agent at its ceiling must pass"; fails=$((fails + 1)); fi

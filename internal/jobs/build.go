@@ -119,6 +119,15 @@ func (n NewBuild) validate() error {
 	return n.Actor.validate()
 }
 
+// EnqueueBuildTx is EnqueueBuild in the caller's write transaction: a move's build is queued
+// with the move's rows (plan 0046). It is for a new service, which has no build to supersede.
+func (s *Scheduler) EnqueueBuildTx(ctx context.Context, tx *sql.Tx, n NewBuild) (BuildEnqueued, error) {
+	if err := n.validate(); err != nil {
+		return BuildEnqueued{}, err
+	}
+	return s.cfg.Store.enqueueBuildTx(ctx, tx, n)
+}
+
 // ReasonSuperseded is the cancel reason of a build or deploy replaced by a newer one.
 const ReasonSuperseded = "superseded"
 

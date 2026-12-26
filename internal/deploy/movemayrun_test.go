@@ -123,8 +123,14 @@ func movedCase(t *testing.T, state, stopped, old, new string) {
 				t.Errorf("%s of %s: refused %t, want %t (%v)", name, app, got, want, err)
 			}
 		}
+		// Compose asks the guard for the whole file before its first step (compose.Apply).
+		project, _, _ := strings.Cut(app, "/")
+		err := g.reg.Guarded(context.Background(), "compose.deploy", m{"project": project})
+		if want := rule != ""; refused(err) != want {
+			t.Errorf("compose.deploy of %s: refused %t, want %t (%v)", app, refused(err), want, err)
+		}
 		// The schedule asks too.
-		err := mayRunUnattended(context.Background(), g.st.R, h, apps[app], 0)
+		err = mayRunUnattended(context.Background(), g.st.R, h, apps[app], 0)
 		if want := rule == "all"; refused(err) != want {
 			t.Errorf("the schedule of %s: %v, want refused %t", app, err, want)
 		}

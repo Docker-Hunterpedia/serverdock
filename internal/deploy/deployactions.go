@@ -737,6 +737,7 @@ func (d *svcDeps) cancel(ctx context.Context, c actions.Call, in CancelIn) (Canc
 	if state == jobs.StateCancelled { // the state the store reports, not the one read before
 		out.Status = "cancelled"
 		d.Builds.cancelled(ctx, jobID.Int64)
+		d.settleCancelled(ctx, jobID.Int64)
 	}
 	return out, nil
 }
