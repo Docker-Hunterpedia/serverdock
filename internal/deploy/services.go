@@ -240,10 +240,11 @@ type ServiceOut struct {
 	NeedsAttention string         `json:"needs_attention,omitempty"`
 	// EnvLost: the variables were deleted with a lost master key (admin reset
 	// --forget-app-secrets); deploying is refused until they are saved again.
-	EnvLost     bool   `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
-	RestoreHeld bool   `json:"restore_held,omitempty" doc:"ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand"`
-	MoveID      int64  `json:"move_id,omitempty" doc:"set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list"`
-	MoveLeft    string `json:"move_left,omitempty" doc:"set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again"`
+	EnvLost     bool            `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
+	RestoreHeld bool            `json:"restore_held,omitempty" doc:"ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand"`
+	MoveID      int64           `json:"move_id,omitempty" doc:"set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list"`
+	MoveLeft    string          `json:"move_left,omitempty" doc:"set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again"`
+	RefusedPush *RefusedPushOut `json:"refused_push,omitempty" doc:"a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live"`
 	// DatabaseOpen stands beside NeedsAttention, not in it.
 	DatabaseOpen bool `json:"database_open,omitempty" doc:"the database accepted a wrong password over the network: its own access rules let anyone in"`
 	// DatabaseUnchecked is set until a recorded database answered the check.
@@ -895,6 +896,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, s.database_open, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id AND db.open_unchecked), s.run_json, ` + instancesColumn + `,
 	EXISTS(SELECT 1 FROM app_moves m WHERE m.from_service_id = s.id AND m.state IN ` + appWaits + `), s.restore_hold,
 	(SELECT COALESCE(m.to_server, '') FROM app_moves m WHERE m.to_service_id = s.id AND m.state = 'failed' AND m.reason_code IS NOT 'restored' LIMIT 1),
+	s.refused_push_at, s.refused_push_commit, s.refused_push_reason,
 	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state = 'switched' AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
 		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1)`
 
@@ -960,6 +962,8 @@ type svcRow struct {
 	moved, restoreHeld bool
 	// leftOn is set for the new app of a failed move: its server, "" is this one.
 	leftOn sql.NullString
+	// A push that started nothing (refusedpush.go).
+	refusedAt, refusedCommit, refusedReason sql.NullString
 	// moveID is the move that says why the app is moved, left behind or restored.
 	moveID sql.NullInt64
 }
@@ -981,7 +985,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database,
-		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.moveID)
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.refusedAt, &r.refusedCommit, &r.refusedReason, &r.moveID)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	if r.database { // plan 0042: the older ones too
 		r.timeoutS = max(r.timeoutS, databaseHealthTimeoutS)
@@ -1112,6 +1116,9 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	}
 	o.EnvLost, o.FilesLost, o.Database = r.envLost, r.filesLost, r.database
 	o.RestoreHeld = r.restoreHeld
+	if r.refusedAt.Valid {
+		o.RefusedPush = &RefusedPushOut{At: r.refusedAt.String, Commit: r.refusedCommit.String, Reason: r.refusedReason.String}
+	}
 	o.MoveID = r.moveID.Int64
 	if r.leftOn.Valid {
 		o.MoveLeft = "from a move that failed, will be removed"

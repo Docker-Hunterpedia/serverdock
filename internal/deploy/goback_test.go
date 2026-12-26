@@ -263,3 +263,34 @@ func TestGoBackPlanNamesWhatDiffers(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A push that was refused while the app was moved is noted on the app that takes over, on
+// the way there and on the way back: that one runs without it.
+func TestTheNoteOfARefusedPushGoesToTheAppThatTakesOver(t *testing.T) {
+	m := newMoveRig(t)
+	note := func(id int64) string {
+		t.Helper()
+		return text(t, m.st, `SELECT ifnull(refused_push_at, '-') || '/' || ifnull(refused_push_commit, '-') || '/' || ifnull(refused_push_reason, '-') FROM services WHERE id = ?`, id)
+	}
+	set := func(id int64, commit string) {
+		mustExec(t, m.st, `UPDATE services SET refused_push_at = 'x', refused_push_commit = ?, refused_push_reason = 'moved' WHERE id = ?`, commit, id)
+	}
+	set(m.old, "aaaaaaa")
+	newID := m.switched(t)
+	if was, is := note(m.old), note(newID); was != "-/-/-" || is != "x/aaaaaaa/moved" {
+		t.Fatalf("after the switch: the old app %s, the new one %s", was, is)
+	}
+	set(newID, "bbbbbbb")
+	mustExec(t, m.st, `UPDATE servers SET cert_serial = '09'`)
+	out, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.sched.OpenGate()
+	if state := m.wait(out.Job); state != jobs.StateSucceeded {
+		t.Fatalf("%s: %+v", state, m.row(int64(0)))
+	}
+	if is, was := note(m.old), note(newID); is != "x/bbbbbbb/moved" || was != "-/-/-" {
+		t.Fatalf("after going back: the old app %s, the new one %s", is, was)
+	}
+}

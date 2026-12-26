@@ -4535,7 +4535,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit or missing), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call. */
+        /** A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit, missing or kept_for_going_back), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call. */
         post: operations["services.versions"];
         delete?: never;
         options?: never;
@@ -14353,6 +14353,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -14929,6 +14938,15 @@ export interface components {
             protected?: boolean;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
+            /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+            refused_push?: {
+                /** @description when the newest such push arrived */
+                at: string;
+                /** @description the commit it named; left out when it named none */
+                commit?: string;
+                /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                reason?: string;
+            } | null;
             /** @description the saved copies of the web process; left out when it is 1 */
             replicas?: number;
             /** @description set while a restart of several containers runs */
@@ -15332,6 +15350,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -15869,6 +15896,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -16396,6 +16432,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -16888,6 +16933,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -17343,6 +17397,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -17865,6 +17928,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -18302,6 +18374,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -18782,6 +18863,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -19243,6 +19333,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -19678,6 +19777,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -20115,6 +20223,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -20560,6 +20677,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -21038,6 +21164,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -21143,7 +21278,7 @@ export interface components {
                 last_live_at?: string;
                 /** @description the image's tags, else the reference it was deployed as */
                 refs: string[];
-                /** @description the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target */
+                /** @description the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target, and for every version of an app that was moved */
                 rollback?: string;
                 /** @description how many later deploys ran a command that may have changed the database; a rollback to this version does not undo them. Left out for the live version */
                 schema_ahead?: number;
@@ -21151,7 +21286,7 @@ export interface components {
                 shared_with?: string[];
                 /** @description bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0 */
                 size?: number | null;
-                /** @description live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server) */
+                /** @description live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server); kept_for_going_back (the app was moved, and this is the version that going back deploys) */
                 state: string;
                 why_not?: string;
             }[];

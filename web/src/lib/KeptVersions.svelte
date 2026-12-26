@@ -198,7 +198,7 @@
 					<Badge symbol={w.symbol} icon={w.icon} word={w.word} tone={w.tone} />
 					{#if v.shared_with?.length}<span class="small">Also used by {v.shared_with.join(', ')}</span>{/if}
 				{:else if key === 'rollback'}
-					{#if !v.rollback}<span aria-hidden="true">—</span><span class="sr">Not applicable: the live version</span>
+					{#if !v.rollback}<span aria-hidden="true">—</span><span class="sr">Not applicable: {v.state === 'live' ? 'the live version' : 'the app was moved'}</span>
 					{:else}{ifDeletedText(v)}{/if}
 				{:else if key === 'actions'}
 					{#if !v.deletable && !isBusyReason(v.why_not)}<span class="sr" id={whyId(v, view)}>{whyOff(v)}</span>{/if}

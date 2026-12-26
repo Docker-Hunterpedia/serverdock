@@ -27671,6 +27671,31 @@
                   "null"
                 ]
               },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
                 "type": "integer"
@@ -29389,6 +29414,31 @@
               "null"
             ]
           },
+          "refused_push": {
+            "additionalProperties": false,
+            "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+            "properties": {
+              "at": {
+                "description": "when the newest such push arrived",
+                "type": "string"
+              },
+              "commit": {
+                "description": "the commit it named; left out when it named none",
+                "type": "string"
+              },
+              "reason": {
+                "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                "type": "string"
+              }
+            },
+            "required": [
+              "at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
           "replicas": {
             "description": "the saved copies of the web process; left out when it is 1",
             "type": "integer"
@@ -30560,6 +30610,31 @@
                   "description": "the host port the proxy serves; null when not exposed",
                   "type": [
                     "integer",
+                    "null"
+                  ]
+                },
+                "refused_push": {
+                  "additionalProperties": false,
+                  "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                  "properties": {
+                    "at": {
+                      "description": "when the newest such push arrived",
+                      "type": "string"
+                    },
+                    "commit": {
+                      "description": "the commit it named; left out when it named none",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "at"
+                  ],
+                  "type": [
+                    "object",
                     "null"
                   ]
                 },
@@ -32164,6 +32239,31 @@
                   "null"
                 ]
               },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
                 "type": "integer"
@@ -33704,6 +33804,31 @@
                   "null"
                 ]
               },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
                 "type": "integer"
@@ -35158,6 +35283,31 @@
                   "null"
                 ]
               },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
                 "type": "integer"
@@ -36479,6 +36629,31 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -38042,6 +38217,31 @@
                   "null"
                 ]
               },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
                 "type": "integer"
@@ -39317,6 +39517,31 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -40738,6 +40963,31 @@
                   "null"
                 ]
               },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
                 "type": "integer"
@@ -42073,6 +42323,31 @@
                   "null"
                 ]
               },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
                 "type": "integer"
@@ -43342,6 +43617,31 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -44623,6 +44923,31 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -45924,6 +46249,31 @@
                 "description": "the host port the proxy serves; null when not exposed",
                 "type": [
                   "integer",
+                  "null"
+                ]
+              },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
                   "null"
                 ]
               },
@@ -47352,6 +47702,31 @@
                   "null"
                 ]
               },
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
+              },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
                 "type": "integer"
@@ -47667,7 +48042,7 @@
                   "type": "array"
                 },
                 "rollback": {
-                  "description": "the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target",
+                  "description": "the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target, and for every version of an app that was moved",
                   "type": "string"
                 },
                 "schema_ahead": {
@@ -47689,7 +48064,7 @@
                   ]
                 },
                 "state": {
-                  "description": "live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server)",
+                  "description": "live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server); kept_for_going_back (the app was moved, and this is the version that going back deploys)",
                   "type": "string"
                 },
                 "why_not": {
@@ -100456,7 +100831,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit or missing), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call.",
+        "summary": "A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit, missing or kept_for_going_back), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call.",
         "tags": [
           "services"
         ],
