@@ -690,6 +690,9 @@ func (h *handlers) imageInspect(ctx context.Context, raw json.RawMessage, _ *age
 			return nil, opErr(agent.CodeInvalid, "image_id must be sha256:<64 hex>")
 		}
 		which = a.ImageID
+	case h.Remote && h.dockerMode() == DockerPageOwn:
+		// A name can be guessed, so it would tell what else this machine holds.
+		return nil, opErr(agent.CodeInvalid, "this server answers for an image by its id only")
 	default:
 		which = a.Ref
 	}

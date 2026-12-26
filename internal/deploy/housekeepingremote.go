@@ -315,6 +315,12 @@ func enrolledServers(ctx context.Context, q queryer) ([]string, error) {
 // serverDisk is housekeeping.disk of an enrolled server: what its Docker says. The disk
 // itself, ServerDock's files and the journal are read only on this server.
 func (h *Housekeeping) serverDisk(ctx context.Context, server string) (DiskUseOut, error) {
+	// A gate is kept until a restart, so only a connected server's name gets one.
+	probe, err := LeaseDockerServer(ctx, h.Servers, server)
+	if err != nil {
+		return DiskUseOut{}, err
+	}
+	probe.Release()
 	// One read at a time of each server, so that reads side by side cost it one.
 	return Gated(ctx, h.Gate.For(server), func(ctx context.Context) (DiskUseOut, error) {
 		// The lease comes before the kept answer: a server that is away shows no old one.
