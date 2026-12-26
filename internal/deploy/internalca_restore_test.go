@@ -125,7 +125,9 @@ func TestInternalCAWaitsForAnAdminAfterARestore(t *testing.T) {
 	const host = "wiki.corp.internal"
 	ca := g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"corp.internal"}}).(InternalCAOut)
 	g.must(t, "domains.add", m{"service": "shop/api", "name": host})
-	g.must(t, "domains.use_internal_ca", m{"name": host})
+	// The authority the caller was shown is the one that signs, or nothing is signed.
+	g.refused(t, "domains.use_internal_ca", m{"name": host, "fingerprint": strings.Repeat("0", 64)}, "another internal CA signs now")
+	g.must(t, "domains.use_internal_ca", m{"name": host, "fingerprint": strings.ToUpper(ca.Fingerprint)})
 	confirm := m{"name": "home", "fingerprint": ca.Fingerprint}
 	g.refused(t, "internal_ca.confirm", confirm, "does not wait")
 

@@ -504,6 +504,10 @@
           "project": {
             "description": "the project the adoption made",
             "type": "string"
+          },
+          "state": {
+            "description": "the adoption's state you were shown (adopt.list); when it is another now, or left out, nothing is closed (409 state_changed)",
+            "type": "string"
           }
         },
         "required": [
@@ -16098,6 +16102,10 @@
       "DomainsUseInternalCaInput": {
         "additionalProperties": false,
         "properties": {
+          "fingerprint": {
+            "description": "of the root of the authority you were shown, as internal_ca.get shows it; when another one signs now, nothing is signed (409 ca_changed). Left out, the authority that signs when the call arrives is used",
+            "type": "string"
+          },
           "name": {
             "description": "the domain",
             "type": "string"

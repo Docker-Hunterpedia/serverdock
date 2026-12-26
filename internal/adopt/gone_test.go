@@ -39,7 +39,7 @@ func TestAdoptGoneCaseIsClosedByAPerson(t *testing.T) {
 	if got := listed(); !slices.Equal(got, []string{"close"}) {
 		t.Fatalf("actions %q", got)
 	}
-	if _, err := g.invoke1(fresh(), "adopt.close", `{"project":"shop"}`, "shop"); err != nil {
+	if _, err := g.invoke1(fresh(), "adopt.close", `{"project":"shop","state":"returned"}`, "shop"); err != nil {
 		t.Fatal(err)
 	}
 	if g.count("alerts WHERE resolved_at IS NULL") != 0 || !slices.Contains(resolved, key) || g.state() != jobs.AdoptionReturned {
@@ -48,7 +48,7 @@ func TestAdoptGoneCaseIsClosedByAPerson(t *testing.T) {
 	if got := listed(); len(got) != 0 {
 		t.Errorf("actions afterwards %q", got)
 	}
-	if _, err := g.invoke1(fresh(), "adopt.close", `{"project":"shop"}`, "shop"); err == nil {
+	if _, err := g.invoke1(fresh(), "adopt.close", `{"project":"shop","state":"returned"}`, "shop"); err == nil {
 		t.Error("closed twice")
 	}
 }

@@ -212,7 +212,11 @@ test('attention: go back, also when a container is gone; then the case is closed
 	expect(sent).toEqual([{ project: 'shop' }, { project: 'shop', accept_gone: true }]);
 	await expect(page.getByText('Why, and what was kept: kept volume data')).toBeVisible();
 
-	await mockAction(page, 'adopt.close', {});
+	const closed: unknown[] = [];
+	await page.route('**/api/v1/actions/adopt.close', (r) => {
+		closed.push(r.request().postDataJSON());
+		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: {} }) });
+	});
 	await page.getByRole('button', { name: 'I have dealt with it…' }).click();
 	dialog = page.getByRole('dialog', { name: 'Close the case of shop?' });
 	await dialog.getByLabel('Type shop to confirm').fill('shop');
@@ -220,8 +224,29 @@ test('attention: go back, also when a container is gone; then the case is closed
 	await mockAction(page, 'adopt.list', { adoptions: [adoption('returned', 'The old app is not fully back, these containers are gone: old-db-1', { actions: [] })] });
 	await dialog.getByRole('button', { name: 'I have dealt with it' }).click();
 	await expect(page.getByRole('button', { name: 'I have dealt with it…' })).toHaveCount(0);
+	expect(closed).toEqual([{ project: 'shop', state: 'returned' }]);
 	// The button is gone: the focus is on what became of it.
 	await expect(page.getByTestId('stage')).toBeFocused();
+});
+
+test('Finish answers the question that was asked: an adoption that is another by then is not closed', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await mockAction(page, 'adopt.list', { adoptions: [adoption('adopted', 'Adopted')] });
+	const sent: unknown[] = [];
+	await page.route('**/api/v1/actions/adopt.close', async (r) => {
+		sent.push(r.request().postDataJSON());
+		await mockAction(page, 'adopt.list', { adoptions: [adoption('attention', 'Needs attention')] });
+		return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'state_changed', message: 'the adoption is attention now' } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/adopt/shop`);
+	await page.getByRole('button', { name: 'Finish…' }).click();
+	const ask = page.getByRole('dialog', { name: 'Finish the adoption of shop?' });
+	await ask.getByLabel('Type shop to confirm').fill('shop');
+	await ask.getByRole('button', { name: 'Finish' }).click();
+	await expect(page.getByRole('alert')).toContainText('the adoption is attention now');
+	await expect(page.getByRole('button', { name: 'Keep the new apps…' })).toBeVisible();
+	expect(sent).toEqual([{ project: 'shop', state: 'adopted' }]);
 });
 
 test('a tick belongs to its statement: a new one is not ticked by its place', async ({ page, server, admin }) => {

@@ -5723,6 +5723,8 @@ export interface components {
         AdoptCloseInput: {
             /** @description the project the adoption made */
             project: string;
+            /** @description the adoption's state you were shown (adopt.list); when it is another now, or left out, nothing is closed (409 state_changed) */
+            state?: string;
         };
         AdoptCloseOutput: Record<string, never>;
         AdoptGoBackInput: {
@@ -10709,6 +10711,8 @@ export interface components {
             warnings?: string[];
         };
         DomainsUseInternalCaInput: {
+            /** @description of the root of the authority you were shown, as internal_ca.get shows it; when another one signs now, nothing is signed (409 ca_changed). Left out, the authority that signs when the call arrives is used */
+            fingerprint?: string;
             /** @description the domain */
             name: string;
             /** @description also when a signing request for your own authority is waiting: the certificate signed for it can then not be installed */

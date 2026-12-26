@@ -34,10 +34,15 @@ type GoBackOut struct {
 // CloseIn is the input of adopt.close.
 type CloseIn struct {
 	Project string `json:"project" doc:"the project the adoption made"`
+	// State is which question was answered: closing means something else in each one.
+	State string `json:"state,omitempty" doc:"the adoption's state you were shown (adopt.list); when it is another now, or left out, nothing is closed (409 state_changed)"`
 }
 
 // Validate implements actions.Validator.
 func (in CloseIn) Validate() error { return projectName(in.Project) }
+
+// codeStateChanged is the 409 code of a close of an adoption that is not as it was shown.
+const codeStateChanged = "state_changed"
 
 // CloseOut is empty.
 type CloseOut struct{}
@@ -167,6 +172,14 @@ func (x *Runner) closeGone(ctx context.Context, project string) (bool, error) {
 const goneOpen = `EXISTS (SELECT 1 FROM alerts WHERE key = '` + alerts.KindAdoption + `:' || adoptions.id || ':gone' AND resolved_at IS NULL)`
 
 func (x *Runner) close(ctx context.Context, in CloseIn) error {
+	var latest string
+	switch err := x.d.DB.R.QueryRowContext(ctx, `SELECT state FROM adoptions WHERE project_name = ? ORDER BY id DESC LIMIT 1`, in.Project).Scan(&latest); {
+	case errors.Is(err, sql.ErrNoRows): // the reads below say that there is none
+	case err != nil:
+		return err
+	case latest != in.State:
+		return actions.ConflictCode(codeStateChanged, "the adoption is %s now, not as you were shown it: nothing was closed", latest)
+	}
 	id, job, state, _, _, err := x.open(ctx, in.Project)
 	if err != nil {
 		if done, gerr := x.closeGone(ctx, in.Project); done || gerr != nil {
@@ -178,7 +191,7 @@ func (x *Runner) close(ctx context.Context, in CloseIn) error {
 		return actions.Conflict("an adoption that is %s cannot be finished: wait until it ends", state)
 	}
 	res, err := x.d.DB.W.ExecContext(ctx, `UPDATE adoptions SET state = 'closed', step_job_id = NULL, finished_at = ? WHERE id = ? AND job_id IS ? AND state = ?`,
-		jobs.FormatTime(x.now()), id, job, state)
+		jobs.FormatTime(x.now()), id, job, in.State) // as it was shown, also if it moved since it was read
 	if err := changed(res, err); err != nil {
 		return actions.Conflict("the adoption changed meanwhile; look at it again")
 	}

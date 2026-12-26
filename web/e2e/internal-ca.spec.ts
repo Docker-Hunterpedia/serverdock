@@ -120,7 +120,8 @@ test('an old root: switch the names with one button, and remove it only with the
 	await expect(alert(page)).toContainText('Switched 1 of 2. Not switched: nas.corp.internal:');
 	// Said in the section itself, under its heading: the page does not jump to its top.
 	await expect(alert(page.getByTestId('internal-ca'))).toBeFocused();
-	expect(switched.map((s) => s.body)).toEqual([{ name: NAME }, { name: 'nas.corp.internal' }]);
+	const fingerprint = 'ab'.repeat(32);
+	expect(switched.map((s) => s.body)).toEqual([{ name: NAME, fingerprint }, { name: 'nas.corp.internal', fingerprint }]);
 
 	const opener = card.getByRole('button', { name: 'Remove the old root…' });
 	await opener.click();
@@ -238,10 +239,27 @@ test('a private domain is signed by the internal CA, after a yes to replacing a 
 	await mockAction(page, 'internal_ca.get', { cas: [ca({ names: [NAME] })] });
 	await replace.getByRole('button', { name: 'Replace and use the internal CA' }).click();
 	await expect(status(page)).toContainText(`${NAME} is served with a certificate of home.`);
-	expect(sent.map((s) => s.body)).toEqual([{ name: NAME }, { name: NAME, replace: true }]);
+	const fingerprint = 'ab'.repeat(32);
+	expect(sent.map((s) => s.body)).toEqual([{ name: NAME, fingerprint }, { name: NAME, fingerprint, replace: true }]);
 	await expect(card.getByTestId('ica-use')).toContainText('Signed by the internal CA. It ends on 2027-03-23.');
 	await expect(card).toContainText(REVOKE);
 	await expect(card).not.toContainText(/trusted/i);
+});
+
+test('another CA that signs by then is read and asked about before anything is signed', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	const sent = await answer(page, 'domains.use_internal_ca', refusal('ca_changed', 'another internal CA signs now'), ok({ domain: domain(), applied: true }));
+	await certificatePage(page, server, admin, domain());
+	await page.getByTestId('internal-cert').getByRole('button', { name: 'Use the internal CA…' }).click();
+	const ask = page.getByRole('dialog', { name: `Use the internal CA for ${NAME}?` });
+	await expect(ask).toContainText('home signs a certificate');
+	await mockAction(page, 'internal_ca.get', { cas: [ca({ name: 'home2', fingerprint: 'ef'.repeat(32) })] });
+	await ask.getByRole('button', { name: 'Use the internal CA' }).click();
+	await expect(ask).toContainText('another internal CA signs now');
+	await expect(ask).toContainText('home2 signs a certificate');
+	expect(sent).toHaveLength(1);
+	await ask.getByRole('button', { name: 'Use the internal CA' }).click();
+	await expect.poll(() => sent.map((s) => (s.body as { fingerprint: string }).fingerprint)).toEqual(['ab'.repeat(32), 'ef'.repeat(32)]);
 });
 
 test('the question about one domain does not stay open over another', async ({ page, server, admin }) => {

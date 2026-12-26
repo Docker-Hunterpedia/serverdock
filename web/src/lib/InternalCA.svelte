@@ -212,7 +212,7 @@
 			for (const n of names) {
 				await say(`Switching ${n}…`);
 				try {
-					await withStepUp(() => runAction('domains.use_internal_ca', { name: n }));
+					await withStepUp(() => runAction('domains.use_internal_ca', { name: n, fingerprint: to.fingerprint }));
 					done++;
 				} catch (err) {
 					if (err instanceof Cancelled) {
