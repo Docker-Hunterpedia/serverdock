@@ -840,7 +840,14 @@ jobs:
         # Only packages that have integration-tagged tests; add new ones here.
         # internal/deploy: its Docker tests alone, one after another; go-test (deploy) runs the others.
         run: |
-          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/uploads ./internal/siteops
+          go test -race -tags integration -count=1 -timeout 20m -skip '^TestRealCancelledLoadStopsAndFreesSpace$' ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/uploads ./internal/siteops
+      - name: go test -race -tags integration, a cancelled load frees its space
+        # Alone: it measures the free space of the whole machine, and the packages above pull images at the same time.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestRealCancelledLoadStopsAndFreesSpace$' ./internal/build 2>&1 | grep -v '^{' | tee load-cancel.log
+          .github/scripts/pass-check.sh load-cancel.log TestRealCancelledLoadStopsAndFreesSpace
       - name: go test -race -tags integration, uploads share nothing in the builder
         # Plan 0044: by name, so that a test that was skipped or renamed fails the run.
         if: ${{ !cancelled() }}
@@ -1350,7 +1357,14 @@ jobs:
         # integration_m3b_test.go and its record tests are in these packages: the first RC run
         # records what the newest engine does (plan 0005 Revision 3).
         run: |
-          go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/uploads ./internal/siteops
+          go test -race -tags integration -count=1 -timeout 20m -skip '^TestRealCancelledLoadStopsAndFreesSpace$' ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/build/... ./internal/uploads ./internal/siteops
+      - name: go test -race -tags integration, a cancelled load frees its space
+        # Alone: it measures the free space of the whole machine, and the packages above pull images at the same time.
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestRealCancelledLoadStopsAndFreesSpace$' ./internal/build 2>&1 | grep -v '^{' | tee load-cancel.log
+          .github/scripts/pass-check.sh load-cancel.log TestRealCancelledLoadStopsAndFreesSpace
       - name: go test -race -tags integration, uploads share nothing in the builder
         # Plan 0044: by name, so that a test that was skipped or renamed fails the run.
         if: ${{ !cancelled() }}

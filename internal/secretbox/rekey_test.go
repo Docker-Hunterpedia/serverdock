@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 type rk struct {
@@ -28,11 +29,7 @@ type rk struct {
 func newRK(t *testing.T) *rk {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.OpenIn(t, dir)
 	box, _, err := LoadOrCreate(context.Background(), dir, SQLMeta{R: st.R, W: st.W}, nil)
 	if err != nil {
 		t.Fatal(err)

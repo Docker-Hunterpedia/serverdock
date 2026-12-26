@@ -36,6 +36,16 @@ test('description: cut to 160 characters at a word boundary, with an ellipsis', 
 	assert.equal(docDescription('# T\n\nshort.'), 'short.');
 });
 
+// The docs hub takes the number and the title of a decision from its heading (src/pages/docs/index.astro).
+test('every decision is headed "# NNNN — Title", with the number of its file', () => {
+	const paths = [...publishedMap()].map(([path]) => path).filter((p) => p.startsWith('docs/decisions/'));
+	assert.ok(paths.length > 40, `${paths.length} decisions`);
+	for (const path of paths) {
+		const m = /^(\d{4}) \u2014 .+$/.exec(docTitle(readFileSync(join(REPO_ROOT, path), 'utf8')) ?? '');
+		assert.equal(m?.[1], path.slice('docs/decisions/'.length).slice(0, 4), `${path} is not headed "# NNNN — Title"`);
+	}
+});
+
 test('every published doc has a title and a description of at most 160 characters', () => {
 	for (const [path] of publishedMap()) {
 		const md = readFileSync(join(REPO_ROOT, path), 'utf8');

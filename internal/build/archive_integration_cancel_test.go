@@ -29,6 +29,7 @@ func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 // The disk running low while Docker loads ends the load, and what Docker had written of it
 // is freed again. Only with the containerd image store: the older one goes on with a load it
 // has in full (seen on 25.0.5; NameMayAppear).
+// It measures the free space of the whole machine, so CI runs it alone.
 func TestRealCancelledLoadStopsAndFreesSpace(t *testing.T) {
 	if out, err := exec.Command("docker", "info").CombinedOutput(); err != nil {
 		t.Skipf("docker is not available: %v: %s", err, out)

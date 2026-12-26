@@ -415,6 +415,7 @@
 	.tb-r {
 		margin-left: auto;
 		display: flex;
+		flex-wrap: wrap;
 		gap: 0.375rem;
 	}
 	.lnk {

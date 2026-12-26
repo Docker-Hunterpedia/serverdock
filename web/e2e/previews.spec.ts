@@ -468,6 +468,14 @@ test('[mocked previews] switched off: Remove all; a member sees the list without
 });
 
 test('[mocked previews] approve sends the commit that was shown; a newer one is shown and asked for again', async ({ page, server, admin }) => {
+	// A dialog's close event is a task of its own. Here it always arrives after the next opening, as it can on a fast answer.
+	await page.addInitScript(() =>
+		document.addEventListener('close', (e) => {
+			if (!e.isTrusted) return;
+			e.stopImmediatePropagation();
+			setTimeout(() => e.target?.dispatchEvent(new Event('close')), 400);
+		}, true)
+	);
 	await open(page, server, admin);
 	const NEW = 'c0ffee1'.padEnd(40, '0');
 	// The author's branch name reverses text direction and looks like markup: both stay inside its own run of plain text.
