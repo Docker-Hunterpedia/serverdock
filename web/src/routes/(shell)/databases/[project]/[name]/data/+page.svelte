@@ -21,7 +21,10 @@
 
 	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
 	let view: Tables | undefined = $state();
-	let failed = $state('');
+	/** Where something was asked from: what failed and what is waited for are said there. */
+	type Place = 'page' | 'switch' | 'rows' | 'keys' | 'key';
+	let problem: { at: Place; text: string } | undefined = $state();
+	let waiting: { at: Place; text: string } | undefined = $state();
 	let status = $state('');
 	let note = $state('');
 	let busy = $state(false);
@@ -67,7 +70,8 @@
 		keys = [];
 		cursor = pattern = asked = '';
 		searched = cutShort = false;
-		failed = note = '';
+		problem = waiting = undefined;
+		note = '';
 	}
 
 	const say = (text: string) => {
@@ -75,12 +79,15 @@
 		void tick().then(() => (status = text));
 	};
 
-	/** Runs one request at a time: a newer one ends the older. Returns undefined when nothing is to be shown of it. */
-	/** `why` and `verb` are what the code's dialog says it is for. */
-	async function ask<T, N extends ActionName = ActionName>(action: N, input: ActionInput<N>, why = '', verb = 'Confirm'): Promise<T | undefined> {
+	/**
+	 * Runs one request at a time: a newer one ends the older. Returns undefined when nothing is to be shown of it.
+	 * `why` and `verb` are what the code's dialog says it is for.
+	 */
+	async function ask<T, N extends ActionName = ActionName>(action: N, input: ActionInput<N>, at: Place, shown = '', why = '', verb = 'Confirm'): Promise<T | undefined> {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
-		failed = '';
+		problem = undefined;
+		waiting = shown ? { at, text: shown } : undefined;
 		busy = true;
 		try {
 			const out = await withStepUp(() => runAction<T>(...actionCall(action, input, c.signal)), why, verb);
@@ -89,21 +96,29 @@
 			if (c !== ctrl || c.signal.aborted) return;
 			if (e instanceof Cancelled) say('Cancelled. Nothing was done.');
 			else {
-				failed = e instanceof ApiError ? e.message : 'It could not be read.';
-				say(failed);
+				// Turning on or off is near the top, where the page's own banner is.
+				problem = { at: at === 'switch' ? 'page' : at, text: e instanceof ApiError ? e.message : 'It could not be read.' };
+				say(problem.text);
 			}
 		} finally {
-			if (c === ctrl) busy = false;
+			if (c === ctrl) {
+				busy = false;
+				waiting = undefined;
+			}
 		}
 	}
 
+	/** Brings a failure into view and leaves the focus where it is. */
+	const inSight = (node: HTMLElement) => node.scrollIntoView({ block: 'nearest' });
+
 	async function load() {
-		const out = await ask<Tables, 'explorer.tables'>('explorer.tables', { service: ref });
+		const out = await ask<Tables, 'explorer.tables'>('explorer.tables', { service: ref }, 'page');
 		if (out) view = out;
 		return out;
 	}
 
 	async function turn(on: boolean) {
+		if (busy || switching) return;
 		const of = `the data explorer of ${ref}`;
 		if (
 			!on &&
@@ -111,7 +126,7 @@
 				title: `Turn off ${of}?`,
 				lines: [
 					'The account serverdock_reader is removed from this database. Your tables and data stay.',
-					...(view?.engine === 'postgres' ? ["What somebody gave that account goes to the database's main user."] : [])
+					...(view?.engine === 'postgres' ? ['If somebody gave that account something of its own, it is not removed: it can no longer sign in and keeps it.'] : [])
 				],
 				confirm: 'Turn off and remove the account',
 				danger: true
@@ -119,6 +134,7 @@
 		)
 			return;
 		switching = true;
+		say(on ? 'Turning it on…' : 'Turning it off…');
 		try {
 			await turnNow(on, of);
 		} finally {
@@ -130,6 +146,8 @@
 		const out = await ask<{ note?: string }, 'explorer.enable' | 'explorer.disable'>(
 			on ? 'explorer.enable' : 'explorer.disable',
 			{ service: ref },
+			'switch',
+			on ? 'Turning it on…' : 'Turning it off…',
 			on ? `to turn on ${of}, which adds an account to the database` : `to turn off ${of} and remove its account`,
 			on ? 'Turn on' : 'Turn off'
 		);
@@ -148,7 +166,7 @@
 		if (t !== table) rows = undefined;
 		table = t;
 		say('Reading rows…');
-		const out = await ask<Rows, 'explorer.rows'>('explorer.rows', { service: ref, schema: t.schema, table: t.name, offset }, `to show rows of ${full(t)} in ${ref}`, 'Show rows');
+		const out = await ask<Rows, 'explorer.rows'>('explorer.rows', { service: ref, schema: t.schema, table: t.name, offset }, 'rows', 'Reading rows…', `to show rows of ${full(t)} in ${ref}`, 'Show rows');
 		if (!out) return;
 		if (out.account_missing) return void (await load());
 		rows = out;
@@ -158,7 +176,7 @@
 	}
 
 	async function search(more: boolean) {
-		if (switching) return;
+		if (switching || (more && busy)) return;
 		if (!more) {
 			asked = pattern;
 			keys = [];
@@ -167,7 +185,7 @@
 			searched = false;
 		}
 		say('Reading keys…');
-		const out = await ask<Keys, 'explorer.keys'>('explorer.keys', { service: ref, pattern: asked, cursor: more ? cursor : '' }, `to list keys of ${ref}`, 'Show keys');
+		const out = await ask<Keys, 'explorer.keys'>('explorer.keys', { service: ref, pattern: asked, cursor: more ? cursor : '' }, 'keys', 'Reading keys…', `to list keys of ${ref}`, 'Show keys');
 		if (!out) return;
 		if (out.account_missing) return void (await load());
 		keys = more ? [...keys, ...out.keys] : out.keys;
@@ -182,7 +200,7 @@
 		key = k;
 		value = undefined;
 		say('Reading the key…');
-		const out = await ask<KeyOut, 'explorer.key'>('explorer.key', { service: ref, key: k.id ?? '' }, `to show a key of ${ref}`, 'Show key');
+		const out = await ask<KeyOut, 'explorer.key'>('explorer.key', { service: ref, key: k.id ?? '' }, 'key', 'Reading the key…', `to show a key of ${ref}`, 'Show key');
 		if (!out) return;
 		if (out.account_missing) return void (await load());
 		value = out.value;
@@ -191,11 +209,18 @@
 		keyHeading?.focus();
 	}
 
+	/** The pager's buttons: held while something is read, without losing the focus. */
+	function turnPage(offset: number, held: boolean) {
+		if (!held) void readRows(table!, offset);
+	}
+
+	const off = (held: boolean) => (held ? 'true' : undefined);
+	const pinned = $derived(rows ? rows.columns.findIndex((c) => c.key) : -1);
 	const kindWord = (t: Table) => (t.kind === 'table' ? '' : t.kind);
 	const full = (t: Table) => (view?.engine === 'postgres' || t.schema !== page.params.name ? `${t.schema}.${t.name}` : t.name);
 	const why = (t: Table) =>
 		t.reason === 'owner'
-			? 'not opened: it, or something it reads, belongs to a database role that is not a superuser, and reading it could run that role’s code with the right to read everything'
+			? 'not opened: it, its schema or something it reads belongs to a database role that is not a superuser, and reading it could run that role’s code with the right to read everything'
 			: 'not opened: it reads from another server';
 	const about = (n: number) => (n < 0 ? '' : `about ${n.toLocaleString('en')} rows`);
 </script>
@@ -204,6 +229,11 @@
 	<title>Data · {ref} · Databases · ServerDock</title>
 </svelte:head>
 
+{#snippet told(at: Place)}
+	{#if waiting?.at === at}<p class="word">{waiting.text}</p>{/if}
+	{#if problem?.at === at}<p class="banner" use:inSight><StatusIcon name="warn" /> {problem.text}</p>{/if}
+{/snippet}
+
 {#if !isAdmin()}
 	<NeedsAdmin />
 {:else}
@@ -211,11 +241,11 @@
 	<PageHeading>Data of {ref}</PageHeading>
 	<p class="sr" role="status">{status}</p>
 
-	{#if failed}<p class="banner"><StatusIcon name="warn" /> {failed}</p>{/if}
-	{#if view?.old_account_kept}<p class="banner" data-testid="old-account"><StatusIcon name="warn" /> The old read-only account was not removed, because it owns something or has rights in a database that takes no connections. It cannot sign in. Turning the explorer on names what it owns.</p>{/if}
+	{#if problem?.at === 'page'}<p class="banner" use:inSight><StatusIcon name="warn" /> {problem.text}</p>{/if}
+	{#if view?.old_account_kept && (!view.enabled || view.account_missing)}<p class="banner" data-testid="old-account"><StatusIcon name="warn" /> The old read-only account was not removed, because it owns something or has rights in a database that takes no connections. It cannot sign in. Turning the explorer on names what it owns.</p>{/if}
 
 	{#if !view}
-		{#if !failed}<p>Loading…</p>{:else}<p><button type="button" onclick={() => void load()}>Try again</button></p>{/if}
+		{#if !problem}<p>Loading…</p>{:else}<p><button type="button" onclick={() => void load()}>Try again</button></p>{/if}
 	{:else if !view.enabled || view.account_missing}
 		<Card id="explorer-off" title="The data explorer is off">
 			<h3 class="sr" tabindex="-1" bind:this={stateHeading}>The data explorer is off</h3>
@@ -223,39 +253,43 @@
 			<p>Turning it on adds an account named <code>serverdock_reader</code> to this database.</p>
 			<p>{PROMISE}</p>
 			<div class="actions">
-				<button type="button" class="primary" disabled={busy || switching} onclick={() => void turn(true)}>{view.account_missing ? 'Turn on again' : 'Turn on the data explorer'}</button>
-				{#if view.old_account_kept || view.account_missing}<button type="button" disabled={busy || switching} onclick={() => void turn(false)}>Turn off and remove the account</button>{/if}
+				<button type="button" class="primary" aria-disabled={off(busy || switching)} onclick={() => void turn(true)}>{view.account_missing ? 'Turn on again' : 'Turn on the data explorer'}</button>
+				{#if view.old_account_kept || view.account_missing}<button type="button" aria-disabled={off(busy || switching)} onclick={() => void turn(false)}>Turn off and remove the account</button>{/if}
 			</div>
+			{@render told('switch')}
 		</Card>
 	{:else}
 		<h2 class="sr" tabindex="-1" bind:this={stateHeading}>The data explorer is on</h2>
 		<p>{PROMISE} Reading rows, keys and values asks for a code from your authenticator app, and again after 5 minutes.</p>
-		<div class="actions"><button type="button" disabled={busy || switching} onclick={() => void turn(false)}>Turn off and remove the account</button></div>
+		<div class="actions"><button type="button" aria-disabled={off(busy || switching)} onclick={() => void turn(false)}>Turn off and remove the account</button></div>
+		{@render told('switch')}
 
 		{#if view.engine === 'redis'}
 			<Card id="keys" title="Keys">
 				<p>Database 0 only: keys that an app keeps in another numbered database are not listed.</p>
 				<form onsubmit={(e) => (e.preventDefault(), void search(false))}>
 					<Field id="key-pattern" label="Pattern (empty: every key)" bind:value={pattern} maxlength={200} autocomplete="off" hint="As Redis matches it: * for any text, ? for one character." />
-					<div class="actions"><button type="submit" class="primary" disabled={switching}>Show keys</button></div>
+					<div class="actions"><button type="submit" class="primary" aria-disabled={off(switching)}>Show keys</button></div>
 				</form>
 				{#if searched && !keys.length}<p>{cursor ? 'No key found yet.' : 'No key matches.'}</p>{/if}
 				{#if keys.length}
 					<ul class="keys" role="list">
 						{#each keys as k, i (i)}
 							<li>
-								{#if k.id}<button type="button" class="link" disabled={switching} aria-current={key === k ? 'true' : undefined} onclick={() => void open(k)}><bdi dir="auto">{k.name}</bdi></button>{:else}<bdi dir="auto">{k.name}</bdi> <span class="word">(too long to open)</span>{/if}
+								{#if k.id}<button type="button" class="link" aria-disabled={off(switching)} aria-current={key === k ? 'true' : undefined} onclick={() => void open(k)}><bdi dir="auto">{k.name}</bdi></button>{:else}<bdi dir="auto">{k.name}</bdi> <span class="word">(too long to open)</span>{/if}
 								<span class="word">{k.type}{k.binary ? ', binary name' : ''}, {ttl(k.ttl_ms)}</span>
 							</li>
 						{/each}
 					</ul>
 				{/if}
 				{#if cutShort}<p><StatusIcon name="warn" /> Some keys of this step were left out, because the answer was full or the time was up. A narrower pattern finds them.</p>{/if}
-				{#if cursor}<div class="actions"><button type="button" disabled={busy || switching} onclick={() => void search(true)}>Look for more keys</button></div>{/if}
+				{#if cursor}<div class="actions"><button type="button" aria-disabled={off(busy || switching)} onclick={() => void search(true)}>Look for more keys</button></div>{/if}
+				{@render told('keys')}
 			</Card>
 			{#if key}
 				<section aria-labelledby="key-title">
 					<h2 id="key-title" tabindex="-1" bind:this={keyHeading}>Key <bdi dir="auto">{key.name}</bdi></h2>
+					{@render told('key')}
 					{#if value}
 						<p>{value.type}, {ttl(value.ttl_ms)}, {bytes(value.bytes)}{value.type === 'string' ? '' : `, ${value.count.toLocaleString('en')} elements`}.</p>
 						{#if value.type === 'string'}
@@ -288,7 +322,7 @@
 				<ul class="tables" role="list">
 					{#each view.tables as t (`${t.schema}\u0000${t.name}`)}
 						<li>
-							{#if t.openable}<button type="button" class="link" disabled={switching} aria-current={table === t ? 'true' : undefined} onclick={() => void readRows(t, 0)}><bdi dir="auto">{full(t)}</bdi></button>{:else}<bdi dir="auto">{full(t)}</bdi>{/if}
+							{#if t.openable}<button type="button" class="link" aria-disabled={off(switching)} aria-current={table === t ? 'true' : undefined} onclick={() => void readRows(t, 0)}><bdi dir="auto">{full(t)}</bdi></button>{:else}<bdi dir="auto">{full(t)}</bdi>{/if}
 							<span class="word">{[kindWord(t), t.openable ? about(t.estimate) : why(t)].filter(Boolean).join(', ')}</span>
 						</li>
 					{/each}
@@ -309,12 +343,12 @@
 								<caption tabindex="-1" bind:this={caption}>
 									{rows.rows.length ? `Rows ${rows.offset + 1} to ${rows.offset + rows.rows.length}` : 'No rows to show'}{rows.estimate >= 0 ? `, ${about(rows.estimate)} in all` : ''}
 								</caption>
-								<thead><tr>{#each rows.columns as c, i (i)}<th scope="col"><bdi dir="auto">{c.name}</bdi> <span class="word">{c.type}{c.key ? ', key' : ''}</span></th>{/each}</tr></thead>
+								<thead><tr>{#each rows.columns as c, i (i)}<th scope="col" class:pin={i === pinned}><bdi dir="auto">{c.name}</bdi> <span class="word">{c.type}{c.key ? ', key' : ''}</span></th>{/each}</tr></thead>
 								<tbody>
 									{#each rows.rows as row, r (r)}
 										<tr>
 											{#each row ?? [] as cell, i (i)}
-												{#if rows.columns[i]?.key}<th scope="row"><ExplorerCell {cell} /></th>{:else}<td><ExplorerCell {cell} /></td>{/if}
+												{#if rows.columns[i]?.key}<th scope="row" class:pin={i === pinned}><ExplorerCell {cell} /></th>{:else}<td><ExplorerCell {cell} /></td>{/if}
 											{/each}
 										</tr>
 									{/each}
@@ -328,14 +362,13 @@
 							{:else}More rows exist.{/if}
 						</p>
 						<div class="actions">
-							<button type="button" disabled={busy || switching || rows.offset === 0} onclick={() => void readRows(table!, Math.max(0, rows!.offset - PAGE))}>Previous rows</button>
-							<button type="button" disabled={busy || switching || !(rows.more || rows.cut_short) || rows.offset >= LAST_OFFSET} onclick={() => void readRows(table!, Math.min(LAST_OFFSET, rows!.offset + (rows!.cut_short ? rows!.rows.length : PAGE)))}>Next rows</button>
+							<button type="button" aria-disabled={off(busy || switching || rows.offset === 0)} onclick={() => turnPage(Math.max(0, rows!.offset - PAGE), rows!.offset === 0 || busy)}>Previous rows</button>
+							<button type="button" aria-disabled={off(busy || switching || !(rows.more || rows.cut_short) || rows.offset >= LAST_OFFSET)} onclick={() => turnPage(Math.min(LAST_OFFSET, rows!.offset + (rows!.cut_short ? rows!.rows.length : PAGE)), busy || !(rows!.more || rows!.cut_short) || rows!.offset >= LAST_OFFSET)}>Next rows</button>
 						</div>
-					{:else if !busy}
-						<div class="actions"><button type="button" onclick={() => void readRows(table!, 0)}>Show the rows</button></div>
 					{:else}
-						<p>Reading…</p>
+						<div class="actions"><button type="button" aria-disabled={off(busy || switching)} onclick={() => turnPage(0, busy)}>Show the rows</button></div>
 					{/if}
+					{@render told('rows')}
 				</section>
 			{/if}
 		{/if}
@@ -373,9 +406,39 @@
 		overflow: auto;
 		border: 1px solid var(--field);
 		border-radius: 0.5rem;
+		/* A focused cell is not left under the header. */
+		scroll-padding-top: 7rem;
+		scroll-padding-left: min(6.5rem, 35%);
+		container-type: inline-size;
 	}
+	/* separate: a sticky cell keeps its border. */
 	table {
-		border-collapse: collapse;
+		border-collapse: separate;
+		border-spacing: 0;
+	}
+	thead th {
+		position: sticky;
+		top: 0;
+		z-index: 1;
+		background: var(--surface);
+	}
+	.pin {
+		position: sticky;
+		left: 0;
+		max-width: 40vw;
+		background: var(--surface);
+	}
+	tbody .pin {
+		z-index: 1;
+	}
+	thead .pin {
+		z-index: 2;
+	}
+	/* A narrow box with large text: a pinned column would take most of it. */
+	@container (max-width: 15rem) {
+		.pin {
+			left: auto;
+		}
 	}
 	caption {
 		text-align: left;

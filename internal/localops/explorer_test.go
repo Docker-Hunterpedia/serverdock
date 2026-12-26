@@ -277,3 +277,27 @@ func TestRedisHasOneLimitForTheWholeRead(t *testing.T) {
 		t.Errorf("%d keys, cut %v, after %s: %v", len(got.Keys), got.CutShort, took, err)
 	}
 }
+
+// A connection lost while the account is made is no refusal: the account may be there.
+func TestALostConnectionIsNoRefusal(t *testing.T) {
+	for engine, lost := range map[string]struct {
+		errOut string
+		code   int
+	}{"postgres": {"server closed the connection unexpectedly", 2}, "mysql": {"ERROR 2013 (HY000): Lost connection to MySQL server during query", 1}} {
+		f := &scripted{fakeDocker: newFake()}
+		f.answer = func(script string) (string, string, int, error) {
+			// PostgreSQL removes first, with a script that is the command itself.
+			if engine == "postgres" && !strings.Contains(script, "CREATE ROLE") {
+				return "gone\n", "", 0, nil
+			}
+			return "", lost.errOut, lost.code, nil
+		}
+		raw, _ := json.Marshal(map[string]any{"container": testContainer, "service": 7, "engine": engine, "database": "app", "admin": "app",
+			"enable": true, "password": strings.Repeat("a", 64), "admin_password": "x"})
+		_, err := Handlers(Deps{Docker: f, Instance: "me"})[agent.OpExplorerAccount](context.Background(), raw, nil)
+		var oe *agent.OpError
+		if !errors.As(err, &oe) || oe.Code != agent.CodeDocker {
+			t.Errorf("%s: %v", engine, err)
+		}
+	}
+}

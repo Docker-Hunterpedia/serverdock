@@ -243,9 +243,9 @@ func TestConvertDeletesACopyThatFailed(t *testing.T) {
 	}
 }
 
-// Plan 0047: the password helper removes the data explorer's account from an old volume, and
-// the record of it goes with it. A helper that failed leaves the record.
-func TestPasswordHelperDropsTheReaderRecord(t *testing.T) {
+// The record of the explorer's account stays, whether the helper succeeds or not: a switch
+// that fails starts the volume of before, whose account still signs in.
+func TestPasswordHelperKeepsTheReaderRecord(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		g, ops, dd := convertRig(t)
 		if _, err := g.st.W.Exec(`INSERT INTO database_readers(service_id, account, password_enc, created_at) VALUES (1, 'serverdock_reader', x'00', 1)`); err != nil {
@@ -257,11 +257,7 @@ func TestPasswordHelperDropsTheReaderRecord(t *testing.T) {
 		if err := g.deps.BeforeStart(context.Background(), dd); (err != nil) != fail {
 			t.Fatal(fail, err)
 		}
-		want := "0"
-		if fail {
-			want = "1"
-		}
-		if got := g.column(`SELECT count(*) FROM database_readers`); got != want || len(ops.passwords) != 1 {
+		if got := g.column(`SELECT count(*) FROM database_readers`); got != "1" || len(ops.passwords) != 1 {
 			t.Errorf("failed %v: %s rows, %d helpers", fail, got, len(ops.passwords))
 		}
 	}

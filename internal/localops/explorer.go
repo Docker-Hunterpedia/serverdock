@@ -357,3 +357,9 @@ func tablesResult(run clientRun, res *agentops.ExplorerReadResult, kinds map[str
 	}
 	return nil
 }
+
+// lostAccount is no refusal (agent.CodeConflict): ServerDock keeps its record of an account
+// that may be there.
+func lostAccount() error {
+	return opErr(agent.CodeDocker, "the connection to the database was lost while the account was made")
+}

@@ -97,6 +97,34 @@ test('rows: every sort of value as text, the limits said, the table by keyboard'
 	await expect(cell(6)).toContainText('(cut, 4.9 KB in all)');
 	await expect(cell(7)).toHaveText('binary, 3 bytes: 00ff10');
 	await expect(cell(8)).toHaveText('too large to show (3.0 MB)');
+	// One long value has a box of its own, reached by the keyboard: its row stays low, and the header stays on top.
+	const box = cell(6).getByRole('group', { name: 'Long value' });
+	await expect(box).toHaveAttribute('tabindex', '0');
+	expect((await region.locator('tbody tr').first().boundingBox())!.height).toBeLessThan(260);
+	const header = region.locator('thead th').first();
+	// The key column stays at the left, except where large text leaves it too little room.
+	const left = () => region.locator('tbody th').first().evaluate((e) => getComputedStyle(e).left);
+	expect(await left()).toBe('0px');
+	const narrow = page.viewportSize()!.width <= 320;
+	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	await expect.poll(left).toBe(narrow ? 'auto' : '0px');
+	if (process.env.SHOTS) {
+		await box.scrollIntoViewIfNeeded();
+		await page.screenshot({ path: `${process.env.SHOTS}/${test.info().project.name}-200.png` });
+	}
+	await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+	await expect.poll(left).toBe('0px');
+	const before = (await header.boundingBox())!.y;
+	await region.evaluate((e) => (e.scrollTop = 600));
+	await expect.poll(async () => Math.abs((await header.boundingBox())!.y - (await region.boundingBox())!.y)).toBeLessThan(before);
+	if (process.env.SHOTS) {
+		await region.evaluate((e) => ((e.scrollTop = 0), (e.scrollLeft = 0)));
+		await box.scrollIntoViewIfNeeded();
+		await page.screenshot({ path: `${process.env.SHOTS}/${test.info().project.name}-long.png` });
+		await region.evaluate((e) => (e.scrollTop = 400));
+		await page.screenshot({ path: `${process.env.SHOTS}/${test.info().project.name}-scrolled.png` });
+		await region.evaluate((e) => (e.scrollTop = 0));
+	}
 	for (const said of ['30 more columns are not shown', 'There is no primary key', 'hidden by the database', 'More rows exist.'])
 		await expect(page.locator('main')).toContainText(said);
 	await sound(page, '50 rows of 100 columns');
@@ -128,6 +156,7 @@ test('a fresh code asked again keeps the place', async ({ page, server, admin })
 	await page.keyboard.press('Escape');
 	await expect(announced(page)).toHaveText('Cancelled. Nothing was done.');
 	await expect(region.locator('caption')).toContainText('Rows 1 to 50');
+	await expect(page.getByRole('button', { name: 'Next rows' })).toBeFocused();
 
 	await page.getByRole('button', { name: 'Next rows' }).click();
 	await expect(dialog).toContainText('to show rows of public.wide in shop/db');
@@ -140,7 +169,7 @@ test('a fresh code asked again keeps the place', async ({ page, server, admin })
 test('turning off says what is removed, and the code asked for says what it is for', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await mockAction(page, 'explorer.tables', TABLES);
-	const sent = await answers(page, 'explorer.disable', () => ({ service: 'shop/db', enabled: false }), [1]);
+	const sent = await answers(page, 'explorer.disable', () => ({ service: 'shop/db', enabled: false }), [1, 2]);
 	await page.route('**/api/v1/auth/reauth', (r) => r.fulfill({ contentType: 'application/json', body: '{}' }));
 	await open(page, server);
 	const off = page.getByRole('button', { name: 'Turn off and remove the account' });
@@ -148,6 +177,7 @@ test('turning off says what is removed, and the code asked for says what it is f
 
 	await off.click();
 	await expect(question).toContainText('The account serverdock_reader is removed from this database. Your tables and data stay.');
+	await expect(question).toContainText('If somebody gave that account something of its own, it is not removed: it can no longer sign in and keeps it.');
 	await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
 	await sound(page, 'the question before turning off');
 	await question.getByRole('button', { name: 'Cancel' }).click();
@@ -159,8 +189,39 @@ test('turning off says what is removed, and the code asked for says what it is f
 	const code = page.getByRole('dialog', { name: 'Confirm it is you' });
 	await expect(code).toContainText('to turn off the data explorer of shop/db and remove its account');
 	await code.getByLabel('Code from your authenticator').fill('123456');
+	await page.keyboard.press('Escape');
+	await expect(announced(page)).toHaveText('Cancelled. Nothing was done.');
+	await expect(off).toBeFocused();
+
+	await off.click();
+	await question.getByRole('button', { name: 'Turn off and remove the account' }).click();
+	await code.getByLabel('Code from your authenticator').fill('123456');
 	await code.getByRole('button', { name: 'Turn off', exact: true }).click();
-	await expect.poll(() => sent.length).toBe(2);
+	await expect.poll(() => sent.length).toBe(3);
+});
+
+test('a read that fails and one that takes long are said where they were asked', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockAction(page, 'explorer.tables', TABLES);
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	let calls = 0;
+	await page.route('**/api/v1/actions/explorer.rows', async (r) => {
+		if (++calls === 1) return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: rows(0) }) });
+		await held;
+		await r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'busy, try again' } }) });
+	});
+	await open(page, server);
+	await page.getByRole('button', { name: 'public.wide' }).click();
+	const next = page.getByRole('button', { name: 'Next rows' });
+	await next.click();
+	const waiting = page.locator('main p.word', { hasText: 'Reading rows…' });
+	await expect(waiting).toBeInViewport();
+	await expect(next).toBeFocused();
+	release();
+	await expect(page.locator('main p.banner', { hasText: 'busy, try again' })).toBeInViewport();
+	await expect(waiting).toHaveCount(0);
+	await expect(next).toBeFocused();
 });
 
 test('nothing else is asked while the explorer is turned off', async ({ page, server, admin }) => {
@@ -175,9 +236,10 @@ test('nothing else is asked while the explorer is turned off', async ({ page, se
 	await open(page, server);
 	await page.getByRole('button', { name: 'Turn off and remove the account' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Turn off and remove the account' }).click();
-	await expect(page.getByRole('button', { name: 'public.wide' })).toBeDisabled();
+	await expect(page.getByRole('button', { name: 'public.wide' })).toHaveAttribute('aria-disabled', 'true');
+	await expect(page.locator('main')).toContainText('Turning it off…');
 	release();
-	await expect(page.getByRole('button', { name: 'public.wide' })).toBeEnabled();
+	await expect(page.getByRole('button', { name: 'public.wide' })).not.toHaveAttribute('aria-disabled', 'true');
 });
 
 test('redis: database 0 only, keys left out are said, a key is not put into the address', async ({ page, server, admin }) => {

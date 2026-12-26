@@ -95,7 +95,12 @@ func TestUpgradeCommitAndUndo(t *testing.T) {
 	dd.Snapshot.Mounts = []deploy.SnapMount{{Kind: "volume", Source: "data", Target: "/var/lib/postgresql", Part: "0123abcd"}}
 	// An image that was saved and never deployed is not the one that ran.
 	g.exec(`UPDATE services SET image_ref = 'postgres:17.99-saved-only' WHERE id = 1`)
+	// The explorer's old account was in the volume of before, not in the new one.
+	g.exec(`UPDATE databases SET reader_kept = 1`)
 	commit(dd)
+	if got := g.column(`SELECT reader_kept FROM databases`); got != "0" {
+		t.Error("the upgrade left reader_kept:", got)
+	}
 	g.exec(`UPDATE services SET active_deploy_id = 9`)
 	state := func() string {
 		return g.column(`SELECT x.engine_version || ' ' || s.image_ref || ' ' || v.target FROM databases x JOIN services s ON s.id = x.service_id JOIN service_volumes v ON v.service_id = s.id`)
@@ -127,6 +132,20 @@ func TestUpgradeCommitAndUndo(t *testing.T) {
 	dd.Snapshot, dd.ImageID = snap, snap.ImageID
 	if err := g.deps.BeforeStart(context.Background(), dd); err != nil {
 		t.Fatal(err)
+	}
+	// An undo keeps what was found in the volume it goes back to.
+	g.exec(`UPDATE databases SET reader_kept = 1`)
+	if err := g.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		if err := g.deps.CommitUpgrade(context.Background(), tx, dd); err != nil {
+			return err
+		}
+		var kept string
+		if err := tx.QueryRow(`SELECT reader_kept FROM databases`).Scan(&kept); err != nil || kept != "1" {
+			t.Error("after the undo's commit:", kept, err)
+		}
+		return errors.New("only looked")
+	}); err == nil {
+		t.Fatal("committed")
 	}
 	if len(ops.passwords) != 1 || ops.passwords[0].Version != "17" || !strings.HasSuffix(ops.passwords[0].Volume, "-s1-data") || ops.passwords[0].Image != snap.ImageID {
 		t.Fatalf("%+v", ops.passwords)
