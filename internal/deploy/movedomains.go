@@ -434,7 +434,7 @@ type moveDNS struct {
 // that could not be changed still points where it did, and that server goes on answering.
 func pointMoved(ctx context.Context, db *store.Store, x moveDNS) error {
 	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.state, `+wentServer+`, `+leftServer+`, dm.name, `+unpointed+`,
-		m.finished_at <= ?, dm.proxied OR dm.via <> 'direct', m.finished_at <= ?
+		max(m.finished_at, COALESCE(json_extract(m.choices_json, '$.pointed_at'), '')) <= ?, dm.proxied OR dm.via <> 'direct', m.finished_at <= ?
 		FROM app_moves m JOIN domains dm ON dm.service_id = `+wentApp+`
 		WHERE m.mode = 'move' AND m.state IN ('switched', 'returned')
 			AND dm.name IN (SELECT value FROM json_each(m.choices_json, '$.domains'))
@@ -472,9 +472,9 @@ func pointMoved(ctx context.Context, db *store.Store, x moveDNS) error {
 	}
 	// Only while the move is where it was read: going back meanwhile starts the lists again,
 	// and no row changed says that it turned round.
-	set := func(u due, query string) (turned bool, err error) {
+	set := func(u due, query string, more ...any) (turned bool, err error) {
 		err = db.WriteTx(ctx, func(tx *sql.Tx) error {
-			res, err := tx.ExecContext(ctx, query+` AND state = ?3`, u.name, u.move, u.state)
+			res, err := tx.ExecContext(ctx, query+` AND state = ?3`, append([]any{u.name, u.move, u.state}, more...)...)
 			if err != nil {
 				return err
 			}
@@ -501,11 +501,13 @@ func pointMoved(ctx context.Context, db *store.Store, x moveDNS) error {
 	}
 	// why is what keeps each move's names from being finished, "" for nothing.
 	why := map[int64][]string{}
+	read := map[int64]string{} // the state each was read in
 	failed := func(u due, err error) {
 		errs = errors.Join(errs, err)
 		why[u.move] = append(why[u.move], u.name+": "+waitingWhy(err))
 	}
 	for _, u := range all {
+		read[u.move] = u.state
 		if _, ok := why[u.move]; !ok {
 			why[u.move] = nil // looked at: its reason is written anew
 		}
@@ -525,8 +527,10 @@ func pointMoved(ctx context.Context, db *store.Store, x moveDNS) error {
 			managed, err := x.point(ctx, u.name, u.went)
 			turned := false
 			if err == nil {
-				turned, err = set(u, `UPDATE app_moves SET choices_json = json_set(choices_json, '$.unpointed',
-					json((SELECT json_group_array(value) FROM json_each(app_moves.choices_json, '$.unpointed') WHERE value <> ?1))) WHERE id = ?2`)
+				// pointed_at: a resolver's old answer is as old as this. The record row's
+				// own time moves with every read of it.
+				turned, err = set(u, `UPDATE app_moves SET choices_json = json_set(choices_json, '$.pointed_at', ?4, '$.unpointed',
+					json((SELECT json_group_array(value) FROM json_each(app_moves.choices_json, '$.unpointed') WHERE value <> ?1))) WHERE id = ?2`, jobs.FormatTime(time.Now()))
 			}
 			if err != nil {
 				failed(u, err)
@@ -551,8 +555,8 @@ func pointMoved(ctx context.Context, db *store.Store, x moveDNS) error {
 		say := []rune(strings.Join(names, "; "))
 		errs = errors.Join(errs, db.WriteTx(ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET choices_json = CASE ?1 WHEN '' THEN json_remove(choices_json, '$.why')
-				ELSE json_set(choices_json, '$.why', ?1) END WHERE id = ?2 AND COALESCE(json_extract(choices_json, '$.why'), '') <> ?1`,
-				string(say[:min(len(say), 500)]), move)
+				ELSE json_set(choices_json, '$.why', ?1) END WHERE id = ?2 AND state = ?3 AND COALESCE(json_extract(choices_json, '$.why'), '') <> ?1`,
+				string(say[:min(len(say), 500)]), move, read[move])
 			return err
 		}))
 	}
@@ -692,15 +696,6 @@ func (d *svcDeps) moveDNS() moveDNS {
 	}
 	if d.DNS != nil {
 		x.seen = func(ctx context.Context, name, server string) bool {
-			// A move changes a record in place: a resolver's old answer is as old as that
-			// change, not as the record.
-			rows, err := domainstore.DNSRecords(ctx, d.DNS.DB.R, `name = ? AND state <> 'delete_pending'`, name)
-			if err != nil || slices.ContainsFunc(rows, func(r domainstore.DNSRecord) bool {
-				at, err := time.Parse(time.RFC3339Nano, r.Updated)
-				return err != nil || d.DNS.now().Sub(at) < moveSettle
-			}) {
-				return false
-			}
 			way, ok, err := domainstore.Way(ctx, d.DNS.DB.R, name)
 			return err == nil && ok && d.moveSeen(ctx, d.DNS, name, server, way)
 		}
