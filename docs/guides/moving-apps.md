@@ -2,6 +2,8 @@
 
 A move makes a new app on the other server, stops the old one, copies its volumes and switches to the new one. The old app and its volumes are kept until you delete them, so that you can go back. The plan of a move (`moves.plan`) lists what blocks it before anything changes.
 
+Open the app, then **Settings**, and choose to move it. Pick the server, press **Show the plan** and read what goes, what stays and what blocks it. The move has a page of its own, where you can stop it until the switch. A database made by ServerDock cannot be moved or copied: ServerDock runs those on its own server only.
+
 ## Domains
 
 The app's domains go with it. Before anything stops, the new server answers them with the maintenance page. After the switch the old server does the same until ServerDock sees that DNS has changed. No domain is called moved before that.
@@ -38,3 +40,14 @@ While a record it made does not point at the new server, the old server keeps an
 
 - A volume you removed by hand on the old server stops it. ServerDock does not put an empty one in its place.
 - **Limit:** Go back needs the old server to be the same enrollment as when you moved. If that machine was enrolled again, also the same machine, Go back is refused: there is no way yet to confirm it anew. Its volumes stay on it.
+
+## Copy an app instead
+
+On the same page choose **Copy it there; this one keeps running**. The other server gets a new app with the same version, settings and volumes, and the original is not stopped or changed.
+
+- **Both run from then on,** with the same variables. A worker in the copy takes jobs from the same queues and can send the same mail twice. The plan asks you to confirm that.
+- **Secrets:** copy them too, or leave them out and get a list of their names to fill in.
+- **Volumes are read while the original writes to them,** so files that change at that moment may not fit together. The plan asks you to confirm that too.
+- **Not copied:** domains, public ports and the schedules of volume backups.
+
+A copy also shows how long a move would take, because the volumes travel the same way.
