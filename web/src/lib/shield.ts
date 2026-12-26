@@ -22,7 +22,7 @@ export const getAccess = (signal?: AbortSignal) => runAction<AccessGet>('access.
 type Entries = { cidr: string; label?: string }[];
 export const checkAccess = (entries: Entries) => runAction<Schemas['AccessCheckOutput']>('access.check', { entries });
 export const setAccess = (entries: Entries, ack?: boolean) => runAction<AccessSet>('access.set', ack ? { entries, ack_warnings: true } : { entries });
-export const confirmAccess = () => runAction<{ active: AccessEntry[] }>('access.confirm', {});
+export const confirmAccess = (cidrs: string[]) => runAction<{ active: AccessEntry[] }>('access.confirm', { cidrs });
 export const disableAccess = () => runAction<{ removed: number }>('access.disable', {});
 export const setHooksStrict = (strict: boolean) => runAction<Schemas['AccessSetHooksOutput']>('access.set_hooks', { strict });
 

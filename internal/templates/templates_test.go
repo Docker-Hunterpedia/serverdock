@@ -249,7 +249,12 @@ func TestClaimedClosesSignUp(t *testing.T) {
 	g := newRig(t)
 	g.must("templates.install", m{"template": "vaultwarden", "project": "vw", "domain": "vault.example.com", "login_user": "owner", "login_password": login})
 	g.ran("vw")
-	g.must("templates.claimed", m{"project": "vw"})
+	// The address the person confirmed is not the app's: nothing is closed or claimed.
+	g.refused("templates.claimed", m{"project": "vw", "address": "other.example.com"}, "not the one you confirmed")
+	if got := g.account("vw"); got != "unclaimed" {
+		t.Fatal(got)
+	}
+	g.must("templates.claimed", m{"project": "vw", "address": "vault.example.com"})
 	env := g.must("services.env_get", m{"service": "vw/vaultwarden"}).(deploy.EnvGetOut)
 	got := map[string]string{}
 	for _, v := range env.Vars {

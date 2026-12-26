@@ -8,6 +8,7 @@
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Field from './Field.svelte';
+	import { holdWhile } from './leave';
 	import OnceSecret from './OnceSecret.svelte';
 	import type { HookReset, PreviewSettings, PreviewSettingsInput, PreviewSettingsSaved, PreviewVariable } from './previews';
 	import { listServers } from './servers';
@@ -68,6 +69,12 @@
 	let tokens: GitToken[] = $state([]);
 	let servers: string[] = $state([]);
 	let busy = $state(false);
+	/** A request whose answer may carry the webhook's secret is on its way. */
+	let making = false;
+	holdWhile(
+		() => making,
+		() => say('Wait for the answer: a secret in it is shown once.')
+	);
 	let secret: string | null = $state(null);
 	/** What the form refuses before it sends, by field. */
 	let errors: Record<string, string | undefined> = $state({});
@@ -225,7 +232,9 @@
 		if (!(await check())) return;
 		await run('Saving the preview settings…', async () => {
 			const body = input();
-			const out = await withStepUp(() => runAction<PreviewSettingsSaved>('previews.settings_set', body), `to save the preview settings of ${settings.project}`, 'Save settings');
+			// The server makes a secret for a git host it has none for: a first setup, another host or repository.
+			making = body.provider !== 'github' && (!settings.configured || body.provider !== settings.provider || body.repository !== settings.repository || settings.hook?.has_secret === false);
+			const out = await withStepUp(() => runAction<PreviewSettingsSaved>('previews.settings_set', body), `to save the preview settings of ${settings.project}`, 'Save settings').finally(() => (making = false));
 			if (gone) return;
 			loginPassword = '';
 			variables = rows(out);
@@ -262,7 +271,8 @@
 		});
 		if (!ok) return say('Cancelled. The secret was not replaced.');
 		await run('Replacing the secret…', async () => {
-			const out = await withStepUp(() => runAction<HookReset>('previews.hook_reset', { project: settings.project }), 'to replace the webhook secret', 'Replace secret');
+			making = true;
+			const out = await withStepUp(() => runAction<HookReset>('previews.hook_reset', { project: settings.project }), 'to replace the webhook secret', 'Replace secret').finally(() => (making = false));
 			if (gone) return;
 			say('Secret replaced. It is shown once: save it now.');
 			await show(out.secret);

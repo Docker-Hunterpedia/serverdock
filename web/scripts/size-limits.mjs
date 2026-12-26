@@ -298,7 +298,10 @@ export const JS_TRACKS = {
 	previewsFromCompose: 100,
 	// Plan 0039 (the menu between a project's environments, and the short way to add one): measured 598.1 KB in all,
 	// 3.1 KB more; the menu's module and its lines on the service, database and new-service pages.
-	environmentMenu: 3_100
+	environmentMenu: 3_100,
+	// Plan 0039 and w3/confirm (what a person confirms is what is sent: held forms, dialogs closed on leaving a page):
+	// measured 600.4 KB in all, 2.3 KB more; first load 46.2 KB.
+	confirmWhatIsSent: 2_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

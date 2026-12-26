@@ -11,6 +11,7 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import { copyText } from './copy';
 	import Field from './Field.svelte';
+	import { holdWhile } from './leave';
 	import OnceSecret from './OnceSecret.svelte';
 	import { loadErrorMessage } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
@@ -41,6 +42,11 @@
 	let copied = $state('');
 	let imageError: string | undefined = $state();
 	let busy = $state(false);
+	let making = false;
+	holdWhile(
+		() => making,
+		() => ctx.say('Wait for the hook: its secret is shown once.')
+	);
 	let image = $state('');
 	let branch = $state(untrack(() => ctx.service?.git?.branch ?? 'main'));
 	let dockerfile = $state(untrack(() => ctx.service?.git?.dockerfile ?? 'Dockerfile'));
@@ -142,7 +148,8 @@
 		}
 		step(`to ${replacing ? 'replace' : 'make'} the deploy hook of ${ctx.ref}`, replacing ? 'Replace hook' : 'Make hook');
 		await change(replacing ? 'Replacing the hook…' : 'Making the hook…', async (ref) => {
-			const out = await withStepUp(() => runAction<ImageHookCreated>('image_hooks.create', { service: ref }));
+			making = true;
+			const out = await withStepUp(() => runAction<ImageHookCreated>('image_hooks.create', { service: ref })).finally(() => (making = false));
 			if (ctx.ref !== ref) return;
 			const { secret: s, ...rest } = out;
 			secret = s;
@@ -271,7 +278,7 @@
 				{#if imageReady}
 					<p data-testid="ci-image-done"><span aria-hidden="true">●</span> Done. The app deploys from <code>{info.repository}</code>.</p>
 				{:else}
-					<form onsubmit={saveImage} novalidate>
+					<form onsubmit={saveImage} novalidate data-hold={busy}>
 						<Field id="ci-image" label="Image" hint="ghcr.io/<owner>/<name>:latest, in lowercase." error={imageError} bind:value={image} />
 						{#if svc.git}<p class="hint">Saving the image stops building from git here. The version that is live keeps running.</p>{/if}
 						<div class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Save image</button></div>
@@ -295,7 +302,7 @@
 			</li>
 			<li>
 				<h3>3. Say what to build</h3>
-				<form onsubmit={write} novalidate>
+				<form onsubmit={write} novalidate data-hold={busy}>
 					<Field id="ci-branch" label="Branch" hint="A push to this branch builds and deploys." error={branchError} bind:value={branch} />
 					<Field id="ci-context" label="Folder to build" hint="A folder in the repository; . is the whole repository." bind:value={context} />
 					<Field id="ci-dockerfile" label="Dockerfile" hint="Its path inside that folder." bind:value={dockerfile} />

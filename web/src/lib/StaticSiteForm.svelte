@@ -44,7 +44,7 @@
 	<h2 id="h-fields" tabindex="-1" data-subpage>Static site</h2>
 	<p class="note">Changes are saved now and used by the next deploy or build.</p>
 	<Alerts error={summary} {status} bind:this={alerts} />
-	<form novalidate onsubmit={save} oninput={() => ((summary = null), (status = ''))}>
+	<form novalidate onsubmit={save} data-hold={busy} oninput={() => ((summary = null), (status = ''))}>
 		<Field id="s-dir" label="Folder with the files" bind:value={dir} hint={`A folder of the image starts with /, such as /usr/share/nginx/html. A folder of the repository does not, such as dist.${mark(config, 'static.dir')}`} describedby="s-dir-public" />
 		<p id="s-dir-public" class="hint">Everything with an ordinary name in this folder becomes public: backup files, source maps and config files too.</p>
 		<label class="chk"><input type="checkbox" bind:checked={spa} aria-describedby={mark(config, 'static.spa') ? 's-spa-file' : undefined} /> Single-page app: an unknown address gets index.html</label>

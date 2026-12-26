@@ -232,12 +232,17 @@ type EnvironmentDeleteIn struct {
 	Services      []string `json:"services" doc:"the names of its services that you saw; with one more in the project nothing is deleted"`
 	DeleteVolumes bool     `json:"delete_volumes,omitempty" doc:"also delete the services' named volumes and their data (default false: they are kept)"`
 	KeepDNS       bool     `json:"keep_dns,omitempty" doc:"keep ServerDock's DNS records of the services' domains at Cloudflare; they stop being ServerDock's (default false: they are deleted)"`
+	// Volumes is what the caller was shown, as ServiceDeleteIn.Volumes, each with its service.
+	Volumes []string `json:"volumes,omitempty" doc:"needed with delete_volumes: every named volume you saw as <service name>/<volume name> (services.get: volumes and detached_volumes); an empty list when there is none. When it is left out, or a service has others now, nothing is deleted (409 volumes_changed)"`
 }
 
 // Validate implements actions.Validator.
 func (in EnvironmentDeleteIn) Validate() error {
 	if err := policy.ValidateName(in.Project); err != nil {
 		return fmt.Errorf("project: %w", err)
+	}
+	if len(in.Volumes) > maxSeenNames {
+		return fmt.Errorf("volumes: at most %d names", maxSeenNames)
 	}
 	if len(in.Services) == 0 || len(in.Services) > policy.MaxServices {
 		return fmt.Errorf("services: give the project's services, 1 to %d names", policy.MaxServices)
@@ -294,6 +299,13 @@ func (d *svcDeps) environmentDelete(ctx context.Context, c actions.Call, in Envi
 	if len(unseen) > 0 {
 		return out, actions.Conflict("%s also has %s, which you did not see: nothing was deleted. Look again, then delete", in.Project, strings.Join(unseen, ", "))
 	}
+	// Before the first delete is queued: a mismatch at the second service would leave half an
+	// environment deleted. Each enqueue compares again in its own transaction.
+	if in.DeleteVolumes {
+		if err := d.environmentVolumesAsSeen(ctx, in, names); err != nil {
+			return out, err
+		}
+	}
 	isProduction := false
 	stillEnvironment := func(ctx context.Context, tx *sql.Tx, service int64) error {
 		var production bool
@@ -309,7 +321,11 @@ func (d *svcDeps) environmentDelete(ctx context.Context, c actions.Call, in Envi
 	}
 	for _, name := range names {
 		ref := in.Project + "/" + name
-		q, err := d.queueDelete(ctx, c, ServiceDeleteIn{Service: ref, DeleteVolumes: in.DeleteVolumes, KeepDNS: in.KeepDNS}, stillEnvironment)
+		one := ServiceDeleteIn{Service: ref, DeleteVolumes: in.DeleteVolumes, KeepDNS: in.KeepDNS}
+		if in.DeleteVolumes {
+			one.Volumes = in.volumesOf(name)
+		}
+		q, err := d.queueDelete(ctx, c, one, stillEnvironment)
 		switch {
 		case err == nil:
 			out.Queued = append(out.Queued, q)
@@ -321,6 +337,44 @@ func (d *svcDeps) environmentDelete(ctx context.Context, c actions.Call, in Envi
 		}
 	}
 	return out, nil
+}
+
+// volumesOf are the volumes the caller saw of one service: never nil, so that "none" is compared.
+func (in EnvironmentDeleteIn) volumesOf(service string) []string {
+	names := []string{}
+	for _, v := range in.Volumes {
+		if name, ok := strings.CutPrefix(v, service+"/"); ok {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// environmentVolumesAsSeen refuses when a service of the environment has other named volumes
+// than the caller was shown.
+func (d *svcDeps) environmentVolumesAsSeen(ctx context.Context, in EnvironmentDeleteIn, names []string) error {
+	if in.Volumes == nil {
+		return actions.ConflictCode(CodeVolumesChanged, "say which volumes you were shown (volumes), or reload the page: nothing was deleted")
+	}
+	tx, err := d.DB.R.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, name := range names {
+		var service int64
+		err := tx.QueryRowContext(ctx, `SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, in.Project, name).Scan(&service)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue // already gone
+		}
+		if err != nil {
+			return err
+		}
+		if err := volumesAsSeen(ctx, tx, service, in.volumesOf(name)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // stoppedAfter adds to an error which deletes were queued before it, so the answer says what

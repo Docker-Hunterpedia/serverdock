@@ -142,7 +142,7 @@ func TestIntegrationTwoInstancesOnOneHost(t *testing.T) {
 		}
 	}
 	r.admin.reauth()
-	r.admin.mustConfirm("services.delete", "rem/web", map[string]any{"service": "rem/web", "delete_volumes": true})
+	r.admin.mustConfirm("services.delete", "rem/web", r.admin.deleteWithData("rem/web"))
 	r.waitFor("rem/web to be deleted", 120*time.Second, func() bool { return r.serviceID("rem/web") == 0 })
 	r.waitFor("the agent's container, volume and project network to go", 60*time.Second, func() bool {
 		if len(r.containers(a.instance, 0)) != 0 || r.docker("volume", "ls", "-q", "--filter", "label=serverdock.instance="+a.instance) != "" {

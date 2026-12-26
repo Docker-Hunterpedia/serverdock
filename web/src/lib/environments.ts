@@ -49,7 +49,7 @@ export function onlyChannels(channels: { name: string; projects?: string[] | nul
 }
 
 /** The server's 409 names the API field to send; a person has a button for it. */
-export const withoutApiHint = (message: string) => message.replace(/\.?\s*Send ack_other_image to go on\.?\s*$/, '.');
+export const withoutApiHint = (message: string) => message.replace(/\.?\s*Send ack_other_image(?: with deploy \d+)? to go on\.?\s*$/, '.');
 
 /** The line under an environment's name; there is no description of its own. */
 export const environmentLine = (name: string) => `${name.charAt(0).toUpperCase()}${name.slice(1)} environment`;

@@ -116,6 +116,11 @@ func (r *progRig) took(project string, number int) {
 
 func (r *progRig) do(a actions.Actor, name string, in m) (DeployOut, error) {
 	r.t.Helper()
+	if _, said := in["deploy"]; name == "services.promote" && !said {
+		if n := r.liveNumber(in["from"].(string)); n != 0 {
+			in["deploy"] = n
+		}
+	}
 	raw, _ := json.Marshal(in)
 	res, err := r.reg.Invoke(context.Background(), a, name, raw, actions.Options{})
 	switch out := res.Out.(type) {

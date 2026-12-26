@@ -333,6 +333,55 @@ func TestRevokeSaysWhatItsTunnelStillDoes(t *testing.T) {
 	}
 }
 
+// The clean-up of a revoked server's records never revokes: the name may have a new server.
+func TestDNSOnlyNeverRevokes(t *testing.T) {
+	e := newActEnv(t, "sha256:"+strings.Repeat("ab", 32))
+	al, err := audit.New(e.st, nil, audit.WithClock(e.clk.Now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := actions.New(al, nil, actions.WithClock(e.clk.Now))
+	var asked []string
+	Register(r, Deps{Registry: e.fixture.reg, Now: e.clk.Now, CAFingerprint: "x", Records: func(_ context.Context, name string, del bool) ([]string, string, error) {
+		asked = append(asked, name)
+		return []string{"A shop.example.com 93.184.216.34"}, "The records were deleted.", nil
+	}})
+	cleanUp := func() error {
+		_, err := r.Invoke(ctx, e.fresh(), "servers.revoke", []byte(`{"name":"web-1","delete_dns":true,"dns_only":true}`), actions.Options{})
+		return err
+	}
+	if _, err := e.fixture.reg.Add(ctx, "web-1", 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.fixture.reg.Revoke(ctx, "web-1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := cleanUp(); err != nil || len(asked) != 1 {
+		t.Fatal(err, asked)
+	}
+	// Somebody adds the name again and enrolls it, while the old page is still open.
+	a, err := e.fixture.reg.Add(ctx, "web-1", 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(state string) {
+		t.Helper()
+		var ue *actions.UserError
+		if err := cleanUp(); !errors.As(err, &ue) || ue.Code != "not_revoked" || len(asked) != 1 {
+			t.Fatal(state, err, asked)
+		}
+		rows, err := e.fixture.reg.List(ctx)
+		if err != nil || len(rows) != 1 || rows[0].State != state {
+			t.Fatalf("%+v %v", rows, err)
+		}
+	}
+	refused(StatePending)
+	if _, err := e.fixture.reg.Enroll(ctx, a.Token, csr(t), "x"); err != nil {
+		t.Fatal(err)
+	}
+	refused(StateEnrolled)
+}
+
 // Plan 0041: a revoke lists the DNS records that point at the server, deletes them when asked,
 // and is a revoke whatever happens to them.
 func TestServersRevokeAndItsDNSRecords(t *testing.T) {

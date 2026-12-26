@@ -59,6 +59,10 @@
 			to: target.service,
 			image: live.image_ref ?? '',
 			number: live.number,
+			reread: async () => {
+				await ctx.load(false);
+				return ctx.live && { image: ctx.live.image_ref ?? '', number: ctx.live.number };
+			},
 			toProduction: me?.environment_of === target.project,
 			here: () => ctx.ref === from,
 			begin: (label) => ctx.begin(label),

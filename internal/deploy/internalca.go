@@ -136,10 +136,17 @@ type InternalCAServerOut struct {
 type UseInternalCAIn struct {
 	Name    string `json:"name" doc:"the domain"`
 	Replace bool   `json:"replace,omitempty" doc:"also when a signing request for your own authority is waiting: the certificate signed for it can then not be installed"`
+	// Fingerprint is of the authority the caller was shown.
+	Fingerprint string `json:"fingerprint,omitempty" doc:"of the root of the authority you were shown, as internal_ca.get shows it; when another one signs now, nothing is signed (409 ca_changed). Left out, the authority that signs when the call arrives is used"`
 }
 
 // Validate implements actions.Validator.
-func (in UseInternalCAIn) Validate() error { return (DomainRefIn{Name: in.Name}).Validate() }
+func (in UseInternalCAIn) Validate() error {
+	if in.Fingerprint != "" && len(in.Fingerprint) != 64 {
+		return errors.New("fingerprint: as internal_ca.get shows it")
+	}
+	return (DomainRefIn{Name: in.Name}).Validate()
+}
 
 // RenewInternalIn names one domain to sign again.
 type RenewInternalIn struct {
@@ -201,7 +208,7 @@ func registerInternalCAActions(r *actions.Registry, d *svcDeps) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in UseInternalCAIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in UseInternalCAIn) (DomainChangeOut, error) {
-			return d.useInternalCA(ctx, in.Name, in.Replace)
+			return d.useInternalCA(ctx, in.Name, in.Replace, in.Fingerprint)
 		},
 	})
 	actions.Register(r, actions.Def[RenewInternalIn, DomainChangeOut]{
@@ -445,7 +452,7 @@ func (d *svcDeps) removeInternalCA(ctx context.Context, in InternalCARemoveIn) (
 	return d.internalCAs(ctx)
 }
 
-func (d *svcDeps) useInternalCA(ctx context.Context, name string, replace bool) (DomainChangeOut, error) {
+func (d *svcDeps) useInternalCA(ctx context.Context, name string, replace bool, seen string) (DomainChangeOut, error) {
 	var none DomainChangeOut
 	cur, server, err := d.siteDomain(ctx, name)
 	if err != nil {
@@ -457,6 +464,9 @@ func (d *svcDeps) useInternalCA(ctx context.Context, name string, replace bool) 
 	}
 	if !ok {
 		return none, actions.Conflict("there is no internal CA that can sign; make one first")
+	}
+	if seen != "" && internalca.Fingerprint(ca.RootPEM) != strings.ToLower(seen) {
+		return none, actions.ConflictCode("ca_changed", "another internal CA signs now, not the one you were shown: nothing was signed")
 	}
 	if !internalca.InZones(ca.Zones, cur.Name) {
 		return none, actions.Conflict("%s is outside the zones of the internal CA (%s)", cur.Name, strings.Join(ca.Zones, ", "))

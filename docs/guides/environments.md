@@ -41,7 +41,7 @@ After a project changes its place, **running containers keep the old value until
 
 On the environments page choose **Promote to production…** beside a service. On a service's **Deploys** tab, **Promote this version** sends it to any service on the same server; in an environment, the production service of the same name is chosen already.
 
-Promoting deploys the exact image the source runs. Nothing is built or pulled again. The target keeps its own variables, files, limits, volumes and domains, and its health check decides whether the new version takes over. The confirmation names the variables and config files the target lacks. Databases are not promoted.
+Promoting deploys the exact image the source runs. Nothing is built or pulled again. The target keeps its own variables, files, limits, volumes and domains, and its health check decides whether the new version takes over. The confirmation names the variables and config files the target lacks. If another version has gone live on the source since you were asked, nothing is promoted and you are asked again. Databases are not promoted.
 
 "Queued" is not "live": follow the deploy to see how it ends.
 
@@ -62,7 +62,7 @@ The program has a rule too. Rolling back to the service's **own** earlier build 
 
 ## Delete an environment
 
-Choose **Delete this environment…**, type the project's name and confirm with a fresh code. Volumes are kept unless you tick the box. Databases are deleted last. Production is not deleted this way.
+Choose **Delete this environment…**, type the project's name and confirm with a fresh code. Volumes are kept unless you tick the box; the dialog lists them, and if a service has others by then nothing is deleted and you are asked again. Databases are deleted last. Production is not deleted this way.
 
 - The delete is queued; services leave the page as each one finishes. Use **Refresh**.
 - If it stops halfway, the message lists what was queued. Delete again for the rest; what is already being deleted is left alone.
@@ -80,5 +80,7 @@ serverdock app envs shop
 serverdock app promote shop-staging/web
 serverdock app promote shop-staging/web --to shop/web
 ```
+
+`app promote` takes whatever the source runs when the command arrives. A script that must promote one version only can run `app call services.promote` with `"deploy"` set to that deploy's number.
 
 `app promote` does not confirm that a program may be replaced. It prints the `app call` command an administrator can run to do that.

@@ -306,7 +306,7 @@ test('Delete an environment: the channels are named, the name is typed, and pres
 	// Ticked, the title changes: the dialog is then found by its role.
 	const box = page.getByRole('checkbox', { name: 'Also delete their volumes and data' });
 	await box.check();
-	await expect(page.getByRole('dialog')).toContainText('Volumes removed from a service earlier are deleted too; they are not listed here.');
+	await expect(page.getByRole('dialog')).toContainText('The data in the volumes of these services is deleted and cannot be recovered.');
 	await box.uncheck();
 	await ask.getByRole('button', { name: 'Cancel' }).click();
 	await expect(button).toBeFocused();
@@ -330,6 +330,44 @@ test('Delete an environment: the channels are named, the name is typed, and pres
 	await expect(status(page)).toBeFocused();
 	expect(server.query("SELECT COUNT(*) AS n FROM jobs WHERE kind LIKE '%delete%'")).toEqual([{ n: 2 }]);
 	await sound(page, 'after a queued delete');
+});
+
+test("An environment's delete sends the volumes listed, the detached ones too, and asks again when there are others", async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	shop(server);
+	const volume = (name: string, detached: string | null) =>
+		server.sql(
+			"INSERT INTO service_volumes(service_id, kind, name, target, read_only, detached_at, created_at) SELECT s.id, 'volume', ?, '/' || ?, 0, ?, 'x' FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = 'shop-staging' AND s.name = 'web'",
+			name,
+			name,
+			detached
+		);
+	volume('data', null);
+	volume('old', '2026-12-10T08:00:00Z');
+	const sent: Record<string, unknown>[] = [];
+	await page.route('**/api/v1/actions/environments.delete', (r) => {
+		sent.push(r.request().postDataJSON());
+		if (sent.length > 1) return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { project: 'shop-staging', queued: [] } }) });
+		volume('extra', null); // somebody adds one meanwhile
+		return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'volumes_changed', message: "The service's volumes are not the ones you were shown" } }) });
+	});
+	await open(page, server, admin);
+	await page.getByRole('button', { name: /^Delete this environment…/ }).click();
+	const ask = page.getByRole('dialog');
+	const fill = async () => {
+		await page.getByRole('checkbox', { name: 'Also delete their volumes and data' }).check();
+		await ask.getByLabel('Type shop-staging to confirm').fill('shop-staging');
+		await ask.getByRole('button', { name: 'Delete shop-staging and its volumes' }).click();
+	};
+	await expect(ask).toContainText('web: old, removed from the service earlier');
+	await expect(ask).not.toContainText('web: extra');
+	await fill();
+	await expect(ask).toContainText("The service's volumes are not the ones you were shown");
+	await expect(ask).toContainText('web: extra');
+	await fill();
+	await expect.poll(() => sent.length).toBe(2);
+	expect(sent[0]).toMatchObject({ delete_volumes: true, volumes: ['web/data', 'web/old'] });
+	expect((sent[1].volumes as string[]).toSorted()).toEqual(['web/data', 'web/extra', 'web/old']);
 });
 
 test('A delete that stopped halfway says what was queued and shows what is left', async ({ page, server, admin }) => {
@@ -459,6 +497,26 @@ test('The environment form says when the environments could not be loaded', asyn
 	await mockActionError(page, 'projects.list', 409, 'conflict', 'the database is busy');
 	await open(page, server, admin, '/services/clone?project=shop&as=environment');
 	await expect(page.locator('main')).toContainText('The environments of shop could not be loaded (the database is busy): production is copied.');
+});
+
+test('A promotion names the version that was confirmed; another live one is asked about again', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	shop(server);
+	const sent: Record<string, unknown>[] = [];
+	await page.route('**/api/v1/actions/services.promote', (r) => {
+		sent.push(r.request().postDataJSON());
+		if (sent.length === 1) return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'live_changed', message: 'Deploy #1 is not the live one any more' } }) });
+		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { service: 'shop/web', deploy: 6 } }) });
+	});
+	await open(page, server, admin);
+	await promoteButton(page, 'shop-staging/web').click();
+	const ask = page.getByRole('dialog', { name: 'Promote to shop/web?' });
+	await ask.getByRole('button', { name: 'Promote' }).click();
+	await expect(ask).toContainText('Deploy #1 is not the live one any more');
+	expect(sent).toHaveLength(1);
+	await ask.getByRole('button', { name: 'Promote' }).click();
+	await expect.poll(() => sent.length).toBe(2);
+	for (const body of sent) expect(body).toMatchObject({ from: 'shop-staging/web', to: 'shop/web', deploy: expect.any(Number) });
 });
 
 const switcher = (page: Page) => page.getByTestId('env-switcher');

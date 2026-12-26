@@ -604,3 +604,15 @@ func TestTheConfigFileSwitchMakesARequestStale(t *testing.T) {
 		}
 	}
 }
+
+// Approving a delete with its volumes takes the volumes the person was shown, not a list the
+// client named.
+func TestAnApprovedDeleteSendsTheVolumesShown(t *testing.T) {
+	r := newRig(t)
+	r.exec(`INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at) VALUES (1, 'volume', 'data', '/data', 0, 'x')`)
+	id := r.ask("services.delete", m{"service": "shop/web", "delete_volumes": true, "volumes": []string{"other"}})
+	d, err := r.approve(r.admin, id, "shop/web")
+	if err != nil || d.State != changes.Done {
+		t.Fatalf("%+v %v", d, err)
+	}
+}

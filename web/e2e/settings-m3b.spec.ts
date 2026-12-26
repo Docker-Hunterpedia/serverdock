@@ -295,7 +295,7 @@ test.describe('Delete service with volumes', () => {
 		await d.getByLabel('Type shop/api to confirm').fill(REF);
 		await d.getByRole('button', { name: 'Delete shop/api and its volumes' }).click();
 		await expect(page).toHaveURL(/\/services$/);
-		expect(sent[0]).toEqual({ service: REF, delete_volumes: true });
+		expect(sent[0]).toEqual({ service: REF, delete_volumes: true, volumes: ['data'] });
 	});
 
 	test('unchecked keeps the volumes (no delete_volumes is sent); checked sends it; the Services list shows the result', async ({ page, server, admin }) => {
@@ -317,7 +317,7 @@ test.describe('Delete service with volumes', () => {
 			await d.getByLabel('Type shop/api to confirm').fill(REF);
 			await d.getByRole('button', { name: /^Delete shop\/api/ }).click();
 			await expect(page).toHaveURL(/\/services$/);
-			expect(sent[0]).toEqual(checked ? { service: REF, delete_volumes: true } : { service: REF });
+			expect(sent[0]).toEqual(checked ? { service: REF, delete_volumes: true, volumes: ['data'] } : { service: REF });
 			// After the delete, focus is on the page status, which says what was queued.
 			await expect(page.getByRole('status').filter({ hasText: /Delete(d| of) shop\/api/ })).toBeFocused();
 			await page.getByRole('button', { name: 'Refresh' }).click();

@@ -127,6 +127,8 @@ type ServiceDeleteIn struct {
 	// their data. It is asked for each delete and never remembered: a "delete again" after
 	// a refusal asks again. A volume that a container still uses is kept.
 	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept; a preview's service has its volumes deleted whatever this says). A volume still in use by a container is kept. Bind mounts are never deleted"`
+	// Volumes is what the caller was shown, so that delete_volumes takes no volume nobody saw.
+	Volumes []string `json:"volumes,omitempty" doc:"with delete_volumes: the names of the volumes you saw (services.get: volumes and detached_volumes); when the service has others now, nothing is deleted (409 volumes_changed). A signed-in person has to send it; API tokens may not call this action at all"`
 	// Forget removes the service's rows of a REVOKED server without touching that server: its
 	// containers and volumes there are left as they are. Refused in any other state.
 	Forget bool `json:"forget,omitempty" doc:"for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay)"`
@@ -136,9 +138,59 @@ type ServiceDeleteIn struct {
 }
 
 // Validate implements actions.Validator.
-func (in ServiceDeleteIn) Validate() error { _, _, err := splitRef(in.Service); return err }
+func (in ServiceDeleteIn) Validate() error {
+	if len(in.Volumes) > maxSeenNames {
+		return fmt.Errorf("volumes: at most %d names", maxSeenNames)
+	}
+	_, _, err := splitRef(in.Service)
+	return err
+}
+
+// maxSeenNames bounds a list of what the caller was shown.
+const maxSeenNames = 500
+
+// sameSet reports whether two lists name the same things.
+func sameSet(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
+}
+
+// CodeVolumesChanged is the 409 code of a delete whose volumes are not the ones the caller saw.
+const CodeVolumesChanged = "volumes_changed"
+
+// volumesAsSeen refuses when the service's named volumes, as services.get lists them, are not
+// the ones seen.
+func volumesAsSeen(ctx context.Context, tx *sql.Tx, service int64, seen []string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT name FROM service_volumes WHERE service_id = ? AND kind = 'volume'`, service)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var now []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return err
+		}
+		now = append(now, n)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !sameSet(now, seen) {
+		return actions.ConflictCode(CodeVolumesChanged, "The service's volumes are not the ones you were shown: nothing was deleted. Look at them again")
+	}
+	return nil
+}
 
 func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceDeleteIn) (DeleteOut, error) {
+	// A person confirms in a dialog, which names the volumes: one that does not send them (a page
+	// loaded before an upgrade) deletes no data. environments.delete does not come through here.
+	if c.Actor.Kind() == actions.KindUser && in.DeleteVolumes && !in.Forget && in.Volumes == nil {
+		return DeleteOut{}, actions.ConflictCode(CodeVolumesChanged, "say which volumes you were shown (volumes), or reload the page: nothing was deleted")
+	}
 	return d.queueDelete(ctx, c, in, nil)
 }
 
@@ -174,6 +226,11 @@ func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDel
 	n.InTx = func(ctx context.Context, tx *sql.Tx) error {
 		if inTx != nil {
 			if err := inTx(ctx, tx, r.id); err != nil {
+				return err
+			}
+		}
+		if in.DeleteVolumes && in.Volumes != nil {
+			if err := volumesAsSeen(ctx, tx, r.id, in.Volumes); err != nil {
 				return err
 			}
 		}

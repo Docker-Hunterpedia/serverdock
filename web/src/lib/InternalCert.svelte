@@ -5,7 +5,7 @@
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Mark from './Mark.svelte';
-	import { ApiError, runAction, withStepUp } from './api';
+	import { ApiError, changedSince, runAction, withStepUp } from './api';
 	import { dateOnly, stepCtx } from './certs';
 	import type { Domain, DomainChange } from './domains';
 	import { DEVICES_ONLY, REVOKE_BEFORE, REVOKE_BOLD, validUntil, zoneHolds, type CA } from './internalca';
@@ -51,12 +51,12 @@
 		return { icon: undefined, symbol: '…', word: 'A signing request of your own authority is waiting', text: 'Using the internal CA replaces its key.' };
 	});
 
-	async function sign(name: string, replace: boolean): Promise<DomainChange | undefined> {
+	async function sign(name: string, fingerprint: string, replace: boolean): Promise<DomainChange | undefined> {
 		stepCtx.why = `to sign a certificate for ${name}`;
 		stepCtx.verb = 'Sign';
 		say(`Asking ${where} for a key and signing…`);
 		try {
-			return await withStepUp(() => runAction<DomainChange>('domains.use_internal_ca', { name, ...(replace ? { replace: true } : {}) }));
+			return await withStepUp(() => runAction<DomainChange>('domains.use_internal_ca', { name, fingerprint, ...(replace ? { replace: true } : {}) }));
 		} catch (e) {
 			if (replace || !(e instanceof ApiError) || e.code !== 'site_request_waiting') throw e;
 			say('');
@@ -65,32 +65,37 @@
 				lines: ['A certificate signed for that request can then not be installed.'],
 				confirm: 'Replace and use the internal CA'
 			});
-			return ok ? sign(name, true) : undefined;
+			return ok ? sign(name, fingerprint, true) : undefined;
 		}
 	}
 
-	async function start() {
+	async function start(why?: string) {
 		if (busy || !active) return;
 		// What is signed is what was asked about, whatever the page shows by then.
 		const name = domain.name;
+		const ca = active;
 		const ok = await dialog?.ask({
 			title: `Use the internal CA for ${name}?`,
-			lines: [`${where} makes a new key, and ${active.name} signs a certificate for ${name} only.`, DEVICES_ONLY, 'You will be asked for a fresh code from your authenticator app.'],
+			lines: [...(why ? [why] : []), `${where} makes a new key, and ${ca.name} signs a certificate for ${name} only.`, DEVICES_ONLY, 'You will be asked for a fresh code from your authenticator app.'],
 			confirm: 'Use the internal CA'
 		});
 		if (!ok) return;
 		busy = true;
+		let changedCA = '';
 		try {
-			const out = await sign(name, false);
+			const out = await sign(name, ca.fingerprint, false);
 			if (!out) return say('Cancelled. Nothing was changed.');
 			await changed();
-			say(out.notice || (out.applied ? `${name} is served with a certificate of ${active.name}.` : `Signed, but not in use yet for ${name}.`));
+			say(out.notice || (out.applied ? `${name} is served with a certificate of ${ca.name}.` : `Signed, but not in use yet for ${name}.`));
 		} catch (e) {
 			await changed();
-			await caught(e, 'Not signed: ');
+			changedCA = changedSince(e);
+			if (!changedCA) await caught(e, 'Not signed: ');
 		} finally {
 			busy = false;
 		}
+		// Another authority signs now: it was read, and is asked about.
+		if (changedCA && domain.name === name) await start(changedCA);
 	}
 </script>
 
@@ -114,7 +119,7 @@
 		{:else if !inZone}
 			<p>{domain.name} is outside the zones of {active.name} ({active.zones.join(', ')}).</p>
 		{:else}
-			<p><button type="button" class="primary" onclick={start} aria-disabled={busy ? 'true' : undefined}>{inUse ? 'Sign a new certificate…' : 'Use the internal CA…'}</button></p>
+			<p><button type="button" class="primary" onclick={() => start()} aria-disabled={busy ? 'true' : undefined}>{inUse ? 'Sign a new certificate…' : 'Use the internal CA…'}</button></p>
 			<p class="hint">Devices need the root of {active.name}: <a href="/settings/certificates">download it in Settings › Certificates</a>.</p>
 		{/if}
 	</div>

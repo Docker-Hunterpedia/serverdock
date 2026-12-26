@@ -402,7 +402,7 @@ func TestIntegrationPooler(t *testing.T) {
 	r.scan(`SELECT `+serviceID, &two, "te2", "db")
 	r.scan(`SELECT `+serviceID, &twoPool, "te2", "db-pool")
 	r.fresh()
-	r.admin.mustConfirm("services.delete", "te2/db", map[string]any{"service": "te2/db", "delete_volumes": true})
+	r.admin.mustConfirm("services.delete", "te2/db", r.admin.deleteWithData("te2/db"))
 	r.settled()
 	gone := func(id int64) bool {
 		var n int
@@ -423,7 +423,7 @@ func TestIntegrationPooler(t *testing.T) {
 	r.scan(`SELECT `+serviceID, &dbID, "te", "db")
 	r.scan(`SELECT `+serviceID, &poolID, "te", "db-pool")
 	r.fresh()
-	r.admin.mustConfirm("services.delete", "te/db", map[string]any{"service": "te/db", "delete_volumes": true})
+	r.admin.mustConfirm("services.delete", "te/db", r.admin.deleteWithData("te/db"))
 	_ = r.proc.Cmd.Process.Kill()
 	_, _ = r.proc.Wait(10 * time.Second)
 	r.start()
@@ -435,7 +435,7 @@ func TestIntegrationPooler(t *testing.T) {
 	if !gone(dbID) {
 		// The killed delete is flagged; asking again finishes it.
 		r.fresh()
-		r.admin.mustConfirm("services.delete", "te/db", map[string]any{"service": "te/db", "delete_volumes": true})
+		r.admin.mustConfirm("services.delete", "te/db", r.admin.deleteWithData("te/db"))
 		r.settled()
 	}
 	if !gone(dbID) || !gone(poolID) {
