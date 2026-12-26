@@ -178,7 +178,7 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 		fmt.Fprintln(stdout, "Cloudflare changes are on hold: if the old machine still runs, both would change the same DNS records. ServerDock changes nothing at Cloudflare until an administrator confirms in Settings > DNS that this machine replaces the old one.")
 	}
 	if res.Ended.Previews > 0 {
-		fmt.Fprintf(stdout, "Previews of pull requests: %d are removed when ServerDock starts, with their volumes. The next push, or Create preview, makes one again. A volume of a preview made after this backup is not in it and stays: see the previews guide.\n", res.Ended.Previews)
+		_, _ = fmt.Fprintf(stdout, "Previews of pull requests: %d are removed when ServerDock starts, with their volumes. The next push, or Create preview, makes one again. A volume of a preview made after this backup is not in it and stays: see the previews guide.\n", res.Ended.Previews)
 	}
 	if res.Ended.Unclaimed > 0 {
 		fmt.Fprintf(stdout, "Apps from templates whose first account was claimed: %d. All count as not claimed again: the archive has no volumes, so such an app can start empty, with its first account open to whoever comes first. In maintenance now, because they stood in public: %d. For each: add a site login, deploy, end maintenance, make or check your account, claim it on the project's page, and only then remove the login.\n", res.Ended.Unclaimed, res.Ended.Maintenance)
