@@ -249,3 +249,14 @@ func TestCloneCheck(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestMySQLsOwnDatabasesAreRefused(t *testing.T) {
+	for _, name := range []string{"mysql", "sys", "information_schema", "performance_schema"} {
+		if err := (CreateIn{Project: "p", Name: "db", Engine: MySQL, DBName: name}).Validate(); err == nil {
+			t.Error(name, "was accepted")
+		}
+	}
+	if err := (CreateIn{Project: "p", Name: "db", Engine: Postgres, DBName: "mysql"}).Validate(); err != nil {
+		t.Error(err)
+	}
+}

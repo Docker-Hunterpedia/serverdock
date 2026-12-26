@@ -91,6 +91,8 @@ func newSecretValues() []any {
 		ConvertDumpArgs{DataKey: Hide(testDataKey), Dump: Hide(DumpSpec{Env: env.Get()})},
 		SCRAMSecret{Secret: Hide("SCRAM-SHA-256$" + secretC)},
 		TargetSecret{Kind: TargetSFTP, SecretKey: Hide(secretA), PrivateKey: Hide(secretB), Password: Hide(secretC)},
+		ExplorerAccountArgs{AdminPassword: Hide(secretA), Password: Hide(secretC)},
+		ExplorerReadArgs{Password: Hide(secretC), Pattern: Hide(secretA), Key: Hide([]byte(secretB))},
 	}
 }
 

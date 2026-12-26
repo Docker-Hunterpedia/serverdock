@@ -276,7 +276,7 @@
 	<div>
 		<PageHeading>{ref}</PageHeading>
 		<div class="subline">
-			{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a> · times are UTC</p>{/if}
+			{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a>{#if may && !db.on_another_server && ['postgres', 'mysql', 'redis'].includes(db.engine)}{' '}· <a href="/databases/{ref}/data">Data</a>{/if} · times are UTC</p>{/if}
 			{#if db && environment && !preview}<EnvironmentSwitcher project={page.params.project ?? ''} app={page.params.name ?? ''} current={environment} database />{/if}
 		</div>
 	</div>

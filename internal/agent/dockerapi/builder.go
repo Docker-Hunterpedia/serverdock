@@ -187,7 +187,7 @@ func (c *Client) BuildNetworkEnsure(ctx context.Context, name string, labels map
 const (
 	MaxExecArgs = 72 // an upload with every build argument and secret takes 66 (plan 0044)
 	MaxExecArg  = 4096
-	MaxExecEnv  = 8
+	MaxExecEnv  = 12 // a script of the data explorer takes five (plan 0047)
 )
 
 // execEnvName accepts NAME of an exec environment entry: [A-Z][A-Z0-9_]{0,63}.

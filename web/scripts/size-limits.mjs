@@ -87,6 +87,8 @@
 // apart, CSS 34.9 KB. The ceiling is the measured total plus 4.6 KB (ADR 0042 point 1).
 // With 46-G and the later tips of both blocks in one build: measured 599.1 KB, CSS 35.2 KB; the ceiling is that plus 3.9 KB.
 // Both blocks set 603 KB on their own for this merge; measured with the move and copy pages of block 3 alone: 594.6 KB.
+// 549 KB with 47-F1 merged: 547.6 KB measured plus 1 KB, up to the next 500 bytes.
+// 555.5 KB with 47-C (the data explorer) merged: 554.2 KB measured plus 1 KB, up to the next 500 bytes.
 export const BUDGET = 603_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
@@ -341,7 +343,11 @@ export const JS_TRACKS = {
 	previewsFromCompose: 100,
 	// Plan 0039 (the menu between a project's environments, and the short way to add one): measured 598.1 KB in all,
 	// 3.1 KB more; the menu's module and its lines on the service, database and new-service pages.
-	environmentMenu: 3_100
+	environmentMenu: 3_100,
+	// Plan 0047 C4, the data explorer page: the page, its cell component and the link to it, measured +6.1 KB (524.5 -> 530.6 KB)
+	// against the plan's estimate of 5 KB. A lazily loaded route.
+	// With what the reviews asked for (turning off asks first, the page locks while it switches): 530.8 KB, and 1 KB beside it.
+	explorerPage: 7_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
@@ -355,6 +361,7 @@ export const CSS_BASELINE = 12_567;
 // Plus 1,500 B for xterm.js's stylesheet (plan 0047, ADR 0042).
 // 34.5 KB in all with Phase 2's screens (2026-12-25; ADR 0042; the maintainer approved higher size ceilings for Phase 2
 // on 2026-12-23): Block 3 merged measured 33.0 KB, the adoption, preview, builder and Compose-change screens.
+// 34.6 KB in all with 47-C, the data explorer page, merged: 34,548 B measured (ADR 0042; same approval).
 // 36.0 KB in all for the merge of blocks 3 and 4 (2026-12-26; ADR 0042): the environment menu's floating list (0.4 KB) and
 // block 4's terminal and explorer (a trial merge measured 35.2 KB without the menu).
 export const CSS_ALLOWANCE = 23_433;

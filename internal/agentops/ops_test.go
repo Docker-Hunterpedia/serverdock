@@ -129,7 +129,8 @@ func TestProtocolTypesTagEveryField(t *testing.T) {
 		for ty.Kind() == reflect.Pointer || ty.Kind() == reflect.Slice || ty.Kind() == reflect.Array || ty.Kind() == reflect.Map {
 			ty = ty.Elem()
 		}
-		if ty.Kind() != reflect.Struct || seen[ty] {
+		// A Hidden reads itself from JSON: the field that holds it carries the name.
+		if ty.Kind() != reflect.Struct || seen[ty] || strings.HasPrefix(ty.Name(), "Hidden[") {
 			return
 		}
 		seen[ty] = true
@@ -145,7 +146,7 @@ func TestProtocolTypesTagEveryField(t *testing.T) {
 	for _, v := range []any{PullArgs{}, PullProgress{}, PullResult{}, ImageInspectArgs{}, ImageInfo{}, CreateArgs{}, CreateResult{},
 		IDArgs{}, GraceArgs{}, Empty{}, ContainerState{}, ListResult{}, PortsResult{}, NetworkArgs{}, NetworkResult{}, UsedAddrs{},
 		Event{}, HealthArgs{}, HealthResult{}, VolumeArgs{}, VolumeResult{}, ProjectNetworkArgs{}, ProjectNetworkResult{}, NetworkRemoveArgs{},
-		ExecEndArgs{}, ExecEndResult{}, ExecTTYArgs{}, ExecTTYResult{}} {
+		ExecEndArgs{}, ExecEndResult{}, ExecTTYArgs{}, ExecTTYResult{}, ExplorerAccountArgs{}, ExplorerAccountResult{}, DBSetPasswordResult{}, ExplorerReadArgs{}, ExplorerReadResult{}} {
 		walk(reflect.TypeOf(v))
 	}
 	if len(seen) < 15 {

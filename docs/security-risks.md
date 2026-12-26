@@ -105,6 +105,13 @@ These are found in this review and not yet covered by plan 0002. Each has a seve
 - **A panel that is taken over (T11):** through the terminal it can do in containers what it can already do through Docker.
 - **xterm.js is pinned to an exact version** (`web/package.json`). Programs in a container can ask a terminal questions, and the page answers three and swallows the rest (`web/src/lib/terminalproto.ts`). A newer xterm.js may answer more: an update needs the comparison of every place where it sends data to the program with those handlers again.
 
+## Accepted risks: the data explorer (plan 0047)
+
+- **Code of the app runs when a superuser's object is read.** A view, a row rule, an index, statistics, a constraint or a partition key of a superuser runs the functions it calls with the reader's right to read everything, also functions of other roles, and a `security_invoker` view of a superuser over another role's row rules runs those rules. ServerDock refuses to open only what another role owns itself (the table or view, what is below or behind it, and its column types).
+- **What the reader wrote stays its own.** A table, function or trigger that somebody made with the reader's password (possible only where `PUBLIC` may create in a schema) is never given to another role: the account is shut and not removed. Code of it that a superuser later runs, directly or through an index or a trigger, runs as that superuser.
+- **MySQL keeps the reader's password in hexadecimal** in `performance_schema`, and in the slow log if `long_query_time` is 0. Reading either needs rights that the app's own user does not have by default; slow log files may be part of backups.
+- **Table names are in `docker events`**, as part of the command line of each read.
+
 ## Open items from the Phase 0 review
 
 These were found in the systems/security review of plan 0001 (2026-11-20). The status is as of Phase 1 M1 ([plan 0002](plans/0002-phase-1-mvp-solo.md)). Rows 1–2 and 4–6 are closed in code, tests and the bench. Row 4 has a follow-up, **G1** (yamux ping flood), found in this review.

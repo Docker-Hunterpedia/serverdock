@@ -338,7 +338,7 @@ var opSpecs = []OpSpec{
 	{Name: OpExecEnd, Timeout: shortOpTimeout},
 	// One answer of the explorer is at most 512 KiB of text, which JSON may make longer.
 	{Name: OpExplorerRead, MaxResult: 1 << 20, Timeout: shortOpTimeout},
-	{Name: OpExplorerAccount, Timeout: shortOpTimeout},
+	{Name: OpExplorerAccount, Timeout: 5 * time.Minute},
 }
 
 const (

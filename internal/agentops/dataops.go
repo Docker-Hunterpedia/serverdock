@@ -596,12 +596,20 @@ func (c *Client) DBReady(ctx context.Context, a DBReadyArgs) (DBReadyResult, err
 	return r, err
 }
 
+// DBSetPasswordResult: ReaderKept, the explorer's account in the volume could not be removed
+// and can no longer sign in (plan 0047).
+type DBSetPasswordResult struct {
+	ReaderKept bool `json:"reader_kept"`
+}
+
 // DBSetPassword runs db_set_password.
-func (c *Client) DBSetPassword(ctx context.Context, a DBSetPasswordArgs) error {
+func (c *Client) DBSetPassword(ctx context.Context, a DBSetPasswordArgs) (DBSetPasswordResult, error) {
+	var r DBSetPasswordResult
 	if err := a.Check(); err != nil {
-		return err
+		return r, err
 	}
-	return c.call(ctx, agent.OpDBSetPassword, a, &Empty{}, nil)
+	err := c.call(ctx, agent.OpDBSetPassword, a, &r, nil)
+	return r, err
 }
 
 // DBCheck runs db_check.

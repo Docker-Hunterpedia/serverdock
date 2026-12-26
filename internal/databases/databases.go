@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -114,6 +115,9 @@ func (in CreateIn) Validate() error {
 		if in.Engine == MongoDB && (in.DBName == "admin" || in.DBName == "config" || in.DBName == "local") {
 			return errors.New("db_name: admin, config and local are MongoDB's own")
 		}
+		if in.Engine == MySQL && agentops.MySQLSystemDatabase(in.DBName) {
+			return errors.New("db_name: mysql, sys, information_schema and performance_schema are MySQL's own")
+		}
 		if !dbNameRe().MatchString(in.DBName) {
 			return errors.New("db_name: a lowercase letter, then lowercase letters, digits and _ (31 at most)")
 		}
@@ -137,6 +141,8 @@ type Out struct {
 	Timezone   string `json:"timezone"`
 	Keep       int    `json:"keep" doc:"how many scheduled and manual backups are kept; the backups of API tokens are counted by themselves, the same number"`
 	CreatedAt  string `json:"created_at"`
+	// OnAnotherServer is set for a database of an enrolled server.
+	OnAnotherServer bool `json:"on_another_server,omitempty"`
 	// LastBackupAt is the newest verified backup's finish time; left out when the database has never been backed up.
 	LastBackupAt string `json:"last_backup_at,omitempty" doc:"when the newest verified backup finished (RFC 3339); left out when there is none"`
 	// Version and what can be done about it (plan 0042, D).
@@ -400,6 +406,7 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 		if err := rows.Scan(&id, &project, &name, &o.Image, &o.Engine, &o.DBName, &o.User, &o.Schedule, &o.Timezone, &o.Keep, &o.CreatedAt, &o.Version, &local, &undo, &running, &tried); err != nil {
 			return ListOut{}, err
 		}
+		o.OnAnotherServer = !local
 		if local {
 			if _, to, err := UpgradeOf(o.Engine, o.Version); err == nil {
 				o.UpgradeTo = to.Version

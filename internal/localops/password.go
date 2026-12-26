@@ -50,8 +50,6 @@ SET log_transaction_sample_rate = 0;
 SET log_duration = off;
 SET log_min_error_statement = 'panic';
 SET password_encryption = 'scram-sha-256';
--- Plan 0047: the explorer's account does not come back with an old volume.
-DROP ROLE IF EXISTS serverdock_reader;
 ALTER ROLE :"u" PASSWORD :'p';
 SDEOF`
 	// Each try must succeed with the password and fail without it.
@@ -97,17 +95,25 @@ func (h *handlers) setPassword(ctx context.Context, raw json.RawMessage, _ *agen
 	if err != nil {
 		return nil, err
 	}
+	var res agentops.DBSetPasswordResult
 	err = func() error {
+		// Plan 0047: the explorer's account does not come back with an old volume.
+		if a.Engine == "postgres" {
+			out, _, code, err := h.run(ctx, id, []string{"sh", "-c", postgresNoLimit + pgRemoveReader}, env)
+			if err != nil {
+				return err
+			}
+			state, _ := removal(strings.Split(out, "\n"))
+			if code != 0 || state == "part" {
+				return opErr(agent.CodeDocker, "the data explorer's account could not be shut: the volume keeps the password it had")
+			}
+			res.ReaderKept = state == "kept"
+		}
 		if set != nil {
 			if _, _, code, err := h.run(ctx, id, set, env); err != nil {
 				return err
 			} else if code != 0 {
-				also := ""
-				if a.Engine == "postgres" {
-					// The script first drops the explorer's role, which fails when somebody granted it something.
-					also = "; if the database has a role " + ReaderAccount + " that was granted something, remove it first"
-				}
-				return opErr(agent.CodeDocker, "the password was not set (exit %d): the volume keeps the one it had%s", code, also)
+				return opErr(agent.CodeDocker, "the password was not set (exit %d): the volume keeps the one it had", code)
 			}
 		}
 		if _, _, code, err := h.run(ctx, id, try, env); err != nil {
@@ -126,7 +132,7 @@ func (h *handlers) setPassword(ctx context.Context, raw json.RawMessage, _ *agen
 	} else if unclean {
 		return nil, opErr(agent.CodeDocker, "the database helper did not stop cleanly")
 	}
-	return agentops.Empty{}, nil
+	return res, nil
 }
 
 var passwordVars = map[string][]string{

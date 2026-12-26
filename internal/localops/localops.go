@@ -47,10 +47,12 @@ func Handlers(d Deps) map[string]agent.Handler {
 	}
 	h := &handlers{d}
 	ops := map[string]agent.Handler{
-		agent.OpDBReady:       h.ready,
-		agent.OpDBCheck:       h.check,
-		agent.OpDBScramSecret: h.scramSecret,
-		agent.OpExecEnd:       h.execEnd,
+		agent.OpDBReady:         h.ready,
+		agent.OpDBCheck:         h.check,
+		agent.OpDBScramSecret:   h.scramSecret,
+		agent.OpExecEnd:         h.execEnd,
+		agent.OpExplorerRead:    h.explorerRead,
+		agent.OpExplorerAccount: h.explorerAccount,
 	}
 	if d.TTY != nil {
 		ops[agent.OpExecTTY] = h.execTTY
