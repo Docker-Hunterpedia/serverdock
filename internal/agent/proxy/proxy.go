@@ -185,8 +185,8 @@ func (c Config) validateEdge() error {
 		return fmt.Errorf("proxy: the edge proxy takes no public-port routes")
 	case c.Upstream != "":
 		return fmt.Errorf("proxy: the edge proxy has no control-plane upstream")
-	case len(c.TLS.Uploaded) > 0 || c.TLS.PanelDomain != "":
-		return fmt.Errorf("proxy: the edge proxy takes no uploaded certificate and no panel domain")
+	case c.TLS.PanelDomain != "":
+		return fmt.Errorf("proxy: the edge proxy has no panel domain")
 	}
 	return c.validateTLS()
 }
@@ -403,7 +403,8 @@ func BuildConfig(c Config) ([]byte, error) {
 // serverdock_http in its edge form (ACME HTTP-01 is answered by Caddy before the handler;
 // no probe path, no panel hosts). :443 sends every request to the host table (the
 // serverdock_app handler in host mode) and one reverse_proxy. There is no fallback or
-// default SNI and no panel leaf: a handshake for a name with no certificate fails.
+// default SNI and no panel leaf: a handshake for a name with no certificate fails. Its
+// uploaded names are those of certificates made on this server (plan 0046 D).
 func (c Config) edgeServers(httpApp m, limits func(m) m) {
 	registerDomainModules()
 	registerAppHandler()
@@ -421,7 +422,7 @@ func (c Config) edgeServers(httpApp m, limits func(m) m) {
 			"listen":                  []string{c.Edge.HTTPSListen},
 			"routes":                  []m{{"handle": []m{{"handler": appHandlerName, "mode": modeHost}, app}}},
 			"protocols":               []string{"h1", "h2"},
-			"tls_connection_policies": []m{{"protocol_min": "tls1.2"}},
+			"tls_connection_policies": c.connectionPolicies(),
 		}),
 	}
 }
@@ -495,14 +496,21 @@ func (c Config) panelNames() []string {
 // would shadow the upload until it expires. Plan 0006 Revision 7 review fixes.
 func (c Config) connectionPolicies() []m {
 	base := func() m {
+		if c.Panel == nil { // the edge proxy has no panel leaf to fall back on
+			return m{"protocol_min": "tls1.2"}
+		}
 		return m{
 			"protocol_min": "tls1.2",
 			"default_sni":  SNI, // handshakes without SNI (IP literals)
 			"fallback_sni": SNI, // SNI that matches no loaded certificate
 		}
 	}
+	var skip map[string]bool
+	if c.Panel != nil {
+		skip = panelSet(c.Panel.Hosts)
+	}
 	var exact, wild []string
-	for _, u := range c.TLS.UploadedNames(panelSet(c.Panel.Hosts)) {
+	for _, u := range c.TLS.UploadedNames(skip) {
 		if domains.IsWildcard(u) {
 			wild = append(wild, u)
 		} else {

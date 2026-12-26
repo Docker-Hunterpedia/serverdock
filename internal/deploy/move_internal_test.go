@@ -161,7 +161,9 @@ func TestMovePlanRefusals(t *testing.T) {
 		{`UPDATE services SET needs_attention = 'x'`, "attention"},
 		{`UPDATE services SET static_json = '{}'`, "static"},
 		{`INSERT INTO service_volumes(service_id, kind, name, host_path, target, created_at) VALUES (1, 'bind', NULL, '/srv/a', '/a', 'x')`, "folder of the server"},
-		{`INSERT INTO domains(name, kind, service_id, created_at) VALUES ('a.example.com', 'app', 1, 'x')`, "domains"},
+		{`INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES ('a.example.com', 'app', 1, 'upload', 'x')`, "a.example.com: its certificate's key"},
+		{`INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES ('*.example.com', 'app', 1, 'upload', 'x')`, "wildcard"},
+		{`INSERT INTO domains(name, kind, service_id, created_at, via) VALUES ('a.example.com', 'app', 1, 'x', 'tunnel')`, "tunnel"},
 		{`UPDATE deploys SET repo_digest = NULL`, "no registry digest"},
 		{`UPDATE deploys SET repo_digest = 'registry.example.net/other/thing@sha256:` + strings.Repeat("b", 64) + `'`, "is not of the app's image"},
 		{`UPDATE services SET active_deploy_id = NULL`, "not deployed"},
@@ -653,6 +655,15 @@ func TestMoveTakesTheStatusToken(t *testing.T) {
 		if at(c.to) != "gitlab:7" || at(c.from) != ":" {
 			t.Fatal(at(c.from), at(c.to))
 		}
+		if c.from != m.old {
+			continue
+		}
+		// The token that went over is no change on the new app.
+		d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st, Box: m.runner.cfg.Box}}
+		changes, err := d.backChanges(ctx, m.st.R, backMove{from: m.old, to: newID})
+		if err != nil || slices.Contains(changes, "the source") {
+			t.Fatal(changes, err)
+		}
 	}
 }
 
@@ -740,6 +751,14 @@ func TestMoveStopsWhenLessThanHalfArrives(t *testing.T) {
 			release()
 			if (err != nil) != c.refused || c.refused && !strings.Contains(err.Error(), "only 5 bytes arrived of the 67108864") {
 				t.Fatal(err)
+			}
+			// A small volume of which little arrived is not refused, but noted with both numbers.
+			var note string
+			if err := m.st.R.QueryRow(`SELECT ifnull(reason, '') FROM app_moves WHERE id = ?`, out.Move).Scan(&note); err != nil {
+				t.Fatal(err)
+			}
+			if said := strings.Contains(note, "5 bytes arrived of the 1048576"); said != (c.size == 1<<20) {
+				t.Fatal("note", note)
 			}
 			// Only after such an end does the next plan offer to take what arrives.
 			mustExec(t, m.st, `UPDATE app_moves SET state = 'failed'`)

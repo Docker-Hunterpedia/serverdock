@@ -347,3 +347,44 @@ func TestFailedMoveCleanupWaitsForAHeldVolume(t *testing.T) {
 		})
 	}
 }
+
+// A stop of ServerDock ends the wait for a held volume at once: the rows stay for the next
+// start.
+func TestFailedMoveCleanupDoesNotHoldUpAStop(t *testing.T) {
+	wait := leftWait
+	leftWait = time.Hour
+	t.Cleanup(func() { leftWait = wait })
+	m := newMoveRig(t)
+	ctx := context.Background()
+	stopped := make(chan struct{})
+	close(stopped)
+	m.runner.cfg.Stopping = func() <-chan struct{} { return stopped }
+	res, err := m.move()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := res.(MoveOut)
+	var newID int64
+	if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves WHERE id = ?`, out.Move).Scan(&newID); err != nil {
+		t.Fatal(err)
+	}
+	data := volumeName(instance, newID, "data", "")
+	rn := &run{r: m.runner, snap: Snapshot{Move: out.Move}}
+	rn.svc.id = newID
+	if f := rn.ensureVolume(ctx, "data", "", data); f != nil {
+		t.Fatal(f.msg)
+	}
+	m.ops.volInUse, m.ops.vols = map[string]bool{data: true}, map[string]int64{data: newID}
+	mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE id = ?`, out.Job)
+	if err := SettleMoves(ctx, m.st, m.sched, 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var job int64
+	if err := m.st.R.QueryRow(`SELECT id FROM jobs WHERE kind = 'service_delete'`).Scan(&job); err != nil {
+		t.Fatal(err)
+	}
+	m.sched.OpenGate()
+	if state := m.wait(job); state != jobs.StateFailed {
+		t.Fatal(state)
+	}
+}

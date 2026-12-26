@@ -900,7 +900,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 		AND json_extract(m.choices_json, '$.push_missed_at') IS NOT NULL
 		AND NOT EXISTS (SELECT 1 FROM deploys x WHERE x.service_id = s.id AND x.id IS NOT m.deploy_id AND x.created_at > json_extract(m.choices_json, '$.push_missed_at'))
 		ORDER BY m.id DESC LIMIT 1),
-	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state = 'switched' AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
+	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state IN ('switched', 'returning') AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
 		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1)`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id

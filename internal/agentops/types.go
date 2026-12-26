@@ -447,6 +447,9 @@ type ApplyResult struct {
 	// LeftOut is how many members of pools were left out as not running (remote servers
 	// only, plan 0043): the hub then sends the list again with its next change of state.
 	LeftOut int `json:"left_out,omitempty"`
+	// NoCert are uploaded names left out because this server holds no certificate for them
+	// (remote servers only, plan 0046 D).
+	NoCert []string `json:"no_cert,omitempty"`
 	// Saved and SaveReason (remote servers only, plan 0031 D7) say whether the applied
 	// state was written to DATA/proxy-state.json, and why not. Nil: no state file is kept.
 	Saved      *bool  `json:"saved,omitempty"`

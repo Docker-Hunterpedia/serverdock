@@ -15,6 +15,7 @@
 package alerts
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -86,6 +87,11 @@ const (
 	KindServerCertsUnknown = "server_certs_unchecked"
 	// Plan 0041: the panel was restored from a backup and changes nothing at Cloudflare.
 	KindDNSRestoreHold = "dns_restore_hold"
+	// KindInternalCAEnding: the root of an internal CA ends within 90 days (plan 0046).
+	KindInternalCAEnding = "internal_ca_ending"
+	// KindInternalCAConfirm: the internal CA waits for an admin before it signs: for a server,
+	// or for itself after a restore (plan 0046).
+	KindInternalCAConfirm = "internal_ca_confirm"
 	// KindPortRefusals: a public port refused many connections (plan 0043).
 	KindPortRefusals = "port_refusals"
 	// KindPortUnconfirmed: closing or limiting a public port is not confirmed (plan 0043).
@@ -162,6 +168,46 @@ type Alert struct {
 func DNS01Refused(server, key, why string) Alert {
 	return Alert{Key: KindDNS01Refused + ":" + strings.ToLower(server) + key, Kind: KindDNS01Refused,
 		Title: "DNS checks for " + server + " are refused", Detail: why}
+}
+
+// InternalCAEnding says that devices need a new root soon (plan 0046 G).
+func InternalCAEnding(id int64, name string, end time.Time) Alert {
+	return Alert{Key: KindInternalCAEnding + ":" + strconv.FormatInt(id, 10), Kind: KindInternalCAEnding,
+		Title:  "The internal CA " + name + " ends soon",
+		Detail: "Its root is valid until " + end.UTC().Format("2 January 2006") + ". Replace the authority, install the new root on your devices, then switch the names."}
+}
+
+// ConfirmSentence is how a server that waits for the internal CA is named to a person, also
+// after a restore, when nothing says that it was enrolled a second time.
+func ConfirmSentence(server, enrolledAt, enrolledFrom string) string {
+	if at, err := time.Parse(time.RFC3339, enrolledAt); err == nil {
+		enrolledAt = at.UTC().Format("2 January 2006 at 15:04 UTC")
+	}
+	return "Confirm " + server + ". It was enrolled on " + enrolledAt + " from " + cmp.Or(enrolledFrom, "an unknown address") + "."
+}
+
+// InternalCAConfirm says that a server gets no certificate of the internal CA until an admin
+// confirms it (plan 0046 G).
+func InternalCAConfirm(server, enrolledAt, enrolledFrom string) Alert {
+	return Alert{Key: KindInternalCAConfirm + ":" + strings.ToLower(server), Kind: KindInternalCAConfirm,
+		Title:  "Confirm " + server + " for the internal CA",
+		Detail: ConfirmSentence(server, enrolledAt, enrolledFrom) + " The internal CA signs nothing for it until an administrator does. Confirm only if this is your server."}
+}
+
+// InternalCARestored says that after a restore the internal CA signs nothing until an admin
+// confirms it (plan 0046 G).
+func InternalCARestored(name, fingerprint string) Alert {
+	return Alert{Key: KindInternalCAConfirm + ":ca/restored", Kind: KindInternalCAConfirm,
+		Title:  "Confirm the internal CA " + name + " after the restore",
+		Detail: "ServerDock was restored from a backup. Is this still the authority your devices trust? The SHA-256 of its root is " + fingerprint + ". Nothing is signed until an administrator confirms it under Settings > Certificates, or replaces it."}
+}
+
+// InternalCAServedDiffers says that a name was not signed again, because its server serves a
+// certificate the panel does not know of.
+func InternalCAServedDiffers(domain string) Alert {
+	return Alert{Key: KindInternalCAConfirm + ":served/" + domain, Kind: KindInternalCAConfirm,
+		Title:  "Not signed again: " + domain,
+		Detail: "The server of " + domain + " serves another certificate than the one ServerDock has on record, and it is still valid. ServerDock may have been restored to an older state, or have stopped between installing a certificate and recording it. To replace it, use the internal CA on the domain's Certificate page."}
 }
 
 // ServerCertsUnchecked is the line for a server whose certificates nobody could ask about
@@ -1090,7 +1136,16 @@ type Cert struct {
 	// the alert is then one per certificate, not one per domain.
 	StoredID   int64
 	StoredName string
+	// Differs: the server serves another certificate than the recorded one; NotAfter is that of
+	// the served one (plan 0046 D).
+	Differs bool
+	// Site: its key was made on its server, so no upload replaces it; Internal: the internal
+	// CA signed it, under the name Replaced if that authority signs no more.
+	Site, Internal bool
+	Replaced       string
 }
+
+const otherCert = "serves another certificate than the one ServerDock recorded, as after restoring the server or ServerDock: install the current one again."
 
 // CertKeyPrefix is the alert key prefix of a stored certificate: "cert_expiring:cert:<id>".
 const CertKeyPrefix = KindCertExpiring + ":cert:"
@@ -1151,12 +1206,17 @@ func (e *Engine) Certs(cs []Cert) {
 			}
 			key := KindCertExpiring + ":" + c.Domain
 			left := c.NotAfter.Sub(now)
-			if left >= CertDays*24*time.Hour {
+			if left >= CertDays*24*time.Hour && !c.Differs {
 				e.resolve(ctx, key)
 				continue
 			}
 			days := int(left.Hours() / 24)
 			var title, d string
+			if c.Differs && left >= CertDays*24*time.Hour {
+				e.raise(ctx, Alert{Key: key, Kind: KindCertExpiring, Service: c.Service, Title: "Another certificate is served: " + c.Domain,
+					Detail: "The server of " + c.Domain + " " + otherCert + " It expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."})
+				continue
+			}
 			if left <= 0 {
 				title = "Certificate expired: " + c.Domain
 				d = "The certificate of " + c.Domain + " expired on " + c.NotAfter.UTC().Format("2006-01-02") + ". Browsers refuse the site."
@@ -1164,7 +1224,15 @@ func (e *Engine) Certs(cs []Cert) {
 				title = fmt.Sprintf("Certificate expires in %d days: %s", days, c.Domain)
 				d = "The certificate of " + c.Domain + " expires on " + c.NotAfter.UTC().Format("2006-01-02") + "."
 			}
-			if c.Upload {
+			if c.Differs {
+				d += " The server " + otherCert
+			} else if c.Internal && c.Replaced != "" {
+				d += " It was signed by the replaced authority " + c.Replaced + ": switch it to the internal CA again, on the domain's page."
+			} else if c.Internal {
+				d += " The daily run could not sign it again: the domain's page in the panel says why."
+			} else if c.Site {
+				d += " It was signed by your own authority: make a new signing request on the domain's page."
+			} else if c.Upload {
 				d += " It is an uploaded certificate: upload a new one in the panel."
 			} else {
 				d += " Automatic renewal has not succeeded: the domain's page in the panel says why."
@@ -1225,7 +1293,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`

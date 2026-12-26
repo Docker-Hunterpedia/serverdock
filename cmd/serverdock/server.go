@@ -846,6 +846,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			for _, a := range moved {
 				resyncApp(a.Server, a.Service)
 			}
+			if len(moved) > 0 && tr.Hooks.MoveSettle != nil {
+				go tr.Hooks.MoveSettle(context.Background())
+			}
 			if j.Kind == jobs.KindAdoptReturn {
 				sendAdoptionAlerts(context.WithoutCancel(ctx), alertEngine, log)
 			}
@@ -1433,6 +1436,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	ops, err := localOps(docker, installID, cfg.Data, cfg.AppIPv6, cfg.AllowLoopbackRegistry, applier, reserved, appNet.Recorded, binds.Checker, s3Dial, dirs, guard, agentForwarder(forwarder), projectRange(pool), caCert, func(ctx context.Context) (bool, error) { return deploy.DatabaseAccessOpen(ctx, st.R) }, maint.noteIPv6, binds.Copyable, log)
 	if err != nil {
 		return err
+	}
+	if applier != nil {
+		// Plan 0046 D: a restored database may name certificates whose keys are not here
+		// (an archive holds none). They are not installed, and the pages must say so.
+		if err := domStore.DropMissingSiteCerts(ctx, proxy.HasSiteCert); err != nil {
+			log.Warn("the certificates made on this server could not be checked", "err", err)
+		}
 	}
 	asked, err := changes.New(ctx, st, reg, log, nil)
 	if err != nil {

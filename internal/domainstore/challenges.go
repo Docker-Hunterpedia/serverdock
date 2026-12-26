@@ -22,7 +22,11 @@ type Challenge struct {
 // the name itself or the wildcard under it.
 func DNSNameZone(ctx context.Context, q querier, server, base string) (zone int64, ok bool, err error) {
 	rows, err := q.QueryContext(ctx, `SELECT dm.zone_id FROM domains dm JOIN services s ON s.id = dm.service_id JOIN projects p ON p.id = s.project_id
-		WHERE dm.kind = 'app' AND dm.challenge = 'dns' AND dm.zone_id IS NOT NULL AND dm.name IN (?1, '*.' || ?1) AND ifnull(p.server_name, '') = ?2 COLLATE NOCASE
+		WHERE dm.kind = 'app' AND dm.challenge = 'dns' AND dm.zone_id IS NOT NULL AND dm.name IN (?1, '*.' || ?1) AND (ifnull(p.server_name, '') = ?2 COLLATE NOCASE
+		-- or arriving there with an open move (plan 0046)
+		OR EXISTS (SELECT 1 FROM app_moves m WHERE m.mode = 'move' AND m.state IN ('preparing', 'running', 'returning')
+			AND dm.service_id = CASE m.state WHEN 'returning' THEN m.to_service_id ELSE m.from_service_id END
+			AND ifnull(CASE m.state WHEN 'returning' THEN m.from_server ELSE m.to_server END, '') = ?2 COLLATE NOCASE))
 		ORDER BY dm.id LIMIT 1`, base, server)
 	if err != nil {
 		return 0, false, err

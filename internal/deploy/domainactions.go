@@ -17,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -67,6 +68,7 @@ type DomainOut struct {
 	// never runs one. The whole result is what domains.check returns.
 	DNS *DNSSummaryOut `json:"dns,omitempty"`
 	dnsDomainOut
+	SiteCertificate *SiteCertOut `json:"site_certificate,omitempty" doc:"the certificate of your own authority, made on the server of the app; present once a signing request was asked for"`
 }
 
 // DNSSummaryOut is the stored result of the last domains.check, in short.
@@ -395,7 +397,7 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 	if err != nil {
 		return nil, err
 	}
-	ups, err := d.DomainStore.Uploads(ctx)
+	ups, err := d.DomainStore.ShownUploads(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -490,6 +492,9 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			ErrAt: r.ErrAt(), RetryAfter: r.RetryAfter(), ObtainedAt: r.ObtainedAt(), Paused: r.AcmePaused, LEPaused: r.AcmeLEPaused,
 			PausedUntil: r.PausedUntilT(), KeyLost: r.CertKeyLost, PutRefused: r.CertPutRefused,
 			AppliedPaused: stat.Paused[r.Name], InApplied: stat.Applied[r.Name], ConfigFailed: stat.ConfigError != "", NoRoots: noRoots}
+		if o.SiteCertificate, err = d.siteCertOut(ctx, r.Name); err != nil {
+			return nil, err
+		}
 		if f.Upload {
 			o.Source = "upload"
 			if u, ok := ups[r.Name]; ok {
@@ -521,6 +526,20 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 			o.Challenge = r.Challenge
 		}
 		s := domains.Derive(f)
+		// A certificate made on its server is not called installed while that server does not
+		// serve it (plan 0046 D).
+		siteState, siteProblem := "", ""
+		if f.Upload && r.CertificateID == 0 && o.SiteCertificate != nil && o.SiteCertificate.Installed {
+			siteState, siteProblem = d.siteCertProblem(ctx, server, stat.Uploaded[r.Name])
+		}
+		// One its server lost leaves the site down: nothing is waiting for an upload.
+		if f.Upload && r.CertificateID == 0 && o.SiteCertificate != nil && o.SiteCertificate.State == "failed" {
+			siteState, siteProblem = "failed", o.SiteCertificate.Reason
+		}
+		if siteState != "" {
+			o.SiteCertificate.State, o.SiteCertificate.Reason = siteState, siteProblem
+			s = domains.State{Kind: domains.StateNeedsAction, Code: "site_cert_" + siteState}
+		}
 		if r.RouteError != "" { // the proxy leaves the name out, whatever its certificate says
 			s = domains.State{Kind: domains.StateNeedsAction, Code: "route_error"}
 		}
@@ -545,6 +564,16 @@ func (d *svcDeps) domainOuts(ctx context.Context, rows []domainstore.Domain) ([]
 		}
 		if r.RouteError != "" {
 			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Left out of the proxy", Happened: r.RouteError}
+		}
+		if siteState != "" && r.RouteError == "" {
+			o.Message = &domains.Message{Code: s.Code, Heading: "▲ Certificate not in use", Happened: siteProblem}
+			if siteState == "failed" {
+				o.Message.ToDo = "Make a new signing request on the domain's page."
+				if o.SiteCertificate.InternalCA {
+					o.Message.Happened = "The server does not hold the certificate of the internal CA."
+					o.Message.ToDo = "ServerDock signs a new one at its daily run. To do it now, use the internal CA on the domain's Certificate page."
+				}
+			}
 		}
 		if domains.IsWildcard(r.Name) {
 			if err := d.DomainStore.DB.R.QueryRowContext(ctx, `SELECT COUNT(*) FROM domains WHERE served_by_id = ?`, r.ID).Scan(&o.Serves); err != nil {
@@ -666,6 +695,8 @@ func mapDomainErr(err error) error {
 		return actions.ConflictCode("name_needs_gate", "%s: add it on the service's Domains page", CoveredGateMessage)
 	case errors.Is(err, domainstore.ErrNoZone):
 		return actions.Conflict("%s", err.Error())
+	case errors.Is(err, domainstore.ErrPrivateName):
+		return actions.Conflict("a private name gets no automatic HTTPS: add it while an active internal CA has a zone that holds it")
 	case errors.Is(err, domainstore.ErrNotUploadDomain):
 		return actions.Conflict("this domain doesn't use an uploaded certificate")
 	}
@@ -815,6 +846,19 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if in.Source == "upload" {
 				src = domainstore.SourceUpload
 			}
+			// A private name (plan 0046 G): no public authority is asked, and nothing of it
+			// goes into public DNS. It is signed with domains.use_internal_ca.
+			private := false
+			if n, err := domains.ParseDomainName(in.Name); err == nil && domains.Private(n.ASCII) {
+				private = true
+				if in.Source == "automatic" || in.Test {
+					return DomainChangeOut{}, actions.InvalidInput("a private name cannot get a public certificate: it uses the internal CA")
+				}
+				if in.Via == "tunnel" || in.dns().Create || in.dns().Proxied {
+					return DomainChangeOut{}, actions.InvalidInput("a private name gets no public DNS record and no tunnel")
+				}
+				src = domainstore.SourceUpload
+			}
 			server, err := d.serverOfServiceID(ctx, sv.id)
 			if err != nil {
 				return DomainChangeOut{}, err
@@ -829,7 +873,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				}
 			}
 			if server != "" {
-				if src == domainstore.SourceUpload {
+				if src == domainstore.SourceUpload && !private {
 					return DomainChangeOut{}, actions.Conflict("an uploaded certificate cannot be used for an app on %s: its private key would have to be sent there. Use an automatic certificate", agent.CleanText(server, 64))
 				}
 				// The server must be able to serve it before the row exists (plan 0031 D9).
@@ -838,6 +882,13 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				}
 				if err := d.proxyGate(ctx, server); err != nil {
 					return DomainChangeOut{}, err
+				}
+				if private {
+					_, release, err := d.siteOps(ctx, server)
+					if err != nil {
+						return DomainChangeOut{}, err
+					}
+					release()
 				}
 				if zone != 0 {
 					if err := d.dns01Gate(ctx, server); err != nil {
@@ -922,6 +973,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				return DomainChangeOut{}, err
 			}
 			d.resolveAlert("cert_expiring:" + before.Name)
+			d.resolveAlert(alerts.InternalCAServedDiffers(before.Name).Key)
 			d.resolveIfUnused(ctx, usedCert) // the certificate may have lost its last user
 			if sendErr != nil && d.Routes.dom != nil {
 				// The domain no longer uses the key but the proxy could not be told: the entry
@@ -1047,12 +1099,27 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err := d.needDomains(); err != nil {
 				return DomainChangeOut{}, err
 			}
-			if err := d.refuseRemoteDomain(ctx, in.Name); err != nil {
+			// A domain on another server goes back only from a certificate made there (plan 0046 D);
+			// a stored one was never allowed for it.
+			server, err := d.serverOfDomain(ctx, in.Name)
+			if err != nil {
 				return DomainChangeOut{}, err
 			}
 			cur, err := d.DomainStore.Get(ctx, in.Name)
 			if err != nil {
 				return DomainChangeOut{}, mapDomainErr(err)
+			}
+			if server != "" {
+				if cur.CertSource != domainstore.SourceUpload {
+					return DomainChangeOut{}, d.refuseRemoteDomain(ctx, in.Name)
+				}
+				if d.Gate == nil {
+					return DomainChangeOut{}, actions.Conflict("domains of services on %s are not available here", agent.CleanText(server, 64))
+				}
+				if err := d.proxyGate(ctx, server); err != nil {
+					return DomainChangeOut{}, err
+				}
+				ctx = withDomainServer(ctx, server)
 			}
 			if cur.Kind != domainstore.KindApp || cur.CertSource != domainstore.SourceUpload {
 				return DomainChangeOut{}, actions.Conflict("this domain already uses an automatic certificate")
@@ -1509,6 +1576,13 @@ func domainMessage(o DomainOut, r domainstore.Domain, s domains.State, configErr
 	}
 	if t, err := time.Parse(time.RFC3339, o.NotAfter); err == nil {
 		a["date"] = utc(t)
+	}
+	// A certificate made on the server is not replaced by an upload.
+	if sc := o.SiteCertificate; sc != nil && sc.Installed && o.Source == "upload" && o.CertificateID == 0 {
+		a["site"] = domainstore.SiteOwn
+		if sc.InternalCA {
+			a["site"] = domainstore.SiteInternal
+		}
 	}
 	if o.DaysLeft > 0 || o.Code == domains.CodeBYOExpiring {
 		a["n"] = strconv.Itoa(o.DaysLeft)
