@@ -183,7 +183,7 @@ func myQuery(user, db string) string {
 	return "SELECT JSON_OBJECT(" +
 		"'databases', " + myList("SELECT schema_name AS n FROM information_schema.schemata WHERE schema_name NOT IN "+system+" AND schema_name <> '"+db+"'") + "," +
 		"'roles', " + myList("SELECT CONCAT(user, '@', host) AS n FROM mysql.user WHERE "+other) + "," +
-		"'grants', " + myList("SELECT CONCAT(grantee, ' ', privilege_type, ' on ', table_schema) AS n FROM information_schema.schema_privileges WHERE table_schema <> '"+db+"' AND grantee NOT LIKE '''mysql.%'"+
+		"'grants', " + myList("SELECT CONCAT(grantee, ' ', privilege_type, ' on ', table_schema) AS n FROM information_schema.schema_privileges WHERE table_schema <> '"+db+"' AND grantee NOT LIKE '''mysql.%' AND grantee <> '''"+ReaderAccount+"''@''localhost'''"+
 		" UNION SELECT CONCAT(grantee, ' ', privilege_type) FROM information_schema.user_privileges WHERE grantee = "+own+" AND privilege_type <> 'USAGE'") + "," +
 		"'settings', " + myList("SELECT variable_name AS n FROM performance_schema.persisted_variables") + "," +
 		"'definers', " + myList("SELECT CONCAT(table_schema, '.', table_name) AS n FROM information_schema.views WHERE table_schema NOT IN "+system+" AND definer <> "+definer+

@@ -63,3 +63,22 @@ The card shows a **direct** and a **pooled** address. Only the host differs. Ser
 - **After a change of the database's password,** choose **Update pooler**. Until then the old password still signs in through the pooler. The update first checks the new password against the database.
 - The pooler has no public port, and only its card changes what it runs.
 - Deleting the database deletes its pooler too.
+
+## Looking at the data
+
+An admin can turn on **Data** on a database's page (PostgreSQL, MySQL and Redis 7 or later, on the panel's own server). ServerDock then adds an account named `serverdock_reader` to the database. Turning it off removes the account.
+
+It cannot change your app's tables. ServerDock writes every query itself and runs it in a read-only transaction; the account alone could still make temporary tables, large objects and notifications.
+
+Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transaction: writing, creating, dropping, altering, granting, locking, sequences, `COPY`, server files and configuration are refused. PostgreSQL allows these to every role that can sign in, and ServerDock does not change the `PUBLIC` grants of your database: create a temporary table, create a large object, change the account's own password and settings, `pg_notify`, advisory locks and `pg_logical_emit_message`. Not tried: a `SECURITY DEFINER` function of your app that `PUBLIC` may execute could write when somebody calls it by hand with the account. In the explorer's read-only transaction such a write is refused.
+
+- Opening a view runs its query.
+- Some PostgreSQL tables and views are listed but not opened: one that reads from another server, and one that belongs (itself, a partition below it, what a view reads, or a column type) to a role that is not a superuser. Reading it could run that role's code with the account's right to read everything. With the one user that ServerDock creates, everything opens.
+- A value over 1 MiB as stored is not read. Neither is a value over 64 KiB that is stored compressed, text included (for example a large `jsonb`): showing its start would unpack all of it in the database's memory. The account may use at most 256 MB of temporary files.
+- If you open a PostgreSQL database to the network, the account can sign in from there too, with its password, which ServerDock never shows.
+- Redis: only database 0 is read. A read of keys that takes longer than 15 seconds ends; a narrower pattern helps.
+- MySQL's own databases (`mysql`, `sys`, `information_schema`, `performance_schema`) are not opened.
+- The database's own rules (row level security) can hide rows. The page says so instead of showing an empty table.
+- If the PostgreSQL account came to own something (a table somebody gave it), it is not removed: it loses its login, its password and its memberships, and keeps what it owns. Turning off says which database holds what, and the explorer can be turned on again after you gave those things to another role or removed them. The same holds for rights in a database that takes no connections.
+- After a restore, an upgrade or a switch to an older volume the account may be missing; the page offers to turn it on again.
+- If the database does not answer, turning off says so and changes nothing. To remove the account by hand: in PostgreSQL, in every database, give what it owns to a role of your choice that is not a superuser (or remove it), then `DROP OWNED BY serverdock_reader;`, and once `DROP ROLE serverdock_reader;`. `DROP OWNED` alone deletes what the account owns. In MySQL `DROP USER 'serverdock_reader'@'localhost';`, in Redis `ACL DELUSER serverdock_reader`.

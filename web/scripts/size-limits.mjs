@@ -64,7 +64,8 @@
 // up to the next 500 bytes,
 // inside the maintainer's approval of up to 620 KB for everything loaded in normal use.
 // 549 KB with 47-F1 merged: 547.6 KB measured plus 1 KB, up to the next 500 bytes.
-export const BUDGET = 549_000;
+// 555.5 KB with 47-C (the data explorer) merged: 554.2 KB measured plus 1 KB, up to the next 500 bytes.
+export const BUDGET = 555_500;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
@@ -280,7 +281,11 @@ export const JS_TRACKS = {
 	// Plan 0047 E4: Settings > Devices and switching alerts on in a browser, measured +4.6 KB (524.2 -> 528.8 KB), of which
 	// 4.2 KB is added here and the rest was free under the allowance before.
 	// A lazily loaded route but for the check after a sign-in.
-	pushDevices: 4_200
+	pushDevices: 4_200,
+	// Plan 0047 C4, the data explorer page: the page, its cell component and the link to it, measured +6.1 KB (524.5 -> 530.6 KB)
+	// against the plan's estimate of 5 KB. A lazily loaded route.
+	// With what the reviews asked for (turning off asks first, the page locks while it switches): 530.8 KB, and 1 KB beside it.
+	explorerPage: 7_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
@@ -294,4 +299,5 @@ export const CSS_BASELINE = 12_567;
 // Plus 1,500 B for xterm.js's stylesheet (plan 0047, ADR 0042).
 // 34.5 KB in all with Phase 2's screens (2026-12-25; ADR 0042; the maintainer approved higher size ceilings for Phase 2
 // on 2026-12-23): Block 3 merged measured 33.0 KB, the adoption, preview, builder and Compose-change screens.
-export const CSS_ALLOWANCE = 21_933;
+// 34.6 KB in all with 47-C, the data explorer page, merged: 34,548 B measured (ADR 0042; same approval).
+export const CSS_ALLOWANCE = 22_033;

@@ -26,7 +26,7 @@ type ConvertOps interface {
 	ConvertDump(ctx context.Context, a agentops.ConvertDumpArgs) (agentops.ConvertDumpResult, error)
 	ConvertLoad(ctx context.Context, a agentops.ConvertLoadArgs) (agentops.ConvertLoadResult, error)
 	ConvertEnd(ctx context.Context, a agentops.ConvertEndArgs) (agentops.ConvertEndResult, error)
-	DBSetPassword(ctx context.Context, a agentops.DBSetPasswordArgs) error
+	DBSetPassword(ctx context.Context, a agentops.DBSetPasswordArgs) (agentops.DBSetPasswordResult, error)
 }
 
 func (d *Deps) convertOps() (ConvertOps, error) {
@@ -100,7 +100,7 @@ func (d *Deps) BeforeStart(ctx context.Context, dd deploy.DataDeploy) (err error
 	}
 	deploy.PausePoint("password:before")
 	defer deploy.PausePoint("password:after")
-	err = ops.DBSetPassword(ctx, agentops.DBSetPasswordArgs{Deploy: dd.Deploy, Service: dd.Service, Volume: name, Image: dd.ImageID,
+	res, err := ops.DBSetPassword(ctx, agentops.DBSetPasswordArgs{Deploy: dd.Deploy, Service: dd.Service, Volume: name, Image: dd.ImageID,
 		Version: version, Engine: info.Engine, MemoryMB: dd.Input.MemoryMB, Env: agentops.Hide(checkEnv(info, env))})
 	if err != nil {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
@@ -112,9 +112,16 @@ func (d *Deps) BeforeStart(ctx context.Context, dd deploy.DataDeploy) (err error
 	if err != nil {
 		return err
 	}
-	// Plan 0047: the helper removed the explorer's account from this volume, so its record
-	// goes too and the page offers to turn it on again.
+	if res.ReaderKept {
+		d.Log.Warn("the data explorer's account serverdock_reader was not removed, because it owns something or has rights in a database that takes no connections; it can no longer sign in", "service", dd.Service)
+	}
+	// Plan 0047: the helper removed the explorer's account from this volume, or shut it, so
+	// its record goes too and the page offers to turn it on again. An account that was only
+	// shut is remembered, for the page to say.
 	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE databases SET reader_kept = ? WHERE service_id = ?`, res.ReaderKept, dd.Service); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM database_readers WHERE service_id = ?`, dd.Service)
 		return err
 	})

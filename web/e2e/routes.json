@@ -10,6 +10,7 @@
 	"(shell)/compose": {"group": "create", "at": "/compose"},
 	"(shell)/databases": {"group": "create", "at": "/databases"},
 	"(shell)/databases/[project]/[name]": {"group": "create", "at": "/databases/shop/db"},
+	"(shell)/databases/[project]/[name]/data": {"group": "create", "at": "/databases/shop/db/data"},
 	"(shell)/databases/new": {"group": "create", "at": "/databases/new"},
 	"(shell)/docker/containers": {"group": "server", "at": "/docker/containers"},
 	"(shell)/docker/images": {"group": "server", "at": "/docker/images"},
