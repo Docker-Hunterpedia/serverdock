@@ -291,7 +291,9 @@ export const JS_TRACKS = {
 	movesCopy: 500,
 	// Plan 0046 F3 (the move and copy pages): measured 594.6 KB in all, 17.7 KB over the allowance without it; lazy route
 	// chunks, first load 45.7 KB.
-	moveScreens: 17_700
+	moveScreens: 17_700,
+	// Plan 0046 G's accessibility points (the internal CA page): measured 594.9 KB in all, 0.3 KB more.
+	internalCAAccess: 300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
