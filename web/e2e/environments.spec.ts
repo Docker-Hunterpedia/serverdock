@@ -535,3 +535,26 @@ test('A new environment from the switcher, its name chosen with a button, and th
 	await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'staging (shop-staging)' });
 	await expect(page.getByLabel('Project', { exact: true })).toHaveValue('shop-staging');
 });
+
+test('The switcher on a database page goes to the same database in another environment, or to its list', async ({ page, server, admin }) => {
+	shop(server);
+	seedService(server, { project: 'shop-dev', name: 'web' });
+	environment(server, 'shop-dev', 'dev', 'shop');
+	for (const project of ['shop', 'shop-staging']) {
+		const id = seedService(server, { project, name: 'db', image: 'postgres:17', deploys: live });
+		server.sql("INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'postgres', 'app', 'app', 'x')", id);
+	}
+	await open(page, server, admin, '/databases/shop/db');
+	await expect(button(page, 'db')).toContainText('production');
+	await button(page, 'db').click();
+	await expect(switcher(page).getByRole('link', { name: /Dev environment/ })).toContainText('No app db here');
+	await sound(page, 'the open switcher on a database page');
+	await switcher(page).getByRole('link', { name: /Staging environment/ }).click();
+	await expect(page).toHaveURL(/\/databases\/shop-staging\/db$/);
+	await expect(page.getByRole('heading', { level: 1, name: 'shop-staging/db' })).toBeVisible();
+	await expect(button(page, 'db')).toContainText('staging');
+	await button(page, 'db').click();
+	await switcher(page).getByRole('link', { name: /Dev environment/ }).click();
+	await expect(page).toHaveURL(/\/services#env-shop-dev$/);
+	await expect(page.locator('details[data-project="shop-dev"] > summary')).toBeFocused();
+});
