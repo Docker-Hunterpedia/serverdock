@@ -11,6 +11,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -34,15 +35,15 @@ const (
 
 // MoveIn is the input of moves.plan and moves.move.
 type MoveIn struct {
-	Service string   `json:"service" doc:"<project>/<service>"`
-	Server  string   `json:"server" doc:"the server to move to; \"local\" is this one"`
-	Project string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
-	MaxMin  int      `json:"max_down_min,omitempty" doc:"give up and go on as before after this many minutes of outage (1 to 360, default 30)"`
-	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
-	Plan    string   `json:"plan,omitempty" doc:"moves.move: the plan value of the moves.plan answer that was read"`
-	// KeepName swaps the two projects' names in the commit (the last app of its project only).
+	Service     string   `json:"service" doc:"<project>/<service>"`
+	Server      string   `json:"server" doc:"the server to move to; \"local\" is this one"`
+	Project     string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
+	MaxMin      int      `json:"max_down_min,omitempty" doc:"give up and go on as before after this many minutes of outage (1 to 360, default 30)"`
+	Accept      []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
+	Plan        string   `json:"plan,omitempty" doc:"moves.move: the plan value of the moves.plan answer that was read"`
 	AcceptNames []string `json:"accept_names,omitempty" doc:"the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them"`
-	KeepName    bool     `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
+	// KeepName swaps the two projects' names in the commit (the last app of its project only).
+	KeepName bool `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
 }
 
 // Validate implements actions.Validator.
@@ -57,6 +58,9 @@ func (in MoveIn) Validate() error {
 		if err := policy.ValidateName(in.Project); err != nil {
 			return fmt.Errorf("project: %w", err)
 		}
+	}
+	if len(in.AcceptNames) > domains.MaxTotal {
+		return errors.New("accept_names holds more names than there can be")
 	}
 	if in.MaxMin < 0 || in.MaxMin > 360 {
 		return errors.New("max_down_min must be 1 to 360")
@@ -352,7 +356,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		out.Outage = "The old app runs until the new one is healthy."
 	}
 	if len(out.Domains) > 0 {
-		out.Outage += " After that, visitors see the maintenance page until DNS has changed."
+		out.Outage += " After that, visitors see the maintenance page until DNS has changed and, where one has to be ordered, the certificate is there."
 	}
 	// The job of the move asks only what speaks against the app: the rest is about making the
 	// new one, which is there.
@@ -590,6 +594,11 @@ func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubj
 func (d *svcDeps) siteGate(ctx context.Context, server string, names []MoveDomain) string {
 	if server == "" || d.Gate == nil {
 		return ""
+	}
+	for _, m := range names {
+		if len(m.caps) > 0 && errors.Is(d.Gate.Check(ctx, RemoteServer(server), m.caps...), ErrAgentTooOld) {
+			return m.Name + ": the agent of " + agent.CleanText(server, 64) + " cannot serve it (it needs " + strings.Join(m.caps, ", ") + "): upgrade it, or start it with --proxy"
+		}
 	}
 	i := slices.IndexFunc(names, func(m MoveDomain) bool { return m.site })
 	if i < 0 || !errors.Is(d.Gate.Check(ctx, RemoteServer(server), agent.CapSiteCerts), ErrAgentTooOld) {

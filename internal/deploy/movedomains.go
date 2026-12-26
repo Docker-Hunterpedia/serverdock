@@ -35,10 +35,11 @@ const leavingFor = 48 * time.Hour
 
 // MoveDomain is one domain of a move.
 type MoveDomain struct {
-	Name        string `json:"name"`
-	Certificate string `json:"certificate" doc:"how the new server comes to have one"`
-	Record      string `json:"record" doc:"what happens to its DNS record"`
-	site        bool   // it is served there with the certificate that server holds
+	Name        string   `json:"name"`
+	Certificate string   `json:"certificate" doc:"how the new server comes to have one"`
+	Record      string   `json:"record" doc:"what happens to its DNS record"`
+	site        bool     // it is served there with the certificate that server holds
+	caps        []string // what the agent there needs to serve it
 }
 
 // judgeDomains says for each domain of service what moving it to the server to takes, and why
@@ -57,7 +58,7 @@ func (d *svcDeps) judgeDomains(ctx context.Context, q moveQuerier, service int64
 			AND (c.source = 'own' OR a.state = 'active')`
 	// waits: that authority waits for a confirmation after a restore.
 	const waits = `c.source = 'internal' AND EXISTS (SELECT 1 FROM meta WHERE key = ?5 AND value = CAST(a.id AS TEXT))`
-	rows, err := q.QueryContext(ctx, `SELECT dm.name, dm.cert_source, dm.challenge, dm.via, EXISTS (SELECT 1 FROM dns_records r WHERE r.name = dm.name AND r.kind IN ('address', 'tunnel') AND r.state <> 'delete_pending'),
+	rows, err := q.QueryContext(ctx, `SELECT dm.name, dm.cert_source, dm.challenge, dm.via, dm.proxied, EXISTS (SELECT 1 FROM dns_records r WHERE r.name = dm.name AND r.kind IN ('address', 'tunnel') AND r.state <> 'delete_pending'),
 		EXISTS (SELECT 1 FROM app_moves p, json_each(p.choices_json, '$.unpointed') u WHERE p.state IN ('switched', 'returned') AND u.value = dm.name
 			AND CASE p.state WHEN 'switched' THEN p.to_service_id ELSE p.from_service_id END = dm.service_id),
 		dm.certificate_id IS NOT NULL OR EXISTS (SELECT 1 FROM domain_certificates c WHERE c.domain_id = dm.id),
@@ -68,13 +69,13 @@ func (d *svcDeps) judgeDomains(ctx context.Context, q moveQuerier, service int64
 		return nil, nil, err
 	}
 	type row struct {
-		name, source, challenge, via                    string
-		managed, unfinished, stored, site, wait, signed bool
+		name, source, challenge, via                             string
+		proxied, managed, unfinished, stored, site, wait, signed bool
 	}
 	var all []row
 	for rows.Next() {
 		var x row
-		if err := rows.Scan(&x.name, &x.source, &x.challenge, &x.via, &x.managed, &x.unfinished, &x.stored, &x.site, &x.wait, &x.signed); err != nil {
+		if err := rows.Scan(&x.name, &x.source, &x.challenge, &x.via, &x.proxied, &x.managed, &x.unfinished, &x.stored, &x.site, &x.wait, &x.signed); err != nil {
 			_ = rows.Close()
 			return nil, nil, err
 		}
@@ -85,7 +86,13 @@ func (d *svcDeps) judgeDomains(ctx context.Context, q moveQuerier, service int64
 	}
 	where := serverShown(to)
 	for _, x := range all {
-		m := MoveDomain{Name: x.name}
+		m := MoveDomain{Name: x.name, caps: []string{agent.CapProxy}}
+		if x.challenge == "dns" || x.proxied {
+			m.caps = append(m.caps, agent.CapDNS01)
+		}
+		if x.via != "direct" {
+			m.caps = append(m.caps, agent.CapTunnel)
+		}
 		block := func(why string) { blocks = append(blocks, x.name+": "+why) }
 		switch {
 		case domains.IsWildcard(x.name):
@@ -96,6 +103,8 @@ func (d *svcDeps) judgeDomains(ctx context.Context, q moveQuerier, service int64
 			block("it is changing between tunnel and direct: finish that first")
 		}
 		switch {
+		case x.via == proxyspec.ViaTunnel:
+			m.Certificate = "none needed on " + where + ": the name is reached through the tunnel"
 		case x.source != domainstore.SourceUpload && x.challenge == "dns":
 			m.Certificate = "proved over DNS: it can be ordered before the record changes"
 		case x.source != domainstore.SourceUpload:
@@ -165,11 +174,10 @@ func addressShown(ctx context.Context, q moveQuerier, server string) (string, er
 
 // tunnelBlock is why a name behind a tunnel cannot go from one server to the other, or "".
 func (d *svcDeps) tunnelBlock(ctx context.Context, from, to string) string {
-	if d.DNS == nil {
-		return "tunnels are not available on this server"
-	}
-	a, okA, errA := d.DNS.tunnelOn(ctx, from)
-	b, okB, errB := d.DNS.tunnelOn(ctx, to)
+	// The tunnels are rows: the job of a move judges with the database alone.
+	rows := &DNS{DB: d.DB}
+	a, okA, errA := rows.tunnelOn(ctx, from)
+	b, okB, errB := rows.tunnelOn(ctx, to)
 	switch {
 	case errA != nil || errB != nil:
 		return "the tunnels could not be read"
@@ -202,7 +210,7 @@ func (d *svcDeps) coveredByMove(ctx context.Context, q moveQuerier, service int6
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil || len(moving) == 0 {
 		return nil, err
 	}
-	all, err := domainstore.NamesByServer(ctx, q)
+	all, err := domainstore.TrustByServer(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +257,7 @@ func domainNames(ctx context.Context, q moveQuerier, service int64) ([]string, e
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	out := []string{}
 	for rows.Next() {
 		var n string
@@ -269,6 +277,13 @@ func handDomains(ctx context.Context, tx *sql.Tx, move, from, to int64) error {
 		return err
 	}
 	if err := keptShut(ctx, tx, to); err != nil {
+		return err
+	}
+	server := ""
+	if err := tx.QueryRowContext(ctx, `SELECT ifnull(p.server_name, '') FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, to).Scan(&server); err != nil {
+		return err
+	}
+	if err := certsHeld(ctx, tx, from, server); err != nil {
 		return err
 	}
 	for _, n := range names {
@@ -330,7 +345,12 @@ func (r *Routes) moveNames(ctx context.Context, p *domainPart) error {
 	rows, err := r.db.R.QueryContext(ctx, `
 		SELECT dm.name, dm.cert_source, dm.test_certs, dm.via, dm.proxied, dm.challenge, 1 FROM app_moves m JOIN domains dm ON dm.service_id = m.from_service_id
 			WHERE m.mode = 'move' AND m.state IN ('preparing', 'running') AND ifnull(m.to_server, '') = ?1 COLLATE NOCASE
-		UNION SELECT dm.name, dm.cert_source, dm.test_certs, dm.via, dm.proxied, dm.challenge, 1 FROM app_moves m JOIN domains dm ON dm.service_id = m.to_service_id
+		-- On the way back a name that this server still answers is leaving, not arriving.
+		UNION SELECT dm.name, dm.cert_source, dm.test_certs, dm.via, dm.proxied, dm.challenge,
+			dm.name NOT IN (SELECT value FROM json_each(m.choices_json, '$.domains'))
+			OR dm.name IN (SELECT value FROM json_each(m.choices_json, '$.left'))
+			OR NOT (m.finished_at > ?2 OR `+unpointed+`)
+			FROM app_moves m JOIN domains dm ON dm.service_id = m.to_service_id
 			WHERE m.mode = 'move' AND m.state = 'returning' AND ifnull(m.from_server, '') = ?1 COLLATE NOCASE
 		UNION SELECT dm.name, dm.cert_source, dm.test_certs, dm.via, dm.proxied, dm.challenge, 0 FROM app_moves m JOIN domains dm ON dm.service_id = `+wentApp+`
 			WHERE m.mode = 'move' AND m.state IN ('switched', 'returned') AND `+leftServer+` = ?1 COLLATE NOCASE
@@ -341,7 +361,7 @@ func (r *Routes) moveNames(ctx context.Context, p *domainPart) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var name, source, via, challenge string
 		var test, proxied, arriving bool
@@ -384,7 +404,7 @@ func (ss *ServerSync) arrivingDNS01(ctx context.Context, server string) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var n string
@@ -404,6 +424,8 @@ type moveDNS struct {
 	point   func(ctx context.Context, name, server string) (managed bool, err error)
 	managed func(ctx context.Context, name string) bool
 	seen    func(ctx context.Context, name, server string) bool
+	// retry ends the pause of a name's certificate orders; true if there was one.
+	retry func(ctx context.Context, name string) bool
 }
 
 // pointMoved changes ServerDock's records of the names that moved: only once the server they
@@ -411,26 +433,27 @@ type moveDNS struct {
 // A name seen to have changed is marked, and the server it left stops answering it. A record
 // that could not be changed still points where it did, and that server goes on answering.
 func pointMoved(ctx context.Context, db *store.Store, x moveDNS) error {
-	rows, err := db.R.QueryContext(ctx, `SELECT m.id, `+wentServer+`, `+leftServer+`, dm.name, `+unpointed+`,
-		m.finished_at <= ?, dm.proxied OR dm.via <> 'direct'
+	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.state, `+wentServer+`, `+leftServer+`, dm.name, `+unpointed+`,
+		m.finished_at <= ?, dm.proxied OR dm.via <> 'direct', m.finished_at <= ?
 		FROM app_moves m JOIN domains dm ON dm.service_id = `+wentApp+`
 		WHERE m.mode = 'move' AND m.state IN ('switched', 'returned')
 			AND dm.name IN (SELECT value FROM json_each(m.choices_json, '$.domains'))
 			AND dm.name NOT IN (SELECT value FROM json_each(m.choices_json, '$.left'))
-		ORDER BY m.id, dm.name`, jobs.FormatTime(time.Now().Add(-moveSettle)))
+		ORDER BY m.id, dm.name`, jobs.FormatTime(time.Now().Add(-moveSettle)), jobs.FormatTime(time.Now().Add(-leavingFor)))
 	if err != nil {
 		return err
 	}
 	type due struct {
 		move                      int64
-		went, left, name          string
+		state, went, left, name   string
 		unpointed, settled, front bool
+		ended                     bool // the 48 hours of the server it left are over
 	}
 	var all []due
 	for rows.Next() {
 		var u due
-		if err := rows.Scan(&u.move, &u.went, &u.left, &u.name, &u.unpointed, &u.settled, &u.front); err != nil {
-			rows.Close()
+		if err := rows.Scan(&u.move, &u.state, &u.went, &u.left, &u.name, &u.unpointed, &u.settled, &u.front, &u.ended); err != nil {
+			_ = rows.Close()
 			return err
 		}
 		all = append(all, u)
@@ -447,27 +470,68 @@ func pointMoved(ctx context.Context, db *store.Store, x moveDNS) error {
 		}
 		return err
 	}
-	set := func(move int64, query, name string) error {
-		return db.WriteTx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, query, name, move)
+	// Only while the move is where it was read: going back meanwhile starts the lists again,
+	// and no row changed says that it turned round.
+	set := func(u due, query string) (turned bool, err error) {
+		err = db.WriteTx(ctx, func(tx *sql.Tx) error {
+			res, err := tx.ExecContext(ctx, query+` AND state = ?3`, u.name, u.move, u.state)
+			if err != nil {
+				return err
+			}
+			n, err := res.RowsAffected()
+			turned = n == 0
 			return err
 		})
+		return turned, err
+	}
+	// still reports that the move is where it was read and the app still has the name.
+	still := func(u due) (yes bool, err error) {
+		err = db.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves m JOIN domains dm ON dm.service_id = `+wentApp+`
+			WHERE m.id = ? AND m.state = ? AND dm.name = ?)`, u.move, u.state, u.name).Scan(&yes)
+		return yes, err
 	}
 	var errs error
 	stopped := map[string]bool{}
+	left := func(u due) {
+		turned, err := set(u, `UPDATE app_moves SET choices_json = json_insert(choices_json, '$.left[#]', ?1) WHERE id = ?2`)
+		errs = errors.Join(errs, err)
+		if err == nil && !turned {
+			stopped[u.left] = true
+		}
+	}
+	// why is what keeps each move's names from being finished, "" for nothing.
+	why := map[int64][]string{}
+	failed := func(u due, err error) {
+		errs = errors.Join(errs, err)
+		why[u.move] = append(why[u.move], u.name+": "+waitingWhy(err))
+	}
 	for _, u := range all {
+		if _, ok := why[u.move]; !ok {
+			why[u.move] = nil // looked at: its reason is written anew
+		}
+		if u.ended && !u.unpointed {
+			left(u) // its page goes with the next list of the server it left
+			continue
+		}
 		if err := serve(u.went); err != nil {
-			errs = errors.Join(errs, err)
+			failed(u, err)
 			continue
 		}
 		if u.unpointed {
-			managed, err := x.point(ctx, u.name, u.went)
-			if err == nil {
-				err = set(u.move, `UPDATE app_moves SET choices_json = json_set(choices_json, '$.unpointed',
-					json((SELECT json_group_array(value) FROM json_each(app_moves.choices_json, '$.unpointed') WHERE value <> ?1))) WHERE id = ?2`, u.name)
+			if yes, err := still(u); err != nil || !yes {
+				errs = errors.Join(errs, err)
+				continue
 			}
-			errs = errors.Join(errs, err)
-			if err != nil || managed {
+			managed, err := x.point(ctx, u.name, u.went)
+			turned := false
+			if err == nil {
+				turned, err = set(u, `UPDATE app_moves SET choices_json = json_set(choices_json, '$.unpointed',
+					json((SELECT json_group_array(value) FROM json_each(app_moves.choices_json, '$.unpointed') WHERE value <> ?1))) WHERE id = ?2`)
+			}
+			if err != nil {
+				failed(u, err)
+			}
+			if err != nil || managed || turned {
 				continue // a resolver holds the old answer for a while yet
 			}
 		}
@@ -477,11 +541,20 @@ func pointMoved(ctx context.Context, db *store.Store, x moveDNS) error {
 		if !u.settled || behind || x.seen == nil || !x.seen(ctx, u.name, u.went) {
 			continue
 		}
-		if err := set(u.move, `UPDATE app_moves SET choices_json = json_insert(choices_json, '$.left[#]', ?1) WHERE id = ?2`, u.name); err != nil {
-			errs = errors.Join(errs, err)
-			continue
+		left(u)
+		// An order over HTTP failed while the name led elsewhere: do not wait out its pause.
+		if x.retry != nil && x.retry(ctx, u.name) {
+			stopped[u.went] = true
 		}
-		stopped[u.left] = true
+	}
+	for move, names := range why {
+		say := []rune(strings.Join(names, "; "))
+		errs = errors.Join(errs, db.WriteTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET choices_json = CASE ?1 WHEN '' THEN json_remove(choices_json, '$.why')
+				ELSE json_set(choices_json, '$.why', ?1) END WHERE id = ?2 AND COALESCE(json_extract(choices_json, '$.why'), '') <> ?1`,
+				string(say[:min(len(say), 500)]), move)
+			return err
+		}))
 	}
 	for server := range stopped {
 		delete(applied, server)
@@ -490,16 +563,37 @@ func pointMoved(ctx context.Context, db *store.Store, x moveDNS) error {
 	return errs
 }
 
+// waitingWhy is what a person is told about a name that could not be finished: a refusal's
+// own words, and nothing of another error, which may hold more than they should see.
+func waitingWhy(err error) string {
+	var ue *actions.UserError
+	if errors.As(err, &ue) {
+		return agent.CleanText(ue.Msg, 200)
+	}
+	return "the server or Cloudflare could not be reached; it is tried again"
+}
+
 // movedPending reports whether a name that moved (any, or name) is still looked after: its
-// record is to change, or the old server still answers it.
+// record is to change, or the server it left was not yet told to stop answering it.
 func movedPending(ctx context.Context, q jobs.RowQuerier, name string) (bool, error) {
 	var open bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves m JOIN domains dm ON dm.service_id = `+wentApp+`
 		WHERE m.mode = 'move' AND m.state IN ('switched', 'returned') AND (?1 = '' OR dm.name = ?1)
 			AND dm.name IN (SELECT value FROM json_each(m.choices_json, '$.domains'))
-			AND dm.name NOT IN (SELECT value FROM json_each(m.choices_json, '$.left'))
-			AND (m.finished_at > ?2 OR `+unpointed+`))`, name, jobs.FormatTime(time.Now().Add(-leavingFor))).Scan(&open)
+			AND dm.name NOT IN (SELECT value FROM json_each(m.choices_json, '$.left')))`, name).Scan(&open)
 	return open, err
+}
+
+// movedUnpointed refuses giving a name to another app while its record still has to follow a
+// move: the record would be forgotten where it is.
+func movedUnpointed(ctx context.Context, q jobs.RowQuerier, name string) error {
+	var open bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves m JOIN domains dm ON dm.service_id = `+wentApp+`
+		WHERE m.mode = 'move' AND m.state IN ('switched', 'returned') AND dm.name = ? AND `+unpointed+`)`, name).Scan(&open)
+	if err == nil && open {
+		err = actions.Conflict("the DNS record of %s does not point to the new server yet: finish that first (check the domain)", name)
+	}
+	return err
 }
 
 // movedDelete refuses deleting an app of a move that names still depend on: the moved app
@@ -523,6 +617,30 @@ func movedDelete(ctx context.Context, q jobs.RowQuerier, service int64) error {
 	return nil
 }
 
+// applied is err, or that the proxy kept its previous names: an apply is no error then.
+func applied(r *Routes, err error) error {
+	if err == nil && (!r.Ready() || r.DomainStatus().ConfigError != "") {
+		return actions.Conflict("the proxy did not take the new list of names")
+	}
+	return err
+}
+
+// certsHeld refuses to hand names over to an enrolled server that holds no certificate for
+// one of them any more: it may have said so since the names were judged. A name behind a
+// tunnel needs none there.
+func certsHeld(ctx context.Context, q jobs.RowQuerier, app int64, server string) error {
+	var name string
+	err := q.QueryRowContext(ctx, `SELECT dm.name FROM domains dm WHERE dm.service_id = ?1 AND dm.cert_source = 'upload' AND dm.via <> 'tunnel' AND ?2 <> '' AND NOT EXISTS
+		(SELECT 1 FROM site_certificates c WHERE c.domain_id = dm.id AND c.server_name = ?2 COLLATE NOCASE AND c.chain_pem IS NOT NULL) LIMIT 1`, app, server).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return actions.Conflict("%s does not hold the certificate of %s any more", serverShown(server), name)
+}
+
 // moveDNS wires pointMoved to the panel: its route lists, its records and its DNS checker.
 func (d *svcDeps) moveDNS() moveDNS {
 	x := moveDNS{
@@ -531,7 +649,7 @@ func (d *svcDeps) moveDNS() moveDNS {
 				if d.Routes == nil {
 					return errors.New("the proxy is not available")
 				}
-				return d.Routes.ApplyRoutesNoRetry(ctx, nil)
+				return applied(d.Routes, d.Routes.ApplyRoutesNoRetry(ctx, nil))
 			}
 			if d.Servers == nil {
 				return errors.New("domains on other servers are not available here")
@@ -541,11 +659,23 @@ func (d *svcDeps) moveDNS() moveDNS {
 				return err
 			}
 			defer lease.Release()
-			return r.ApplyRoutesNoRetry(WithLease(ctx, lease), nil)
+			return applied(r, r.ApplyRoutesNoRetry(WithLease(ctx, lease), nil))
 		},
 		point: func(ctx context.Context, name, server string) (bool, error) {
 			if d.DNS == nil {
 				return false, errors.New("DNS is not available")
+			}
+			// The record that was ServerDock's may be gone: what is there now is not its own.
+			rows, err := domainstore.DNSRecords(ctx, d.DNS.DB.R, `name = ? AND state <> 'delete_pending'`, name)
+			if err != nil || len(rows) == 0 {
+				return false, err
+			}
+			if way, _, err := domainstore.Way(ctx, d.DNS.DB.R, name); err != nil {
+				return true, err
+			} else if way.Via == proxyspec.ViaTunnel {
+				if err := d.tunnelConnected(ctx, d.DNS, server); err != nil {
+					return true, err
+				}
 			}
 			return true, d.repoint(ctx, d.DNS, name, server)
 		},
@@ -557,8 +687,20 @@ func (d *svcDeps) moveDNS() moveDNS {
 			return err != nil || len(rows) > 0
 		},
 	}
+	if d.DomainStore != nil {
+		x.retry = func(ctx context.Context, name string) bool { return d.DomainStore.Retry(ctx, name) == nil }
+	}
 	if d.DNS != nil {
 		x.seen = func(ctx context.Context, name, server string) bool {
+			// A move changes a record in place: a resolver's old answer is as old as that
+			// change, not as the record.
+			rows, err := domainstore.DNSRecords(ctx, d.DNS.DB.R, `name = ? AND state <> 'delete_pending'`, name)
+			if err != nil || slices.ContainsFunc(rows, func(r domainstore.DNSRecord) bool {
+				at, err := time.Parse(time.RFC3339Nano, r.Updated)
+				return err != nil || d.DNS.now().Sub(at) < moveSettle
+			}) {
+				return false
+			}
 			way, ok, err := domainstore.Way(ctx, d.DNS.DB.R, name)
 			return err == nil && ok && d.moveSeen(ctx, d.DNS, name, server, way)
 		}
@@ -566,7 +708,29 @@ func (d *svcDeps) moveDNS() moveDNS {
 	return x
 }
 
-// settleDomains is run after a job and after a resync of this server.
+// afterMoveSync is run after a job of a move, a resync of this server and a sync of an
+// enrolled one. A record that still has to change is changed by domains.finish_moves, so that
+// it is audited as the change it is.
+func (d *svcDeps) afterMoveSync(ctx context.Context) {
+	if open, err := movedPending(ctx, d.DB.R, ""); err == nil && !open {
+		return
+	}
+	if d.DNS != nil && d.DNS.Moves != nil {
+		var due bool
+		err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves m JOIN domains dm ON dm.service_id = `+wentApp+`
+			WHERE m.mode = 'move' AND m.state IN ('switched', 'returned') AND `+unpointed+`
+				AND dm.name NOT IN (SELECT value FROM json_each(m.choices_json, '$.left')))`).Scan(&due)
+		if err == nil && due {
+			if err := d.DNS.Moves(ctx, ""); err != nil && d.Log != nil {
+				d.Log.Warn("the DNS of a moved app's names could not be looked at", "err", agent.CleanText(err.Error(), 300))
+			}
+			return
+		}
+	}
+	d.settleDomains(ctx)
+}
+
+// settleDomains takes the names of moved apps as far as they can go now.
 func (d *svcDeps) settleDomains(ctx context.Context) {
 	if err := pointMoved(ctx, d.DB, d.moveDNS()); err != nil && d.Log != nil {
 		d.Log.Warn("the DNS of a moved app's names is not finished; it is tried again after the next resync", "err", err.Error())

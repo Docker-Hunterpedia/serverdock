@@ -847,7 +847,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				resyncApp(a.Server, a.Service)
 			}
 			if len(moved) > 0 && tr.Hooks.MoveSettle != nil {
-				go tr.Hooks.MoveSettle(context.Background())
+				bg.Go(func() { tr.Hooks.MoveSettle(cpCtx) })
 			}
 			if j.Kind == jobs.KindAdoptReturn {
 				sendAdoptionAlerts(context.WithoutCancel(ctx), alertEngine, log)
@@ -1250,6 +1250,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			cronJobs.SweepServer(server)
 			// Plan 0046: a move whose end was not written, and what a failed move left there.
 			settleLostMoves(cpCtx)
+			// The names of a moved app that wait for this server, after a disconnect or a
+			// power cut. Apart: this call holds the sync's slot.
+			if tr.Hooks.MoveSettle != nil {
+				bg.Go(func() { tr.Hooks.MoveSettle(cpCtx) })
+			}
 			if err := deploy.RetryMoveCleanup(cpCtx, st, moveSched, server); err != nil {
 				log.Warn("what a failed move left on a server is not removed yet", "server", server, "err", err.Error())
 			}

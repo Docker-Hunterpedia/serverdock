@@ -39,7 +39,7 @@ func TestBundleRemovesTheInternalCAKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer st.Close()
+	defer func() { _ = st.Close() }()
 	if _, err := st.W.Exec(`INSERT INTO internal_ca(id, name, zones_json, root_pem, issuer_pem, issuer_key, state, not_after, created_at) VALUES (7, 'home', '["corp.internal"]', ?, ?, ?, 'active', 'x', 'x')`,
 		ca.RootPEM, ca.IssuerPEM, sealed); err != nil {
 		t.Fatal(err)

@@ -20407,6 +20407,10 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "waiting_reason": {
+                  "description": "why a waiting name could not be finished at the last look: name: reason",
+                  "type": "string"
                 }
               },
               "required": [

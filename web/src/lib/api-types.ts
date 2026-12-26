@@ -11989,6 +11989,8 @@ export interface components {
                 up_at?: string;
                 /** @description domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page */
                 waiting_names?: string[];
+                /** @description why a waiting name could not be finished at the last look: name: reason */
+                waiting_reason?: string;
             }[];
         };
         MovesMoveInput: {
