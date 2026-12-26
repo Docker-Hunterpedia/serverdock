@@ -403,7 +403,7 @@ ServerDock is killed with SIGKILL and started again. **In every row exactly one 
 | K8 | in the commit, its outcome unknown | the row decides: the row of K7 or of K9 |
 | K9 | just after the commit, before the routes | `switched`, names swapped; routes at the resync; the old container is removed, its volume is there |
 | K10 | after the routes, before DNS | `switched`; the record's row is written before the call (0041); the page shows what is open |
-| K11 | way back, before its commit | `switched`; the new app starts; "Going back was interrupted" |
+| K11 | way back, before its commit | `switched`; the new app starts; "Going back did not happen: it was interrupted" |
 | K12 | way back, after its commit | `returned`, names swapped back; the new app's container is removed |
 
 **The same for connections and agents** (`TestIntegrationMoveServerGone`): the old server goes away after the stop and during the copy; the new one during the copy, the health check, and just after the commit; either is enrolled again in between.

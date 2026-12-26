@@ -111,7 +111,7 @@ func TestGoBackThatFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	var state, reason string
-	if err := m.st.R.QueryRow(`SELECT state, reason FROM app_moves`).Scan(&state, &reason); err != nil || state != "switched" || reason != "Going back was interrupted" {
+	if err := m.st.R.QueryRow(`SELECT state, reason FROM app_moves`).Scan(&state, &reason); err != nil || state != "switched" || reason != "Going back did not happen: it was interrupted" {
 		t.Fatal(state, reason, err)
 	}
 	if mayRunMove(context.Background(), m.st.R, newID, 0) != nil || mayRunMove(context.Background(), m.st.R, m.old, 0) == nil {

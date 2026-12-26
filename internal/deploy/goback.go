@@ -193,7 +193,9 @@ type backMove struct {
 	namesStay      string // why the projects' names cannot be swapped back, "" if they can or need not
 }
 
-// judgeBack finds the move and every reason against going back that the database knows.
+// judgeBack finds the move and every reason against going back that the database knows. It
+// is the newest one that touches the app: of an app moved twice, the middle one goes back the
+// second move first.
 func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove, error) {
 	var m backMove
 	var to, dep sql.NullInt64
