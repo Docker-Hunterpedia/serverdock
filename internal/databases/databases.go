@@ -141,6 +141,8 @@ type Out struct {
 	Timezone   string `json:"timezone"`
 	Keep       int    `json:"keep" doc:"how many scheduled and manual backups are kept; the backups of API tokens are counted by themselves, the same number"`
 	CreatedAt  string `json:"created_at"`
+	// OnAnotherServer is set for a database of an enrolled server.
+	OnAnotherServer bool `json:"on_another_server,omitempty"`
 	// LastBackupAt is the newest verified backup's finish time; left out when the database has never been backed up.
 	LastBackupAt string `json:"last_backup_at,omitempty" doc:"when the newest verified backup finished (RFC 3339); left out when there is none"`
 	// Version and what can be done about it (plan 0042, D).
@@ -404,6 +406,7 @@ func (d Deps) list(ctx context.Context) (ListOut, error) {
 		if err := rows.Scan(&id, &project, &name, &o.Image, &o.Engine, &o.DBName, &o.User, &o.Schedule, &o.Timezone, &o.Keep, &o.CreatedAt, &o.Version, &local, &undo, &running, &tried); err != nil {
 			return ListOut{}, err
 		}
+		o.OnAnotherServer = !local
 		if local {
 			if _, to, err := UpgradeOf(o.Engine, o.Version); err == nil {
 				o.UpgradeTo = to.Version

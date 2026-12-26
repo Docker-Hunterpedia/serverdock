@@ -25,6 +25,8 @@
 	let status = $state('');
 	let note = $state('');
 	let busy = $state(false);
+	/** While the explorer is turned on or off nothing else is asked: a newer request would drop its answer. */
+	let switching = $state(false);
 	let stepUp: StepUpDialog | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
 	let stateHeading: HTMLElement | undefined = $state();
@@ -116,6 +118,15 @@
 			}))
 		)
 			return;
+		switching = true;
+		try {
+			await turnNow(on, of);
+		} finally {
+			switching = false;
+		}
+	}
+
+	async function turnNow(on: boolean, of: string) {
 		const out = await ask<{ note?: string }, 'explorer.enable' | 'explorer.disable'>(
 			on ? 'explorer.enable' : 'explorer.disable',
 			{ service: ref },
@@ -133,6 +144,7 @@
 	}
 
 	async function readRows(t: Table, offset: number) {
+		if (switching) return;
 		if (t !== table) rows = undefined;
 		table = t;
 		say('Reading rows…');
@@ -146,6 +158,7 @@
 	}
 
 	async function search(more: boolean) {
+		if (switching) return;
 		if (!more) {
 			asked = pattern;
 			keys = [];
@@ -165,6 +178,7 @@
 	}
 
 	async function open(k: Key) {
+		if (switching) return;
 		key = k;
 		value = undefined;
 		say('Reading the key…');
@@ -209,35 +223,35 @@
 			<p>Turning it on adds an account named <code>serverdock_reader</code> to this database.</p>
 			<p>{PROMISE}</p>
 			<div class="actions">
-				<button type="button" class="primary" disabled={busy} onclick={() => void turn(true)}>{view.account_missing ? 'Turn on again' : 'Turn on the data explorer'}</button>
-				{#if view.old_account_kept || view.account_missing}<button type="button" disabled={busy} onclick={() => void turn(false)}>Turn off and remove the account</button>{/if}
+				<button type="button" class="primary" disabled={busy || switching} onclick={() => void turn(true)}>{view.account_missing ? 'Turn on again' : 'Turn on the data explorer'}</button>
+				{#if view.old_account_kept || view.account_missing}<button type="button" disabled={busy || switching} onclick={() => void turn(false)}>Turn off and remove the account</button>{/if}
 			</div>
 		</Card>
 	{:else}
 		<h2 class="sr" tabindex="-1" bind:this={stateHeading}>The data explorer is on</h2>
 		<p>{PROMISE} Reading rows, keys and values asks for a code from your authenticator app, and again after 5 minutes.</p>
-		<div class="actions"><button type="button" disabled={busy} onclick={() => void turn(false)}>Turn off and remove the account</button></div>
+		<div class="actions"><button type="button" disabled={busy || switching} onclick={() => void turn(false)}>Turn off and remove the account</button></div>
 
 		{#if view.engine === 'redis'}
 			<Card id="keys" title="Keys">
 				<p>Database 0 only: keys that an app keeps in another numbered database are not listed.</p>
 				<form onsubmit={(e) => (e.preventDefault(), void search(false))}>
 					<Field id="key-pattern" label="Pattern (empty: every key)" bind:value={pattern} maxlength={200} autocomplete="off" hint="As Redis matches it: * for any text, ? for one character." />
-					<div class="actions"><button type="submit" class="primary">Show keys</button></div>
+					<div class="actions"><button type="submit" class="primary" disabled={switching}>Show keys</button></div>
 				</form>
 				{#if searched && !keys.length}<p>{cursor ? 'No key found yet.' : 'No key matches.'}</p>{/if}
 				{#if keys.length}
 					<ul class="keys" role="list">
 						{#each keys as k, i (i)}
 							<li>
-								{#if k.id}<button type="button" class="link" aria-current={key === k ? 'true' : undefined} onclick={() => void open(k)}><bdi dir="auto">{k.name}</bdi></button>{:else}<bdi dir="auto">{k.name}</bdi> <span class="word">(too long to open)</span>{/if}
+								{#if k.id}<button type="button" class="link" disabled={switching} aria-current={key === k ? 'true' : undefined} onclick={() => void open(k)}><bdi dir="auto">{k.name}</bdi></button>{:else}<bdi dir="auto">{k.name}</bdi> <span class="word">(too long to open)</span>{/if}
 								<span class="word">{k.type}{k.binary ? ', binary name' : ''}, {ttl(k.ttl_ms)}</span>
 							</li>
 						{/each}
 					</ul>
 				{/if}
 				{#if cutShort}<p><StatusIcon name="warn" /> Some keys of this step were left out, because the answer was full or the time was up. A narrower pattern finds them.</p>{/if}
-				{#if cursor}<div class="actions"><button type="button" disabled={busy} onclick={() => void search(true)}>Look for more keys</button></div>{/if}
+				{#if cursor}<div class="actions"><button type="button" disabled={busy || switching} onclick={() => void search(true)}>Look for more keys</button></div>{/if}
 			</Card>
 			{#if key}
 				<section aria-labelledby="key-title">
@@ -274,7 +288,7 @@
 				<ul class="tables" role="list">
 					{#each view.tables as t (`${t.schema}\u0000${t.name}`)}
 						<li>
-							{#if t.openable}<button type="button" class="link" aria-current={table === t ? 'true' : undefined} onclick={() => void readRows(t, 0)}><bdi dir="auto">{full(t)}</bdi></button>{:else}<bdi dir="auto">{full(t)}</bdi>{/if}
+							{#if t.openable}<button type="button" class="link" disabled={switching} aria-current={table === t ? 'true' : undefined} onclick={() => void readRows(t, 0)}><bdi dir="auto">{full(t)}</bdi></button>{:else}<bdi dir="auto">{full(t)}</bdi>{/if}
 							<span class="word">{[kindWord(t), t.openable ? about(t.estimate) : why(t)].filter(Boolean).join(', ')}</span>
 						</li>
 					{/each}
@@ -314,8 +328,8 @@
 							{:else}More rows exist.{/if}
 						</p>
 						<div class="actions">
-							<button type="button" disabled={busy || rows.offset === 0} onclick={() => void readRows(table!, Math.max(0, rows!.offset - PAGE))}>Previous rows</button>
-							<button type="button" disabled={busy || !(rows.more || rows.cut_short) || rows.offset >= LAST_OFFSET} onclick={() => void readRows(table!, Math.min(LAST_OFFSET, rows!.offset + (rows!.cut_short ? rows!.rows.length : PAGE)))}>Next rows</button>
+							<button type="button" disabled={busy || switching || rows.offset === 0} onclick={() => void readRows(table!, Math.max(0, rows!.offset - PAGE))}>Previous rows</button>
+							<button type="button" disabled={busy || switching || !(rows.more || rows.cut_short) || rows.offset >= LAST_OFFSET} onclick={() => void readRows(table!, Math.min(LAST_OFFSET, rows!.offset + (rows!.cut_short ? rows!.rows.length : PAGE)))}>Next rows</button>
 						</div>
 					{:else if !busy}
 						<div class="actions"><button type="button" onclick={() => void readRows(table!, 0)}>Show the rows</button></div>

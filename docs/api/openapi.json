@@ -6040,6 +6040,9 @@
                 "description": "when the newest verified backup finished (RFC 3339); left out when there is none",
                 "type": "string"
               },
+              "on_another_server": {
+                "type": "boolean"
+              },
               "password_variable": {
                 "description": "the secret variable of the database service that holds the password (reveal it with services.env_reveal)",
                 "type": "string"
@@ -6221,6 +6224,9 @@
                 "last_backup_at": {
                   "description": "when the newest verified backup finished (RFC 3339); left out when there is none",
                   "type": "string"
+                },
+                "on_another_server": {
+                  "type": "boolean"
                 },
                 "password_variable": {
                   "description": "the secret variable of the database service that holds the password (reveal it with services.env_reveal)",

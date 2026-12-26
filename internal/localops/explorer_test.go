@@ -3,6 +3,7 @@ package localops
 import (
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"context"
@@ -57,6 +58,7 @@ type scripted struct {
 	answer  func(script string) (out, errOut string, code int, err error)
 	markers int
 	script  string
+	slow    func(script string) time.Duration // how long a client takes, if its limit lets it
 }
 
 func (f *scripted) ExecCreate(ctx context.Context, c string, argv, env []string) (string, error) {
@@ -72,7 +74,14 @@ func (f *scripted) ExecCreate(ctx context.Context, c string, argv, env []string)
 	return f.fakeDocker.ExecCreate(ctx, c, argv, env)
 }
 
-func (f *scripted) ExecStart(_ context.Context, _ string, stdout, stderr io.Writer) (int, error) {
+func (f *scripted) ExecStart(ctx context.Context, _ string, stdout, stderr io.Writer) (int, error) {
+	if f.slow != nil && f.script != "" {
+		select {
+		case <-time.After(f.slow(f.script)):
+		case <-ctx.Done():
+			return -1, ctx.Err()
+		}
+	}
 	out, errOut, code, err := f.answer(f.script)
 	_, _ = io.WriteString(stdout, out)
 	_, _ = io.WriteString(stderr, errOut)
@@ -235,5 +244,36 @@ func TestTheMySQLAccountIsUnlockedLast(t *testing.T) {
 	create, grant, unlock := strings.Index(myCreate, "ACCOUNT LOCK"), strings.Index(myCreate, "EXECUTE g;"), strings.Index(myCreate, "ACCOUNT UNLOCK")
 	if create < 0 || grant < create || unlock < grant {
 		t.Error(create, grant, unlock)
+	}
+}
+
+// Redis: one limit for the whole read, which is many client programs; the keys that were
+// asked about in time are shown, and the answer says that others were left out.
+func TestRedisHasOneLimitForTheWholeRead(t *testing.T) {
+	f := &scripted{fakeDocker: newFake()}
+	f.slow = func(script string) time.Duration {
+		if strings.HasPrefix(script, "TYPE ") {
+			return 6 * time.Second
+		}
+		return 0
+	}
+	f.answer = func(script string) (string, string, int, error) {
+		var out strings.Builder
+		for _, line := range strings.Split(strings.TrimRight(script, "\n"), "\n") {
+			switch verb, _, _ := strings.Cut(line, " "); verb {
+			case "SCAN":
+				out.WriteString(`"0"` + strings.Repeat(`,"k"`, 40) + "\n")
+			case "TYPE":
+				out.WriteString(`"string"` + "\n")
+			case "PTTL":
+				out.WriteString("-1\n")
+			}
+		}
+		return out.String(), "", 0, nil
+	}
+	began := time.Now()
+	got, err := readWith(f, redisScan)
+	if took := time.Since(began); err != nil || !got.CutShort || len(got.Keys) != 2*redisKeysAsked || took > 17*time.Second {
+		t.Errorf("%d keys, cut %v, after %s: %v", len(got.Keys), got.CutShort, took, err)
 	}
 }

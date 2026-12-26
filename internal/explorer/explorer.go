@@ -140,6 +140,21 @@ func (e *Explorer) password(ctx context.Context, service int64) (password string
 // account asks the agent to make (password) or remove the reader, as the administrator.
 // refused: it is certain that no account came to be.
 func (e *Explorer) account(ctx context.Context, d database, password string) (kept, refused bool, err error) {
+	a, err := e.accountArgs(ctx, d, password)
+	if err != nil {
+		return false, true, err
+	}
+	return e.ask(ctx, a)
+}
+
+func (e *Explorer) ask(ctx context.Context, a agentops.ExplorerAccountArgs) (kept, refused bool, err error) {
+	res, err := e.c.Agent.ExplorerAccount(ctx, a)
+	var oe *agent.OpError
+	return res.Kept, errors.As(err, &oe) && oe.Code == agent.CodeConflict, said(err)
+}
+
+// accountArgs reads what the agent needs from the database's variables.
+func (e *Explorer) accountArgs(ctx context.Context, d database, password string) (agentops.ExplorerAccountArgs, error) {
 	a := agentops.ExplorerAccountArgs{Container: d.container, Service: d.service, Engine: d.engine,
 		Enable: password != "", Password: agentops.Hide(password)}
 	if d.engine != "redis" {
@@ -147,7 +162,7 @@ func (e *Explorer) account(ctx context.Context, d database, password string) (ke
 	}
 	env, _, err := deploy.Current(ctx, e.c.DB, e.c.Box, d.service)
 	if err != nil {
-		return false, true, actions.Unavailable("the variables of this database cannot be read right now")
+		return a, actions.Unavailable("the variables of this database cannot be read right now")
 	}
 	missing := func(name string) error {
 		return actions.Conflict("the variables of this database hold no %s", name)
@@ -159,18 +174,16 @@ func (e *Explorer) account(ctx context.Context, d database, password string) (ke
 		}
 	case "mysql":
 		if env["MYSQL_ROOT_PASSWORD"] == "" {
-			return false, true, missing("MYSQL_ROOT_PASSWORD")
+			return a, missing("MYSQL_ROOT_PASSWORD")
 		}
 		a.AdminPassword = agentops.Hide(env["MYSQL_ROOT_PASSWORD"])
 	case "redis":
 		if env["REDIS_PASSWORD"] == "" {
-			return false, true, missing("REDIS_PASSWORD")
+			return a, missing("REDIS_PASSWORD")
 		}
 		a.AdminPassword = agentops.Hide(env["REDIS_PASSWORD"])
 	}
-	res, err := e.c.Agent.ExplorerAccount(ctx, a)
-	var oe *agent.OpError
-	return res.Kept, errors.As(err, &oe) && oe.Code == agent.CodeConflict, said(err)
+	return a, nil
 }
 
 // said turns the agent's answer into the person's: the sentences of the explorer ops are
@@ -220,9 +233,19 @@ func (e *Explorer) enable(ctx context.Context, actor actions.Actor, ref string) 
 	// can sign in.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), enableWait)
 	defer cancel()
+	// What can be refused without asking the database is, before anything is written.
+	args, err := e.accountArgs(ctx, d, password)
+	if err != nil {
+		return err
+	}
 	// The record of before, if there is one: a refusal puts it back.
-	var before []byte
-	if err := e.c.DB.R.QueryRowContext(ctx, `SELECT password_enc FROM database_readers WHERE service_id = ?`, d.service).Scan(&before); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	var before struct {
+		sealed  []byte
+		user    any
+		created int64
+	}
+	if err := e.c.DB.R.QueryRowContext(ctx, `SELECT password_enc, created_by, created_at FROM database_readers WHERE service_id = ?`, d.service).
+		Scan(&before.sealed, &before.user, &before.created); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if err := e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -233,19 +256,20 @@ func (e *Explorer) enable(ctx context.Context, actor actions.Actor, ref string) 
 	}); err != nil {
 		return err
 	}
-	_, refused, err := e.account(ctx, d, password)
+	_, refused, err := e.ask(ctx, args)
 	// Only a refusal takes the record back: after any other failure the account may be there.
 	// An account of before may still be there after a refusal, so its record stays.
 	if err == nil || refused {
-		q, args := `UPDATE databases SET reader_kept = 0 WHERE service_id = ?`, []any{d.service}
+		q, values := `UPDATE databases SET reader_kept = 0 WHERE service_id = ?`, []any{d.service}
 		switch {
-		case refused && before == nil:
+		case refused && before.sealed == nil:
 			q = `DELETE FROM database_readers WHERE service_id = ?`
 		case refused:
-			q, args = `UPDATE database_readers SET password_enc = ? WHERE service_id = ?`, []any{before, d.service}
+			q, values = `UPDATE database_readers SET password_enc = ?, created_by = ?, created_at = ? WHERE service_id = ?`,
+				[]any{before.sealed, before.user, before.created, d.service}
 		}
 		if werr := e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, q, args...)
+			_, err := tx.ExecContext(ctx, q, values...)
 			return err
 		}); werr != nil {
 			return werr

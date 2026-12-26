@@ -438,3 +438,20 @@ func TestARefusalKeepsWhatWasThere(t *testing.T) {
 		t.Errorf("the old account is forgotten: %v", err)
 	}
 }
+
+// A variable that is missing is said before anything is written: the record of an account
+// that is there stays as it was.
+func TestAMissingVariableChangesNothing(t *testing.T) {
+	r := newRig(t)
+	r.on("shop/cache")
+	r.sql(`UPDATE database_readers SET created_at = 7`)
+	r.sql(`UPDATE services SET env_version_id = NULL WHERE id = 2`)
+	r.agent.accounts = nil
+	if err := r.e.enable(ctx, actions.Actor{}, "shop/cache"); err == nil || len(r.agent.accounts) != 0 {
+		t.Fatalf("%v, %d calls", err, len(r.agent.accounts))
+	}
+	var created int64
+	if err := r.st.R.QueryRow(`SELECT created_at FROM database_readers WHERE service_id = 2`).Scan(&created); err != nil || created != 7 {
+		t.Errorf("the record changed: %d %v", created, err)
+	}
+}

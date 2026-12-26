@@ -163,6 +163,23 @@ test('turning off says what is removed, and the code asked for says what it is f
 	await expect.poll(() => sent.length).toBe(2);
 });
 
+test('nothing else is asked while the explorer is turned off', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockAction(page, 'explorer.tables', TABLES);
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	await page.route('**/api/v1/actions/explorer.disable', async (r) => {
+		await held;
+		await r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { service: 'shop/db', enabled: false } }) });
+	});
+	await open(page, server);
+	await page.getByRole('button', { name: 'Turn off and remove the account' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Turn off and remove the account' }).click();
+	await expect(page.getByRole('button', { name: 'public.wide' })).toBeDisabled();
+	release();
+	await expect(page.getByRole('button', { name: 'public.wide' })).toBeEnabled();
+});
+
 test('redis: database 0 only, keys left out are said, a key is not put into the address', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await mockAction(page, 'explorer.tables', { engine: 'redis', enabled: true, tables: [] });

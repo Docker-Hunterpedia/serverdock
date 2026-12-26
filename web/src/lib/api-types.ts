@@ -7028,6 +7028,7 @@ export interface components {
                 keep: number;
                 /** @description when the newest verified backup finished (RFC 3339); left out when there is none */
                 last_backup_at?: string;
+                on_another_server?: boolean;
                 /** @description the secret variable of the database service that holds the password (reveal it with services.env_reveal) */
                 password_variable: string;
                 port: number;
@@ -7089,6 +7090,7 @@ export interface components {
                 keep: number;
                 /** @description when the newest verified backup finished (RFC 3339); left out when there is none */
                 last_backup_at?: string;
+                on_another_server?: boolean;
                 /** @description the secret variable of the database service that holds the password (reveal it with services.env_reveal) */
                 password_variable: string;
                 port: number;

@@ -253,7 +253,8 @@ export const JS_TRACKS = {
 	terminalPage: 9_200,
 	// Plan 0047 C4, the data explorer page: the page, its cell component and the link to it, measured +6.1 KB (524.5 -> 530.6 KB)
 	// against the plan's estimate of 5 KB. A lazily loaded route.
-	explorerPage: 6_200
+	// With what the reviews asked for (turning off asks first, the page locks while it switches): 530.8 KB, and 1 KB beside it.
+	explorerPage: 7_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
