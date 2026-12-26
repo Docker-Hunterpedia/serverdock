@@ -593,6 +593,13 @@ func TestMoveAsksTheNewServerBeforeItRecords(t *testing.T) {
 			if state != "failed" || live != m.live || mayRunMove(context.Background(), m.st.R, m.old, 0) != nil {
 				t.Fatal(state, live)
 			}
+			var why string
+			if err := m.st.R.QueryRow(`SELECT reason FROM app_moves`).Scan(&why); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(why, "the original app is kept") || strings.Contains(why, "nothing is being served") {
+				t.Error(why)
+			}
 		})
 	}
 }

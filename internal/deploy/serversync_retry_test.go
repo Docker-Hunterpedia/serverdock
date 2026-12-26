@@ -175,3 +175,27 @@ func TestARetryLooksAgainAfterACutOffCopy(t *testing.T) {
 		return r != nil && r.cut && r.timer == nil
 	})
 }
+
+// The new app of a failed move, or of a failed first deploy, has no version that is live: its
+// container, which the job could not remove while Docker was away, goes once Docker is back.
+func TestAFailedFirstDeploysCandidateGoesOnceDockerIsBack(t *testing.T) {
+	g := newSyncRig(t)
+	g.ss.cfg.RetryDelays = []time.Duration{20 * time.Millisecond}
+	svc := g.service(t, "web1", "shop", "api")
+	var dep int64
+	if err := g.DB.R.QueryRow(`SELECT active_deploy_id FROM services WHERE id = ?`, svc).Scan(&dep); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, g.DB, `UPDATE services SET active_deploy_id = NULL WHERE id = ?`, svc)
+	mustExec(t, g.DB, `UPDATE deploys SET status = 'failed', committed_at = NULL WHERE id = ?`, dep)
+	g.start(t, "web1")
+	id := ctrID(1)
+	g.box.mu.Lock()
+	g.box.list = []fakeCtr{{id: id, svc: svc, dep: dep, att: 1, state: "running"}}
+	g.box.mu.Unlock()
+	g.docker(true)
+	g.ss.AfterJob(context.Background(), "web1", svc)
+	g.docker(false)
+	eventually(t, "the new app's container still runs", func() bool { return !g.running(t, id) })
+	eventually(t, "the waiting did not end", func() bool { return !g.waiting() })
+}
