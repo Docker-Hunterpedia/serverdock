@@ -58,8 +58,9 @@ function announcerWithoutInlineStyle(): Plugin {
 // adding an import line to every page that uses it. Together they compress far better, which
 // cut about 9 KB of gzip from the embedded total (size gate, plan 0016 R5). Only src/lib modules
 // go in the lib group (includeDependenciesRecursively: false keeps the Svelte and SvelteKit runtime out of
-// it), so the first load (index.html's preloads) does not grow. The cost: the first
-// signed-in page fetches the whole chunk (about 57 KB of gzip) once, and the browser caches it.
+// it), so the first load (index.html's preloads) does not grow. The cost, which is not small: the chunk is 91.1 KB of gzip
+// (2026-12-26; about 57 KB when the group was made) and nearly every page imports it, so the first signed-in page fetches it
+// on top of the 46 KB first load. Once; the browser caches it.
 // It was three routes until the December 2026 dashboard clean-up; two took the total from 346.5 to 340.6 KB (77 files
 // instead of 90) and the first load from 45.4 to 45.2 KB. Modules used by one route stay in or next to that route.
 //

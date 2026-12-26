@@ -9,7 +9,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { gzipSync, constants } from 'node:zlib';
 import { join, relative } from 'node:path';
-import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE, TERMINAL_LIMIT } from './size-limits.mjs';
+import { BUDGET, CSS_ALLOWANCE, CSS_BASELINE, JS_ALLOWANCE, JS_BASELINE, TERMINAL_LIMIT, FIRST_LOAD } from './size-limits.mjs';
 
 const root = process.env.SIZE_ROOT ?? new URL('../build', import.meta.url).pathname;
 
@@ -59,6 +59,10 @@ console.log(`terminal chunk: ${kb(terminal)} gzip (limit ${kb(TERMINAL_LIMIT)});
 console.log(`css size: ${css.length} files, total ${kb(cssTotal)} gzip (baseline ${kb(CSS_BASELINE)} + ${kb(CSS_ALLOWANCE)})`);
 
 let failed = false;
+if (firstLoad > FIRST_LOAD) {
+	console.error(`js size: the first load is over its limit of ${kb(FIRST_LOAD)} by ${kb(firstLoad - FIRST_LOAD)}`);
+	failed = true;
+}
 for (const why of misplaced) {
 	console.error(`js size: xterm.js outside the terminal chunk: ${why}`);
 	failed = true;

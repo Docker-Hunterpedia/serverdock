@@ -90,14 +90,19 @@
 // 549 KB with 47-F1 merged: 547.6 KB measured plus 1 KB, up to the next 500 bytes.
 // 555.5 KB with 47-C (the data explorer) merged: 554.2 KB measured plus 1 KB, up to the next 500 bytes.
 // With the move pages, the environment menu, previews from Compose and the data explorer in one build the measured total is
-// 629.4 KB: the budget is the ceiling and the build is over it, until the panel is made smaller or the ceiling is decided.
-export const BUDGET = 620_000;
+// 629.4 KB (629,438 B, first load 46.5 KB, CSS 36.8 KB). Everything beyond the first load is loaded on demand. The budget is
+// that plus at most 5 KB (ADR 0042 point 1), under the ceiling of 636 KB (amendment of 2026-12-26). Reset at the close of Phase 2.
+export const BUDGET = 634_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
 // of its own.
-export const JS_CEILING = 620_000;
+export const JS_CEILING = 636_000;
 export const TERMINAL_LIMIT = 90_000;
+
+// The first load: the scripts index.html preloads, which every page needs before it shows anything. 50 KB gzip (ADR 0042
+// point 2; the footprint ceiling of plan 0042), measured 46.2 KB (2026-12-26).
+export const FIRST_LOAD = 50_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -369,4 +374,5 @@ export const CSS_BASELINE = 12_567;
 // 34.6 KB in all with 47-C, the data explorer page, merged: 34,548 B measured (ADR 0042; same approval).
 // 36.0 KB in all for the merge of blocks 3 and 4 (2026-12-26; ADR 0042): the environment menu's floating list (0.4 KB) and
 // block 4's terminal and explorer (a trial merge measured 35.2 KB without the menu).
-export const CSS_ALLOWANCE = 23_433;
+// 37.5 KB in all with blocks 3 and 4 and the data explorer in one build: 36,828 B measured (2026-12-26; ADR 0042 amendment).
+export const CSS_ALLOWANCE = 24_933;
