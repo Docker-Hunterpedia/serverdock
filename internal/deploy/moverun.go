@@ -862,12 +862,11 @@ func copyVolume(ctx context.Context, source, target moveOps, out agentops.Volume
 	var sent agentops.TreeSum
 	res, err := target.VolumeIn(ctx, in, func(w io.Writer) error {
 		from, err := source.VolumeOut(ctx, out, func(r io.Reader) error {
-			sum, err := agentops.RewriteTar(r, w)
+			sum, err := agentops.RewriteTar(&midway{r: r}, w)
 			if err != nil {
 				return err
 			}
 			sent = sum
-			pausePoint("move_copy:during") // the target's stream is not ended yet
 			// What follows the end mark is read, and bounded by the reader's own limit.
 			_, err = io.Copy(io.Discard, io.LimitReader(r, 1<<20))
 			return err
@@ -883,6 +882,24 @@ func copyVolume(ctx context.Context, source, target moveOps, out agentops.Volume
 		return 0, 0, 0, errors.New("what arrived is not what was read")
 	}
 	return sent.Bytes, skipped, changed, nil
+}
+
+// midway marks the pause point "move_copy:during" after the first MiB of a volume's stream:
+// part of it has gone on to the target and the rest is still to come.
+type midway struct {
+	r      io.Reader
+	n      int
+	marked bool
+}
+
+func (m *midway) Read(p []byte) (int, error) {
+	if !m.marked && m.n >= 1<<20 {
+		m.marked = true
+		pausePoint("move_copy:during")
+	}
+	n, err := m.r.Read(p)
+	m.n += n
+	return n, err
 }
 
 // moveRuns asks every refusal of the plan again, before anything stops, and marks the move

@@ -190,7 +190,7 @@ func newMoveRigWith(t *testing.T, route moveRoute, gitURL string, proxy bool) *m
 	m.waitSucceeded("mv/app", 1, 4*time.Minute)
 	m.oldSvc = m.serviceID("mv/app")
 	// Enough that does not compress for the copy to be more than one write.
-	m.exec(m.only(route.from, m.oldSvc), "dd if=/dev/urandom of=/data/big bs=1M count=8 2>/dev/null && printf %s "+moveMarker+" > /data/file")
+	m.exec(m.only(route.from, m.oldSvc), "dd if=/dev/urandom of=/data/big bs=1M count=64 2>/dev/null && printf %s "+moveMarker+" > /data/file")
 	return m
 }
 
@@ -572,7 +572,7 @@ func TestIntegrationMoveKillNine(t *testing.T) {
 				return
 			}
 			_, reason, _ := m.row()
-			if reason != "Going back was interrupted" {
+			if reason != "Going back did not happen: it was interrupted" {
 				t.Errorf("the reason shown is %q", reason)
 			}
 			m.oneRuns(false)
@@ -993,6 +993,8 @@ func TestIntegrationMoveKillNineOfACopy(t *testing.T) {
 			untouched()
 			m.killHub()
 			state := m.settled()
+			_, reason, _ := m.row()
+			t.Logf("after the restart the copy is %q %q", state, reason)
 			untouched()
 			if state == "failed" {
 				m.gone(outward.to, m.newSvc)
