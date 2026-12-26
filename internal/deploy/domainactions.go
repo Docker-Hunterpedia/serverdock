@@ -17,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -972,6 +973,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 				return DomainChangeOut{}, err
 			}
 			d.resolveAlert("cert_expiring:" + before.Name)
+			d.resolveAlert(alerts.InternalCAServedDiffers(before.Name).Key)
 			d.resolveIfUnused(ctx, usedCert) // the certificate may have lost its last user
 			if sendErr != nil && d.Routes.dom != nil {
 				// The domain no longer uses the key but the proxy could not be told: the entry

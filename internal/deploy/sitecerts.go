@@ -8,6 +8,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 )
@@ -258,6 +259,7 @@ func (d *svcDeps) useInstalled(ctx context.Context, cur domainstore.Domain, serv
 		return none, actions.Unavailable(siteNotInUse + " ServerDock could not record it. Install the same chain again.")
 	}
 	d.resolveAlert("cert_expiring:" + cur.Name)
+	d.resolveAlert(alerts.InternalCAServedDiffers(cur.Name).Key)
 	d.resolveIfUnused(ctx, cur.CertificateID)
 	applied, notice, err := d.applyDomainChange(ctx, func() error { return nil }, "")
 	if err != nil {
