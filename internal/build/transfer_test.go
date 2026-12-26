@@ -198,6 +198,10 @@ func TestLoadStopsWhenTheDiskRunsLow(t *testing.T) {
 	if !errors.Is(err, ErrLoadDiskFull) || f.loaded || !slices.Equal(f.untagged, []string{loadTag}) {
 		t.Fatalf("%v, untagged %q", err, f.untagged)
 	}
+	// Docker keeps what it unpacked: the message says so, and what frees it.
+	if !strings.Contains(err.Error(), "docker image prune") {
+		t.Errorf("%v", err)
+	}
 }
 
 // A load ended after Docker had the whole archive says that the name may still appear;
