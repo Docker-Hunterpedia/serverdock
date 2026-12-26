@@ -386,7 +386,7 @@ func (s *settleRig) queueDeploy(service int64, commit string) {
 
 // The states that queue nothing, whatever a job says.
 func TestSettleStatesThatWait(t *testing.T) {
-	for _, state := range []string{"closed", "limit"} {
+	for _, state := range []string{"closed"} {
 		s := newSettleRig(t, nil)
 		if got := s.event(ev{"opened", shaA, 1, false}); got != "" {
 			t.Fatal(got)
@@ -714,7 +714,7 @@ func TestSettleEveryRowState(t *testing.T) {
 				before := s.count("jobs")
 				s.settle()
 				switch state {
-				case "limit", "closed":
+				case "closed":
 					if got := s.state() + " " + s.count("jobs"); got != state+" "+before {
 						t.Error(got)
 					}

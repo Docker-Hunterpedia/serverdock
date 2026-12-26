@@ -411,7 +411,20 @@ func TestPreviewOfABranch(t *testing.T) {
 	var projectID int64
 	k.scan(`SELECT id FROM projects WHERE name = ?`, []any{preview}, &projectID)
 
-	event("closed", v3)
+	// From a Compose file at the commit (plan 0045, B8): the file is read in a run of its own,
+	// the web is built from it and the service it adds runs beside it.
+	a.must("previews.settings_set", map[string]any{"project": project, "enabled": true, "provider": "gitea", "compose_path": "compose.yaml",
+		"repository": "https://git.example.net/acme/app", "base_domain": "pr-previews.example.org"})
+	v4 := repo.commit("feature", map[string]string{"version.txt": "v4",
+		"compose.yaml": "services:\n  web:\n    build: .\n  extra:\n    image: " + image + "\n"})
+	event("synchronized", v4)
+	active(v4, "v4")
+	if got := count(`services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = 'extra' AND s.active_deploy_id IS NOT NULL`, preview); got != 1 {
+		t.Errorf("the service of the file does not run: %s", logs())
+	}
+
+	built(k, &ids) // for the cleanup, as above
+	event("closed", v4)
 	wait("the preview to be closed", 4*time.Minute, func() bool { s, _ := state(); return s == "closed" })
 	if got := count(`projects WHERE name = ?`, preview); got != 0 {
 		t.Error("its project is still there")

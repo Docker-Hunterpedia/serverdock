@@ -692,6 +692,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	// hooks and the takeover signals are late-bound because they need the runner's locks and the
 	// alert engine.
 	var serverSync atomic.Pointer[deploy.ServerSync]
+	var previewsLate atomic.Pointer[previews.Previews] // set below, for OnSynced
 	hubOpts := []hub.Option{hub.WithMaxSessions(maxSessions), hub.WithLocalVersion(version)}
 	if mgr != nil {
 		serverReg.Signer = mgr // only a real CA: a nil *pki.Manager in the interface would not be nil
@@ -1092,6 +1093,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			alertEngine.Raise(alerts.Alert{Key: key, Kind: alerts.KindTaskFailed, Title: title, Detail: detail})
 		}}
 	previewRows.Hooks(previewHooks)
+	previewsLate.Store(previewRows)
 	previews.Register(reg, previews.Deps{DB: st, Box: box, Log: log, Settle: previewRows.Settle,
 		Installation: builds.github.InstallationFor, PanelDockerID: previewRows.PanelDockerID,
 		HostMemory: func() int64 {
@@ -1259,6 +1261,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			startMoveSettle(cpCtx, &bg, tr.Hooks.MoveSettle)
 			if err := deploy.RetryMoveCleanup(cpCtx, st, moveSched, server); err != nil {
 				log.Warn("what a failed move left on a server is not removed yet", "server", server, "err", err.Error())
+			}
+			if p := previewsLate.Load(); p != nil {
+				p.ServerBack(server)
 			}
 		},
 		QueueNetdata: func(ctx context.Context, server string) {

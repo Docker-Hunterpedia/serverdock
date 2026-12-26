@@ -63,7 +63,25 @@ others: API keys, session tokens, webhook addresses, and in PostgreSQL the passw
 foreign servers (user mappings). The preview's own jobs run on it. Whoever can push a
 branch of the repository can read all of it.
 
-No backup is made of a preview, and deleting one of its services deletes its volumes.
+No backup is made of a preview, and removing it deletes its volumes. One service of a
+preview cannot be deleted by itself: remove the preview.
+
+## The limit
+
+When as many previews are open as the settings allow, the next one waits and says which
+are open. It starts by itself when one of them is removed or the limit is raised, the one
+that has waited longest first.
+
+## When something was missed
+
+A push that reaches ServerDock while it is down, for example during its own update, is
+lost unless the Git host sends it again: the preview goes on showing the commit before.
+Push again, or send the delivery again from the webhook's page at the Git host. An event
+that ServerDock failed to record is answered with an error, so that the host's list shows
+it. A lost close is made good by the maximum age.
+
+When a preview's server is revoked, removing the preview forgets it in ServerDock and
+leaves its containers and volumes on that server.
 
 When a ServerDock backup is restored, every open preview is removed, with its volumes;
 the next push, or Create preview, makes it again. A preview made after the backup was
@@ -74,9 +92,21 @@ taken is not known to the restored ServerDock: look for its containers and volum
 
 Each commit of a preview gets one commit status, named "ServerDock preview": pending while it waits or is made, success only when every deploy passed, failure with a short sentence otherwise. It links to the preview's address, never to the panel. GitHub uses the GitHub App; GitLab and Gitea need the status token of the preview settings. A status that could not be sent is tried again after 1, 5 and 30 minutes, then hourly, six times in all, and at the next change, start or daily run. It does not change the preview.
 
-## What the Compose file changes
+## Previews from a Compose file
 
-Previews cannot be made from this file yet: with a path here, only the comparison works and new commits are not deployed.
+With a Compose path in the preview settings, each preview is made from the file at the pull request's commit. The preview variables are the only values the file is filled with, and they go over what the file sets for the same service. A name that two services give different values has no value in the file. The page names the variables without a value, never a value. On an own branch the file can put any preview variable, secret ones included, into any service it lists, also one it adds with an image of another source: whoever can push a branch can read them.
+
+- The project's databases stay ServerDock databases, whatever the file says about a service of the same name.
+- `build:` with `context` and `dockerfile` is accepted for a service that the project builds from this repository. Both must be inside the repository.
+- A service starts after those it names in `depends_on` run, and not at all when one of them fails.
+- `no-new-privileges` is on when the file or the project's service has it.
+- A command, user or other run option that was set in the panel is not kept for a service the file lists: the file says how it runs, as with Compose.
+- Published ports are left out. Folders, paths of the server and `env_file` are refused.
+- A preview has at most two services more than the project; a fork's preview none. The services no longer in the file count: when a renamed one does not fit, remove the preview, then press Rebuild.
+- A service of the project that the file does not list is made as without a file. Once it has run, or when the project does not have it, a service that is no longer listed stays as it is and is named on the page; it goes with the preview.
+- A file that is refused makes no change: the preview says why.
+
+## What the Compose file changes
 
 `previews.compose_diff` (`{"project": "shop", "number": 7}`) compares the Compose file at the preview's commit with what was last applied to the project, or, where no file was ever applied, with the settings of its services. Members and administrators can ask, and API tokens with write access; AI clients cannot. Each call is in the audit log.
 

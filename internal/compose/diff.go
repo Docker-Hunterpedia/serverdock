@@ -667,7 +667,7 @@ func Review(ctx context.Context, d Deps, c actions.Call, project string, file []
 		return nil, nil, err
 	}
 	defer release()
-	st, err := loadStack(Inline(file), project, nil, nil, true)
+	st, err := loadStack(Inline(file), project, nil, nil, fileUses{review: true})
 	if err != nil {
 		var ce *Error
 		if !errors.As(err, &ce) {

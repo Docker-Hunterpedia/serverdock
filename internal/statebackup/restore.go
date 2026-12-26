@@ -658,7 +658,7 @@ func removePreviews(ctx context.Context, tx *sql.Tx, now time.Time) (int64, erro
 		return 0, err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE previews SET state = 'removing', reason_code = 'restored', reason = NULL, updated_at = ?
-		WHERE state NOT IN ('closed', 'removing')`, now.UTC().Format("2006-01-02T15:04:05.000Z"))
+		WHERE state NOT IN ('closed', 'removing') OR state = 'removing' AND reason_code = 'reopened'`, now.UTC().Format("2006-01-02T15:04:05.000Z"))
 	if err != nil {
 		return 0, err
 	}

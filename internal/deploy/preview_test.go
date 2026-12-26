@@ -306,6 +306,10 @@ func TestReadPreviewFileCredentials(t *testing.T) {
 	if got.Token != "tok-read" || got.Username != "bot" || got.Commit != previewSHA || got.Preview == nil || got.Preview.Ref != "refs/heads/topic" || got.Preview.Fork {
 		t.Fatalf("%+v %+v", got, got.Preview)
 	}
+	// The builder takes it: a real one refuses what it cannot run before it reads.
+	if _, err := got.Argv(); err != nil {
+		t.Fatal(err)
+	}
 	// Whatever is named, a fork's request has no credential.
 	fork := in
 	fork.Fork, fork.Ref, fork.Installation = true, "refs/pull/7/head", 9

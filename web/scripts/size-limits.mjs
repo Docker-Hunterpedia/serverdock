@@ -293,7 +293,9 @@ export const JS_TRACKS = {
 	// chunks, first load 45.7 KB.
 	moveScreens: 17_700,
 	// Plan 0046 G's accessibility points (the internal CA page): measured 594.9 KB in all, 0.3 KB more.
-	internalCAAccess: 300
+	internalCAAccess: 300,
+	// Plan 0045 B (previews from a Compose file): measured 595.0 KB in all, 0.1 KB more.
+	previewsFromCompose: 100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

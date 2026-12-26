@@ -135,13 +135,50 @@ const (
 // name when the file has none (it must be a valid ServerDock name either way; a file
 // name that differs from project is refused, so the file cannot redirect a deploy).
 func Load(src Source, project string, vars []Var, files ...EnvFile) (*Stack, error) {
-	return loadStack(src, project, vars, files, false)
+	return loadStack(src, project, vars, files, fileUses{})
+}
+
+// fileUses says what a file is read for, when not to be deployed as it is.
+type fileUses struct{ review, preview bool }
+
+// LoadPreview reads the file at a pull request's commit for its preview (plan 0045). The
+// only values are vars. "build" is accepted with a context and a dockerfile. A preview
+// publishes no port of the server and mounts no folder, and no env_file can be read.
+func LoadPreview(data []byte, project string, vars []Var) (*Stack, error) {
+	st, err := loadStack(Inline(data), project, vars, nil, fileUses{preview: true})
+	if err != nil {
+		return nil, err
+	}
+	var problems []Problem
+	for i := range st.Services {
+		s := &st.Services[i]
+		at := "services." + s.Name
+		s.PublicPort, st.Suggestions = 0, nil
+		for n, p := range s.Ports {
+			if p.Published != 0 {
+				st.Notes = append(st.Notes, Note{Path: fmt.Sprintf("%s.ports[%d]", at, n), Text: "a preview publishes no port of the server"})
+			}
+		}
+		for _, v := range s.Volumes {
+			if v.Folder != "" {
+				problems = append(problems, Problem{Path: v.Path, Reason: "a folder of the repository cannot be mounted in a preview"})
+			}
+		}
+		if len(s.Needed) > 0 {
+			problems = append(problems, Problem{Path: at + ".env_file", Reason: "a preview cannot read this file"})
+		}
+	}
+	if len(problems) > 0 {
+		return nil, &Error{Problems: problems}
+	}
+	return st, nil
 }
 
 // loadStack is Load. review reads a file of a repository to show what it changes, without any
 // value: "build" is accepted and a required variable without a value is only missing.
 // Nothing that is read this way is ever applied.
-func loadStack(src Source, project string, vars []Var, files []EnvFile, review bool) (*Stack, error) {
+func loadStack(src Source, project string, vars []Var, files []EnvFile, use fileUses) (*Stack, error) {
+	review := use.review
 	data, err := src.File()
 	if err != nil {
 		return nil, err
@@ -156,7 +193,7 @@ func loadStack(src Source, project string, vars []Var, files []EnvFile, review b
 	if err := bounded(&doc); err != nil {
 		return nil, &Error{Problems: []Problem{{Path: "(file)", Reason: err.Error()}}}
 	}
-	l := &loader{src: src, ip: newInterpolator(vars), review: review}
+	l := &loader{src: src, ip: newInterpolator(vars), review: review, preview: use.preview}
 	l.ip.lenient = review
 	l.takePasted(files)
 	st := l.top(doc.Content[0], project)
@@ -191,6 +228,7 @@ func yamlErr(err error) string {
 
 type loader struct {
 	review   bool
+	preview  bool
 	src      Source
 	ip       *interpolator
 	problems []Problem
