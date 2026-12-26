@@ -407,7 +407,9 @@
 		border: 1px solid var(--field);
 		border-radius: 0.5rem;
 		/* A focused cell is not left under the header. */
-		scroll-padding-top: 5rem;
+		scroll-padding-top: 7rem;
+		scroll-padding-left: min(6.5rem, 35%);
+		container-type: inline-size;
 	}
 	/* separate: a sticky cell keeps its border. */
 	table {
@@ -431,6 +433,12 @@
 	}
 	thead .pin {
 		z-index: 2;
+	}
+	/* A narrow box with large text: a pinned column would take most of it. */
+	@container (max-width: 15rem) {
+		.pin {
+			left: auto;
+		}
 	}
 	caption {
 		text-align: left;

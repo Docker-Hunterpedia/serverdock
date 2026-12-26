@@ -102,6 +102,18 @@ test('rows: every sort of value as text, the limits said, the table by keyboard'
 	await expect(box).toHaveAttribute('tabindex', '0');
 	expect((await region.locator('tbody tr').first().boundingBox())!.height).toBeLessThan(260);
 	const header = region.locator('thead th').first();
+	// The key column stays at the left, except where large text leaves it too little room.
+	const left = () => region.locator('tbody th').first().evaluate((e) => getComputedStyle(e).left);
+	expect(await left()).toBe('0px');
+	const narrow = page.viewportSize()!.width <= 320;
+	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+	await expect.poll(left).toBe(narrow ? 'auto' : '0px');
+	if (process.env.SHOTS) {
+		await box.scrollIntoViewIfNeeded();
+		await page.screenshot({ path: `${process.env.SHOTS}/${test.info().project.name}-200.png` });
+	}
+	await page.evaluate(() => (document.documentElement.style.fontSize = ''));
+	await expect.poll(left).toBe('0px');
 	const before = (await header.boundingBox())!.y;
 	await region.evaluate((e) => (e.scrollTop = 600));
 	await expect.poll(async () => Math.abs((await header.boundingBox())!.y - (await region.boundingBox())!.y)).toBeLessThan(before);
