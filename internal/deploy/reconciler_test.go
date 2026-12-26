@@ -1896,6 +1896,55 @@ func TestFailedRemovalsAreTriedAgainAndThenForgotten(t *testing.T) {
 	eventually(t, "the wait is kept", func() bool { return g.retryOf(g.svc) == nil })
 }
 
+// A retry that falls due while something that is no job holds the app's lock (the data
+// explorer) waits again, with a longer wait, until the lock is free. A busy app that owes no
+// retry gets none.
+func TestADueRetryOfABusyAppWaitsAgain(t *testing.T) {
+	const first = 300 * time.Millisecond
+	shortRetry(t, first)
+	g := newRecRig(t, nil)
+	g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	old := g.put(g.svc, addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3"), 1, "10.250.0.3", true)
+	var n atomic.Int32
+	g.ops.stopErrFn = func(id string) error {
+		if id == old && n.Add(1) == 1 {
+			return errors.New("Docker did not answer")
+		}
+		return nil
+	}
+	g.run()
+	g.waitUp()
+	eventually(t, "nothing is due", func() bool { return g.retryOf(g.svc) != nil })
+	var unlock func()
+	eventually(t, "the lock is never free", func() bool {
+		u, ok := g.rec.cfg.Locks.TryLock(g.svc)
+		unlock = u
+		return ok
+	})
+	eventually(t, "the retry that found the app busy is lost", func() bool {
+		g.rec.retryMu.Lock()
+		defer g.rec.retryMu.Unlock()
+		r := g.rec.retries[g.svc]
+		return r != nil && r.armed && r.wait >= 2*first
+	})
+	if !g.exists(old) {
+		t.Fatal("removed while the app's lock was held")
+	}
+	unlock()
+	eventually(t, "not removed after the lock is free", func() bool { return !g.exists(old) })
+	eventually(t, "the wait is kept", func() bool { return g.retryOf(g.svc) == nil })
+
+	eventually(t, "the lock is never free", func() bool {
+		u, ok := g.rec.cfg.Locks.TryLock(g.svc)
+		unlock = u
+		return ok
+	})
+	defer unlock()
+	if err := g.rec.serviceResync(context.Background(), g.svc); err != nil || g.retryOf(g.svc) != nil {
+		t.Fatalf("a busy app that owes no retry got one (%v)", err)
+	}
+}
+
 // Routes that fail once after a job, with the events stream up: the look is repeated, so the
 // stopped live version is started once the proxy answers.
 func TestAFailedRouteApplyHereIsTriedAgain(t *testing.T) {

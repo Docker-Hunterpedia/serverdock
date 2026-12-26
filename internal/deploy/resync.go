@@ -343,6 +343,10 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 		// holder can be the sync, with an older list, so it is looked at once more.
 		if rc.cfg.Server != "" {
 			rc.leftOpen("settling an app that was busy")
+		} else if rc.retryOwed(service) {
+			// The holder need not be a job (the data explorer takes the same lock), and then
+			// no resync follows: a retry that fell due meanwhile waits again, longer each time.
+			rc.retryLater(service)
 		}
 		return nil
 	}
@@ -828,6 +832,13 @@ func (rc *Reconciler) retryLater(service int64) {
 	if rc.cfg.Server == "" {
 		rc.Later(service, func() { rc.ResyncService(service) })
 	}
+}
+
+// retryOwed reports that a service of this server has a retry that no look has settled.
+func (rc *Reconciler) retryOwed(service int64) bool {
+	rc.retryMu.Lock()
+	defer rc.retryMu.Unlock()
+	return rc.retries[service] != nil
 }
 
 // Later runs do after the service's next wait (1 min, doubling to an hour). While one wait
