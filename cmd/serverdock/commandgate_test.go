@@ -60,6 +60,7 @@ var exemptActions = map[string]string{
 	"reconciler.remove_container":   "system only: removes",
 	"requests.search":               "reads",
 	"services.create":               "a new service has no bind mount",
+	"services.redeploy":             "the live version again; deploy is only the number of the one that was seen, which can refuse the call and choose nothing",
 	"services.remove_versions":      "only removes",
 	"services.set_redirects":        "from is a URL path",
 	"system.lifecycle_recorded":     "ServerDock's own version, not a service's container",
