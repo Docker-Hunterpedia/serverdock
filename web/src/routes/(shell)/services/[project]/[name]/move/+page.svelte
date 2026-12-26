@@ -182,13 +182,19 @@
 			if (!gone) await goto(movePath(out.move));
 		} catch (err) {
 			// The server judged something else than what was read and agreed to.
-			if (err instanceof ApiError && (err.code === 'plan_changed' || err.code === 'names_covered')) {
+			// A new block is refused before the plan is compared, so every conflict reads again.
+			if (err instanceof ApiError && (err.status === 409 || err.code === 'plan_changed' || err.code === 'names_covered')) {
 				status = '';
-				changed = `Nothing was moved: ${err.message}. The plan below was read again; read it and say yes again.`;
 				await readPlan();
-				await tick();
-				changedNote?.focus();
-				return;
+				// Said only when there is a plan below; otherwise the alert says why there is none.
+				if (plan) {
+					changed = `Nothing was moved: ${err.message}. The plan below was read again; read it and say yes again.`;
+					status = '';
+					await tick();
+					changedNote?.focus();
+					return;
+				}
+				if (alert) return;
 			}
 			await fail(err, 'Not moved: ');
 		} finally {
@@ -263,7 +269,7 @@
 				<ul>{#each plan.stays as s, i (i)}<li>{s}</li>{/each}</ul>
 				<h3>Outage</h3>
 				<p>{plan.outage}</p>
-				{#if plan.can_keep_name}
+				{#if plan.can_keep_name || keep}
 					<label class="chk"><input type="checkbox" bind:checked={keep} onchange={() => void readPlan()} /> <span>Keep the name <code>{project}</code> for the new project</span></label>
 				{/if}
 				{#if planned && plan.ready && plan.ticks.length}

@@ -416,6 +416,7 @@
 		{/if}
 		{#if !ctx.loadError}
 		{#if svc.restore_held}<RestoreHold bind:this={restoreHold} refs={[svc.service]} done={heldDone} failed={(e) => ctx.fail(e)} />{/if}
+		{#if svc.restore_held && svc.move_id && isAdmin()}<p><a href="/moves/{svc.move_id}">See the move of this app</a></p>{/if}
 		{#if svc.database_open}
 			<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
 		{:else if svc.database_unchecked}

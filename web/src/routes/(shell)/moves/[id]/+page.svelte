@@ -8,6 +8,7 @@
 	import { ApiError } from '../../../../lib/api';
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import GoBack from '../../../../lib/GoBack.svelte';
 	import { bytes } from '../../../../lib/docker';
 	import { cancelMove, downFor, getMove, isOpen, serverWord, stateWords, type Move } from '../../../../lib/moves';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
@@ -130,6 +131,14 @@
 		}
 	}
 
+	/** The way back was queued: the card above says from here how it goes. */
+	async function wentBack(notice: string) {
+		status = `Going back was started. ${notice}`;
+		await load();
+		await tick();
+		heading?.focus();
+	}
+
 	const words = $derived(move ? stateWords(move) : undefined);
 	const follow = $derived(move && (move.state === 'preparing' || move.state === 'running') && move.to ? move.to.split('/') : undefined);
 </script>
@@ -141,7 +150,7 @@
 <div class="head">
 	<div>
 		<PageHeading>Move of an app</PageHeading>
-		{#if move}<p class="sub">Started {absolute(move.created_at)}: <code>{move.from || `${move.from_was} (deleted)`}</code> on {serverWord(move.from_server)} to <code>{move.to || `${move.to_was} (deleted)`}</code> on {serverWord(move.to_server)}</p>{/if}
+		{#if move}<p class="sub"><a href="/moves">All moves</a> · Started {absolute(move.created_at)}: <code>{move.from || `${move.from_was} (deleted)`}</code> on {serverWord(move.from_server)} to <code>{move.to || `${move.to_was} (deleted)`}</code> on {serverWord(move.to_server)}</p>{/if}
 	</div>
 	<div class="actions"><button type="button" onclick={() => load()}>Refresh</button></div>
 </div>
@@ -182,6 +191,9 @@
 			<p class="hint">You can leave this page; the move goes on.</p>
 		{/if}
 	</Card>
+	{#if move.state === 'switched' && move.mode === 'move' && move.from}
+		{#key move.id}<GoBack service={move.from} started={wentBack} />{/key}
+	{/if}
 {:else if !loadError}
 	<p class="note">Loading…</p>
 {/if}

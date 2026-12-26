@@ -1,0 +1,91 @@
+<script lang="ts">
+	// The moves of apps (plan 0046): where each stands, newest first. Read when it is opened and
+	// on Refresh.
+	import { onDestroy, onMount } from 'svelte';
+	import Alerts from '../../../lib/Alerts.svelte';
+	import Card from '../../../lib/Card.svelte';
+	import { listMoves, movePath, serverWord, stateWords, type ListedMove } from '../../../lib/moves';
+	import PageHeading from '../../../lib/PageHeading.svelte';
+	import { loadErrorMessage } from '../../../lib/services';
+	import { absolute } from '../../../lib/time';
+
+	let moves: ListedMove[] | undefined = $state();
+	let loadError = $state('');
+	let status = $state('');
+	const ctrl = new AbortController();
+	onDestroy(() => ctrl.abort());
+
+	async function load(asked = false) {
+		status = asked ? 'Reading…' : '';
+		try {
+			moves = (await listMoves(ctrl.signal)).moves;
+			loadError = '';
+			if (asked) status = 'Read again.';
+		} catch (e) {
+			const msg = await loadErrorMessage(e);
+			if (msg === undefined) return;
+			loadError = msg;
+			status = `Status unknown: ${msg}`;
+		}
+	}
+	onMount(() => void load());
+
+	const appName = (now: string, was: string) => now || `${was} (deleted)`;
+</script>
+
+<svelte:head>
+	<title>Moves · ServerDock</title>
+</svelte:head>
+
+<div class="head">
+	<div>
+		<PageHeading>Moves of apps</PageHeading>
+		<p class="sub"><a href="/servers">Back to Servers</a></p>
+	</div>
+	<div class="actions"><button type="button" onclick={() => load(true)}>Refresh</button></div>
+</div>
+
+<Alerts error={null} links={[]} {status} />
+
+{#if loadError}
+	<p class="note" data-testid="moves-unknown"><span aria-hidden="true">◌</span> Status unknown: {loadError}{moves ? ' What is shown below may be out of date.' : ''}</p>
+{/if}
+{#if moves === undefined}
+	{#if !loadError}<p class="note">Loading…</p>{/if}
+{:else if moves.length === 0}
+	<p class="note">No app has been moved yet. A move is started under an app's Settings.</p>
+{:else}
+	<Card id="moves" title="Newest first" testid="moves-list">
+		<ul role="list">
+			{#each moves as m (m.id)}
+				<li>
+					<a class="line" href={movePath(m.id)}>Move #{m.id}: {appName(m.from, m.from_was)} to {appName(m.to, m.to_was)}</a>
+					<p><strong>{stateWords(m).word}.</strong> {serverWord(m.from_server)} to {serverWord(m.to_server)}, started {absolute(m.created_at)}.</p>
+					{#if m.step}<p>{m.step}.</p>{/if}
+					{#if m.reason}<p>{m.reason}</p>{/if}
+				</li>
+			{/each}
+		</ul>
+	</Card>
+{/if}
+
+<style>
+	ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	li {
+		padding: 0.5rem 0;
+		border-top: 1px solid var(--line);
+		overflow-wrap: anywhere;
+	}
+	li p {
+		margin: 0;
+	}
+	.line {
+		display: flex;
+		align-items: center;
+		min-height: var(--target);
+	}
+</style>

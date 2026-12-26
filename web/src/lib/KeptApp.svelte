@@ -86,7 +86,7 @@
 				{:else}
 					Move #{move.id} moved it to {serverWord(move.to_server)}. The app there was deleted since.
 				{/if}
-				<a class="line" href={movePath(move.id)}>See move #{move.id}</a>
+				<a class="line" href={movePath(move.id)}>{move.state === 'switched' && move.mode === 'move' ? `See move #${move.id}, or go back` : `See move #${move.id}`}</a>
 			{:else if move === null}No move of it is recorded, so that is not known here.
 			{:else if moveFailed}The move could not be read just now. Use Refresh to try again.
 			{:else}Reading the move…{/if}

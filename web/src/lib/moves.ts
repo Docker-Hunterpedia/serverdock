@@ -11,6 +11,9 @@ export type MovePlan = S['MovesPlanOutput'];
 export type MoveStarted = S['MovesMoveOutput'];
 export type Move = S['MovesGetOutput'];
 export type MoveInput = S['MovesPlanInput'];
+/** A move as the list has it: less than one move read by itself. */
+export type ListedMove = NonNullable<S['MovesListOutput']['moves']>[number];
+export type BackPlan = S['MovesBackPlanOutput'];
 
 export const planMove = (input: MoveInput, signal?: AbortSignal) => runAction<MovePlan>('moves.plan', input, signal);
 /** `typed`: the <project>/<service> the person typed. */
@@ -18,6 +21,10 @@ export const startMove = (input: MoveInput, typed: string) => withStepUp(() => r
 export const getMove = (move: number, signal?: AbortSignal) => runAction<Move>('moves.get', { move }, signal);
 export const listMoves = (signal?: AbortSignal) => runAction<S['MovesListOutput']>('moves.list', {}, signal);
 export const cancelMove = (move: number) => runAction<S['MovesCancelOutput']>('moves.cancel', { move });
+
+export const planBack = (service: string, signal?: AbortSignal) => runAction<BackPlan>('moves.back_plan', { service }, signal);
+/** `service` is the one the plan named, and what the person typed. */
+export const goBack = (input: S['MovesGoBackInput'], typed: string) => withStepUp(() => runAction<S['MovesGoBackOutput']>('moves.go_back', input, undefined, typed), `to give ${input.service} back`, 'Go back');
 
 export const movePath = (move: number) => `/moves/${move}`;
 export const serverWord = (server: string) => (server === 'local' ? 'this server' : server);
