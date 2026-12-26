@@ -11,6 +11,7 @@ export type Row = {
 	state: string;
 	instances?: { state: string }[];
 	oom?: unknown;
+	restore_held?: boolean;
 	last_deploy?: { status: string } | null;
 };
 
@@ -51,6 +52,7 @@ export function projectPills(rows: Row[]): Pill[] {
 	add('deploying', '…', n(isDeploying), (c) => `${c} deploying`);
 	add('failed', '', n((s) => s.last_deploy?.status === 'failed'), (c) => `${c} failed ${c === 1 ? 'deploy' : 'deploys'}`, true);
 	add('oom', '', n((s) => !!s.oom), (c) => `${c} out of memory`, true);
+	add('held', '', n((s) => !!s.restore_held), (c) => `${c} held after a restore`, true);
 	// Several containers with some of them running is its own kind: not "exited".
 	const partly = (s: Row) => !!s.instances?.some((i) => i.state === 'running') && !s.instances.every((i) => i.state === 'running');
 	add('partly', '', n(partly), (c) => `${c} partly running`, true);
@@ -59,6 +61,7 @@ export function projectPills(rows: Row[]): Pill[] {
 	add('missing', '', n((s) => s.state === 'missing' && !partly(s)), (c) => `${c} missing`, true);
 	add('unknown', '◌', n((s) => s.state === 'unknown'), (c) => `${c} unknown`);
 	add('notdeployed', '○', n((s) => s.state === 'not_deployed'), (c) => `${c} not deployed`);
+	add('moved', '→', n((s) => s.state === 'moved'), (c) => `${c} moved`);
 	return out;
 }
 

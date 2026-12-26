@@ -36,7 +36,8 @@ func (e *BuildEngine) previewReadRequest(ctx context.Context, in PreviewRead) (r
 	if err != nil {
 		return req, errors.New("the repository's address is not valid")
 	}
-	req = build.Request{Repo: repo, Ref: in.Ref, Commit: in.Commit, Dockerfile: "Dockerfile", Tag: build.ImageTag(1, 1),
+	// Ref is a branch name to the builder; the preview's ref says what is fetched.
+	req = build.Request{Repo: repo, Ref: "pull-request", Commit: in.Commit, Dockerfile: "Dockerfile", Tag: build.ImageTag(1, 1),
 		Preview: &build.Preview{Project: in.Base, Fork: in.Fork, Ref: in.Ref}}
 	switch {
 	case in.Fork:

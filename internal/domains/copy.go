@@ -105,7 +105,7 @@ var rows = sync.OnceValue(func() map[string]row {
 		"proxy_config_failed": {"▲ Proxy configuration not applied", "The proxy couldn't apply the latest configuration: <reason>. Apps keep serving with the previous configuration; new domains and changes wait.",
 			"Fix the cause, then press Try again."},
 		"byo_waiting": {"… Waiting for your certificate", "This domain uses an uploaded certificate, and none is uploaded yet. Visitors see a certificate warning, or Cloudflare error 526.",
-			"Upload the certificate and key, or switch to automatic HTTPS."},
+			"Upload the certificate and key, or switch to automatic HTTPS. A private name is signed with the internal CA instead."},
 		"byo_expiring": {"◇ Expires in <n> days", "The uploaded certificate expires on <date>. ServerDock can't renew uploaded certificates.",
 			"Create a new certificate (for Origin certificates, in Cloudflare > SSL/TLS > Origin Server) and replace this one."},
 		"byo_expired": {"✕ Certificate expired", "The uploaded certificate expired on <date>. Browsers, and Cloudflare in Full (strict), reject it.",
@@ -171,6 +171,23 @@ func CopyFor(code string, a Args) (Message, bool) {
 	case "byo_expiring":
 		if a["urgent"] != "" {
 			heading = "▲ Expires in <n> days"
+		}
+		switch a["site"] {
+		case "own":
+			happened = "The certificate expires on <date>. ServerDock can't renew it."
+			todo = "Make a new signing request on the domain's page, and install what your authority signs."
+		case "internal":
+			happened = "The certificate of the internal CA expires on <date>. ServerDock signs a new one by itself when it can reach the server."
+			todo = "Check that the server is connected, or sign one now on the domain's Certificate page."
+		}
+	case "byo_expired":
+		switch a["site"] {
+		case "own":
+			happened = "The certificate expired on <date>. Browsers reject it."
+			todo = "Make a new signing request on the domain's page, or switch to automatic HTTPS."
+		case "internal":
+			happened = "The certificate of the internal CA expired on <date>. Devices reject it."
+			todo = "Check that the server is connected, then sign a new one on the domain's Certificate page."
 		}
 	}
 	// One pass over the template: a place with a value gets it, one without becomes

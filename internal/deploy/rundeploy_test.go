@@ -52,11 +52,13 @@ type fcont struct {
 // log and per-op failure hooks. It also counts proxy_apply (which the runner has no
 // way to call: RunnerOps does not have it), and is the allocator's Lister.
 type fakeOps struct {
-	version    string                 // the image's version label
-	noEngines  bool                   // the image is no database's
-	dbAsked    []agentops.DBReadyArgs // plan 0042
-	dbRefused  bool
-	dbNotReady int // how many times db_ready says no first
+	volSizes            []dockerapi.VolumeSize // plan 0046
+	diskFree, diskTotal int64
+	version             string                 // the image's version label
+	noEngines           bool                   // the image is no database's
+	dbAsked             []agentops.DBReadyArgs // plan 0042
+	dbRefused           bool
+	dbNotReady          int // how many times db_ready says no first
 	fakeTasks
 	fakeSites
 	mu          sync.Mutex
@@ -91,6 +93,8 @@ type fakeOps struct {
 	imagesGone    atomic.Bool           // the local image store has no image (inspect by id says not found)
 	imageLabels   []string              // reserved label keys the image reports
 	arch          string                // the processor the image reports
+	archs         map[string]string     // by reference, where it differs
+	railpack      atomic.Bool           // the image says Railpack built it
 	netMissing    atomic.Bool           // the app network is "pruned": create and network_inspect say so
 	labelsSeen    []map[string]string
 	specs         []dockerapi.CreateSpec // every create the runner sent
@@ -207,7 +211,7 @@ func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agen
 	if f.noEngines {
 		engines = nil
 	}
-	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: engines, Arch: f.arch, Version: cmp.Or(f.version, f.imageVersions[ref])}, nil
+	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: engines, Arch: cmp.Or(f.archs[ref], f.arch), Railpack: f.railpack.Load(), Version: cmp.Or(f.version, f.imageVersions[ref])}, nil
 }
 
 func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, _ string) (agentops.CreateResult, error) {

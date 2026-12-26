@@ -16,7 +16,7 @@ import (
 // An S3 backup made before a master key re-key still opens afterwards: the wrapped data key of the
 // object carries the id of the key that sealed it, and the server's OpenWrapped (secretbox.OpenBackup)
 // opens it with the retired key. Without that file it fails with ErrWrongKey, never with a wrong
-// key's garbage. Release blocker for plan 0033 (it runs in the CI integration job).
+// key's garbage. Release blocker for plan 0033 (it runs in the CI integration-packages job).
 func TestOldS3BackupRestoresAfterRekey(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

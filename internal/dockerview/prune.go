@@ -12,7 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
-	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -38,6 +38,7 @@ type PruneIn struct {
 	Kind   string      `json:"kind" enum:"containers,images,volumes,networks,build_cache"`
 	Items  []PruneItem `json:"items" doc:"1 to 200 items (volumes: 1 to 20), from docker.prune_preview"`
 	Cutoff string      `json:"cutoff,omitempty" doc:"build_cache only: the preview's cutoff"`
+	Server string      `json:"server,omitempty" doc:"an enrolled server; absent: this server"`
 }
 
 func isHexN(s string, n int) bool {
@@ -75,6 +76,9 @@ func validTime(s string) bool {
 
 // Validate implements actions.Validator.
 func (in PruneIn) Validate() error {
+	if err := deploy.ValidServerName(in.Server); err != nil {
+		return err
+	}
 	max := MaxPreviewItems
 	switch in.Kind {
 	case agentops.KindContainers, agentops.KindImages, agentops.KindNetworks, agentops.KindBuildCache:
@@ -122,7 +126,13 @@ func (in PruneIn) Validate() error {
 
 // pruneTarget is the typed confirmation. It is built from the items AS SENT: the admin
 // confirms the number they ticked, and every one of them gets an outcome.
+// pruneTarget is what the person types: it names the enrolled server it happens on.
 func pruneTarget(in PruneIn) string {
+	if in.Server != "" {
+		on := in.Server
+		in.Server = ""
+		return pruneTarget(in) + " on " + on
+	}
 	n := len(in.Items)
 	switch in.Kind {
 	case agentops.KindBuildCache:
@@ -186,7 +196,7 @@ func plural(n int, kind string) string {
 
 // ourVolumeName: a volume name only ServerDock's own code creates.
 func ourVolumeName(install, name string) bool {
-	return build.IsCacheVolume(name, install) || strings.HasPrefix(name, "sd-"+install[:8]+"-s")
+	return agentops.OwnVolumeName(install, name)
 }
 
 // keptByDatabase: the control plane's own check, before the agent is called. It never adds
@@ -227,7 +237,7 @@ func (v *View) prune(ctx context.Context, call actions.Call, in PruneIn) (PruneO
 			return out, actions.InvalidInput("the cutoff must be in the past and no older than an hour: run the preview again")
 		}
 	}
-	facts, err := loadFacts(ctx, v.DB, v.Install, v.Managed)
+	facts, err := loadFacts(ctx, v.DB, v.Install, v.Managed, v.server)
 	if err != nil {
 		return out, err
 	}
@@ -348,8 +358,9 @@ func (v *View) removeOne(ctx context.Context, in PruneIn, it PruneItem, oc *Prun
 		InstanceID: v.Install, Cutoff: in.Cutoff})
 	var oe *agent.OpError
 	switch {
-	case errors.As(rerr, &oe) && oe.Code == agent.CodeInvalid:
-		// The agent refused the input before it touched anything: nothing happened to this item.
+	case errors.As(rerr, &oe) && (oe.Code == agent.CodeInvalid || oe.Code == agent.CodeConflict):
+		// The agent refused before it touched anything (the input, or what its root now
+		// allows): nothing happened to this item.
 		oc.Status, oc.Reason = StatusNotTried, agent.CleanText(oe.Msg, 200)
 	case rerr != nil:
 		// Not about the item (the agent, Docker or the network): the outcome is unknown.
@@ -371,7 +382,8 @@ func (v *View) removeOne(ctx context.Context, in PruneIn, it PruneItem, oc *Prun
 			out.SpaceReclaimed = &b
 		}
 	}
-	if in.Kind == agentops.KindImages && (oc.Status == StatusRemoved || oc.Status == StatusGone) {
+	// Only this server's images have records to mark.
+	if v.server == "" && in.Kind == agentops.KindImages && (oc.Status == StatusRemoved || oc.Status == StatusGone) {
 		// Record it as cleanup does, so a rollback to a deploy of this image shows it is gone.
 		if err := v.HK.MarkRemoved(ctx, it.Ref); err != nil {
 			v.logf("docker.prune: an image was removed but the removal could not be recorded", "err", err.Error())
@@ -420,7 +432,22 @@ func pruneSummary(kind string, o PruneOut) string {
 	if o.Stopped != "" {
 		parts = append(parts, o.Stopped)
 	} else if o.NotTried > 0 {
-		parts = append(parts, fmt.Sprintf("%d not tried (time limit).", o.NotTried))
+		reasons := map[string]bool{}
+		var only string
+		for _, c := range o.Outcomes {
+			if c.Status == StatusNotTried {
+				reasons[c.Reason] = true
+				only = c.Reason
+			}
+		}
+		switch {
+		case len(reasons) > 1:
+			parts = append(parts, fmt.Sprintf("%d not tried, for different reasons (see the list).", o.NotTried))
+		case only == "not tried (time limit)":
+			parts = append(parts, fmt.Sprintf("%d not tried (time limit).", o.NotTried))
+		default:
+			parts = append(parts, fmt.Sprintf("%d not tried: %s.", o.NotTried, only))
+		}
 	}
 	return strings.Join(parts, " ")
 }
@@ -461,13 +488,24 @@ func (v *View) lastPreview(kind string) previewMemo {
 // dropAfterPrune drops the inventory (and its timer), the previews, the volume sizes and the
 // disk-use answer: the page's reload after a prune always reads fresh.
 // DropAfterRemoval is the hook of every other removal (cleanup.run, services.remove_versions).
-func (v *View) DropAfterRemoval() { v.dropAfterPrune() }
+func (v *View) DropAfterRemoval() {
+	v.dropAfterPrune()
+	v.mu.Lock()
+	other := v.other
+	v.mu.Unlock()
+	if other != nil {
+		other.dropAfterPrune()
+	}
+}
 
 func (v *View) dropAfterPrune() {
 	v.Invalidate()
 	v.invalidatePreviews()
 	if v.HK != nil {
 		v.HK.Disk.Invalidate()
+		if v.server != "" {
+			v.HK.DropServerDisk(v.server)
+		}
 	}
 }
 
@@ -484,9 +522,10 @@ func (v *View) auditItems(call actions.Call, in PruneIn, out PruneOut) {
 	defer cancel()
 	body, err := json.Marshal(struct {
 		Kind     string         `json:"kind"`
+		Server   string         `json:"server,omitempty"`
 		Outcomes []PruneOutcome `json:"outcomes"`
 		Stopped  string         `json:"stopped,omitempty"`
-	}{in.Kind, out.Outcomes, out.Stopped})
+	}{in.Kind, v.server, out.Outcomes, out.Stopped})
 	if err != nil {
 		v.logf("docker.prune: the per-item audit rows could not be built", "err", err.Error())
 		return
@@ -516,12 +555,18 @@ func (v *View) logf(msg string, args ...any) {
 // RegisterPrune registers docker.prune.
 func RegisterPrune(r *actions.Registry, v *View) {
 	actions.Register(r, actions.Def[PruneIn, PruneOut]{
-		Name: "docker.prune", Summary: "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes'; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
+		Name: "docker.prune", Summary: "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes', each followed by ' on <server>' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin,
 		Target: pruneTarget,
 		AuditExtra: func(in PruneIn) map[string]any {
-			return map[string]any{"kind": in.Kind, "count": len(in.Items)}
+			return map[string]any{"kind": in.Kind, "count": len(in.Items), "server": in.Server}
 		},
-		Execute: v.prune,
+		Execute: func(ctx context.Context, call actions.Call, in PruneIn) (PruneOut, error) {
+			on, err := v.On(ctx, in.Server)
+			if err != nil {
+				return PruneOut{Kind: in.Kind, Outcomes: []PruneOutcome{}}, err
+			}
+			return on.prune(ctx, call, in)
+		},
 	})
 }

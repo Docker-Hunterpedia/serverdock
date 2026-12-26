@@ -84,6 +84,7 @@ func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoo
 		d.Proxy = applier
 		d.Tunnel = tunnel.New(docker, instance, data, log)
 		d.Guard = guard
+		d.SiteCerts = proxy.OpenSiteCerts(data, log) // plan 0046 D
 	}
 	d.AdoptFolder = folder
 	ops, err := agentops.Handlers(d)

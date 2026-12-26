@@ -13,6 +13,8 @@ import (
 
 // RemoteArgs is what a builder is sent: one build, or the read of one file. Token and the
 // secrets' values are secrets.
+// An agent reads them strictly, so a builder one version older refuses a field it does not
+// know: a new field needs a capability of its own, asked for before a build is placed there.
 type RemoteArgs struct {
 	Repo         string            `json:"repo"`
 	Ref          string            `json:"ref"`
@@ -26,6 +28,8 @@ type RemoteArgs struct {
 	BuildArgs    map[string]string `json:"build_args,omitempty"`
 	BuildSecrets []BuildSecret     `json:"build_secrets,omitempty"`
 	Preview      *Preview          `json:"preview,omitempty"`
+	Method       Method            `json:"method,omitempty"` // "" is the Dockerfile
+	SecretsHash  string            `json:"secrets_hash,omitempty"`
 	// TimeoutS is the panel's limit on the build's time; 0: the builder's default.
 	TimeoutS int `json:"timeout_s,omitempty"`
 	// Read is the path of a file to read; nothing is built.
@@ -37,7 +41,11 @@ func Remote(r Request) (RemoteArgs, error) {
 	if r.Source != nil {
 		return RemoteArgs{}, errors.New("build: an uploaded folder cannot be built on a builder server")
 	}
-	return RemoteArgs{Repo: r.Repo.URL, Ref: r.Ref, Commit: r.Commit, Dockerfile: r.Dockerfile, ContextDir: r.ContextDir, Folder: r.Folder,
+	var hash string
+	if r.Method == MethodRailpack {
+		hash = r.secretsHash()
+	}
+	return RemoteArgs{Method: r.Method, SecretsHash: hash, Repo: r.Repo.URL, Ref: r.Ref, Commit: r.Commit, Dockerfile: r.Dockerfile, ContextDir: r.ContextDir, Folder: r.Folder,
 		Tag: r.Tag, Username: r.Username, Token: r.Token, BuildArgs: r.BuildArgs, BuildSecrets: slices.Clone(r.BuildSecrets), Preview: r.Preview, TimeoutS: r.TimeoutS}, nil
 }
 
@@ -47,7 +55,7 @@ func (a RemoteArgs) Request() (Request, error) {
 	if err != nil {
 		return Request{}, err
 	}
-	r := Request{Repo: repo, Ref: a.Ref, Commit: a.Commit, Dockerfile: a.Dockerfile, ContextDir: a.ContextDir, Folder: a.Folder,
+	r := Request{Method: a.Method, SecretsHash: a.SecretsHash, Repo: repo, Ref: a.Ref, Commit: a.Commit, Dockerfile: a.Dockerfile, ContextDir: a.ContextDir, Folder: a.Folder,
 		Tag: a.Tag, Username: a.Username, Token: a.Token, BuildArgs: a.BuildArgs, BuildSecrets: a.BuildSecrets, Preview: a.Preview, TimeoutS: a.TimeoutS}
 	if err := r.Validate(); err != nil {
 		return Request{}, err

@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
 
 func TestServersConsoleCommands(t *testing.T) {
@@ -46,6 +48,16 @@ func TestServersConsoleCommands(t *testing.T) {
 	}
 	if code, out, _ := run("list"); code != 0 || !strings.Contains(out, "revoked") {
 		t.Fatalf("list after revoke: %s", out)
+	}
+	// While an update is on trial a rollback would bring the server back: said.
+	if code, out, _ := run("revoke", "web-1"); code != 0 || strings.Contains(out, "on trial") {
+		t.Fatalf("no update: %d %s", code, out)
+	}
+	if err := update.Write(data, &update.State{Format: 1, From: "0.1.0", To: "0.2.0", Phase: update.PhaseTrial, Snapshot: "update-snapshot-x.db", StartedAt: time.Now(), JobID: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, e := run("revoke", "web-1"); code != 0 || !strings.Contains(out, "this revoke is undone") {
+		t.Fatalf("on trial: %d %s %s", code, out, e)
 	}
 	if code, _, _ := run("add", "local"); code != 2 {
 		t.Fatal("the reserved name was accepted")

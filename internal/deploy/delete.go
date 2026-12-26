@@ -456,6 +456,28 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	}
 	if exists {
 		notes, ferr := r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)
+		// What a failed move or copy made can still be held for a while by the agent's
+		// helper of the cut transfer: looked for a few times before the delete gives up.
+		_, left, err := madeByMove(ctx, r.cfg.DB.R, p.Service)
+		if err != nil {
+			return fail("the service could not be read")
+		}
+		held := func() bool {
+			return p.DeleteVolumes && slices.ContainsFunc(notes, func(n string) bool { return strings.HasSuffix(n, volumeInUse) })
+		}
+		// ctx no longer ends with the process (above), and a stop must not wait these minutes.
+		var stopping <-chan struct{}
+		if r.cfg.Stopping != nil {
+			stopping = r.cfg.Stopping()
+		}
+		for try := 1; left && ferr == nil && held() && try < leftTries; try++ {
+			select {
+			case <-stopping:
+				return fail("ServerDock is stopping, and a volume that the move made is still in use")
+			case <-time.After(leftWait):
+			}
+			notes, ferr = r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)
+		}
 		out.Volumes = notes
 		if ferr != nil {
 			return fail(ferr.Error())
@@ -465,6 +487,9 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 			return fail("the service could not be read")
 		} else if preview && slices.ContainsFunc(notes, func(n string) bool { return strings.HasSuffix(n, volumeInUse) }) {
 			return fail("a volume of the preview is in use by another container, so its data is still there")
+		} else if left && held() {
+			// The rows stay, so it is tried again when the server is next synced.
+			return fail("a volume that the move made is still in use, so its data is still there")
 		}
 	}
 
@@ -801,6 +826,12 @@ func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) 
 
 const volumeInUse = " kept: in use by another container"
 
+// About two minutes: as long as the agent gives itself to remove the helper of a cut copy.
+var (
+	leftTries = 9
+	leftWait  = 15 * time.Second
+)
+
 // previewService reports whether the service is in a preview's project.
 func previewService(ctx context.Context, q rowQuerier, service int64) (yes bool, err error) {
 	err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN services s ON s.project_id = v.project_id WHERE s.id = ?)`, service).Scan(&yes)
@@ -901,6 +932,33 @@ func (d *svcDeps) deleteResult(ctx context.Context, in DeleteResultIn) (DeleteRe
 	return out, nil
 }
 
+// forgetRows removes a service's rows, touching nothing on its server.
+func forgetRows(ctx context.Context, tx *sql.Tx, service int64) error {
+	if err := dropKeptRecords(ctx, tx, service); err != nil {
+		return err
+	}
+	if err := noteBuiltGone(ctx, tx, service, time.Now()); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, service)
+	return err
+}
+
+// forgotten is what follows the commit of forgetRows. The rows are gone; so are the deploy
+// logs kept for them (the directory is the service's id) and the DNS records.
+func (d *svcDeps) forgotten(ctx context.Context, service int64) {
+	if err := removeLogs(d.LogRoot, service); err != nil && d.Log != nil {
+		d.Log.Warn("a forgotten service's deploy logs could not be removed", "service", service, "err", agent.CleanText(err.Error(), 120))
+	}
+	if d.DNS != nil && d.DNS.DB != nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
+		defer cancel()
+		if _, err := d.DNS.sweep(rctx, ""); err != nil && d.Log != nil {
+			d.Log.Warn("the DNS records of a forgotten service were not deleted yet", "err", agent.CleanText(err.Error(), 120))
+		}
+	}
+}
+
 // forget removes a service on a revoked server from ServerDock: its rows, and its project when it
 // was the last service. Nothing is sent to the server. It is refused for any other state of the
 // server (and for a service on this server), and while a job of the service is queued or running.
@@ -942,13 +1000,7 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 				return err
 			}
 		}
-		if err := dropKeptRecords(ctx, tx, r.id); err != nil {
-			return err
-		}
-		if err := noteBuiltGone(ctx, tx, r.id, time.Now()); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, r.id); err != nil {
+		if err := forgetRows(ctx, tx, r.id); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
@@ -957,17 +1009,7 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 	if err != nil {
 		return DeleteOut{}, err
 	}
-	// The rows are gone; so are the deploy logs kept for them (the directory is the service's id).
-	if err := removeLogs(d.LogRoot, r.id); err != nil && d.Log != nil {
-		d.Log.Warn("a forgotten service's deploy logs could not be removed", "service", r.id, "err", agent.CleanText(err.Error(), 120))
-	}
-	if d.DNS != nil && d.DNS.DB != nil {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
-		defer cancel()
-		if _, err := d.DNS.sweep(rctx, ""); err != nil && d.Log != nil {
-			d.Log.Warn("the DNS records of a forgotten service were not deleted yet", "err", agent.CleanText(err.Error(), 120))
-		}
-	}
+	d.forgotten(ctx, r.id)
 	status := "forgotten: the containers and volumes on the revoked server were not touched"
 	return DeleteOut{Service: target, Status: status + d.recordsLeft(context.WithoutCancel(ctx), names)}, nil
 }

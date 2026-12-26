@@ -609,6 +609,23 @@ func TestBuildArgumentsAndSecretsOfTheFile(t *testing.T) {
 	}
 }
 
+// What a Railpack build cannot take is refused in the file as in the panel.
+func TestRailpackRefusesTheFilesDockerfileSettings(t *testing.T) {
+	g := newGitRig(t)
+	mustExec(t, g.st, `UPDATE git_sources SET method = 'railpack'`)
+	for file, want := range map[string]string{
+		"dockerfile = \"docker/Dockerfile\"": "build.dockerfile: a Railpack build uses no Dockerfile: leave it out",
+		"args = { NODE_ENV = \"x\" }":        "build.args",
+	} {
+		if err := g.build("[build]\n" + file + "\n"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", file, err)
+		}
+	}
+	if g.deploys() != 0 {
+		t.Fatal("queued")
+	}
+}
+
 func TestASwitchChangedWhileQueuingIsNoticed(t *testing.T) {
 	on, moved := "", "ops/app.toml"
 	was := frozen{git: true, configPath: &on}

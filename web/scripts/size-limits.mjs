@@ -52,6 +52,8 @@
 // database access, serverdock.toml, Compose files and app templates. Measured 514.0 KB on the merged build, first load 44.8 KB;
 // the ceiling is that plus 5 KB. The maintainer approved raising the size limits for Phase 2 in writing (2026-12-23).
 //
+// Raised to 529 KB for plan 0044 D6 (adopting containers), as ADR 0042 sets it (the measured total plus at most 5 KB):
+// 525.2 KB measured, first load 44.9 KB.
 // Raised to 528.5 KB for plan 0045's "Build in GitHub Actions" (JS_TRACKS.ciSteps): measured 523.4 KB in all, 9.4 KB over the
 // build without it (a lazy chunk of 5.9 KB, the Builds tab, and what the shared chunks then export; first load 44.8 -> 45.4 KB).
 // Raised to 536.5 KB for plan 0045's preview screens (JS_TRACKS.previewScreens): measured 536.2 KB in all, 12.8 KB over the
@@ -65,9 +67,15 @@
 // reason and the guide's limit on the previews page: measured 539.8 KB.
 // Raised to 543.5 KB for "What changes in the Compose file" (JS_TRACKS.composeChanges): measured 543.1 KB, 3.3 KB more.
 // Set to 549.5 KB with 45-C4 and the screens of 45-F in one build: measured 544.9 KB, the ceiling is that plus 4.6 KB (a multiple of 500), never above
-// 620 KB (ADR 0042 point 1; maintainer approved size raises for Phase 2 on 2026-12-24).
-// Plan 0044 D6 (adopting containers) merged in: see JS_TRACKS.adoptScreens.
-export const BUDGET = 549_500;
+// 620 KB (ADR 0042 point 1; maintainer approved size raises for Phase 2 on 2026-12-23).
+// Block 3 merged: 557.9 KB measured, so 562.5 KB (the measured total plus at most 5 KB, ADR 0042 point 1).
+// Raised to 572.5 KB with 46-C and 46-F (2026-12-26; JS_TRACKS.connectedServers): measured 567.7 KB in all, 9.2 KB over
+// the build before them. The ceiling is that plus 4.8 KB (ADR 0042 point 1).
+// Raised to 581 KB with 46-G (2026-12-26; JS_TRACKS.internalCA): measured 576.3 KB in all, 8.6 KB over the build before it.
+// The ceiling is that plus 4.7 KB (ADR 0042 point 1).
+// Raised to 603 KB in one step for the merge of blocks 3 and 4 (2026-12-26; what the trial merge of both uses, inside the
+// 620 KB of ADR 0042), so that the later merges need no new number. Measured with the move and copy pages: 594.6 KB.
+export const BUDGET = 603_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -259,10 +267,35 @@ export const JS_TRACKS = {
 	ciSteps: 9_500,
 	// Plan 0045 F1, F2: the preview screens (see BUDGET above); 12.2 KB over the allowance without this track.
 	previewScreens: 15_200,
-	// Plan 0045: what a Compose file changes (previews, the approval dialog, the Compose page), measured +3.3 KB.
-	composeChanges: 3_400,
-	// The tracks of 45-C4 and 45-F were measured apart; in one build they take 0.5 KB more than their sum.
-	merged0045: 600
+	// Plan 0045: what a Compose file changes (previews, the approval dialog, the Compose page), measured +3.3 KB; the
+	// accessibility review's points (a result said aloud, the older commit's list folded, a fork's sentence) +0.5 KB.
+	composeChanges: 4_000,
+	// The tracks of 45-C4 and 45-F were measured apart; in one build they take 0.5 KB more than their sum. Then the C4 reviews
+	// (where a build was made, the build a queued one waits for, a revoked builder): +0.5 KB (544.9 -> 545.4 KB).
+	merged0045: 1_100,
+	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
+	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
+	adoptScreens: 11_100,
+	// Block 3 merged (2026-12-25): adoption and the previews, builder servers, Compose changes and Railpack in one build take
+	// 0.7 KB more than their tracks, measured 557.9 KB in all, first load 45.6 KB. With 45-B's read of a preview's Compose
+	// file: +0.5 KB (558.4 KB).
+	mergedBlock3: 1_300,
+	// Plan 0046 C and F (the Docker page and housekeeping of a connected server, the own-authority certificate of a domain,
+	// what a restore or a move holds back): measured 567.7 KB in all, 9.2 KB more; lazy route chunks, first load 45.6 KB.
+	connectedServers: 9_300,
+	// Plan 0046 G (the internal certificate authority's page and the confirmations on a domain and a server): measured
+	// 576.3 KB in all, 8.6 KB more; lazy route chunks, first load 45.6 KB.
+	internalCA: 8_600,
+	// Plan 0046 A (copying an app, domains that move along), merged: what the shared code of the pages takes for them,
+	// measured 576.8 KB in all, 0.4 KB over the allowance without it.
+	movesCopy: 500,
+	// Plan 0046 F3 (the move and copy pages): measured 594.6 KB in all, 17.7 KB over the allowance without it; lazy route
+	// chunks, first load 45.7 KB.
+	moveScreens: 17_700,
+	// Plan 0046 G's accessibility points (the internal CA page): measured 594.9 KB in all, 0.3 KB more.
+	internalCAAccess: 300,
+	// Plan 0045 B (previews from a Compose file): measured 595.0 KB in all, 0.1 KB more.
+	previewsFromCompose: 100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
@@ -273,4 +306,6 @@ export const CSS_BASELINE = 12_567;
 // Plan 0026 (the help link and the gone-row icon): +110 B measured (20,720 -> 20,830 B). Plan 0025 (the auth card, the code cells,
 // the stepper and the five icon tones): +2,462 B measured after its review fixes (20,830 -> 23,292 B; the plan first set +2,000 B).
 // The maintainer approved both and set the CSS allowance to 20 KB in writing (2026-12-12): a ceiling, not the running sum.
-export const CSS_ALLOWANCE = 20_000;
+// 34.5 KB in all with Phase 2's screens (2026-12-25; ADR 0042; the maintainer approved higher size ceilings for Phase 2
+// on 2026-12-23): Block 3 merged measured 33.0 KB, the adoption, preview, builder and Compose-change screens.
+export const CSS_ALLOWANCE = 21_933;

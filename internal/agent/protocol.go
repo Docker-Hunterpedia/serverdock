@@ -69,7 +69,7 @@ const (
 	OpTaskCreate = "task_create"
 	OpTaskBegin  = "task_begin"
 	// Plan 0011 (M8): disk cleanup and the "update available" digest check. Local-only, but
-	// image_list and image_remove are EnrolledOK (plan 0046 C).
+	// image_remove is EnrolledOK (plan 0046 C).
 	OpImageList         = "image_list"
 	OpImageRemove       = "image_remove"
 	OpImageDistribution = "image_distribution"
@@ -269,9 +269,9 @@ var opSpecs = []OpSpec{
 	{Name: OpRestoreTestCheck, Timeout: BackupOpTimeout},
 	{Name: OpRestoreTestEnd, Timeout: 5 * time.Minute},
 	// Plan 0011 (M8): removal changes Docker state, and the list and the digest check read it
-	// widely. The seven ops of plan 0046 C are EnrolledOK: the enrolled agent itself limits
+	// widely. The removal and inventory ops of plan 0046 C are EnrolledOK: the enrolled agent itself limits
 	// them by the mode its root set (agentops/dockermode.go). The digest check stays local.
-	{Name: OpImageList, EnrolledOK: true, MaxResult: 1 << 20, Timeout: shortOpTimeout},
+	{Name: OpImageList, MaxResult: 1 << 20, Timeout: shortOpTimeout},
 	{Name: OpImageRemove, EnrolledOK: true, Timeout: shortOpTimeout},
 	{Name: OpImageDistribution, Timeout: shortOpTimeout},
 	// Plan 0019 D8: at most 2,000 images at about 200 bytes each plus fixed aggregates fit

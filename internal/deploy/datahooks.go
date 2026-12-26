@@ -71,6 +71,9 @@ type DataHooks struct {
 	CheckClone func(ctx context.Context, project int64) error
 	// Resynced runs after a resync of this server.
 	Resynced func(ctx context.Context)
+	// MoveSettle runs after a job that worked for a move, once both apps were resynced: the
+	// DNS records of the moved names (plan 0046).
+	MoveSettle func(ctx context.Context)
 	// VolumeVersion is the version of the data in a database's volume, "" when it cannot be
 	// told (backup.Deps.VolumeVersion). containerImage is that of the container using it.
 	VolumeVersion func(ctx context.Context, service int64, volume, containerImage string) (string, error)
@@ -79,9 +82,19 @@ type DataHooks struct {
 	MayRun func(ctx context.Context, q jobs.RowQuerier, service, job int64) error
 	// MoveTransfer is the transfer stage of a deploy with Snapshot.Move (plan 0046): the image
 	// is there and the new version not yet started. Its context has the job's limit. release,
-	// when not nil, is called when the deploy ends, on every way out. A deploy of a move is
+	// when not nil, is called when the step that goes live returns, on every way out: after a
+	// failure that is before the candidate is removed (mayrun.go still holds the old app back). A deploy of a move is
 	// refused without MoveTransfer and MoveCommit.
 	MoveTransfer func(ctx context.Context, d DataDeploy) (release func(), err error)
+	// MoveRoom asks the two servers of a move for the size of the app's volumes and the free
+	// space on the target. moves.plan says it cannot be read without it.
+	MoveRoom func(ctx context.Context, service int64, from, to string) MoveRoom
+	// MoveEngines names the database engines that the image of a deploy says it carries,
+	// asked of the server from ("": this one), as adoption asks it (plan 0046 A8).
+	MoveEngines func(ctx context.Context, deploy int64, from string) []string
+	// Copies says that MoveTransfer and MoveCommit also run a copy (app_moves.mode), which
+	// stops and switches nothing. Without it moves.copy is refused.
+	Copies bool
 	// MoveCheck is the first thing such a deploy does, before anything is sent to a server:
 	// each server it will be given to is still the machine that was confirmed. back says
 	// the deploy is the way back.

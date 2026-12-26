@@ -93,7 +93,10 @@
 			return;
 		}
 	}
+	/** The page shows another project, or is gone: a late answer says and moves nothing. */
+	let gone = false;
 	onDestroy(() => {
+		gone = true;
 		secret = null;
 	});
 
@@ -170,14 +173,19 @@
 		if (busy) return;
 		busy = true;
 		say(saying);
+		const from = document.activeElement as HTMLElement | null;
 		try {
 			await fn();
 		} catch (e) {
+			if (gone) return;
 			const at = e instanceof ApiError ? refusedField(e.message) : undefined;
 			if (at) errors = { [at.id]: at.message };
 			await failure(e, 'Nothing was saved.', at);
 		} finally {
 			busy = false;
+			// Enter in a field: the field was inert while busy and lost the focus.
+			await tick();
+			if (!gone && (!document.activeElement || document.activeElement === document.body)) from?.focus();
 		}
 	}
 
@@ -218,12 +226,14 @@
 		await run('Saving the preview settings…', async () => {
 			const body = input();
 			const out = await withStepUp(() => runAction<PreviewSettingsSaved>('previews.settings_set', body), `to save the preview settings of ${settings.project}`, 'Save settings');
+			if (gone) return;
 			loginPassword = '';
 			variables = rows(out);
 			[maxOpen, maxAge, memory, cpus] = [out.max_open, out.max_age_days, out.memory_mb, out.cpus_milli].map(String);
 			// The secret first: it is answered once, and the reload after it may fail.
 			if (out.hook_secret) await show(out.hook_secret);
 			await saved();
+			if (gone) return;
 			say(out.enabled ? 'Saved. Previews are on.' : 'Saved. Previews are off.');
 			// A failed reload moves the focus to its message; the secret is what has to be acted on.
 			if (out.hook_secret) await focus('pv-secret-h');
@@ -233,8 +243,10 @@
 	async function switchOff() {
 		await run('Switching previews off…', async () => {
 			await withStepUp(() => runAction('previews.settings_set', { project: settings.project, enabled: false }), `to switch previews of ${settings.project} off`, 'Switch off');
+			if (gone) return;
 			enabled = false;
 			await saved();
+			if (gone) return;
 			// The button is gone.
 			await focus('c-pv-settings-title');
 			say('Previews are off. Open previews run until close or age.');
@@ -251,6 +263,7 @@
 		if (!ok) return say('Cancelled. The secret was not replaced.');
 		await run('Replacing the secret…', async () => {
 			const out = await withStepUp(() => runAction<HookReset>('previews.hook_reset', { project: settings.project }), 'to replace the webhook secret', 'Replace secret');
+			if (gone) return;
 			say('Secret replaced. It is shown once: save it now.');
 			await show(out.secret);
 		});
@@ -294,6 +307,8 @@
 	{/if}
 
 	<form onsubmit={save} novalidate>
+		<!-- Inert while busy: the answer refills fields, and would take what was typed meanwhile. -->
+		<div inert={busy}>
 		<p><label class="chk"><input type="checkbox" bind:checked={enabled} /> Previews are on</label></p>
 
 		<fieldset>
@@ -324,7 +339,7 @@
 					</div>
 				{/each}
 			{/if}
-			<Field id="pv-compose" label="Compose file (optional)" hint="Its path in the repository. Empty: the project's services as they are. Previews cannot be made from this file yet: with a path here, only the comparison works and new commits are not deployed." error={errors['pv-compose']} bind:value={composePath} />
+			<Field id="pv-compose" label="Compose file (optional)" hint="Its path in the repository. Empty: the project's services as they are." error={errors['pv-compose']} bind:value={composePath} />
 		</fieldset>
 
 		<fieldset>
@@ -419,6 +434,8 @@
 			<Field id="pv-password" label="Password" type="password" noManager hint={settings.login_user ? 'Leave empty to keep the stored one.' : undefined} error={errors['pv-password']} bind:value={loginPassword} />
 			{#if unprotected}<p data-testid="preview-open"><StatusIcon name="warn" /> Without a login, previews are open to everyone who knows the address. On a public repository the status on the commit links to the preview, so anyone can open it.</p>{/if}
 		</fieldset>
+
+		</div>
 
 		<div class="actions">
 			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save settings</button>

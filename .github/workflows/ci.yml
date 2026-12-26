@@ -219,7 +219,7 @@ jobs:
   # Playwright + axe against the real binary (-tags spa) on high ports with a temp
   # data directory: the A5 projects (desktop, phone, 320 px, 200% zoom, dark,
   # reduced motion, forced colours, WebKit). Zero axe violations, no CSP violations.
-  # Three jobs: the UI projects in three shards (no Docker needed), the real-Docker
+  # Three jobs: the UI projects in six shards (no Docker needed), the real-Docker
   # flows apart (a Docker network or container appearing changes the host's network
   # interfaces, and Chromium aborts every other test's in-flight requests when that
   # happens: net::ERR_NETWORK_CHANGED), and one small job that reads every report so
@@ -228,14 +228,12 @@ jobs:
     needs: web
     runs-on: ubuntu-latest
     timeout-minutes: 60 # the browser install can take 20+ min when the runner's apt mirror is slow (seen on
-    # 2026-12-02 and 2026-12-10). With three shards a shard grew to 22-24 min of tests (about 1250 each after the
-    # phase 1 specs), and a slow install then hit the old 40-min ceiling mid-run (PR #63). With the phase 2 specs a
-    # shard of four is about 27 min again (PR #77: an 18-min install plus 26.7 min of tests, every one passed, was
-    # cut off at 45), so 60 leaves room for that plus a slow install.
+    # 2026-12-02 and 2026-12-10, and 18 min in PR #77). With four shards a shard took 36 to 51 min (2026-12-24 and
+    # 2026-12-25), and more specs keep coming, so there are six: about 25 to 35 min each, by that arithmetic.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -268,10 +266,10 @@ jobs:
           printf '%s\n' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' 'Acquire::Retries "3";' | sudo tee /etc/apt/apt.conf.d/99-ci-timeouts >/dev/null
           npx playwright install --with-deps chromium webkit firefox
         working-directory: web
-      - name: playwright (UI projects, one shard of 4)
+      - name: playwright (UI projects, one shard of 6)
         env:
           SHARD: ${{ matrix.shard }}
-        run: E2E_SET=ui E2E_REPORT="ui-$SHARD" npx playwright test --shard="$SHARD/4"
+        run: E2E_SET=ui E2E_REPORT="ui-$SHARD" npx playwright test --shard="$SHARD/6"
         working-directory: web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -768,20 +766,18 @@ jobs:
         run: |
           set -euo pipefail
           docker pull -q alpine
-          sudo chmod 1777 /srv # the tests make the old app's folders there, as this user
+          sudo chown "$(id -un)" /srv # the tests make the old app's folders there; ServerDock refuses one that every user can write to
           go test -tags integration -count=1 -timeout 30m -v -run '^TestIntegrationAdopt(EndToEnd|AfterAStateRestore|KeepsTheOnlyCopy)$' ./cmd/serverdock 2>&1 | grep -v '^ *{' | tee adopt-e2e.log
           .github/scripts/pass-check.sh adopt-e2e.log TestIntegrationAdoptEndToEnd TestIntegrationAdoptAfterAStateRestore TestIntegrationAdoptKeepsTheOnlyCopy
 
-  # Docker integration tests (-tags integration): the real Docker on the runner
-  # and a local registry:2 on loopback, with the test app image built from
-  # internal/agent/dockerapi/testdata/app and pushed to it. Runs when `changes`
-  # says code changed (the bench decision, and go), so a docs-only, web-only or
-  # site/-only PR skips it; a skipped job is not a failure. Not needed by the bench jobs.
-  integration:
+  # The Docker integration tests of the packages (the real Docker on the runner and a local registry:2); the
+  # real-program suites are in `integration` below. One job until the two together came near its limit
+  # (41 to 56 of 65 minutes, 2026-12-25).
+  integration-packages:
     needs: [changes]
     if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 65 # it took 38 before the volume, worker and backup tests; each go test has its own limit
+    timeout-minutes: 55 # about 30 min with the Railpack step (2026-12-25); each go test has its own limit
     permissions:
       contents: read
     env:
@@ -789,8 +785,6 @@ jobs:
       REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
       SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
       SD_IPV6_REQUIRED: "1" # plan 0043 E: a runner without IPv6 fails these tests, never skips them
-      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
-      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -831,6 +825,14 @@ jobs:
           # A cancelled Git build ends in the builder too; its repository is served by the test (testhooks).
           go test -race -tags integration,testhooks -count=1 -timeout 10m -v -run '^TestReal(CancelledGitBuildStops|PreviewCachesAndSource|PreviewBuildsOnlyItsRefsCommit)$' ./internal/build 2>&1 | grep -v '^{' | tee -a uploads-share.log
           .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds TestRealCancelledGitBuildStops TestRealPreviewCachesAndSource TestRealPreviewBuildsOnlyItsRefsCommit
+      - name: go test -race -tags integration, Railpack on the real BuildKit
+        # Plan 0045, 45-D: the pinned frontend and base images, from ghcr.io. About 500 MB are downloaded.
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          go test -race -tags integration,testhooks -count=1 -timeout 20m -v -run '^TestRealRailpackNodeAndStatic$' ./internal/build 2>&1 | grep -v '^{' | tee railpack.log
+          .github/scripts/pass-check.sh railpack.log TestRealRailpackNodeAndStatic
       - name: go test -race -tags integration, internal/deploy
         # Also TestRealDeployFromAConfigFile (plan 0044): a deploy from serverdock.toml on the real
         # BuildKit, with the profile loaded above.
@@ -840,7 +842,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           set -euo pipefail
-          sudo chmod 1777 /srv # the tests make the old app's folders there, as this user
+          sudo chown "$(id -un)" /srv # the tests make the old app's folders there; ServerDock refuses one that every user can write to
           go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationAdopt' ./internal/adopt 2>&1 | grep -v '^{' | tee adopt.log
           .github/scripts/pass-check.sh adopt.log TestIntegrationAdoptPlan TestIntegrationAdoptRead TestIntegrationAdoptRunAndKills
       - name: app network isolation over IPv6, checked to have run (plan 0043)
@@ -874,6 +876,55 @@ jobs:
             go test -race -tags integration -count=1 -timeout 5m -v -run '^TestIntegrationAppNetworkIPv6Isolation$' ./internal/agentops 2>&1 | grep -v '^{' | tee ipv6-27.log
           .github/scripts/pass-check.sh ipv6-27.log TestIntegrationAppNetworkIPv6Isolation
           docker rm -f -v sd-dind27 >/dev/null
+      - name: registry log on failure
+        if: failure()
+        run: docker logs sd-registry || true
+
+  # The integration suites of the real program (-tags integration): the real Docker on the runner
+  # and a local registry:2 on loopback, with the test app image built from
+  # internal/agent/dockerapi/testdata/app and pushed to it. Runs when `changes`
+  # says code changed (the bench decision, and go), so a docs-only, web-only or
+  # site/-only PR skips it; a skipped job is not a failure. Not needed by the bench jobs.
+  integration:
+    needs: [changes]
+    if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 65 # the packages' tests are in integration-packages; each go test has its own limit
+    permissions:
+      contents: read
+    env:
+      # registry:2, pinned by digest (the multi-arch index).
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      SD_IPV6_REQUIRED: "1" # plan 0043 E: a runner without IPv6 fails these tests, never skips them
+      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
+      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: start a local registry on 127.0.0.1:5000
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && exit 0
+            sleep 1
+          done
+          echo "registry did not start"; docker logs sd-registry; exit 1
+      - name: build and push the test app image
+        run: |
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: load the BuildKit AppArmor profile (what serverdock install does on Ubuntu 23.10 and later)
+        # The runners restrict unprivileged user namespaces; rootless BuildKit needs this profile (ADR 0021).
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo install -m 0644 internal/build/apparmor/serverdock-buildkit /etc/apparmor.d/serverdock-buildkit
+            sudo apparmor_parser -r /etc/apparmor.d/serverdock-buildkit
+          fi
       # TestKillNinePublicPorts runs a real Postgres: pinned, as in integration-db.
       - name: pull the pinned Postgres image
         if: ${{ !cancelled() }}
@@ -994,6 +1045,20 @@ jobs:
           path: renewal.log
           if-no-files-found: ignore
           retention-days: 14
+      - name: an own certificate on an enrolled server (plan 0046)
+        if: ${{ !cancelled() }}
+        # The same prerequisites as the M10b tests, and the same rule: a test that is skipped fails the job.
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+        run: |
+          go test -race -tags integration -count=1 -timeout 10m -v -run '^TestIntegrationRemoteOwnCertificate$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee owncert.log
+          status="${PIPESTATUS[0]}"
+          .github/scripts/pass-check.sh owncert.log TestIntegrationRemoteOwnCertificate
+          exit "$status"
       - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
         if: ${{ !cancelled() }}
         # Last, and alone: it restarts the daemon (and so stops the registry).
@@ -1129,9 +1194,9 @@ jobs:
   # the maintainer requires; this one is NEVER required. `continue-on-error` keeps a red RC
   # from failing the workflow run: at each release the maintainer reads this job's summary,
   # and the RC must be green or have a written note naming the Docker bug (CONTRIBUTING.md,
-  # "Release checklist"). It runs on the nightly schedule, on release branches (a push to
-  # release/** or a PR into one), and on PRs that change internal/agent/dockerapi,
-  # internal/agentops or this workflow (.github/scripts/docker-rc-needed.sh decides).
+  # "Release checklist"). It runs on the nightly schedule, on a push to release/** and when asked
+  # for (a manual run, or the label ci:full), never for a pull request by its changes
+  # (.github/scripts/docker-rc-needed.sh decides).
   # KEEP THE STEPS FROM "start a local registry" ON IN STEP WITH `integration` ABOVE (the M10b steps too).
   # One exception (plan 0046 E6): "the certificate renewal and re-key tests" and the upload of its log run
   # in `integration` only; they test ServerDock's own programs, not the Docker Engine.

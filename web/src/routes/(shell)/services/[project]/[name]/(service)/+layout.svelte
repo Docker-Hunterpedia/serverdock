@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { builtHere, NO_BUILD } from '../../../../../../lib/versions';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
-	import { afterNavigate, beforeNavigate } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { bar } from '../../../../../../lib/bar.svelte';
@@ -13,6 +13,7 @@
 	import { previewNumber } from '../../../../../../lib/previews';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
+	import RestoreHold from '../../../../../../lib/RestoreHold.svelte';
 	import { partlyBack, summary } from '../../../../../../lib/processes';
 	import { ApiError, Cancelled, runAction, withStepUp } from '../../../../../../lib/api';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
@@ -21,6 +22,7 @@
 		DATABASE_UNCHECKED,
 		SEC6_DOCS_URL,
 		breakable,
+		isKept,
 		appAddress,
 		healthText,
 		mutationMessage,
@@ -47,6 +49,7 @@
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
+	let restoreHold: RestoreHold | undefined = $state();
 	ctx.focusAlert = () => alerts?.focus();
 	ctx.redeploy = () => void redeploy();
 	// Loaded when another service is opened and by Refresh; no polling. Moving between
@@ -77,6 +80,7 @@
 	beforeNavigate(() => {
 		confirmDialog?.close();
 		formDialog?.close();
+		restoreHold?.close();
 	});
 	// Moving between the sub-pages puts focus on the new section's heading (and #port on the port section).
 	afterNavigate(async (nav) => {
@@ -113,6 +117,14 @@
 		};
 	});
 	const live = $derived(ctx.live);
+	// Moved to another server (plan 0046): nothing is deployed or restarted here.
+	const moved = $derived(svc?.state === 'moved');
+	async function heldDone(message: string) {
+		await ctx.load(false);
+		ctx.say(message);
+		await tick();
+		alerts?.focusStatus();
+	}
 	const pending = $derived(pendingText(svc?.pending_changes));
 	// One list for the tabs, the title and the current mark: the last part of the route id names the section.
 	const SECTIONS = [
@@ -127,13 +139,26 @@
 		['builds', 'Builds'],
 		['settings', 'Settings']
 	];
+	// An app that is only kept has its history and Delete; the other tabs are not there.
+	const KEPT_TABS = ['', 'deploys', 'settings'];
 	// Settings holds nothing a member may use.
 	// A static site has no output to follow; only one built from an image can have commands around a deploy.
-	const sections = $derived(SECTIONS.filter(([key]) => (key !== 'settings' || isAdmin()) && !(svc?.static && (key === 'logs' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
+	const sections = $derived(SECTIONS.filter(([key]) => (!kept || KEPT_TABS.includes(key)) && (key !== 'settings' || isAdmin()) && !(svc?.static && (key === 'logs' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
 	/** A member beside a folder of the server: only Redeploy and Restart (plan 0039). */
 	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 	const section = $derived(page.route.id?.split('/(service)')[1]?.slice(1) ?? '');
 	const sectionTitle = $derived(SECTIONS.find(([k]) => k === section)?.[1] ?? 'General');
+	const kept = $derived(isKept(svc));
+	const goneHere = $derived(kept && !KEPT_TABS.includes(section));
+	$effect(() => {
+		if (goneHere && svc) void goto(servicePath(svc), { replace: true, state: { gone: sectionTitle } });
+	});
+	/** The name of the page that was asked for and is not there. */
+	const gone = $derived(!section && kept ? (page.state as { gone?: string }).gone : undefined);
+	let goneNote: HTMLElement | undefined = $state();
+	$effect(() => {
+		if (gone) void tick().then(() => goneNote?.focus());
+	});
 	const noLive = 'The service has no live version yet. Deploy it first.';
 	// A service on another server: while its server is not connected, deploys and changes are refused. The reason is visible text.
 	const remote = $derived(!!svc && !!svc.server && svc.server !== 'local');
@@ -352,11 +377,13 @@
 				void ctx.load(true);
 				ctx.extraRefresh?.();
 			}} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
-			{#if !svc?.static}
+			{#if !svc?.static && !ctx.noStart}
 				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : restart())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Restart</button>
 			{/if}
-			<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
-			{#if !folder}
+			{#if !ctx.noStart}
+				<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : !live ? ctx.alert(noLive) : redeploy())} aria-disabled={!svc || ctx.busy || !live || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : svc && !live ? 'no-live' : undefined}>Redeploy</button>
+			{/if}
+			{#if !folder && !ctx.noStart}
 				<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}>Deploy</button>
 			{/if}
 		</div>
@@ -370,7 +397,9 @@
 		</div>
 	{/if}
 	{#if folder}<p class="hint" data-testid="folder-reason">{FOLDER_REASON}</p>{/if}
-	{#if svc && !live}<p id="no-live" class="hint">{svc.static ? 'Redeploy needs' : 'Redeploy and Restart need'} a live version. {noLive}</p>{/if}
+	{#if moved}<p class="banner" data-testid="moved"><StatusIcon name="info" /> This app was moved to another server, so it cannot be deployed or restarted here. {remote ? svc?.server : 'This server'} keeps its data, variables and files.</p>{/if}
+	{#if svc?.move_left}<p class="banner" data-testid="move-left"><StatusIcon name="info" /> This app is {svc.move_left}.</p>{/if}
+	{#if svc && !live && !ctx.noStart}<p id="no-live" class="hint">{svc.static ? 'Redeploy needs' : 'Redeploy and Restart need'} a live version. {noLive}</p>{/if}
 
 	<Alerts error={ctx.error} links={ctx.links} status={ctx.status} bind:this={alerts} />
 
@@ -386,13 +415,18 @@
 			<p class="note" data-testid="status-unknown"><span aria-hidden="true">◌</span> Status unknown: could not load this service again. What is shown below may be out of date. Use Refresh to try again.</p>
 		{/if}
 		{#if !ctx.loadError}
+		{#if svc.restore_held}<RestoreHold bind:this={restoreHold} refs={[svc.service]} done={heldDone} failed={(e) => ctx.fail(e)} />{/if}
+		{#if svc.restore_held && svc.move_id && isAdmin()}<p><a href="/moves/{svc.move_id}">See the move of this app</a></p>{/if}
 		{#if svc.database_open}
 			<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
 		{:else if svc.database_unchecked}
 			<div class="banner" data-testid="database-unchecked"><p><StatusIcon name="warn" /> {DATABASE_UNCHECKED}</p></div>
 		{/if}
+		{#if svc.refused_push}
+			<div class="banner" data-testid="refused-push"><p><StatusIcon name="warn" /> A push from {absolute(svc.refused_push.at)} was not deployed{#if svc.refused_push.commit}{' '}(commit <code>{svc.refused_push.commit.slice(0, 7)}</code>){/if}{#if svc.refused_push.reason === 'held'}{' '}because the app was waiting after a restore of the server{:else if svc.refused_push.reason === 'moved'}{' '}because the app was being moved{/if}.{#if String(svc.state) !== 'moved'}{#if !svc.git}{' '}{svc.refused_push.reason === 'held' ? 'Redeploy the app first if it still waits, then run the CI job again to deploy it.' : 'Run the CI job again to deploy it.'}{:else if !folder}{' '}<button type="button" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={ctx.busy || refusal ? 'true' : undefined}>Deploy<span class="sr"> what was pushed</span></button>{/if}{/if}</p></div>
+		{/if}
 		{#if svc.needs_attention === 'site_files_missing'}
-			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> The site’s files are missing. ServerDock tries to publish them again by itself. <button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy the site</button></p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> The site’s files are missing. ServerDock tries to publish them again by itself. {#if !ctx.noStart}<button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy the site</button>{/if}</p></div>
 		{/if}
 		{#if svc.restart}
 			<p class="banner" data-testid="restart-progress"><StatusIcon name="info" /> Restarting one container at a time: container {svc.restart.container} of {svc.restart.of}. Use Refresh to see how far it is.</p>
@@ -419,11 +453,13 @@
 			</ul>
 		</nav>
 
-		{#if svc.maintenance}<p class="banner" data-testid="maintenance-on"><StatusIcon name="warn" /> The maintenance page is on: visitors see it instead of the app. <a href="{servicePath(svc)}/domains#maint-title">Change it</a></p>{/if}
+		{#if gone}<p class="banner" tabindex="-1" bind:this={goneNote} data-subpage data-testid="kept-gone"><StatusIcon name="info" /> The {gone} page is not there for this app: {moved ? 'it was moved to another server' : 'a move that failed left it behind'}, so only its deploy history{isAdmin() ? ' and Delete are' : ' is'} left.</p>{/if}
+
+		{#if svc.maintenance && !kept}<p class="banner" data-testid="maintenance-on"><StatusIcon name="warn" /> The maintenance page is on: visitors see it instead of the app. <a href="{servicePath(svc)}/domains#maint-title">Change it</a></p>{/if}
 
 		<!-- On every tab: Environment and Settings are where a change is saved. -->
-		{#if pending}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
+		{#if pending && !kept}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 
-		{@render children()}
+		{#if !goneHere}{@render children()}{/if}
 	{/if}
 {/if}

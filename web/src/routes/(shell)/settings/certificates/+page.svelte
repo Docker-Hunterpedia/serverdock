@@ -6,6 +6,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import CertDialog from '../../../../lib/CertDialog.svelte';
+	import InternalCA from '../../../../lib/InternalCA.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
@@ -17,7 +18,6 @@
 	let certs: Cert[] | undefined = $state();
 	let error: string | null = $state(null);
 	let status = $state('');
-	let alerts: Alerts | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 	let add: CertDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
@@ -53,10 +53,20 @@
 		await load();
 	}
 	const shown = (c: Cert) => c.covers.slice(0, 3);
+
+	// The internal CA's section is below the stored certificates, so what waits there is said up here.
+	let caWaits = $state(false);
+	function toCA(e: MouseEvent) {
+		e.preventDefault();
+		document.getElementById('ica-title')?.focus();
+	}
 </script>
 
 <SettingsSection section="Certificates" description="Certificates you upload yourself. A domain can use any certificate whose names cover it. Let's Encrypt certificates are made and renewed on each domain, so they aren't listed here." />
-<Alerts {error} {status} bind:this={alerts} />
+<Alerts {error} {status} />
+{#if caWaits}
+	<p class="strip"><StatusIcon name="warn" /> <a href="#ica-title" onclick={toCA}>The internal CA waits for your confirmation.</a></p>
+{/if}
 <StepUpDialog bind:this={stepUp} />
 <CertDialog bind:this={add} onsaved={saved} onsignedout={signedOut} />
 
@@ -106,6 +116,7 @@
 		</ResponsiveTable>
 	{/if}
 {/if}
+<InternalCA {signedOut} bind:waiting={caWaits} />
 
 <style>
 	.toolbar {

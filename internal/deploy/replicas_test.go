@@ -775,3 +775,51 @@ func TestServerArch(t *testing.T) {
 		}
 	}
 }
+
+// The check refuses only what this server has never run: 32-bit images beside 64-bit ones, a
+// version that was live before, and an app that already runs through emulation go on.
+func TestTheProcessorCheckLetsWhatRunsGoOnRunning(t *testing.T) {
+	g := newRRig(t)
+	g.liveFour(g.svc)
+	g.start(false)
+	deploy := func() *drow {
+		t.Helper()
+		d, job := g.deploy(g.svc, web3, stopFirstSnap)
+		g.wait(job)
+		r := g.row(d)
+		return &r
+	}
+	detail := func() (s string) {
+		if err := g.st.R.QueryRow(`SELECT ifnull(detail, '') FROM deploy_stages WHERE stage = ? AND deploy_id = (SELECT max(id) FROM deploys)`, StageCheck).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	for image, server := range map[string]string{"386": "amd64", "arm": "arm64"} {
+		if !runsBeside(image, server) || runsBeside(server, image) {
+			t.Errorf("%s on %s", image, server)
+		}
+	}
+	// A 32-bit image that never ran here: the 64-bit processor runs it itself.
+	narrow := map[string]string{"amd64": "386", "arm64": "arm"}[runtime.GOARCH]
+	mustExec(t, g.st, `UPDATE deploys SET image_id = 'sha256:old' WHERE service_id = ?`, g.svc)
+	g.ops.archs = map[string]string{testImageID: narrow, "sha256:old": runtime.GOARCH}
+	if r := deploy(); r.code != "" {
+		t.Fatalf("%s on %s: %+v %q", narrow, runtime.GOARCH, r, detail())
+	}
+	// The live version's image is for this processor too.
+	g.ops.arch = "mips64"
+	mustExec(t, g.st, `UPDATE deploys SET image_id = 'sha256:old' WHERE id = (SELECT active_deploy_id FROM services WHERE id = ?)`, g.svc)
+	g.ops.archs = map[string]string{"sha256:old": "mips64"}
+	if r := deploy(); r.code != "" || !strings.Contains(detail(), "only through emulation") {
+		t.Fatalf("as the live version: %+v %q", r, detail())
+	}
+	// This very image ran here before, though the live one is another.
+	g.ops.archs = map[string]string{testImageID: "mips64"}
+	g.ops.arch = runtime.GOARCH
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = (SELECT min(id) FROM deploys WHERE service_id = ?1) WHERE id = ?1`, g.svc)
+	mustExec(t, g.st, `UPDATE deploys SET image_id = 'sha256:old' WHERE id = (SELECT active_deploy_id FROM services WHERE id = ?)`, g.svc)
+	if r := deploy(); r.code != "" {
+		t.Fatalf("a version of before: %+v", r)
+	}
+}

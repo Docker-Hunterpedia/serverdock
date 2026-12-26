@@ -4,7 +4,7 @@
 	// One server (plan 0031 D12): its status and facts, what needs attention, the projects and services on it, and the actions:
 	// Check now, Re-enroll, New token and Revoke. The status line is updated only by load and Check now; nothing polls.
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import { goto } from '$app/navigation';
+	import { goto, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import AddressForm from '../../../../lib/AddressForm.svelte';
@@ -15,6 +15,7 @@
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import FormDialog from '../../../../lib/FormDialog.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import ServerEnroll from '../../../../lib/ServerEnroll.svelte';
@@ -37,6 +38,9 @@
 	let busy = $state(false);
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
+	let formDialog: FormDialog | undefined = $state();
+	/** The server this page removed, with the lost tunnels that went with it. */
+	let removed: { name: string; lost: string[] } | undefined = $state();
 	let enroll: ServerEnroll | undefined = $state();
 	let ctrl: AbortController | undefined;
 	let loadedName = '';
@@ -87,8 +91,11 @@
 		status = 'Loading the server…';
 		alert = null;
 		revoked = undefined;
+		removed = undefined;
 		void load();
 	});
+	// A confirmation that is open names this server: it goes when the page moves on.
+	beforeNavigate(() => confirmDialog?.close());
 	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
 	onDestroy(() => {
 		ctrl?.abort();
@@ -239,7 +246,8 @@
 				...(records === undefined
 					? ['ServerDock could not read the DNS records that point at this server.']
 					: [...(goes.length ? [`ServerDock's DNS records that point at it: ${goes.map(recordText).join('; ')}.`] : []), ...removalLines(records, true)]),
-				...(dns01 ? [DNS_CHECK_STAYS(n)] : [])
+				...(dns01 ? [DNS_CHECK_STAYS(n)] : []),
+				`A certificate of your own authority that was installed there stays: ${n} keeps a working key and certificate until the certificate ends. If the server was taken over, revoke the certificate at your own authority.`
 			],
 			...(records === undefined || goes.length
 				? { check: { label: 'Also delete these DNS records at Cloudflare', hint: 'Unchecked: they stay and keep sending visitors to this server. Records made by hand always stay.' } }
@@ -262,6 +270,52 @@
 			alerts?.focusStatus();
 		} catch (err) {
 			await fail(err, `${n} was not revoked`);
+		}
+	}
+
+	/** A revoked server's row goes; nothing is sent to the machine. */
+	async function removeServer() {
+		if (!s || busy || reading) return;
+		const n = s.name;
+		const at = name;
+		const r = await formDialog?.ask({
+			title: `Remove ${n}?`,
+			lines: [
+				`${n} is taken off the list of servers. Nothing is sent to that machine.`,
+				'Its containers, volumes and certificate keys stay on it. Remove them there.',
+				'ServerDock forgets its address, its registry permissions and its certificates. The history keeps its name.',
+				'Next, a fresh two-factor code.'
+			],
+			label: `Type ${n} to confirm`,
+			value: '',
+			match: n,
+			invalid: `Type ${n} exactly as shown, then choose Remove ${n}.`,
+			confirm: `Remove ${n}`,
+			confirmHint: `Remove ${n} works once the name above matches exactly.`,
+			danger: true
+		});
+		if (!r?.ok || s?.name !== n) {
+			status = `Cancelled. ${n} was not removed.`;
+			return;
+		}
+		busy = true;
+		alert = null;
+		status = `Removing ${n}…`;
+		try {
+			const out = await withStepUp(() => runAction<Schemas['ServersRemoveOutput']>('servers.remove', { name: n }, undefined, n), `to remove ${n}`, `Remove ${n}`);
+			// Another server's page by now: the late answer is not about it.
+			if (name !== at) return;
+			ctrl?.abort();
+			removed = { name: out.name, lost: out.lost_tunnels ?? [] };
+			revoked = undefined;
+			status = `Removed ${out.name}.`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			status = '';
+			await fail(err, `${n} was not removed`);
+		} finally {
+			busy = false;
 		}
 	}
 
@@ -328,6 +382,7 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={confirmDialog} />
+<FormDialog bind:this={formDialog} />
 <StepUpDialog bind:this={stepUp} />
 
 <nav aria-label="Breadcrumb">
@@ -337,7 +392,15 @@
 	</ol>
 </nav>
 
-{#if notFound}
+{#if removed}
+	<PageHeading>{removed.name} was removed</PageHeading>
+	<Alerts error={shownError} {status} bind:this={alerts} />
+	{#if removed.lost.length}
+		<p>These tunnels were recorded as lost and went with it. They may still exist at Cloudflare: delete them there.</p>
+		<ul>{#each removed.lost as t (t)}<li>{t}</li>{/each}</ul>
+	{/if}
+	<p><a class="button" href="/servers">Back to Servers</a></p>
+{:else if notFound}
 	<PageHeading>Server not found</PageHeading>
 	<p>There is no server called <code>{name}</code>. It may have been removed.</p>
 	<p><a class="button" href="/servers">Back to Servers</a></p>
@@ -356,7 +419,8 @@
 				{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
 				{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
 				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>
-				{:else}<button type="button" onclick={deleteRecords}>Delete its DNS records<span class="sr"> of {s.name}</span></button>{/if}
+				{:else}<button type="button" onclick={deleteRecords}>Delete its DNS records<span class="sr"> of {s.name}</span></button>
+				<button type="button" onclick={removeServer} aria-disabled={busy ? 'true' : undefined}>Remove<span class="sr"> {s.name}</span></button>{/if}
 			{/if}
 		</div>
 	</div>
@@ -389,6 +453,8 @@
 					{mark?.word}{#if s.connected && s.connected_since}<span class="sl">since {absolute(s.connected_since)}</span>{/if}
 				</dd>
 				{#if !local}
+					<dt>Docker there</dt>
+					<dd><a href="/docker?server={encodeURIComponent(s.name)}">What it holds, and what the panel may remove</a></dd>
 					<dt>Checked</dt>
 					<dd>{s.last_seen_at ? absolute(s.last_seen_at) : unknown('it has not been seen yet')}</dd>
 					<dt>Agent</dt>
@@ -403,7 +469,9 @@
 					<dd>{s.arch ? s.arch : unknown('not read from it yet')}</dd>
 					<dt>Builder</dt>
 					<dd data-testid="server-builder">
-						{#if s.builder}
+						{#if s.builder && !s.connected}
+							On when last read. It is not connected, so a build for it fails.
+						{:else if s.builder}
 							On: {s.builder.memory_mb} MB of memory, {cpusText(s.builder.cpus_milli)} CPUs, {s.builder.cache_mb} MB of build cache
 						{:else if !s.caps?.length}{unknown('not read from it yet')}
 						{:else if !s.caps.includes('image/1')}Off: its agent is too old to be a builder. Upgrade it.

@@ -111,7 +111,11 @@ func newCIRig(t *testing.T) *ciRig {
 	hook := out.(deploy.ImageHookCreateOut)
 	g.path, g.secret = hook.Path, hook.Secret
 	srv := httptest.NewServer(New(Config{Hooks: ciHooks{&webhook.Resolver{DB: st, Box: box, Cache: webhook.DBReplay{DB: st},
-		ImageHook: webhook.ImageHook(st, box, webhook.DBReplay{DB: st}, nil)}}, Actions: g.reg}).Handler())
+		ImageHook: webhook.ImageHook(st, box, webhook.DBReplay{DB: st}, nil)}}, Actions: g.reg,
+		// As cmd/serverdock wires it.
+		RefusedPush: func(ctx context.Context, service, commit string) error {
+			return deploy.NoteRefusedPush(ctx, st, service, commit, time.Now())
+		}}).Handler())
 	t.Cleanup(srv.Close)
 	g.url = srv.URL
 	return g
@@ -568,5 +572,30 @@ func TestCIWorkflowWarnings(t *testing.T) {
 		if !strings.Contains(all, want) {
 			t.Errorf("no warning says %q: %s", want, all)
 		}
+	}
+}
+
+// A CI job's push to an app that a restore holds, or that was moved, queues nothing and is
+// noted on the app.
+func TestCIPushToAHeldAppIsNoted(t *testing.T) {
+	for name, stop := range map[string]string{
+		"held": `UPDATE services SET restore_hold = 1`,
+		"moved": `INSERT INTO app_moves(mode, from_service_id, from_ref, to_ref, to_server, to_instance, to_cert_serial, state, choices_json, actor_kind, actor_id, created_at)
+			SELECT 'move', id, 'shop/web', 'shop-2/web', 'web2', 'i', 's', 'switched', '{}', 'user', '1', 'x' FROM services`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			g := newCIRig(t)
+			g.exec(stop)
+			commit := strings.Repeat("c", 40)
+			if got := g.post("push-held-1", `{"image":"`+ciRepo+"@"+digestA+`","commit":"`+commit+`"}`); got != 202 {
+				t.Fatalf("%d", got)
+			}
+			if n := g.count(`SELECT count(*) FROM deploys WHERE status = 'queued'`); n != 0 {
+				t.Fatalf("%d deploys queued", n)
+			}
+			if n := g.count(`SELECT count(*) FROM services WHERE refused_push_at IS NOT NULL AND refused_push_commit = '` + commit + `'`); n != 1 {
+				t.Fatal("the refused push is not noted on the app")
+			}
+		})
 	}
 }

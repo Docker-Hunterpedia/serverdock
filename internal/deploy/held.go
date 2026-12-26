@@ -47,6 +47,17 @@ var heldRules = map[string]heldRef{
 	"domains.set_via":         heldDomain,
 	"domains.use_automatic":   heldDomain,
 	"domains.use_certificate": heldDomain,
+	// Plan 0046 D: they change which certificate the app's name is served with.
+	"certificates.site_request": heldDomain,
+	"certificates.site_install": heldDomain,
+	// Plan 0046 G.
+	"domains.use_internal_ca":     heldDomain,
+	"certificates.renew_internal": heldDomain,
+	"internal_ca.create":          heldNone,
+	"internal_ca.replace":         heldNone,
+	"internal_ca.remove":          heldNone,
+	"internal_ca.confirm_server":  heldNone,
+	"internal_ca.confirm":         heldNone,
 
 	"services.promote": heldNone, // "from" and "to" are services
 
@@ -58,7 +69,8 @@ var heldRules = map[string]heldRef{
 	"previews.approve": heldNone, "previews.rebuild": heldNone, "previews.remove": heldNone,
 	// Adoption's own actions: start makes a new project, and the others are the ways out of
 	// the hold.
-	"adopt.start": heldNone, "adopt.go_back": heldNone, "adopt.close": heldNone, "jobs.run_adopt": heldNone,
+	"moves.cancel": heldNone, // ends a move; a held app is not moved
+	"adopt.start":  heldNone, "adopt.go_back": heldNone, "adopt.close": heldNone, "jobs.run_adopt": heldNone,
 
 	// The server, the panel, accounts and settings: no app.
 	"access.confirm": heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,
@@ -87,7 +99,7 @@ var heldRules = map[string]heldRef{
 	"notify.delete": heldNone, "notify.set": heldNone, "notify.test": heldNone,
 	"panel.dns_set": heldNone, "panel.record_keep_ip_flag": heldNone, "panel.set_domain": heldNone, "panel.set_keep_ip": heldNone,
 	"registries.delete": heldNone, "registries.set": heldNone, "registries.set_servers": heldNone,
-	"servers.add": heldNone, "servers.renew": heldNone, "servers.revoke": heldNone, "servers.sync": heldNone, "servers.upgrade_agent": heldNone,
+	"servers.add": heldNone, "servers.remove": heldNone, "servers.renew": heldNone, "servers.revoke": heldNone, "servers.sync": heldNone, "servers.upgrade_agent": heldNone,
 	"system.docker_ack": heldNone, "system.lifecycle_recorded": heldNone, "system.record_update_rollback": heldNone,
 	"system.restart_check": heldNone, "system.restart_recorded": heldNone, "system.update": heldNone, "system.update_check": heldNone,
 	"tokens.create": heldNone, "tokens.revoke": heldNone,

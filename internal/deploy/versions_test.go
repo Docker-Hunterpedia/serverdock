@@ -349,7 +349,7 @@ func TestRemoveVersionsAndCleanupSerialize(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		_, _ = g.hk.run(context.Background())
+		_, _ = g.hk.run(context.Background(), "")
 	}()
 	go func() {
 		defer wg.Done()
@@ -496,7 +496,7 @@ func TestAJobAppearingMidwayStopsCleanupRun(t *testing.T) {
 	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 4 WHERE id = 1`)
 	g.listImages(img(1), img(2), img(3), img(4))
 	g.ops.afterRemove = func(string) { mustExec(t, g.st, busyJobSQL) }
-	out, err := g.hk.run(context.Background())
+	out, err := g.hk.run(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +514,7 @@ func TestRepairSkippedWhenALiveImageIsMissingFromTheList(t *testing.T) {
 		g.deployFor(1, 2, 2, img(2), true, "succeeded")
 		mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
 		g.listImages(imgs...)
-		out, err := g.hk.run(context.Background())
+		out, err := g.hk.run(context.Background(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -551,7 +551,7 @@ func TestRepairRunsBeforeRemovalsAndKeepsTheManagedRow(t *testing.T) {
 	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 3 WHERE id = 1`)
 	g.listImages(img(2), img(3)) // image 1 is gone; image 2 is kept; nothing to remove
 	g.ops.failOn = img(2)
-	out, err := g.hk.run(context.Background())
+	out, err := g.hk.run(context.Background(), "")
 	if err != nil || !strings.Contains(out.Summary, "no longer on this server recorded") {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -559,7 +559,7 @@ func TestRepairRunsBeforeRemovalsAndKeepsTheManagedRow(t *testing.T) {
 		t.Fatalf("marked %d, managed rows %d (the repair must not delete them)", r, m)
 	}
 	// A second run does not claim to have repaired it again.
-	out, _ = g.hk.run(context.Background())
+	out, _ = g.hk.run(context.Background(), "")
 	if strings.Contains(out.Summary, "recorded") {
 		t.Fatalf("second run: %q", out.Summary)
 	}
@@ -579,7 +579,7 @@ func TestRepairRaceWithADeployCreatedAfterTheList(t *testing.T) {
 		mustExec(t, g.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (3, 1, 3, 'rollback', '{"image_ref":"shop/api:v1"}', 'succeeded', 'user', '1', ?)`, jobs.FormatTime(g.clk.Now()))
 		mustExec(t, g.st, `UPDATE deploys SET image_id = ? WHERE id = 3`, img(1))
 	}
-	if _, err := g.hk.run(context.Background()); err != nil {
+	if _, err := g.hk.run(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if r, _ := imageMarkRows(t, g); r != 0 {
@@ -596,7 +596,7 @@ func TestRepairStopsWhenAJobStartsBeforeItsWrite(t *testing.T) {
 	mustExec(t, g.st, `UPDATE services SET active_deploy_id = 2 WHERE id = 1`)
 	g.listImages(img(2))
 	g.ops.duringList = func() { mustExec(t, g.st, busyJobSQL) }
-	out, err := g.hk.run(context.Background())
+	out, err := g.hk.run(context.Background(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

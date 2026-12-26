@@ -199,6 +199,10 @@ func TestArgvHasNoInjectionAndNoToken(t *testing.T) {
 
 type fakeDocker struct {
 	prepareCode int
+	planStatus  []string // prepare's exit code, per plan run
+	planInfo    string
+	planCode    int // buildctl's own, of the plan run
+	planned     int
 	mu          sync.Mutex
 	exists      bool
 	running     bool
@@ -456,7 +460,20 @@ func (f *fakeDocker) ExecStart(ctx context.Context, id string, stdout, stderr io
 	case "nslookup":
 		return 1, nil
 	case "sh": // an upload's folder is made, or the constant Dockerfile of a folder build
+		if len(argv) == 5 && argv[2] == readPlanned {
+			switch argv[4] {
+			case exitFile:
+				_, _ = io.WriteString(stdout, f.planStatus[min(f.planned, len(f.planStatus))-1])
+			case infoFile:
+				_, _ = io.WriteString(stdout, f.planInfo)
+			}
+			return 0, nil
+		}
 		return f.prepareCode, nil
+	}
+	if slices.Contains(argv, "type=local,dest="+planDir) { // Railpack's plan run
+		f.planned++
+		return f.planCode, nil
 	}
 	if slices.Contains(argv, "type=tar,dest=-") { // the fetch of a preview's source
 		if _, err := stdout.Write([]byte(f.export)); err != nil {
@@ -1151,6 +1168,10 @@ func TestFailedBuildTrimsTheCache(t *testing.T) {
 	}
 	f := &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "#3 ERROR: failed to read dockerfile\n"}
 	if bf := run(f, context.Background()); bf.Code != CodeBuild || f.prunes() != 1 {
+		t.Fatalf("%v prunes %d", bf, f.prunes())
+	}
+	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "#7 write /app/x: no space left on device\n"}
+	if bf := run(f, context.Background()); bf.Code != CodeDiskFull || f.prunes() != 1 || !strings.Contains(bf.Msg, "most likely") || !strings.Contains(bf.Msg, "/app/x") {
 		t.Fatalf("%v prunes %d", bf, f.prunes())
 	}
 	f = &fakeDocker{getent: "140.82.112.3 STREAM github.com\n", buildCode: 1, buildOut: "exit code: 137\n"}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"strconv"
 	"strings"
 	"time"
@@ -271,6 +272,8 @@ func certAuditExtra(chain string) map[string]any {
 }
 
 func registerCertificateActions(r *actions.Registry, d *svcDeps) {
+	registerSiteCertActions(r, d)   // plan 0046 D
+	registerInternalCAActions(r, d) // plan 0046 G
 	nameTarget := func(in CertificateRefIn) string { return in.Name }
 	actions.Register(r, actions.Def[actions.None, CertificatesOut]{
 		Name: "certificates.list", Summary: "List the stored certificates: name, names covered, issuer, dates, state and the domains that use each. Public data only: never a key.",
@@ -468,6 +471,7 @@ func (d *svcDeps) useCertificate(ctx context.Context, in DomainUseCertIn) (Domai
 		notice = "Saved, but the proxy could not load the certificate. ServerDock tries again the next time it updates the proxy, and at start. Until then visitors get this server's own certificate: a browser warning, or Cloudflare error 526."
 	}
 	d.resolveAlert("cert_expiring:" + cur.Name)
+	d.resolveAlert(alerts.InternalCAServedDiffers(cur.Name).Key)
 	d.resolveIfUnused(ctx, prev)
 	out, err := d.oneDomainOut(ctx, cur.Name)
 	if err != nil {

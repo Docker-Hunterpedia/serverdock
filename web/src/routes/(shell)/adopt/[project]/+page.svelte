@@ -189,11 +189,6 @@
 <StepUpDialog bind:this={stepUp} />
 
 <style>
-	.plainlist {
-		padding-left: 0;
-		list-style: none;
-		overflow-wrap: anywhere;
-	}
 	.next {
 		display: flex;
 		flex-wrap: wrap;

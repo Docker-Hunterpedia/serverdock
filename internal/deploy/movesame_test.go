@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -304,6 +305,7 @@ func TestMoveAndGoBackCompareTheMachinesFirst(t *testing.T) {
 // after the copy, also when it has config files.
 func TestMoveMakesTheContainerAfterTheCopy(t *testing.T) {
 	m := newMoveRig(t)
+	m.ops.volSizes[0].Size = 5 // what the fake volume holds
 	if _, err := m.invoke(adminActor(), "services.files_set", map[string]any{"service": "p/web", "base_version": 0,
 		"files": []map[string]any{{"path": "/etc/app.conf", "content": "x"}}}); err != nil {
 		t.Fatal(err)
@@ -341,6 +343,7 @@ func TestMoveMakesTheContainerAfterTheCopy(t *testing.T) {
 // which app is in the way. A queued job of another app is no reason at all.
 func TestGoBackWithoutTheNames(t *testing.T) {
 	m := newMoveRig(t)
+	m.domain(t, "shop.example.com", m.old, "")
 	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2","keep_name":true}`)), actions.Options{Confirm: "p/web"})
 	if err != nil {
 		t.Fatal(err)
@@ -370,6 +373,9 @@ func TestGoBackWithoutTheNames(t *testing.T) {
 	if !p.Ready || len(p.Ticks) != 1 || p.Ticks[0] != (MoveTick{tickNamesStay, "p-2 keeps its name, because p/new was added"}) {
 		t.Fatalf("%+v", p)
 	}
+	if len(p.Domains) != 1 || p.Domains[0].Name != "shop.example.com" || len(p.Covered) != 0 {
+		t.Fatalf("the plan of the way back does not show the names: %+v", p)
+	}
 	back := func(accept string) (GoBackOut, error) {
 		res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.go_back", []byte(m.planned("moves.back_plan", `{"service":"p/web"`+accept+`}`)), actions.Options{Confirm: "p/web"})
 		if err != nil {
@@ -392,6 +398,10 @@ func TestGoBackWithoutTheNames(t *testing.T) {
 	if err := m.st.R.QueryRow(`SELECT a.state, p.name, a.reason FROM app_moves a JOIN services s ON s.id = a.from_service_id JOIN projects p ON p.id = s.project_id`).
 		Scan(&state, &old, &reason); err != nil || state != "returned" || old != "p-2" || reason != "p-2 kept its name, as was chosen" {
 		t.Fatal(state, old, reason, err)
+	}
+	var holder int64
+	if err := m.st.R.QueryRow(`SELECT service_id FROM domains WHERE name = 'shop.example.com'`).Scan(&holder); err != nil || holder != m.old {
+		t.Fatal("the domain did not go back:", holder, m.old, err)
 	}
 }
 
@@ -420,6 +430,7 @@ func TestMoveAndGoBackRefuseAPlanThatChanged(t *testing.T) {
 	v := newMoveRig(t)
 	stale := v.planned("moves.plan", `{"service":"p/web","server":"web2"}`)
 	mustExec(t, v.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'logs', '/logs', 'x')`, v.old)
+	v.ops.volSizes = append(v.ops.volSizes, dockerapi.VolumeSize{Name: volumeName(instance, v.old, "logs", ""), Size: 1, SizeKnown: true})
 	v.deployed(t)
 	var changed *actions.UserError
 	if _, err := v.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(stale), actions.Options{Confirm: "p/web"}); !errors.As(err, &changed) || changed.Code != codePlanChanged {
@@ -492,7 +503,7 @@ func TestSwitchedOldAppTakesARepair(t *testing.T) {
 		repairs        []string
 	}{
 		{`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (1, 'data', 'abc', 'found', 'found', '/data', 'x', 'x')`,
-			`DELETE FROM spare_volumes WHERE state = 'found'`, "choose which to use", []string{"volumes.keep_current", "volumes.switch"}},
+			`DELETE FROM spare_volumes WHERE state = 'found'`, "keep its current data first (volumes.keep_current)", []string{"volumes.keep_current"}},
 		{`UPDATE services SET env_lost = 1 WHERE id = 1`, `UPDATE services SET env_lost = 0`, "variables of p/web were lost", []string{"services.env_set"}},
 		{`UPDATE services SET files_lost = 1 WHERE id = 1`, `UPDATE services SET files_lost = 0`, "config files of p/web were lost", []string{"services.files_set"}},
 	} {

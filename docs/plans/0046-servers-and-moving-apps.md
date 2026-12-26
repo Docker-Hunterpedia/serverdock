@@ -166,7 +166,7 @@ CREATE INDEX site_certificates_ca ON site_certificates(ca_id) WHERE ca_id IS NOT
 
 - **`domains.cert_source` keeps its two values.** A name with a site certificate has `upload` and no `certificate_id`. So the page looks at `site_certificates` before it says "the key was lost".
 - **Sealed column:** `internal_ca.issuer_key` joins `secretbox.AppColumns()`. `admin reset --forget-app-secrets` sets it to NULL and the state to `lost`.
-- **Re-enrolling a server** deletes its `site_certificates` rows in the enrollment transaction: a new machine does not have those keys.
+- **Re-enrolling a server** keeps its `site_certificates` rows: the same machine still has the keys and certificates. A new machine reports the names it holds no certificate for, and those rows become `failed` with a reason.
 - **Meta key `restored_at`:** see "After a restore of an older state".
 - **0039's copy test:** the new tables are "noted" for a clone and `restore_hold` is reset; nothing is copied.
 - **If the internal CA is dropped before S1 is merged,** its table and `ca_id` go too. Afterwards an empty table stays.
@@ -189,6 +189,7 @@ CREATE INDEX site_certificates_ca ON site_certificates(ca_id) WHERE ca_id IS NOT
 | `internal_ca.get` (names, dates, the root to download) | read, admin | yes | no | no |
 | `internal_ca.create`, `internal_ca.replace`, `domains.use_internal_ca` | mutate, admin, Sensitive, session only | no | no | no |
 | `internal_ca.remove` | destructive, admin, typed name; refused while a name uses it | no | no | no |
+| `internal_ca.confirm_server` | mutate, admin, Sensitive, session only | no | no | no |
 | `certificates.renew_internal` | system only | no | no | no |
 
 ## 46-A. Move or copy an app
@@ -212,6 +213,20 @@ new app's rows → build or pull → check → [hold jobs, stop old] → transfe
 - **When the job ends, by commit or failure, it releases both locks and then runs the per-service resync for both apps, each on its own server.** The reconnect is only the backstop. The locks go first, because `serviceResync` skips a locked service (`resync.go:288`). Today a job resyncs only its own service (`server.go:765-784`), so the old app would wait for a full sync, perhaps for weeks. Going back does the same.
 - **While a row is `switched` or `returning`, `from_deploy_id` counts as live** in `versions.go` (`WhyNot`), `prune.go:23`, `env.go:553` and `files.go:556`, as `Live` in `keepSet`, and in the `keep` list of 0045's `built_images_remove`. Otherwise its image, its row or its variables could be cleaned up, and the way back with them.
 - **Lists, CLI and API show the old app with the state `moved`,** not "not deployed", and offer no Rollback (`services.go:1103,1117`, `deployreads.go:219`).
+
+**A built app is built again from the source it has now.** Where its repository, Dockerfile or folder differ from what the running version was built from, or there is no record of that, the plan names them and asks for a tick: it can be another program, and it gets the app's data.
+
+### A copy
+
+`moves.copy` makes the same new app and leaves the original as it is: nothing of it is stopped, refused or changed. Only the new app waits until the copy has ended.
+
+- **Stays with the original:** domains, webhook and CI deploy hook, commit statuses, alert routing, API tokens limited to the app, automatic updates, backup schedules and public ports. Scheduled jobs are copied switched off; automatic deploys are off.
+- **Always a tick:** the copy runs beside the original with the same variables and data, so its workers can work the same queues and send the same mail twice.
+- Domains and public ports do not block a copy, as it gets none. Secret variables and files can be left out, as in a clone; with names only, whatever holds a managed database's password stays too (a variable, a file, a command), marked secret or not.
+- **The plan names, never with a value,** the secrets that go and what stays, and that the volumes, the site logins and a Git app's saved Git access go along in full.
+- **Volumes are read while the original runs**, so the plan of an app with volumes asks for a tick: files that change while they are copied may not fit together. There is no "stop for the copy".
+- **A managed database is blocked**, by the rule of volume backups (plan 0042): a database's data folder is not copied while it runs. "Known" means what 0042 means, a row in `databases`; an app that runs a database image by hand is not blocked, but when its image says which database it carries (the check adoption uses) the tick says that this looks like, say, PostgreSQL and that a copy of its files made while it runs may not start or may be damaged. The way out is by hand (dump, load into the new one): managed databases exist on the panel's server only, and `backups.restore` takes only a database's own backups.
+- The row goes `preparing`, `running`, then `done` or `failed`; there is no switch and no way back.
 
 ### The name stays
 
@@ -271,7 +286,7 @@ It changes nothing. It answers what goes, what stays, blockers, warnings, each d
 
 - Both servers connected and synced. On each enrolled side: `volume_stream/1` and `server_ops/1` when there is a volume (its size needs the latter); `image/1` on an enrolled target when the app is built; and every capability the app's settings need. A missing one gives `server_agent_old` and names it. **Nothing starts with half of them.**
 - For an app from Git, the checks of `BuildRecorded`, asked without starting anything: no builder for that processor, a server away, an agent too old, a server for forks, no recorded commit.
-- Free space there: at least 1.2 times the volumes. While filling, 0042's watch applies.
+- Free space there: the volumes plus a margin that stays free, 5 % of that disk, at least 1 GB and at most 5 GB (decided; it replaces "1.2 times the volumes"); a size or free space that cannot be read blocks the move. While filling, 0042's watch applies.
 
 ### Both machines are pinned
 
@@ -402,7 +417,7 @@ ServerDock is killed with SIGKILL and started again. **In every row exactly one 
 | K8 | in the commit, its outcome unknown | the row decides: the row of K7 or of K9 |
 | K9 | just after the commit, before the routes | `switched`, names swapped; routes at the resync; the old container is removed, its volume is there |
 | K10 | after the routes, before DNS | `switched`; the record's row is written before the call (0041); the page shows what is open |
-| K11 | way back, before its commit | `switched`; the new app starts; "Going back was interrupted" |
+| K11 | way back, before its commit | `switched`; the new app starts; "Going back did not happen: it was interrupted" |
 | K12 | way back, after its commit | `returned`, names swapped back; the new app's container is removed |
 
 **The same for connections and agents** (`TestIntegrationMoveServerGone`): the old server goes away after the stop and during the copy; the new one during the copy, the health check, and just after the commit; either is enrolled again in between.
@@ -428,9 +443,9 @@ ServerDock is killed with SIGKILL and started again. **In every row exactly one 
 
 ### Ops
 
-- Seven ops become EnrolledOK with `server_ops/1`: `docker_inventory`, `docker_volume_sizes`, `docker_prune_preview`, `docker_remove_foreign`, `disk_usage`, `image_list`, `image_remove`. The answer of `docker_inventory` gains `mode`, only when the request has `want_mode`.
+- Six ops become EnrolledOK with `server_ops/1`: `docker_inventory`, `docker_volume_sizes`, `docker_prune_preview`, `docker_remove_foreign`, `disk_usage`, `image_remove`. `image_list` is not served (nothing asks an enrolled server for it), and `docker_prune_preview` is refused in `own`, where the panel offers no removal. The answer of `docker_inventory` gains `mode`, only when the request has `want_mode`.
 - **The agent applies the mode in one place**, before it reads anything. In `own` it filters by its instance label, and images by its own list; `disk_usage` leaves out its list of images, which has every image's id. `docker_remove_foreign` is refused unless `clean`, and always refuses an image of the own list, because `managed_images` has no rows for enrolled servers.
-- **`server_ops/1` is announced only once all seven ops work** (end of C1), not with the stubs.
+- **`server_ops/1` is announced only once all six ops work** (end of C1), not with the stubs.
 - **`image_remove` there** accepts only images this agent brought. An image that was there before a pull is not ServerDock's. The ids of images it pulled itself are in a second file, `own-images.json`. **Built images count as its own by their name:** since 0045 `pulled.go` also holds the names that `image_in` loaded, `serverdock.invalid/s<n>:b<n>`. The own list is both together, so nothing in `imagein.go` changes. 0045's `built_images_remove` stays as it is; this clean-up uses `image_remove`.
 
 ### The page and the clean-up
@@ -467,6 +482,7 @@ For names no public CA can certify, such as `wiki.corp.internal`.
   - purpose `serverAuth` only; path length 0, so it cannot make another CA.
 - **Refused as a zone:** a public suffix (`com`, `co.uk`), the panel's domain and everything above it. The reverse is refused too: `panel.set_domain` for a name inside a zone.
 - **Lifetimes:** root and issuer 5 years, a certificate 90 days, renewed at 30 days left by the existing daily run. A server that is away is tried each day, with an alert at 14 days. Another alert comes 90 days before the CA ends.
+- **After a new enrollment of a server** its rows of the internal CA stay, but nothing is signed by itself for a certificate installed before that enrollment: an administrator confirms once per server (`internal_ca.confirm_server`). A stolen enrollment token must yield no certificate without a person.
 - **`domains.use_internal_ca`** uses D's two ops. Private endings (`.internal`, `.home.arpa`, `.lan`, `.local`) are accepted only inside a zone and never enter `automate`. `domains.check` answers "private name: not checked from here".
 
 **What the page says, in these words:**
@@ -637,7 +653,7 @@ The file starts with: "**Result: PENDING (maintainer). A row is done only with a
 | | Estimate, gzip | Reason |
 |---|---|---|
 | Release binary | +110 KB | moves 50, site certificates 15, internal CA 20, Docker per server 15, actions 10 |
-| Slim agent | +6 KB | the mode check, the own list |
+| Slim agent | +21 KB (measured; the estimate was 6) | the mode gate on each op, the own list and its upkeep, filtering before the list cap, the checks on the agent's answers. No new dependency |
 | Panel JS | +14 KB, lazy | moves 7, certificates and CA 5, Docker select 2. First load 0 |
 
 The coordinator reports that the maintainer approved higher size ceilings for Phase 2. With 0039 to 0045 the panel's JS comes close to 500 KB (0047 counts about 463 without 0045 and 0046). M1 replaces the estimates.

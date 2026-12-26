@@ -2,6 +2,7 @@ package build
 
 import (
 	"context"
+	"errors"
 	"io"
 	"slices"
 	"testing"
@@ -55,5 +56,25 @@ func TestSecSinkGivesUpOnASilentBuild(t *testing.T) {
 		t.Error("the sink gave up 5 s ago and the build still holds the builder")
 		cancel()
 		<-done
+	}
+}
+
+// A build stopped while its image is sent was stopped, whatever the sending says of it.
+func TestAStoppedBuildIsNotAFailedDelivery(t *testing.T) {
+	f := &hangDocker{&fakeDocker{getent: "140.82.112.3 STREAM github.com\n"}, make(chan struct{})}
+	b := newTestBuilder(f.fakeDocker, netpolicy.Policy{})
+	b.cfg.Docker = f
+	r := req(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r.Sink = func(_ context.Context, in io.Reader) (string, error) {
+		_, _ = in.Read(make([]byte, 1))
+		cancel()
+		return "", &Failure{Code: CodeTransfer, Msg: "the image could not be sent"}
+	}
+	_, err := b.Run(ctx, r, NewLogBuffer(nil), nil)
+	var bf *Failure
+	if !errors.As(err, &bf) || bf.Code != CodeCancelled {
+		t.Fatalf("%v", err)
 	}
 }

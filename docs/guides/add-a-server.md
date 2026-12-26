@@ -39,6 +39,7 @@ serverdock servers install --ssh admin@203.0.113.7 --host-key SHA256:… \
 - **Host key:** the key of the new server is always checked. Give `--host-key` (the fingerprint from your provider's console, or `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` on the machine) and the command compares it before it sends anything. Without `--host-key` the host must already be in your `known_hosts`. Through a jump host, use `known_hosts` (a pinned `--host-key` cannot be checked there, and the command says so).
 - **Two SSH connections:** the first uploads the installer and the token (it may ask for your SSH password); the second runs it as root with `sudo` (it may ask for your sudo password, on your terminal). The token is never on a command line on either machine.
 - **Worker or edge:** the default is a **worker**: it runs apps and has no domains. Add `--proxy` for an **edge server** that serves its own domains from its own proxy on ports 80 and 443 (the full `serverdock` binary runs as `serverdock agent --proxy`). A worker uses about 13 MB of memory; an edge server about as much as the hub's proxy.
+- **Docker page:** by default the panel sees only ServerDock's own containers, volumes, networks and images on the new server, and disk use as totals. `--docker-page=view` lets it show everything Docker holds there (never variables, commands or host paths); nothing of others can be removed. `clean` also lets it remove others' unused objects, and only root on that server can set it (`serverdock-agent install ... --docker-page=clean`, or the flag in `/etc/serverdock-agent/agent.env`, then restart the agent): **a compromised ServerDock panel can then delete every stopped container and every unused volume on this server, without anybody confirming it.** A re-run of the install for the same panel keeps the choice (for another panel it goes back to `own`); `--docker-page=own` takes it back. Images pulled by an agent from before this version are not counted as ServerDock's.
 - **Docker:** it must be installed (version 25 or newer). `--install-docker` installs it from Docker's apt repository on Debian 12 and 13 and Ubuntu 22.04, 24.04 and 26.04; ServerDock never replaces Docker packages that are already there.
 - The command prints what it saw. It says "connected" only after the agent's own log line says the agent reached the hub. If it could not tell, it says so and the server shows **Waiting for enrollment** until the token is used.
 - It needs a release build (it carries the keys that verify the installer). A development build refuses.
@@ -66,6 +67,8 @@ serverdock agent --server 'wss://hub.example.com:7443/agent/connect' --ca-finger
 
 Settings › Servers shows it as **Connected**.
 
+To move an app between servers, see [Move an app to another server](moving-apps.md).
+
 ## Upgrade the agent
 
 **Upgrade the hub first, then the agents.** An older agent keeps working for what it can do.
@@ -76,6 +79,7 @@ Settings › Servers shows it as **Connected**.
 - **No route out (air-gapped):** put `serverdock-agent-release.txt`, `serverdock-agent-release.txt.sig` and `serverdock-agent-linux-amd64` (or `-arm64`) from the release in a directory and run `serverdock-agent upgrade --from DIR`. They are verified exactly like downloaded ones. An edge server uses `serverdock-release.txt`, its `.sig` and `serverdock-linux-ARCH`.
 - **Manual rollback** (an upgrade hung after it said ready, which the five-minute timer should catch): `sudo systemctl stop serverdock-agent`, `sudo -u serverdock-agent mv /var/lib/serverdock-agent/bin/serverdock-agent.prev /var/lib/serverdock-agent/bin/serverdock-agent` (`serverdock` for an edge server), `sudo systemctl start serverdock-agent`.
 - If both the new and the old program fail to start, systemd can stop trying (`start-limit-hit`): run `sudo systemctl reset-failed serverdock-agent`, read `journalctl -u serverdock-agent`, and start it again. Running the install again does the reset for you.
+- **Going back with certificates of your own:** an agent from before they existed refuses the saved routes that list one, so after a rollback all apps of that server wait for the panel to be reachable. The certificates and keys stay on the server and are used again after the upgrade.
 - An agent from before this version has no self-upgrade: run `serverdock servers install` again for it, or replace its program by hand.
 
 ## Revoke or replace
@@ -85,8 +89,30 @@ Settings › Servers shows it as **Connected**.
 - Certificates last one year and **renew by themselves**: the hub checks once a day and, at 120 days or less (and not before), asks a connected agent for a new key pair, signs it and installs it. The private key never leaves the server. The server page shows the expiry, the last renewal and, when a renewal did not happen, why (busy, paused, failed).
 - **Renew certificate** on the server page renews at any time, not only when one is due, as long as the server is connected, idle and has a stable connection; otherwise it says why in plain words. It is not a way to rotate a key you think was stolen: for that, **revoke and enroll again**.
 - An expired certificate is never renewed (that would let a stolen key renew itself): enroll the server again with a new token.
+- Enrolling a server again keeps its domains’ certificates of your own authority: the server goes on using its old keys for certificates of your own authority. If it was taken over, revoke them there and make a new signing request.
 - A **takeover alert** (two live connections with one certificate, or a certificate that was replaced still in use) pauses renewals for that server for 24 hours. Treat it as a possible stolen key; if in doubt, revoke the server.
 - A new connection from a new address is shown on the page as information only.
+
+## Take a server out of service
+
+1. **Move or delete its apps.** An app can be moved to another server from its Settings, while the server is still connected: after a revoke it can only be deleted. Deleting the last app of a project deletes the project.
+2. **Point other things elsewhere**, if they use it: the default builder (Settings), the server of previews, and a Cloudflare tunnel (remove it on the server's page).
+3. **Revoke** it (above). Delete the DNS records that point at it, when the panel offers to: a name may otherwise keep pointing at an address that a stranger gets next.
+4. **On that machine**, stop the agent and remove its files, as root:
+
+   ```sh
+   systemctl disable --now serverdock-agent
+   rm -rf /etc/systemd/system/serverdock-agent.service /etc/serverdock-agent /var/lib/serverdock-agent
+   systemctl daemon-reload
+   userdel serverdock-agent
+   ```
+
+   Its containers, volumes and images stay: `docker ps -a`, `docker volume ls`. Remove what you no longer want by hand, after you have the data you need. Containers left there keep the apps' variables in plain text, so remove them before giving the machine away. The keys of its certificates are in the agent's data and go with the folder. The commands fit the SSH install. After an enrollment by hand, delete the folder given as `--data`.
+
+   If the machine is lost or was taken over, its site certificates stay valid until they expire. Revoke them at their authority, and change the registry passwords and app secrets it had.
+5. **Remove** the server from the list with the button on its page. It takes a fresh two-factor code and the server's name. It is refused, by name, while anything still points to the server. The history of deploys and builds keeps the name.
+
+**After a restore of the panel** from a backup made earlier, check the list of servers the restore prints. A server removed, revoked or enrolled again since that backup would be accepted with its old certificate. Where the database that is replaced can still be read, the restore revokes such a server and names it; enroll again a machine that is still yours. Where it cannot (another machine, or sometimes after the panel was stopped by force), it says so: revoke those you do not want before the first start, `serverdock servers revoke NAME --data DATA`.
 
 ## When it fails
 

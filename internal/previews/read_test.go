@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -49,12 +50,6 @@ func TestReadKeepsTheFileSealed(t *testing.T) {
 	}
 	if got, err := s.p.Box.Open(composeAAD(1), sealed); err != nil || string(got) != "services: {}\n" {
 		t.Fatal(string(got), err)
-	}
-	// Until the rest of B8, the preview says that it cannot be made from the file.
-	s.end("preview_read", ok)
-	s.settle()
-	if got := s.state(); got != "failed: the Compose file was read, and previews cannot be made from it yet: empty the Compose path in the preview settings" || s.pending() != "" {
-		t.Fatal(got, s.pending())
 	}
 }
 
@@ -226,6 +221,18 @@ func TestReadCorrectedPath(t *testing.T) {
 	}
 }
 
+// The path is corrected while the old read runs, which then fails: the new path is read.
+func TestReadCorrectedWhileItRuns(t *testing.T) {
+	s, _ := readRig(t)
+	s.now = s.now.Add(time.Second)
+	s.save(m{"compose_path": "other.yaml"})
+	s.end("preview_read", failed)
+	s.settle()
+	if got := s.pending(); got != "preview_read" {
+		t.Fatal(got, s.state())
+	}
+}
+
 // A clock set back does not queue a failed read at every settle.
 func TestReadClockSetBack(t *testing.T) {
 	s, _ := readRig(t)
@@ -238,5 +245,14 @@ func TestReadClockSetBack(t *testing.T) {
 	}
 	if got := s.pending(); got != "" {
 		t.Fatal(got, s.state())
+	}
+}
+
+// Closed while its read is still queued: the row closes at once, not at the next settle.
+func TestCloseWithAQueuedRead(t *testing.T) {
+	s, _ := readRig(t)
+	s.close(2)
+	if got := s.state(); !strings.HasPrefix(got, "closed") || s.pending() != "" {
+		t.Fatal(got, s.pending())
 	}
 }

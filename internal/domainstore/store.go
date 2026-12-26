@@ -195,6 +195,9 @@ func (s *Store) addTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error)
 	if in.ServiceID <= 0 {
 		return Domain{}, ErrNoService
 	}
+	if err := privateAllowed(ctx, tx, n.ASCII, src); err != nil {
+		return Domain{}, err
+	}
 	stamp := s.stamp()
 	var started any
 	if src == SourceACME {

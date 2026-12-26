@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -290,6 +289,9 @@ type syncRig struct {
 	ss  *ServerSync
 	res *Resolver
 	box *fakeBox
+	// agent is the one start made last. A test that lets it connect again stops it first: two
+	// agents with one identity replace each other's session for ever.
+	agent *hubtest.Agent
 
 	mu        sync.Mutex
 	raised    []alerts.Alert
@@ -346,7 +348,7 @@ func newSyncRigOpt(t *testing.T, run bool) *syncRig {
 // start enrolls web1 with the box and waits for its sync to finish.
 func (g *syncRig) start(t *testing.T, name string) *hub.Session {
 	t.Helper()
-	g.EnrolledAgent(t, name, g.box.handlers(), nil)
+	g.agent = g.EnrolledAgent(t, name, g.box.handlers(), nil)
 	s := g.WaitSession(t, name, 0)
 	select {
 	case <-s.Synced():
@@ -706,27 +708,33 @@ func TestSyncStopsWhenSessionCloses(t *testing.T) {
 	}
 }
 
-func memInUse() uint64 {
+// memHeld is what the program holds after a collection: the live heap and the stacks. pages is the
+// same with the unused rest of every heap page, which depends on how busy the machine is.
+func memHeld() (held, pages uint64) {
 	var m runtime.MemStats
 	runtime.GC()
 	runtime.GC()
 	runtime.ReadMemStats(&m)
-	return m.HeapInuse + m.StackInuse
+	return m.HeapAlloc + m.StackInuse, m.HeapInuse + m.StackInuse
 }
 
-// settledMem is memInUse once it no longer falls: what a sync or a closed connection used for a
+// settledMem is memHeld once it no longer falls: what a sync or a closed connection used for a
 // moment goes some time after it, later on a busy machine, and is not what a server keeps.
-func settledMem() uint64 {
-	low := memInUse()
+func settledMem() (held, pages uint64) {
+	held, pages = memHeld()
 	for same, end := 0, time.Now().Add(10*time.Second); same < 5 && time.Now().Before(end); {
 		time.Sleep(100 * time.Millisecond)
-		if m := memInUse(); m < low {
-			low, same = m, 0
+		h, p := memHeld()
+		pages = min(pages, p)
+		// A few KiB always come and go; without the margin the loop would run to its end.
+		if h+4<<10 < held {
+			same = 0
 		} else {
 			same++
 		}
+		held = min(held, h)
 	}
-	return low
+	return held, pages
 }
 
 // prepareMany adds n servers with 20 services each (a running container per service) to the
@@ -761,15 +769,17 @@ func (g *syncRig) connectMany(t *testing.T, names []string, boxes []*fakeBox) {
 	}
 }
 
-// heapServers is how many servers one measure connects. HeapInuse counts whole spans, so a
-// measure is off by some hundred KiB whatever it holds: shared by three servers that was most
-// of the result (125 to 613 KiB in one CI run), shared by six it is not.
-const heapServers = 6
+// heapServers is how many servers one measure connects: all that a hub takes by default, less the
+// warm-up server, so that what the program itself does meanwhile is shared by as many as possible.
+const heapServers = hub.DefaultMaxSessions - 1
 
-// perServerInUse connects heapServers servers (20 services each) to a rig and returns the growth of
-// HeapInuse+StackInuse per server after a warm-up server has come and gone. With synced false the
-// hub does not sync them: the growth is then a bare session, both ends.
-func perServerInUse(t *testing.T, synced bool) int64 {
+// serverMem is the growth per server in bytes.
+type serverMem struct{ held, pages int64 }
+
+// perServerMem connects heapServers servers (20 services each) to a rig and returns the growth per
+// server after a warm-up server has come and gone. With synced false the hub does not sync them:
+// the growth is then a bare session, both ends.
+func perServerMem(t *testing.T, synced bool) serverMem {
 	g := newSyncRigOpt(t, synced)
 	all, allBoxes := g.prepareMany(t, heapServers+1)
 	warmName, names, boxes := all[0], all[1:], allBoxes[1:]
@@ -788,7 +798,7 @@ func perServerInUse(t *testing.T, synced bool) int64 {
 			break
 		}
 	}
-	before := settledMem()
+	held, pages := settledMem()
 	for i, name := range names {
 		g.EnrolledAgent(t, name, boxes[i].handlers(), nil)
 	}
@@ -804,40 +814,43 @@ func perServerInUse(t *testing.T, synced bool) int64 {
 			t.Fatalf("%s did not finish connecting", name)
 		}
 	}
-	return (int64(settledMem()) - int64(before)) / heapServers
+	held2, pages2 := settledMem()
+	return serverMem{held: (int64(held2) - int64(held)) / heapServers, pages: (int64(pages2) - int64(pages)) / heapServers}
 }
 
-// TestHeapPerEnrolledServer: footprint note F7 and plan D14. HeapInuse plus StackInuse (the
-// session goroutines' stacks count) with 0 and with 6 synced enrolled servers of 20 services
+// TestHeapPerEnrolledServer: footprint note F7 and plan D14. The live heap and the stacks (the
+// session goroutines' stacks count) with 0 and with 15 synced enrolled servers of 20 services
 // each. The fake agents run in this process, so one measurement holds both ends of every
 // connection (TLS, WebSocket, yamux). The agent's end is taken from a baseline: the same
 // agents connected to a hub that does not sync them (a bare session, both ends), half of which is
 // the agent's end (the two ends run the same machinery). The hub's share is the total less that
 // half: the hub's own end of the session plus everything the sync keeps.
 //
-// The run-to-run spread of one measure is large (HeapInuse counts whole spans: 170 to 520 KiB in
-// total on the development machine, and a first run in a fresh process pays one-time costs), so
-// the median of five runs is used; it was 260 to 285 KiB in total and 217 to 242 KiB for the
-// hub's share over repeated invocations. Budgets (plan 0031 footprint section): the hub's share
-// within 300 KiB (the F7 promise) and the total within 400 KiB (the plan's D14 figure).
-// This is a regression tripwire, not RSS; single runs reach 389 to 464 KiB, so assert on the median of 5.
+// It used to judge whole heap pages (HeapInuse). Those hold unused rests that grow with the load
+// of the machine: the same code gave 170 and 310 KiB for the hub's share in two CI runs, while
+// what is held stayed within a tenth: 222 to 242 KiB for both ends and about 185 KiB for the
+// hub's share, under -race on a machine with a load of 50. The promise is 300 KiB for the hub's
+// share (plan 0031 footprint section, F7) and 400 KiB in total (D14); without the unused rests
+// the limits here are lower, 250 and 300 KiB. The pages are only logged. This is a regression
+// tripwire, not RSS.
 func TestHeapPerEnrolledServer(t *testing.T) {
-	const runs = 5
-	var total, bare [runs]int64
+	const runs = 3
+	var total, bare, pages [runs]int64
 	for i := range runs {
-		total[i], bare[i] = perServerInUse(t, true), perServerInUse(t, false)
+		m := perServerMem(t, true)
+		total[i], pages[i], bare[i] = m.held, m.pages, perServerMem(t, false).held
 	}
-	sort.Slice(total[:], func(i, j int) bool { return total[i] < total[j] })
-	sort.Slice(bare[:], func(i, j int) bool { return bare[i] < bare[j] })
+	slices.Sort(total[:])
+	slices.Sort(bare[:])
 	tot, base := total[runs/2], bare[runs/2]
 	hubShare := tot - base/2
-	t.Logf("median of %d runs: %d KiB per server for both ends with the sync; a bare session is %d KiB for both ends; the hub's share is about %d KiB (runs: %v KiB)",
-		runs, tot>>10, base>>10, hubShare>>10, kib(total[:]))
-	if hubShare > 300<<10 {
-		t.Errorf("about %d KiB per enrolled server on the hub; the budget is 300 KiB", hubShare>>10)
+	t.Logf("median of %d runs: %d KiB per server for both ends with the sync; a bare session is %d KiB for both ends; the hub's share is about %d KiB (runs: %v KiB, with the unused rest of the pages %v KiB)",
+		runs, tot>>10, base>>10, hubShare>>10, kib(total[:]), kib(pages[:]))
+	if hubShare > 250<<10 {
+		t.Errorf("about %d KiB per enrolled server on the hub; the limit is 250 KiB", hubShare>>10)
 	}
-	if tot > 400<<10 {
-		t.Errorf("both ends together grew %d KiB per server (budget 400 KiB): look at what the sync keeps", tot>>10)
+	if tot > 300<<10 {
+		t.Errorf("both ends together grew %d KiB per server (limit 300 KiB): look at what the sync keeps", tot>>10)
 	}
 }
 

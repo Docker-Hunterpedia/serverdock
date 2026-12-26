@@ -29,6 +29,15 @@ type ServerLeases interface {
 // tell.
 const lateWait = 10 * time.Minute
 
+// targetWait is how long the first byte of an image waits for its server: an agent upgrade,
+// a certificate renewal or a reconnect takes a moment, and the build before it took long.
+// Nobody reads a builder's stream meanwhile, so this, one more pause and the last lease's
+// wait for a sync stay below agent.DataWriteTimeout.
+const targetWait = 4 * time.Minute
+
+// targetEvery is the pause between two asks for that lease.
+const targetEvery = 5 * time.Second
+
 func (e *BuildEngine) setLate(srv Server) {
 	e.lateMu.Lock()
 	defer e.lateMu.Unlock()
@@ -57,7 +66,7 @@ func (e *BuildEngine) silence() time.Duration {
 // checkTarget refuses, before anything is built, a build whose image could not be sent.
 func (e *BuildEngine) checkTarget(ctx context.Context, srv Server) (arch string, err error) {
 	failed := func(err error) (string, error) {
-		return "", deliveryFailure(err, fmt.Sprintf("the image cannot be sent to %s: %s", srv.Name, agent.CleanText(err.Error(), 300)))
+		return "", deliveryFailure(err, "The image cannot be sent to "+srv.Name, agent.CleanText(err.Error(), 300))
 	}
 	if e.Servers == nil {
 		return failed(errors.New("builds for another server are not wired on this server"))
@@ -81,12 +90,17 @@ func (e *BuildEngine) checkTarget(ctx context.Context, srv Server) (arch string,
 }
 
 // deliveryFailure words why an image does not reach its server, with the code that says so.
-func deliveryFailure(err error, msg string) *build.Failure {
+func deliveryFailure(err error, lead, detail string) *build.Failure {
+	detail = " Details: " + sentence(detail)
 	var oe *agent.OpError
 	if errors.Is(err, build.ErrLoadDiskFull) || errors.As(err, &oe) && oe.Code == agent.CodeDiskFull {
-		return &build.Failure{Code: build.CodeDiskFull, Msg: msg}
+		return &build.Failure{Code: build.CodeDiskFull, Msg: lead + "." + detail}
 	}
-	return &build.Failure{Code: build.CodeTransfer, Msg: msg}
+	next := " Build again when it is connected."
+	if errors.Is(err, ErrAgentTooOld) {
+		next = " Upgrade its agent, then build again."
+	}
+	return &build.Failure{Code: build.CodeTransfer, Msg: lead + "." + next + detail}
 }
 
 // sendSilence is how long an archive that has begun may stand still.
@@ -128,9 +142,35 @@ func (s *sourceReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// awaitTarget takes the target's lease, waiting while it is only away or busy. Nothing is
+// held while it waits: that would block the upgrade it may be waiting for.
+func (e *BuildEngine) awaitTarget(ctx context.Context, srv Server, log *build.LogBuffer) (*Lease, error) {
+	wait, every := e.targetWait, e.targetEvery
+	if wait <= 0 {
+		wait, every = targetWait, targetEvery
+	}
+	until := time.Now().Add(wait)
+	for said := false; ; said = true {
+		lease, err := e.Servers.For(ctx, srv, agent.CapImage)
+		if err == nil || !Transient(err) && !errors.Is(err, ErrServerOffline) || time.Now().After(until) {
+			return lease, err
+		}
+		if !said {
+			log.Line("== waiting up to " + wait.String() + " for " + srv.Name + " to take the image: " + log.Redact(agent.CleanText(err.Error(), 200)))
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(every):
+		}
+	}
+}
+
 // sendSink takes a build's archive to the app's server under tag. An error of the archive's
-// source is returned as it is: the build says what failed.
-func (e *BuildEngine) sendSink(srv Server, tag string, log *build.LogBuffer) build.Sink {
+// source is returned as it is: the build says what failed. ask (nil: nothing) is asked once
+// the target is held and before anything goes to it: what was confirmed about it can have
+// changed during the build.
+func (e *BuildEngine) sendSink(srv Server, tag string, log *build.LogBuffer, ask func(context.Context) error) build.Sink {
 	return func(ctx context.Context, archive io.Reader) (string, error) {
 		src := &sourceReader{r: archive}
 		in := bufio.NewReader(src)
@@ -142,16 +182,21 @@ func (e *BuildEngine) sendSink(srv Server, tag string, log *build.LogBuffer) bui
 			return "", &build.Failure{Code: build.CodeLoad, Msg: "the build wrote no image"}
 		}
 		failed := func(err error) (string, error) {
-			return "", deliveryFailure(err, "the image could not be sent to "+srv.Name+": "+log.Redact(agent.CleanText(err.Error(), 300)))
+			return "", deliveryFailure(err, "The image could not be sent to "+srv.Name, log.Redact(agent.CleanText(err.Error(), 300)))
 		}
 		if err := e.stillLoading(srv); err != nil {
 			return failed(err)
 		}
-		lease, err := e.Servers.For(ctx, srv, agent.CapImage)
+		lease, err := e.awaitTarget(ctx, srv, log)
 		if err != nil {
 			return failed(err)
 		}
 		defer lease.Release()
+		if ask != nil {
+			if err := ask(ctx); err != nil {
+				return "", &build.Failure{Code: build.CodePrecheck, Msg: agent.CleanText(err.Error(), 300)}
+			}
+		}
 		info, _, err := lease.Ops.ServerInfo(ctx)
 		if err != nil {
 			return failed(err)

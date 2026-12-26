@@ -170,7 +170,7 @@
 	</p>
 	<Alerts error={summary} {links} {status} bind:this={alerts} />
 	{#if offer}
-		<p><button type="button" class="primary" onclick={redeploy} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy now</button></p>
+		{#if !ctx.noStart}<p><button type="button" class="primary" onclick={redeploy} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy now</button></p>{/if}
 	{/if}
 	{#if warning}<p class="hint warn-line" data-testid="memory-warning">Warning: {warning}.</p>{/if}
 	<form novalidate onsubmit={save}>
@@ -190,8 +190,9 @@
 		{#if writable}<p class="hint">This app has a volume it writes to, so the app and each worker can have 1 copy only.</p>{/if}
 		<div class="actions">
 			{#if workers.length < 5}<button type="button" id="p-add" onclick={add}>Add a worker</button>{/if}
-			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : 'Save copies and workers'}</button>
+			{#if !ctx.changeRefusal}<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : 'Save copies and workers'}</button>{/if}
 		</div>
+		{#if ctx.changeRefusal}<p class="hint" data-testid="moved-reason">{ctx.changeRefusal}</p>{/if}
 	</form>
 </section>
 

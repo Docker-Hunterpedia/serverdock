@@ -237,6 +237,9 @@
 
 <Card landmark={false} id="c-ci" title="Build in GitHub Actions" subpage testid="card-ci">
 	<p>GitHub builds the image and asks ServerDock to deploy it, so this server builds nothing. Do the steps in this order.</p>
+	{#if svc.git?.method === 'railpack'}
+		<p class="warn" data-testid="ci-needs-dockerfile"><StatusIcon name="warn" /> This way needs a Dockerfile in the repository: the workflow builds with it, not with Railpack.</p>
+	{/if}
 	<!-- A failed read keeps what is here: the secret on screen is not shown again. -->
 	{#if loadError}
 		<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the deploy hook. {loadError}{#if info}{' '}What is below may be out of date.{/if}</p>

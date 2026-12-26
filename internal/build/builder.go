@@ -166,7 +166,7 @@ const (
 	CodeOOM      = "build_oom"       // the build ran out of memory under the cap
 	CodeLoad     = "load_failed"     // the image could not be loaded into Docker
 	CodeTransfer = "transfer_failed" // the image could not be sent to the app's server
-	CodeDiskFull = "disk_full"       // the app's server has no room for the image
+	CodeDiskFull = "disk_full"       // no room for the image on the app's server, or the build filled the disk
 	// CodeBuilderOffline is a builder server that cannot be reached, or was lost in a build.
 	CodeBuilderOffline = "builder_offline"
 	CodeTimeout        = "timeout" // the build ran past its time budget

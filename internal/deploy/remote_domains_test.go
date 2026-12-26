@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 )
 
 type remoteDomRig struct {
@@ -48,7 +50,11 @@ func newRemoteDomRig(t *testing.T) *remoteDomRig {
 		t.Fatal(err)
 	}
 	g.routes, g.al = routes, al
-	RegisterServiceActions(g.reg, ServiceDeps{DB: g.DB, Routes: routes, DomainStore: g.ds, Servers: g.ss, Gate: g.res, Log: log})
+	box, err := secretbox.New(bytes.Repeat([]byte{3}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	RegisterServiceActions(g.reg, ServiceDeps{DB: g.DB, Box: box, Routes: routes, DomainStore: g.ds, Servers: g.ss, Gate: g.res, Log: log})
 	g.svc = g.service(t, "web1", "shop", "api")
 	mustExec(t, g.DB, `INSERT INTO projects(name, created_at) VALUES ('p', 'x')`)
 	var pid int64
@@ -60,9 +66,16 @@ func newRemoteDomRig(t *testing.T) *remoteDomRig {
 	return g
 }
 
+// confirmOf is what a person types for a destructive action: the input's name.
+func confirmOf(in any) string {
+	f, _ := in.(m)
+	s, _ := f["name"].(string)
+	return s
+}
+
 func (g *remoteDomRig) call(name string, in any) (any, error) {
 	raw, _ := json.Marshal(in)
-	res, err := g.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), name, raw, actions.Options{})
+	res, err := g.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), name, raw, actions.Options{Confirm: confirmOf(in)})
 	return res.Out, err
 }
 

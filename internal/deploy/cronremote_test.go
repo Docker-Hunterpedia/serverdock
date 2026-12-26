@@ -75,6 +75,7 @@ func TestCronOnAnotherServer(t *testing.T) {
 	stray.Name = "sd-shop-api-t99"
 	stray.Spec.Labels = map[string]string{"serverdock.task": "99", "serverdock.service": "1"}
 	strayID, _ := far.TaskStart(context.Background(), stray)
+	g.agent.Stop() // the connection is lost while the run is waited for
 	g.Reconnect(t, "web1", g.box.handlers())
 	until("the sweep", func() bool { far.tmu.Lock(); defer far.tmu.Unlock(); return len(far.ended) == 1 })
 	if far.ended[0] != strayID {

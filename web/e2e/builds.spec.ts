@@ -184,6 +184,7 @@ test.describe('Builds tab: a git service', () => {
 		await rows.nth(1).getByRole('button', { name: /Build #1/ }).click();
 		const reason = page.getByTestId('build-reason');
 		await expect(reason).toContainText('the Dockerfile has no FROM line');
+		await expect(page.getByTestId('built-with')).toHaveText('Dockerfile');
 		const log = page.getByTestId('build-log');
 		await expect(log).toContainText('error: no FROM line');
 		await expect(log).toHaveAttribute('tabindex', '0');
@@ -257,10 +258,20 @@ test.describe('Builds tab: a git service', () => {
 		await createGit(page, server);
 		await openBuilds(page, server);
 		await page.getByRole('button', { name: 'Edit source' }).click();
+		await expect(page.getByLabel('Repository address')).toBeFocused();
+		await page.getByRole('button', { name: 'Cancel' }).click();
+		await expect(page.getByRole('button', { name: 'Edit source' })).toBeFocused();
+		await page.keyboard.press('Enter');
+		await expect(page.getByLabel('Repository address')).toBeFocused();
 		await expect(page.getByLabel('Repository address')).toHaveValue(REPO);
+		await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
+		await noHScroll(page);
+		await page.evaluate(() => (document.documentElement.style.fontSize = ''));
 		await page.getByRole('radio', { name: 'A stored git token' }).check();
 		await page.getByLabel('Git token', { exact: true }).selectOption('gh-read');
 		await page.getByLabel('Build automatically').uncheck();
+		await page.getByRole('radio', { name: 'Railpack (no Dockerfile needed)' }).check();
+		await expect(page.getByLabel('Dockerfile (optional)')).toHaveCount(0);
 		await expectNoAxeViolations(page, 'builds tab, edit source');
 		await expect(page.getByTestId('token-warning')).toContainText('read-only token');
 		await expireStepUp(server);
@@ -269,6 +280,10 @@ test.describe('Builds tab: a git service', () => {
 		await expect(page.getByRole('status').filter({ hasText: 'Git source saved. It applies to the next build.' })).toBeVisible();
 		await expect(page.getByTestId('card-source')).toContainText('Git token gh-read');
 		await expect(page.getByTestId('git-auto')).toContainText('Off');
+		await expect(page.getByTestId('git-method')).toHaveText('Railpack (no Dockerfile needed)');
+		await expect(page.getByTestId('builds-run-on')).toContainText('This server');
+		await page.getByRole('button', { name: 'Build in GitHub Actions' }).click();
+		await expect(page.getByTestId('ci-needs-dockerfile')).toContainText('needs a Dockerfile');
 		await expect(page.getByTestId('card-source').getByText('tok-12345678')).toHaveCount(0);
 
 		await page.getByRole('button', { name: 'Switch to an image' }).click();
@@ -424,15 +439,38 @@ test.describe('Settings > Builds', () => {
 		await pick.focus();
 		await page.keyboard.press('ArrowDown');
 		await expect(pick).toHaveValue('box');
+		await expect(card.getByText('Chosen: box (arm64, builder on, not connected).')).toBeVisible();
 		await card.getByRole('button', { name: 'Save builders' }).press('Enter');
 		await expect(page.getByRole('alert').filter({ hasText: 'box cannot be the builder now' })).toBeFocused();
+		await expect(page.getByRole('link', { name: 'Builder for arm64: box' })).toBeVisible();
+		await expect(pick).toHaveAttribute('aria-invalid', 'true');
 		await page.reload();
 		await expect(card.getByLabel('Builder for arm64')).toHaveValue('');
 
 		await page.goto(`${server.baseURL}/servers/box`);
-		await expect(page.getByTestId('server-builder')).toContainText('On: 4096 MB of memory, 2 CPUs, 10240 MB of build cache');
+		await expect(page.getByTestId('server-builder')).toHaveText('On when last read. It is not connected, so a build for it fails.');
 		await noHScroll(page);
 		await expectNoAxeViolations(page, 'server page, a builder');
+	});
+
+	test('a second try keeps what was changed and not saved', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await signIn(page, server, admin);
+		server.sql(`INSERT INTO servers (name, state, cert_serial, cert_sha256, created_at, updated_at, info_json)
+			VALUES ('box', 'enrolled', '1', 'x', '2026-11-20T14:00:00Z', '2026-11-20T14:00:00Z', '{"arch":"arm64","caps":["build/1"]}')`);
+		let asked = 0;
+		await page.route('**/api/v1/actions/github.status', (r) => (asked++ ? r.continue() : r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'internal', message: 'GitHub could not be asked' } }) })));
+		await page.goto(`${server.baseURL}/settings/builds`);
+		const pick = page.getByLabel('Builder for arm64');
+		await expect(page.getByTestId('builds-load-error')).toBeVisible();
+		await expect(page.getByLabel('Memory (MB)')).toHaveValue('1024');
+		await page.getByLabel('Memory (MB)').fill('2048');
+		await pick.selectOption('box');
+		await page.getByRole('button', { name: 'Try again' }).click();
+		await expect(page.getByTestId('builds-load-error')).toHaveCount(0);
+		await expect(page.getByLabel('Memory (MB)')).toHaveValue('2048');
+		await expect(pick).toHaveValue('box');
+		await expect(page.getByLabel('CPU (CPUs)')).toHaveValue('1');
 	});
 
 	test('git tokens: empty state, add, replace without showing it, delete; the token is never shown', async ({ page, server, admin }) => {

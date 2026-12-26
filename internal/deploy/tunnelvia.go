@@ -692,6 +692,12 @@ func (s *DNS) point(ctx context.Context, name, server string) error {
 	if err != nil {
 		return err
 	}
+	// The server too: a caller that read it before a way back must not point the name there.
+	if _, at, live, err := domainstore.LiveDomain(ctx, s.DB.R, name); err != nil {
+		return err
+	} else if live && !strings.EqualFold(at, server) {
+		return actions.Conflict("the app of %s is on another server by now", name)
+	}
 	z, ok, err := s.ZoneFor(ctx, name)
 	if err != nil {
 		return err
@@ -739,7 +745,7 @@ func (d *svcDeps) moveSeen(ctx context.Context, s *DNS, name, server string, way
 	if err != nil || len(res.Addrs) == 0 {
 		return false
 	}
-	if way.ViaTo == proxyspec.ViaTunnel || way.Proxied {
+	if way.ViaTo == proxyspec.ViaTunnel || way.Via == proxyspec.ViaTunnel || way.Proxied {
 		return !slices.ContainsFunc(res.Addrs, func(a domaincheck.AddrResult) bool { return a.Verdict != domaincheck.VerdictCloudflare })
 	}
 	v4, v6, err := domainstore.ServerAddress(ctx, s.DB.R, server)
@@ -784,6 +790,7 @@ func (d *svcDeps) finishMoves(ctx context.Context, name string) (MovesOut, error
 			return out, err
 		}
 	}
+	d.settleDomains(ctx) // plan 0046: the names of a moved app
 	ways, err := domainstore.Ways(ctx, s.DB.R)
 	if err != nil {
 		return out, err
@@ -835,7 +842,11 @@ func (d *svcDeps) lookAtMove(ctx context.Context, name string) {
 	if d.DNS == nil || d.DNS.DB == nil || d.DNS.Moves == nil {
 		return
 	}
-	if way, _, err := domainstore.Way(ctx, d.DNS.DB.R, name); err != nil || way.Via != proxyspec.ViaMoving {
+	way, _, err := domainstore.Way(ctx, d.DNS.DB.R, name)
+	if err != nil {
+		return
+	}
+	if moved, err := movedPending(ctx, d.DB.R, name); err != nil || way.Via != proxyspec.ViaMoving && !moved {
 		return
 	}
 	if err := d.DNS.Moves(ctx, name); err != nil && d.Log != nil {
@@ -849,6 +860,9 @@ func registerViaActions(r *actions.Registry, d *svcDeps) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in DomainViaIn) string { return in.Name },
 		Execute: func(ctx context.Context, c actions.Call, in DomainViaIn) (DomainChangeOut, error) {
+			if n, err := domains.ParseDomainName(in.Name); err == nil && domains.Private(n.ASCII) {
+				return DomainChangeOut{}, actions.InvalidInput("a private name cannot go through a Cloudflare tunnel")
+			}
 			return d.setVia(ctx, c, in)
 		},
 	})
@@ -871,6 +885,9 @@ func registerViaActions(r *actions.Registry, d *svcDeps) {
 // needsMoves reports whether domains.finish_moves has something to do: a name is moving, or a
 // record still names an old tunnel.
 func (s *DNS) needsMoves(ctx context.Context) (bool, error) {
+	if moved, err := movedPending(ctx, s.DB.R, ""); err != nil || moved {
+		return moved, err
+	}
 	ways, err := domainstore.Ways(ctx, s.DB.R)
 	if err != nil {
 		return false, err

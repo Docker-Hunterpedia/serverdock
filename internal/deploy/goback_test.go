@@ -111,7 +111,7 @@ func TestGoBackThatFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	var state, reason string
-	if err := m.st.R.QueryRow(`SELECT state, reason FROM app_moves`).Scan(&state, &reason); err != nil || state != "switched" || reason != "Going back was interrupted" {
+	if err := m.st.R.QueryRow(`SELECT state, reason FROM app_moves`).Scan(&state, &reason); err != nil || state != "switched" || reason != "Going back did not happen: it was interrupted" {
 		t.Fatal(state, reason, err)
 	}
 	if mayRunMove(context.Background(), m.st.R, newID, 0) != nil || mayRunMove(context.Background(), m.st.R, m.old, 0) == nil {
@@ -120,6 +120,35 @@ func TestGoBackThatFails(t *testing.T) {
 	// And it can be tried again.
 	if _, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A volume that was removed by hand on the old server stops the way back: nothing new and
+// empty takes its place, and the app stays where it is.
+func TestGoBackWithTheOldVolumeGone(t *testing.T) {
+	m := newMoveRig(t)
+	newID := m.switched(t)
+	mustExec(t, m.st, `UPDATE servers SET cert_serial = '09'`)
+	vol := volumeName(instance, m.old, "data", "")
+	m.ops.gone = map[string]bool{vol: true}
+	out, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.sched.OpenGate()
+	if state := m.wait(out.Job); state != jobs.StateFailed {
+		t.Fatal(state)
+	}
+	if err := SettleMoves(context.Background(), m.st, m.sched, out.Job, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	var state string
+	var live, old sql.NullInt64
+	if err := m.st.R.QueryRow(`SELECT state, (SELECT active_deploy_id FROM services WHERE id = ?), (SELECT active_deploy_id FROM services WHERE id = ?) FROM app_moves`, newID, m.old).Scan(&state, &live, &old); err != nil {
+		t.Fatal(err)
+	}
+	if calls := m.ops.names(); state != "switched" || !live.Valid || old.Valid || indexOf(calls, "volume_ensure:"+vol) >= 0 || indexOf(calls, "volume_create_new:"+vol) >= 0 {
+		t.Fatal(state, live, old, calls)
 	}
 }
 
@@ -261,5 +290,36 @@ func TestGoBackPlanNamesWhatDiffers(t *testing.T) {
 	}
 	if _, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away","changed"]}`); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A push that was refused while the app was moved is noted on the app that takes over, on
+// the way there and on the way back: that one runs without it.
+func TestTheNoteOfARefusedPushGoesToTheAppThatTakesOver(t *testing.T) {
+	m := newMoveRig(t)
+	note := func(id int64) string {
+		t.Helper()
+		return text(t, m.st, `SELECT ifnull(refused_push_at, '-') || '/' || ifnull(refused_push_commit, '-') || '/' || ifnull(refused_push_reason, '-') FROM services WHERE id = ?`, id)
+	}
+	set := func(id int64, commit string) {
+		mustExec(t, m.st, `UPDATE services SET refused_push_at = 'x', refused_push_commit = ?, refused_push_reason = 'moved' WHERE id = ?`, commit, id)
+	}
+	set(m.old, "aaaaaaa")
+	newID := m.switched(t)
+	if was, is := note(m.old), note(newID); was != "-/-/-" || is != "x/aaaaaaa/moved" {
+		t.Fatalf("after the switch: the old app %s, the new one %s", was, is)
+	}
+	set(newID, "bbbbbbb")
+	mustExec(t, m.st, `UPDATE servers SET cert_serial = '09'`)
+	out, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.sched.OpenGate()
+	if state := m.wait(out.Job); state != jobs.StateSucceeded {
+		t.Fatalf("%s: %+v", state, m.row(int64(0)))
+	}
+	if is, was := note(m.old), note(newID); is != "x/bbbbbbb/moved" || was != "-/-/-" {
+		t.Fatalf("after going back: the old app %s, the new one %s", is, was)
 	}
 }

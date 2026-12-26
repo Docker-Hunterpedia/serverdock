@@ -44,8 +44,10 @@ type Config struct {
 	// wrote, so two different clocks would make a retry fire early or late.
 	Now func() time.Time
 	// OnDone, if set, is called on the worker's goroutine after a job's result was
-	// recorded (including a job left running by a shutdown), and on the caller's after a
-	// cancel ended a queued job. It must be cheap and
+	// recorded (including a job left running by a shutdown), and on the caller's when
+	// Cancel, CancelDeploy, the cancel of a session's or a person's jobs, or a newer deploy
+	// ended a queued job. A queued job that a service's delete, CancelServiceWork or a newer
+	// build ends gets no call. It must be cheap and
 	// must not block: the deploy package uses it to ask the reconciler for the
 	// per-service resync of the job's service. A panic in it is recovered.
 	OnDone func(Job)
@@ -566,8 +568,8 @@ func (s *Scheduler) endPick() {
 	s.mu.Unlock()
 }
 
-// errJobTimeout is the cause of a long job cut off by the scheduler's watchdog.
-var errJobTimeout = errors.New("jobs: the job ran past its time limit")
+// ErrJobTimeout is the cause of a long job cut off by the scheduler's watchdog.
+var ErrJobTimeout = errors.New("jobs: the job ran past its time limit")
 
 // watchdog is the scheduler's limit for j: the job's timeout_s for the long kinds
 // (LongKinds), 0 for the others. A deploy enforces its own watchdog only before its
@@ -586,10 +588,10 @@ func (s *Scheduler) work(ctx context.Context, cancel context.CancelCauseFunc, j 
 	limit := watchdog(j)
 	stop := context.CancelFunc(func() {})
 	if limit > 0 {
-		rctx, stop = context.WithTimeoutCause(ctx, limit, errJobTimeout)
+		rctx, stop = context.WithTimeoutCause(ctx, limit, ErrJobTimeout)
 	}
 	err := s.safeRun(rctx, j)
-	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(rctx), errJobTimeout) {
+	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(rctx), ErrJobTimeout) {
 		err = fmt.Errorf("the job ran past its time limit (%s) and was stopped", limit)
 	}
 	stop()

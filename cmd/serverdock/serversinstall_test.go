@@ -931,3 +931,19 @@ func TestStageBHangupRemovesItsRootCopy(t *testing.T) {
 		t.Errorf("the root copy %s was left after a hangup", root)
 	}
 }
+
+// Add server's tick reaches the installer on the new server; clean is not handed on from here.
+func TestServersInstallDockerPage(t *testing.T) {
+	o := sshInstallOpts{Server: "wss://hub:7443/agent/connect", CAFingerprint: "sha256:x", DockerPage: "view"}
+	if w := strings.Join(o.words(), " "); !strings.HasSuffix(w, "--docker-page view") {
+		t.Errorf("%q", w)
+	}
+	o.DockerPage = ""
+	if w := strings.Join(o.words(), " "); strings.Contains(w, "--docker-page") {
+		t.Errorf("%q", w)
+	}
+	o = sshInstallOpts{SSH: "root@host", Port: 22, Server: "wss://hub:7443/agent/connect", TokenFile: "t", CAFingerprint: "sha256:" + strings.Repeat("a", 64), DockerPage: "clean"}
+	if err := o.validate(); err == nil || !strings.Contains(err.Error(), "--docker-page is own or view") {
+		t.Errorf("clean: %v", err)
+	}
+}

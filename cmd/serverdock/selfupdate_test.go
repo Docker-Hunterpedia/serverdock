@@ -134,7 +134,7 @@ func waitExit(t *testing.T, done chan error) error {
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(20 * time.Second):
+	case <-time.After(startWait):
 		t.Fatal("server did not exit")
 	}
 	return nil
