@@ -63,6 +63,11 @@ func (d *svcDeps) startMove(ctx context.Context, c actions.Call, in MoveIn) (Mov
 		if len(again.Blocks) > 0 {
 			return actions.Conflict("%s", again.Blocks[0])
 		}
+		// The servers had nothing against it, asked above: so this is the plan as it is now.
+		again.Ready = true
+		if in.Plan != movePlanHash(again, s, in.KeepName) {
+			return errPlanChanged()
+		}
 		for _, t := range again.Ticks {
 			accepted := false
 			for _, k := range in.Accept {

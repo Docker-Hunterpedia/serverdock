@@ -33,7 +33,7 @@ func TestMoveKeepsTheName(t *testing.T) {
 	}
 	mustExec(t, m.st, `DELETE FROM services WHERE name = 'other'`)
 
-	res, err := m.reg.Invoke(ctx, adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2","keep_name":true}`), confirmed("p/web"))
+	res, err := m.reg.Invoke(ctx, adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2","keep_name":true}`)), confirmed("p/web"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestMoveKeepsTheName(t *testing.T) {
 	// And back: the names change back with the traffic.
 	mustExec(t, m.st, `UPDATE jobs SET state = 'succeeded'`)
 	mustExec(t, m.st, `UPDATE servers SET cert_serial = '09'`)
-	back, err := m.reg.Invoke(ctx, adminActor(), "moves.go_back", []byte(`{"service":"p/web","accept":["server_away"]}`), confirmed("p/web"))
+	back, err := m.reg.Invoke(ctx, adminActor(), "moves.go_back", []byte(m.planned("moves.back_plan", `{"service":"p/web","accept":["server_away"]}`)), confirmed("p/web"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +92,7 @@ func TestMoveKeepsTheName(t *testing.T) {
 func TestMoveWithoutTheSwapWhenAJobIsThere(t *testing.T) {
 	m := newMoveRig(t)
 	ctx := context.Background()
-	res, err := m.reg.Invoke(ctx, adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2","keep_name":true}`), confirmed("p/web"))
+	res, err := m.reg.Invoke(ctx, adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2","keep_name":true}`)), confirmed("p/web"))
 	if err != nil {
 		t.Fatal(err)
 	}

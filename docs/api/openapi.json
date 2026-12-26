@@ -18384,6 +18384,10 @@
             },
             "type": "array"
           },
+          "plan": {
+            "description": "give it to moves.go_back: it is refused with plan_changed when the plan is another one by then",
+            "type": "string"
+          },
           "ready": {
             "description": "nothing blocks it",
             "type": "boolean"
@@ -18434,6 +18438,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "plan": {
+            "description": "the plan value of the moves.back_plan answer that was read",
+            "type": "string"
           },
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e: the moved app, or the one it was moved from",
@@ -18592,6 +18600,10 @@
             "description": "give up and go on as before after this many minutes of outage (1 to 360, default 30)",
             "type": "integer"
           },
+          "plan": {
+            "description": "moves.move: the plan value of the moves.plan answer that was read",
+            "type": "string"
+          },
           "project": {
             "description": "the new project's name; one is chosen when absent",
             "type": "string"
@@ -18654,6 +18666,10 @@
             "description": "give up and go on as before after this many minutes of outage (1 to 360, default 30)",
             "type": "integer"
           },
+          "plan": {
+            "description": "moves.move: the plan value of the moves.plan answer that was read",
+            "type": "string"
+          },
           "project": {
             "description": "the new project's name; one is chosen when absent",
             "type": "string"
@@ -18695,6 +18711,10 @@
             "type": "string"
           },
           "outage": {
+            "type": "string"
+          },
+          "plan": {
+            "description": "give it to moves.move: it is refused with plan_changed when the plan is another one by then",
             "type": "string"
           },
           "project": {
@@ -18757,7 +18777,8 @@
           "volumes",
           "image",
           "outage",
-          "stays"
+          "stays",
+          "plan"
         ],
         "type": "object"
       },
@@ -25432,6 +25453,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
@@ -27097,6 +27122,10 @@
             "description": "not_available for a service on another server: CPU and memory are not read from it yet",
             "type": "string"
           },
+          "move_id": {
+            "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+            "type": "integer"
+          },
           "move_left": {
             "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
             "type": "string"
@@ -28217,6 +28246,10 @@
                 "metrics": {
                   "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                   "type": "string"
+                },
+                "move_id": {
+                  "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                  "type": "integer"
                 },
                 "move_left": {
                   "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
@@ -29766,6 +29799,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
@@ -31253,6 +31290,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
@@ -32654,6 +32695,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
@@ -33920,6 +33965,10 @@
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
               },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
@@ -35428,6 +35477,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
@@ -36652,6 +36705,10 @@
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
               },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
@@ -38018,6 +38075,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
@@ -39300,6 +39361,10 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
@@ -40518,6 +40583,10 @@
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
               },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
@@ -41746,6 +41815,10 @@
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
               },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
@@ -42994,6 +43067,10 @@
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
               },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
@@ -44366,6 +44443,10 @@
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
               },
               "move_left": {
                 "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",

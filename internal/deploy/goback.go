@@ -28,11 +28,15 @@ const CodeServerAway = "server_away"
 // GoBackIn names one of the two apps of a switched move.
 type GoBackIn struct {
 	Service string   `json:"service" doc:"<project>/<service>: the moved app, or the one it was moved from"`
+	Plan    string   `json:"plan,omitempty" doc:"the plan value of the moves.back_plan answer that was read"`
 	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now"`
 }
 
 // Validate implements actions.Validator.
 func (in GoBackIn) Validate() error {
+	if len(in.Plan) > 64 {
+		return errors.New("plan is the value that moves.back_plan answered")
+	}
 	if len(in.Accept) > 3 {
 		return errors.New("too many ticks")
 	}
@@ -281,11 +285,8 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 	// Sent by the person, the tick is honoured also for a server that is connected: one that
 	// is taken over answers and does not stop the app.
 	ticked := slices.Contains(in.Accept, tickServerAway)
-	away := d.serverAway(ctx, m)
-	if away && !ticked {
-		return out, actions.ConflictCode(CodeServerAway, "%s cannot be asked to stop the app. It may still run there until that server is back: accept that to go back", agent.CleanText(m.toServer, 64))
-	}
-	away = away || ticked && m.toServer != ""
+	unreachable := d.serverAway(ctx, m)
+	away := unreachable || ticked && m.toServer != ""
 	var src sourceDeploy
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT id, number, snapshot_json, image_id, repo_digest FROM deploys WHERE id = ?`, m.fromDeploy).
 		Scan(&src.id, &src.number, &src.snapshot, &src.imageID, &src.repoDigest); err != nil {
@@ -315,8 +316,21 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		if again.id != m.id {
 			return actions.Conflict("the move changed while this was being queued; try again")
 		}
-		if again.namesStay != "" && !slices.Contains(in.Accept, tickNamesStay) {
-			return actions.ConflictCode(tickNamesStay, "tick %q first: %s", tickNamesStay, again.namesStay)
+		planned, err := d.backPlan(ctx, tx, again, unreachable, nil)
+		if err != nil {
+			return err
+		}
+		if in.Plan != planned.Plan {
+			return errPlanChanged()
+		}
+		for _, t := range planned.Ticks {
+			if slices.Contains(in.Accept, t.Key) {
+				continue
+			}
+			if t.Key == tickServerAway {
+				return actions.ConflictCode(CodeServerAway, "%s cannot be asked to stop the app. It may still run there until that server is back: accept that to go back", agent.CleanText(m.toServer, 64))
+			}
+			return actions.ConflictCode(t.Key, "tick %q first: %s", t.Key, t.Text)
 		}
 		// What the job acts on: what was asked for, not what would be needed by now.
 		back := []string{}
@@ -329,13 +343,6 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		stored, err := json.Marshal(back)
 		if err != nil {
 			return err
-		}
-		changed, err := d.backChanges(ctx, tx, again)
-		if err != nil {
-			return err
-		}
-		if len(changed) > 0 && !slices.Contains(in.Accept, tickChanged) {
-			return actions.ConflictCode(tickChanged, "tick %q first: %s", tickChanged, changedText(changed))
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'returning', step = '', reason_code = NULL, reason = NULL, choices_json = json_set(choices_json, '$.back', json(?))
 			WHERE id = ? AND state = 'switched'`, string(stored), m.id); err != nil {
