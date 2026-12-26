@@ -51,7 +51,7 @@
 	onMount(() => {
 		setStepUpHandler(() => stepUp!.ask(`to adopt ${project.trim()}`, 'Adopt'));
 		runAction<{ adoptions: Adoption[] }>('adopt.list', {}).then((list) => (adoptions = list.adoptions), failed);
-		readInventory(true).then(
+		readInventory(true, '').then(
 			(inv) => {
 				if (inv.containers_info.failed) unread = true;
 				else containers = inv.containers.filter((c) => c.managed.class === 'foreign' || c.managed.class === 'other_install');
@@ -414,11 +414,6 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--target);
-	}
-	.plainlist {
-		padding-left: 0;
-		list-style: none;
-		overflow-wrap: anywhere;
 	}
 	pre {
 		max-width: 100%;

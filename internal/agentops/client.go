@@ -30,7 +30,12 @@ var ErrBadReply = errors.New("agentops: malformed reply from the agent")
 // Client is the typed control-plane side of the local agent ops. Every reply is
 // decoded with agent.DecodeArgs (unknown and duplicate keys refused) and its
 // text cleaned before it is returned.
-type Client struct{ c Caller }
+type Client struct {
+	c Caller
+	// buildIdle is how long a build_run may go on after its image was delivered; 0: the
+	// default.
+	buildIdle time.Duration
+}
 
 // NewClient returns a Client over c.
 func NewClient(c Caller) *Client { return &Client{c: c} }

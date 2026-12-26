@@ -804,38 +804,6 @@ func TestCancelOfAMoveThatEndedMeanwhile(t *testing.T) {
 	}
 }
 
-// A push that arrives while the app is being moved is noted on the move and shown on both
-// apps until the next deploy.
-func TestPushDuringAMoveIsShown(t *testing.T) {
-	ctx := context.Background()
-	m := newMoveRig(t)
-	shown := func(ref string) string {
-		t.Helper()
-		res, err := m.reg.Invoke(ctx, adminActor(), "services.get", []byte(`{"service":"`+ref+`"}`), actions.Options{})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res.Out.(ServiceOut).PushMissedAt
-	}
-	mustExec(t, m.st, `UPDATE deploys SET created_at = '2000-01-01T00:00:00.000Z'`)
-	if err := NotePushMissed(ctx, m.st, "p/web", time.Now()); err != nil || shown("p/web") != "" {
-		t.Fatal(err, "noted without a move")
-	}
-	if _, err := m.move(); err != nil {
-		t.Fatal(err)
-	}
-	if err := NotePushMissed(ctx, m.st, "p/web", time.Now().Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if shown("p/web") == "" || shown("p-2/web") == "" {
-		t.Fatal("not shown")
-	}
-	mustExec(t, m.st, `UPDATE deploys SET created_at = '2999-01-01T00:00:00.000Z' WHERE service_id = 1`)
-	if shown("p/web") != "" || shown("p-2/web") == "" {
-		t.Fatal("not cleared by a deploy")
-	}
-}
-
 // The other apps of a project follow one that moved also after its old app was deleted,
 // which is the usual next step.
 func TestMoveTargetAfterTheOldAppWasDeleted(t *testing.T) {
@@ -850,5 +818,17 @@ func TestMoveTargetAfterTheOldAppWasDeleted(t *testing.T) {
 	}
 	if p := got.(MovePlanOut); p.Project != "p-2" || slices.ContainsFunc(p.Blocks, func(b string) bool { return strings.Contains(b, "already exists") }) {
 		t.Fatal(p.Project, p.Blocks)
+	}
+}
+
+// The plan of a move says that commit statuses go on, and not that the token goes anywhere.
+func TestMovePlanSaysTheStatusTokenStaysInThePanel(t *testing.T) {
+	m := newMoveRig(t)
+	mustExec(t, m.st, `INSERT INTO git_credentials(id, name, host, username, created_at, updated_at) VALUES (7, 'status', 'gitlab.example.com', 'ci', 'x', 'x')`)
+	mustExec(t, m.st, `INSERT OR IGNORE INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, created_at, updated_at) VALUES (?, 'git', 'https://gitlab.example.com/a/b.git', 'main', 'Dockerfile', '.', 'x', 'x')`, m.old)
+	mustExec(t, m.st, `UPDATE git_sources SET status_provider = 'gitlab', status_credential_id = 7 WHERE service_id = ?`, m.old)
+	out := m.plan(t)
+	if len(out.Goes) != 0 || !strings.Contains(strings.Join(out.Stays, "; "), "stays in the panel: commit statuses go on") {
+		t.Fatal(out.Goes, out.Stays)
 	}
 }

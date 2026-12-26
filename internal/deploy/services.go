@@ -240,11 +240,11 @@ type ServiceOut struct {
 	NeedsAttention string         `json:"needs_attention,omitempty"`
 	// EnvLost: the variables were deleted with a lost master key (admin reset
 	// --forget-app-secrets); deploying is refused until they are saved again.
-	EnvLost      bool   `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
-	RestoreHeld  bool   `json:"restore_held,omitempty" doc:"ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand"`
-	MoveID       int64  `json:"move_id,omitempty" doc:"set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list"`
-	MoveLeft     string `json:"move_left,omitempty" doc:"set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again"`
-	PushMissedAt string `json:"push_missed_at,omitempty" doc:"when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app"`
+	EnvLost     bool            `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
+	RestoreHeld bool            `json:"restore_held,omitempty" doc:"ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand"`
+	MoveID      int64           `json:"move_id,omitempty" doc:"set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list"`
+	MoveLeft    string          `json:"move_left,omitempty" doc:"set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again"`
+	RefusedPush *RefusedPushOut `json:"refused_push,omitempty" doc:"a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live"`
 	// DatabaseOpen stands beside NeedsAttention, not in it.
 	DatabaseOpen bool `json:"database_open,omitempty" doc:"the database accepted a wrong password over the network: its own access rules let anyone in"`
 	// DatabaseUnchecked is set until a recorded database answered the check.
@@ -896,11 +896,8 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, s.database_open, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id AND db.open_unchecked), s.run_json, ` + instancesColumn + `,
 	EXISTS(SELECT 1 FROM app_moves m WHERE m.from_service_id = s.id AND m.state IN ` + appWaits + `), s.restore_hold,
 	(SELECT COALESCE(m.to_server, '') FROM app_moves m WHERE m.to_service_id = s.id AND m.state = 'failed' AND m.reason_code IS NOT 'restored' LIMIT 1),
-	(SELECT json_extract(m.choices_json, '$.push_missed_at') FROM app_moves m WHERE (m.from_service_id = s.id OR m.to_service_id = s.id) AND m.mode = 'move'
-		AND json_extract(m.choices_json, '$.push_missed_at') IS NOT NULL
-		AND NOT EXISTS (SELECT 1 FROM deploys x WHERE x.service_id = s.id AND x.id IS NOT m.deploy_id AND x.created_at > json_extract(m.choices_json, '$.push_missed_at'))
-		ORDER BY m.id DESC LIMIT 1),
-	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state IN ('switched', 'returning') AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
+	s.refused_push_at, s.refused_push_commit, s.refused_push_reason,
+	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state = 'switched' AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
 		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1)`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
@@ -964,8 +961,9 @@ type svcRow struct {
 	// Plan 0046: the app was moved and is kept for the way back; a restore holds it.
 	moved, restoreHeld bool
 	// leftOn is set for the new app of a failed move: its server, "" is this one.
-	leftOn     sql.NullString
-	pushMissed sql.NullString
+	leftOn sql.NullString
+	// A push that started nothing (refusedpush.go).
+	refusedAt, refusedCommit, refusedReason sql.NullString
 	// moveID is the move that says why the app is moved, left behind or restored.
 	moveID sql.NullInt64
 }
@@ -987,7 +985,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database,
-		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.pushMissed, &r.moveID)
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.refusedAt, &r.refusedCommit, &r.refusedReason, &r.moveID)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	if r.database { // plan 0042: the older ones too
 		r.timeoutS = max(r.timeoutS, databaseHealthTimeoutS)
@@ -1118,7 +1116,9 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	}
 	o.EnvLost, o.FilesLost, o.Database = r.envLost, r.filesLost, r.database
 	o.RestoreHeld = r.restoreHeld
-	o.PushMissedAt = r.pushMissed.String
+	if r.refusedAt.Valid {
+		o.RefusedPush = &RefusedPushOut{At: r.refusedAt.String, Commit: r.refusedCommit.String, Reason: r.refusedReason.String}
+	}
 	o.MoveID = r.moveID.Int64
 	if r.leftOn.Valid {
 		o.MoveLeft = "from a move that failed, will be removed"
@@ -1617,8 +1617,9 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 					return err
 				}
 			}
+			var toRailpack bool
 			if in.Git != nil {
-				if err := d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
+				if toRailpack, err = d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
 					return err
 				}
 			}
@@ -1628,8 +1629,16 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 					return mapDomainErr(err)
 				}
 			}
+			// After the variables of the request, so that a PORT of theirs is kept.
+			port := func() error {
+				if !toRailpack {
+					return nil
+				}
+				_, err := addPort(ctx, tx, d.Box, id, c.Actor, now)
+				return err
+			}
 			if len(in.Env) == 0 {
-				return nil
+				return port()
 			}
 			// The variables, in the same transaction: the service row first (the version
 			// belongs to it), then version 1, then the pointer (a trigger refuses a
@@ -1642,8 +1651,10 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			if err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE services SET env_version_id = ? WHERE id = ?`, vid, id)
-			return err
+			if _, err = tx.ExecContext(ctx, `UPDATE services SET env_version_id = ? WHERE id = ?`, vid, id); err != nil {
+				return err
+			}
+			return port()
 		})
 	}
 	var routeErr error
@@ -1860,7 +1871,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")}, nil
+	notice := d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")
+	if drift := portDrift(ctx, d.DB.R, d.Box, id, 0); drift != "" {
+		notice += " " + drift + "."
+	}
+	return ServiceChangeOut{Service: so, Applied: true, Notice: notice}, nil
 }
 
 func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {

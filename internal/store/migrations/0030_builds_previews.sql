@@ -86,6 +86,7 @@ CREATE TABLE previews (
 	compose_file   BLOB,                             -- sealed
 	applied_sha    TEXT,                             -- the commit the preview's settings were made from
 	applied_at     TEXT,
+	applied_file   TEXT CHECK (applied_file IS NULL OR json_valid(applied_file)),  -- of the Compose file applied: its services, who waits for whom, what was left out; names only
 	seeded_at      TEXT,                             -- the data of all chosen databases is in place; once per project
 	login_pending  INTEGER NOT NULL DEFAULT 0,       -- a login changed and the proxy does not have it yet: counts the changes
 	seed_started_at TEXT,                            -- set before the first copy: data may be there from then on

@@ -443,9 +443,9 @@ ServerDock is killed with SIGKILL and started again. **In every row exactly one 
 
 ### Ops
 
-- Seven ops become EnrolledOK with `server_ops/1`: `docker_inventory`, `docker_volume_sizes`, `docker_prune_preview`, `docker_remove_foreign`, `disk_usage`, `image_list`, `image_remove`. The answer of `docker_inventory` gains `mode`, only when the request has `want_mode`.
+- Six ops become EnrolledOK with `server_ops/1`: `docker_inventory`, `docker_volume_sizes`, `docker_prune_preview`, `docker_remove_foreign`, `disk_usage`, `image_remove`. `image_list` is not served (nothing asks an enrolled server for it), and `docker_prune_preview` is refused in `own`, where the panel offers no removal. The answer of `docker_inventory` gains `mode`, only when the request has `want_mode`.
 - **The agent applies the mode in one place**, before it reads anything. In `own` it filters by its instance label, and images by its own list; `disk_usage` leaves out its list of images, which has every image's id. `docker_remove_foreign` is refused unless `clean`, and always refuses an image of the own list, because `managed_images` has no rows for enrolled servers.
-- **`server_ops/1` is announced only once all seven ops work** (end of C1), not with the stubs.
+- **`server_ops/1` is announced only once all six ops work** (end of C1), not with the stubs.
 - **`image_remove` there** accepts only images this agent brought. An image that was there before a pull is not ServerDock's. The ids of images it pulled itself are in a second file, `own-images.json`. **Built images count as its own by their name:** since 0045 `pulled.go` also holds the names that `image_in` loaded, `serverdock.invalid/s<n>:b<n>`. The own list is both together, so nothing in `imagein.go` changes. 0045's `built_images_remove` stays as it is; this clean-up uses `image_remove`.
 
 ### The page and the clean-up
@@ -653,7 +653,7 @@ The file starts with: "**Result: PENDING (maintainer). A row is done only with a
 | | Estimate, gzip | Reason |
 |---|---|---|
 | Release binary | +110 KB | moves 50, site certificates 15, internal CA 20, Docker per server 15, actions 10 |
-| Slim agent | +6 KB | the mode check, the own list |
+| Slim agent | +21 KB (measured; the estimate was 6) | the mode gate on each op, the own list and its upkeep, filtering before the list cap, the checks on the agent's answers. No new dependency |
 | Panel JS | +14 KB, lazy | moves 7, certificates and CA 5, Docker select 2. First load 0 |
 
 The coordinator reports that the maintainer approved higher size ceilings for Phase 2. With 0039 to 0045 the panel's JS comes close to 500 KB (0047 counts about 463 without 0045 and 0046). M1 replaces the estimates.

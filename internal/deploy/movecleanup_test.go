@@ -85,8 +85,9 @@ func TestFailedMoveDeletesOnlyWhatItMade(t *testing.T) {
 	}
 }
 
-// A move that a restore ended may hold the only current data: the system never deletes it,
-// and ids of services that the archive does not know are not given out again.
+// A move that a restore ended may hold the only current data: the system never deletes it.
+// The id counter is the restore command's and stays where that put it
+// (statebackup: TestRestoreTwiceNeverRepeatsAnID).
 func TestRestoreKeepsMovedDataApart(t *testing.T) {
 	m := newMoveRig(t)
 	ctx := context.Background()
@@ -103,21 +104,11 @@ func TestRestoreKeepsMovedDataApart(t *testing.T) {
 	if _, err := HoldRestored(ctx, m.st, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := m.st.R.QueryRow(`SELECT seq FROM sqlite_sequence WHERE name = 'services'`).Scan(&after); err != nil || after < before+1000000 {
+	if err := m.st.R.QueryRow(`SELECT seq FROM sqlite_sequence WHERE name = 'services'`).Scan(&after); err != nil || after != before {
 		t.Fatal(before, after, err)
 	}
 	if err := jobs.CheckMoveCleanup(ctx, m.st.R, newID, out.Move); !errors.Is(err, actions.ErrDenied) {
 		t.Fatal(err)
-	}
-	// The same archive put back again, later: the ids it gave out before are not given again.
-	mustExec(t, m.st, `UPDATE sqlite_sequence SET seq = ? WHERE name = 'services'`, before)
-	mustExec(t, m.st, `INSERT INTO meta(key, value) VALUES (?, 'x')`, statebackup.RestoredAtKey)
-	var again int64
-	if _, err := HoldRestored(ctx, m.st, time.Now().Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
-	if err := m.st.R.QueryRow(`SELECT seq FROM sqlite_sequence WHERE name = 'services'`).Scan(&again); err != nil || again <= after {
-		t.Fatal(after, again, err)
 	}
 }
 

@@ -23,6 +23,10 @@ import (
 // says where the newer data may be. Any other
 // open one ends as failed with the reason code "restored", and its new app is NOT deleted: it
 // may hold the only current data. held is how many apps were held.
+//
+// Ids name volumes on the servers, and none may be given out twice. That is the restore command's
+// job (statebackup, raiseIDs): it raised every counter before this start. No counter moves here:
+// one put far above the clock would leave the next restore without the time to go by.
 func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int64, err error) {
 	err = db.WriteTx(ctx, func(tx *sql.Tx) error {
 		var at string
@@ -31,12 +35,6 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 			return nil
 		}
 		if err != nil {
-			return err
-		}
-		// Volumes are named after service ids, and apps made after the archive may have left
-		// theirs on a server: the restored counter starts far above any of them. The time too,
-		// so that restoring the same archive twice does not give the same ids out twice.
-		if _, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = max(seq + 1000000, ?) WHERE name = 'services'`, now.Unix()); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE services SET restore_hold = 1 WHERE active_deploy_id IS NOT NULL AND static_json IS NULL`)

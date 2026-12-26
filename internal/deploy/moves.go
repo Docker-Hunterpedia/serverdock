@@ -180,7 +180,7 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 	if moveFree(name) {
 		return nil
 	}
-	if name == "services.delete" || name == "projects.delete" {
+	if name == "services.delete" || name == "projects.delete" || name == "environments.delete" {
 		ids, err := d.actionServices(ctx, name, in)
 		if err != nil {
 			return err
@@ -390,13 +390,13 @@ func SettleLostMoves(ctx context.Context, db *store.Store, del MoveDeleter, log 
 func registerMoveActions(r *actions.Registry, d *svcDeps) {
 	if d.Hooks != nil {
 		// The records and the old servers' pages: after a job of a move and after a resync.
-		d.Hooks.MoveSettle = d.settleDomains
+		d.Hooks.MoveSettle = d.afterMoveSync
 		prev := d.Hooks.Resynced
 		d.Hooks.Resynced = func(ctx context.Context) {
 			if prev != nil {
 				prev(ctx)
 			}
-			d.settleDomains(ctx)
+			d.afterMoveSync(ctx)
 		}
 	}
 	if e := d.Builds; e != nil {
@@ -448,21 +448,5 @@ func registerMoveActions(r *actions.Registry, d *svcDeps) {
 		Name: "moves.go_back", Summary: "Give a moved app back to the server it came from: the old version is deployed there on its kept data. What was changed on the new server since the move stays there.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in GoBackIn) string { return in.Service },
 		Execute: d.goBack,
-	})
-}
-
-// NotePushMissed records on an open move of the app target (<project>/<service>) that a push
-// for it arrived and was not deployed. An app that is not being moved has none.
-func NotePushMissed(ctx context.Context, db *store.Store, target string, now time.Time) error {
-	project, service, ok := strings.Cut(target, "/")
-	if !ok {
-		return nil
-	}
-	return db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET choices_json = json_set(choices_json, '$.push_missed_at', ?1)
-			WHERE mode = 'move' AND state IN ('preparing', 'running', 'returning')
-			AND (SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ?2 AND s.name = ?3) IN (from_service_id, to_service_id)`,
-			jobs.FormatTime(now), project, service)
-		return err
 	})
 }

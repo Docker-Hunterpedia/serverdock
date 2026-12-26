@@ -471,8 +471,10 @@ func validInput(name string) string {
 		return `{"server":"web1","enrolled_at":"2026-01-01T00:00:00Z"}`
 	case "domains.use_internal_ca":
 		return `{"name":"app.example.org"}`
-	case "certificates.site_request", "certificates.site_install", "certificates.renew_internal":
+	case "certificates.site_request", "certificates.renew_internal":
 		return `{"name":"app.example.org"}`
+	case "certificates.site_install":
+		return `{"name":"app.example.org","remove":true}`
 	case "certificates.inspect":
 		return `{"chain_pem":"x"}`
 	case "domains.use_certificate":
@@ -710,7 +712,7 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 403
 					case "t.limited":
 						want = 429
-					case "domains.check", "certificates.get", "databases.access_ca", "internal_ca.get", "adopt.plan":
+					case "domains.check", "certificates.get", "databases.access_ca", "adopt.plan", "internal_ca.get":
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
 					case "previews.compose_diff":
 						want = 404 // the fixture has no preview

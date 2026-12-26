@@ -212,6 +212,9 @@ func TestAnotherProgramNeedsAnAdministrator(t *testing.T) {
 		"another folder": func(r *progRig) {
 			r.source(r.web["p"], "https://example.com/acme/app.git", "Dockerfile", "api", savedAt)
 		},
+		"another method": func(r *progRig) {
+			mustExec(r.t, r.st, `UPDATE git_sources SET method = 'railpack' WHERE service_id = ?`, r.web["p"])
+		},
 		"a source that is gone": func(r *progRig) {
 			mustExec(r.t, r.st, `DELETE FROM git_sources WHERE service_id = ?`, r.web["p"])
 		},

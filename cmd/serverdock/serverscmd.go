@@ -18,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/pki"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
 
 // serversMain implements `serverdock servers list | add NAME | revoke NAME` (plan
@@ -162,6 +163,10 @@ func serversMain(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		fmt.Fprintf(stdout, "Revoked %s: its certificate and any unused token stop working when ServerDock starts.\n", stored)
+		// A trial that fails puts the database from before the update back.
+		if u, err := update.Read(*data); err != nil || u != nil && (u.Phase == update.PhaseTrial || u.Phase == update.PhaseRollingBack) {
+			_, _ = fmt.Fprintf(stdout, "An update is on trial: if it is rolled back, this revoke is undone. Check the server's state after ServerDock has started, and revoke it again if needed.\n")
+		}
 		return 0
 	}
 	return 2

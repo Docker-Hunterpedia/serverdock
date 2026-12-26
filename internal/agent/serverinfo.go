@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"sync"
 )
 
 // server_info (plan 0031 D2, D4): an enrolled agent's own facts. The hub decodes the
@@ -56,7 +57,7 @@ const (
 	CapImage = "image/1"
 	// CapDockerID (plan 0045): the agent answers the field docker_id when a hub asks for it.
 	CapDockerID = "docker_id/1"
-	// CapServerOps (plan 0046 C) is the capability of the seven Docker ops on an enrolled
+	// CapServerOps (plan 0046 C) is the capability of the Docker page's ops on an enrolled
 	// server; no agent lists it until all of them work. CapSiteCerts (plan 0046 D) is that of
 	// site_cert_request and site_cert_install and needs proxy/1.
 	CapServerOps = "server_ops/1"
@@ -159,7 +160,9 @@ type UpgradeArgs struct {
 
 var upgradePhases = map[string]bool{"trial": true, "done": true, "hub_timeout": true, "rolled_back": true, "kept_below_floor_risk": true}
 
-var capRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,15}/[0-9]{1,3}$`)
+var capRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z][a-z0-9_]{0,15}/[0-9]{1,3}$`)
+})
 
 // HasCap reports whether the agent listed capability c.
 func (r ServerInfoResult) HasCap(c string) bool {
@@ -190,7 +193,7 @@ func DecodeServerInfo(raw json.RawMessage) (ServerInfoResult, error) {
 	}
 	seen := map[string]bool{}
 	for _, c := range r.Caps {
-		if len(c) > MaxCapLen || !capRe.MatchString(c) || seen[c] {
+		if len(c) > MaxCapLen || !capRe().MatchString(c) || seen[c] {
 			return ServerInfoResult{}, errors.New("server_info: bad capability")
 		}
 		seen[c] = true

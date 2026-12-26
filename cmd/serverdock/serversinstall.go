@@ -14,10 +14,12 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentcmd"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/installscript"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
@@ -68,13 +70,27 @@ const stageB = `umask 077 && d="$1" && s="$2" && shift 2 && printf "%s\n" "$d" |
 const stageClean = `printf "%s\n" "$1" | grep -Eqx "/tmp/serverdock-install[.][A-Za-z0-9]{10}" && rm -f "$1/token" "$1/install.sh" && ( rmdir "$1" 2>/dev/null || [ -z "$(ls -d "$1" 2>/dev/null)" ] )`
 
 var (
-	sshUserRE   = regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}$`)
-	hostDNSRE   = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
-	remoteDirRE = regexp.MustCompile(`^/tmp/serverdock-install\.[A-Za-z0-9]{10}$`)
-	hostKeyRE   = regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
-	plainWordRE = regexp.MustCompile(`^[A-Za-z0-9._:/@=,+-]+$`)
-	semverRE    = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
-	fpFlagRE    = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	sshUserRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z_][a-z0-9_.-]{0,31}$`)
+	})
+	hostDNSRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$`)
+	})
+	remoteDirRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^/tmp/serverdock-install\.[A-Za-z0-9]{10}$`)
+	})
+	hostKeyRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^SHA256:[A-Za-z0-9+/]{43}$`)
+	})
+	plainWordRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[A-Za-z0-9._:/@=,+-]+$`)
+	})
+	semverRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
+	})
+	fpFlagRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	})
 )
 
 // sshInstallOpts is the parsed command line of `servers install`.
@@ -90,6 +106,7 @@ type sshInstallOpts struct {
 	Proxy           bool
 	InstallDocker   bool
 	Force           bool
+	DockerPage      string // --docker-page for the agent: empty, own or view
 	user, host      string
 	token           string // read from TokenFile; never leaves this struct except on stage A's standard input
 	installer       []byte
@@ -133,6 +150,7 @@ func parseInstallFlags(args []string, stderr io.Writer) (sshInstallOpts, error) 
 	fs.BoolVar(&o.Proxy, "proxy", false, "this server serves domains: install the edge agent (the full serverdock binary, ports 80 and 443)")
 	fs.BoolVar(&o.InstallDocker, "install-docker", false, "install Docker Engine on the server if it has none (the one opt-in)")
 	fs.BoolVar(&o.Force, "force", false, "enroll again if the server already has an identity")
+	fs.StringVar(&o.DockerPage, "docker-page", "", "what the panel may see of that server's Docker: own (the default) or view (everything, nothing of others removable); clean is set only on the server itself")
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}
@@ -148,7 +166,7 @@ func (o *sshInstallOpts) validate() error {
 		return errors.New("--ssh, --server, --ca-fingerprint and --enroll-token-file are required")
 	}
 	u, h, ok := strings.Cut(o.SSH, "@")
-	if !ok || !sshUserRE.MatchString(u) {
+	if !ok || !sshUserRE().MatchString(u) {
 		return errors.New("--ssh must be USER@HOST with a plain user name (lower-case letters, digits, _ . -)")
 	}
 	if !validSSHHost(h) {
@@ -158,10 +176,13 @@ func (o *sshInstallOpts) validate() error {
 	if o.Port < 1 || o.Port > 65535 {
 		return errors.New("--port must be 1 to 65535")
 	}
-	if o.HostKey != "" && !hostKeyRE.MatchString(o.HostKey) {
+	if o.HostKey != "" && !hostKeyRE().MatchString(o.HostKey) {
 		return errors.New("--host-key must look like SHA256:... (43 characters), as `ssh-keygen -lf` prints it")
 	}
-	if !fpFlagRE.MatchString(o.CAFingerprint) {
+	if o.DockerPage != "" && o.DockerPage != agentops.DockerPageOwn && o.DockerPage != agentops.DockerPageView {
+		return errors.New("--docker-page is own or view here; clean is set on the server itself")
+	}
+	if !fpFlagRE().MatchString(o.CAFingerprint) {
 		return errors.New("--ca-fingerprint must be sha256: and 64 lower-case hex digits")
 	}
 	if err := (&agent.ClientConfig{URL: o.Server, CAFingerprint: o.CAFingerprint}).Validate(); err != nil {
@@ -172,10 +193,10 @@ func (o *sshInstallOpts) validate() error {
 	}
 	if o.Version != "" {
 		o.Version = strings.TrimPrefix(o.Version, "v")
-		if !semverRE.MatchString(o.Version) {
+		if !semverRE().MatchString(o.Version) {
 			return errors.New("--version must look like 0.1.0")
 		}
-	} else if semverRE.MatchString(version) {
+	} else if semverRE().MatchString(version) {
 		o.Version = version
 	}
 	if o.ReleaseBaseURL != "" {
@@ -191,7 +212,7 @@ func (o *sshInstallOpts) validate() error {
 	// Whatever else, every word sent to the remote side is plain: no quote, space, shell or
 	// shell-expansion character can reach it.
 	for _, w := range o.words() {
-		if !plainWordRE.MatchString(w) {
+		if !plainWordRE().MatchString(w) {
 			return fmt.Errorf("a value holds a character that cannot be sent to the server safely: %q", w)
 		}
 	}
@@ -206,7 +227,7 @@ func validSSHHost(h string) bool {
 	if _, err := netip.ParseAddr(h); err == nil {
 		return !strings.ContainsAny(h, "%")
 	}
-	return hostDNSRE.MatchString(h) && !strings.Contains(h, "..")
+	return hostDNSRE().MatchString(h) && !strings.Contains(h, "..")
 }
 
 // words are install.sh's agent arguments, as separate words (the token file and the cleanup
@@ -227,6 +248,9 @@ func (o *sshInstallOpts) words() []string {
 	}
 	if o.Force {
 		w = append(w, "--force")
+	}
+	if o.DockerPage != "" {
+		w = append(w, "--docker-page", o.DockerPage)
 	}
 	return w
 }
@@ -255,7 +279,7 @@ func remoteDirFrom(out string) string {
 	found := ""
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
-		if !remoteDirRE.MatchString(line) {
+		if !remoteDirRE().MatchString(line) {
 			continue
 		}
 		if found != "" && found != line {
@@ -468,7 +492,7 @@ func (o *sshInstallOpts) sshCmd(ctx context.Context, env sshEnv, opts []string, 
 // cleanRemote is the best-effort removal of what stage A left, for a directory that matched the
 // exact pattern (and so may be named safely).
 func (o *sshInstallOpts) cleanRemote(ctx context.Context, env sshEnv, opts []string, dir string) {
-	if !remoteDirRE.MatchString(dir) {
+	if !remoteDirRE().MatchString(dir) {
 		return
 	}
 	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)

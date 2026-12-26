@@ -336,7 +336,7 @@ func (u *updater) verify(mb, sb []byte, want string) (*release.Manifest, error) 
 // rootTrusts requires keyID to have its file in the root key set and not be retired
 // (plan 0009 hand-off: root must keep trusting the binary after the swap).
 func rootTrusts(dir, keyID string) error {
-	if !keyIDRe.MatchString(keyID) {
+	if !keyIDRe().MatchString(keyID) {
 		return fmt.Errorf("the signing key id %q is malformed", keyID)
 	}
 	retired, err := readRetiredFile(filepath.Join(dir, "retired"))

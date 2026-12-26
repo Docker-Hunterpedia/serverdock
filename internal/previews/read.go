@@ -9,10 +9,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/webhook"
@@ -77,6 +79,11 @@ func (p *Previews) read(ctx context.Context, _ actions.Call, j jobs.Job) error {
 		return errors.New("it could not be fetched from the repository: see the log of ServerDock, then press Rebuild")
 	case !found:
 		return errors.New("the commit has no file at the Compose path of the preview settings: then press Rebuild")
+	}
+	// A file too large to read is refused here, outside any transaction, and never kept:
+	// settle reads what is kept while every other write waits.
+	if err := compose.CheckBounds(data); err != nil {
+		return fmt.Errorf("%w: then press Rebuild", err)
 	}
 	sealed, err := p.Box.Seal(composeAAD(step.Preview), data)
 	if err != nil {

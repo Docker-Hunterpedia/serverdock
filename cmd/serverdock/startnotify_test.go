@@ -70,7 +70,7 @@ type running struct {
 func (r *running) stop(t *testing.T) error {
 	t.Helper()
 	r.cancel()
-	return r.wait(t, 15*time.Second)
+	return r.wait(t, startWait)
 }
 
 func (r *running) wait(t *testing.T, d time.Duration) error {
@@ -101,7 +101,7 @@ func startNotified(t *testing.T, cfg serverConfig, sock *sdnotifytest.Socket) *r
 		cancel()
 		select {
 		case <-r.done:
-		case <-time.After(15 * time.Second):
+		case <-time.After(startWait):
 		}
 	})
 	return r
@@ -180,7 +180,7 @@ func TestNoReadyWhenHealthFailsExit1(t *testing.T) {
 	cfg.tune.HealthDeadline = 300 * time.Millisecond
 	cfg.hooks.Health = func(context.Context) error { return http.ErrServerClosed }
 	r := startNotified(t, cfg, sock)
-	err := r.wait(t, 15*time.Second)
+	err := r.wait(t, startWait)
 	if err == nil || serverExitCode(err) != 1 {
 		t.Fatalf("want an ordinary failure (exit 1, systemd may retry), got %v (exit %d)", err, serverExitCode(err))
 	}
@@ -266,7 +266,7 @@ func TestOneMoreExtendAfterRunnerAndUntilReady(t *testing.T) {
 		// READY is sent (one last beat may fall between the two).
 		select {
 		case <-r.up:
-		case <-time.After(10 * time.Second):
+		case <-time.After(startWait):
 			t.Fatal("the start did not finish after READY")
 		}
 		sock.Sync(t)
@@ -360,7 +360,7 @@ func TestMigrationCapAbortsRollsBackExit78(t *testing.T) {
 	cfg.storeOpts.Migrations = append(store.BuiltinMigrations(), slowMigration())
 	cfg.tune = startTuning{MigrationCap: 2 * time.Second, Tail: 300 * time.Millisecond, Interval: 20 * time.Millisecond, Window: 200 * time.Millisecond}
 	r := startNotified(t, cfg, sock)
-	err := r.wait(t, 30*time.Second)
+	err := r.wait(t, startWait)
 	if got := serverExitCode(err); got != 78 {
 		t.Fatalf("exit %d (%v), want 78", got, err)
 	}

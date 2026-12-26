@@ -100,6 +100,7 @@ func (s *Server) hookHandler(github bool) http.Handler {
 			Ignored  string       `json:"ignored,omitempty"`
 			Results  []hookResult `json:"results"`
 		}{Ignored: string(ignored), Results: []hookResult{}}
+		status := http.StatusAccepted
 		for _, c := range calls {
 			actor := actions.WebhookActor(c.ActorID, c.Target)
 			if peer, ok := limits.PeerAddr(r); ok {
@@ -109,8 +110,22 @@ func (s *Server) hookHandler(github bool) http.Handler {
 			hr := hookResult{Service: c.Target}
 			if err != nil && !errors.Is(err, audit.ErrAuditOutcome) { // that one ran; only its audit row is missing
 				hr.Error = webhookErrorText(err)
-				if s.cfg.PushMissed != nil {
-					s.cfg.PushMissed(context.WithoutCancel(r.Context()), c.Target)
+				// A pull request's call is aimed at a project: there is no app to note it on.
+				if s.cfg.RefusedPush != nil && c.Action != webhook.PullAction {
+					var in struct {
+						Commit string `json:"commit"`
+					}
+					_ = json.Unmarshal(c.Input, &in)
+					if perr := s.cfg.RefusedPush(context.WithoutCancel(r.Context()), c.Target, in.Commit); perr != nil && s.cfg.Log != nil {
+						s.cfg.Log.Warn("a refused push could not be recorded on its app", "service", c.Target, "err", perr.Error())
+					}
+				}
+				// A pull request's event that was not recorded is lost unless it is sent again:
+				// the Git host's list of deliveries must show it (plan 0045). Only for a failure
+				// of ours, where sending again helps: a refusal (a quota, a bad time) is
+				// answered as before.
+				if c.Action == webhook.PullAction && !refused(err) {
+					status = http.StatusServiceUnavailable
 				}
 				if c.Forget != nil {
 					if ferr := c.Forget(context.WithoutCancel(r.Context())); ferr != nil && s.cfg.Log != nil {
@@ -125,7 +140,7 @@ func (s *Server) hookHandler(github bool) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(http.StatusAccepted)
+		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(out)
 	})
 }
@@ -137,6 +152,14 @@ func (s *Server) deliveryLost(why string) {
 	if last := s.deliveryLogged.Load(); now-last >= 60 && s.deliveryLogged.CompareAndSwap(last, now) {
 		s.log.Warn("a webhook delivery was refused, so its build did not start; the git host may not send it again", "why", why)
 	}
+}
+
+// refused: the call was judged and refused, rather than failed.
+func refused(err error) bool {
+	var ue *actions.UserError
+	var de *actions.DeniedError
+	// "Unavailable" is not one: ServerDock was not able to, for instance while it updates.
+	return errors.As(err, &ue) && !errors.Is(err, actions.ErrUnavailable) || errors.As(err, &de) || errors.Is(err, actions.ErrInvalidInput)
 }
 
 // webhookErrorText is what a sender is told about a call that did not run: the

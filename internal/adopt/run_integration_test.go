@@ -320,7 +320,9 @@ func TestIntegrationAdoptRunAndKills(t *testing.T) {
 			adoption := app.queued(t, reg)
 
 			if c.kill == nil {
+				px.mu.Lock()
 				px.seen = nil
+				px.mu.Unlock()
 				j, ok, err := queue.Pick(context.Background(), "boot")
 				if err != nil || !ok {
 					t.Fatal(ok, err)
@@ -328,7 +330,10 @@ func TestIntegrationAdoptRunAndKills(t *testing.T) {
 				if err := x.Run(context.Background(), j); !errors.Is(err, ErrNotBuilt) {
 					t.Fatalf("run: %v", err)
 				}
-				onlyStopsAndSets(t, px.seen, app)
+				px.mu.Lock()
+				seen := slices.Clone(px.seen)
+				px.mu.Unlock()
+				onlyStopsAndSets(t, seen, app)
 			} else {
 				child := exec.Command(os.Args[0], "-test.run=^TestAdoptKillChild$", "-test.v")
 				child.Env = append(os.Environ(), "SD_ADOPT_DATA="+data, "SD_ADOPT_SOCK="+px.sock)
@@ -340,7 +345,7 @@ func TestIntegrationAdoptRunAndKills(t *testing.T) {
 				kill := func() {
 					once.Do(func() { <-started; close(killed); _ = child.Process.Kill() })
 				}
-				px.hook = func(w http.ResponseWriter, r *http.Request, forward http.Handler) bool {
+				hook := func(w http.ResponseWriter, r *http.Request, forward http.Handler) bool {
 					if !c.kill(0, r.Method, r.URL.Path) {
 						return false
 					}
@@ -359,6 +364,9 @@ func TestIntegrationAdoptRunAndKills(t *testing.T) {
 					w.WriteHeader(http.StatusInternalServerError)
 					return true
 				}
+				px.mu.Lock()
+				px.hook = hook
+				px.mu.Unlock()
 				// One process at a time has the database.
 				if err := st.Close(); err != nil {
 					t.Fatal(err)

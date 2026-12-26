@@ -291,7 +291,7 @@ event ──► waiting (fork) ──approve──► creating ──► active 
 - **A new commit of a fork** goes back to `waiting`. The approved version keeps running: "Running 3f2a91c. 9c01d2e waits for approval."
 - **The approval names one commit** and is refused when it is no longer the newest. The dialog links to the changes at the provider and says what the code can reach: the plain preview variables, the internet, **this server's local network and its metadata address (169.254.169.254)**, processor and memory. It adds: "You also approve whatever this commit downloads while it builds and runs. Rebuild downloads it again."
 - **The approval is checked** when the build is queued, when it runs, and in the transaction that queues its deploy. Each time, the person who gave it must still be an admin.
-- **Limits:** `max_open` per project and **10 per server**, counted in the transaction that makes the project. The next one gets the state `limit` and says which are open. It starts with the next push or with Rebuild.
+- **Limits:** `max_open` per project and **10 per server**, counted in the transaction that makes the project. The next one gets the state `limit` and says which are open. It starts by itself when a place is free (a preview is closed, or `max_open` is raised), the one that has waited longest first.
 - **Age** counts from the last push and is checked by the daily housekeeping job, without a new timer.
 
 ### `previews.settle(id)`: the one function that moves a preview
@@ -310,7 +310,7 @@ event ──► waiting (fork) ──approve──► creating ──► active 
 
 It compares row, services and jobs, **in one write transaction**, queues what is missing and sets the state. It can run at any time and any number of times.
 
-0. **`closed`:** nothing. **Settings row gone:** set `removing`, `base_gone`. **`limit`:** nothing, until an event or Rebuild sets `creating`.
+0. **`closed`:** nothing. **Settings row gone:** set `removing`, `base_gone`. **`limit`:** count again; still full: the reason as it is now; free: `creating`, and go on.
 1. **`removing`:** queue a delete for each service that has none queued or running, databases last. When the last service is gone, clear `applied_*`, `read_sha`, `compose_file`, `seeded_at` and `retries`, and set `closed`. **A reopen during `removing`** is only noted in `reason_code`. The last delete also clears `approved_sha`, `approved_by` and `approved_at`: **an approval ends with its preview**. After it the row becomes `creating` (a fork: always `waiting`) instead of `closed`. A fork's preview that is reopened or rebuilt after it was closed waits for an approval too.
 2. **Which commit:** a fork's `approved_sha`, otherwise `head_sha`. None approved: `waiting`, and nothing more happens. A newer commit that waits shows as `waiting` but does not stop the approved one.
 3. **Not applied yet:** count the limits. With a Compose file, queue `preview_read` unless `read_sha` is that commit. Then make or change the project and set `applied_sha` and `applied_at`.
@@ -485,7 +485,7 @@ Tests to require: a missing blob while another app's image holds that layer; the
 
 | New op | Class | What it does |
 |---|---|---|
-| `build_run` | EnrolledOK, `build/1` | Runs `internal/build` there and streams log lines and then **BuildKit's image archive, never loaded there**. Also the short read of files (0044, `preview_read`). A heartbeat every 15 s while it runs. Closing the stream ends the build. One at a time; a new one waits up to 30 s for the old one to end, then says "busy" |
+| `build_run` | EnrolledOK, `build/1` | Runs `internal/build` there and streams log lines and then **BuildKit's image archive, never loaded there**. Also the short read of files (0044, `preview_read`). A heartbeat every 15 s while it runs. Closing the stream ends the build. One at a time; a new one waits up to 90 s for the old one to end, then says "busy" |
 | `image_in` `{ref}` | EnrolledOK, `image/1` | Loads one archive and answers with the id **that** Docker reports. `ref` must match `serverdock.invalid/s<n>:b<n>` exactly. The name goes into the agent's own list (`pulled.go`) after the checks and before the load, the id after it, so an image whose load was cut off can still be removed |
 | `built_images_remove` `{service, keep}` | EnrolledOK, `image/1` | Removes images `serverdock.invalid/s<service>:*` that are in this agent's own list, by id or by name, and not in `keep`. Never forced |
 
@@ -596,6 +596,10 @@ jobs:
 | What happens | What is seen | What keeps running |
 |---|---|---|
 | A close event is lost | Removed by age | everything |
+| A push event is lost (ServerDock was down) | The preview shows the commit before; push again, or send the delivery again at the Git host. An event that could not be recorded is answered 503 | the version before |
+| A reopen and a newer push arrive swapped, or two pushes of the same second | The one taken last wins (not repaired: what each provider sends for a closed pull request was not checked); the next push repairs it | the version that was taken |
+| The preview's server is not connected yet after a restart | Looked at again when the server has been synced | the version before |
+| The preview's server is revoked | The removal forgets the rows; containers and volumes stay on that server | everything else |
 | Two pushes within seconds | The first build ends "the branch moved on"; the second replaces it | the version before |
 | Their events arrive in the wrong order | The older one is ignored | — |
 | The provider refuses statuses | Reason on the preview's page | the preview |
@@ -719,6 +723,8 @@ Each is one session and ends with its tests green.
 - **C3** `builder on/off` with its limits, `build_run`. Test: hostile builder (foreign names, labels, small layers that unpack to a huge size, 11 GB), **with an enrolled server and with the panel's server as target**; crash point 12; settings here do not change a builder.
 - **C4** Choice of place, Git services on enrolled servers, `wrong_arch`, `BuildRecorded`. Test: each rule; builder or target away before the start; the daily clean-up, then a rollback of a built app there; a recorded commit built under another app's name: `next` is queued once after a good build and never after another end, no status is sent, a commit that is gone is named.
   - Added by the C3 reviews, each with a test: the failure codes `builder_offline` and `transfer_failed` (and `disk_full`), with the server's name for a person signed in and never in a commit status; a `built_gone` row of a revoked server that never comes back ends after 90 days, with one sentence in the docs that says what then stays on such a machine (a re-enrolled one included); `buildJobTimeout` adds the transfer's time when the builder **or** the app is elsewhere, not only the app.
+  - Changed by the reviews of C3 and C4: every build's job has the load's, the transfer's and the wait's time, wherever it runs (`BuildJobTimeout`); `wrong_arch` refuses only what the server has never run for the app (32-bit beside 64-bit and a version that runs through emulation go on, with a warning); a queued build or deploy names the build it waits for.
+  - What C4 keeps (systems): (1) `checkTarget`, then `place`, both before the build, and no fallback to this server when a builder fails; (2) the builder's lease for the whole build, the target's only for the sending; (3) the panel's own limit on the builder ends at the first byte, after which the sending's limits hold; (4) the archive ends only after the builder said that the archive is whole; (5) images on other servers never go into `managed_images`; (6) commit statuses carry only fixed texts for delivery and builder faults.
 - **C5** `OomScoreAdj`, caches, source export. Test: a `RUN` step has the score; a cache mount written by a preview is not seen by production, by another project or by the next fork; the token is nowhere in the build; `Sweep` and "Clear build cache" with all volumes.
 - **C6** Measurements: idle memory again; answer times on 1 GB.
 

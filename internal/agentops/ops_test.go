@@ -716,11 +716,13 @@ func TestImageInspectIsBoundedAndNeverReturnsLabelValues(t *testing.T) {
 		"ExposedPorts": map[string]any{"8080/tcp": map[string]any{}},
 		"Volumes":      map[string]any{"/data": map[string]any{}},
 		"Labels":       map[string]any{"serverdock.managed": "secret-value", "serverdock.a": "1", "com.example": "x"},
+		"Entrypoint":   []string{"/bin/bash", "-c"},
+		"Env":          []string{"RAILPACK_PACKAGES=node"},
 	}})
 	r.fd.images["x:1"] = string(b)
 	info, err := r.cl.ImageInspect(ctx5(t), "x:1", false)
 	if err != nil || info.ID != imgID || len(info.RepoDigests) != 8 || len(info.ReservedLabelKeys) != 2 ||
-		len(info.ExposedPorts) != 1 || len(info.Volumes) != 1 {
+		len(info.ExposedPorts) != 1 || len(info.Volumes) != 1 || !info.Railpack {
 		t.Fatalf("%+v %v", info, err)
 	}
 	r.fd.images[imgID] = string(b)

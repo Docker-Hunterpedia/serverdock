@@ -2,6 +2,7 @@ package agentops
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,11 +25,16 @@ const (
 	frameArchive = 'a' // bytes of the image archive
 	frameFile    = 'f' // bytes of the file a read asked for
 	frameFailure = 'x' // why the build failed, before the abort frame
+	// The archive is complete: buildctl ended well. The builder may go on for minutes, trimming
+	// its cache or removing a fork's, and the panel's side must not wait for that.
+	frameWhole = 'w'
 )
 
 const (
 	buildAlive   = 15 * time.Second
-	buildBusy    = 30 * time.Second
+	buildBusy    = 90 * time.Second // stopping the build before may take 30 s and more
+	buildIdle    = 10 * time.Minute // after its image was delivered, a build_run is ended
+	imageBusy    = 30 * time.Second
 	maxReadFile  = 64 << 10
 	msgNoBuilder = "this server is not a builder: turn it on there with `builder on`"
 )
@@ -153,9 +159,18 @@ func (h *handlers) buildRun(ctx context.Context, raw json.RawMessage, out *agent
 	} else {
 		req.Sink = func(_ context.Context, archive io.Reader) (string, error) {
 			_, err := io.Copy(frames, archive)
+			if err == nil {
+				err = frames.send(frameWhole, []byte{1})
+			}
 			return "", err
 		}
 		_, err = h.Builder.Run(ctx, req, log, func(stage string) { _ = frames.send(frameStage, []byte(stage)) })
+		// `builder off` during the build: what it left goes now, not at the next start.
+		if _, on, rerr := ReadBuilder(h.Data); rerr == nil && !on {
+			if rerr = h.Builder.Remove(context.WithoutCancel(ctx)); rerr != nil {
+				log.Line("== note: the builder was turned off, and what it left could not be removed yet")
+			}
+		}
 	}
 	log.Flush()
 	quiet()
@@ -261,24 +276,30 @@ func remoteFailure(ctx context.Context, log *build.LogBuffer, err error) error {
 		return &build.Failure{Code: build.CodeCancelled, Msg: "the build was stopped"}
 	case errors.As(err, &bf):
 		return bf
-	case log.Withheld():
+	case errors.As(err, &oe) && log.Withheld(): // what the builder said, not what the connection did
 		return &build.Failure{Code: build.CodeBuilder, Msg: msgWithheld}
 	case errors.As(err, &oe):
 		return &build.Failure{Code: build.CodeBuilder, Msg: "the builder refused or ended the build: " + agent.CleanText(oe.Msg, 300)}
 	}
 	if build.Refused(err) { // the check of the archive on its way here
-		return &build.Failure{Code: build.CodeLoad, Msg: agent.CleanText(err.Error(), 300)}
+		msg := agent.CleanText(err.Error(), 300)
+		if log.Withheld() {
+			msg = msgWithheld
+		}
+		return &build.Failure{Code: build.CodeLoad, Msg: msg}
 	}
 	return &build.Failure{Code: build.CodeBuilderOffline, Msg: "the build on the builder server was cut off: " + agent.CleanText(err.Error(), 300)}
 }
 
-var failureCodes = []string{build.CodePrecheck, build.CodeBuilder, build.CodeBuild, build.CodeOOM, build.CodeLoad, build.CodeTimeout, build.CodeCancelled, build.CodeConfig}
+var failureCodes = []string{build.CodePrecheck, build.CodeDiskFull, build.CodeBuilder, build.CodeBuild, build.CodeOOM, build.CodeLoad, build.CodeTimeout, build.CodeCancelled, build.CodeConfig}
 
 var buildStages = []string{build.StagePrecheck, build.StageBuilder, build.StageConfig, build.StageBuild, build.StageLoad}
 
 var (
 	errNoImage   = errors.New("the builder sent no image")
 	errSinkEnded = errors.New("the place for the image stopped taking it")
+	// errBuilderIdle ends a stream whose image was delivered buildIdle ago.
+	errBuilderIdle = errors.New("the builder went on after its image")
 )
 
 func buildSecretValues(req build.Request) []string {
@@ -301,10 +322,12 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 	defer cancel(nil)
 	pr, pw := io.Pipe()
 	type delivery struct {
-		id  string
-		err error
+		id   string
+		err  error
+		idle *time.Timer // ends a stream that goes on after its image
 	}
 	var delivered chan delivery
+	whole := false // the builder said the archive is complete
 	err = dc.CallData(sctx, agent.OpBuildRun, a, func(br *bufio.Reader, result func() (json.RawMessage, error)) error {
 		first, err := br.Peek(1)
 		if err != nil {
@@ -351,8 +374,9 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 			case kind == frameLog:
 				// Write, not Line: output that is not kept is dropped here too.
 				_, _ = log.Write(append(slices.Clone(p), '\n'))
-			case kind == frameStage && slices.Contains(buildStages, string(p)):
-				if !slices.Contains(stages, string(p)) {
+			case kind == frameStage:
+				// A stage a newer builder knows and this panel does not is left out.
+				if slices.Contains(buildStages, string(p)) && !slices.Contains(stages, string(p)) {
 					stages = append(stages, string(p))
 					onStage(string(p))
 				}
@@ -360,25 +384,36 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 				file = append(file, p...)
 			case kind == frameFailure:
 				var f buildFailure
-				if json.Unmarshal(p, &f) != nil || !slices.Contains(failureCodes, f.Code) {
+				if json.Unmarshal(p, &f) != nil {
 					return bad(agent.OpBuildRun, "failure")
+				}
+				// A code of a newer builder: the build failed, and its reason is kept.
+				if !slices.Contains(failureCodes, f.Code) {
+					f.Code = build.CodeBuild
 				}
 				failed = &build.Failure{Code: f.Code, Msg: log.Redact(agent.CleanText(f.Msg, 800)), Left: log.Redact(agent.CleanText(f.Left, 400))}
 				if log.Withheld() {
 					failed.Msg, failed.Left = msgWithheld, ""
 				}
-			case kind == frameArchive && sink != nil:
+			case kind == frameWhole && delivered != nil && !whole:
+				whole = true
+				_ = pw.Close()
+			case kind == frameArchive && sink != nil && !whole:
 				if delivered == nil {
 					delivered = make(chan delivery, 1)
+					idle := cmp.Or(c.buildIdle, buildIdle)
 					go func() {
 						id, err := sink(sctx, pr)
+						var t *time.Timer
 						if err != nil {
 							pr.CloseWithError(err)
 							cancel(err)
 						} else {
 							_, _ = io.Copy(io.Discard, pr)
+							// A builder that only shows signs of life must not hold the build's slot.
+							t = time.AfterFunc(idle, func() { cancel(errBuilderIdle) })
 						}
-						delivered <- delivery{id, err}
+						delivered <- delivery{id, err, t}
 					}()
 				}
 				if _, err := pw.Write(p); err != nil {
@@ -389,7 +424,9 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 			}
 		}
 	})
-	if err != nil {
+	if err != nil && whole && ctx.Err() == nil {
+		err = nil // all of the image is here: the delivery alone decides
+	} else if err != nil {
 		cancel(err) // nothing is left to deliver, unless the delivery failed first
 		pw.CloseWithError(err)
 		err = context.Cause(sctx)
@@ -403,6 +440,11 @@ func (c *Client) buildStream(ctx context.Context, a build.RemoteArgs, log *build
 		return file, found, "", err
 	}
 	d := <-delivered
+	if d.idle != nil {
+		d.idle.Stop()
+	}
+	// The image that arrived whole is delivered: losing the builder during its own tidying
+	// does not fail the build. A build that was stopped stays stopped.
 	if err == nil || errors.Is(err, errSinkEnded) && d.err != nil {
 		err, id = d.err, d.id
 	}

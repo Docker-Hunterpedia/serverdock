@@ -1033,7 +1033,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Install the signed certificate on the domain's server and serve the domain with it. Without a certificate: remove it and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied. */
         post: operations["certificates.site_install"];
         delete?: never;
         options?: never;
@@ -1220,7 +1220,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove what cleanup.preview lists. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on. */
+        /** Remove what cleanup.preview lists. Confirm equals 'images', or 'images on <server>' for an enrolled server. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on. */
         post: operations["cleanup.run"];
         delete?: never;
         options?: never;
@@ -1764,7 +1764,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock. */
+        /** Everything Docker holds on this server, or on an enrolled one (server; what it shows there its root decides): containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock. */
         post: operations["docker.inventory"];
         delete?: never;
         options?: never;
@@ -1781,7 +1781,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes'; API tokens, MCP and webhooks are always denied, and it never runs unattended. */
+        /** Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes', each followed by ' on <server>' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended. */
         post: operations["docker.prune"];
         delete?: never;
         options?: never;
@@ -3727,6 +3727,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/servers.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a revoked server from the list. Refused while a project, a DNS record, a tunnel, preview settings, an open move or the default builder setting points to it. Its keys, containers and volumes stay on that server: nothing is sent there. History keeps the name. */
+        post: operations["servers.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/servers.renew": {
         parameters: {
             query?: never;
@@ -4348,7 +4365,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it. */
+        /** Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it. */
         post: operations["services.set_git_source"];
         delete?: never;
         options?: never;
@@ -4569,7 +4586,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit or missing), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call. */
+        /** A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit, missing or kept_for_going_back), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call. */
         post: operations["services.versions"];
         delete?: never;
         options?: never;
@@ -6553,6 +6570,8 @@ export interface components {
                 deploy?: number | null;
                 finished_at?: string;
                 image_tag?: string;
+                /** @description how it was built; absent until the build has started */
+                method?: string;
                 number: number;
                 reason?: string;
                 reason_code?: string;
@@ -6570,6 +6589,12 @@ export interface components {
                 triggered_by: string;
             };
             cancellable: boolean;
+            /** @description while queued: the build that is running and has to end first */
+            waits_for_build?: {
+                build: number;
+                /** @description <project>/<service> */
+                service: string;
+            } | null;
         };
         BuildsListInput: {
             /** @description <project>/<service> */
@@ -6585,6 +6610,8 @@ export interface components {
                 deploy?: number | null;
                 finished_at?: string;
                 image_tag?: string;
+                /** @description how it was built; absent until the build has started */
+                method?: string;
                 number: number;
                 reason?: string;
                 reason_code?: string;
@@ -6908,6 +6935,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -7019,11 +7048,13 @@ export interface components {
         CertificatesSiteInstallInput: {
             /**
              * Format: password
-             * @description the signed certificate and any intermediates, PEM, no private key; empty removes the certificate and its key from the server, for a domain that no longer uses it
+             * @description the signed certificate and any intermediates, PEM, no private key
              */
             chain_pem?: string;
             /** @description the domain */
             name: string;
+            /** @description instead of a chain: remove the certificate and its key from the server, for a domain that no longer uses it. The key cannot be brought back */
+            remove?: boolean;
         };
         CertificatesSiteInstallOutput: {
             /** @description the proxy serves this change now */
@@ -7101,6 +7132,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -7387,12 +7420,15 @@ export interface components {
             /** @description the file's text; no secret is in it */
             workflow: string;
         };
-        CleanupPreviewInput: Record<string, never>;
+        CleanupPreviewInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         CleanupPreviewOutput: {
             images: {
                 created?: string;
                 id: string;
-                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone */
+                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone; absent: not removed, and summary or skipped says why */
                 outcome?: string;
                 /** @description its tags, or the reference ServerDock pulled it as */
                 refs: string[];
@@ -7409,12 +7445,15 @@ export interface components {
             /** @description run only: images that were removed but whose removal could not be recorded; their rollback may show Ready until the next cleanup records them */
             unrecorded?: number;
         };
-        CleanupRunInput: Record<string, never>;
+        CleanupRunInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         CleanupRunOutput: {
             images: {
                 created?: string;
                 id: string;
-                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone */
+                /** @description run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone; absent: not removed, and summary or skipped says why */
                 outcome?: string;
                 /** @description its tags, or the reference ServerDock pulled it as */
                 refs: string[];
@@ -7487,6 +7526,8 @@ export interface components {
         ComposeCheckOutput: {
             /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
             diff?: {
+                /** @description what of a file is never compared, a sentence to show with the view */
+                never_compared: string;
                 /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
@@ -7498,7 +7539,7 @@ export interface components {
                         change: string;
                         /** @description it depends on a variable that is not there: new is the text as written in the file */
                         depends_on_variable?: boolean;
-                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env */
                         field: string;
                         /** @description of env: values are never shown */
                         hidden?: boolean;
@@ -8469,6 +8510,12 @@ export interface components {
             }[];
             /** @description while queued: the apps (<project>/<service>) whose deploys have to succeed first */
             waits_for?: string[];
+            /** @description while queued: the running build of this app that has to end first */
+            waits_for_build?: {
+                build: number;
+                /** @description <project>/<service> */
+                service: string;
+            } | null;
         };
         DeploysListInput: {
             /** @description how many deploys, newest first (1 to 200; default 50) */
@@ -8686,6 +8733,8 @@ export interface components {
         DockerInventoryInput: {
             /** @description skip the cached answer when it is older than 10 seconds */
             fresh?: boolean;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerInventoryOutput: {
             cleanup: {
@@ -8765,6 +8814,8 @@ export interface components {
                 /** @description the page keeps the newest only */
                 truncated?: boolean;
             };
+            /** @description what that server's root lets the panel see and remove (agent --docker-page) */
+            mode?: string;
             networks: {
                 driver: string;
                 id: string;
@@ -8798,6 +8849,8 @@ export interface components {
             };
             /** Format: date-time */
             sampled_at: string;
+            /** @description the enrolled server read; absent: this server */
+            server?: string;
             volumes: {
                 anonymous?: boolean;
                 driver: string;
@@ -8839,6 +8892,8 @@ export interface components {
                 ref: string;
             }[];
             kind: string;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerPruneOutput: {
             /** @description the previewed sizes of what was removed (an estimate) */
@@ -8864,6 +8919,8 @@ export interface components {
         };
         DockerPrunePreviewInput: {
             kind: string;
+            /** @description an enrolled server; absent: this server */
+            server?: string;
         };
         DockerPrunePreviewOutput: {
             build_cache?: {
@@ -8902,7 +8959,10 @@ export interface components {
             /** @description the container list was cut, so each candidate's users were read one by one */
             users_checked?: boolean;
         };
-        DockerVolumeSizesInput: Record<string, never>;
+        DockerVolumeSizesInput: {
+            /** @description an enrolled server; absent: this server */
+            server?: string;
+        };
         DockerVolumeSizesOutput: {
             /** Format: date-time */
             sampled_at: string;
@@ -9011,6 +9071,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9302,6 +9364,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9446,6 +9510,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9554,6 +9620,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9697,6 +9765,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9838,6 +9908,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -9984,6 +10056,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -10126,6 +10200,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -10275,6 +10351,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -10416,6 +10494,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -10559,6 +10639,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -10703,6 +10785,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -12062,6 +12146,8 @@ export interface components {
             up_at?: string;
             /** @description domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page */
             waiting_names?: string[];
+            /** @description why a waiting name could not be finished at the last look: name: reason */
+            waiting_reason?: string;
         };
         MovesGoBackInput: {
             /** @description the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now */
@@ -12113,6 +12199,8 @@ export interface components {
                 up_at?: string;
                 /** @description domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page */
                 waiting_names?: string[];
+                /** @description why a waiting name could not be finished at the last look: name: reason */
+                waiting_reason?: string;
             }[];
         };
         MovesMoveInput: {
@@ -12190,7 +12278,7 @@ export interface components {
             free_bytes?: number | null;
             /** @description the server it runs on */
             from: string;
-            /** @description what goes to the other server that a person should know: for a copy the names of the secrets and what else holds some; for a move the token for commit statuses */
+            /** @description of a copy: the names of the secrets and what else holds some that go to the other server */
             goes?: string[];
             /** @description how the new server gets the image */
             image: string;
@@ -12874,6 +12962,8 @@ export interface components {
             /** @description the commit the compared file is from */
             commit?: string;
             diff?: {
+                /** @description what of a file is never compared, a sentence to show with the view */
+                never_compared: string;
                 /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
@@ -12885,7 +12975,7 @@ export interface components {
                         change: string;
                         /** @description it depends on a variable that is not there: new is the text as written in the file */
                         depends_on_variable?: boolean;
-                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env */
                         field: string;
                         /** @description of env: values are never shown */
                         hidden?: boolean;
@@ -13620,6 +13710,14 @@ export interface components {
                 upgrading_until?: string;
             }[];
         };
+        ServersRemoveInput: {
+            name: string;
+        };
+        ServersRemoveOutput: {
+            /** @description tunnels whose secret was lost, removed with the row: name and id. They may still exist at Cloudflare */
+            lost_tunnels?: string[];
+            name: string;
+        };
         ServersRenewInput: {
             name: string;
         };
@@ -14045,6 +14143,8 @@ export interface components {
                 dockerfile?: string;
                 /** @description build through the connected GitHub App: a push to the branch builds and deploys, and commit statuses are sent. The repository must be on github.com and the app installed on it */
                 github?: boolean;
+                /** @description how it is built: dockerfile, or railpack (no Dockerfile needed; the variable PORT is added with the service's port unless there is one). Left out: unchanged, dockerfile for a new source */
+                method?: string;
                 /** @description https://host/owner/repo; no user name, token, query or fragment */
                 repo_url: string;
                 /** @description the stored git token (with write access to commit statuses) that sends them; with status_provider */
@@ -14279,6 +14379,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -14324,6 +14426,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -14425,8 +14529,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -14853,6 +14964,8 @@ export interface components {
                     installed?: boolean;
                     /** @description the installed or lost one was signed by the internal CA of this panel */
                     internal_ca?: boolean;
+                    /** @description the names in the installed certificate: at most 100, then how many more */
+                    names?: string[];
                     /** @description when the installed one ends */
                     not_after?: string;
                     /** @description why the last one was not installed */
@@ -14898,6 +15011,8 @@ export interface components {
                 github_repo?: string;
                 /** @description git (any https repository) or github (through the GitHub App) */
                 kind: string;
+                /** @description how it is built */
+                method: string;
                 repo_url: string;
                 /** @description the name of the git token that sends them */
                 status_credential?: string;
@@ -14999,8 +15114,15 @@ export interface components {
             protected?: boolean;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
-            /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-            push_missed_at?: string;
+            /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+            refused_push?: {
+                /** @description when the newest such push arrived */
+                at: string;
+                /** @description the commit it named; left out when it named none */
+                commit?: string;
+                /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                reason?: string;
+            } | null;
             /** @description the saved copies of the web process; left out when it is 1 */
             replicas?: number;
             /** @description set while a restart of several containers runs */
@@ -15254,6 +15376,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -15299,6 +15423,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -15400,8 +15526,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -15789,6 +15922,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -15834,6 +15969,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -15935,8 +16072,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -16314,6 +16458,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -16359,6 +16505,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -16460,8 +16608,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -16804,6 +16959,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -16849,6 +17006,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -16950,8 +17109,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -17049,6 +17215,8 @@ export interface components {
                 dockerfile?: string;
                 /** @description build through the connected GitHub App: a push to the branch builds and deploys, and commit statuses are sent. The repository must be on github.com and the app installed on it */
                 github?: boolean;
+                /** @description how it is built: dockerfile, or railpack (no Dockerfile needed; the variable PORT is added with the service's port unless there is one). Left out: unchanged, dockerfile for a new source */
+                method?: string;
                 /** @description https://host/owner/repo; no user name, token, query or fragment */
                 repo_url: string;
                 /** @description the stored git token (with write access to commit statuses) that sends them; with status_provider */
@@ -17255,6 +17423,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -17300,6 +17470,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -17401,8 +17573,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -17775,6 +17954,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -17820,6 +18001,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -17921,8 +18104,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -18210,6 +18400,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -18255,6 +18447,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -18356,8 +18550,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -18688,6 +18889,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -18733,6 +18936,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -18834,8 +19039,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -19147,6 +19359,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -19192,6 +19406,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -19293,8 +19509,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -19580,6 +19803,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -19625,6 +19850,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -19726,8 +19953,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -20015,6 +20249,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -20060,6 +20296,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -20161,8 +20399,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -20458,6 +20703,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -20503,6 +20750,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -20604,8 +20853,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -20934,6 +21190,8 @@ export interface components {
                         installed?: boolean;
                         /** @description the installed or lost one was signed by the internal CA of this panel */
                         internal_ca?: boolean;
+                        /** @description the names in the installed certificate: at most 100, then how many more */
+                        names?: string[];
                         /** @description when the installed one ends */
                         not_after?: string;
                         /** @description why the last one was not installed */
@@ -20979,6 +21237,8 @@ export interface components {
                     github_repo?: string;
                     /** @description git (any https repository) or github (through the GitHub App) */
                     kind: string;
+                    /** @description how it is built */
+                    method: string;
                     repo_url: string;
                     /** @description the name of the git token that sends them */
                     status_credential?: string;
@@ -21080,8 +21340,15 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app */
-                push_missed_at?: string;
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
+                refused_push?: {
+                    /** @description when the newest such push arrived */
+                    at: string;
+                    /** @description the commit it named; left out when it named none */
+                    commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
+                } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
                 /** @description set while a restart of several containers runs */
@@ -21187,7 +21454,7 @@ export interface components {
                 last_live_at?: string;
                 /** @description the image's tags, else the reference it was deployed as */
                 refs: string[];
-                /** @description the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target */
+                /** @description the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target, and for every version of an app that was moved */
                 rollback?: string;
                 /** @description how many later deploys ran a command that may have changed the database; a rollback to this version does not undo them. Left out for the live version */
                 schema_ahead?: number;
@@ -21195,7 +21462,7 @@ export interface components {
                 shared_with?: string[];
                 /** @description bytes Docker reports for the image (shared layers included: an upper bound); absent when Docker does not list it, never 0 */
                 size?: number | null;
-                /** @description live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server) */
+                /** @description live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server); kept_for_going_back (the app was moved, and this is the version that going back deploys) */
                 state: string;
                 why_not?: string;
             }[];
@@ -21689,6 +21956,8 @@ export interface components {
             databases: string[];
             /** @description what the file changes in the applied state (absent when the file is refused); of a variable only its name */
             diff?: {
+                /** @description what of a file is never compared, a sentence to show with the view */
+                never_compared: string;
                 /** @description those that differ or could not be compared: the file's in its order, then the removed ones */
                 services: {
                     /** @description applied: what the last applied file said; settings: what the app has, as no file was applied */
@@ -21700,7 +21969,7 @@ export interface components {
                         change: string;
                         /** @description it depends on a variable that is not there: new is the text as written in the file */
                         depends_on_variable?: boolean;
-                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env */
+                        /** @description source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env */
                         field: string;
                         /** @description of env: values are never shown */
                         hidden?: boolean;
@@ -48145,6 +48414,125 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ServersListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "servers.remove": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServersRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ServersRemoveOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

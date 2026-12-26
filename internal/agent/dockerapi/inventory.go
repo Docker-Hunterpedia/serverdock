@@ -226,9 +226,14 @@ type InvList[T any] struct {
 	// Failed: the list could not be read (set by the agent op, never by the decoder). The
 	// page says "unknown" for it and still shows the other lists.
 	Failed bool `json:"failed,omitempty"`
+	// keep, when set, is asked of every entry before the cap.
+	keep func(*T) bool
 }
 
 func add[T any](l *InvList[T], max int, v T) {
+	if l.keep != nil && !l.keep(&v) {
+		return // not counted: the list is of what keep takes
+	}
 	l.Total++
 	if len(l.Items) >= max {
 		l.Truncated = true
@@ -316,8 +321,11 @@ func (r rawContainer) convert() (InvContainer, error) {
 	return c, nil
 }
 
-func decodeContainers(dec *json.Decoder, max int) (InvList[InvContainer], error) {
+func decodeContainers(dec *json.Decoder, max int, keep ...func(*InvContainer) bool) (InvList[InvContainer], error) {
 	l := InvList[InvContainer]{Items: []InvContainer{}}
+	if len(keep) > 0 {
+		l.keep = keep[0]
+	}
 	err := streamArray(dec, func() error {
 		var r rawContainer
 		if err := dec.Decode(&r); err != nil {
@@ -338,9 +346,14 @@ func decodeContainers(dec *json.Decoder, max int) (InvList[InvContainer], error)
 
 // ContainerListAll lists every container in every state (GET /containers/json?all=1).
 func (c *Client) ContainerListAll(ctx context.Context) (InvList[InvContainer], error) {
+	return c.ContainerListWhere(ctx, nil)
+}
+
+// ContainerListWhere is ContainerListAll of what keep takes (nil: everything), asked before the list is cut.
+func (c *Client) ContainerListWhere(ctx context.Context, keep func(*InvContainer) bool) (InvList[InvContainer], error) {
 	var out InvList[InvContainer]
 	err := c.streamList(ctx, "/containers/json?all=1", func(dec *json.Decoder) (err error) {
-		out, err = decodeContainers(dec, InvMaxContainers)
+		out, err = decodeContainers(dec, InvMaxContainers, keep)
 		return err
 	})
 	return out, err
@@ -414,13 +427,19 @@ func (c *Client) ContainersUsing(ctx context.Context, kind, value string) ([]Con
 
 // ImageListShared lists the images with their shared size (GET /images/json?shared-size=1).
 func (c *Client) ImageListShared(ctx context.Context) (InvList[InvImage], error) {
-	out := InvList[InvImage]{Items: []InvImage{}}
+	return c.ImageListWhere(ctx, nil)
+}
+
+// ImageListWhere is ImageListShared of what keep takes (nil: everything), asked before the list is cut.
+func (c *Client) ImageListWhere(ctx context.Context, keep func(*InvImage) bool) (InvList[InvImage], error) {
+	out := InvList[InvImage]{Items: []InvImage{}, keep: keep}
 	err := c.streamList(ctx, "/images/json?shared-size=1", func(dec *json.Decoder) error {
 		return decodeImages(dec, &out)
 	})
 	if err != nil {
 		return InvList[InvImage]{}, err
 	}
+	out.keep = nil
 	return out, nil
 }
 
@@ -469,13 +488,19 @@ func decodeImages(dec *json.Decoder, out *InvList[InvImage]) error {
 
 // VolumeListAll lists every volume (GET /volumes). Never Options or Mountpoint.
 func (c *Client) VolumeListAll(ctx context.Context) (InvList[InvVolume], error) {
-	out := InvList[InvVolume]{Items: []InvVolume{}}
+	return c.VolumeListWhere(ctx, nil)
+}
+
+// VolumeListWhere is VolumeListAll of what keep takes (nil: everything), asked before the list is cut.
+func (c *Client) VolumeListWhere(ctx context.Context, keep func(*InvVolume) bool) (InvList[InvVolume], error) {
+	out := InvList[InvVolume]{Items: []InvVolume{}, keep: keep}
 	err := c.streamList(ctx, "/volumes", func(dec *json.Decoder) error {
 		return decodeVolumes(dec, &out)
 	})
 	if err != nil {
 		return InvList[InvVolume]{}, err
 	}
+	out.keep = nil
 	return out, nil
 }
 
@@ -529,13 +554,19 @@ func decodeVolumes(dec *json.Decoder, out *InvList[InvVolume]) error {
 
 // NetworkListAll lists every network (GET /networks).
 func (c *Client) NetworkListAll(ctx context.Context) (InvList[InvNetwork], error) {
-	out := InvList[InvNetwork]{Items: []InvNetwork{}}
+	return c.NetworkListWhere(ctx, nil)
+}
+
+// NetworkListWhere is NetworkListAll of what keep takes (nil: everything), asked before the list is cut.
+func (c *Client) NetworkListWhere(ctx context.Context, keep func(*InvNetwork) bool) (InvList[InvNetwork], error) {
+	out := InvList[InvNetwork]{Items: []InvNetwork{}, keep: keep}
 	err := c.streamList(ctx, "/networks", func(dec *json.Decoder) error {
 		return decodeNetworks(dec, &out)
 	})
 	if err != nil {
 		return InvList[InvNetwork]{}, err
 	}
+	out.keep = nil
 	return out, nil
 }
 

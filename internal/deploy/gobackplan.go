@@ -103,6 +103,9 @@ func (d *svcDeps) backPlan(ctx context.Context, q moveQuerier, m backMove, away 
 		out.Ticks = append(out.Ticks, MoveTick{tickChanged, changedText(changed)})
 	}
 	out.Notes = append(out.Notes, fmt.Sprintf("What was changed on %s since %s stays there and is not in the old app.", server, m.upAt))
+	if m.swapped && m.namesStay == "" {
+		out.Notes = append(out.Notes, "The two projects get back the names they had before the move.")
+	}
 	if away {
 		out.Notes = append(out.Notes, agent.CleanText(server, 64)+" still holds the app's variables and files: change the secrets in them.")
 	}

@@ -92,7 +92,7 @@ var moreInputs = map[string]string{
 	`{"sha256":"abababababababababababababababababababababababababababababababab"}`: "netdata.tor_accept",
 	`{"name":"n"}`: "notify.delete notify.test",
 	`{"name":"n","kind":"ntfy","server":"https://ntfy.sh","topic":"t"}`: "notify.set",
-	`{"name":"web1"}`: "servers.add servers.get servers.renew servers.revoke servers.sync servers.upgrade_agent",
+	`{"name":"web1"}`: "servers.add servers.get servers.remove servers.renew servers.revoke servers.sync servers.upgrade_agent",
 	`{"id":"0123456789abcdef0123456789abcdef"}`:    "requests.trace",
 	`{"kind":"check","state":"failed"}`:            "host.update_recorded",
 	`{"unban":"203.0.113.1"}`:                      "shield.console_apply",

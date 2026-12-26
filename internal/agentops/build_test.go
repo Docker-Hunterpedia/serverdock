@@ -290,3 +290,163 @@ func TestBuildRunKeepsItsSecretAndItsEnd(t *testing.T) {
 }
 
 func noImage(context.Context, io.Reader) (string, error) { return "", errors.New("unused") }
+
+// trimming is a builder that goes on after the archive, as one that trims its cache does.
+type trimming struct {
+	agentops.BuildKit
+	delivered chan struct{}
+	trim      func() // runs after the panel has the image
+}
+
+func (b trimming) Run(ctx context.Context, req build.Request, _ *build.LogBuffer, _ func(string)) (build.Result, error) {
+	if _, err := req.Sink(ctx, strings.NewReader("the image")); err != nil {
+		return build.Result{}, err
+	}
+	select {
+	case <-b.delivered:
+	case <-time.After(5 * time.Second):
+		return build.Result{}, &build.Failure{Code: build.CodeBuild, Msg: "the panel waited for the builder to finish"}
+	}
+	b.trim()
+	return build.Result{}, nil
+}
+
+func (b trimming) Remove(context.Context) error { b.delivered <- struct{}{}; return nil }
+func (b trimming) ReadRepoFile(context.Context, build.Request, string, *build.LogBuffer) ([]byte, bool, error) {
+	return nil, false, nil
+}
+
+// The image is delivered when it is whole, whatever the builder still does: a long trim does
+// not fail the build, losing the builder then does not either (before the delivery ended
+// neither), `builder off` meanwhile removes what it left, and a builder that never ends is
+// cut off, whether it is silent or only shows signs of life.
+func TestABuildersTidyingDoesNotCostTheBuild(t *testing.T) {
+	for name, c := range map[string]struct{ lose, early, off, silent, alive bool }{"a trim": {}, "the builder is lost in it": {lose: true}, "turned off in it": {off: true},
+		"the builder is lost before the delivery ended": {early: true}, "silent for ever after it": {silent: true}, "signs of life for ever after it": {alive: true}} {
+		t.Run(name, func(t *testing.T) {
+			data := t.TempDir()
+			if err := agentops.WriteBuilder(data, agentops.BuilderLimits{MemoryMB: 512, CPUsMilli: 500, CacheMB: 1024}); err != nil {
+				t.Fatal(err)
+			}
+			docker := dockerapi.New(filepath.Join(t.TempDir(), "no.sock"))
+			t.Cleanup(docker.Close)
+			kit := trimming{delivered: make(chan struct{}, 1), trim: func() {}}
+			var cut func()
+			if c.lose {
+				kit.trim = func() { cut(); time.Sleep(50 * time.Millisecond) }
+			}
+			removed := make(chan struct{}, 1)
+			if c.off {
+				kit.trim = func() {
+					if err := agentops.DropBuilder(data); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			release := make(chan struct{})
+			if c.silent || c.alive {
+				kit.trim = func() { <-release }
+			}
+			var builder agentops.BuildKit = kit
+			if c.off {
+				builder = removing{kit, removed}
+			}
+			deps := agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: slog.New(slog.DiscardHandler),
+				Remote: true, PulledFile: filepath.Join(t.TempDir(), "pulled.json"), Data: data, Builder: builder}
+			if c.alive {
+				agentops.SetBuildAlive(&deps, time.Millisecond)
+			}
+			ops, err := agentops.Handlers(deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, closeIt := buildSession(t, ops)
+			cut = closeIt
+			t.Cleanup(func() { close(release) })
+			client := agentops.NewClient(s)
+			if c.silent || c.alive {
+				agentops.SetBuildIdle(client, 200*time.Millisecond)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			var got []byte
+			res, err := client.RunBuild(ctx, buildRequest(func(ctx context.Context, r io.Reader) (string, error) {
+				var err error
+				got, err = io.ReadAll(r)
+				if c.early {
+					cut()
+					time.Sleep(100 * time.Millisecond) // the panel sees the loss
+					if err := ctx.Err(); err != nil {
+						return "", err
+					}
+				}
+				kit.delivered <- struct{}{}
+				return "sha256:x", err
+			}), build.NewLogBuffer(nil), nil)
+			if err != nil || res.ImageID != "sha256:x" || string(got) != "the image" {
+				t.Fatalf("%+v %q %v", res, got, err)
+			}
+			if c.off {
+				select {
+				case <-removed:
+				case <-time.After(time.Second):
+					t.Error("what the builder left was not removed")
+				}
+			}
+		})
+	}
+}
+
+type removing struct {
+	trimming
+	removed chan struct{}
+}
+
+func (r removing) Remove(context.Context) error { r.removed <- struct{}{}; return nil }
+
+// noImages is a Docker that takes whatever it is given and holds no image.
+type noImages struct{ build.LoadDocker }
+
+func (noImages) ImageInspect(context.Context, string) (dockerapi.ImageInfo, error) {
+	return dockerapi.ImageInfo{}, dockerapi.ErrNotFound
+}
+
+func (noImages) ImageLoad(_ context.Context, r io.Reader) (dockerapi.LoadedImage, error) {
+	_, err := io.Copy(io.Discard, r)
+	return dockerapi.LoadedImage{}, err
+}
+
+func (noImages) ImageUntag(context.Context, string) error { return nil }
+
+func (noImages) ImageStore(context.Context) (dockerapi.ImageStore, error) {
+	return dockerapi.ImageStore{Root: "/"}, nil
+}
+
+// The check of the archive on its way here can quote the builder's bytes: with a build
+// secret that cannot be blanked, its words are not kept either.
+func TestARefusedArchiveWithAnUnblankableSecretIsNotQuoted(t *testing.T) {
+	c := rawBuilder(t, func(a build.RemoteArgs, fw *agentops.FrameWriter) {
+		if a.Read != "" {
+			_, _ = fw.Write([]byte("fversion = 1\n"))
+			return
+		}
+		_, _ = fw.Write([]byte("anot an image archive"))
+		_, _ = fw.Write([]byte("ax"))
+	})
+	var refused error
+	req := buildRequest(func(ctx context.Context, r io.Reader) (string, error) {
+		_, refused = build.Load(ctx, noImages{}, r, build.LoadOptions{Ref: "serverdock.invalid/s7:b3",
+			Free: func(string) (uint64, uint64, error) { return 1 << 40, 1 << 40, nil }})
+		return "", refused
+	})
+	req.Config = &build.ConfigStep{Path: "serverdock.toml", Use: func(_ []byte, _ bool, q *build.Request) error {
+		q.BuildSecrets = []build.BuildSecret{{Name: "KEY", Value: "first\nSECONDLINEOFKEY"}}
+		return nil
+	}}
+	log := build.NewLogBuffer(nil)
+	_, err := c.RunBuild(context.Background(), req, log, nil)
+	var f *build.Failure
+	if !build.Refused(refused) || !log.Withheld() || !errors.As(err, &f) || f.Code != build.CodeLoad || !strings.Contains(f.Msg, "is not kept") {
+		t.Fatalf("%v %v %v", refused, log.Withheld(), err)
+	}
+}

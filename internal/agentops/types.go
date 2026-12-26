@@ -115,6 +115,8 @@ type ImageInfo struct {
 	Version string `json:"version,omitempty"`
 	// Engines is what a database image says it runs, by engine (dockerapi.ImageInfo).
 	Engines map[string]string `json:"engines,omitempty"`
+	// Railpack says that the image was built by Railpack (dockerapi.ImageInfo).
+	Railpack bool `json:"railpack,omitempty"`
 	// Arch is the processor the image is for, in Docker's words; "" from an older agent.
 	Arch string `json:"arch,omitempty"`
 }

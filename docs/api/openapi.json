@@ -3232,6 +3232,10 @@
               "image_tag": {
                 "type": "string"
               },
+              "method": {
+                "description": "how it was built; absent until the build has started",
+                "type": "string"
+              },
               "number": {
                 "type": "integer"
               },
@@ -3281,6 +3285,27 @@
           },
           "cancellable": {
             "type": "boolean"
+          },
+          "waits_for_build": {
+            "additionalProperties": false,
+            "description": "while queued: the build that is running and has to end first",
+            "properties": {
+              "build": {
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              }
+            },
+            "required": [
+              "service",
+              "build"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3330,6 +3355,10 @@
                   "type": "string"
                 },
                 "image_tag": {
+                  "type": "string"
+                },
+                "method": {
+                  "description": "how it was built; absent until the build has started",
                   "type": "string"
                 },
                 "number": {
@@ -4305,6 +4334,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -4668,7 +4704,7 @@
         "additionalProperties": false,
         "properties": {
           "chain_pem": {
-            "description": "the signed certificate and any intermediates, PEM, no private key; empty removes the certificate and its key from the server, for a domain that no longer uses it",
+            "description": "the signed certificate and any intermediates, PEM, no private key",
             "format": "password",
             "type": "string",
             "writeOnly": true
@@ -4676,6 +4712,10 @@
           "name": {
             "description": "the domain",
             "type": "string"
+          },
+          "remove": {
+            "description": "instead of a chain: remove the certificate and its key from the server, for a domain that no longer uses it. The key cannot be brought back",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4896,6 +4936,13 @@
                   "internal_ca": {
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -5828,7 +5875,12 @@
       },
       "CleanupPreviewInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CleanupPreviewOutput": {
@@ -5845,7 +5897,7 @@
                   "type": "string"
                 },
                 "outcome": {
-                  "description": "run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone",
+                  "description": "run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone; absent: not removed, and summary or skipped says why",
                   "type": "string"
                 },
                 "refs": {
@@ -5899,7 +5951,12 @@
       },
       "CleanupRunInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CleanupRunOutput": {
@@ -5916,7 +5973,7 @@
                   "type": "string"
                 },
                 "outcome": {
-                  "description": "run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone",
+                  "description": "run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone; absent: not removed, and summary or skipped says why",
                   "type": "string"
                 },
                 "refs": {
@@ -6121,6 +6178,10 @@
             "additionalProperties": false,
             "description": "what the file changes in the applied state (absent when the file is refused); of a variable only its name",
             "properties": {
+              "never_compared": {
+                "description": "what of a file is never compared, a sentence to show with the view",
+                "type": "string"
+              },
               "services": {
                 "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
                 "items": {
@@ -6147,7 +6208,7 @@
                             "type": "boolean"
                           },
                           "field": {
-                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env",
                             "type": "string"
                           },
                           "hidden": {
@@ -6229,7 +6290,8 @@
             },
             "required": [
               "services",
-              "unchanged"
+              "unchanged",
+              "never_compared"
             ],
             "type": [
               "object",
@@ -9163,6 +9225,27 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "waits_for_build": {
+            "additionalProperties": false,
+            "description": "while queued: the running build of this app that has to end first",
+            "properties": {
+              "build": {
+                "type": "integer"
+              },
+              "service": {
+                "description": "\u003cproject\u003e/\u003cservice\u003e",
+                "type": "string"
+              }
+            },
+            "required": [
+              "service",
+              "build"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           }
         },
         "required": [
@@ -9848,6 +9931,10 @@
           "fresh": {
             "description": "skip the cached answer when it is older than 10 seconds",
             "type": "boolean"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
           }
         },
         "type": "object"
@@ -10143,6 +10230,10 @@
             ],
             "type": "object"
           },
+          "mode": {
+            "description": "what that server's root lets the panel see and remove (agent --docker-page)",
+            "type": "string"
+          },
           "networks": {
             "items": {
               "additionalProperties": false,
@@ -10258,6 +10349,10 @@
           },
           "sampled_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "server": {
+            "description": "the enrolled server read; absent: this server",
             "type": "string"
           },
           "volumes": {
@@ -10414,6 +10509,10 @@
           },
           "kind": {
             "type": "string"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
           }
         },
         "required": [
@@ -10503,6 +10602,10 @@
         "additionalProperties": false,
         "properties": {
           "kind": {
+            "type": "string"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
             "type": "string"
           }
         },
@@ -10631,7 +10734,12 @@
       },
       "DockerVolumeSizesInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "DockerVolumeSizesOutput": {
@@ -10944,6 +11052,13 @@
                   "internal_ca": {
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -11925,6 +12040,13 @@
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "not_after": {
                     "description": "when the installed one ends",
                     "type": "string"
@@ -12360,6 +12482,13 @@
                       "description": "the installed or lost one was signed by the internal CA of this panel",
                       "type": "boolean"
                     },
+                    "names": {
+                      "description": "the names in the installed certificate: at most 100, then how many more",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "not_after": {
                       "description": "when the installed one ends",
                       "type": "string"
@@ -12667,6 +12796,13 @@
                   "internal_ca": {
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -13099,6 +13235,13 @@
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "not_after": {
                     "description": "when the installed one ends",
                     "type": "string"
@@ -13525,6 +13668,13 @@
                   "internal_ca": {
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -13963,6 +14113,13 @@
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "not_after": {
                     "description": "when the installed one ends",
                     "type": "string"
@@ -14393,6 +14550,13 @@
                   "internal_ca": {
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -14838,6 +15002,13 @@
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "not_after": {
                     "description": "when the installed one ends",
                     "type": "string"
@@ -15264,6 +15435,13 @@
                   "internal_ca": {
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -15697,6 +15875,13 @@
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
                   },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
                   "not_after": {
                     "description": "when the installed one ends",
                     "type": "string"
@@ -16128,6 +16313,13 @@
                   "internal_ca": {
                     "description": "the installed or lost one was signed by the internal CA of this panel",
                     "type": "boolean"
+                  },
+                  "names": {
+                    "description": "the names in the installed certificate: at most 100, then how many more",
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "not_after": {
                     "description": "when the installed one ends",
@@ -20460,6 +20652,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "waiting_reason": {
+            "description": "why a waiting name could not be finished at the last look: name: reason",
+            "type": "string"
           }
         },
         "required": [
@@ -20619,6 +20815,10 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "waiting_reason": {
+                  "description": "why a waiting name could not be finished at the last look: name: reason",
+                  "type": "string"
                 }
               },
               "required": [
@@ -20849,7 +21049,7 @@
             "type": "string"
           },
           "goes": {
-            "description": "what goes to the other server that a person should know: for a copy the names of the secrets and what else holds some; for a move the token for commit statuses",
+            "description": "of a copy: the names of the secrets and what else holds some that go to the other server",
             "items": {
               "type": "string"
             },
@@ -23080,6 +23280,10 @@
           "diff": {
             "additionalProperties": false,
             "properties": {
+              "never_compared": {
+                "description": "what of a file is never compared, a sentence to show with the view",
+                "type": "string"
+              },
               "services": {
                 "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
                 "items": {
@@ -23106,7 +23310,7 @@
                             "type": "boolean"
                           },
                           "field": {
-                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env",
                             "type": "string"
                           },
                           "hidden": {
@@ -23188,7 +23392,8 @@
             },
             "required": [
               "services",
-              "unchanged"
+              "unchanged",
+              "never_compared"
             ],
             "type": [
               "object",
@@ -25372,6 +25577,37 @@
         ],
         "type": "object"
       },
+      "ServersRemoveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "ServersRemoveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "lost_tunnels": {
+            "description": "tunnels whose secret was lost, removed with the row: name and id. They may still exist at Cloudflare",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "ServersRenewInput": {
         "additionalProperties": false,
         "properties": {
@@ -26661,6 +26897,10 @@
                 "description": "build through the connected GitHub App: a push to the branch builds and deploys, and commit statuses are sent. The repository must be on github.com and the app installed on it",
                 "type": "boolean"
               },
+              "method": {
+                "description": "how it is built: dockerfile, or railpack (no Dockerfile needed; the variable PORT is added with the service's port unless there is one). Left out: unchanged, dockerfile for a new source",
+                "type": "string"
+              },
               "repo_url": {
                 "description": "https://host/owner/repo; no user name, token, query or fragment",
                 "type": "string"
@@ -27365,6 +27605,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -27479,6 +27726,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -27502,6 +27753,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -27782,9 +28034,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -29075,6 +29348,13 @@
                       "description": "the installed or lost one was signed by the internal CA of this panel",
                       "type": "boolean"
                     },
+                    "names": {
+                      "description": "the names in the installed certificate: at most 100, then how many more",
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
                     "not_after": {
                       "description": "when the installed one ends",
                       "type": "string"
@@ -29189,6 +29469,10 @@
                 "description": "git (any https repository) or github (through the GitHub App)",
                 "type": "string"
               },
+              "method": {
+                "description": "how it is built",
+                "type": "string"
+              },
               "repo_url": {
                 "type": "string"
               },
@@ -29212,6 +29496,7 @@
               "repo_url",
               "branch",
               "dockerfile",
+              "method",
               "auto_deploy"
             ],
             "type": [
@@ -29492,9 +29777,30 @@
               "null"
             ]
           },
-          "push_missed_at": {
-            "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-            "type": "string"
+          "refused_push": {
+            "additionalProperties": false,
+            "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+            "properties": {
+              "at": {
+                "description": "when the newest such push arrived",
+                "type": "string"
+              },
+              "commit": {
+                "description": "the commit it named; left out when it named none",
+                "type": "string"
+              },
+              "reason": {
+                "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                "type": "string"
+              }
+            },
+            "required": [
+              "at"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "replicas": {
             "description": "the saved copies of the web process; left out when it is 1",
@@ -30241,6 +30547,13 @@
                             "description": "the installed or lost one was signed by the internal CA of this panel",
                             "type": "boolean"
                           },
+                          "names": {
+                            "description": "the names in the installed certificate: at most 100, then how many more",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
                           "not_after": {
                             "description": "when the installed one ends",
                             "type": "string"
@@ -30355,6 +30668,10 @@
                       "description": "git (any https repository) or github (through the GitHub App)",
                       "type": "string"
                     },
+                    "method": {
+                      "description": "how it is built",
+                      "type": "string"
+                    },
                     "repo_url": {
                       "type": "string"
                     },
@@ -30378,6 +30695,7 @@
                     "repo_url",
                     "branch",
                     "dockerfile",
+                    "method",
                     "auto_deploy"
                   ],
                   "type": [
@@ -30658,9 +30976,30 @@
                     "null"
                   ]
                 },
-                "push_missed_at": {
-                  "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                  "type": "string"
+                "refused_push": {
+                  "additionalProperties": false,
+                  "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                  "properties": {
+                    "at": {
+                      "description": "when the newest such push arrived",
+                      "type": "string"
+                    },
+                    "commit": {
+                      "description": "the commit it named; left out when it named none",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "at"
+                  ],
+                  "type": [
+                    "object",
+                    "null"
+                  ]
                 },
                 "replicas": {
                   "description": "the saved copies of the web process; left out when it is 1",
@@ -31834,6 +32173,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -31948,6 +32294,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -31971,6 +32321,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -32251,9 +32602,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -33366,6 +33738,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -33480,6 +33859,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -33503,6 +33886,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -33783,9 +34167,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -34812,6 +35217,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -34926,6 +35338,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -34949,6 +35365,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -35229,9 +35646,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -35515,6 +35953,10 @@
               "github": {
                 "description": "build through the connected GitHub App: a push to the branch builds and deploys, and commit statuses are sent. The repository must be on github.com and the app installed on it",
                 "type": "boolean"
+              },
+              "method": {
+                "description": "how it is built: dockerfile, or railpack (no Dockerfile needed; the variable PORT is added with the service's port unless there is one). Left out: unchanged, dockerfile for a new source",
+                "type": "string"
               },
               "repo_url": {
                 "description": "https://host/owner/repo; no user name, token, query or fragment",
@@ -36124,6 +36566,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -36238,6 +36687,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -36261,6 +36714,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -36541,9 +36995,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -37676,6 +38151,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -37790,6 +38272,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -37813,6 +38299,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -38093,9 +38580,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -38946,6 +39454,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -39060,6 +39575,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -39083,6 +39602,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -39363,9 +39883,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -40356,6 +40897,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -40470,6 +41018,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -40493,6 +41045,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -40773,9 +41326,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -41683,6 +42257,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -41797,6 +42378,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -41820,6 +42405,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -42100,9 +42686,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -42947,6 +43554,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -43061,6 +43675,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -43084,6 +43702,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -43364,9 +43983,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -44220,6 +44860,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -44334,6 +44981,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -44357,6 +45008,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -44637,9 +45289,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -45513,6 +46186,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -45627,6 +46307,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -45650,6 +46334,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -45930,9 +46615,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -46930,6 +47636,13 @@
                           "description": "the installed or lost one was signed by the internal CA of this panel",
                           "type": "boolean"
                         },
+                        "names": {
+                          "description": "the names in the installed certificate: at most 100, then how many more",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
                         "not_after": {
                           "description": "when the installed one ends",
                           "type": "string"
@@ -47044,6 +47757,10 @@
                     "description": "git (any https repository) or github (through the GitHub App)",
                     "type": "string"
                   },
+                  "method": {
+                    "description": "how it is built",
+                    "type": "string"
+                  },
                   "repo_url": {
                     "type": "string"
                   },
@@ -47067,6 +47784,7 @@
                   "repo_url",
                   "branch",
                   "dockerfile",
+                  "method",
                   "auto_deploy"
                 ],
                 "type": [
@@ -47347,9 +48065,30 @@
                   "null"
                 ]
               },
-              "push_missed_at": {
-                "description": "when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app",
-                "type": "string"
+              "refused_push": {
+                "additionalProperties": false,
+                "description": "a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live",
+                "properties": {
+                  "at": {
+                    "description": "when the newest such push arrived",
+                    "type": "string"
+                  },
+                  "commit": {
+                    "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "at"
+                ],
+                "type": [
+                  "object",
+                  "null"
+                ]
               },
               "replicas": {
                 "description": "the saved copies of the web process; left out when it is 1",
@@ -47666,7 +48405,7 @@
                   "type": "array"
                 },
                 "rollback": {
-                  "description": "the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target",
+                  "description": "the same as on deploys.list: ready for every listed version that is not live (its image is on this server); left out for the live version, which is not a rollback target, and for every version of an app that was moved",
                   "type": "string"
                 },
                 "schema_ahead": {
@@ -47688,7 +48427,7 @@
                   ]
                 },
                 "state": {
-                  "description": "live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server)",
+                  "description": "live; in_use (a queued or running deploy uses it); kept (in this service's newest versions); kept_elsewhere (outside this service's window, but another service keeps it, so the next cleanup keeps it); over_limit (no service keeps it: the next cleanup removes it); missing (the live image is gone from the server); kept_for_going_back (the app was moved, and this is the version that going back deploys)",
                   "type": "string"
                 },
                 "why_not": {
@@ -49422,6 +50161,10 @@
             "additionalProperties": false,
             "description": "what the file changes in the applied state (absent when the file is refused); of a variable only its name",
             "properties": {
+              "never_compared": {
+                "description": "what of a file is never compared, a sentence to show with the view",
+                "type": "string"
+              },
               "services": {
                 "description": "those that differ or could not be compared: the file's in its order, then the removed ones",
                 "items": {
@@ -49448,7 +50191,7 @@
                             "type": "boolean"
                           },
                           "field": {
-                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, env_file or env",
+                            "description": "source (an image or a build from the repository), image, command, entrypoint, ports (published ports besides the web one), public_port, container_port, volume, memory_mb, cpus_milli, user, working_dir, stop_grace_s, no_new_privileges, init, shm_mb, healthcheck, replicas, depends_on, env_file or env",
                             "type": "string"
                           },
                           "hidden": {
@@ -49530,7 +50273,8 @@
             },
             "required": [
               "services",
-              "unchanged"
+              "unchanged",
+              "never_compared"
             ],
             "type": [
               "object",
@@ -63081,7 +63825,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Install the signed certificate on the domain's server and serve the domain with it. Without a certificate: remove it and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied.",
         "tags": [
           "certificates"
         ],
@@ -65065,7 +65809,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Remove what cleanup.preview lists. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on.",
+        "summary": "Remove what cleanup.preview lists. Confirm equals 'images', or 'images on \u003cserver\u003e' for an enrolled server. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on.",
         "tags": [
           "cleanup"
         ],
@@ -70880,7 +71624,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock.",
+        "summary": "Everything Docker holds on this server, or on an enrolled one (server; what it shows there its root decides): containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock.",
         "tags": [
           "docker"
         ],
@@ -71068,7 +71812,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune \u003cN\u003e \u003ckind\u003e', 'prune build cache', the volume's name (one volume) or 'delete \u003cN\u003e volumes'; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
+        "summary": "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune \u003cN\u003e \u003ckind\u003e', 'prune build cache', the volume's name (one volume) or 'delete \u003cN\u003e volumes', each followed by ' on \u003cserver\u003e' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
         "tags": [
           "docker"
         ],
@@ -91731,6 +92475,194 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/servers.remove": {
+      "post": {
+        "operationId": "servers.remove",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "the exact target of the action",
+            "in": "header",
+            "name": "SD-Confirm",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServersRemoveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ServersRemoveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Remove a revoked server from the list. Refused while a project, a DNS record, a tunnel, preview settings, an open move or the default builder setting points to it. Its keys, containers and volumes stay on that server: nothing is sent there. History keeps the name.",
+        "tags": [
+          "servers"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "destructive",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/servers.renew": {
       "post": {
         "operationId": "servers.renew",
@@ -98442,7 +99374,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Build a service from a Dockerfile in a git repository (https), or change its repository, branch, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it.",
+        "summary": "Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it.",
         "tags": [
           "services"
         ],
@@ -100805,7 +101737,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit or missing), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call.",
+        "summary": "A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit, missing or kept_for_going_back), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call.",
         "tags": [
           "services"
         ],

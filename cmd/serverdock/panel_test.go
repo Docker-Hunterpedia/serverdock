@@ -46,7 +46,7 @@ func panelServer(t *testing.T, data string) (serverAddrs, func() error, *lockedB
 		return a, func() error { cancel(); return <-done }, &logs
 	case err := <-done:
 		t.Fatalf("server exited early: %v", err)
-	case <-time.After(15 * time.Second):
+	case <-time.After(startWait):
 		cancel()
 		t.Fatal("not ready")
 	}
@@ -100,7 +100,7 @@ func TestPanelSNIHandshakes(t *testing.T) {
 	case <-ready:
 	case err := <-done:
 		t.Fatal(err)
-	case <-time.After(15 * time.Second):
+	case <-time.After(startWait):
 		t.Fatal("not ready")
 	}
 	defer func() {

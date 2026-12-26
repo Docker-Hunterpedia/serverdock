@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -578,4 +579,67 @@ func TestCopyOfAnAppWithAConfigFile(t *testing.T) {
 		}
 		check(t, m.st, out.Move)
 	})
+}
+
+// The file of a copy's new build can be another one than the plan looked at: with names only
+// it is searched for a database's password too, and the build of such a copy queues nothing.
+func TestBuiltCopySearchesTheFileOfTheNewBuild(t *testing.T) {
+	const pw = "s3cretPassw0rdOfTheDatabase"
+	const holding = "version = 1\n[env]\nDB_DSN = \"host=db user=app password=" + pw + "\"\n"
+	for name, c := range map[string]struct {
+		secrets, file string
+		refused       bool
+	}{
+		"names, the file holds the password":   {CloneSecretNames, holding, true},
+		"names, the file holds none":           {CloneSecretNames, "version = 1\n[env]\nMODE = \"prod\"\n", false},
+		"with the values, the file goes as is": {CloneCopySecrets, holding, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newBuiltRig(t)
+			mustExec(t, m.st, `INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at)
+				SELECT 50, project_id, 'db', image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at FROM services WHERE id = ?`, m.old)
+			mustExec(t, m.st, `INSERT INTO databases(service_id, engine, db_name, db_user, keep, created_at) VALUES (50, 'postgres', 'app', 'app', 7, 'x')`)
+			g := &cfgRig{rrig: &rrig{t: t, st: m.st}, box: m.e.Box}
+			g.svc = 50
+			g.pointAt(g.envVersion(1, envDocVar{Name: "POSTGRES_PASSWORD", Value: pw, Secret: true}))
+			// The repository's file is read from the next build on: the live version had none.
+			mustExec(t, m.st, `UPDATE git_sources SET config_path = '' WHERE service_id = ?`, m.old)
+			m.redeployed(t)
+			in := CopyIn{Service: "p/web", Server: "web2", Secrets: c.secrets, Accept: []string{tickTwice}}
+			plan := must[MovePlanOut](m.svcRig, "moves.plan", MoveIn{Service: in.Service, Server: in.Server, Mode: modeCopy, Secrets: in.Secrets})
+			if !plan.Ready || !strings.Contains(strings.Join(plan.Goes, "; "), "serverdock.toml of the new build") {
+				t.Fatal(plan.Blocks, plan.Goes)
+			}
+			for _, tick := range plan.Ticks {
+				if !slices.Contains(in.Accept, tick.Key) {
+					in.Accept = append(in.Accept, tick.Key)
+				}
+			}
+			in.Plan = plan.Plan
+			raw, err := json.Marshal(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.copy", raw, actions.Options{Confirm: "p/web"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := res.Out.(MoveOut)
+			m.fb.file = []byte(c.file)
+			mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+			_ = m.runJob(out.Job)
+			var why string
+			var queued int
+			if err := m.st.R.QueryRow(`SELECT ifnull(reason, '') FROM builds WHERE job_id = ?`, out.Job).Scan(&why); err != nil {
+				t.Fatal(err)
+			}
+			if err := m.st.R.QueryRow(`SELECT count(*) FROM app_moves a JOIN deploys d ON d.id = a.deploy_id`).Scan(&queued); err != nil {
+				t.Fatal(err)
+			}
+			said := strings.Contains(why, "serverdock.toml sets DB_DSN with a database password")
+			if said != c.refused || (queued == 0) != c.refused || strings.Contains(why, pw) {
+				t.Fatal(queued, why)
+			}
+		})
+	}
 }

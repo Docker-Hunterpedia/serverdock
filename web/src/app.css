@@ -586,6 +586,8 @@ button:disabled:hover {
 	padding-block: 0.25rem;
 }
 .hint {
+	/* An example address is one long word: at twice the text on a phone it would widen the page. */
+	overflow-wrap: anywhere;
 	margin: 0 0 0.375rem;
 	color: var(--muted);
 	font-size: 0.8125rem;
@@ -1022,6 +1024,11 @@ h2[tabindex='-1']:focus {
 /* A short card beside a long one keeps its own height (the Overview's Services beside Recent activity). */
 .row.wide {
 	align-items: flex-start;
+}
+.plainlist {
+	padding-left: 0;
+	list-style: none;
+	overflow-wrap: anywhere;
 }
 .kv {
 	display: grid;

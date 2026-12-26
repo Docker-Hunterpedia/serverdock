@@ -186,6 +186,7 @@ func (a Agent) Install(args []string, stderr io.Writer) int {
 	fs.StringVar(&o.DockerGroup, "docker-group", "", "the group that may use the Docker socket (default: the socket's own group)")
 	fs.BoolVar(&o.Force, "force", false, "enroll again even if this server already has an identity")
 	fs.BoolVar(&o.Check, "check", false, "only check this host (exit 10 when Docker is missing or older than 25)")
+	fs.StringVar(&o.DockerPage, "docker-page", "", "what the panel may see of this server's Docker: own, view or clean (see agent --docker-page); kept from the last install for the same panel when not given, else own")
 	if a.StartEdge != nil {
 		fs.BoolVar(&o.Proxy, "proxy", false, "install as an edge server: this server serves domains (ports 80 and 443)")
 	}

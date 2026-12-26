@@ -148,7 +148,7 @@ func TestPreviewMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for limit, want := range map[int]int{128: 256 + 128, 2048: 2048 * 2} {
-		total, n, err := previewMemoryMB(context.Background(), s.st.R, id, limit)
+		total, n, err := previewMemoryMB(context.Background(), s.st.R, id, limit, false)
 		if err != nil || total != want || n != 2 {
 			t.Error(limit, total, n, err)
 		}

@@ -225,9 +225,10 @@
 			</div>
 		{/if}
 		<div class="actions">
-			<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{editing ? 'Change port' : 'Open port'}</button>
+			{#if !ctx.changeRefusal}<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{editing ? 'Change port' : 'Open port'}</button>{/if}
 			{#if editing}<button type="button" onclick={() => change()}>Cancel change</button>{/if}
 		</div>
+		{#if ctx.changeRefusal}<p class="hint" data-testid="moved-reason">{ctx.changeRefusal}</p>{/if}
 	</form>
 </section>
 

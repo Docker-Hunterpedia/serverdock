@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -44,10 +45,16 @@ const (
 )
 
 var (
-	eventIDRe    = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	eventVerRe   = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$`)
-	eventCheckRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
-	eventKinds   = map[string]bool{"install": true, "upgrade": true, "repair": true, "downgrade": true, "install-over-data": true}
+	eventIDRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9a-f]{32}$`)
+	})
+	eventVerRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$`)
+	})
+	eventCheckRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
+	})
+	eventKinds = map[string]bool{"install": true, "upgrade": true, "repair": true, "downgrade": true, "install-over-data": true}
 )
 
 // lifecycleEvent is one entry of lifecycle.json.
@@ -66,13 +73,13 @@ type lifecycleEvent struct {
 // read from the file, so a damaged or hostile file cannot put free text into the audit log.
 func (e lifecycleEvent) validate() error {
 	switch {
-	case !eventIDRe.MatchString(e.ID):
+	case !eventIDRe().MatchString(e.ID):
 		return errors.New("bad event id")
 	case !eventKinds[e.Kind]:
 		return errors.New("unknown event kind")
-	case e.From != "unknown" && !eventVerRe.MatchString(e.From):
+	case e.From != "unknown" && !eventVerRe().MatchString(e.From):
 		return errors.New("bad from version")
-	case !eventVerRe.MatchString(e.To):
+	case !eventVerRe().MatchString(e.To):
 		return errors.New("bad to version")
 	case e.Schema < 0 || e.Schema > 1<<20:
 		return errors.New("bad schema")
@@ -83,7 +90,7 @@ func (e lifecycleEvent) validate() error {
 		return errors.New("bad time")
 	}
 	for _, c := range e.SkipChecks {
-		if !eventCheckRe.MatchString(c) {
+		if !eventCheckRe().MatchString(c) {
 			return errors.New("bad skipped check name")
 		}
 	}

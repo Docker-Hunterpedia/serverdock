@@ -51,21 +51,27 @@ var previewRules = map[string]previewRule{
 	"databases.open_access": previewRefused, "domains.move": previewRefused, "domains.add": previewRefused,
 	"volumes.restore": previewRefused, "volumes.switch": previewRefused,
 	// Previews of previews are not made, and CI deploys no preview. previews.settings_get,
-	// list and compose_diff are reads. Adoption (adopt.*, 0044-D) is refused on a preview:
-	// its actions get their lines here when they are registered.
+	// list and compose_diff are reads.
 	"previews.settings_set": previewRefused, "previews.hook_reset": previewRefused, "previews.approve": previewRefused,
 	"previews.rebuild": previewRefused, "previews.remove": previewRefused, "previews.event": previewRefused,
 	"image_hooks.create": previewRefused, "services.deploy_image": previewRefused, "ci.workflow": previewRefused,
+
+	// A preview is a throwaway copy of an app: it can adopt nothing (plan 0044). adopt.list
+	// names nothing.
+	"adopt.plan": previewRefused, "adopt.start": previewRefused, "adopt.go_back": previewRefused,
+	"adopt.close": previewRefused, "jobs.run_adopt": previewRefused, "adopt.list": previewAllowed,
 
 	"services.update": previewSomeRefused, "services.remove_login": previewSomeRefused,
 	"services.env_set": previewSomeRefused, "services.files_set": previewSomeRefused,
 	// The same image again, which also brings back a container that is gone; not for a
 	// preview that is being made or is ending.
 	"services.redeploy": previewSomeRefused,
+	// Only on a revoked server: with a service gone the preview would still say it is ready.
+	"services.delete": previewSomeRefused,
 
 	"image_hooks.delete": previewAllowed, "image_hooks.get": previewAllowed,
 	"previews.list": previewAllowed, "previews.compose_diff": previewAllowed, "previews.settings_get": previewAllowed,
-	"services.delete": previewAllowed, "services.restart": previewAllowed, "services.retry_port": previewAllowed,
+	"services.restart": previewAllowed, "services.retry_port": previewAllowed,
 	"services.set_command":         previewAllowed,
 	"services.set_deploy_commands": previewAllowed, "services.set_login": previewAllowed, "services.set_maintenance": previewAllowed,
 	"services.set_processes": previewAllowed, "services.set_redirects": previewAllowed, "services.set_resources": previewAllowed,
@@ -241,6 +247,15 @@ var fixedByDeploy = []string{"image_ref", "container_port", "health", "drain_s",
 func previewSometimes(ctx context.Context, q queryer, name, ref string, in map[string]any) error {
 	project, service, _ := strings.Cut(ref, "/")
 	switch name {
+	case "services.delete":
+		var revoked bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects p JOIN servers s ON s.name = p.server_name COLLATE NOCASE WHERE p.name = ? AND s.state = 'revoked')`, project).Scan(&revoked); err != nil {
+			return err
+		}
+		if !revoked {
+			return actions.Conflict("this is a preview: remove it as a whole, with Remove under Services > Previews")
+		}
+		return nil
 	case "services.update":
 		if slices.ContainsFunc(fixedByDeploy, func(key string) bool { return in[key] != nil && in[key] != "" }) {
 			return actions.Conflict("%s", previewMessage)

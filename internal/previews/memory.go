@@ -33,8 +33,11 @@ func databaseMemoryMB(ctx context.Context, q querier, source int64, engine strin
 }
 
 // previewMemoryMB is what one preview of the project may use in all, and how many containers
-// that is.
-func previewMemoryMB(ctx context.Context, q querier, project int64, limit int) (total, containers int, err error) {
+// that is. compose: a Compose file may add services, so they are counted.
+func previewMemoryMB(ctx context.Context, q querier, project int64, limit int, compose bool) (total, containers int, err error) {
+	if compose {
+		total, containers = extraServices*limit, extraServices
+	}
 	rows, err := q.QueryContext(ctx, `SELECT s.id, ifnull(db.engine, ''), ifnull(s.processes_json, '[]') FROM services s LEFT JOIN databases db ON db.service_id = s.id
 		WHERE s.project_id = ?`, project)
 	if err != nil {

@@ -205,7 +205,17 @@ func (d *svcDeps) setStatic(ctx context.Context, c actions.Call, in SetStaticIn)
 func markStaticFolder(ctx context.Context, tx *sql.Tx, service int64) error {
 	_, err := tx.ExecContext(ctx, `UPDATE git_sources SET static_folder = COALESCE((SELECT substr(json_extract(static_json, '$.dir'), 1, 1) <> '/'
 		FROM services WHERE id = ?1), 0) WHERE service_id = ?1`, service)
-	return err
+	if err != nil {
+		return err
+	}
+	var both bool
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT static_folder AND method = 'railpack' FROM git_sources WHERE service_id = ?), 0)`, service).Scan(&both); err != nil {
+		return err
+	}
+	if both {
+		return actions.InvalidInput("a folder of ready files of the repository is served as it is and Railpack builds an app: choose one (static.dir, or the build method of the source)")
+	}
+	return nil
 }
 
 // ---- the deploy ----

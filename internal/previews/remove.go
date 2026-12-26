@@ -57,6 +57,10 @@ func (s *settling) remove() error {
 			return err
 		}
 		s.after = append(s.after, after)
+		// One that was only queued is gone now, and nothing would settle the row again.
+		if reading, err = s.exists(`SELECT 1 FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running')`, jobs.PreviewLockKey(s.id)); err != nil {
+			return err
+		}
 	}
 	if s.project != 0 {
 		// Only the project made for this preview. Read again by every delete job.
@@ -73,7 +77,24 @@ func (s *settling) remove() error {
 			return err
 		}
 		if len(services) > 0 {
-			return s.deleteServices(services, reading)
+			revoked, err := s.exists(`SELECT 1 FROM servers WHERE name = ? COLLATE NOCASE AND state = 'revoked'`, s.server)
+			if err != nil {
+				return err
+			}
+			if !revoked {
+				return s.deleteServices(services, reading)
+			}
+			// No delete job can reach it, and it would hold its place for good.
+			if reading {
+				return nil
+			}
+			if refused, err := s.forget(services); err != nil || refused != "" {
+				if err != nil {
+					return err
+				}
+				s.alert(refused)
+				return s.set("removing", refused)
+			}
 		}
 		if reading {
 			return nil
@@ -87,6 +108,27 @@ func (s *settling) remove() error {
 		return nil
 	}
 	return s.finish()
+}
+
+// forget removes the rows of the services of a preview on a revoked server, all or none.
+// What runs there is left as it is.
+func (s *settling) forget(services []service) (refused string, err error) {
+	var after []func()
+	refused, err = s.attempt(func() error {
+		for _, x := range services {
+			f, err := s.p.Kit.Forget(s.ctx, s.tx, x.id)
+			if err != nil {
+				return err
+			}
+			after = append(after, f)
+		}
+		return nil
+	})
+	if err != nil || refused != "" {
+		return refused, err
+	}
+	s.after = append(s.after, after...)
+	return "", nil
 }
 
 func (s *settling) deleteServices(services []service, reading bool) error {
@@ -179,6 +221,9 @@ func (s *settling) finish() error {
 	}
 	_, err := s.tx.ExecContext(s.ctx, `UPDATE previews SET state = 'closed', closed_at = ? WHERE id = ?`, now, s.id)
 	s.state = "closed"
+	// A place is free.
+	p, ctx := s.p, s.ctx
+	s.after = append(s.after, func() { p.settleWaiting(ctx, "") })
 	return err
 }
 

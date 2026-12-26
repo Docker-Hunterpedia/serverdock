@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -43,6 +44,14 @@ func (e *BuildEngine) followUp(b buildRow, next jobs.BuildNext, res build.Result
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return e.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		// A cancel, or a newer build, that arrived since: nothing follows after another end.
+		var asked bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM builds b JOIN jobs j ON j.id = b.job_id WHERE b.id = ? AND j.cancel_requested = 1)`, b.id).Scan(&asked); err != nil {
+			return err
+		}
+		if asked {
+			return errStopped
+		}
 		r, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'succeeded', reason_code = NULL, reason = NULL, finished_at = ? WHERE id = ? AND status = 'running'`, e.stamp(), b.id)
 		if err != nil {
 			return err
@@ -100,20 +109,22 @@ func (e *BuildEngine) checkPlace(ctx context.Context, server string) error {
 // service newApp and under its name (plan 0045, used by plan 0046): an ordinary build of
 // newApp, which sends no commit status. next is what the transaction that ends a good build
 // queues; it goes into the build job's payload, so that a restart does not lose it.
-func (e *BuildEngine) BuildRecorded(ctx context.Context, c actions.Call, app int64, commit string, newApp int64, next jobs.BuildNext) error {
+func (e *BuildEngine) BuildRecorded(ctx context.Context, c actions.Call, app int64, commit string, newApp int64, next jobs.BuildNext) (jobs.BuildEnqueued, error) {
 	if next.Kind != NextDeploy && e.FollowUps[next.Kind] == nil {
-		return fmt.Errorf("nothing handles what follows of the kind %q", next.Kind)
+		return jobs.BuildEnqueued{}, fmt.Errorf("nothing handles what follows of the kind %q", next.Kind)
 	}
 	if err := e.CheckRecorded(ctx, app, commit, newApp); err != nil {
-		return err
+		return jobs.BuildEnqueued{}, err
 	}
 	n, err := recordedBuild(ctx, e.DB.R, c, newApp, commit, next)
 	if err != nil {
-		return err
+		return jobs.BuildEnqueued{}, err
 	}
-	_, err = e.Jobs.EnqueueBuild(ctx, n)
-	return err
+	return e.Jobs.EnqueueBuild(ctx, n)
 }
+
+// errStopped is what follows a build that was asked to stop.
+var errStopped = errors.New("the build was stopped")
 
 // recordedBuild is the build of commit that BuildRecorded queues for newApp. A move queues it
 // in the transaction that makes newApp (plan 0046).
@@ -126,12 +137,8 @@ func recordedBuild(ctx context.Context, q rowQuerier, c actions.Call, newApp int
 	if err != nil {
 		return jobs.NewBuild{}, err
 	}
-	var remote bool
-	if err := q.QueryRowContext(ctx, `SELECT p.server_name IS NOT NULL FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, newApp).Scan(&remote); err != nil {
-		return jobs.NewBuild{}, err
-	}
 	return jobs.NewBuild{ServiceID: newApp, Ref: g.branch, Commit: commit, Trigger: jobs.TriggerUser, Actor: jobs.ActorOf(c.Actor),
-		TimeoutS: buildJobTimeout(set, remote || buildsElsewhere(ctx, q)), Next: &next}, nil
+		TimeoutS: BuildJobTimeout(set), Next: &next}, nil
 }
 
 // place picks where the build of an app on target, a server with the processor arch, runs
@@ -183,8 +190,11 @@ func (e *BuildEngine) place(ctx context.Context, target Server, arch string, upl
 // usableBuilder asks a builder server, before anything starts, whether it can build for arch.
 func (e *BuildEngine) usableBuilder(ctx context.Context, srv Server, arch string) (Server, error) {
 	got, err := e.builderArch(ctx, srv)
+	if errors.Is(err, ErrAgentTooOld) {
+		return Server{}, &build.Failure{Code: build.CodeBuilder, Msg: notBuilder(srv.Name)}
+	}
 	if err != nil {
-		return Server{}, &build.Failure{Code: build.CodeBuilderOffline, Msg: fmt.Sprintf("the builder server %s cannot be used: %s", srv.Name, agent.CleanText(err.Error(), 300))}
+		return Server{}, &build.Failure{Code: build.CodeBuilderOffline, Msg: builderLost(srv.Name, "cannot be used", agent.CleanText(err.Error(), 300))}
 	}
 	if got != arch {
 		return Server{}, &build.Failure{Code: build.CodeBuilder, Msg: fmt.Sprintf("the builder server %s is %s, and this build needs %s", srv.Name, agent.CleanText(got, 16), arch)}
@@ -220,6 +230,7 @@ func (e *BuildEngine) runOn(ctx context.Context, builder Server, req build.Reque
 	if e.Servers == nil {
 		return build.Result{}, &build.Failure{Code: build.CodeBuilder, Msg: "builder servers are not wired on this server"}
 	}
+	var ours error // what this server's own Docker or disk said
 	if req.Sink == nil {
 		l, ok := e.Builder.(interface {
 			LoadSink(tag string, log *build.LogBuffer) build.Sink
@@ -227,7 +238,15 @@ func (e *BuildEngine) runOn(ctx context.Context, builder Server, req build.Reque
 		if !ok {
 			return build.Result{}, &build.Failure{Code: build.CodeBuilder, Msg: "this server cannot load an image a builder sends"}
 		}
-		req.Sink = l.LoadSink(req.Tag, log)
+		load := l.LoadSink(req.Tag, log)
+		req.Sink = func(ctx context.Context, archive io.Reader) (string, error) {
+			id, err := load(ctx, archive)
+			if err != nil {
+				ours = build.LocalLoadFailure(err, log)
+				err = ours
+			}
+			return id, err
+		}
 	}
 	// The time limit is the panel's; the other limits are the builder's own.
 	if req.TimeoutS == 0 {
@@ -238,8 +257,11 @@ func (e *BuildEngine) runOn(ctx context.Context, builder Server, req build.Reque
 		req.TimeoutS = set.TimeoutS
 	}
 	lease, err := e.Servers.For(ctx, builder, agent.CapBuild)
+	if errors.Is(err, ErrAgentTooOld) { // turned off since it was chosen
+		return build.Result{}, &build.Failure{Code: build.CodeBuilder, Msg: notBuilder(builder.Name)}
+	}
 	if err != nil {
-		return build.Result{}, &build.Failure{Code: build.CodeBuilderOffline, Msg: "the builder server " + builder.Name + " cannot be used: " + err.Error()}
+		return build.Result{}, &build.Failure{Code: build.CodeBuilderOffline, Msg: builderLost(builder.Name, "cannot be used", agent.CleanText(err.Error(), 300))}
 	}
 	defer lease.Release()
 	// The builder is told the limit and is not trusted to keep it: a builder that only shows
@@ -263,10 +285,32 @@ func (e *BuildEngine) runOn(ctx context.Context, builder Server, req build.Reque
 		return build.Result{}, &build.Failure{Code: build.CodeTimeout, Msg: errBuilderLate.Error()}
 	}
 	var f *build.Failure
-	if errors.As(err, &f) && (f.Code == build.CodeBuilder || f.Code == build.CodeBuilderOffline) {
+	if errors.As(err, &f) && err != ours && f.Code == build.CodeBuilderOffline {
+		return res, &build.Failure{Code: f.Code, Msg: builderLost(builder.Name, "was lost during the build", f.Msg), Left: f.Left}
+	}
+	if errors.As(err, &f) && err != ours && (f.Code == build.CodeBuilder || f.Code == build.CodeDiskFull) {
 		return res, &build.Failure{Code: f.Code, Msg: builder.Name + ": " + f.Msg, Left: f.Left}
 	}
 	return res, err
+}
+
+// builderLost words a builder that is away: what to do first, the technical detail after it.
+func builderLost(name, what, detail string) string {
+	return "The builder server " + name + " " + what + ". Build again when it is connected. Details: " + sentence(detail)
+}
+
+// sentence ends a message with a full stop, and begins it with a capital where its first
+// word is not a name.
+func sentence(msg string) string {
+	for _, w := range []string{"a ", "the ", "this ", "no "} {
+		if strings.HasPrefix(msg, w) {
+			msg = strings.ToUpper(msg[:1]) + msg[1:]
+		}
+	}
+	if msg != "" && !strings.ContainsAny(msg[len(msg)-1:], ".!?") {
+		msg += "."
+	}
+	return msg
 }
 
 // builderMargin is what a builder has on top of the build's time limit, for the fetch and for
@@ -274,3 +318,9 @@ func (e *BuildEngine) runOn(ctx context.Context, builder Server, req build.Reque
 const builderMargin = 5 * time.Minute
 
 var errBuilderLate = errors.New("the builder server did not finish within the build's time limit")
+
+// notBuilder words a server that lacks the capability of a builder: most often it was never
+// turned on, or has been turned off.
+func notBuilder(name string) string {
+	return name + " is not a builder: run `serverdock-agent builder on` there and restart its agent, or upgrade the agent"
+}

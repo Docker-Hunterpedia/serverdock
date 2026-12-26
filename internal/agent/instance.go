@@ -9,16 +9,19 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"syscall"
 )
 
 // InstanceFile is DATA/instance: the agent's own instance id (plan 0031 D3).
 const InstanceFile = "instance"
 
-var instanceIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var instanceIDRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{32}$`)
+})
 
 // ValidInstanceID reports whether s is a remote agent's instance id: 32 lowercase hex.
-func ValidInstanceID(s string) bool { return instanceIDRe.MatchString(s) }
+func ValidInstanceID(s string) bool { return instanceIDRe().MatchString(s) }
 
 // LoadOrCreateInstance returns the agent's own instance id. It is made once from
 // crypto/rand and written with O_EXCL|O_NOFOLLOW (mode 0600), so a pre-planted file

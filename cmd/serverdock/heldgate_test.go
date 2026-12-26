@@ -44,11 +44,9 @@ func TestEveryChangingActionIsKnownToTheHeldGuard(t *testing.T) {
 	}
 }
 
-// Previews (plan 0045) are not in this tree. When they come, every adoption action is refused
-// for one, in code: an action added here has to be named, so that nobody forgets it.
+// Every adoption action is refused for a preview, in code (deploy.previewRules): an action
+// added here has to be named, so that nobody forgets it.
 func TestEveryAdoptActionIsDecidedForPreviews(t *testing.T) {
-	// adopt.plan and adopt.list only read; start makes a new project, and go_back and close
-	// need the record of an adoption, which a preview never has.
 	decided := []string{"adopt.close", "adopt.go_back", "adopt.list", "adopt.plan", "adopt.start", "jobs.run_adopt"}
 	cfg := serverConfig{Data: newData(t), ControlSocket: shortSock(t)}
 	var reg atomic.Pointer[actions.Registry]
@@ -59,6 +57,11 @@ func TestEveryAdoptActionIsDecidedForPreviews(t *testing.T) {
 	for _, a := range reg.Load().List() {
 		if strings.Contains(a.Name, "adopt") {
 			got = append(got, a.Name)
+		}
+	}
+	for _, name := range got {
+		if !deploy.PreviewDecided(name) {
+			t.Errorf("%s has no line in deploy.previewRules", name)
 		}
 	}
 	slices.Sort(got)

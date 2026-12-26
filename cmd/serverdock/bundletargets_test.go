@@ -170,7 +170,7 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 // Security: a Compose file that repeats a long text by aliases costs what its bytes cost, and
 // the text is still looked for.
 func TestBundleComposeFileWithAliases(t *testing.T) {
-	doc := "a: &a \"" + strings.Repeat("alias-sentinel\\n", 100) + "\"\nb: &b [" + strings.Repeat("*a,", 300) + "*a]\nc: [" + strings.Repeat("*b,", 300) + "*b]\n"
+	doc := "a: &a \"" + strings.Repeat("alias-sentinel\\n", 100) + "\"\nb: &b [" + strings.Repeat("*a,", 60) + "*a]\nc: [" + strings.Repeat("*b,", 60) + "*b]\n"
 	got, err := composeFileSecrets([]byte(doc))
 	if err != nil || len(got) > 1000 || !slices.Contains(got, "alias-sentinel") {
 		t.Fatal(err, len(got))

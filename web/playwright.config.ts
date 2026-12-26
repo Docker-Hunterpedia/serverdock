@@ -23,6 +23,12 @@ const SCREENS_CAPTURE = /screens\.capture\.ts$/;
 const XTERM_PROOF = /xterm-proof\.spec\.ts$/;
 const PROOF_ENGINES = ['desktop', 'firefox', 'webkit'];
 
+// These two layouts are the desktop layout with one media feature changed: every other test did there what it had
+// already done under 'desktop' (73 of 312 minutes of a full round, 2026-12-26). A test that is about one of them
+// says so in its title: "reduced motion", or "forced colours", "outline" or "focus".
+const MOTION = /reduced motion/i;
+const FORCED = /forced colou?rs|outline|focus/i;
+
 export default defineConfig({
 	testDir: 'e2e',
 	outputDir: 'e2e/.results',
@@ -55,8 +61,8 @@ export default defineConfig({
 		// 200% zoom of a 1280 x 800 window is a 640 x 400 CSS-pixel viewport at twice the density.
 		{ name: 'zoom-200', use: { ...devices['Desktop Chrome'], viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 } },
 		{ name: 'dark', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, colorScheme: 'dark' } },
-		{ name: 'reduced-motion', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' } },
-		{ name: 'forced-colors', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, forcedColors: 'active' } },
+		{ name: 'reduced-motion', grep: MOTION, use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' } },
+		{ name: 'forced-colors', grep: FORCED, use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 }, forcedColors: 'active' } },
 		{
 			name: 'webkit',
 			use: {

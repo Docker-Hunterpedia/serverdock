@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -148,12 +149,19 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log := build.NewLogBuffer(nil)
 	left := "" // what the builder says may still run after a stopped build
 	fail := func(code, msg string) (RunBuildOut, error) {
+		// Nobody cancelled a build that the job's own limit stopped.
+		if code == build.CodeCancelled && errors.Is(context.Cause(ctx), jobs.ErrJobTimeout) {
+			code, msg = build.CodeTimeout, "the build was stopped: it ran past its job's time limit"+left
+		}
 		status := "failed"
 		if code == build.CodeCancelled {
 			status = "cancelled"
 			if cc := (jobs.CancelCause{}); errors.As(context.Cause(ctx), &cc) && cc.Reason == jobs.ReasonSuperseded {
 				status, msg = "superseded", "superseded by a newer build"+left
 			}
+		}
+		if code == build.CodePrecheck {
+			msg = sentence(msg)
 		}
 		msg = agent.CleanText(log.Redact(msg), 480)
 		e.finish(b, status, code, msg, log)
@@ -193,6 +201,10 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		// whatever is saved while the build runs.
 		g, ok, gitErr = loadGit(ctx, tx, b.service)
 		var repo, dockerfile, dir any
+		method := build.MethodDockerfile
+		if ok && gitErr == nil && b.source != "upload" && g.method == build.MethodRailpack {
+			method = build.MethodRailpack
+		}
 		// An upload records no repository: it is never shown to be the same program as another.
 		if ok && gitErr == nil && b.source != "upload" {
 			repo, dockerfile, dir = g.repoURL, g.dockerfile, g.contextDir
@@ -200,8 +212,8 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 				dockerfile, dir = nil, g.folder
 			}
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'running', started_at = COALESCE(started_at, ?), stage = ?, source_repo = ?, source_dockerfile = ?, source_dir = ? WHERE id = ? AND status IN ('queued', 'running')`,
-			e.stamp(), build.StageBuilder, repo, dockerfile, dir, b.id)
+		_, err := tx.ExecContext(ctx, `UPDATE builds SET status = 'running', started_at = COALESCE(started_at, ?), stage = ?, source_repo = ?, source_dockerfile = ?, source_dir = ?, method = ? WHERE id = ? AND status IN ('queued', 'running')`,
+			e.stamp(), build.StageBuilder, repo, dockerfile, dir, string(method), b.id)
 		return err
 	}); err != nil {
 		return RunBuildOut{}, errors.New("the build could not be recorded")
@@ -230,6 +242,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			return fail(build.CodeBuild, "the saved repository URL is not valid any more")
 		}
 		req = build.Request{Repo: repoURL, Ref: g.branch, Commit: b.commit, Dockerfile: g.dockerfile, ContextDir: g.contextDir, Folder: g.folder, Tag: build.ImageTag(b.service, b.number)}
+		if g.method == build.MethodRailpack {
+			req.Method, req.SecretsMAC = g.method, e.secretsMAC
+		}
 		b.folder = g.folder
 		var noToken bool
 		if p := e.Preview; p != nil && p.NoGitCredential != nil {
@@ -267,6 +282,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 			Path: cmp.Or(g.configPath.String, path.Join(g.contextDir, appconfig.FileName)),
 			Use: func(data []byte, found bool, q *build.Request) error {
 				if !found {
+					e.notePort(ctx, b, 0)
 					return e.ownPort(ctx, b.service)
 				}
 				return e.useConfig(ctx, &b, data, q)
@@ -286,6 +302,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log = build.NewLogBuffer(req.Secrets())
 	e.live.Store(b.id, log)
 	defer e.live.Delete(b.id)
+	if req.Config == nil {
+		e.notePort(ctx, b, 0)
+	}
 	var ask func(context.Context) error // nil: an ordinary build
 	if next, err := e.buildNext(ctx, in.Job); err != nil {
 		return fail(build.CodePrecheck, "what follows this build could not be read")
@@ -392,7 +411,9 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	if next, err := e.buildNext(ctx, in.Job); err != nil {
 		return fail("deploy_not_queued", "the image was built, but what follows it could not be read")
 	} else if next != nil && next.Kind != NextDeploy {
-		if err := e.followUp(b, *next, res, log); err != nil {
+		if err := e.followUp(b, *next, res, log); errors.Is(err, errStopped) {
+			return fail(build.CodeCancelled, "the build was stopped")
+		} else if err != nil {
 			e.Log.Warn("what follows a build could not be queued", "build", b.id, "err", agent.CleanText(err.Error(), 200))
 			// A refusal says why (a server that is not the confirmed one, say).
 			return fail("deploy_not_queued", shownConfig(err, errors.New("the image was built, but what follows this build could not be queued")).Error())
@@ -439,8 +460,10 @@ func (e *BuildEngine) sweepUploads() {
 // a fixed text of it leaves the panel.
 func publicStatus(code, msg string) string {
 	switch code {
-	case build.CodeLoad, build.CodeTransfer, build.CodeDiskFull:
+	case build.CodeLoad, build.CodeTransfer:
 		return "The image could not be delivered"
+	case build.CodeDiskFull: // while the build ran, or while its image was delivered
+		return "The disk is full"
 	case build.CodeBuilder, build.CodeBuilderOffline:
 		return "The builder could not run the build"
 	}
@@ -732,6 +755,18 @@ func (e *BuildEngine) ownPort(ctx context.Context, service int64) error {
 	return nil
 }
 
+// notePort writes into the log of a running build that PORT is not the deploy's port.
+func (e *BuildEngine) notePort(ctx context.Context, b buildRow, port int) {
+	if b.source == "upload" {
+		return
+	}
+	if log, ok := e.live.Load(b.id); ok {
+		if drift := portDrift(ctx, e.DB.R, e.Box, b.service, port); drift != "" {
+			log.(*build.LogBuffer).Line("== note: " + drift)
+		}
+	}
+}
+
 // useConfig checks the file against the service before anything is built, so that a wrong
 // one ends the build and leaves what runs alone, keeps it, and takes what it says about the
 // build. Its error is shown: it holds no value of the file.
@@ -794,6 +829,10 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 			}
 		}
 	}
+	if req.Method == build.MethodRailpack && file.Build.Dockerfile != nil {
+		return fmt.Errorf("%s: build.dockerfile: a Railpack build uses no Dockerfile: leave it out", appconfig.FileName)
+	}
+	e.notePort(ctx, *b, snap.ContainerPort)
 	// The file's folder of the repository takes the source's place, in the build and in its record.
 	folder := b.folder
 	if folder != "" && file.Static != nil {
@@ -823,7 +862,21 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	if file.Build.Dockerfile != nil {
 		req.Dockerfile = *file.Build.Dockerfile
 	}
+	if req.Method == build.MethodRailpack {
+		// Said here, in words about the file: a builder server would only refuse the request.
+		if _, err := req.Argv(); err != nil {
+			return fmt.Errorf("%s: %s", appconfig.FileName, strings.TrimPrefix(err.Error(), "build: "))
+		}
+	}
 	return nil
+}
+
+// secretsMAC makes Railpack's secrets-hash: an HMAC under the install's key.
+func (e *BuildEngine) secretsMAC(data []byte) string {
+	if e.Box == nil {
+		return ""
+	}
+	return hex.EncodeToString(e.Box.MAC("build secrets-hash", data))
 }
 
 // buildNext is what the build job's payload says follows the build, nil for the deploy.

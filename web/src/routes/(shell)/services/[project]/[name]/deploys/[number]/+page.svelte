@@ -31,6 +31,7 @@
 		cancelDeploy,
 		cancelReason,
 		canRollBackTo,
+	cannotStart,
 		deployPath,
 		deployResult,
 		isUnfinished,
@@ -114,12 +115,18 @@
 	beforeNavigate(() => dialog?.close());
 
 	const d = $derived(watch.data?.deploy);
-	// For a member only: beside a folder of the server there is no rollback, so the service is asked once.
+	// The service is asked once: beside a folder of the server a member has no rollback, and an app
+	// that was moved, or is held after a restore, is not started from here.
 	let folder = $state(false);
+	let noStart = $state(false);
 	$effect(() => {
 		const of = ref;
-		folder = false;
-		if (!isAdmin()) getService(of).then((s) => (folder = of === ref && usesServerFolder(s)), () => {});
+		folder = noStart = false;
+		getService(of).then((s) => {
+			if (of !== ref) return;
+			folder = !isAdmin() && usesServerFolder(s);
+			noStart = cannotStart(s, isAdmin());
+		}, () => {});
 	});
 	const unfinished = $derived(d ? isUnfinished(d.status) : false);
 	const result = $derived(d ? deployResult(d, watch.previous === 0) : undefined);
@@ -398,6 +405,10 @@
 
 		<section aria-labelledby="h-stages" class="stack">
 			<h2 id="h-stages" class="sr">Stages</h2>
+			{#if d.status === 'queued' && watch.data.waits_for_build}
+				{@const ahead = watch.data.waits_for_build}
+				<p data-testid="waits-for-build">Waits for <a href="/services/{ahead.service.split('/').map(encodeURIComponent).join('/')}/builds">build #{ahead.build} of {ahead.service}</a>, which can be cancelled there.</p>
+			{/if}
 			{#if watch.data.stages.length === 0}
 				<p data-testid="no-stages">{d.status === 'queued' ? 'No stage has started: this deploy is queued and starts when the work ahead of it on this service has finished.' : 'No stage ran.'}</p>
 			{:else}
@@ -438,7 +449,7 @@
 				<button type="button" data-testid="cancel-deploy" onclick={cancel} aria-disabled={reason || busy || stale ? 'true' : undefined} aria-describedby={reason || stale ? 'cancel-reason' : undefined}>Cancel deploy</button>
 			</div>
 			{#if reason || stale}<p id="cancel-reason" class="hint" data-testid="cancel-reason">{stale && !reason ? staleWhy : reason}</p>{/if}
-		{:else if d.active || (canRollBackTo(d) && !folder)}
+		{:else if !noStart && (d.active || (canRollBackTo(d) && !folder))}
 			<div class="toolbar" data-vanishes>
 				{#if d.active}
 					<button type="button" data-testid="redeploy" onclick={redeploy} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Redeploy</button>
@@ -447,7 +458,7 @@
 					<button type="button" data-testid="rollback" onclick={rollBack} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Roll back to #{d.number}</button>
 				{/if}
 			</div>
-			{#if folder && canRollBackTo(d)}<p class="hint">{FOLDER_REASON}</p>{/if}
+			{#if folder && !noStart && canRollBackTo(d)}<p class="hint">{FOLDER_REASON}</p>{/if}
 			{#if stale}<p id="act-stale" class="hint">{staleWhy}</p>{/if}
 		{/if}
 

@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/sources/commitstatus"
 )
 
 // Where a queued build runs when a builder is chosen, through the job itself: what place
@@ -54,9 +56,17 @@ func TestABuildJobGoesWhereItIsPlaced(t *testing.T) {
 					}
 					return v, err
 				}
-				ops[agent.OpBuildRun] = func(context.Context, json.RawMessage, *agent.Out) (any, error) {
+				ops[agent.OpBuildRun] = func(ctx context.Context, _ json.RawMessage, out *agent.Out) (any, error) {
 					asked <- struct{}{}
-					return nil, &agent.OpError{Code: agent.CodeUnavailable, Msg: "visit evil.example"}
+					w, release, err := out.Data(ctx)
+					if err != nil {
+						return nil, err
+					}
+					defer release()
+					fw := agentops.NewFrameWriter(w)
+					_, _ = fw.Write([]byte(`x{"code":"build_failed","msg":"visit evil.example"}`))
+					_ = fw.Abort()
+					return nil, &agent.OpError{Code: agent.CodeDocker, Msg: "the build failed"}
 				}
 			})
 			if err := b.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
@@ -112,7 +122,12 @@ func TestABuildJobGoesWhereItIsPlaced(t *testing.T) {
 				t.Errorf("recorded as built on %q, want %q", builder, want)
 			}
 			if c.statusAndRecord {
-				for _, s := range statuses.wait(t, 2) {
+				// The waiting status may be skipped: the build can have failed before it is sent.
+				sent := statuses.wait(t, 1)
+				for sent[len(sent)-1].State != commitstatus.Failure {
+					sent = statuses.wait(t, len(sent)+1)
+				}
+				for _, s := range sent {
 					if strings.Contains(s.Description, "evil.example") {
 						t.Errorf("the builder wrote a public status: %q", s.Description)
 					}
@@ -120,6 +135,10 @@ func TestABuildJobGoesWhereItIsPlaced(t *testing.T) {
 				got := must[BuildGetOut](b.svcRig, "builds.get", m{"service": "p/web", "number": 1})
 				if got.Build.Builder != "maker" || !strings.Contains(got.Build.Reason, "evil.example") {
 					t.Errorf("in the panel: %+v", got.Build)
+				}
+				list := must[BuildsListOut](b.svcRig, "builds.list", m{"service": "p/web"})
+				if len(list.Builds) != 1 || list.Builds[0].Builder != "maker" {
+					t.Errorf("in the list: %+v", list.Builds)
 				}
 			}
 		})

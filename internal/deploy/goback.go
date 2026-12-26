@@ -12,6 +12,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -37,6 +38,9 @@ type GoBackIn struct {
 func (in GoBackIn) Validate() error {
 	if len(in.Plan) > 64 {
 		return errors.New("plan is the value that moves.back_plan answered")
+	}
+	if len(in.AcceptNames) > domains.MaxTotal {
+		return errors.New("accept_names holds more names than there can be")
 	}
 	if len(in.Accept) > 3 {
 		return errors.New("too many ticks")
@@ -94,6 +98,9 @@ func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func()
 		old.serveArriving(ctx, m.fromServer)
 	}
 	oldDone()
+	if err := certsHeld(ctx, r.cfg.DB.R, m.to, m.fromServer); err != nil {
+		return release, err
+	}
 	if m.to == 0 {
 		return release, nil
 	}
@@ -191,6 +198,7 @@ type backMove struct {
 	fromDeploy     int64
 	upAt           string
 	namesStay      string // why the projects' names cannot be swapped back, "" if they can or need not
+	swapped        bool   // the move gave the new app the old project's name
 }
 
 // judgeBack finds the move and every reason against going back that the database knows. It
@@ -269,6 +277,7 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 		JOIN projects p ON p.id = f.project_id WHERE m.id = ?`, m.id).Scan(&swapped, &project); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return m, err
 	}
+	m.swapped = swapped
 	if swapped {
 		why, err := keepNameRefusal(ctx, q, m.id)
 		if err != nil {

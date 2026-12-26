@@ -21,6 +21,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -243,22 +244,38 @@ const placeholder = "[redacted]"
 
 var (
 	// A whole PEM block, and one whose end is missing (cut output).
-	rePEMFull = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----`)
-	rePEMOpen = regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*`)
+	rePEMFull = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*?-----END [A-Z0-9 ]+-----`)
+	})
+	rePEMOpen = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`-----BEGIN [A-Z0-9 ]+-----[\s\S]*`)
+	})
 	// "://user:password@host" where the password holds "/", "@" or "'": up to the LAST "@".
 	// Group 2 is what follows the user's ":".
-	reURLPassword = regexp.MustCompile(`(://[^\s/:\[\]"'<>?#]*:)([^\s"<>]*)@`)
+	reURLPassword = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(://[^\s/:\[\]"'<>?#]*:)([^\s"<>]*)@`)
+	})
 	// "://token@host" and the other forms without such a password: everything before the @.
-	reUserinfo = regexp.MustCompile(`(://)[^\s/@"'<>]+@`)
+	reUserinfo = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(://)[^\s/@"'<>]+@`)
+	})
 	// Go's MySQL form, "user:password@tcp(host)", which has no "://".
-	reDSN = regexp.MustCompile(`([A-Za-z0-9_.-]*:)[^\s"]+(@(?:tcp6?|udp|unix)\()`)
+	reDSN = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`([A-Za-z0-9_.-]*:)[^\s"]+(@(?:tcp6?|udp|unix)\()`)
+	})
 	// A port and a path ("host:443/@types/node") is not a password before an "@".
-	rePort = regexp.MustCompile(`^[0-9]{1,5}(?:[/?#]|$)`)
+	rePort = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9]{1,5}(?:[/?#]|$)`)
+	})
 	// Text before a word that does not glue to it: an escaped newline or tab, a \u escape,
 	// a %XX of a URL, the end of a terminal colour code.
-	reEscapeEnd = regexp.MustCompile(`(?:\\[nrt]|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2}|\[[0-9;]*m)$`)
+	reEscapeEnd = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?:\\[nrt]|\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2}|\[[0-9;]*m)$`)
+	})
 	// An ANSI escape sequence: CSI, OSC, a character set (ESC ( B) or a two-byte one.
-	reANSI = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[ -/]+[0-~]|[@-_])`)
+	reANSI = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b\n]*(?:\x07|\x1b\\)?|[ -/]+[0-~]|[@-_])`)
+	})
 )
 
 // StripANSI removes terminal codes, which would otherwise stand between a key and its value.
@@ -267,7 +284,7 @@ func StripANSI(s string) string {
 	if strings.IndexByte(s, 0x1b) < 0 {
 		return s
 	}
-	return reANSI.ReplaceAllString(s, "")
+	return reANSI().ReplaceAllString(s, "")
 }
 
 // shape is one form of secret, found by a fixed word in it. Its pattern is not run over the
@@ -306,72 +323,74 @@ const (
 
 // shapes are applied in this order. The headers come first: what another shape replaced
 // inside a header would end the header's value early.
-var shapes = []shape{
-	// An Authorization header or key, with any scheme: the value, or the rest of the line.
-	{words: []string{"authorization"}, fold: true, span: headerValue, re: regexp.MustCompile(
-		`^((?i:authorization)` + assignWrap + `)`)},
-	// Cookie and Set-Cookie: every pair may be a session. Only a value with a "=" (so
-	// "cookie: true" stays).
-	{words: []string{"cookie"}, fold: true, span: cookieValue, re: regexp.MustCompile(
-		`^((?i:cookie)` + assign + `)`)},
-	// A Bearer or Basic value that stands without the header name. Before the keys,
-	// or "X-Auth-Token: Bearer x" would lose the word Bearer and keep x.
-	{words: []string{"bearer", "basic"}, fold: true, span: bearerValue, re: regexp.MustCompile(
-		`^((?i:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}`)},
-	// {"name":"DB_PASSWORD","value":"x"}, also over two lines as in YAML.
-	{words: []string{"name"}, fold: true, span: keyValue, re: regexp.MustCompile(
-		`^((?i:name)` + assign + quote + `[A-Za-z0-9_.-]*(?i:pass|pwd|` + secretKeys + `)` + quote +
-			`\s*,?\s*` + quote + `(?i:value)` + assign + `)`)},
-	// A key that ends in a word that names a secret, whatever stands before it.
-	{words: []string{"token", "passw", "passphrase", "secret", "api", "private", "encryption", "access", "account", "client"}, fold: true, span: keyValue,
-		re: regexp.MustCompile(`^((?i:` + secretKeys + `)` + assignWrap + `)`)},
-	// npm's "_auth=", but not "require_auth".
-	{words: []string{"_auth"}, fold: true, span: wordValue, re: regexp.MustCompile(
-		`^((?i:_auth)` + assign + `)`)},
-	// The value of a flag, after a space or as the next element of a JSON list.
-	{words: []string{"--"}, span: flagValue, re: regexp.MustCompile(
-		`^(--(?:[A-Za-z0-9]+[-_]){0,4}(?i:password|passwd|passphrase|pass|pwd|token|secret|secret[-_]key|api[-_]?key)` +
-			`(?:` + nextElement + `|[ \t]+))`)},
-	// "-u user:password" of curl; for other programs -u is a user and a group.
-	{words: []string{"-u", "--user"}, span: userValue, re: regexp.MustCompile(
-		`^((?:-u|--user)(?:` + nextElement + `|[ \t]+|=|)` + quote + `[A-Za-z0-9_][A-Za-z0-9_.@\\-]*:)[^\s"']+`)},
-	// The keys "pass" and "pwd", which are also parts of ordinary words (see passValue).
-	{words: []string{"pass", "pwd"}, fold: true, span: passValue, re: regexp.MustCompile(
-		`^((?i:pass|pwd)` + assign + `)`)},
-	// ServerDock's own tokens.
-	token(`sd_[A-Za-z0-9_-]{6,}`, "sd_"),
-	// A JSON Web Token: base64 of '{"', then two or more dot-separated parts. It runs
-	// before the GitHub form, whose newest installation tokens hold one.
-	{words: []string{"eyJ"}, skipRun: true, re: regexp.MustCompile(
-		`^()eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+){0,2}`)},
-	// An AWS access key id: a fixed prefix and exactly 16 upper-case letters or digits.
-	token(`(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b`, "AKIA", "ASIA", "ABIA", "ACCA"),
-	// GitHub: the classic and app prefixes (an installation token may hold dots) and
-	// fine-grained personal tokens.
-	token(`(?:gh[pousr]_[A-Za-z0-9._-]{36,}|github_pat_[A-Za-z0-9_]{22,})`, "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"),
-	// GitLab: personal, deploy, runner, trigger and the other prefixed tokens.
-	token(`gl(?:pat|dt|rt|ptt|cbt|soat|oas|ft|imt|agent)-[A-Za-z0-9_.-]{20,}`,
-		"glpat-", "gldt-", "glrt-", "glptt-", "glcbt-", "glsoat-", "gloas-", "glft-", "glimt-", "glagent-"),
-	// Slack: "xox" and one letter, and app tokens.
-	token(`(?:xox[a-z]|xapp)-[A-Za-z0-9-]{10,}`, "xox", "xapp-"),
-	// Slack: the secret path of an incoming webhook.
-	{words: []string{"hooks.slack.com/"}, re: regexp.MustCompile(
-		`^(hooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]+`)},
-	// Stripe: secret and restricted keys, and webhook signing secrets (pk_ keys are public).
-	token(`(?:(?:sk|rk)_(?:live|test)|whsec)_[A-Za-z0-9]{10,}`, "sk_live_", "sk_test_", "rk_live_", "rk_test_", "whsec_"),
-	// OpenAI and Anthropic API keys.
-	token(`sk-[A-Za-z0-9_-]{20,}`, "sk-"),
-	// Google API keys and OAuth client secrets.
-	token(`AIza[A-Za-z0-9_-]{30,}`, "AIza"),
-	token(`GOCSPX-[A-Za-z0-9_-]{20,}`, "GOCSPX-"),
-	// Package and model registries: npm, PyPI, Docker Hub, Hugging Face.
-	token(`npm_[A-Za-z0-9]{30,}`, "npm_"),
-	token(`pypi-Ag[A-Za-z0-9_-]{30,}`, "pypi-Ag"),
-	token(`dckr_pat_[A-Za-z0-9_-]{20,}`, "dckr_pat_"),
-	token(`hf_[A-Za-z0-9]{30,}`, "hf_"),
-	// SendGrid API keys.
-	token(`SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}`, "SG."),
-}
+var shapes = sync.OnceValue(func() []shape {
+	return []shape{
+		// An Authorization header or key, with any scheme: the value, or the rest of the line.
+		{words: []string{"authorization"}, fold: true, span: headerValue, re: regexp.MustCompile(
+			`^((?i:authorization)` + assignWrap + `)`)},
+		// Cookie and Set-Cookie: every pair may be a session. Only a value with a "=" (so
+		// "cookie: true" stays).
+		{words: []string{"cookie"}, fold: true, span: cookieValue, re: regexp.MustCompile(
+			`^((?i:cookie)` + assign + `)`)},
+		// A Bearer or Basic value that stands without the header name. Before the keys,
+		// or "X-Auth-Token: Bearer x" would lose the word Bearer and keep x.
+		{words: []string{"bearer", "basic"}, fold: true, span: bearerValue, re: regexp.MustCompile(
+			`^((?i:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}`)},
+		// {"name":"DB_PASSWORD","value":"x"}, also over two lines as in YAML.
+		{words: []string{"name"}, fold: true, span: keyValue, re: regexp.MustCompile(
+			`^((?i:name)` + assign + quote + `[A-Za-z0-9_.-]*(?i:pass|pwd|` + secretKeys + `)` + quote +
+				`\s*,?\s*` + quote + `(?i:value)` + assign + `)`)},
+		// A key that ends in a word that names a secret, whatever stands before it.
+		{words: []string{"token", "passw", "passphrase", "secret", "api", "private", "encryption", "access", "account", "client"}, fold: true, span: keyValue,
+			re: regexp.MustCompile(`^((?i:` + secretKeys + `)` + assignWrap + `)`)},
+		// npm's "_auth=", but not "require_auth".
+		{words: []string{"_auth"}, fold: true, span: wordValue, re: regexp.MustCompile(
+			`^((?i:_auth)` + assign + `)`)},
+		// The value of a flag, after a space or as the next element of a JSON list.
+		{words: []string{"--"}, span: flagValue, re: regexp.MustCompile(
+			`^(--(?:[A-Za-z0-9]+[-_]){0,4}(?i:password|passwd|passphrase|pass|pwd|token|secret|secret[-_]key|api[-_]?key)` +
+				`(?:` + nextElement + `|[ \t]+))`)},
+		// "-u user:password" of curl; for other programs -u is a user and a group.
+		{words: []string{"-u", "--user"}, span: userValue, re: regexp.MustCompile(
+			`^((?:-u|--user)(?:` + nextElement + `|[ \t]+|=|)` + quote + `[A-Za-z0-9_][A-Za-z0-9_.@\\-]*:)[^\s"']+`)},
+		// The keys "pass" and "pwd", which are also parts of ordinary words (see passValue).
+		{words: []string{"pass", "pwd"}, fold: true, span: passValue, re: regexp.MustCompile(
+			`^((?i:pass|pwd)` + assign + `)`)},
+		// ServerDock's own tokens.
+		token(`sd_[A-Za-z0-9_-]{6,}`, "sd_"),
+		// A JSON Web Token: base64 of '{"', then two or more dot-separated parts. It runs
+		// before the GitHub form, whose newest installation tokens hold one.
+		{words: []string{"eyJ"}, skipRun: true, re: regexp.MustCompile(
+			`^()eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+){0,2}`)},
+		// An AWS access key id: a fixed prefix and exactly 16 upper-case letters or digits.
+		token(`(?:AKIA|ASIA|ABIA|ACCA)[A-Z0-9]{16}\b`, "AKIA", "ASIA", "ABIA", "ACCA"),
+		// GitHub: the classic and app prefixes (an installation token may hold dots) and
+		// fine-grained personal tokens.
+		token(`(?:gh[pousr]_[A-Za-z0-9._-]{36,}|github_pat_[A-Za-z0-9_]{22,})`, "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"),
+		// GitLab: personal, deploy, runner, trigger and the other prefixed tokens.
+		token(`gl(?:pat|dt|rt|ptt|cbt|soat|oas|ft|imt|agent)-[A-Za-z0-9_.-]{20,}`,
+			"glpat-", "gldt-", "glrt-", "glptt-", "glcbt-", "glsoat-", "gloas-", "glft-", "glimt-", "glagent-"),
+		// Slack: "xox" and one letter, and app tokens.
+		token(`(?:xox[a-z]|xapp)-[A-Za-z0-9-]{10,}`, "xox", "xapp-"),
+		// Slack: the secret path of an incoming webhook.
+		{words: []string{"hooks.slack.com/"}, re: regexp.MustCompile(
+			`^(hooks\.slack\.com/(?:services|workflows|triggers)/)[A-Za-z0-9/_-]+`)},
+		// Stripe: secret and restricted keys, and webhook signing secrets (pk_ keys are public).
+		token(`(?:(?:sk|rk)_(?:live|test)|whsec)_[A-Za-z0-9]{10,}`, "sk_live_", "sk_test_", "rk_live_", "rk_test_", "whsec_"),
+		// OpenAI and Anthropic API keys.
+		token(`sk-[A-Za-z0-9_-]{20,}`, "sk-"),
+		// Google API keys and OAuth client secrets.
+		token(`AIza[A-Za-z0-9_-]{30,}`, "AIza"),
+		token(`GOCSPX-[A-Za-z0-9_-]{20,}`, "GOCSPX-"),
+		// Package and model registries: npm, PyPI, Docker Hub, Hugging Face.
+		token(`npm_[A-Za-z0-9]{30,}`, "npm_"),
+		token(`pypi-Ag[A-Za-z0-9_-]{30,}`, "pypi-Ag"),
+		token(`dckr_pat_[A-Za-z0-9_-]{20,}`, "dckr_pat_"),
+		token(`hf_[A-Za-z0-9]{30,}`, "hf_"),
+		// SendGrid API keys.
+		token(`SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}`, "SG."),
+	}
+})
 
 // wordValue is the value of a key that starts a word.
 func wordValue(s string, i int, m []int) (int, int) {
@@ -417,18 +436,20 @@ func namedPass(s string, i int, sep string) bool {
 
 // glued says whether the text before s[i] is an escape that only looks like part of the word.
 func glued(s string, i int) bool {
-	return reEscapeEnd.MatchString(s[max(0, i-16):i])
+	return reEscapeEnd().MatchString(s[max(0, i-16):i])
 }
 
 // reKeyWord is a word that names a secret, in "basic password: x".
-var reKeyWord = regexp.MustCompile(`(?i)(?:pass|pwd|` + secretKeys + `)=?$`)
+var reKeyWord = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:pass|pwd|` + secretKeys + `)=?$`)
+})
 
 // bearerValue is atWordStart, but the word after "basic" may be the key of a value that
 // follows, as in "HTTP basic password: x": that is left to the shapes of the keys.
 func bearerValue(s string, i int, m []int) (int, int) {
 	from, to := atWordStart(s, i, m)
 	rest := s[to:]
-	if from < to && (strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, `"`) && !closesText(rest[1:])) && reKeyWord.MatchString(s[from:to]) {
+	if from < to && (strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, `"`) && !closesText(rest[1:])) && reKeyWord().MatchString(s[from:to]) {
 		return from, from
 	}
 	return from, to
@@ -664,24 +685,24 @@ func (r *Redactor) Exact(s string) string { return r.exact.String(s) }
 // Text removes the known secrets and the secret shapes from s.
 func (r *Redactor) Text(s string) string {
 	s = r.exact.String(s)
-	s = rePEMFull.ReplaceAllString(s, "[redacted PEM block]")
-	s = rePEMOpen.ReplaceAllString(s, "[redacted PEM block]")
+	s = rePEMFull().ReplaceAllString(s, "[redacted PEM block]")
+	s = rePEMOpen().ReplaceAllString(s, "[redacted PEM block]")
 	if strings.Contains(s, "://") {
-		s = reURLPassword.ReplaceAllStringFunc(s, func(u string) string {
-			m := reURLPassword.FindStringSubmatch(u)
-			if rePort.MatchString(m[2]) {
+		s = reURLPassword().ReplaceAllStringFunc(s, func(u string) string {
+			m := reURLPassword().FindStringSubmatch(u)
+			if rePort().MatchString(m[2]) {
 				return u
 			}
 			return m[1][:strings.Index(m[1], "://")+3] + placeholder + "@"
 		})
-		s = reUserinfo.ReplaceAllString(s, "${1}"+placeholder+"@")
+		s = reUserinfo().ReplaceAllString(s, "${1}"+placeholder+"@")
 	}
 	if strings.Contains(s, "@tcp") || strings.Contains(s, "@unix(") || strings.Contains(s, "@udp(") {
-		s = reDSN.ReplaceAllString(s, "${1}"+placeholder+"${2}")
+		s = reDSN().ReplaceAllString(s, "${1}"+placeholder+"${2}")
 	}
 	low := asciiLower(s)
-	for i := range shapes {
-		if out := shapes[i].apply(s, low); out != s {
+	for i := range shapes() {
+		if out := shapes()[i].apply(s, low); out != s {
 			s, low = out, asciiLower(out)
 		}
 	}
@@ -709,7 +730,7 @@ func DropInNames(ds []DropIn) string {
 			default:
 				name, _, ok := strings.Cut(l, "=")
 				name = strings.TrimSpace(name)
-				if ok && directiveRe.MatchString(name) {
+				if ok && directiveRe().MatchString(name) {
 					fmt.Fprintf(&b, "    %s= (value not included)\n", name)
 				} else {
 					b.WriteString("    (a line that is not a directive; not included)\n")
@@ -720,7 +741,9 @@ func DropInNames(ds []DropIn) string {
 	return b.String()
 }
 
-var directiveRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`)
+var directiveRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]{0,63}$`)
+})
 
 // ServerEnvLine keeps only the SERVERDOCK_FLAGS= line of server.env.
 func ServerEnvLine(raw string) string {

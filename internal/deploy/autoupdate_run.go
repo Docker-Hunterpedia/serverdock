@@ -358,6 +358,11 @@ func (h *Housekeeping) attempt(ctx context.Context, p *autoupdate.Policy) (a Aut
 	if err := h.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running')`, jobs.LockKey(svc.id)).Scan(&busy); err != nil || busy > 0 {
 		return skipped(detailManual)
 	}
+	// An app that may not run is not backed up for an update that cannot be queued: a stopped
+	// database's backup fails loudly. The queueing transaction asks again.
+	if err := mayRunUnattended(ctx, h.DB.R, h.Hooks, svc.id, 0); err != nil {
+		return skipped(refusal(err))
+	}
 	// D9 step 5: the base must be unchanged.
 	if svc.activeDeploy != p.CandidateBaseDeploy || (p.CandidateBaseDigest != "" && svc.activeDigest != p.CandidateBaseDigest) {
 		return skipped(detailBaseMoved)

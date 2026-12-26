@@ -49,3 +49,6 @@ func SetBuildAlive(d *Deps, every time.Duration) { d.buildAlive = every }
 
 // SetBuildEnded runs f after build_run's last frame and before its answer.
 func SetBuildEnded(d *Deps, f func()) { d.buildEnded = f }
+
+// SetBuildIdle sets how long a build_run may go on after its image was delivered.
+func SetBuildIdle(c *Client, d time.Duration) { c.buildIdle = d }
