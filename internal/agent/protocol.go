@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"sync"
 	"time"
 )
 
@@ -392,10 +393,12 @@ func SpecFor(name string) (OpSpec, bool) {
 	return OpSpec{}, false
 }
 
-var containerIDRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+var containerIDRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+})
 
 // ValidContainerID reports whether id is a safe Docker container ID or name.
-func ValidContainerID(id string) bool { return containerIDRe.MatchString(id) }
+func ValidContainerID(id string) bool { return containerIDRe().MatchString(id) }
 
 // Op is the first line of a stream.
 type Op struct {

@@ -692,7 +692,7 @@ func TestUploadStageReadDoesNotEatScript(t *testing.T) {
 	}
 	d := strings.TrimSpace(string(out))
 	t.Cleanup(func() { os.RemoveAll(d) })
-	if !remoteDirRE.MatchString(d) {
+	if !remoteDirRE().MatchString(d) {
 		t.Fatalf("stage A answered %q", d)
 	}
 	if b, _ := os.ReadFile(filepath.Join(d, "install.sh")); !bytes.Equal(b, script) {

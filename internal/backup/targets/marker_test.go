@@ -23,7 +23,7 @@ func TestSFTPEmptyMarkerIsWritten(t *testing.T) {
 	}
 	m, err := MarkSFTP(context.Background(), cfg, plainDial(false))
 	got, rerr := os.ReadFile(p)
-	if err != nil || rerr != nil || strings.TrimSpace(string(got)) != m || !markerRe.MatchString(m) {
+	if err != nil || rerr != nil || strings.TrimSpace(string(got)) != m || !markerRe().MatchString(m) {
 		t.Fatalf("%q %q %v %v", m, got, err, rerr)
 	}
 }
