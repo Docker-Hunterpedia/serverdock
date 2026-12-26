@@ -63,7 +63,8 @@
 // 548.5 KB: the 547.1 KB measured after the reviews' last lines (the update dialog, the terminal's questions) plus 1 KB,
 // up to the next 500 bytes,
 // inside the maintainer's approval of up to 620 KB for everything loaded in normal use.
-export const BUDGET = 548_500;
+// 549 KB with 47-F1 merged: 547.6 KB measured plus 1 KB, up to the next 500 bytes.
+export const BUDGET = 549_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
@@ -268,6 +269,9 @@ export const JS_TRACKS = {
 	// The review's S3 then: what a database says while its terminal is open and after it, +0.2 KB (546.7 -> 546.9 KB),
 	// and the update dialog's lines and the same sentence in the terminal's two questions, +0.2 KB (547.1 KB).
 	mergeBlock4: 2_900,
+	// 47-F1, alerts per app: the notifications page names apps beside projects and says what a channel gets when
+	// they are deleted: measured +0.5 KB (547.1 -> 547.6 KB).
+	alertsPerApp: 500,
 	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
 	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
 	adoptScreens: 11_100,
