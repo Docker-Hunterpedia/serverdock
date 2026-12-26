@@ -122,7 +122,8 @@
 	}
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="{uid}-title" aria-describedby="{uid}-body" oncancel={(e) => { e.preventDefault(); finish(false); }} onclose={() => finish(false)}>
+<!-- The close event comes later than close(): one that arrives after the dialog was opened again is not about it. -->
+<dialog bind:this={dialog} aria-labelledby="{uid}-title" aria-describedby="{uid}-body" oncancel={(e) => { e.preventDefault(); finish(false); }} onclose={() => !dialog?.open && finish(false)}>
 	<form onsubmit={submit} aria-busy={busy} novalidate>
 		<h2 id="{uid}-title" bind:this={heading} tabindex="-1">{title}</h2>
 		<div id="{uid}-body">

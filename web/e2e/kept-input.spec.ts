@@ -77,7 +77,7 @@ test('variables cannot be typed over while they are saved', async ({ page, serve
 	await expect(value).toHaveValue('one!');
 });
 
-test("a phone keyboard's composing does not get into a held form", async ({ page, server, admin, allow5xx }) => {
+test("a phone keyboard's composing does not get into a held form", async ({ page, browserName, server, admin, allow5xx }) => {
 	allow5xx();
 	seedService(server, { project: 'shop', name: 'api' });
 	const save = gate();
@@ -97,8 +97,19 @@ test("a phone keyboard's composing does not get into a held form", async ({ page
 	await expect.poll(() => asked).toBe(true);
 	await value.focus();
 	await value.press('End');
-	const cdp = await page.context().newCDPSession(page);
-	await cdp.send('Input.imeSetComposition', { text: 'new', selectionStart: 3, selectionEnd: 3 });
+	if (browserName === 'chromium') {
+		const cdp = await page.context().newCDPSession(page);
+		await cdp.send('Input.imeSetComposition', { text: 'new', selectionStart: 3, selectionEnd: 3 });
+	} else {
+		// Only Chromium lets a test compose for real: elsewhere the same events, in the order a keyboard sends them.
+		await value.evaluate((el: HTMLInputElement) => {
+			const sent = { data: 'new', inputType: 'insertCompositionText', bubbles: true, cancelable: false };
+			el.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+			el.dispatchEvent(new InputEvent('beforeinput', sent));
+			el.value += 'new';
+			el.dispatchEvent(new InputEvent('input', sent));
+		});
+	}
 	await expect(value).toHaveValue('old');
 	save.open();
 });

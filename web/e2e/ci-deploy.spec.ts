@@ -18,7 +18,7 @@ async function open(page: Page, server: TestServer, admin: Admin, image: string)
 	await expect(page.getByRole('heading', { name: 'Source', level: 2 })).toBeVisible();
 }
 
-test('the steps in order: image, hook with its secret, what to build, environment, secrets, file', async ({ page, server, admin }) => {
+test('the steps in order: image, hook with its secret, what to build, environment, secrets, file', async ({ page, context, browserName, server, admin }) => {
 	await open(page, server, admin, 'nginx:1.27');
 	await page.getByRole('button', { name: 'Build in GitHub Actions' }).click();
 	const card = page.getByTestId('card-ci');
@@ -76,6 +76,7 @@ test('the steps in order: image, hook with its secret, what to build, environmen
 	await box.getByRole('checkbox').focus();
 	await page.getByRole('link', { name: 'Deploys', exact: true }).first().click();
 	await expect(box.getByRole('heading', { name: 'Hook secret' })).toBeFocused();
+	if (browserName === 'chromium') await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	await box.getByRole('button', { name: 'Copy secret' }).click();
 	await expect(box.getByText('Copied', { exact: true })).toBeVisible();
 	await expect(box).toContainText(secret);

@@ -147,7 +147,7 @@
 	}
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="form-title-{uid}" aria-describedby="form-body-{uid}" oncancel={(e) => { e.preventDefault(); if (!busy) finish(false); }} onclose={() => (busy && !forced ? dialog?.showModal() : finish(false))}>
+<dialog bind:this={dialog} aria-labelledby="form-title-{uid}" aria-describedby="form-body-{uid}" oncancel={(e) => { e.preventDefault(); if (!busy) finish(false); }} onclose={() => !dialog?.open && (busy && !forced ? dialog?.showModal() : finish(false))}>
 	<form onsubmit={submit} novalidate aria-busy={busy}>
 		<h2 id="form-title-{uid}" bind:this={heading} tabindex="-1">{checked && spec.check ? spec.check.titleChecked : spec.title}</h2>
 		<div id="form-body-{uid}">

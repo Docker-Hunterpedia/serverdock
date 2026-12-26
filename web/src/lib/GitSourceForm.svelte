@@ -198,8 +198,10 @@
 		gap: 0.5rem;
 		min-height: var(--target);
 		font-weight: 600;
+		overflow-wrap: anywhere; /* one long word beside the box, with large text */
 	}
 	.chk input {
+		flex: none;
 		width: 1.25rem;
 		height: 1.25rem;
 		margin: 0;
