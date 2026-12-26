@@ -68,7 +68,7 @@ func (s *Store) CAs(ctx context.Context) ([]CA, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []CA
 	for rows.Next() {
 		c, err := scanCA(rows)
@@ -185,7 +185,7 @@ func (s *Store) CANames(ctx context.Context, id int64) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var n string
@@ -342,7 +342,7 @@ func (s *Store) InternalRows(ctx context.Context, before time.Time) ([]InternalR
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []InternalRow
 	for rows.Next() {
 		var r InternalRow
@@ -376,7 +376,7 @@ func (s *Store) HeldServers(ctx context.Context) ([]HeldServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []HeldServer
 	for rows.Next() {
 		var h HeldServer
@@ -398,7 +398,7 @@ func (s *Store) SignedServers(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []string
 	for rows.Next() {
 		var name string
