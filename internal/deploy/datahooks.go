@@ -497,7 +497,7 @@ func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 			short, part string
 		}
 		var failed []spare
-		rows, err := db.R.QueryContext(ctx, `SELECT x.id, x.volume, x.part FROM spare_volumes x WHERE x.service_id = ? AND x.state = 'failed' AND x.created_at > ?
+		rows, err := db.R.QueryContext(ctx, `SELECT x.id, x.volume, x.part FROM spare_volumes x WHERE x.service_id = ? AND x.state = 'failed' AND x.created_at > ? AND x.reason <> 'move' -- those go only with the app (plan 0046)
 			AND NOT EXISTS (SELECT 1 FROM service_volumes v WHERE v.service_id = x.service_id AND v.kind = 'volume' AND v.name = x.volume AND v.part = x.part)`, service, restored)
 		if err != nil {
 			return err

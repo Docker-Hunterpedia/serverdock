@@ -189,10 +189,11 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 	}
 
 	var vars, files [2]map[string]string
-	var image, digest [2]string
+	var image, digest, closed [2]string
 	for i, id := range []int64{m.from, m.to} {
 		var env, file sql.NullInt64
-		if err := q.QueryRowContext(ctx, `SELECT env_version_id, file_version_id, image_ref FROM services WHERE id = ?`, id).Scan(&env, &file, &image[i]); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT env_version_id, file_version_id, image_ref, maintenance || ':' || COALESCE(maintenance_message, '') FROM services WHERE id = ?`, id).
+			Scan(&env, &file, &image[i], &closed[i]); err != nil {
 			return nil, err
 		}
 		vars[i], files[i] = map[string]string{}, map[string]string{}
@@ -260,6 +261,9 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 		case rows[0][""] != rows[1][""]:
 			out = append(out, "the "+t.what)
 		}
+	}
+	if closed[0] != closed[1] {
+		out = append(out, "the maintenance page")
 	}
 	if image[0] != image[1] {
 		out = append(out, "the image")

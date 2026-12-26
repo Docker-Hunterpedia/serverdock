@@ -11908,6 +11908,16 @@ export interface components {
         };
         MovesBackPlanOutput: {
             blocks: string[];
+            /** @description names of apps on other servers that the old server could then get certificates for: send them back in accept_names */
+            covered_names: string[];
+            /** @description each domain that goes back: how the old server has its certificate and what happens to its DNS record */
+            domains: {
+                /** @description how the new server comes to have one */
+                certificate: string;
+                name: string;
+                /** @description what happens to its DNS record */
+                record: string;
+            }[];
             /** @description the server that is left */
             from?: string;
             move?: number;
@@ -12038,6 +12048,8 @@ export interface components {
                 /** @description what happens to its DNS record */
                 record: string;
             }[];
+            /** @description how many config files the new server will hold */
+            files: number;
             /** @description the server it runs on */
             from: string;
             /** @description how the new server gets the image */
@@ -12049,6 +12061,8 @@ export interface components {
             project: string;
             /** @description nothing blocks it */
             ready: boolean;
+            /** @description how many of them are secret */
+            secrets: number;
             service: string;
             /** @description what stays behind */
             stays: string[];
@@ -12057,6 +12071,8 @@ export interface components {
                 text: string;
             }[];
             to: string;
+            /** @description how many variables the new server will hold */
+            variables: number;
             /** @description the volumes whose contents are copied */
             volumes: string[];
         };

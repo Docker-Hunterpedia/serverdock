@@ -20166,6 +20166,39 @@
             },
             "type": "array"
           },
+          "covered_names": {
+            "description": "names of apps on other servers that the old server could then get certificates for: send them back in accept_names",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "domains": {
+            "description": "each domain that goes back: how the old server has its certificate and what happens to its DNS record",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "certificate": {
+                  "description": "how the new server comes to have one",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "record": {
+                  "description": "what happens to its DNS record",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "certificate",
+                "record"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "from": {
             "description": "the server that is left",
             "type": "string"
@@ -20225,7 +20258,9 @@
           "ready",
           "blocks",
           "ticks",
-          "notes"
+          "notes",
+          "domains",
+          "covered_names"
         ],
         "type": "object"
       },
@@ -20563,6 +20598,10 @@
             },
             "type": "array"
           },
+          "files": {
+            "description": "how many config files the new server will hold",
+            "type": "integer"
+          },
           "from": {
             "description": "the server it runs on",
             "type": "string"
@@ -20585,6 +20624,10 @@
           "ready": {
             "description": "nothing blocks it",
             "type": "boolean"
+          },
+          "secrets": {
+            "description": "how many of them are secret",
+            "type": "integer"
           },
           "service": {
             "type": "string"
@@ -20618,6 +20661,10 @@
           "to": {
             "type": "string"
           },
+          "variables": {
+            "description": "how many variables the new server will hold",
+            "type": "integer"
+          },
           "volumes": {
             "description": "the volumes whose contents are copied",
             "items": {
@@ -20641,6 +20688,9 @@
           "image",
           "outage",
           "stays",
+          "variables",
+          "secrets",
+          "files",
           "plan"
         ],
         "type": "object"

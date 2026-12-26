@@ -84,7 +84,7 @@ func TestMoveDomains(t *testing.T) {
 	mustExec(t, m.st, `INSERT INTO dns_records(zone_id, domain_id, kind, cf_record_id, type, name, content, state, created_at, updated_at)
 		VALUES (1, 1, 'address', 'r', 'A', 'shop.example.com', '203.0.113.7', 'ok', 'x', 'x')`)
 	plan := m.plan(t)
-	if !plan.Ready || len(plan.Domains) != 1 || plan.Domains[0].Record != "changed by ServerDock after the switch" || !strings.Contains(plan.Outage, "until DNS has changed") {
+	if !plan.Ready || len(plan.Domains) != 1 || plan.Domains[0].Record != "changed by ServerDock after the switch, to 198.51.100.4" || !strings.Contains(plan.Outage, "until DNS has changed") {
 		t.Fatalf("%+v", plan)
 	}
 	m.want(t, "before", "local:app shop.example.com")
@@ -221,10 +221,26 @@ func TestMoveDomainsOwnCertificate(t *testing.T) {
 	if _, err := m.move(); err == nil || !strings.Contains(err.Error(), "shop.example.com") {
 		t.Fatal(err)
 	}
-	mustExec(t, m.st, `INSERT INTO site_certificates(domain_id, server_name, source, state, chain_pem, sha256, not_after, requested_at)
-		VALUES (1, 'web2', 'own', 'installed', 'c', 's', 'x', 'x')`)
-	if out := m.plan(t); !out.Ready {
-		t.Fatalf("%+v", out.Blocks)
+	// What the target holds counts only if it can be served: present, not ended, installed
+	// since that server was enrolled.
+	now := time.Now().UTC()
+	at := func(d time.Duration) string { return now.Add(d).Format(domainstore.TimeLayout) }
+	mustExec(t, m.st, `UPDATE servers SET enrolled_at = ?`, at(-2*time.Hour))
+	mustExec(t, m.st, `INSERT INTO site_certificates(domain_id, server_name, source, state, requested_at) VALUES (1, 'web2', 'own', 'requested', 'x')`)
+	for _, c := range []struct {
+		why                  string
+		chain, ends, install any
+		ready                bool
+	}{
+		{"only asked for", nil, nil, nil, false},
+		{"ended", "c", at(-time.Minute), at(-time.Hour), false},
+		{"of an earlier enrollment", "c", at(time.Hour), at(-3 * time.Hour), false},
+		{"usable", "c", at(time.Hour), at(-time.Hour), true},
+	} {
+		mustExec(t, m.st, `UPDATE site_certificates SET chain_pem = ?, sha256 = 's', not_after = ?, installed_at = ?`, c.chain, c.ends, c.install)
+		if out := m.plan(t); out.Ready != c.ready {
+			t.Fatal(c.why, out.Blocks)
+		}
 	}
 	if _, err := m.move(); err != nil {
 		t.Fatal(err)
@@ -267,7 +283,7 @@ func TestMoveDomainsDNSTrust(t *testing.T) {
 	if !errors.As(err, &ue) || ue.Code != "names_covered" || !slices.Equal(ue.Names, []string{"api.shop.example.com"}) || answers() != "false " {
 		t.Fatal(err, answers())
 	}
-	if _, err := m.reg.Invoke(ctx, adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2","accept_names":["api.shop.example.com"]}`), actions.Options{Confirm: "p/web"}); err != nil {
+	if _, err := m.reg.Invoke(ctx, adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2","accept_names":["api.shop.example.com"]}`)), actions.Options{Confirm: "p/web"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := answers(); got != "true shop.example.com" {
@@ -277,5 +293,100 @@ func TestMoveDomainsDNSTrust(t *testing.T) {
 	mustExec(t, m.st, `UPDATE app_moves SET state = 'failed'`)
 	if got := answers(); got != "false " {
 		t.Fatal(got)
+	}
+}
+
+// Nothing is signed in advance, so a name of the internal CA stays where it is unless the
+// target already holds a certificate of the authority that signs now.
+func TestMoveDomainsOfTheInternalCA(t *testing.T) {
+	m := newMoveRig(t)
+	const host = "wiki.corp.internal"
+	m.domain(t, host, m.old, "cert_source = 'upload'")
+	blocked := func(sentence string) {
+		t.Helper()
+		if out := m.plan(t); out.Ready || !strings.Contains(strings.Join(out.Blocks, ";"), sentence) {
+			t.Fatalf("want %q, got %q", sentence, out.Blocks)
+		}
+	}
+	const way = "remove the name, move the app, add it again and sign it there"
+	blocked("a private name is signed on the server its app is on, and nothing is signed on web2 in advance: " + way)
+
+	now := time.Now().UTC()
+	at := func(d time.Duration) string { return now.Add(d).Format(domainstore.TimeLayout) }
+	mustExec(t, m.st, `UPDATE servers SET enrolled_at = ?`, at(-2*time.Hour))
+	mustExec(t, m.st, `INSERT INTO internal_ca(id, name, zones_json, root_pem, issuer_pem, issuer_key, state, not_after, created_at)
+		VALUES (1, 'home', '["corp.internal"]', 'r', 'i', x'00', 'active', ?, 'x')`, at(time.Hour))
+	mustExec(t, m.st, `INSERT INTO site_certificates(domain_id, server_name, source, ca_id, state, chain_pem, sha256, not_after, requested_at, installed_at)
+		VALUES (1, 'web2', 'internal', 1, 'installed', 'c', 's', ?, 'x', ?)`, at(time.Hour), at(-time.Hour))
+	if out := m.plan(t); !out.Ready {
+		t.Fatal(out.Blocks)
+	}
+	mustExec(t, m.st, `INSERT INTO meta(key, value) VALUES (?, '1')`, domainstore.CAUnconfirmedKey)
+	blocked("the internal CA waits for a confirmation after a restore")
+	mustExec(t, m.st, `DELETE FROM meta WHERE key = ?`, domainstore.CAUnconfirmedKey)
+	mustExec(t, m.st, `UPDATE internal_ca SET state = 'retired', issuer_key = NULL`)
+	blocked(way)
+
+	// A certificate made on the server for a public name has the same way out.
+	mustExec(t, m.st, `DELETE FROM site_certificates`)
+	mustExec(t, m.st, `DELETE FROM domains`)
+	m.domain(t, "shop.example.com", m.old, "cert_source = 'upload'")
+	mustExec(t, m.st, `INSERT INTO site_certificates(domain_id, server_name, source, state, requested_at) SELECT id, NULL, 'own', 'requested', 'x' FROM domains`)
+	blocked("its certificate's key was made on ")
+	blocked(way)
+}
+
+// The names are part of what was read: another one is another plan, and it is not acted on.
+func TestMovePlanValueCoversTheNames(t *testing.T) {
+	m := newMoveRig(t)
+	m.domain(t, "shop.example.com", m.old, "")
+	in := m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)
+	before := m.plan(t).Plan
+	m.domain(t, "www.example.com", m.old, "")
+	if m.plan(t).Plan == before {
+		t.Fatal("the same value for other names")
+	}
+	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(in), actions.Options{Confirm: "p/web"}); err == nil || !strings.Contains(err.Error(), "plan has changed") {
+		t.Fatal(err)
+	}
+}
+
+// A server whose agent cannot serve a certificate it holds would leave the name out.
+func TestMoveNeedsAnAgentThatServesSiteCerts(t *testing.T) {
+	d := &svcDeps{ServiceDeps: ServiceDeps{Gate: gateFunc(func() error { return ErrAgentTooOld })}}
+	names := []MoveDomain{{Name: "a.example.com"}, {Name: "shop.example.com", site: true}}
+	if why := d.siteGate(context.Background(), "web2", names); !strings.HasPrefix(why, "shop.example.com is served") || !strings.HasSuffix(why, "upgrade its agent") {
+		t.Fatal(why)
+	}
+	if why := d.siteGate(context.Background(), "web2", names[:1]) + d.siteGate(context.Background(), "", names); why != "" {
+		t.Fatal(why)
+	}
+}
+
+// A name is listed as waiting while the server it left still answers it: 48 hours, longer
+// only while a record of ServerDock's could not be changed.
+func TestMoveWaitingNamesEnd(t *testing.T) {
+	m := newMoveRig(t)
+	m.domain(t, "shop.example.com", m.old, "")
+	m.switched(t)
+	waiting := func() []string {
+		t.Helper()
+		out, err := m.invoke(adminActor(), "moves.list", map[string]any{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(AppMovesOut).Moves[0].Waiting
+	}
+	mustExec(t, m.st, `UPDATE app_moves SET finished_at = ?`, jobs.FormatTime(time.Now()))
+	if w := waiting(); !slices.Equal(w, []string{"shop.example.com"}) {
+		t.Fatal(w)
+	}
+	mustExec(t, m.st, `UPDATE app_moves SET finished_at = ?`, jobs.FormatTime(time.Now().Add(-49*time.Hour)))
+	if w := waiting(); len(w) != 0 {
+		t.Fatal(w)
+	}
+	mustExec(t, m.st, `UPDATE app_moves SET choices_json = json_set(choices_json, '$.unpointed', json('["shop.example.com"]'))`)
+	if w := waiting(); len(w) != 1 {
+		t.Fatal(w)
 	}
 }

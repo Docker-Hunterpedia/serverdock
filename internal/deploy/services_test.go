@@ -963,6 +963,7 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		// Plan 0046, A: a move is a signed-in admin's with the typed name and a fresh code.
 		"moves.plan": {actions.RiskRead, actions.ScopeAdmin}, "moves.list": {actions.RiskRead, actions.ScopeAdmin},
 		"moves.move": {actions.RiskDestructive, actions.ScopeAdmin}, "moves.go_back": {actions.RiskDestructive, actions.ScopeAdmin},
+		"moves.back_plan": {actions.RiskRead, actions.ScopeAdmin},
 		// Plan 0046 G: reading is admin; what changes the authority or whom it signs for is a
 		// signed-in admin's with a fresh code.
 		"internal_ca.get": {actions.RiskRead, actions.ScopeAdmin}, "internal_ca.create": {actions.RiskMutate, actions.ScopeAdmin},

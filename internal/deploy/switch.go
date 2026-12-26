@@ -487,6 +487,17 @@ func (rn *run) commit(ctx context.Context) *failure {
 	cctx, cancel := context.WithTimeout(ctx, rn.r.cfg.SwitchBound)
 	defer cancel()
 	rn.trace("commit:lock")
+	// Plan 0046: the old app of a move is stopped, and the commit is what would leave it so.
+	// The new server is asked once more, as late as can be; what it does after that is found
+	// by the resync, on the new server. A way back is not asked: its server is the old one.
+	if rn.snap.Move != 0 && !rn.moveBack {
+		if err := rn.stillRunning(cctx); err != nil {
+			rn.r.cfg.Log.Warn("the new server did not answer before the switch of a move was recorded", "deploy", rn.deploy, "err", err.Error())
+			rn.stage = StageCommit
+			rn.softStage(StageSwitch, StageOK, "traffic was switched, then put back")
+			return rn.revert(&failure{code: CodeDocker, msg: "the new server did not answer, or the app no longer ran there, just before the switch was recorded"})
+		}
+	}
 	err := rn.r.cfg.Routes.CommitRoutes(cctx, rn.svc.id, func() error {
 		tctx, tcancel := context.WithTimeout(context.WithoutCancel(cctx), rn.r.cfg.CommitBound) // the lock wait must not eat the transaction's time
 		defer tcancel()
@@ -530,6 +541,25 @@ func (rn *run) commit(ctx context.Context) *failure {
 	}
 	rn.softStage(StageSwitch, StageOK, "traffic was switched, then the commit failed and the routes were put back")
 	return rn.revert(&failure{code: CodeCommitFailed, msg: "the new version could not be recorded as the live version"})
+}
+
+// stillThereWait bounds the last question to the new server of a move.
+const stillThereWait = 5 * time.Second
+
+// stillRunning says whether every new container answers as running now.
+func (rn *run) stillRunning(ctx context.Context) error {
+	c, cancel := context.WithTimeout(ctx, stillThereWait)
+	defer cancel()
+	for _, m := range rn.cands {
+		st, err := rn.r.cfg.Ops.ContainerInspect(c, m.cid)
+		if err != nil {
+			return err
+		}
+		if !st.Running || st.Restarting {
+			return errors.New("a new container is not running")
+		}
+	}
+	return nil
 }
 
 func orNilText(err error) string {
