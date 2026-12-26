@@ -858,6 +858,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				log.Warn("a finished job's server could not be read; its service is not settled now", "job", j.ID, "err", agent.CleanText(err.Error(), 120))
 			case srv.Local:
 				rec.ResyncService(svc)
+			case j.Kind == jobs.KindServiceDelete:
+				// Plan 0046: what a failed move left is queued again after the server's next good
+				// sync (OnSynced), which nothing else would ask for while its agent stays connected.
+				if ss := serverSync.Load(); ss != nil {
+					if end, err := jobStore.Get(context.Background(), j.ID); err == nil && end.State != jobs.StateSucceeded {
+						ss.Unsettled(srv.Name)
+					}
+				}
 			case j.Kind == jobs.KindVolumeBackup || j.Kind == jobs.KindVolumeBackupScheduled || j.Kind == jobs.KindVolumeRestore:
 				// Plan 0042 B7. Only now: while the job's row says running, a resync starts nothing
 				// of its service. Deploys do this at their own end.
@@ -1241,7 +1249,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			if g := guardSync.Load(); g != nil {
 				g.AfterSync(ctx, server)
 			}
-		}, Stopping: func() bool { return cpCtx.Err() != nil }, Log: log})
+		}, Stopping: func() bool { return cpCtx.Err() != nil }, Life: cpCtx, Log: log})
 	serverSync.Store(ss)
 	afterAutoUpdate := func(context.Context) {} // set below, once the housekeeping that queues the next update exists
 	deploy.RegisterRestartActions(reg, restartWatch)
