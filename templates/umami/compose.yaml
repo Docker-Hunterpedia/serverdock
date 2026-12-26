@@ -1,7 +1,7 @@
 # Umami with Postgres. MIT (templates/LICENSE). Works with `docker compose up` too.
 services:
   db:
-    image: postgres:17.6-alpine
+    image: postgres:17.11-alpine
     environment:
       POSTGRES_DB: umami
       POSTGRES_USER: umami
