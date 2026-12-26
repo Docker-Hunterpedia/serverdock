@@ -537,10 +537,6 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		return err
 	}
 	defer st.Close()
-	// From here on this database is the one that says which server certificates are current.
-	if _, err := st.W.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, statebackup.ServersUncheckedKey); err != nil {
-		return err
-	}
 	// bg holds the short-lived start-up goroutines that use the store or Docker (the
 	// BuildKit sweep, the follow-up of interrupted backups). Every one ends with the
 	// scheduler's context and is joined here, before the store's final close: a query
@@ -1654,6 +1650,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}
 			healthClose()
 			hb.Stop() // nothing runs in the background after READY
+			// From here on this database says which server certificates are current. Not
+			// sooner: after a start that failed, a second restore must still warn.
+			if _, err := st.W.ExecContext(agentCtx, `DELETE FROM meta WHERE key = ?`, statebackup.ServersUncheckedKey); err != nil {
+				log.Warn("the mark of a restore without a server check could not be cleared; the next start tries again", "err", err.Error())
+			}
 			if trial {
 				// The trial passed: done, the snapshot deleted, the job settled, the file
 				// archived; only then the scheduler, the reconciler and the boot run start.

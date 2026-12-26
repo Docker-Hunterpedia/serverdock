@@ -502,6 +502,20 @@ func TestASecondRestoreDoesNotVouchForAnUncheckedOne(t *testing.T) {
 	if marked() != 1 {
 		t.Fatal("the restored database is not marked")
 	}
+	// A first start that fails after the database has opened keeps the mark.
+	notADir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failing, cancel := context.WithTimeout(ctx, startWait)
+	defer cancel()
+	bad := serverConfig{Data: data, ControlSocket: shortSock(t), DebugSocket: filepath.Join(notADir, "d.sock")}
+	if err := runServer(failing, bad, quietLog(), nil); err == nil || failing.Err() != nil {
+		t.Fatal("the start with an unusable socket did not fail", err)
+	}
+	if marked() != 1 {
+		t.Fatal("a start that failed cleared the mark")
+	}
 	_, stop := startServer(t, serverConfig{Data: data, ControlSocket: shortSock(t)})
 	if err := stop(); err != nil {
 		t.Fatal(err)
