@@ -109,6 +109,7 @@ type fakeOps struct {
 	volInUse     map[string]bool
 	volEnsureFn  func(name string) error
 	gone         map[string]bool // volumes that do not exist
+	newFails     map[string]bool // volumes whose name is taken
 	dbOpen       bool            // the database takes any password
 	dbChecked    []agentops.DBCheckArgs
 	dbErr        error
@@ -189,7 +190,12 @@ func (f *fakeOps) ImagePullAuth(ctx context.Context, ref, auth string, allowPriv
 		return f.pullFn(ctx, ref, on)
 	}
 	on(agentops.PullProgress{Layers: 2, LayersDone: 2, Bytes: 100, BytesTotal: 100, Status: "done"})
-	return agentops.PullResult{ImageID: testImageID, RepoDigest: "x@sha256:" + strings.Repeat("b", 64)}, nil
+	// As the agent does: a digest of the repository that was pulled.
+	repo := "x"
+	if r, err := policy.ParseRef(ref); err == nil {
+		repo = r.Repository()
+	}
+	return agentops.PullResult{ImageID: testImageID, RepoDigest: repo + "@sha256:" + strings.Repeat("b", 64)}, nil
 }
 
 func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agentops.ImageInfo, error) {
@@ -468,6 +474,9 @@ func (f *fakeOps) VolumeMustExist(ctx context.Context, name string, _ int64) err
 // VolumeCreateNew is volume_ensure with must_be_new (a move's volume).
 func (f *fakeOps) VolumeCreateNew(ctx context.Context, name string, _ int64) error {
 	f.rec(ctx, "volume_create_new", name)
+	if f.newFails[name] {
+		return &agent.OpError{Code: agent.CodeConflict, Msg: "the volume already exists"}
+	}
 	return dead(ctx)
 }
 

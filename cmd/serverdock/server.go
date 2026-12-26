@@ -789,9 +789,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			bg.Go(func() { ss.AfterJob(context.Background(), server, service) })
 		}
 	}
-	var adoptRun *adopt.Runner     // made with the actions; the jobs run only after that
-	var alertEngine *alerts.Engine // made below; a job that ends and the people actions raise through it
-	var moveSched *jobs.Scheduler  // the scheduler itself, for the delete of a failed move's new app
+	var adoptRun *adopt.Runner       // made with the actions; the jobs run only after that
+	var alertEngine *alerts.Engine   // made below; a job that ends and the people actions raise through it
+	var moveSched deploy.MoveCleaner // the scheduler, for the delete of a failed move's new app
 	sched, err := jobs.NewScheduler(jobs.Config{Store: jobStore, Log: log, Run: func(ctx context.Context, j jobs.Job) error {
 		switch j.Kind {
 		case jobs.KindHousekeeping:
@@ -872,7 +872,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err != nil {
 		return err
 	}
-	moveSched = sched
+	moveSched = deploy.MoveCleaner{Scheduler: sched, Ready: func(server string) bool {
+		return server == "" || resolver.Check(cpCtx, deploy.RemoteServer(server)) == nil
+	}}
 	// The domain part of the routes (plan 0006): on only with the embedded proxy.
 	domStore := domainstore.New(st, box)
 	// Plan 0027: the one-way move of per-domain uploads into stored certificates. It needs the
@@ -912,7 +914,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		log.Warn("automatic updates interrupted by the last stop were settled", "updates", n)
 	}
 	// Plan 0046: a move that the last stop cut ends here; its new app's delete waits for the scheduler.
-	if err := deploy.SettleMoves(ctx, st, sched, 0, time.Now()); err != nil {
+	if err := deploy.SettleMoves(ctx, st, moveSched, 0, time.Now()); err != nil {
 		log.Warn("a cut-off move could not be settled", "err", err.Error())
 	}
 	cfg.hooks.event("resolved")
@@ -1231,7 +1233,13 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		QueueOffline: func(ctx context.Context, server string) error {
 			_, _, err := sched.EnqueueServerOfflineCheck(ctx, server, jobs.ServerOfflineDelay)
 			return err
-		}, OnSynced: cronJobs.SweepServer,
+		}, OnSynced: func(server string) {
+			cronJobs.SweepServer(server)
+			// Plan 0046: what a failed move left there.
+			if err := deploy.RetryMoveCleanup(cpCtx, st, moveSched, server); err != nil {
+				log.Warn("what a failed move left on a server is not removed yet", "server", server, "err", err.Error())
+			}
+		},
 		QueueNetdata: func(ctx context.Context, server string) {
 			if g := guardSync.Load(); g != nil {
 				g.AfterSync(ctx, server)
@@ -1256,6 +1264,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Preview: previewHooks})
 	cronJobs.SetRunner(runner)
 	deploy.WireMoveRunner(tr.Hooks, runner)
+	// What a failed move left on this server is queued again once it was resynced.
+	resynced := tr.Hooks.Resynced
+	tr.Hooks.Resynced = func(ctx context.Context) {
+		if resynced != nil {
+			resynced(ctx)
+		}
+		if err := deploy.RetryMoveCleanup(ctx, st, moveSched, ""); err != nil {
+			log.Warn("what a failed move left on this server is not removed yet", "err", err.Error())
+		}
+	}
 	adoptRun.SetApps(adopt.Deploys{Queue: deploy.AdoptDeploys{DB: st, Queue: sched, Box: box, Hooks: tr.Hooks}, Runner: runner, Kick: rec.ResyncService})
 	deploy.RegisterJobActions(reg, runner)
 	deploy.RegisterDeployReadActions(reg, deploy.DeployReadDeps{DB: st, Progress: runner.Progress, Logs: logs, Box: box})
@@ -1308,6 +1326,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}, Forget: func(name string) {
 		ss.Forget(name)
 		resolver.Forget(name)
+		if err := deploy.ForgetRevokedMoves(cpCtx, st, time.Now()); err != nil {
+			log.Warn("what a failed move left on a revoked server is still listed", "server", name, "err", err.Error())
+		}
 	}, Sync: func(ctx context.Context, name string) (servers.SyncResult, error) {
 		st, err := serverSync.Load().CheckNow(ctx, name)
 		switch {

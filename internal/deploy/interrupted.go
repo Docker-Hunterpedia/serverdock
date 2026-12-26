@@ -195,7 +195,7 @@ func resolveIntent(ctx context.Context, st *store.Store, aud audit.Appender, j s
 	var executor string
 	err := st.R.QueryRowContext(ctx, `SELECT id, actor_kind, actor_id, COALESCE(executor, ''), action, target, risk, args_json FROM audit_log
 		WHERE phase = ? AND request_id = ? AND action IN ('jobs.run_deploy', 'jobs.run_data_deploy', 'jobs.run_auto_update', 'jobs.run_restart', 'jobs.run_service_delete',
-		'jobs.run_preview_step', 'previews.remove_closed')
+		'jobs.run_preview_step', 'previews.remove_closed', 'jobs.run_move_cleanup')
 		AND NOT EXISTS (SELECT 1 FROM audit_log o WHERE o.phase = ? AND o.intent_id = audit_log.id)
 		ORDER BY id DESC LIMIT 1`, audit.PhaseIntent, j.reqID, audit.PhaseOutcome).
 		Scan(&id, &intent.ActorKind, &intent.ActorID, &executor, &intent.Action, &intent.Target, &intent.Risk, &intent.ArgsJSON)

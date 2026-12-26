@@ -18344,22 +18344,111 @@
         ],
         "type": "object"
       },
+      "MovesBackPlanInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e: the moved app, or the one it was moved from",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "MovesBackPlanOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "from": {
+            "description": "the server that is left",
+            "type": "string"
+          },
+          "move": {
+            "type": "integer"
+          },
+          "moved": {
+            "description": "the app that is left",
+            "type": "string"
+          },
+          "notes": {
+            "description": "to be shown before the confirmation",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "plan": {
+            "description": "give it to moves.go_back: it is refused with plan_changed when the plan is another one by then",
+            "type": "string"
+          },
+          "ready": {
+            "description": "nothing blocks it",
+            "type": "boolean"
+          },
+          "service": {
+            "description": "the app that gets the traffic back",
+            "type": "string"
+          },
+          "ticks": {
+            "description": "what moves.go_back needs in accept, by key",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "text"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "to": {
+            "description": "the server it goes back to",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ready",
+          "blocks",
+          "ticks",
+          "notes"
+        ],
+        "type": "object"
+      },
       "MovesGoBackInput": {
         "additionalProperties": false,
         "properties": {
           "accept": {
-            "description": "server_away: go back although the new server cannot be asked to stop the app",
+            "description": "the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "accept_names": {
-            "description": "the names on other servers that a DNS check on the old server covers again, as the refusal names_covered listed them",
+            "description": "the names on other servers that a DNS check on the old server covers again, as moves.back_plan listed them in covered_names",
             "items": {
               "type": "string"
             },
             "type": "array"
+          },
+          "plan": {
+            "description": "the plan value of the moves.back_plan answer that was read",
+            "type": "string"
           },
           "service": {
             "description": "\u003cproject\u003e/\u003cservice\u003e: the moved app, or the one it was moved from",
@@ -18419,14 +18508,25 @@
                   "type": "string"
                 },
                 "from": {
-                  "description": "\u003cproject\u003e/\u003cservice\u003e at the start",
+                  "description": "\u003cproject\u003e/\u003cservice\u003e of the app it was moved from, as it is called now; empty when it is deleted",
                   "type": "string"
                 },
                 "from_server": {
                   "type": "string"
                 },
+                "from_service_id": {
+                  "type": "integer"
+                },
+                "from_was": {
+                  "description": "history: the name when the move started. Never name an app by it",
+                  "type": "string"
+                },
                 "id": {
                   "type": "integer"
+                },
+                "live": {
+                  "description": "which of the two apps has a live version now",
+                  "type": "string"
                 },
                 "mode": {
                   "type": "string"
@@ -18435,10 +18535,14 @@
                   "type": "string"
                 },
                 "reason_code": {
-                  "description": "restored: a restore of ServerDock ended the move",
+                  "description": "restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone",
                   "type": "string"
                 },
                 "state": {
+                  "type": "string"
+                },
+                "step": {
+                  "description": "what a move or way back that runs is waiting for, such as a server",
                   "type": "string"
                 },
                 "stopped_at": {
@@ -18446,9 +18550,16 @@
                   "type": "string"
                 },
                 "to": {
+                  "description": "the same for the app it was moved to",
                   "type": "string"
                 },
                 "to_server": {
+                  "type": "string"
+                },
+                "to_service_id": {
+                  "type": "integer"
+                },
+                "to_was": {
                   "type": "string"
                 },
                 "up_at": {
@@ -18468,6 +18579,8 @@
                 "mode",
                 "from",
                 "to",
+                "from_was",
+                "to_was",
                 "from_server",
                 "to_server",
                 "state",
@@ -18507,6 +18620,10 @@
           "max_down_min": {
             "description": "give up and go on as before after this many minutes of outage (1 to 360, default 30)",
             "type": "integer"
+          },
+          "plan": {
+            "description": "moves.move: the plan value of the moves.plan answer that was read",
+            "type": "string"
           },
           "project": {
             "description": "the new project's name; one is chosen when absent",
@@ -18576,6 +18693,10 @@
           "max_down_min": {
             "description": "give up and go on as before after this many minutes of outage (1 to 360, default 30)",
             "type": "integer"
+          },
+          "plan": {
+            "description": "moves.move: the plan value of the moves.plan answer that was read",
+            "type": "string"
           },
           "project": {
             "description": "the new project's name; one is chosen when absent",
@@ -18653,6 +18774,10 @@
           "outage": {
             "type": "string"
           },
+          "plan": {
+            "description": "give it to moves.move: it is refused with plan_changed when the plan is another one by then",
+            "type": "string"
+          },
           "project": {
             "description": "the project the app will be in",
             "type": "string"
@@ -18715,7 +18840,8 @@
           "covered_names",
           "image",
           "outage",
-          "stays"
+          "stays",
+          "plan"
         ],
         "type": "object"
       },
@@ -25390,6 +25516,14 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -27051,6 +27185,14 @@
             "description": "not_available for a service on another server: CPU and memory are not read from it yet",
             "type": "string"
           },
+          "move_id": {
+            "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+            "type": "integer"
+          },
+          "move_left": {
+            "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+            "type": "string"
+          },
           "name": {
             "type": "string"
           },
@@ -28166,6 +28308,14 @@
                 },
                 "metrics": {
                   "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                  "type": "string"
+                },
+                "move_id": {
+                  "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                  "type": "integer"
+                },
+                "move_left": {
+                  "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                   "type": "string"
                 },
                 "name": {
@@ -29712,6 +29862,14 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -31195,6 +31353,14 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -32592,6 +32758,14 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -33853,6 +34027,14 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
@@ -35358,6 +35540,14 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -36577,6 +36767,14 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
@@ -37940,6 +38138,14 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -39218,6 +39424,14 @@
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
                 "type": "string"
               },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
+                "type": "string"
+              },
               "name": {
                 "type": "string"
               },
@@ -40431,6 +40645,14 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
@@ -41655,6 +41877,14 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
@@ -42899,6 +43129,14 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
@@ -44267,6 +44505,14 @@
               },
               "metrics": {
                 "description": "not_available for a service on another server: CPU and memory are not read from it yet",
+                "type": "string"
+              },
+              "move_id": {
+                "description": "set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list",
+                "type": "integer"
+              },
+              "move_left": {
+                "description": "set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again",
                 "type": "string"
               },
               "name": {
@@ -78803,6 +79049,188 @@
         "x-sd-removes-access": false,
         "x-sd-risk": "read",
         "x-sd-scope": "read",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/moves.back_plan": {
+      "post": {
+        "operationId": "moves.back_plan",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MovesBackPlanInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MovesBackPlanOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "What going back would leave behind and what blocks it. It changes nothing.",
+        "tags": [
+          "moves"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
       }

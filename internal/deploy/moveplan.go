@@ -24,6 +24,8 @@ const localName = "local"
 // defaultHoldMin is how long the app may be down before the move gives up.
 const defaultHoldMin = 30
 
+const busyMessage = "a deploy, restart or other job of this app is queued or running"
+
 // The ticks a move can ask for.
 const (
 	tickImage    = "image_unconfirmed"
@@ -37,6 +39,7 @@ type MoveIn struct {
 	Project string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
 	MaxMin  int      `json:"max_down_min,omitempty" doc:"give up and go on as before after this many minutes of outage (1 to 360, default 30)"`
 	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
+	Plan    string   `json:"plan,omitempty" doc:"moves.move: the plan value of the moves.plan answer that was read"`
 	// KeepName swaps the two projects' names in the commit (the last app of its project only).
 	AcceptNames []string `json:"accept_names,omitempty" doc:"the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them"`
 	KeepName    bool     `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
@@ -57,6 +60,9 @@ func (in MoveIn) Validate() error {
 	}
 	if in.MaxMin < 0 || in.MaxMin > 360 {
 		return errors.New("max_down_min must be 1 to 360")
+	}
+	if len(in.Plan) > 64 {
+		return errors.New("plan is the value that moves.plan answered")
 	}
 	if len(in.Accept) > 8 {
 		return errors.New("too many ticks")
@@ -102,6 +108,7 @@ type MovePlanOut struct {
 	Image       string       `json:"image" doc:"how the new server gets the image"`
 	Outage      string       `json:"outage"`
 	Stays       []string     `json:"stays" doc:"what stays behind"`
+	Plan        string       `json:"plan" doc:"give it to moves.move: it is refused with plan_changed when the plan is another one by then"`
 }
 
 // moveSubject is what a plan found, for moves.move.
@@ -198,11 +205,16 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		{`SELECT EXISTS (SELECT 1 FROM compose_stacks c JOIN services s ON s.project_id = c.project_id WHERE s.id = ?1)`, "an app of a Compose project cannot be moved"},
 		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?1 AND kind = 'panel')`, "the panel's domain does not move"},
 		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND state = 'found')`, foundVolumeMessage},
-		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key = 'service:' || ?1 AND state IN ('queued', 'running'))`, "a deploy, restart or other job of this app is queued or running"},
+		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key = 'service:' || ?1 AND state IN ('queued', 'running'))`, busyMessage},
 		{`SELECT EXISTS (SELECT 1 FROM previews v JOIN services s ON s.project_id = v.project_id WHERE s.id = ?1)`, "a preview cannot be moved"},
 		{`SELECT EXISTS (SELECT 1 FROM preview_settings x JOIN services s ON s.project_id = x.project_id WHERE s.id = ?1 AND x.enabled)`, "previews are on for this project: turn them off first"},
 		{`SELECT EXISTS (SELECT 1 FROM previews v JOIN projects p ON p.name = v.base_project JOIN services s ON s.project_id = p.id WHERE s.id = ?1 AND v.state <> 'closed')`, "this project has previews that are not closed: remove them first"},
 	} {
+		// A job of the app that was queued since the move was does not stop it: it waits for
+		// the lock and is then refused.
+		if own != 0 && c.why == busyMessage {
+			continue
+		}
 		var yes bool
 		if err := q.QueryRowContext(ctx, c.query, app.id).Scan(&yes); err != nil {
 			return out, s, err
@@ -283,17 +295,27 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		if s.snap, err = ParseSnapshot(raw); err != nil {
 			return out, s, err
 		}
+		// A digest the app itself names says which image: nothing a server reported is needed.
+		pin, perr := policy.ParseRef(s.snap.ImageRef)
 		switch {
+		case perr == nil && pin.Digest != "" && !builtHere(s.snap.ImageRef):
+			s.ref = pin.Repository() + "@" + pin.Digest
+			out.Image = out.To + " pulls " + agent.CleanText(s.ref, 300)
 		case builtHere(s.snap.ImageRef):
 			block("moving an app that ServerDock built is not built yet")
 		case digest.String == "":
 			block("the running version has no registry digest and no commit to build: deploy it once from a registry, then move it")
+		case !policy.SameRepository(s.snap.ImageRef, digest.String):
+			// The server reported it: another repository is another image, which would get the
+			// app's variables and data.
+			block("the recorded digest %s is not of the app's image %s: use Deploy (not Redeploy), which pulls the image again, then move it. A tag may bring a newer version",
+				agent.CleanText(digest.String, 300), agent.CleanText(s.snap.ImageRef, 300))
 		default:
 			s.ref = digest.String
-			out.Image = out.To + " pulls the same image, by its digest"
-			// What an enrolled server reports is no proof; a digest the app was pinned to is.
-			if s.from != "" && !strings.HasSuffix(s.snap.ImageRef, digest.String) {
-				out.Ticks = append(out.Ticks, MoveTick{tickImage, agent.CleanText(s.from, 64) + " reported this version of the image. ServerDock could not confirm it."})
+			out.Image = out.To + " pulls " + agent.CleanText(digest.String, 300)
+			// What an enrolled server reports is no proof.
+			if s.from != "" {
+				out.Ticks = append(out.Ticks, MoveTick{tickImage, agent.CleanText(s.from, 64) + " reported this version of the image, " + agent.CleanText(digest.String, 300) + ". ServerDock could not confirm it."})
 			}
 		}
 	}
@@ -323,6 +345,11 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	if len(out.Domains) > 0 {
 		out.Outage += " After that, visitors see the maintenance page until DNS has changed."
 	}
+	// The job of the move asks only what speaks against the app: the rest is about making the
+	// new one, which is there.
+	if own != 0 {
+		return out, s, nil
+	}
 	if err := d.moveSiblings(ctx, q, &out, s); err != nil {
 		return out, s, err
 	}
@@ -331,6 +358,13 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	}
 	if err := judgeKeepName(ctx, q, in, &out, s); err != nil {
 		return out, s, err
+	}
+	var commands bool
+	if err := q.QueryRowContext(ctx, `SELECT before_deploy_json IS NOT NULL OR after_deploy_json IS NOT NULL FROM services WHERE id = ?`, app.id).Scan(&commands); err != nil {
+		return out, s, err
+	}
+	if commands {
+		out.Stays = append(out.Stays, noCommandsNote)
 	}
 	out.Ready = len(out.Blocks) == 0
 	return out, s, nil
@@ -453,7 +487,7 @@ func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out 
 // judgeKeepName says whether the old project's name can go along, and blocks a move that asks
 // for it when it cannot.
 func judgeKeepName(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanOut, s moveSubject) error {
-	can, err := canKeepName(ctx, q, s.projectID, s.app, s.newProject)
+	can, err := canKeepName(ctx, q, s.projectID, s.app, s.newProject, 0)
 	if err != nil {
 		return err
 	}
@@ -504,5 +538,6 @@ func (d *svcDeps) planMove(ctx context.Context, _ actions.Call, in MoveIn) (Move
 		return out, err
 	}
 	d.judgeServers(ctx, &out, s)
+	out.Plan = movePlanHash(out, s, in.KeepName)
 	return out, nil
 }

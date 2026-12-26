@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"slices"
@@ -67,8 +68,38 @@ func (m *moveRig) plan(t *testing.T) MovePlanOut {
 }
 
 // move is moves.move as an admin with a fresh code and the typed name.
+// planned adds to in the plan value that reading the plan now would give.
+func (m *moveRig) planned(plan, in string) string {
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(in), &fields); err != nil {
+		m.t.Fatal(err)
+	}
+	ask := map[string]any{"service": fields["service"]}
+	if plan == "moves.plan" {
+		ask = fields
+	}
+	raw, err := json.Marshal(ask)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	res, err := m.reg.Invoke(context.Background(), adminActor(), plan, raw, actions.Options{})
+	if err != nil {
+		return in // the action refuses it with its own words
+	}
+	switch out := res.Out.(type) {
+	case MovePlanOut:
+		fields["plan"] = out.Plan
+	case GoBackPlanOut:
+		fields["plan"] = out.Plan
+	}
+	if raw, err = json.Marshal(fields); err != nil {
+		m.t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func (m *moveRig) move() (any, error) {
-	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"})
+	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"})
 	return res.Out, err
 }
 
@@ -89,6 +120,7 @@ func TestMovePlanRefusals(t *testing.T) {
 		{`INSERT INTO domains(name, kind, service_id, cert_source, created_at) VALUES ('*.example.com', 'app', 1, 'upload', 'x')`, "wildcard"},
 		{`INSERT INTO domains(name, kind, service_id, created_at, via) VALUES ('a.example.com', 'app', 1, 'x', 'tunnel')`, "tunnel"},
 		{`UPDATE deploys SET repo_digest = NULL`, "no registry digest"},
+		{`UPDATE deploys SET repo_digest = 'registry.example.net/other/thing@sha256:` + strings.Repeat("b", 64) + `'`, "is not of the app's image"},
 		{`UPDATE services SET active_deploy_id = NULL`, "not deployed"},
 		{`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (1, 'data', 'abc', 'found', 'found', '/data', 'x', 'x')`, "newer data"},
 		{`UPDATE servers SET instance_id = NULL`, "not an enrolled server that has connected"},
@@ -311,5 +343,62 @@ func TestSettleMovesEndsACutMove(t *testing.T) {
 	var active int64
 	if err := m.st.R.QueryRow(`SELECT active_deploy_id FROM services WHERE id = ?`, m.old).Scan(&active); err != nil || active != m.live || mayRunMove(ctx, m.st.R, m.old, 0) != nil {
 		t.Fatal(err, active)
+	}
+}
+
+// A server may not put another repository's image into the records: the deploy that reports one
+// fails, and nothing of it is kept.
+func TestPullResultOfAnotherRepository(t *testing.T) {
+	g := newRRig(t)
+	g.start(false)
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{ImageID: testImageID, RepoDigest: "registry.example.net/other/thing@sha256:" + strings.Repeat("b", 64)}, nil
+	}
+	_, job := g.deploy(g.svc)
+	if state := g.wait(job); state != jobs.StateFailed {
+		t.Fatal(state)
+	}
+	var n int
+	if err := g.st.R.QueryRow(`SELECT count(*) FROM deploys WHERE repo_digest IS NOT NULL OR image_id IS NOT NULL`).Scan(&n); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+}
+
+// A digest too long to be a reference is not recorded, and the deploy goes on.
+func TestPullResultTooLongToBeAReference(t *testing.T) {
+	g := newRRig(t)
+	g.start(false)
+	name := "nginx/" + strings.Repeat("a", 184)
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{ImageID: testImageID, RepoDigest: name + "@sha256:" + strings.Repeat("b", 64)}, nil
+	}
+	_, job := g.deploy(g.svc, func(s *Snapshot) { s.ImageRef = name + ":1" })
+	if state := g.wait(job); state != jobs.StateSucceeded {
+		t.Fatal(state)
+	}
+	var digests, images int
+	if err := g.st.R.QueryRow(`SELECT count(repo_digest), count(image_id) FROM deploys`).Scan(&digests, &images); err != nil || digests != 0 || images != 1 {
+		t.Fatal(digests, images, err)
+	}
+}
+
+// An app that names a digest is moved by that digest, whatever a server reported.
+func TestMovePlanByThePinnedDigest(t *testing.T) {
+	m := newMoveRig(t)
+	pin := "nginx@sha256:" + strings.Repeat("c", 64)
+	mustExec(t, m.st, `DELETE FROM deploys`)
+	snap := baseSnap()
+	withData("")(&snap)
+	snap.ImageRef = pin
+	raw, err := snap.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, repo_digest, image_id, actor_kind, actor_id, created_at)
+		VALUES (?, ?, 1, 'deploy', ?, 'succeeded', ?, ?, 'user', '1', 'x')`, m.live, m.old, string(raw), moveDigest, "sha256:"+strings.Repeat("d", 64))
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, m.live, m.old)
+	out := m.plan(t)
+	if !out.Ready || len(out.Ticks) != 0 || !strings.Contains(out.Image, strings.Repeat("c", 64)) {
+		t.Fatalf("%+v", out)
 	}
 }

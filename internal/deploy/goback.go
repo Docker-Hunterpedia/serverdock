@@ -3,9 +3,12 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -25,14 +28,23 @@ const CodeServerAway = "server_away"
 // GoBackIn names one of the two apps of a switched move.
 type GoBackIn struct {
 	Service     string   `json:"service" doc:"<project>/<service>: the moved app, or the one it was moved from"`
-	Accept      []string `json:"accept,omitempty" doc:"server_away: go back although the new server cannot be asked to stop the app"`
-	AcceptNames []string `json:"accept_names,omitempty" doc:"the names on other servers that a DNS check on the old server covers again, as the refusal names_covered listed them"`
+	Plan        string   `json:"plan,omitempty" doc:"the plan value of the moves.back_plan answer that was read"`
+	Accept      []string `json:"accept,omitempty" doc:"the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now"`
+	AcceptNames []string `json:"accept_names,omitempty" doc:"the names on other servers that a DNS check on the old server covers again, as moves.back_plan listed them in covered_names"`
 }
 
 // Validate implements actions.Validator.
 func (in GoBackIn) Validate() error {
-	if len(in.Accept) > 1 || len(in.Accept) == 1 && in.Accept[0] != tickServerAway {
-		return errors.New("accept takes server_away only")
+	if len(in.Plan) > 64 {
+		return errors.New("plan is the value that moves.back_plan answered")
+	}
+	if len(in.Accept) > 3 {
+		return errors.New("too many ticks")
+	}
+	for _, k := range in.Accept {
+		if k != tickServerAway && k != tickChanged && k != tickNamesStay {
+			return errors.New("accept takes server_away, changed and names_stay only")
+		}
 	}
 	_, _, err := splitRef(in.Service)
 	return err
@@ -82,49 +94,86 @@ func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func()
 		old.serveArriving(ctx, m.fromServer)
 	}
 	oldDone()
-	if m.away || m.to == 0 {
-		return release, nil // nothing is sent to that server
+	if m.to == 0 {
+		return release, nil
 	}
+	if m.away {
+		// The person said to go on without that server. That was when the job was queued: if
+		// the confirmed machine answers now, the app is stopped all the same, so that two
+		// copies do not run.
+		if m.toServer == "" {
+			return release, nil
+		}
+		bounded, cancel := context.WithTimeout(ctx, awayStopWait)
+		undo = append(undo, cancel)
+		if samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin) == nil {
+			r.awaitServer(bounded, m.id, m.toServer)
+		}
+		if err := r.stopMoved(bounded, m, &undo); err != nil {
+			r.cfg.Log.Warn("going back without stopping the moved app", "service", m.to, "err", err.Error())
+		}
+		return release, ctx.Err()
+	}
+	err = r.stopMoved(ctx, m, &undo)
+	if err != nil && m.toServer != "" {
+		// The list then says that this server can be left alone on the next try.
+		if werr := r.cfg.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET reason_code = ? WHERE id = ? AND state = 'returning'`, CodeServerAway, m.id)
+			return err
+		}); werr != nil {
+			err = errors.Join(err, werr)
+		}
+		r.cfg.Log.Warn("the moved app could not be stopped for a way back", "service", m.to, "err", err.Error())
+		err = actions.Conflict("the moved app could not be stopped on %s: go back again and accept %s to leave that server alone", serverShown(m.toServer), tickServerAway)
+	}
+	return release, err
+}
+
+// awayStopWait bounds the try to stop the moved app on a server the person gave up on.
+const awayStopWait = time.Minute
+
+// stopMoved stops the moved app where it is. What it takes is given back by undo.
+func (r *Runner) stopMoved(ctx context.Context, m openMove, undo *[]func()) error {
 	if err := samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin); err != nil {
-		return release, fmt.Errorf("%w (confirm going back again to leave that server alone)", err)
+		return err
 	}
 	dst, done := r.pick(ctx, OfProject(m.toServer, m.toServer != ""))
-	undo = append(undo, done)
+	*undo = append(*undo, done)
 	if dst.pickErr != nil {
-		return release, dst.pickErr
+		return dst.pickErr
 	}
 	unlock, err := r.cfg.Locks.Lock(ctx, m.to)
 	if err != nil {
-		return release, err
+		return err
 	}
-	undo = append(undo, unlock)
+	*undo = append(*undo, unlock)
 	if err := dst.waitCommands(ctx, m.to); err != nil {
-		return release, err
+		return err
 	}
 	if r.cfg.HoldTasks != nil {
-		undo = append(undo, r.cfg.HoldTasks(ctx, m.to))
+		*undo = append(*undo, r.cfg.HoldTasks(ctx, m.to))
 	}
 	var live sql.NullInt64
 	var grace int
 	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT active_deploy_id, stop_grace_s FROM services WHERE id = ?`, m.to).Scan(&live, &grace); err != nil {
-		return release, err
+		return err
 	}
 	if !live.Valid {
-		return release, nil
+		return nil
 	}
 	running, err := dst.liveVersion(dst.leaseCtx(ctx), m.to, live.Int64)
 	if err != nil {
-		return release, err
+		return err
 	}
 	for _, c := range running {
 		if !c.Running {
 			continue
 		}
 		if err := dst.cfg.Ops.ContainerStop(ctx, c.ID, grace); err != nil {
-			return release, fmt.Errorf("the moved app could not be stopped: %w", err)
+			return fmt.Errorf("the moved app could not be stopped: %w", err)
 		}
 	}
-	return release, nil
+	return nil
 }
 
 // backMove is the switched move that gets app back, as judged for a way back.
@@ -136,6 +185,7 @@ type backMove struct {
 	fromPin, toPin machine
 	fromDeploy     int64
 	upAt           string
+	namesStay      string // why the projects' names cannot be swapped back, "" if they can or need not
 }
 
 // judgeBack finds the move and every reason against going back that the database knows.
@@ -154,11 +204,22 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 		return m, err
 	}
 	m.from, m.to, m.fromDeploy = from.Int64, to.Int64, dep.Int64
+	// The names as they are now: a swap, or a rename since, changes what the row says.
+	for _, a := range []struct {
+		id  int64
+		ref *string
+	}{{m.from, &m.fromRef}, {m.to, &m.toRef}} {
+		if err := q.QueryRowContext(ctx, `SELECT p.name || '/' || s.name FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, a.id).
+			Scan(a.ref); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return m, err
+		}
+	}
 	if !from.Valid || !dep.Valid {
 		return m, actions.Conflict("the old app or its version is gone, so there is no way back")
 	}
 	var onward string
-	err = q.QueryRowContext(ctx, `SELECT to_ref FROM app_moves WHERE from_service_id = ? AND mode = 'move' AND state IN ('preparing', 'running', 'switched', 'returning') LIMIT 1`, m.to).Scan(&onward)
+	err = q.QueryRowContext(ctx, `SELECT COALESCE(p.name || '/' || s.name, a.to_ref) FROM app_moves a LEFT JOIN services s ON s.id = a.to_service_id
+		LEFT JOIN projects p ON p.id = s.project_id WHERE a.from_service_id = ? AND a.mode = 'move' AND a.state IN ('preparing', 'running', 'switched', 'returning') LIMIT 1`, m.to).Scan(&onward)
 	if err == nil {
 		return m, actions.Conflict("it is at %s now: go back there first", onward)
 	}
@@ -170,6 +231,11 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 		args  []any
 		why   string
 	}{
+		// One app has one such address (UNIQUE): the commit would fail after the outage.
+		{`SELECT EXISTS (SELECT 1 FROM webhooks a, webhooks b WHERE a.service_id = ? AND b.service_id = ?)`, []any{m.from, m.to},
+			m.fromRef + " and " + m.toRef + " each have a webhook: remove the one of " + m.fromRef + " first"},
+		{`SELECT EXISTS (SELECT 1 FROM image_hooks a, image_hooks b WHERE a.service_id = ? AND b.service_id = ?)`, []any{m.from, m.to},
+			m.fromRef + " and " + m.toRef + " each have an address for CI: remove the one of " + m.fromRef + " first"},
 		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key IN ('service:' || ?, 'service:' || ?) AND state IN ('queued', 'running'))`, []any{m.from, m.to}, "a job of one of the two apps is queued or running"},
 	} {
 		var yes bool
@@ -178,6 +244,23 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 		}
 		if yes {
 			return m, actions.Conflict("%s", c.why)
+		}
+	}
+	// The names go back too, if they still can. That they cannot is never a reason to stay:
+	// the person is asked to go back without them.
+	var swapped bool
+	var project string
+	if err := q.QueryRowContext(ctx, `SELECT m.swapped, p.name FROM app_moves m JOIN services f ON f.id = m.from_service_id
+		JOIN projects p ON p.id = f.project_id WHERE m.id = ?`, m.id).Scan(&swapped, &project); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return m, err
+	}
+	if swapped {
+		why, err := keepNameRefusal(ctx, q, m.id)
+		if err != nil {
+			return m, err
+		}
+		if why != "" {
+			m.namesStay = project + " keeps its name, because " + why
 		}
 	}
 	return m, samePin(ctx, q, m.fromServer, m.fromPin)
@@ -204,18 +287,11 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 	if err := d.serverGate(ctx, m.from); err != nil {
 		return out, err
 	}
-	// Unreachable, removed, enrolled again or another instance are handled alike.
-	away := false
-	if m.toServer != "" {
-		err := samePin(ctx, d.DB.R, m.toServer, m.toPin)
-		if err == nil && d.Gate != nil {
-			err = d.Gate.Check(ctx, RemoteServer(m.toServer))
-		}
-		away = err != nil
-	}
-	if away && len(in.Accept) == 0 {
-		return out, actions.ConflictCode(CodeServerAway, "%s cannot be asked to stop the app. It may still run there until that server is back: accept that to go back", agent.CleanText(m.toServer, 64))
-	}
+	// Sent by the person, the tick is honoured also for a server that is connected: one that
+	// is taken over answers and does not stop the app.
+	ticked := slices.Contains(in.Accept, tickServerAway)
+	unreachable := d.serverAway(ctx, m)
+	away := unreachable || ticked && m.toServer != ""
 	var src sourceDeploy
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT id, number, snapshot_json, image_id, repo_digest FROM deploys WHERE id = ?`, m.fromDeploy).
 		Scan(&src.id, &src.number, &src.snapshot, &src.imageID, &src.repoDigest); err != nil {
@@ -226,18 +302,13 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		return out, err
 	}
 	snap.Move = m.id
+	snap.withoutCommands()
 	if err := snap.Validate(); err != nil {
 		return out, actions.InvalidInput("%v", err)
 	}
 	raw, err := snap.Marshal()
 	if err != nil {
 		return out, err
-	}
-	back := ""
-	if away {
-		back = `["server_away"]`
-	} else {
-		back = `[]`
 	}
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		if err := stillAdmin(ctx, tx, c.Actor); err != nil {
@@ -250,19 +321,43 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		if again.id != m.id {
 			return actions.Conflict("the move changed while this was being queued; try again")
 		}
-		// The names go back with the app, under the same rules as on the way there.
-		_, blocks, err := d.judgeDomains(ctx, tx, m.to, m.toServer, m.fromServer, true)
+		planned, err := d.backPlan(ctx, tx, again, unreachable, nil)
 		if err != nil {
 			return err
 		}
-		if len(blocks) > 0 {
-			return actions.Conflict("%s", blocks[0])
+		// A name that cannot go back is said before anything about the plan's value.
+		if len(planned.Blocks) > 0 {
+			return actions.Conflict("%s", planned.Blocks[0])
+		}
+		if in.Plan != planned.Plan {
+			return errPlanChanged()
+		}
+		for _, t := range planned.Ticks {
+			if slices.Contains(in.Accept, t.Key) {
+				continue
+			}
+			if t.Key == tickServerAway {
+				return actions.ConflictCode(CodeServerAway, "%s cannot be asked to stop the app. It may still run there until that server is back: accept that to go back", agent.CleanText(m.toServer, 64))
+			}
+			return actions.ConflictCode(t.Key, "tick %q first: %s", t.Key, t.Text)
 		}
 		if err := d.moveTrust(ctx, tx, m.to, m.fromServer, in.AcceptNames); err != nil {
 			return err
 		}
+		// What the job acts on: what was asked for, not what would be needed by now.
+		back := []string{}
+		if away {
+			back = append(back, tickServerAway)
+		}
+		if again.namesStay != "" {
+			back = append(back, tickNamesStay)
+		}
+		stored, err := json.Marshal(back)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'returning', step = '', reason_code = NULL, reason = NULL, choices_json = json_set(choices_json, '$.back', json(?))
-			WHERE id = ? AND state = 'switched'`, back, m.id); err != nil {
+			WHERE id = ? AND state = 'switched'`, string(stored), m.id); err != nil {
 			return err
 		}
 		q, err := queue.EnqueueDataDeployTx(ctx, tx, jobs.NewDataDeploy{ServiceID: m.from, Snapshot: raw, Actor: jobs.ActorOf(c.Actor), Confirm: in.Service,

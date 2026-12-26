@@ -371,7 +371,7 @@ func validInput(name string) string {
 		return `{"service":"p/x","backup":1}`
 	case "moves.plan", "moves.move":
 		return `{"service":"p/x","server":"web9"}`
-	case "moves.go_back":
+	case "moves.go_back", "moves.back_plan":
 		return `{"service":"p/x"}`
 	case "adopt.go_back", "adopt.close":
 		return `{"project":"p"}`

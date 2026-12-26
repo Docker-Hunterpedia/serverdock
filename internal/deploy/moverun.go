@@ -63,6 +63,11 @@ func (d *svcDeps) startMove(ctx context.Context, c actions.Call, in MoveIn) (Mov
 		if len(again.Blocks) > 0 {
 			return actions.Conflict("%s", again.Blocks[0])
 		}
+		// The servers had nothing against it, asked above: so this is the plan as it is now.
+		again.Ready = true
+		if in.Plan != movePlanHash(again, s, in.KeepName) {
+			return errPlanChanged()
+		}
 		for _, t := range again.Ticks {
 			accepted := false
 			for _, k := range in.Accept {
@@ -133,6 +138,7 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 		return err
 	}
 	snap := d.snapshotOf(r, s.ref, f)
+	snap.withoutCommands()
 	// By its digest: a tag may mean another image by now.
 	snap.Move = out.Move
 	if err := snap.Validate(); err != nil {
@@ -226,7 +232,7 @@ type moveOps interface {
 
 // WireMoveRunner sets the transfer and the commit of a move, once there is a runner.
 func WireMoveRunner(h *DataHooks, r *Runner) {
-	h.MoveTransfer, h.MoveCommit = r.moveTransfer, r.moveCommit
+	h.MoveCheck, h.MoveTransfer, h.MoveCommit = r.moveCheck, r.moveTransfer, r.moveCommit
 }
 
 // openMove is the open move that a deploy runs.
@@ -267,6 +273,23 @@ func samePin(ctx context.Context, q jobs.RowQuerier, server string, pin machine)
 		return actions.Conflict("%s is not the machine that was confirmed: it was enrolled again, or removed", serverShown(server))
 	}
 	return err
+}
+
+// moveCheck is DataHooks.MoveCheck. A way back asks for the old server only: a new one that
+// was taken over must not be able to block it, and it is compared before it is asked to stop.
+func (r *Runner) moveCheck(ctx context.Context, d DataDeploy) (bool, error) {
+	back, err := r.moveOfReturn(ctx, r.cfg.DB.R, d)
+	if err == nil {
+		return true, samePin(ctx, r.cfg.DB.R, back.fromServer, back.fromPin)
+	}
+	if !errors.Is(err, errNotThisMove) {
+		return false, err
+	}
+	m, err := r.moveOfDeploy(ctx, r.cfg.DB.R, d, "preparing")
+	if err != nil {
+		return false, err
+	}
+	return false, samePins(ctx, r.cfg.DB.R, m)
 }
 
 // moveTransfer is DataHooks.MoveTransfer: the new image is there and the new app not started.
@@ -318,7 +341,7 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 	if live != m.fromDeploy {
 		return release, actions.Conflict("%s changed since the move was confirmed", m.fromRef)
 	}
-	if err := r.moveState(ctx, m.id, `state = 'running'`); err != nil {
+	if err := r.moveRuns(ctx, m); err != nil {
 		return release, err
 	}
 	// The new server answers the names before anything stops, and can order what is proved
@@ -425,6 +448,38 @@ func copyVolume(ctx context.Context, source, target moveOps, out agentops.Volume
 }
 
 // moveState sets columns of the move's row while it is open.
+// moveRuns asks every refusal of the plan again, before anything stops, and marks the move
+// running. A name that cannot go along is left behind with a reason and the move goes on.
+func (r *Runner) moveRuns(ctx context.Context, m openMove) error {
+	var app, server string
+	var keep bool
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name, COALESCE(a.to_server, ''), a.swap_names FROM app_moves a
+		JOIN services s ON s.id = a.from_service_id JOIN projects p ON p.id = s.project_id WHERE a.id = ?`, m.id).Scan(&app, &server, &keep); err != nil {
+		return err
+	}
+	judge := &svcDeps{ServiceDeps: ServiceDeps{DB: r.cfg.DB}}
+	out, _, err := judge.judgeMove(ctx, r.cfg.DB.R, MoveIn{Service: app, Server: serverShown(server)}, m.id)
+	if err != nil {
+		return err
+	}
+	if len(out.Blocks) > 0 {
+		return actions.Conflict("%s changed since the move was confirmed: %s", app, out.Blocks[0])
+	}
+	why := ""
+	if keep {
+		if why, err = keepNameRefusal(ctx, r.cfg.DB.R, m.id); err != nil {
+			return err
+		}
+	}
+	if why == "" {
+		return r.moveState(ctx, m.id, `state = 'running'`)
+	}
+	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'running', swap_names = 0, reason = ? WHERE id = ? AND state = 'preparing'`, notSwapped+why, m.id)
+		return err
+	})
+}
+
 func (r *Runner) moveState(ctx context.Context, move int64, set string) error {
 	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE app_moves SET `+set+` WHERE id = ? AND state IN ('preparing', 'running')`, move)
@@ -500,7 +555,13 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 			return err
 		}
 		var swapped bool
-		if err := tx.QueryRowContext(ctx, `SELECT swapped FROM app_moves WHERE id = ?`, back.id).Scan(&swapped); err != nil || !swapped {
+		var stay string
+		if err := tx.QueryRowContext(ctx, `SELECT a.swapped, CASE WHEN EXISTS (SELECT 1 FROM json_each(a.choices_json, '$.back') WHERE value = 'names_stay') THEN p.name ELSE '' END
+			FROM app_moves a JOIN services s ON s.id = a.from_service_id JOIN projects p ON p.id = s.project_id WHERE a.id = ?`, back.id).Scan(&swapped, &stay); err != nil || !swapped {
+			return err
+		}
+		if stay != "" {
+			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET reason = ? WHERE id = ?`, stay+" kept its name, as was chosen", back.id)
 			return err
 		}
 		skipped, err := swapNames(ctx, tx, back.id, d.Job, false)
@@ -581,12 +642,18 @@ func handOver(ctx context.Context, tx *sql.Tx, from, to int64) error {
 type AppMove struct {
 	ID         int64  `json:"id"`
 	Mode       string `json:"mode" enum:"move,copy"`
-	From       string `json:"from" doc:"<project>/<service> at the start"`
-	To         string `json:"to"`
+	From       string `json:"from" doc:"<project>/<service> of the app it was moved from, as it is called now; empty when it is deleted"`
+	To         string `json:"to" doc:"the same for the app it was moved to"`
+	FromID     int64  `json:"from_service_id,omitempty"`
+	ToID       int64  `json:"to_service_id,omitempty"`
+	Live       string `json:"live,omitempty" enum:"from,to,both" doc:"which of the two apps has a live version now"`
+	FromWas    string `json:"from_was" doc:"history: the name when the move started. Never name an app by it"`
+	ToWas      string `json:"to_was"`
 	FromServer string `json:"from_server"`
 	ToServer   string `json:"to_server"`
 	State      string `json:"state" enum:"preparing,running,switched,returning,returned,done,failed"`
-	ReasonCode string `json:"reason_code,omitempty" doc:"restored: a restore of ServerDock ended the move"`
+	Step       string `json:"step,omitempty" doc:"what a move or way back that runs is waiting for, such as a server"`
+	ReasonCode string `json:"reason_code,omitempty" doc:"restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone"`
 	Reason     string `json:"reason,omitempty"`
 	CreatedAt  string `json:"created_at"`
 	StoppedAt  string `json:"stopped_at,omitempty" doc:"when the old app was stopped for the copy"`
@@ -603,11 +670,15 @@ type AppMovesOut struct {
 
 func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None) (AppMovesOut, error) {
 	out := AppMovesOut{Moves: []AppMove{}}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT id, mode, from_ref, to_ref, COALESCE(from_server, 'local'), COALESCE(to_server, 'local'), state,
-		COALESCE(reason_code, ''), COALESCE(reason, ''), created_at, COALESCE(stopped_at, ''), COALESCE(up_at, ''), COALESCE(raw_bytes, 0),
-		(SELECT json_group_array(value) FROM json_each(app_moves.choices_json, '$.domains') WHERE state IN ('switched', 'returned')
-			AND value NOT IN (SELECT value FROM json_each(app_moves.choices_json, '$.left')))
-		FROM app_moves ORDER BY id DESC LIMIT 50`)
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT m.id, m.mode, COALESCE(fp.name || '/' || f.name, ''), COALESCE(tp.name || '/' || t.name, ''),
+		COALESCE(f.id, 0), COALESCE(t.id, 0), CASE WHEN f.active_deploy_id IS NOT NULL AND t.active_deploy_id IS NOT NULL THEN 'both'
+			WHEN f.active_deploy_id IS NOT NULL THEN 'from' WHEN t.active_deploy_id IS NOT NULL THEN 'to' ELSE '' END,
+		m.from_ref, m.to_ref, COALESCE(m.from_server, 'local'), COALESCE(m.to_server, 'local'), m.state, m.step,
+		COALESCE(m.reason_code, ''), COALESCE(m.reason, ''), m.created_at, COALESCE(m.stopped_at, ''), COALESCE(m.up_at, ''), COALESCE(m.raw_bytes, 0),
+		(SELECT json_group_array(value) FROM json_each(m.choices_json, '$.domains') WHERE m.state IN ('switched', 'returned')
+			AND value NOT IN (SELECT value FROM json_each(m.choices_json, '$.left')))
+		FROM app_moves m LEFT JOIN services f ON f.id = m.from_service_id LEFT JOIN projects fp ON fp.id = f.project_id
+		LEFT JOIN services t ON t.id = m.to_service_id LEFT JOIN projects tp ON tp.id = t.project_id ORDER BY m.id DESC LIMIT 50`)
 	if err != nil {
 		return out, err
 	}
@@ -615,7 +686,8 @@ func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None)
 	for rows.Next() {
 		var m AppMove
 		var waiting string
-		if err := rows.Scan(&m.ID, &m.Mode, &m.From, &m.To, &m.FromServer, &m.ToServer, &m.State, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes, &waiting); err != nil {
+		if err := rows.Scan(&m.ID, &m.Mode, &m.From, &m.To, &m.FromID, &m.ToID, &m.Live, &m.FromWas, &m.ToWas, &m.FromServer, &m.ToServer,
+			&m.State, &m.Step, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes, &waiting); err != nil {
 			return out, err
 		}
 		if err := json.Unmarshal([]byte(waiting), &m.Waiting); err != nil {
