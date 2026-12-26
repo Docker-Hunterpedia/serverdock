@@ -668,6 +668,11 @@ func handOver(ctx context.Context, tx *sql.Tx, from, to int64) error {
 		// The addresses GitHub, GitLab and CI know: nothing has to change there.
 		{`UPDATE webhooks SET service_id = ? WHERE service_id = ?`, []any{to, from}},
 		{`UPDATE image_hooks SET service_id = ? WHERE service_id = ?`, []any{to, from}},
+		// The note of a push that was refused meanwhile: it is missed by the app that runs now.
+		{`UPDATE services SET (refused_push_at, refused_push_commit, refused_push_reason) =
+			(SELECT o.refused_push_at, o.refused_push_commit, o.refused_push_reason FROM services o WHERE o.id = ?1)
+			WHERE id = ?2 AND EXISTS (SELECT 1 FROM services o WHERE o.id = ?1 AND o.refused_push_at IS NOT NULL)`, []any{from, to}},
+		{`UPDATE services SET refused_push_at = NULL, refused_push_commit = NULL, refused_push_reason = NULL WHERE id = ?`, []any{from}},
 		{`UPDATE OR IGNORE volume_schedules SET service_id = ? WHERE service_id = ? AND schedule_cron IS NOT NULL`, []any{to, from}},
 	} {
 		if _, err := tx.ExecContext(ctx, q.sql, q.args...); err != nil {
