@@ -137,5 +137,6 @@ func (ss *ServerSync) syncAfterCutStop(ctx context.Context, s *hub.Session) {
 	}
 	if err := ss.Run(ctx, s); err != nil && !errors.Is(err, ErrSyncRunning) && ctx.Err() == nil {
 		ss.cfg.Log.Warn("a server could not be looked at again after a cut-off copy", "server", s.ID, "err", agent.CleanText(err.Error(), 200))
+		ss.Unsettled(s.ID)
 	}
 }

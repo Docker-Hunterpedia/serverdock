@@ -363,7 +363,9 @@ func (rn *run) revert(f *failure) *failure {
 	f.appSafe = rn.appSafe(nil)
 	if rn.gap {
 		f.msg += "; the maintenance page is back"
-	} else if rn.snap.Move != 0 && !rn.moveBack {
+	} else if rn.snap.Move != 0 && rn.moveBack {
+		f.msg += "; the app stays on the server it was moved to"
+	} else if rn.snap.Move != 0 {
 		f.msg += "; the original app is kept" // the new app of a move or a copy never had a version
 	} else if rn.svc.hasActive {
 		f.msg += "; the previous version keeps serving"

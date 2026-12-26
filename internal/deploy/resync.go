@@ -106,7 +106,7 @@ func (rc *Reconciler) cleanSpares(p *pass, ids []int64) {
 	// and another server's row would be forgotten on this one's word.
 	clean := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool { return p.svcs[id] == nil || p.unrecorded[id] })
 	if err := CleanSpares(p.ctx, rc.cfg.DB, rc.cfg.Ops, rc.cfg.Instance, clean, mounted, rc.cfg.Log); err != nil {
-		rc.undone = true
+		rc.leftOpen("cleaning up after failed restores")
 		rc.cfg.Log.Warn("the volumes of failed restores could not be cleaned up", "err", agent.CleanText(err.Error(), 200))
 	}
 }
@@ -372,7 +372,7 @@ func (rc *Reconciler) serviceResync(ctx context.Context, service int64) error {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		default:
-			rc.undone = true
+			rc.leftOpen("applying the app routes")
 			rc.cfg.Log.Warn("the app routes could not be applied after a service resync; nothing is removed or started yet", "service", service, "err", err.Error())
 		}
 	} else {
@@ -494,6 +494,11 @@ func (p *pass) finishLocked(sv *rsvc) {
 		// A job is running in the database although its lock was free (it was picked
 		// and has not taken the lock yet): only older attempts are orphans, and nothing is started.
 		p.orphans(sv, mine, &busy)
+		// An enrolled server's job is settled by the job itself, while its row still says
+		// running: nothing else would look there again.
+		if rc.cfg.Server != "" && (p.startPending(sv, mine) || slices.ContainsFunc(mine, func(it *rcItem) bool { return !it.gone && it.deploy != sv.active })) {
+			rc.leftOpen("settling an app whose job is just ending")
+		}
 		return
 	}
 	if !p.orphans(sv, mine, nil) {
@@ -644,7 +649,7 @@ func (p *pass) confirmRoutes(sv *rsvc) bool {
 	if err == nil || errors.Is(err, ErrRoutesNotReady) {
 		return true
 	}
-	rc.undone = true
+	rc.leftOpen("applying the app routes")
 	rc.cfg.Log.Warn("the proxy did not confirm the routes, so no container is removed yet", "service", sv.id, "err", err.Error())
 	return false
 }
@@ -679,7 +684,7 @@ func (p *pass) remove(it *rcItem, grace int) bool {
 	raw, _ := json.Marshal(RemoveContainerIn{Container: it.listed.ID, Service: it.svc, Deploy: it.deploy, Grace: grace})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionRemoveContainer, raw, actions.Options{}); err != nil {
 		p.noteErr(it.svc, err)
-		p.rc.undone = true
+		p.rc.leftOpen("removing an old container")
 		p.rc.cfg.Log.Warn("an orphan container could not be removed; the next resync tries again", "service", it.svc, "deploy", it.deploy, "err", agent.CleanText(err.Error(), 200))
 		return false
 	}
@@ -839,7 +844,11 @@ func (rc *Reconciler) helperWent(service int64) {
 }
 
 func (rc *Reconciler) routeAfterStart(ctx context.Context, c Container) {
-	rc.routeErr(rc.cfg.Routes.SetContainer(ctx, c))
+	err := rc.cfg.Routes.SetContainer(ctx, c)
+	if err != nil && !errors.Is(err, ErrRoutesNotReady) {
+		rc.leftOpen("applying the app routes")
+	}
+	rc.routeErr(err)
 }
 
 // start runs reconciler.finish_deploy for the service's active deploy. blocked: nothing
@@ -847,7 +856,7 @@ func (rc *Reconciler) routeAfterStart(ctx context.Context, c Container) {
 func (p *pass) start(sv *rsvc) (ok, blocked bool) {
 	// Nothing is started beside a database helper that may have the data open (plan 0042).
 	if err := p.rc.cfg.Hooks.helpersGone(p.ctx, sv.id); err != nil {
-		p.rc.undone = true
+		p.rc.leftOpen("stopping an upgrade's helper")
 		p.rc.cfg.Log.Warn("an upgrade's helper could not be stopped; the service is not started", "service", sv.id, "err", agent.CleanText(err.Error(), 160))
 		if err := p.rc.cfg.DB.WriteTx(p.ctx, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(p.ctx, `UPDATE services SET needs_attention = ? WHERE id = ? AND (needs_attention IS NULL OR needs_attention = ?)`,
@@ -864,7 +873,7 @@ func (p *pass) start(sv *rsvc) (ok, blocked bool) {
 	raw, _ := json.Marshal(FinishDeployIn{Service: sv.id, Deploy: sv.active})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionFinishDeploy, raw, actions.Options{}); err != nil {
 		p.noteErr(sv.id, err)
-		p.rc.undone = true
+		p.rc.leftOpen("starting a stopped app")
 		p.rc.cfg.Log.Warn("a stopped container could not be started; the next resync tries again", "service", sv.id, "err", agent.CleanText(err.Error(), 200))
 		return false, false
 	}
@@ -1000,6 +1009,13 @@ func (rc *Reconciler) serverSync(ctx context.Context, readOnly bool) (applied bo
 		}
 		p.settle(id)
 	}
+	// A job that settled its service since the list was read knows more than the list: the
+	// load keeps its entries, and it is settled once more below.
+	if rc.ended != nil {
+		for id := range rc.ended() {
+			p.skipped[id] = true
+		}
+	}
 	all := p.containers(0)
 	if rc.cfg.Proxy {
 		err = rc.cfg.Routes.Load(ctx, all, false, p.skipped)
@@ -1017,6 +1033,13 @@ func (rc *Reconciler) serverSync(ctx context.Context, readOnly bool) (applied bo
 		return false, nil
 	}
 	p.applied = true
+	if rc.ended != nil {
+		for id := range rc.ended() {
+			if err := rc.serviceResync(ctx, id); err != nil {
+				return false, err
+			}
+		}
+	}
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			return false, ctx.Err()

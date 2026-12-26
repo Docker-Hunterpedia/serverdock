@@ -236,10 +236,22 @@ func (ss *ServerSync) AfterJob(ctx context.Context, server string, service int64
 	defer cancel()
 	s, ok := ss.cfg.Resolver.CurrentSynced(ctx, RemoteServer(server))
 	if !ok {
+		// A sync that is running may have passed this service while the job held it.
+		if _, up := ss.cfg.Resolver.cfg.Hub.Get(server); up {
+			ss.Unsettled(server)
+		}
 		return
 	}
+	// Said before and after: a sync may begin, and read the containers, while this runs.
+	note := func() {
+		if s.Syncing() {
+			ss.Bundle(server).noteEnded(service)
+		}
+	}
+	note()
 	lease, err := ss.cfg.Resolver.ForSync(s) // not For: the lease is the current synced session's, with no second wait
 	if err != nil {
+		ss.Unsettled(server)
 		return
 	}
 	defer lease.Release()
@@ -251,10 +263,11 @@ func (ss *ServerSync) AfterJob(ctx context.Context, server string, service int64
 	}
 	rc := ss.reconciler(server, f.Instance, lease.Ops, b, f.HasCap(agent.CapProxy))
 	err = rc.serviceResync(ctx, service)
+	note()
 	if err != nil && ctx.Err() == nil {
 		ss.cfg.Log.Warn("a server's service could not be settled after a job", "server", server, "service", service, "err", agent.CleanText(err.Error(), 200))
 	}
-	if err != nil || rc.undone {
+	if err != nil || rc.undone != "" {
 		ss.Unsettled(server)
 	}
 	// A renewal that was due and skipped today (the server was busy) is tried once now, with the
