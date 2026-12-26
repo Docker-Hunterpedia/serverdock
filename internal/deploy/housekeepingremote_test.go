@@ -31,9 +31,10 @@ type farHK struct {
 	noImages bool
 	refuse   string
 	// blind fails every image_inspect for another reason than "not there"; onInspect runs
-	// before an image_inspect is answered.
+	// before an image_inspect is answered, onDisk before the disk use is.
 	blind     bool
 	onInspect func()
+	onDisk    func()
 }
 
 var (
@@ -91,6 +92,9 @@ func newFarHK(t *testing.T) *farHK {
 			return agentops.Empty{}, nil
 		},
 		agent.OpDiskUsage: func(context.Context, json.RawMessage, *agent.Out) (any, error) {
+			if f.onDisk != nil {
+				f.onDisk()
+			}
 			return agentops.DiskUsageResult{LayersSize: 500}, nil
 		},
 	})
@@ -232,7 +236,7 @@ func TestCleanupRepairsAnEnrolledServersRecords(t *testing.T) {
 	}
 	f.gone = []string{hand}
 	out, err := f.hk.run(context.Background(), "box")
-	if err != nil || !strings.Contains(out.Summary, "1 image no longer on this server recorded") {
+	if err != nil || !strings.Contains(out.Summary, "1 image no longer on box recorded") {
 		t.Fatalf("%+v %v", out, err)
 	}
 	var marked []int
@@ -455,7 +459,7 @@ func TestAnInspectThatFailsMarksNothing(t *testing.T) {
 		VALUES (960, 9, 160, 'deploy', '{}', 'failed', 'user', '1', '2026-12-10T12:00:00.000Z', ?, 'box')`, hidden)
 	f.blind = true
 	out, err := f.hk.run(context.Background(), "box")
-	if err != nil || strings.Contains(out.Summary, "no longer on this server") {
+	if err != nil || strings.Contains(out.Summary, "no longer on box") {
 		t.Fatalf("%+v %v", out, err)
 	}
 }
@@ -502,6 +506,27 @@ func TestAServerThatGoesAwayInTheMiddleOfACleanup(t *testing.T) {
 	}
 }
 
+// A name that is no connected server leaves nothing behind: each gate is kept until a
+// restart, and a write token can ask for any name (security review of 46-C, A1).
+func TestMadeUpServerNamesKeepNoGate(t *testing.T) {
+	f := newFarHK(t)
+	f.hk.Gate = &DFGate{}
+	for i := range 200 {
+		if _, err := f.hk.serverDisk(context.Background(), "made-up-"+strconv.Itoa(i)); err == nil {
+			t.Fatal("a name that is no server was answered")
+		}
+	}
+	if n := len(f.hk.Gate.servers); n != 0 {
+		t.Errorf("%d gates kept", n)
+	}
+	if _, err := f.hk.serverDisk(context.Background(), "box"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.hk.Gate.servers); n != 1 {
+		t.Errorf("%d gates for one server", n)
+	}
+}
+
 // A deploy that is queued while the server is being asked stops the mark: the busy check and
 // the mark are one transaction.
 func TestAJobThatStartsBetweenTheInspectAndTheMarkStopsTheRepair(t *testing.T) {
@@ -526,23 +551,46 @@ func TestAJobThatStartsBetweenTheInspectAndTheMarkStopsTheRepair(t *testing.T) {
 	}
 }
 
-// A name that is no connected server leaves nothing behind: each gate is kept until a
-// restart, and a write token can ask for any name (security review of 46-C, A1).
-func TestMadeUpServerNamesKeepNoGate(t *testing.T) {
+// A read of a server's disk that began before something was removed there is not kept.
+func TestADiskReadFromBeforeARemovalIsNotKept(t *testing.T) {
 	f := newFarHK(t)
-	f.hk.Gate = &DFGate{}
-	for i := range 200 {
-		if _, err := f.hk.serverDisk(context.Background(), "made-up-"+strconv.Itoa(i)); err == nil {
-			t.Fatal("a name that is no server was answered")
-		}
-	}
-	if n := len(f.hk.Gate.servers); n != 0 {
-		t.Errorf("%d gates kept", n)
-	}
-	if _, err := f.hk.serverDisk(context.Background(), "box"); err != nil {
+	now := time.Date(2026, 12, 11, 0, 0, 0, 0, time.UTC)
+	f.hk.Now = func() time.Time { return now }
+	f.onDisk = func() { f.hk.DropServerDisk("BOX") }
+	first, err := f.hk.serverDisk(context.Background(), "box")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(f.hk.Gate.servers); n != 1 {
-		t.Errorf("%d gates for one server", n)
+	f.onDisk = nil
+	now = now.Add(time.Second)
+	second, err := f.hk.serverDisk(context.Background(), "box")
+	if err != nil || second.SampledAt.Equal(first.SampledAt) {
+		t.Fatalf("an answer from before the removal was kept: %v %v", second.SampledAt, err)
+	}
+}
+
+// A run that was stopped remembers the server it reached, and the next one starts after it.
+func TestTheDailyRunRemembersTheLastServerItReached(t *testing.T) {
+	f := newFarHK(t)
+	mustExec(t, f.st, `INSERT INTO servers(name, state, created_at, updated_at) VALUES ('web2', 'pending', 'x', 'x')`)
+	mustExec(t, f.st, `UPDATE servers SET state = 'enrolled', cert_serial = '2', cert_sha256 = printf('%064d', 1) WHERE name = 'web2'`)
+	ctx, stop := context.WithCancel(context.Background())
+	f.hk.Run = invokeFunc(func(context.Context, string, json.RawMessage) (actions.Result, error) {
+		stop() // the run's time ends while box is cleaned
+		return actions.Result{Out: CleanupOut{}}, nil
+	})
+	f.hk.cleanupServers(ctx)
+	f.hk.mu.Lock()
+	f.hk.parts = nil
+	f.hk.mu.Unlock()
+	f.hk.Run = invokeFunc(func(context.Context, string, json.RawMessage) (actions.Result, error) {
+		return actions.Result{}, errors.New("boom")
+	})
+	f.hk.cleanupServers(context.Background())
+	f.hk.mu.Lock()
+	said := strings.Join(f.hk.parts, " ")
+	f.hk.mu.Unlock()
+	if web2, box := strings.Index(said, "web2:"), strings.Index(said, "box "); web2 < 0 || box < 0 || web2 > box {
+		t.Fatalf("%q", said)
 	}
 }
