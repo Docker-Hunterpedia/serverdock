@@ -303,6 +303,9 @@ func (d *svcDeps) moveBuilt(ctx context.Context, tx *sql.Tx, next jobs.BuildNext
 	snap.ImageID, snap.Commit, snap.Move = built.ImageID, built.Commit, next.ID
 	// As an ordinary deploy of a build takes its serverdock.toml and folder (queueBuilt).
 	if built.Config != 0 && f.configOn(false) {
+		if err := d.builtFileHolds(ctx, tx, next.ID, built.Service, built.Config); err != nil {
+			return err
+		}
 		if err := d.applyFile(ctx, built.Service, built.Config, &snap, f, false); err != nil {
 			return err
 		}

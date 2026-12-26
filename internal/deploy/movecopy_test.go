@@ -12,6 +12,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 )
 
 // The new app is the old one: who may sign in, what is blocked, the protection's settings,
@@ -125,6 +126,9 @@ func newCopying(t *testing.T, set ...string) *copying {
 	return &copying{moveRig: m, d: DataDeploy{Job: out.Job, Service: newID, Snapshot: snap, on: other}, c: c, src: src, move: out.Move}
 }
 
+// measured is what the job read of the volume's size before anything stopped.
+func (c *copying) measured() map[string]int64 { return map[string]int64{"data": 5} }
+
 func (c *copying) page() bool {
 	o, ok := c.routes.overrideOf(c.old)
 	return ok && o.Kind == OverrideMaintenance
@@ -137,7 +141,7 @@ func TestMoveShowsTheMaintenancePageWhileItCopies(t *testing.T) {
 	var during bool
 	var grace int
 	c.ops.stopGraceFn = func(g int) { during, grace = c.page(), g }
-	release, err := c.runner.moveTransfer(context.Background(), c.d)
+	release, err := c.runner.moveTransfer(context.Background(), c.d, c.measured())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +158,7 @@ func TestMoveShowsTheMaintenancePageWhileItCopies(t *testing.T) {
 func TestMoveWhoseStopFailsCopiesNothing(t *testing.T) {
 	c := newCopying(t)
 	c.ops.stopErrFn = func(string) error { return errors.New("no") }
-	release, err := c.runner.moveTransfer(context.Background(), c.d)
+	release, err := c.runner.moveTransfer(context.Background(), c.d, c.measured())
 	release()
 	if err == nil || !strings.Contains(err.Error(), "the old app could not be stopped") {
 		t.Fatal(err)
@@ -185,7 +189,7 @@ func TestMoveHoldsTheAppsRunsAndWaitsForOne(t *testing.T) {
 	mustExec(t, c.st, `INSERT INTO task_runs(service_id, kind, state, started_at, command_json) VALUES (?, 'run', 'running', 1, '["true"]')`, c.old)
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	release, err := c.runner.moveTransfer(ctx, c.d)
+	release, err := c.runner.moveTransfer(ctx, c.d, c.measured())
 	release()
 	if err == nil || !c.c.running || c.page() {
 		t.Fatal("it went on beside a running command", err)
@@ -195,7 +199,7 @@ func TestMoveHoldsTheAppsRunsAndWaitsForOne(t *testing.T) {
 	}
 	log = nil
 	mustExec(t, c.st, `UPDATE task_runs SET state = 'succeeded', finished_at = 2`)
-	release, err = c.runner.moveTransfer(context.Background(), c.d)
+	release, err = c.runner.moveTransfer(context.Background(), c.d, c.measured())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +216,7 @@ func TestMoveHoldsTheAppsRunsAndWaitsForOne(t *testing.T) {
 func TestMoveBoundsTheOutage(t *testing.T) {
 	c := newCopying(t)
 	mustExec(t, c.st, `UPDATE app_moves SET max_hold_min = 2`)
-	release, err := c.runner.moveTransfer(context.Background(), c.d)
+	release, err := c.runner.moveTransfer(context.Background(), c.d, c.measured())
 	release()
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +253,7 @@ func TestCopyVolumeComparesWhatArrived(t *testing.T) {
 	} {
 		src := &moveOpsFake{fakeOps: newFakeOps(), vols: map[string][]byte{"a": volumeTar()}}
 		dst := &moveOpsFake{fakeOps: newFakeOps(), vols: map[string][]byte{}}
-		n, _, err := copyVolume(context.Background(), src, lies{dst, change}, agentops.VolumeOutArgs{Volume: "a"}, agentops.VolumeInArgs{Volume: "b"})
+		n, _, _, err := copyVolume(context.Background(), src, lies{dst, change}, agentops.VolumeOutArgs{Volume: "a"}, agentops.VolumeInArgs{Volume: "b"})
 		if name == "" {
 			if err != nil || n != 5 {
 				t.Fatal(n, err)
@@ -328,9 +332,8 @@ func TestJudgeBackRefuses(t *testing.T) {
 			`INSERT INTO image_hooks(public_id, service_id, secret, created_at) VALUES ('aaaaaaaaaaaaaaaaaaaaaaaa', ?1, x'00', 'x')`,
 			`INSERT INTO image_hooks(public_id, service_id, secret, created_at) VALUES ('bbbbbbbbbbbbbbbbbbbbbbbb', ?2, x'00', 'x')`,
 		}, "each have an address for CI"},
-		"a domain of the moved app": {[]string{`INSERT INTO domains(name, kind, service_id, created_at) VALUES ('a.example.com', 'app', ?2, 'x')`}, "remove the domains of the moved app"},
-		"a job of the old app":      {[]string{`UPDATE jobs SET state = 'queued', lock_key = 'service:' || ?1`}, "a job of one of the two apps"},
-		"a job of the moved app":    {[]string{`UPDATE jobs SET state = 'running', lock_key = 'service:' || ?2`}, "a job of one of the two apps"},
+		"a job of the old app":   {[]string{`UPDATE jobs SET state = 'queued', lock_key = 'service:' || ?1`}, "a job of one of the two apps"},
+		"a job of the moved app": {[]string{`UPDATE jobs SET state = 'running', lock_key = 'service:' || ?2`}, "a job of one of the two apps"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMoveRig(t)
@@ -351,5 +354,25 @@ func TestJudgeBackRefuses(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// A domain of the moved app is no reason by itself: it goes back with the app. A name that
+// cannot be moved is refused by name.
+func TestGoBackJudgesTheDomainsOfTheMovedApp(t *testing.T) {
+	const domain = "a.example.com"
+	for set, want := range map[string]string{"": "", "via = '" + proxyspec.ViaMoving + "', via_to = 'tunnel'": "it is changing between tunnel and direct"} {
+		m := newMoveRig(t)
+		newID := m.switched(t)
+		m.domain(t, domain, newID, set)
+		out, err := m.invoke(adminActor(), "moves.back_plan", map[string]any{"service": "p-2/web"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := out.(GoBackPlanOut)
+		blocks := strings.Join(plan.Blocks, "; ")
+		if want == "" && (blocks != "" || len(plan.Domains) != 1 || plan.Domains[0].Name != domain) || !strings.Contains(blocks, want) {
+			t.Error(set, blocks, plan.Domains)
+		}
 	}
 }

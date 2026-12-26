@@ -557,6 +557,14 @@ func (d *svcDeps) copyContents(ctx context.Context, tx *sql.Tx, out *MovePlanOut
 		if err := d.copyFile(ctx, tx, out, s, vars, swaps); err != nil {
 			return err
 		}
+	} else if s.commit != "" {
+		var reads bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM git_sources WHERE service_id = ? AND config_path IS NOT NULL)`, s.app).Scan(&reads); err != nil {
+			return err
+		}
+		if reads {
+			out.Goes = append(out.Goes, "serverdock.toml of the new build, if the repository has one, with the values it sets")
+		}
 	}
 	out.Variables, out.Secrets, out.Files = len(vars), 0, len(files)
 	for _, v := range vars {
@@ -603,18 +611,8 @@ func (d *svcDeps) copyFile(ctx context.Context, tx *sql.Tx, out *MovePlanOut, s 
 	if err != nil {
 		return actions.Conflict("%v", err)
 	}
-	var holding []string
-	for name, value := range file.Env {
-		if len(holders(value, swaps)) > 0 {
-			holding = append(holding, name)
-		}
-	}
-	slices.Sort(holding)
-	switch {
-	case len(holding) > 0:
-		out.Blocks = append(out.Blocks, fmt.Sprintf("serverdock.toml sets %s with a database password, and the file goes along: copy with the secrets, or take the password out of the file", strings.Join(holding, ", ")))
-	case len(holders(string(data), swaps)) > 0:
-		out.Blocks = append(out.Blocks, "serverdock.toml holds a database password, and the file goes along: copy with the secrets, or take the password out of the file")
+	if why := fileHolds(file, data, swaps); why != "" {
+		out.Blocks = append(out.Blocks, why)
 	}
 	have := map[string]bool{}
 	for _, v := range vars {
@@ -628,6 +626,54 @@ func (d *svcDeps) copyFile(ctx context.Context, tx *sql.Tx, out *MovePlanOut, s 
 	}
 	if len(missing) > 0 {
 		out.Blocks = append(out.Blocks, fmt.Sprintf("serverdock.toml requires %s, which stays behind: copy with the secrets", strings.Join(missing, ", ")))
+	}
+	return nil
+}
+
+// fileHolds says that a serverdock.toml that goes along holds a database password, or "".
+func fileHolds(file appconfig.File, data []byte, swaps []swap) string {
+	var holding []string
+	for name, value := range file.Env {
+		if len(holders(value, swaps)) > 0 {
+			holding = append(holding, name)
+		}
+	}
+	slices.Sort(holding)
+	switch {
+	case len(holding) > 0:
+		return fmt.Sprintf("serverdock.toml sets %s with a database password, and the file goes along: copy with the secrets, or take the password out of the file", strings.Join(holding, ", "))
+	case len(holders(string(data), swaps)) > 0:
+		return "serverdock.toml holds a database password, and the file goes along: copy with the secrets, or take the password out of the file"
+	}
+	return ""
+}
+
+// builtFileHolds is fileHolds for the file of a copy's new build: it can be another one than
+// that of the version that runs, which the plan looked at.
+func (d *svcDeps) builtFileHolds(ctx context.Context, tx *sql.Tx, move, service, config int64) error {
+	var project int64
+	err := tx.QueryRowContext(ctx, `SELECT p.id FROM app_moves m JOIN projects p ON p.id = json_extract(m.choices_json, '$.from_project')
+		WHERE m.id = ? AND m.mode = 'copy' AND json_extract(m.choices_json, '$.secrets') = ?`, move, CloneSecretNames).Scan(&project)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, swaps, err := d.cloneSources(ctx, tx, project, "the original")
+	if err != nil {
+		return err
+	}
+	data, err := openConfig(ctx, tx, d.Box, service, config)
+	if err != nil {
+		return err
+	}
+	file, err := appconfig.Read(data, appconfig.Options{Stored: true})
+	if err != nil {
+		return actions.Conflict("%v", err)
+	}
+	if why := fileHolds(file, data, swaps); why != "" {
+		return actions.Conflict("%s", why)
 	}
 	return nil
 }
