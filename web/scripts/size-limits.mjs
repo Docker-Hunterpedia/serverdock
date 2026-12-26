@@ -69,7 +69,9 @@
 // Set to 549.5 KB with 45-C4 and the screens of 45-F in one build: measured 544.9 KB, the ceiling is that plus 4.6 KB (a multiple of 500), never above
 // 620 KB (ADR 0042 point 1; maintainer approved size raises for Phase 2 on 2026-12-23).
 // Block 3 merged: 557.9 KB measured, so 562.5 KB (the measured total plus at most 5 KB, ADR 0042 point 1).
-export const BUDGET = 562_500;
+// Raised to 572.5 KB with 46-C and 46-F (2026-12-26; JS_TRACKS.connectedServers): measured 567.7 KB in all, 9.2 KB over
+// the build before them. The ceiling is that plus 4.8 KB (ADR 0042 point 1).
+export const BUDGET = 572_500;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -273,7 +275,10 @@ export const JS_TRACKS = {
 	// Block 3 merged (2026-12-25): adoption and the previews, builder servers, Compose changes and Railpack in one build take
 	// 0.7 KB more than their tracks, measured 557.9 KB in all, first load 45.6 KB. With 45-B's read of a preview's Compose
 	// file: +0.5 KB (558.4 KB).
-	mergedBlock3: 1_300
+	mergedBlock3: 1_300,
+	// Plan 0046 C and F (the Docker page and housekeeping of a connected server, the own-authority certificate of a domain,
+	// what a restore or a move holds back): measured 567.7 KB in all, 9.2 KB more; lazy route chunks, first load 45.6 KB.
+	connectedServers: 9_300
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

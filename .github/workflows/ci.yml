@@ -1194,9 +1194,9 @@ jobs:
   # the maintainer requires; this one is NEVER required. `continue-on-error` keeps a red RC
   # from failing the workflow run: at each release the maintainer reads this job's summary,
   # and the RC must be green or have a written note naming the Docker bug (CONTRIBUTING.md,
-  # "Release checklist"). It runs on the nightly schedule, on release branches (a push to
-  # release/** or a PR into one), and on PRs that change internal/agent/dockerapi,
-  # internal/agentops or this workflow (.github/scripts/docker-rc-needed.sh decides).
+  # "Release checklist"). It runs on the nightly schedule, on a push to release/** and when asked
+  # for (a manual run, or the label ci:full), never for a pull request by its changes
+  # (.github/scripts/docker-rc-needed.sh decides).
   # KEEP THE STEPS FROM "start a local registry" ON IN STEP WITH `integration` ABOVE (the M10b steps too).
   # One exception (plan 0046 E6): "the certificate renewal and re-key tests" and the upload of its log run
   # in `integration` only; they test ServerDock's own programs, not the Docker Engine.
