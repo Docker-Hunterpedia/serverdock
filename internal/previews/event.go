@@ -150,7 +150,7 @@ func (d Deps) event(ctx context.Context, in webhook.PullInput) (EventOut, error)
 			return err
 		}
 		if held+len(in.Deliveries) > webhook.PullQuota {
-			return actions.Unavailable("too many pull request events; try again later")
+			return actions.RateLimited("too many pull request events; try again later")
 		}
 		for _, delivery := range in.Deliveries {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO webhook_deliveries(source, delivery, expires_at) VALUES (?, ?, ?)

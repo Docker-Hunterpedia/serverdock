@@ -68,10 +68,13 @@ Each commit of a preview gets one commit status, named "ServerDock preview": pen
 
 ## Previews from a Compose file
 
-With a Compose path in the preview settings, each preview is made from the file at the pull request's commit. The preview variables are the only values the file is filled with, and they go over what the file sets for the same service.
+With a Compose path in the preview settings, each preview is made from the file at the pull request's commit. The preview variables are the only values the file is filled with, and they go over what the file sets for the same service. A name that two services give different values has no value in the file. The page names the variables without a value, never a value. On an own branch the file can put any preview variable, secret ones included, into any service it lists, also one it adds with an image of another source: whoever can push a branch can read them.
 
 - The project's databases stay ServerDock databases, whatever the file says about a service of the same name.
 - `build:` with `context` and `dockerfile` is accepted for a service that the project builds from this repository. Both must be inside the repository.
+- A service starts after those it names in `depends_on` run, and not at all when one of them fails.
+- `no-new-privileges` is on when the file or the project's service has it.
+- A command, user or other run option that was set in the panel is not kept for a service the file lists: the file says how it runs, as with Compose.
 - Published ports are left out. Folders, paths of the server and `env_file` are refused.
 - A preview has at most two services more than the project; a fork's preview none. The services no longer in the file count: when a renamed one does not fit, remove the preview, then press Rebuild.
 - A service of the project that the file does not list is made as without a file. Once it has run, or when the project does not have it, a service that is no longer listed stays as it is and is named on the page; it goes with the preview.

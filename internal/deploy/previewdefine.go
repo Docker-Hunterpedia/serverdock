@@ -112,7 +112,15 @@ func (k *PreviewKit) Define(ctx context.Context, tx *sql.Tx, project, base int64
 	var basePort, memory, cpus sql.NullInt64
 	health := sql.NullString{String: set.health.Kind, Valid: true}
 	var healthPath sql.NullString
+	// The protection is on when the project has it or the file asks for it: a file from a
+	// pull request does not switch it off.
+	noNewPrivileges := in.NoNewPrivileges
 	if base != 0 {
+		var has bool
+		if err := tx.QueryRowContext(ctx, `SELECT no_new_privileges FROM services WHERE id = ?`, base).Scan(&has); err != nil {
+			return 0, err
+		}
+		noNewPrivileges = noNewPrivileges || has
 		if err := tx.QueryRowContext(ctx, `SELECT container_port, memory_mb, cpus_milli, health_kind, health_path FROM services WHERE id = ?`, base).
 			Scan(&basePort, &memory, &cpus, &health, &healthPath); err != nil {
 			return 0, err
@@ -155,7 +163,7 @@ func (k *PreviewKit) Define(ctx context.Context, tx *sql.Tx, project, base int64
 	if _, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = CASE WHEN ?2 = ?3 AND substr(image_ref, 1, length(?4)) = ?4 THEN image_ref ELSE ?2 END,
 		container_port = ?5, health_kind = ?6, health_path = ?7, memory_mb = ?8, cpus_milli = ?9, command_json = ?10, run_json = ?11, stop_grace_s = ?12,
 		no_new_privileges = ?13, static_json = NULL, processes_json = NULL, updated_at = ?14 WHERE id = ?1`,
-		id, image, placeholderImage, build.ImageHost+"/", port, health.String, healthPath, memory, cpus, command, run, grace, in.NoNewPrivileges, now); err != nil {
+		id, image, placeholderImage, build.ImageHost+"/", port, health.String, healthPath, memory, cpus, command, run, grace, noNewPrivileges, now); err != nil {
 		return 0, err
 	}
 	if err := defineSource(ctx, tx, id, base, in); err != nil {

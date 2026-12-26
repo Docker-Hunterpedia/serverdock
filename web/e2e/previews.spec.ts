@@ -351,6 +351,9 @@ test('[mocked previews] the Compose changes in the approval dialog, before the c
 	const dialog = page.getByRole('dialog', { name: 'Approve this commit' });
 	await expect(dialog).toBeVisible();
 	expect(asked).toEqual([]);
+	// The commands are the stranger's with a Compose file, not the project's.
+	await expect(dialog).toContainText('the images and commands of its services, which the Compose file at this commit sets');
+	await expect(dialog).not.toContainText('copied from the project');
 	await dialog.getByText('What changes in the Compose file', { exact: true }).click();
 	await expect(dialog.getByTestId('compose-diff')).toContainText('New access to the server');
 	await expect(dialog).toContainText('These changes are of commit 9f8e7d6, not of the commit you are approving.');

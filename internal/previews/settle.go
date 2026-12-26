@@ -2,6 +2,7 @@
 package previews
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
+	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -137,6 +139,7 @@ type settling struct {
 	seed                        []string
 	loginUser, loginHash        string
 	enabler, approver           bool
+	fileRefused                 bool // the reader refused the kept file
 }
 
 // Settle brings the preview with this id in step with its row: it compares the row, the
@@ -263,6 +266,9 @@ func (s *settling) set(state, reason string) error {
 // codeStepFailed marks a reason that names only a service and the step of it that failed:
 // the one reason that may leave this server, in a commit status (status.go).
 const codeStepFailed = "step_failed"
+
+// codeFileRefused marks a preview whose Compose file the reader refused.
+const codeFileRefused = "file_refused"
 
 // setCode is set with the reason's code. A removal's code says why it was asked for, and
 // stays.
@@ -511,6 +517,11 @@ func (s *settling) apply(want string) (bool, error) {
 		}
 		return false, s.set("failed", reason)
 	}
+	// The file of this commit was refused: it is not parsed again until a push, a Rebuild or
+	// another path.
+	if s.compose != "" && s.readSHA == want && s.state == "failed" && s.reasonCode == codeFileRefused {
+		return false, nil
+	}
 	if s.compose != "" && s.readSHA != want {
 		return false, s.step(jobs.KindPreviewRead, want, "reading the Compose file")
 	}
@@ -519,6 +530,9 @@ func (s *settling) apply(want string) (bool, error) {
 		return false, err
 	}
 	if reason != "" {
+		if s.fileRefused {
+			return false, s.setCode("failed", reason, codeFileRefused)
+		}
 		return false, s.set("failed", reason)
 	}
 	return true, nil
@@ -904,16 +918,37 @@ func (s *settling) deploy(want string) error {
 	ran := slices.ContainsFunc(services, func(x service) bool { return x.engine == "" && x.ran })
 	databasesLive := true
 	note := ""
-	var inFile []string
+	var inFile, notes []string
+	var deps map[string][]string // of the file: who waits for whom
 	if s.compose != "" {
-		if _, inFile, err = s.keptFile(want); err != nil {
+		var file []byte
+		var stack *compose.Stack
+		if file, inFile, err = s.keptFile(want); err == nil {
+			stack, notes, err = s.readApplied(file, services)
+		}
+		if err != nil {
 			if text, ok := refusal(err); ok {
 				return s.set("failed", text)
 			}
 			return err
 		}
+		// Databases first, then each after what it depends on (the reader's order).
+		deps = map[string][]string{}
+		at := map[string]int{}
+		for i, svc := range stack.Services {
+			deps[svc.Name], at[svc.Name] = svc.DependsOn, i
+		}
+		slices.SortStableFunc(services, func(a, b service) int {
+			if a.engine != "" || b.engine != "" {
+				return strings.Compare(b.engine, a.engine)
+			}
+			return cmp.Compare(at[a.name], at[b.name])
+		})
 	}
-	var left []string // apps of the preview that are left as they are
+	var left, dropped []string // apps left as they are: not the project's, and no longer in the file
+	up := map[string]bool{}    // live at this commit
+	broken := map[string]bool{}
+	var waits []string
 	for _, x := range services {
 		if x.engine == "" && !databasesLive {
 			waiting = true
@@ -947,12 +982,17 @@ func (s *settling) deploy(want string) error {
 			if err != nil {
 				return err
 			}
-			if !ours || s.compose != "" && x.ran {
+			switch {
+			case !ours:
 				left = append(left, x.name)
+				live = true
+			case s.compose != "" && x.ran:
+				dropped = append(dropped, x.name)
 				live = true
 			}
 		}
 		if live && !busy {
+			up[x.name] = true
 			continue
 		}
 		if x.engine != "" {
@@ -960,6 +1000,17 @@ func (s *settling) deploy(want string) error {
 		}
 		if busy {
 			waiting = true
+			continue
+		}
+		// Nothing is started before what it depends on runs, and not at all when that failed:
+		// the reason shown is that one's.
+		if i := slices.IndexFunc(deps[x.name], func(d string) bool { return !up[d] }); i >= 0 {
+			if d := deps[x.name][i]; broken[d] {
+				broken[x.name] = true
+			} else {
+				waiting = true
+				waits = append(waits, x.name+" waits for "+d)
+			}
 			continue
 		}
 		last, step, err := s.lastStep(x, want)
@@ -972,6 +1023,7 @@ func (s *settling) deploy(want string) error {
 		switch last {
 		case stepFailed, stepCut:
 			fail(x.name+": the "+step+" failed", codeStepFailed)
+			broken[x.name] = true
 			continue
 		}
 		reason, err := s.attempt(func() error { return s.queue(x, want, slices.Contains(inFile, x.name)) })
@@ -980,6 +1032,7 @@ func (s *settling) deploy(want string) error {
 		}
 		if reason != "" {
 			fail(x.name+": "+reason, "")
+			broken[x.name] = true
 			continue
 		}
 		waiting = true
@@ -988,16 +1041,18 @@ func (s *settling) deploy(want string) error {
 	case failed != "":
 		return s.setCode("failed", failed, code)
 	case waiting:
-		return s.show("creating", "")
+		return s.show("creating", strings.Join(waits, "; "))
 	}
 	if len(left) > 0 {
-		gone := strings.Join(left, ", ") + ": not in the project or its Compose file, and left as it is"
-		if note != "" {
-			gone += "; " + note
-		}
-		note = gone
+		notes = append(notes, strings.Join(left, ", ")+": not in the project or its Compose file, and left as it is")
 	}
-	return s.show("active", note)
+	if len(dropped) > 0 {
+		notes = append(notes, strings.Join(dropped, ", ")+": no longer in the Compose file, and left as it is")
+	}
+	if note != "" {
+		notes = append(notes, note)
+	}
+	return s.show("active", strings.Join(notes, "; "))
 }
 
 // lastStep is what the newest build or deploy of want came to for x, which is not live.
