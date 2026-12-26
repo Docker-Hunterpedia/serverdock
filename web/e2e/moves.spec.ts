@@ -157,7 +157,7 @@ test('a switched move says how long the app was down and what the old server kee
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/moves/7`);
 	const card = page.getByTestId('move-state');
-	await expect(card).toContainText('Moved. The app was switched to web-2. this server keeps its data, variables and files.', { ignoreCase: true });
+	await expect(card).toContainText('Moved. The app was switched to web-2. This server keeps its data, variables and files.');
 	await expect(card).toContainText('5 min 2 s');
 	await expect(card).toContainText('3.2 GB');
 	await expect(card.getByRole('link')).toHaveCount(0);
@@ -340,6 +340,7 @@ test('the list of moves names both apps as they are now and leads to each move',
 	await expect(list.getByRole('link', { name: 'Move #7: shop/api to shop-2/api (deleted)' })).toBeVisible();
 	await expect(list).toContainText('Not moved. this server to web-2');
 	await expect(list).toContainText('cancelled');
+	await expect(page.getByText(/Read at \d/)).toBeVisible();
 	await noSideways(page);
 	await expectNoAxeViolations(page, 'moves list');
 });
@@ -381,6 +382,8 @@ test('going back: what is left behind is read first, every tick and the typed na
 	await card.getByRole('checkbox', { name: 'Left behind: variables (b2).' }).check();
 	await confirm();
 	await expect(page.getByTestId('move-state')).toContainText('Going back.');
+	await expect(page.getByTestId('back-note')).toHaveText('The new app stays as it is.');
+	await expect(status(page)).toContainText('Going back was started. The new app stays as it is.');
 	await expect(card).toHaveCount(0);
 	expect(sent.at(-1)).toEqual({ body: { service: 'shop/api', plan: 'b2', accept: ['changed'] }, confirm: 'shop/api' });
 });
@@ -623,4 +626,14 @@ test('a lost answer speaks of what was sent, also when the choice was changed me
 	await page.getByRole('radio', { name: 'Move the app there' }).check();
 	drop();
 	await expect(alert(page)).toContainText('The copy may or may not have started');
+});
+
+test('a switch that leaves DNS open says so when it is announced', async ({ page, server, admin }) => {
+	let state = move('running');
+	await page.route('**/api/v1/actions/moves.get', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: state }) }));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/moves/7`);
+	await expect(page.getByTestId('move-state')).toContainText('Moving.');
+	state = move('switched', { waiting_names: ['shop.example.com'] });
+	await expect(status(page)).toContainText('Some domains still need a DNS change, see below.', { timeout: 15_000 });
 });

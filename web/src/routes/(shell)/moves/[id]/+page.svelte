@@ -20,6 +20,8 @@
 	let move: Move | undefined = $state();
 	let loadError = $state('');
 	let status = $state('');
+	/** What the server said when going back was queued: it stays on the page. */
+	let backNote = $state('');
 	let alert: string | null = $state(null);
 	let busy = $state(false);
 	let cancelling = $state(false);
@@ -45,7 +47,7 @@
 			loadError = '';
 			// Said once, when what it says changes: the word, what it waits for.
 			if (before && (stateWords(before).word !== stateWords(out).word || (out.step && before.step !== out.step)))
-				status = `${again}${stateWords(out).word}. ${stateWords(out).text}${out.reason ? ` ${out.reason}` : ''}${out.step ? ` ${out.step}.` : ''}`;
+				status = `${again}${stateWords(out).word}. ${stateWords(out).text}${out.reason ? ` ${out.reason}` : ''}${out.step ? ` ${out.step}.` : ''}${(out.state === 'switched' || out.state === 'returned') && out.waiting_names?.length ? ' Some domains still need a DNS change, see below.' : ''}`;
 			else if (again) status = again.trim();
 			// A question about what has moved on is not asked any more.
 			if (before && before.state !== out.state) dialog?.close();
@@ -81,6 +83,7 @@
 			move = undefined;
 			loadError = '';
 			status = '';
+			backNote = '';
 			alert = null;
 			cancelling = false;
 			void load();
@@ -141,8 +144,9 @@
 	/** The way back was queued: the card above says from here how it goes. */
 	async function wentBack(of: number, notice: string) {
 		if (of !== id) return;
-		status = `Going back was started. ${notice}`;
+		backNote = notice;
 		await load();
+		status = `Going back was started. ${notice}`;
 		await tick();
 		heading?.focus();
 	}
@@ -173,6 +177,7 @@
 {#if move && words}
 	<Card id="state" title="Where it stands" testid="move-state">
 		<p><strong tabindex="-1" bind:this={heading}>{words.word}.</strong> {words.text}</p>
+		{#if backNote}<p data-testid="back-note">{backNote}</p>{/if}
 		{#if move.step}<p data-testid="move-step">{move.step}.</p>{/if}
 		{#if move.reason}<p data-testid="move-reason">{move.reason}</p>{/if}
 		{#if move.state === 'failed' && move.reason_code !== 'restored' && !copy}

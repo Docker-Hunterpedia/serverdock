@@ -11,6 +11,7 @@
 
 	let moves: ListedMove[] | undefined = $state();
 	let loadError = $state('');
+	let readAt: Date | undefined = $state();
 	let status = $state('');
 	const ctrl = new AbortController();
 	onDestroy(() => ctrl.abort());
@@ -24,6 +25,7 @@
 			const out = (await listMoves(ctrl.signal)).moves;
 			if (mine !== read) return;
 			moves = out;
+			readAt = new Date();
 			loadError = '';
 			if (asked) status = 'Read again.';
 		} catch (e) {
@@ -46,7 +48,7 @@
 <div class="head">
 	<div>
 		<PageHeading>Moves of apps</PageHeading>
-		<p class="sub"><a href="/servers">Back to Servers</a></p>
+		<p class="sub"><a href="/servers">Back to Servers</a>{#if readAt}{' '}· Read at {absolute(readAt)}{/if}</p>
 	</div>
 	<div class="actions"><button type="button" onclick={() => load(true)}>Refresh</button></div>
 </div>

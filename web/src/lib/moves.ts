@@ -40,6 +40,9 @@ export const coveredText = (names: string[], what: 'move' | 'way back') =>
 export const movePath = (move: number) => `/moves/${move}`;
 export const serverWord = (server: string) => (server === 'local' ? 'this server' : server);
 
+/** At the start of a sentence: "This server", and a server's name as it is written. */
+export const startWord = (word: string) => (word === 'this server' ? 'This server' : word);
+
 /** Still being worked on: it can be cancelled, and the page reads it again. */
 export const isOpen = (state: Move['state']) => state === 'preparing' || state === 'running' || state === 'returning';
 
@@ -73,7 +76,7 @@ export function stateWords(m: Pick<Move, 'state' | 'from_server' | 'to_server' |
 				? { word: 'Moving: the app is down', text: `The app was stopped on ${from} and is being brought up on ${to}.` }
 				: { word: 'Moving', text: `The app still runs on ${from} while ${to} gets it ready.` };
 		case 'switched':
-			return { word: 'Moved', text: `The app was switched to ${to}. ${from.charAt(0).toUpperCase() + from.slice(1)} keeps its data, variables and files.` };
+			return { word: 'Moved', text: `The app was switched to ${to}. ${startWord(from)} keeps its data, variables and files.` };
 		case 'done':
 			return { word: 'Moved', text: `The app was switched to ${to}.` };
 		case 'returning':

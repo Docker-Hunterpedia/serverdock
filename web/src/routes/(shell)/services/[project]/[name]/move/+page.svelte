@@ -11,7 +11,7 @@
 	import { bytes } from '../../../../../../lib/docker';
 	import Field from '../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
-	import { COVERED, coveredText, isOpen, listMoves, movePath, planMove, serverWord, startCopy, startMove, type ListedMove, type MoveInput, type MovePlan, type Secrets } from '../../../../../../lib/moves';
+	import { COVERED, coveredText, isOpen, listMoves, movePath, planMove, serverWord, startCopy, startMove, startWord, type ListedMove, type MoveInput, type MovePlan, type Secrets } from '../../../../../../lib/moves';
 	import MoveDomains from '../../../../../../lib/MoveDomains.svelte';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import { listServers } from '../../../../../../lib/servers';
@@ -163,7 +163,6 @@
 		}
 	}
 
-	const capital = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
 	/** With the name kept the two projects swap: the new app has the old name, and the old one the new. */
 	const namesAfter = (kept: boolean, p: MovePlan) =>
 		kept ? `The new app takes the name ${ref}; the old one is then called ${p.project}/${name}.` : `The new app is ${p.project}/${name}.`;
@@ -206,7 +205,7 @@
 			const sent = { ...planned, plan: plan.plan, accept, ...(covered.length ? { accept_names: covered } : {}) };
 			const asked = await dialog?.ask({
 				title: `Move ${sent.service} to ${to}?`,
-				lines: [plan.outage, `${namesAfter(!!sent.keep_name, plan)} ${capital(serverWord(plan.from))} keeps its data, variables and files.`, 'This needs a fresh two-factor code.'],
+				lines: [plan.outage, `${namesAfter(!!sent.keep_name, plan)} ${startWord(serverWord(plan.from))} keeps its data, variables and files.`, 'This needs a fresh two-factor code.'],
 				label: `Type ${sent.service} to confirm`,
 				value: '',
 				match: sent.service,
