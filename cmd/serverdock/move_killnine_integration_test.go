@@ -31,7 +31,8 @@ import (
 // label. So an image is never pulled to a daemon that lacks it. An agent's Docker "goes away" by
 // cutting the relay between the agent and the daemon's socket, so its containers run on.
 //
-// Not here: K10 and arriving names (moves refuse domains yet).
+// Not here: a DNS record that ServerDock itself changes (the rig has no Cloudflare); K10 is run with
+// a record of the person's own.
 //
 // To run them: SD_TEST_APP_IMAGE, SD_TEST_REMOTE_APP_IMAGE (a TLS registry on the Docker bridge)
 // and Pebble as for the other remote-agent tests (job integration-moves of ci.yml sets them up),
@@ -148,6 +149,12 @@ func newMoveRig(t *testing.T, route moveRoute) *moveRig {
 // newMoveRigOn is newMoveRig; with a repository's URL the app is built from it, not pulled.
 func newMoveRigOn(t *testing.T, route moveRoute, gitURL string) *moveRig {
 	t.Helper()
+	return newMoveRigWith(t, route, gitURL, false)
+}
+
+// newMoveRigWith is newMoveRigOn; with proxy the server the app goes to serves names.
+func newMoveRigWith(t *testing.T, route moveRoute, gitURL string, proxy bool) *moveRig {
+	t.Helper()
 	m := &moveRig{remoteRig: newRemoteRig(t, rigOpts{armed: true, gitURL: gitURL}), route: route, side: map[string]*rigAgent{},
 		agentCable: map[string]*cable{}, dockerCable: map[string]*cable{}}
 	for _, name := range []string{route.from, route.to} {
@@ -158,7 +165,7 @@ func newMoveRigOn(t *testing.T, route moveRoute, gitURL string) *moveRig {
 		sock := filepath.Join(m.dir, "d-"+name+".sock")
 		dc := startCable(t, "unix", sock, "/var/run/docker.sock")
 		m.via, m.viaDocker = "wss://"+ac.ln.Addr().String()+agent.ConnectPath, sock
-		m.side[name] = m.addAgent(name, false)
+		m.side[name] = m.addAgent(name, proxy && name == route.to)
 		m.agentCable[name], m.dockerCable[name] = ac, dc
 		m.waitSynced(name, 90*time.Second)
 	}
@@ -897,4 +904,108 @@ func TestIntegrationMoveKillNineInTheBuild(t *testing.T) {
 		t.Error("the row says the old app was stopped")
 	}
 	m.after("failed")
+}
+
+// TestIntegrationMoveKillNineDomains is K10: ServerDock is killed once the new server answers
+// the app's name and before anything about DNS is done.
+func TestIntegrationMoveKillNineDomains(t *testing.T) {
+	const host = "app.mv.example.com"
+	m := newMoveRigWith(t, outward, "", true)
+	m.admin.reauth()
+	m.admin.must("domains.add", map[string]any{"service": "mv/app", "name": host})
+	m.arm("move_dns:before")
+	m.move()
+	m.waitPaused("move_dns:before", 6*time.Minute)
+	m.killHub()
+	if st := m.settled(); st != "switched" {
+		_, reason, _ := m.row()
+		t.Fatalf("the move is %q %q, want switched", st, reason)
+	}
+	ctr := m.oneRuns(false)
+	m.exec(ctr, `test "$(cat /data/file)" = `+moveMarker)
+	// The new server serves the name with the new app.
+	if body, _ := m.waitAnswer(host, backWithin, appAnswer); body != appOf(ctr) {
+		t.Errorf("%s answers %q, want the new app %q", host, body, appOf(ctr))
+	}
+	var owner int64
+	m.scan(`SELECT service_id FROM domains WHERE name = ?`, []any{host}, &owner)
+	if owner != m.newSvc {
+		t.Errorf("the name belongs to service %d, want the new app %d", owner, m.newSvc)
+	}
+	// The page says what is still open: the record is the person's to change.
+	list := fmt.Sprint(m.admin.must("moves.list", map[string]any{})["moves"])
+	if !strings.Contains(list, "waiting_names:["+host+"]") {
+		t.Errorf("the list does not say that %s waits for its record: %s", host, list)
+	}
+	m.holds(m.volume(outward.from, m.oldSvc), moveMarker, "after the switch")
+}
+
+// copyApp asks for a copy and remembers the new app as the rig's new one.
+func (m *moveRig) copyApp() {
+	m.t.Helper()
+	ref := m.refOf(m.oldSvc)
+	ask := map[string]any{"service": ref, "server": m.route.to, "mode": "copy"}
+	in := map[string]any{"service": ref, "server": m.route.to}
+	confirmed(in, m.admin.must("moves.plan", ask), m.t)
+	m.admin.reauth()
+	out := m.admin.mustConfirm("moves.copy", ref, in)
+	job, _ := out["job"].(float64)
+	m.job = int64(job)
+	newRef, _ := out["service"].(string)
+	m.newSvc = m.serviceID(newRef)
+	if m.job == 0 || m.newSvc == 0 {
+		m.t.Fatalf("moves.copy answered without a job or an app (keys: %v)", keysOf(out))
+	}
+}
+
+// TestIntegrationMoveKillNineOfACopy: ServerDock is killed during a copy. The original runs on,
+// untouched; nothing of the failed copy stays; and it can be copied again.
+func TestIntegrationMoveKillNineOfACopy(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		built bool
+		point string
+	}{
+		{"in-the-transfer", false, "move_copy:during"},
+		{"built-and-not-yet-live", true, "commit:before"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			url := ""
+			if c.built {
+				url = builtRepo(t).url
+			}
+			m := newMoveRigOn(t, outward, url)
+			old := m.only(outward.from, m.oldSvc)
+			started := m.inspectField(old, "{{.State.StartedAt}}")
+			untouched := func() {
+				t.Helper()
+				if now := m.only(outward.from, m.oldSvc); now != old || m.inspectField(now, "{{.State.StartedAt}}") != started {
+					t.Error("the original was stopped or made again")
+				}
+				m.exec(old, `test "$(cat /data/file)" = `+moveMarker)
+				if ref := m.refOf(m.oldSvc); ref != "mv/app" || m.activeNull(m.oldSvc) {
+					t.Errorf("the original is %q (no live version: %v), want mv/app, live", ref, m.activeNull(m.oldSvc))
+				}
+			}
+			m.arm(c.point)
+			m.copyApp()
+			m.waitPaused(c.point, 6*time.Minute)
+			untouched()
+			m.killHub()
+			state := m.settled()
+			untouched()
+			if state == "failed" {
+				m.gone(outward.to, m.newSvc)
+				m.copyApp()
+				state = m.settled()
+			}
+			if state != "done" {
+				_, reason, _ := m.row()
+				t.Fatalf("the copy is %q %q, want done", state, reason)
+			}
+			untouched()
+			m.waitFor("the copy to run", backWithin, func() bool { return len(m.runningOf(m.instance(outward.to), m.newSvc)) == 1 })
+			m.exec(m.only(outward.to, m.newSvc), `test "$(cat /data/file)" = `+moveMarker)
+		})
+	}
 }

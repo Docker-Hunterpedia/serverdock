@@ -1480,10 +1480,10 @@ jobs:
           PEBBLE_WFE_NONCEREJECT: "0"
         run: |
           go test -race -tags integration -count=1 -timeout 40m -v \
-            -run '^TestIntegrationMoveKillNine(InTheBuild)?$' \
+            -run '^TestIntegrationMoveKillNine(InTheBuild|Domains|OfACopy)?$' \
             ./cmd/serverdock 2>&1 | grep -v '^{' | tee moves.log
           status="${PIPESTATUS[0]}"
-          .github/scripts/pass-check.sh moves.log TestIntegrationMoveKillNine TestIntegrationMoveKillNineInTheBuild
+          .github/scripts/pass-check.sh moves.log TestIntegrationMoveKillNine TestIntegrationMoveKillNineInTheBuild TestIntegrationMoveKillNineDomains TestIntegrationMoveKillNineOfACopy
           exit "$status"
       - name: registry log on failure
         if: failure()

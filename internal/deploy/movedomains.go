@@ -460,6 +460,7 @@ func pointMoved(ctx context.Context, db *store.Store, x moveDNS) error {
 			errs = errors.Join(errs, err)
 			continue
 		}
+		pausePoint("move_dns:before") // the new server answers the name; no record is changed yet
 		if u.unpointed {
 			managed, err := x.point(ctx, u.name, u.went)
 			if err == nil {
