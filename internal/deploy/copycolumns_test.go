@@ -45,6 +45,8 @@ var copyColumns = map[string]map[string]string{
 		"target_id": reset, "engine_version": copied,
 		// Plan 0044: set in every copy, so that its first deploy tries a wrong password.
 		"open_unchecked": reset,
+		// Plan 0047: an old reader account that stayed is in the original's database; a copy's database is new.
+		"reader_kept": reset,
 	},
 	"cron_jobs": {
 		"id": reset, "service_id": reset, "name": copied, "schedule": copied, "timezone": copied, "command_json": copied,
