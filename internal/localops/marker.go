@@ -33,7 +33,8 @@ const EndMarkedWait = 8 * time.Second
 // since an interactive bash ignores TERM and would go on with a typed line. It runs as the container's own user, who cannot read the environment of another
 // user's process, so one that cannot be read and is younger than the terminal may be the
 // terminal's. Not, where process 1 is postgres, those that are its children, have its name and its
-// user and lead a session of their own: its process for each client is one (review S2). Exit 0: none is left; 3: the image has no grep; 4: one is left; 5: none is
+// user, lead a session of their own and have a title that begins "postgres: ": its process for
+// each client is one (review S2), a second server started by hand is not. Exit 0: none is left; 3: the image has no grep; 4: one is left; 5: none is
 // left that can be seen, but such a process runs.
 const markerScript = `command -v grep >/dev/null 2>&1 || exit 3
 id=$1 age=$2 sids=" "
@@ -56,6 +57,13 @@ uid_of() {
   { while read -r k u _; do [ "$k" = Uid: ] && uid=$u && break; done <"$p/status"; } 2>/dev/null
   [ -n "$uid" ]
 }
+# PostgreSQL gives each of its own processes this title; a second server has its command line.
+titled() {
+  cmd=
+  { IFS= read -r cmd <"$p/cmdline"; } 2>/dev/null
+  case $cmd in "postgres: "*) return 0 ;; esac
+  return 1
+}
 sessions() {
   for p in /proc/[0-9]*; do
     grep -q "SERVERDOCK_TERMINAL=$id" "$p/environ" 2>/dev/null && stat_of && case $sid in 0 | 1) ;; *) sids="$sids$sid " ;; esac
@@ -74,7 +82,7 @@ look() {
     fi
     case $sids in *" $sid "*) list="$list ${p#/proc/}"; continue ;; esac
     if [ $rc -gt 1 ] && [ $((up - start / 100)) -le "$age" ]; then
-      [ "$init" = postgres ] && [ "$ppid" = 1 ] && [ "$name" = "$init" ] && [ "$sid" = "${p#/proc/}" ] && uid_of && [ "$uid" = "$inituid" ] || unseen=1
+      [ "$init" = postgres ] && [ "$ppid" = 1 ] && [ "$name" = "$init" ] && [ "$sid" = "${p#/proc/}" ] && uid_of && [ "$uid" = "$inituid" ] && titled || unseen=1
     fi
   done
 }
