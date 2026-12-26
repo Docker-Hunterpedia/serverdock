@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 )
 
 // copyIt is moves.copy as a signed-in admin, with the tick unless in says otherwise.
@@ -653,5 +654,56 @@ func TestCopyHasTheLongestTime(t *testing.T) {
 	got, err := m.invoke(adminActor(), "moves.get", MoveRefIn{Move: out.Move})
 	if err != nil || got.(MoveGetOut).MaxDownMin != 0 {
 		t.Fatal(got, err)
+	}
+}
+
+// A volume switch leaves the live version with the switch in it and another Docker volume
+// under the same name: neither is a saved change, and the copy reads the volume in use.
+func TestCopyOfAnAppWithASwitchedVolume(t *testing.T) {
+	ctx := context.Background()
+	m := newMoveRig(t)
+	part := "0123abcd"
+	mustExec(t, m.st, `UPDATE service_volumes SET part = '`+part+`' WHERE service_id = 1`)
+	m.deployed(t)
+	var raw string
+	if err := m.st.R.QueryRow(`SELECT snapshot_json FROM deploys WHERE id = ?`, m.live).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := ParseSnapshot(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap.Switch = &DataSwitch{Reason: SwitchRestore, Volume: "data", ToPart: part}
+	switched, err := snap.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = NULL WHERE id = 1`)
+	mustExec(t, m.st, `DELETE FROM deploys WHERE id = ?`, m.live)
+	mustExec(t, m.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, repo_digest, image_id, actor_kind, actor_id, created_at)
+		VALUES (?, 1, 1, 'deploy', ?, 'succeeded', ?, ?, 'user', '1', 'x')`, m.live, string(switched), moveDigest, "sha256:"+strings.Repeat("d", 64))
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = ? WHERE id = 1`, m.live)
+
+	from := volumeName(instance, m.old, "data", part)
+	m.ops.volSizes = []dockerapi.VolumeSize{{Name: from, Size: 5, SizeKnown: true}}
+	out, err := m.copyIt(adminActor(), theCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var newID int64
+	if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves WHERE id = ?`, out.Move).Scan(&newID); err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, out.Job)
+	src := &moveOpsFake{fakeOps: m.ops, vols: map[string][]byte{from: volumeTar()}}
+	m.runner.cfg.Ops = src
+	dst := &moveOpsFake{fakeOps: newFakeOps(), vols: map[string][]byte{}}
+	dst.diskFree, dst.diskTotal = 100<<30, 200<<30
+	other := &Runner{cfg: m.runner.cfg}
+	other.cfg.Ops, other.cfg.Instance = dst, "bbbbbbbbbbbbbbbb"
+	release, err := m.runner.cfg.Hooks.MoveTransfer(ctx, DataDeploy{Job: out.Job, Service: newID, Snapshot: Snapshot{Move: out.Move}, ImageID: testImageID, on: other})
+	release()
+	if err != nil || len(src.asked) != 1 || src.asked[0].Volume != from {
+		t.Fatal(err, src.asked)
 	}
 }
