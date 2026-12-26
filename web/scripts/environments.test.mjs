@@ -27,9 +27,16 @@ test('what the target of a promote lacks is named, never a value', () => {
 	assert.equal(lines[1], 'shop has no config files at /etc/a, /etc/b.');
 });
 
-test('channels that list only the project, and the server text without the field name', () => {
+test('channels that list only the project or its apps, and the server text without the field name', () => {
 	const c = (name, projects) => ({ name, projects });
 	assert.deepEqual(onlyChannels([c('a', ['x']), c('b', ['x', 'y']), c('c', []), c('d', null), c('e', ['y'])], 'x'), ['a']);
+	const withApps = [
+		{ name: 'apps', apps: ['x/web', 'x/api'] },
+		{ name: 'both', projects: ['x'], apps: ['x/web'] },
+		{ name: 'other-app', projects: ['x'], apps: ['y/web'] },
+		{ name: 'one-other', apps: ['x/web', 'xx/web'] }
+	];
+	assert.deepEqual(onlyChannels(withApps, 'x'), ['apps', 'both']);
 	assert.equal(withoutApiHint('it is another image: promoting it may replace the program. Send ack_other_image to go on'), 'it is another image: promoting it may replace the program.');
 });
 

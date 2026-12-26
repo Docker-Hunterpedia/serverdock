@@ -288,7 +288,7 @@ test('The service page: production chosen already, the breadcrumb and SD_ENV nam
 test('Delete an environment: the channels are named, the name is typed, and pressing again is safe', async ({ page, server, admin }) => {
 	shop(server);
 	server.sql("INSERT INTO service_volumes(service_id, kind, name, target, created_at) SELECT s.id, 'volume', 'data', '/data', 'x' FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = 'shop-staging' AND s.name = 'web'");
-	await mockAction(page, 'notify.list', { channels: [{ name: 'team', projects: ['shop-staging'] }, { name: 'ops', projects: ['shop', 'shop-staging'] }, { name: 'all', projects: [] }] });
+	await mockAction(page, 'notify.list', { channels: [{ name: 'team', projects: ['shop-staging'] }, { name: 'ops', projects: ['shop', 'shop-staging'] }, { name: 'web', apps: ['shop-staging/web'] }, { name: 'all', projects: [] }] });
 	await letTheAccountAge();
 	await open(page, server, admin);
 	const button = page.getByRole('button', { name: 'Delete this environment… staging, shop-staging' });
@@ -296,7 +296,9 @@ test('Delete an environment: the channels are named, the name is typed, and pres
 	const ask = page.getByRole('dialog', { name: 'Delete the staging environment?' });
 	await expect(ask).toContainText('every service of shop-staging: cache, web.');
 	await expect(ask).toContainText('web: data, at /data');
-	await expect(ask).toContainText('The alert channel team lists only shop-staging');
+	await expect(ask).toContainText('The alert channel team lists only shop-staging: after the delete it gets only the alerts about the server.');
+	await expect(ask).toContainText('The alert channel web lists only shop-staging');
+	await expect(ask).not.toContainText('every alert');
 	await expect(ask).not.toContainText('channel ops');
 	await expectDialogStart(ask);
 	await sound(page, 'the delete dialog');

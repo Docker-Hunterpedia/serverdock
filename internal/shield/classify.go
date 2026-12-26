@@ -66,17 +66,24 @@ type DeliveryChannel struct {
 	Kind    string
 	Enabled bool
 	Target  string
-	// Projects are the ids of the projects whose alerts it gets; empty: every alert.
+	// Projects and Services are the ids of the projects and apps whose alerts it gets, and
+	// Limited that a list was set even if nothing on it exists. None of them: every alert.
 	Projects []int64
+	Services []int64
+	Limited  bool
 }
 
 // narrowed reports whether a channel that received the alerts of was no longer receives
 // all of them with next.
-func narrowed(was, next []int64) bool {
-	if len(next) == 0 {
+func narrowed(was, next DeliveryChannel) bool {
+	everything := func(c DeliveryChannel) bool { return !c.Limited && len(c.Projects) == 0 && len(c.Services) == 0 }
+	if everything(next) {
 		return false
 	}
-	return len(was) == 0 || slices.ContainsFunc(was, func(p int64) bool { return !slices.Contains(next, p) })
+	lost := func(was, next []int64) bool {
+		return slices.ContainsFunc(was, func(id int64) bool { return !slices.Contains(next, id) })
+	}
+	return everything(was) || lost(was.Projects, next.Projects) || lost(was.Services, next.Services)
 }
 
 // DeliveryState is how alerts reach the admin: the channels and the daily digest switch.
@@ -305,10 +312,10 @@ func ruleDelivery(stored, proposed Settings) result {
 			res.reasons = append(res.reasons, ReasonChannelRetargeted)
 		}
 		if ok && n.Enabled {
-			if narrowed(c.Projects, n.Projects) {
+			if narrowed(c, n) {
 				res.reasons = append(res.reasons, ReasonChannelNarrowed)
 			}
-			if narrowed(n.Projects, c.Projects) {
+			if narrowed(n, c) {
 				res.tightens = true // it gets more than before
 			}
 		}

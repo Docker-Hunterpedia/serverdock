@@ -40,9 +40,14 @@ export function missingLines(diff: { services: DiffService[] | null }, service: 
 	return out;
 }
 
-/** The alert channels that list only this project: without it they get every alert (notify's liveProjects). */
-export function onlyChannels(channels: { name: string; projects?: string[] | null }[], project: string): string[] {
-	return channels.filter((c) => c.projects?.length === 1 && c.projects[0] === project).map((c) => c.name);
+/** The alert channels that list only this project or apps of it: without it they get only the alerts about the server. */
+export function onlyChannels(channels: { name: string; projects?: string[] | null; apps?: string[] | null }[], project: string): string[] {
+	return channels
+		.filter((c) => {
+			const listed = [...(c.projects ?? []).map((p) => `${p}/`), ...(c.apps ?? [])];
+			return listed.length > 0 && listed.every((x) => x.startsWith(`${project}/`));
+		})
+		.map((c) => c.name);
 }
 
 /** The server's 409 names the API field to send; a person has a button for it. */

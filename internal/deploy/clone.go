@@ -382,10 +382,11 @@ func (d *svcDeps) cloneStack(ctx context.Context, tx *sql.Tx, from, to int64, se
 	return err
 }
 
-// noteNoAlerts says so when every alert channel is for chosen projects, so none hears of this one.
+// noteNoAlerts says so when every alert channel is for chosen projects or apps, so none hears
+// of this one.
 func noteNoAlerts(ctx context.Context, tx *sql.Tx, out *CloneOut) error {
 	var narrowed bool
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) > 0 AND ifnull(SUM(projects_json IS NULL), 0) = 0 FROM notify_channels WHERE enabled = 1`).Scan(&narrowed); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) > 0 AND ifnull(SUM(projects_json IS NULL AND services_json IS NULL), 0) = 0 FROM notify_channels WHERE enabled = 1`).Scan(&narrowed); err != nil {
 		return err
 	}
 	if narrowed {

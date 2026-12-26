@@ -279,6 +279,20 @@ func TestANewEnvironmentWithOnlyASwitchedOffChannelSaysNoChannelCoversIt(t *test
 	}
 }
 
+// Plan 0047 F1: a channel that names apps is not one for every alert, so none hears of the
+// new environment.
+func TestANewEnvironmentWithOnlyAChannelForAnAppSaysNoChannelCoversIt(t *testing.T) {
+	g := newShopRig(t)
+	mustExec(t, g.st, `INSERT INTO notify_channels(name, kind, enabled, config_json, services_json, created_at, updated_at) VALUES ('app', 'webhook', 1, '{}', '[999]', 1, 1)`)
+	out, err := g.newEnvironment(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notes, _ := json.Marshal(out.Notes); !strings.Contains(string(notes), "no alert channel covers") {
+		t.Errorf("%s", notes)
+	}
+}
+
 // ---- B3: get, diff, delete ----
 
 // threeEnvironments is shop with staging and dev; production's web is live.

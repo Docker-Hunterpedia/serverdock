@@ -18101,6 +18101,13 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "apps": {
+                  "description": "and the alerts of these apps, each \u003cproject\u003e/\u003cservice\u003e",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
                 "enabled": {
                   "type": "boolean"
                 },
@@ -18124,11 +18131,15 @@
                   "description": "when a send last succeeded",
                   "type": "string"
                 },
+                "limited": {
+                  "description": "projects or apps were chosen: it gets only theirs and the alerts about no project, also when all of them are gone (then projects and apps are absent)",
+                  "type": "boolean"
+                },
                 "name": {
                   "type": "string"
                 },
                 "projects": {
-                  "description": "the channel gets the alerts of these projects (and those about no project); absent: every alert",
+                  "description": "the channel gets the alerts of these projects (and those about no project)",
                   "items": {
                     "type": "string"
                   },
@@ -18193,6 +18204,13 @@
       "NotifySetInput": {
         "additionalProperties": false,
         "properties": {
+          "apps": {
+            "description": "apps, each \u003cproject\u003e/\u003cservice\u003e, whose alerts go to this channel, beside those of its projects",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "bot_token": {
             "description": "telegram: the bot token from BotFather; sealed, never returned",
             "format": "password",
@@ -18230,7 +18248,7 @@
             "writeOnly": true
           },
           "projects": {
-            "description": "names of the projects whose alerts go to this channel; empty or left out: every alert. An alert about no project goes to every channel; the daily digest only to channels for every alert",
+            "description": "names of the projects whose alerts go to this channel. With no project and no app: every alert. An alert about no project goes to every channel; the daily digest and the list of image updates only to channels for every alert",
             "items": {
               "type": "string"
             },
@@ -18302,6 +18320,13 @@
           "channel": {
             "additionalProperties": false,
             "properties": {
+              "apps": {
+                "description": "and the alerts of these apps, each \u003cproject\u003e/\u003cservice\u003e",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "enabled": {
                 "type": "boolean"
               },
@@ -18325,11 +18350,15 @@
                 "description": "when a send last succeeded",
                 "type": "string"
               },
+              "limited": {
+                "description": "projects or apps were chosen: it gets only theirs and the alerts about no project, also when all of them are gone (then projects and apps are absent)",
+                "type": "boolean"
+              },
               "name": {
                 "type": "string"
               },
               "projects": {
-                "description": "the channel gets the alerts of these projects (and those about no project); absent: every alert",
+                "description": "the channel gets the alerts of these projects (and those about no project)",
                 "items": {
                   "type": "string"
                 },

@@ -4,6 +4,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 
 ## Unreleased
 
+### Breaking changes
+- **An alert channel limited to projects that have all been deleted no longer gets every alert.** It now gets what every limited channel gets, the alerts about the server, and Settings › Notifications says so. To have it hear everything again, save it with nothing chosen. A list that cannot be read counts as limited too. An app alert that no channel takes is shown as not sent.
+
 ### Added
 - **AI clients can read logs, only if you allow it.** An administrator can let one token search the output of chosen projects, read a deploy log and follow a request ID. Off by default; secrets that ServerDock knows are removed. [Guide](docs/guides/mcp.md).
 - **Skills for Claude Code.** A plugin with two skills: `/serverdock:investigate` finds out what is wrong, `/serverdock:change` asks for a change that you approve in the panel. [Guide](docs/guides/mcp.md#skills-for-claude-code).

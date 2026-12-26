@@ -1,6 +1,6 @@
 <script lang="ts">
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	// Settings > Notifications (plan 0011 step 2, plan 0038 C): where alerts are sent, for which projects, and the
+	// Settings > Notifications (plan 0011 step 2, plan 0038 C): where alerts are sent, for which projects and apps, and the
 	// recent alerts. Secrets (webhook URLs, keys, tokens, the SMTP password) are stored encrypted and never shown
 	// again: Edit keeps them unless new ones are typed.
 	import { goto } from '$app/navigation';
@@ -15,7 +15,7 @@
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { listProjects, loadErrorMessage } from '../../../../lib/services';
+	import { listProjects, listServices, loadErrorMessage } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 	import { ALERT_WORDS, KIND_WORDS, channelTarget, type AlertRow, type Channel, type ChannelSet, type TestResult } from '../../../../lib/observe';
 
@@ -53,6 +53,13 @@
 	let userKey = $state('');
 	let projects: string[] = $state([]);
 	let picked: string[] = $state([]);
+	/** Every app, as <project>/<service>, and those ticked in the form. */
+	let apps: string[] = $state([]);
+	let pickedApps: string[] = $state([]);
+	/** The edited channel is limited, and nothing it was limited to exists any more. */
+	let emptied = $state(false);
+	/** Ticked in the open form and deleted since: they are unticked, and named. */
+	let dropped: string[] = $state([]);
 	let disabled = $state(false);
 	let hadSecret = $state(false);
 	let replaceSecret = $state(false);
@@ -65,15 +72,18 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
-			const [l, r, p] = await Promise.all([
+			const [l, r, p, sv] = await Promise.all([
 				runAction<{ channels: Channel[] }>('notify.list', {}, c.signal),
 				runAction<{ alerts: AlertRow[] }>('alerts.recent', {}, c.signal),
-				listProjects(c.signal)
+				listProjects(c.signal),
+				listServices(c.signal)
 			]);
 			if (c !== ctrl) return;
 			channels = l.channels;
 			recent = r.alerts;
 			projects = p;
+			apps = sv.map((x) => `${x.project}/${x.name}`).sort();
+			if (mode !== 'closed') untickGone();
 			loadError = null;
 			if (announce) status = `Updated. ${l.channels.length} ${l.channels.length === 1 ? 'channel' : 'channels'}, ${r.alerts.length} recent ${r.alerts.length === 1 ? 'alert' : 'alerts'}.`;
 		} catch (e) {
@@ -81,6 +91,15 @@
 			const msg = await loadErrorMessage(e);
 			if (msg !== undefined) loadError = msg;
 		}
+	}
+	/** A box that is gone cannot be unticked by hand, and its name would be refused at every save. */
+	function untickGone() {
+		const gone = [...picked.filter((p) => !projects.includes(p)), ...pickedApps.filter((x) => !apps.includes(x))];
+		if (!gone.length) return;
+		picked = picked.filter((p) => projects.includes(p));
+		pickedApps = pickedApps.filter((x) => apps.includes(x));
+		dropped = [...dropped, ...gone];
+		if (!picked.length && !pickedApps.length) emptied = true;
 	}
 	onMount(() => {
 		setStepUpHandler(() => stepUp!.ask(stepWhy, 'Confirm'));
@@ -121,11 +140,19 @@
 	/** What the saved secret of each kind is called. */
 	const SECRET_WORDS: Record<string, string> = { webhook: 'URL and signing key', telegram: 'bot token', email: 'password', discord: 'URL', slack: 'URL', ntfy: 'topic and token', gotify: 'token', pushover: 'token and user key' };
 	const HOOK_HOSTS: Record<string, string> = { discord: 'discord.com', slack: 'hooks.slack.com' };
-	/** The projects that no channel would get alerts of, with the form as it is now. */
+	const isEmptied = (c: Channel) => !!c.limited && !c.projects?.length && !c.apps?.length;
+	/** What no channel would get alerts of, with the form as it is now: a project of which no app is named, else its apps left out. */
 	const uncovered = $derived.by(() => {
-		const scopes = (channels ?? []).filter((c) => c.enabled && c.has_secret && !(mode === 'edit' && c.name === name)).map((c) => c.projects ?? []);
-		if (!disabled) scopes.push(picked);
-		return scopes.some((s) => !s.length) ? [] : projects.filter((p) => !scopes.some((s) => s.includes(p)));
+		const scopes = (channels ?? []).filter((c) => c.enabled && c.has_secret && !(mode === 'edit' && c.name === name)).map((c) => ({ everything: !c.limited && !c.projects?.length && !c.apps?.length, projects: c.projects ?? [], apps: c.apps ?? [] }));
+		if (!disabled) scopes.push({ everything: !picked.length && !pickedApps.length, projects: picked, apps: pickedApps });
+		if (scopes.some((s) => s.everything)) return [];
+		return projects
+			.filter((p) => !scopes.some((s) => s.projects.includes(p)))
+			.flatMap((p) => {
+				const own = apps.filter((x) => x.startsWith(`${p}/`));
+				const left = own.filter((x) => !scopes.some((s) => s.apps.includes(x)));
+				return left.length === own.length ? [p] : left;
+			});
 	});
 	const idOf = (k: string) => `n-${k}`;
 
@@ -137,6 +164,9 @@
 		url = signingKey = botToken = password = token = userKey = topic = '';
 		server = c?.settings.server ?? '';
 		picked = [...(c?.projects ?? [])];
+		pickedApps = [...(c?.apps ?? [])];
+		emptied = !!c && isEmptied(c);
+		dropped = [];
 		chatID = c?.settings.chat_id ?? '';
 		smtpHost = c?.settings.smtp_host ?? '';
 		smtpPort = String(c?.settings.smtp_port ?? 587);
@@ -189,7 +219,7 @@
 		if (busy) return;
 		const errs: Record<string, string> = {};
 		if (!/^[a-z]([a-z0-9-]{0,30}[a-z0-9])?$/.test(name.trim())) errs.name = 'Use 1 to 32 lowercase letters, digits or -, starting with a letter, for example ops.';
-		const input: ChannelSet = { name: name.trim(), kind, disabled, projects: picked };
+		const input: ChannelSet = { name: name.trim(), kind, disabled, projects: picked, ...(pickedApps.length ? { apps: pickedApps } : {}) };
 		if (kind === 'webhook') {
 			if (typingSecret) {
 				if (!/^https:\/\/[^\s/]+/.test(url.trim())) errs.url = 'Enter the full https:// address the alerts are posted to.';
@@ -334,12 +364,13 @@
 
 	/** What became of an alert's last send, in words (the Sent column). */
 	function delivery(a: AlertRow): { text: string; failed: boolean; earlier?: string } {
+		const usable = channels?.some((c) => c.enabled && c.has_secret);
 		const earlier = a.last_sent_at ? `Last sent ${absolute(a.last_sent_at)}.` : undefined;
 		switch (a.send_state) {
 			case 'sent':
 				return { text: `Sent ${absolute(a.last_sent_at)}${a.sent_to?.length ? ` to ${a.sent_to.join(', ')}` : ''}`, failed: false, earlier: a.send_error ? `Not delivered to ${a.send_error}` : undefined };
 			case 'no_channels':
-				return { text: 'Not sent: no channels', failed: false, earlier };
+				return { text: usable ? 'Not sent: no channel covers it' : 'Not sent: no channels', failed: false, earlier };
 			case 'failed':
 				return { text: `Failed: ${a.send_error || 'every channel refused it'}`, failed: true, earlier };
 			case 'digest':
@@ -399,7 +430,7 @@
 				{#snippet cell(c: Channel, key: string)}
 					{#if key === 'name'}{c.name}
 					{:else if key === 'kind'}{KIND_WORDS[c.kind] ?? c.kind}
-					{:else if key === 'target'}<span class="wrap">{channelTarget(c)}</span>{#if c.projects?.length}<span class="small wrap">Only projects: {c.projects.join(', ')}</span>{/if}
+					{:else if key === 'target'}<span class="wrap">{channelTarget(c)}</span>{#if c.projects?.length}<span class="small wrap">Only projects: {c.projects.join(', ')}</span>{/if}{#if c.apps?.length}<span class="small wrap">{c.projects?.length ? 'And apps' : 'Only apps'}: {c.apps.join(', ')}</span>{/if}{#if isEmptied(c)}<span class="small wrap"><StatusIcon name="warn" /> Only alerts about the server: its projects and apps are all deleted.</span>{/if}
 					{:else if key === 'state'}
 						{#if !c.has_secret}<Badge icon="error" word="Secret missing: save it again" tone="strong" />
 						{:else if !c.enabled}<Badge symbol="○" word="Off" />
@@ -499,15 +530,27 @@
 							<Field id={idOf('from')} label="Sender address" bind:value={from} type="email" autocomplete="off" error={errors.from} />
 							<Field id={idOf('to')} label="Recipients" bind:value={to} autocomplete="off" error={errors.to} hint="1 to 5 addresses, separated by commas." />
 						{/if}
-						{#if projects.length}
-							<fieldset aria-describedby="n-projects-hint">
-								<legend>Only for these projects</legend>
-								<p id="n-projects-hint" class="hint">Tick none to get every alert. Alerts about no project (server, disk, sign-ins) go to every channel; the daily digest only to channels with none ticked. A channel whose projects are all deleted gets every alert, other projects' included.</p>
-								{#each projects as p (p)}
-									<label class="chk"><input type="checkbox" value={p} bind:group={picked} /> <span class="wrap">{p}</span></label>
-								{/each}
-								<p class="note wrap" role="status">{uncovered.length ? `No channel gets the alerts of: ${uncovered.join(', ')}.` : ''}</p>
-							</fieldset>
+						<p class="note wrap" role="status">{dropped.length ? `Deleted meanwhile, and no longer ticked: ${dropped.join(', ')}.` : ''}</p>
+						{#if projects.length || emptied}
+							<p id="n-projects-hint" class="hint">Tick no project and no app to get every alert. Alerts about no app (server, disk, sign-ins) go to every channel; the daily digest and the list of image updates only to channels with nothing ticked. A channel whose projects and apps are all deleted gets only the alerts about the server.</p>
+							{#if emptied}<p class="note wrap"><StatusIcon name="warn" /> What this channel was limited to is deleted. Saved with nothing ticked, it gets every alert again.</p>{/if}
+							{#if projects.length}
+								<fieldset aria-describedby="n-projects-hint">
+									<legend>Only for these projects</legend>
+									{#each projects as p (p)}
+										<label class="chk"><input type="checkbox" value={p} bind:group={picked} /> <span class="wrap">{p}</span></label>
+									{/each}
+								</fieldset>
+							{/if}
+							{#if apps.length}
+								<fieldset aria-describedby="n-projects-hint">
+									<legend>And for these apps</legend>
+									{#each apps as x (x)}
+										<label class="chk"><input type="checkbox" value={x} bind:group={pickedApps} /> <span class="wrap">{x}</span></label>
+									{/each}
+								</fieldset>
+							{/if}
+							<p class="note wrap" role="status">{uncovered.length ? `No channel gets the alerts of: ${uncovered.join(', ')}.` : ''}</p>
 						{/if}
 						<label class="chk"><input type="checkbox" bind:checked={disabled} /> Paused: keep the channel but send nothing to it</label>
 						<div class="actions">
