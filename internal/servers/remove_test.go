@@ -14,8 +14,9 @@ import (
 // removeEnv is a panel with a revoked server "web-1".
 type removeEnv struct {
 	*actEnv
-	resolved []string
-	testT    *testing.T
+	resolved  []string
+	testT     *testing.T
+	forgotten []string
 }
 
 func newRemoveEnv(t *testing.T) *removeEnv {
@@ -27,7 +28,8 @@ func newRemoveEnv(t *testing.T) *removeEnv {
 	}
 	e.reg = actions.New(al, nil, actions.WithClock(e.clk.Now))
 	e.fixture.reg.Audit = al
-	Register(e.reg, Deps{Registry: e.fixture.reg, Resolve: func(k string) { e.resolved = append(e.resolved, k) }})
+	Register(e.reg, Deps{Registry: e.fixture.reg, Resolve: func(k string) { e.resolved = append(e.resolved, k) },
+		Forget: func(name string) { e.forgotten = append(e.forgotten, name) }})
 	if _, err := e.fixture.reg.Add(ctx, "web-1", 0, false); err != nil {
 		t.Fatal(err)
 	}
@@ -119,6 +121,8 @@ func TestRemoveTakesWhatIsItsAndKeepsHistory(t *testing.T) {
 	e.exec(`INSERT INTO dns_records(zone_id, kind, server_name, type, name, content, state, created_at, updated_at) VALUES (1, 'challenge', 'web-1', 'TXT', '_acme-challenge.a.example.com', 'v', 'creating', 'x', 'x')`)
 	e.exec(`INSERT INTO tunnels(server_name, cf_account_id, cf_tunnel_id, name, state, created_at, updated_at) VALUES ('web-1', 'a', 'cf-1', 'sd-old', 'lost', 'x', 'x')`)
 	e.exec(`INSERT INTO server_addresses(server_name, ipv4, updated_at) VALUES ('web-1', '203.0.113.5', 'x')`)
+	// Kept for a sync with the server: it goes too, and another server's stays.
+	e.exec(`INSERT INTO meta(key, value) VALUES ('built_gone:1', '{"server":"WEB-1"}'), ('built_gone:2', '{"server":"other"}')`)
 	e.exec(`INSERT INTO registries(id, host, created_at, updated_at) VALUES (1, 'r.example.com', 'x', 'x')`)
 	e.exec(`INSERT INTO registry_servers(registry_id, server_name) VALUES (1, 'web-1')`)
 	e.exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'p', 'x')`)
@@ -139,6 +143,12 @@ func TestRemoveTakesWhatIsItsAndKeepsHistory(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM deploys WHERE server_name = 'web-1'`) != 1 || e.count(`SELECT count(*) FROM app_moves WHERE from_server = 'web-1' OR to_server = 'web-1'`) != 2 {
 		t.Error("history lost the name")
+	}
+	if n := e.count(`SELECT count(*) FROM meta WHERE substr(key, 1, 11) = 'built_gone:'`); n != 1 {
+		t.Errorf("%d built_gone rows", n)
+	}
+	if !slices.Equal(e.forgotten, []string{"web-1"}) {
+		t.Errorf("forgotten: %v", e.forgotten)
 	}
 	for _, key := range []string{"server_offline:web-1", "tunnel_down:web-1", "tunnel_down:revoked:web-1", "dns_revoked_server:web-1", "dns01_refused:web-1", "dns01_refused:web-1:panel"} {
 		if !slices.Contains(e.resolved, key) {
