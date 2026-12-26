@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -650,7 +651,7 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 			if limit == 0 {
 				limit = defaultMemory
 			}
-			total, _, err := previewMemoryMB(ctx, tx, project, limit)
+			total, _, err := previewMemoryMB(ctx, tx, project, limit, in.ComposePath != "")
 			if err != nil {
 				return err
 			}
@@ -733,11 +734,41 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 	if err != nil {
 		return SettingsSetOut{}, err
 	}
+	// max_open may have been raised: previews that wait for a place are looked at again.
+	d.settleWaiting(context.WithoutCancel(ctx), in.Project)
 	out, err := d.settingsGet(ctx, ProjectIn{Project: in.Project})
 	if err != nil {
 		return SettingsSetOut{}, err
 	}
 	return SettingsSetOut{SettingsOut: out, HookSecret: hookSecret}, nil
+}
+
+func (d Deps) settleWaiting(ctx context.Context, project string) {
+	if d.Settle == nil {
+		return
+	}
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT id FROM previews WHERE base_project = ? AND state = 'limit' ORDER BY created_at, id`, project)
+	if err != nil {
+		d.log().Warn("previews that wait for a place could not be listed", "err", agent.CleanText(err.Error(), 200))
+		return
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			break
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		d.log().Warn("previews that wait for a place could not be listed", "err", agent.CleanText(err.Error(), 200))
+		return
+	}
+	for _, id := range ids {
+		if err := d.Settle(ctx, id); err != nil {
+			d.log().Warn("a preview could not be moved on", "preview", id, "err", agent.CleanText(err.Error(), 200))
+		}
+	}
 }
 
 // switchOff makes no new previews. Open ones run until they are closed or too old.
@@ -924,7 +955,7 @@ func (d Deps) settingsGet(ctx context.Context, in ProjectIn) (SettingsOut, error
 	if out.Provider == "github" && !lastUsed.Valid {
 		out.Notice = noPullEvent
 	}
-	if out.PreviewMemoryMB, _, err = previewMemoryMB(ctx, q, project, out.MemoryMB); err != nil {
+	if out.PreviewMemoryMB, _, err = previewMemoryMB(ctx, q, project, out.MemoryMB, out.ComposePath != ""); err != nil {
 		return out, err
 	}
 	return out, d.serverMemory(ctx, out.Server, &out)

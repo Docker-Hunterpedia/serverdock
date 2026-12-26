@@ -404,6 +404,21 @@ type ServiceRefIn struct {
 // Validate implements actions.Validator.
 func (in ServiceRefIn) Validate() error { _, _, err := splitRef(in.Service); return err }
 
+// RedeployIn is the input of services.redeploy.
+type RedeployIn struct {
+	Service string `json:"service" doc:"<project>/<service>"`
+	Deploy  int    `json:"deploy,omitempty" doc:"the number of the live deploy you saw; when another version runs now, nothing is deployed (409 live_changed). Without it, whatever runs when the call arrives is deployed again"`
+}
+
+// Validate implements actions.Validator.
+func (in RedeployIn) Validate() error {
+	if in.Deploy < 0 {
+		return errors.New("deploy is a deploy's number")
+	}
+	_, _, err := splitRef(in.Service)
+	return err
+}
+
 // splitRef parses "<project>/<service>".
 func splitRef(s string) (project, service string, err error) {
 	p, sv, ok := strings.Cut(s, "/")

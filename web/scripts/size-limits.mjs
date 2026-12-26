@@ -86,6 +86,7 @@
 // Blocks 3 and 4 in one build (2026-12-26): measured 589.4 KB in all, first load 45.8 KB, the terminal chunk 82.5 KB
 // apart, CSS 34.9 KB. The ceiling is the measured total plus 4.6 KB (ADR 0042 point 1).
 // With 46-G and the later tips of both blocks in one build: measured 599.1 KB, CSS 35.2 KB; the ceiling is that plus 3.9 KB.
+// Both blocks set 603 KB on their own for this merge; measured with the move and copy pages of block 3 alone: 594.6 KB.
 export const BUDGET = 603_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
@@ -327,7 +328,20 @@ export const JS_TRACKS = {
 	mergedBlocks34: 1_500,
 	// Plan 0046 G (the internal certificate authority's page and the confirmations on a domain and a server): measured
 	// 576.3 KB in all, 8.6 KB more; lazy route chunks, first load 45.6 KB.
-	internalCA: 8_600
+	internalCA: 8_600,
+	// Plan 0046 A (copying an app, domains that move along), merged: what the shared code of the pages takes for them,
+	// measured 576.8 KB in all, 0.4 KB over the allowance without it.
+	movesCopy: 500,
+	// Plan 0046 F3 (the move and copy pages): measured 594.6 KB in all, 17.7 KB over the allowance without it; lazy route
+	// chunks, first load 45.7 KB.
+	moveScreens: 17_700,
+	// Plan 0046 G's accessibility points (the internal CA page): measured 594.9 KB in all, 0.3 KB more.
+	internalCAAccess: 300,
+	// Plan 0045 B (previews from a Compose file): measured 595.0 KB in all, 0.1 KB more.
+	previewsFromCompose: 100,
+	// Plan 0039 (the menu between a project's environments, and the short way to add one): measured 598.1 KB in all,
+	// 3.1 KB more; the menu's module and its lines on the service, database and new-service pages.
+	environmentMenu: 3_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
@@ -341,6 +355,6 @@ export const CSS_BASELINE = 12_567;
 // Plus 1,500 B for xterm.js's stylesheet (plan 0047, ADR 0042).
 // 34.5 KB in all with Phase 2's screens (2026-12-25; ADR 0042; the maintainer approved higher size ceilings for Phase 2
 // on 2026-12-23): Block 3 merged measured 33.0 KB, the adoption, preview, builder and Compose-change screens.
-// Blocks 3 and 4 in one build: measured 34.9 KB in all, so 35.1 KB.
-// With 46-G and the later tips: measured 35.2 KB, so 35.3 KB.
-export const CSS_ALLOWANCE = 22_733;
+// 36.0 KB in all for the merge of blocks 3 and 4 (2026-12-26; ADR 0042): the environment menu's floating list (0.4 KB) and
+// block 4's terminal and explorer (a trial merge measured 35.2 KB without the menu).
+export const CSS_ALLOWANCE = 23_433;

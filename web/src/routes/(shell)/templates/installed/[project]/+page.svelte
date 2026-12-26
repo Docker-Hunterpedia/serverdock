@@ -2,7 +2,7 @@
 	// A project that came from a template (plan 0044, E): claim its first account, and update it.
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../lib/api';
+	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, withStepUp } from '../../../../../lib/api';
 	import Alerts from '../../../../../lib/Alerts.svelte';
 	import Card from '../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
@@ -79,22 +79,30 @@
 			await focus('account-title');
 		});
 
-	async function claim() {
+	async function claim(why?: string) {
 		if (busy) return;
-		const at = web?.domain ? ` at https://${web.domain}` : '';
+		const address = web?.domain;
+		const at = address ? ` at https://${address}` : '';
 		const yes = await confirm!.ask({
 			title: `Claim ${project}?`,
-			lines: [`Have you made your account${at}?`, info?.closes_signup ? 'Sign-up then closes for everyone: nobody else can make an account.' : `${project} can then be opened to others without a site login.`],
+			lines: [...(why ? [why] : []), `Have you made your account${at}?`, info?.closes_signup ? 'Sign-up then closes for everyone: nobody else can make an account.' : `${project} can then be opened to others without a site login.`],
 			confirm: `Claim ${project}`
 		});
 		if (!yes) return;
+		let stale = '';
 		await run('Saving…', async () => {
 			asking = `to confirm that the first account of ${project} is yours`;
-			const out = await withStepUp(() => runAction<{ account: string; notice: string }>('templates.claimed', { project }));
+			const out = await withStepUp(() => runAction<{ account: string; notice: string }>('templates.claimed', { project, address })).catch((e) => {
+				stale = changedSince(e);
+				throw e;
+			});
 			await load();
 			status = `${out.account === 'closing' ? '' : 'The account is claimed. '}${out.notice}`;
 			await focus('account-title');
 		});
+		if (!stale) return;
+		await load();
+		await claim(stale);
 	}
 
 	const look = () =>
@@ -178,7 +186,7 @@
 			{:else if info.account === 'closing'}
 				<p><strong>Sign-up is closing.</strong> The site login stays until the deploy of {info.web} has succeeded.</p>
 				{#if web?.deploy === 'failed'}<p>The deploy failed. Look at <a href="/services/{info.web}/deploys">its deploys</a>, then press again.</p>{/if}
-				<div class="actions"><button type="button" class="primary" onclick={claim} aria-disabled={busy ? 'true' : undefined}>Try again</button></div>
+				<div class="actions"><button type="button" class="primary" onclick={() => claim()} aria-disabled={busy ? 'true' : undefined}>Try again</button></div>
 			{:else if info.account === 'unclaimed'}
 				<p><strong>Not claimed yet.</strong> Until then the project gets no open port, and no domain without a site login.</p>
 				{#if info.web && !web?.domain}
@@ -194,7 +202,7 @@
 							<li>Come back here and press the button.</li>
 						</ol>
 					{/if}
-					<div class="actions"><button type="button" class="primary" onclick={claim} aria-disabled={busy ? 'true' : undefined}>The account is claimed</button></div>
+					<div class="actions"><button type="button" class="primary" onclick={() => claim()} aria-disabled={busy ? 'true' : undefined}>The account is claimed</button></div>
 				{/if}
 			{:else if info.account === 'claimed'}
 				<p>Claimed.{#if web?.login}{' '}The site login stays until you remove it on <a href="/services/{web.service}/domains">{web.service}</a>.{/if} A Compose file of your own applied to this project makes it an ordinary stack.</p>

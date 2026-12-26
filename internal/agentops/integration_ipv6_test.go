@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -63,7 +64,16 @@ func it6Start(t *testing.T, ref, network, name string) string {
 // Anything else that goes wrong (no container, no wget) fails the test: it is not isolation.
 func it6Get(t *testing.T, from, addr string) int {
 	t.Helper()
-	out, err := exec.Command("docker", "exec", from, "wget", "-q", "-T", "3", "-O", "/dev/null", "http://["+addr+"]:8080/cgi-bin/id").CombinedOutput()
+	out, err := it6Ask(from, addr)
+	return it6Judge(t, from, addr, out, err)
+}
+
+func it6Ask(from, addr string) ([]byte, error) {
+	return exec.Command("docker", "exec", from, "wget", "-q", "-T", "3", "-O", "/dev/null", "http://["+addr+"]:8080/cgi-bin/id").CombinedOutput()
+}
+
+func it6Judge(t *testing.T, from, addr string, out []byte, err error) int {
+	t.Helper()
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
@@ -178,14 +188,22 @@ func TestIntegrationAppNetworkIPv6Isolation(t *testing.T) {
 		if !it6Must(t, a, addrA) || !it6Must(t, a, llA) || !it6Must(t, b, addrB) || !it6Must(t, b, llB) {
 			t.Fatalf("%s: an app does not answer itself over IPv6", round)
 		}
-		if it6Get(t, b, addrA) == 0 {
-			t.Errorf("%s: one app reached another over IPv6", round)
+		// Each of these waits out its three seconds, so they are asked at the same time.
+		refused := []struct{ from, addr, what string }{
+			{b, addrA, "one app reached another over IPv6"},
+			{b, llA, "one app reached another over its link-local address"},
+			{d, addrA, "an app of another network reached the app over IPv6"},
 		}
-		if it6Get(t, b, llA) == 0 {
-			t.Errorf("%s: one app reached another over its link-local address", round)
+		out, errs := make([][]byte, len(refused)), make([]error, len(refused))
+		var wg sync.WaitGroup
+		for i, r := range refused {
+			wg.Go(func() { out[i], errs[i] = it6Ask(r.from, r.addr) })
 		}
-		if it6Get(t, d, addrA) == 0 {
-			t.Errorf("%s: an app of another network reached the app over IPv6", round)
+		wg.Wait()
+		for i, r := range refused {
+			if it6Judge(t, r.from, r.addr, out[i], errs[i]) == 0 {
+				t.Errorf("%s: %s", round, r.what)
+			}
 		}
 		// The askers still ask and answer: the refusals above were not a broken container.
 		if !it6Must(t, b, addrB) || !it6Must(t, d, open) {

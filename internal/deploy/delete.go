@@ -127,6 +127,8 @@ type ServiceDeleteIn struct {
 	// their data. It is asked for each delete and never remembered: a "delete again" after
 	// a refusal asks again. A volume that a container still uses is kept.
 	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept; a preview's service has its volumes deleted whatever this says). A volume still in use by a container is kept. Bind mounts are never deleted"`
+	// Volumes is what the caller was shown, so that delete_volumes takes no volume nobody saw.
+	Volumes []string `json:"volumes,omitempty" doc:"with delete_volumes: the names of the volumes you saw (services.get: volumes and detached_volumes); when the service has others now, nothing is deleted (409 volumes_changed). A signed-in person has to send it; API tokens may not call this action at all"`
 	// Forget removes the service's rows of a REVOKED server without touching that server: its
 	// containers and volumes there are left as they are. Refused in any other state.
 	Forget bool `json:"forget,omitempty" doc:"for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay)"`
@@ -136,9 +138,59 @@ type ServiceDeleteIn struct {
 }
 
 // Validate implements actions.Validator.
-func (in ServiceDeleteIn) Validate() error { _, _, err := splitRef(in.Service); return err }
+func (in ServiceDeleteIn) Validate() error {
+	if len(in.Volumes) > maxSeenNames {
+		return fmt.Errorf("volumes: at most %d names", maxSeenNames)
+	}
+	_, _, err := splitRef(in.Service)
+	return err
+}
+
+// maxSeenNames bounds a list of what the caller was shown.
+const maxSeenNames = 500
+
+// sameSet reports whether two lists name the same things.
+func sameSet(a, b []string) bool {
+	a, b = slices.Clone(a), slices.Clone(b)
+	slices.Sort(a)
+	slices.Sort(b)
+	return slices.Equal(slices.Compact(a), slices.Compact(b))
+}
+
+// CodeVolumesChanged is the 409 code of a delete whose volumes are not the ones the caller saw.
+const CodeVolumesChanged = "volumes_changed"
+
+// volumesAsSeen refuses when the service's named volumes, as services.get lists them, are not
+// the ones seen.
+func volumesAsSeen(ctx context.Context, tx *sql.Tx, service int64, seen []string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT name FROM service_volumes WHERE service_id = ? AND kind = 'volume'`, service)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var now []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return err
+		}
+		now = append(now, n)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if !sameSet(now, seen) {
+		return actions.ConflictCode(CodeVolumesChanged, "The service's volumes are not the ones you were shown: nothing was deleted. Look at them again")
+	}
+	return nil
+}
 
 func (d *svcDeps) delete(ctx context.Context, c actions.Call, in ServiceDeleteIn) (DeleteOut, error) {
+	// A person confirms in a dialog, which names the volumes: one that does not send them (a page
+	// loaded before an upgrade) deletes no data. environments.delete does not come through here.
+	if c.Actor.Kind() == actions.KindUser && in.DeleteVolumes && !in.Forget && in.Volumes == nil {
+		return DeleteOut{}, actions.ConflictCode(CodeVolumesChanged, "say which volumes you were shown (volumes), or reload the page: nothing was deleted")
+	}
 	return d.queueDelete(ctx, c, in, nil)
 }
 
@@ -174,6 +226,11 @@ func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDel
 	n.InTx = func(ctx context.Context, tx *sql.Tx) error {
 		if inTx != nil {
 			if err := inTx(ctx, tx, r.id); err != nil {
+				return err
+			}
+		}
+		if in.DeleteVolumes && in.Volumes != nil {
+			if err := volumesAsSeen(ctx, tx, r.id, in.Volumes); err != nil {
 				return err
 			}
 		}
@@ -456,6 +513,28 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	}
 	if exists {
 		notes, ferr := r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)
+		// What a failed move or copy made can still be held for a while by the agent's
+		// helper of the cut transfer: looked for a few times before the delete gives up.
+		_, left, err := madeByMove(ctx, r.cfg.DB.R, p.Service)
+		if err != nil {
+			return fail("the service could not be read")
+		}
+		held := func() bool {
+			return p.DeleteVolumes && slices.ContainsFunc(notes, func(n string) bool { return strings.HasSuffix(n, volumeInUse) })
+		}
+		// ctx no longer ends with the process (above), and a stop must not wait these minutes.
+		var stopping <-chan struct{}
+		if r.cfg.Stopping != nil {
+			stopping = r.cfg.Stopping()
+		}
+		for try := 1; left && ferr == nil && held() && try < leftTries; try++ {
+			select {
+			case <-stopping:
+				return fail("ServerDock is stopping, and a volume that the move made is still in use")
+			case <-time.After(leftWait):
+			}
+			notes, ferr = r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)
+		}
 		out.Volumes = notes
 		if ferr != nil {
 			return fail(ferr.Error())
@@ -465,6 +544,9 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 			return fail("the service could not be read")
 		} else if preview && slices.ContainsFunc(notes, func(n string) bool { return strings.HasSuffix(n, volumeInUse) }) {
 			return fail("a volume of the preview is in use by another container, so its data is still there")
+		} else if left && held() {
+			// The rows stay, so it is tried again when the server is next synced.
+			return fail("a volume that the move made is still in use, so its data is still there")
 		}
 	}
 
@@ -804,6 +886,12 @@ func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) 
 
 const volumeInUse = " kept: in use by another container"
 
+// About two minutes: as long as the agent gives itself to remove the helper of a cut copy.
+var (
+	leftTries = 9
+	leftWait  = 15 * time.Second
+)
+
 // previewService reports whether the service is in a preview's project.
 func previewService(ctx context.Context, q rowQuerier, service int64) (yes bool, err error) {
 	err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN services s ON s.project_id = v.project_id WHERE s.id = ?)`, service).Scan(&yes)
@@ -904,6 +992,33 @@ func (d *svcDeps) deleteResult(ctx context.Context, in DeleteResultIn) (DeleteRe
 	return out, nil
 }
 
+// forgetRows removes a service's rows, touching nothing on its server.
+func forgetRows(ctx context.Context, tx *sql.Tx, service int64) error {
+	if err := dropKeptRecords(ctx, tx, service); err != nil {
+		return err
+	}
+	if err := noteBuiltGone(ctx, tx, service, time.Now()); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, service)
+	return err
+}
+
+// forgotten is what follows the commit of forgetRows. The rows are gone; so are the deploy
+// logs kept for them (the directory is the service's id) and the DNS records.
+func (d *svcDeps) forgotten(ctx context.Context, service int64) {
+	if err := removeLogs(d.LogRoot, service); err != nil && d.Log != nil {
+		d.Log.Warn("a forgotten service's deploy logs could not be removed", "service", service, "err", agent.CleanText(err.Error(), 120))
+	}
+	if d.DNS != nil && d.DNS.DB != nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
+		defer cancel()
+		if _, err := d.DNS.sweep(rctx, ""); err != nil && d.Log != nil {
+			d.Log.Warn("the DNS records of a forgotten service were not deleted yet", "err", agent.CleanText(err.Error(), 120))
+		}
+	}
+}
+
 // forget removes a service on a revoked server from ServerDock: its rows, and its project when it
 // was the last service. Nothing is sent to the server. It is refused for any other state of the
 // server (and for a service on this server), and while a job of the service is queued or running.
@@ -945,13 +1060,7 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 				return err
 			}
 		}
-		if err := dropKeptRecords(ctx, tx, r.id); err != nil {
-			return err
-		}
-		if err := noteBuiltGone(ctx, tx, r.id, time.Now()); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, r.id); err != nil {
+		if err := forgetRows(ctx, tx, r.id); err != nil {
 			return err
 		}
 		_, err = tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
@@ -960,17 +1069,7 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 	if err != nil {
 		return DeleteOut{}, err
 	}
-	// The rows are gone; so are the deploy logs kept for them (the directory is the service's id).
-	if err := removeLogs(d.LogRoot, r.id); err != nil && d.Log != nil {
-		d.Log.Warn("a forgotten service's deploy logs could not be removed", "service", r.id, "err", agent.CleanText(err.Error(), 120))
-	}
-	if d.DNS != nil && d.DNS.DB != nil {
-		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordBudget)
-		defer cancel()
-		if _, err := d.DNS.sweep(rctx, ""); err != nil && d.Log != nil {
-			d.Log.Warn("the DNS records of a forgotten service were not deleted yet", "err", agent.CleanText(err.Error(), 120))
-		}
-	}
+	d.forgotten(ctx, r.id)
 	status := "forgotten: the containers and volumes on the revoked server were not touched"
 	return DeleteOut{Service: target, Status: status + d.recordsLeft(context.WithoutCancel(ctx), names)}, nil
 }

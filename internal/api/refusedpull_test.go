@@ -48,7 +48,9 @@ func TestARefusedPullRequestIsNotNotedAsAPush(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusAccepted || len(noted) != 1 || noted[0] != "shop/web" {
+	// No action is registered here, so the calls fail through no refusal: the pull request's
+	// event was not recorded, and the Git host is told to show it as lost (plan 0045).
+	if resp.StatusCode != http.StatusServiceUnavailable || len(noted) != 1 || noted[0] != "shop/web" {
 		t.Fatalf("%d %v", resp.StatusCode, noted)
 	}
 }

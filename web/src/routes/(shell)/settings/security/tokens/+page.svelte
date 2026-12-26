@@ -10,6 +10,7 @@
 	import { ApiError, runAction, withStepUp, type TokenCreated, type TokenRow } from '../../../../../lib/api';
 	import { isAdmin } from '../../../../../lib/me.svelte';
 	import { copyText } from '../../../../../lib/copy';
+	import { holdWhile } from '../../../../../lib/leave';
 	import type { Mark as MarkInfo } from '../../../../../lib/mark';
 	import { focusAfterRemoval, type SecView } from '../../../../../lib/secview.svelte';
 	import { listProjects, MCP_DOCS_URL } from '../../../../../lib/services';
@@ -45,6 +46,10 @@
 	let tokenErrors: Record<string, string> = $state({});
 	let created: TokenCreated | undefined = $state();
 	let busyToken = $state(false);
+	holdWhile(
+		() => busyToken && !created,
+		() => (dlgStatus = 'Wait for the token: it is shown once.')
+	);
 
 	const SCOPES = [
 		['read', 'Read', 'Can only look.'],
@@ -125,6 +130,7 @@
 				return void dlgFail(err.message, [{ id: 'token-app', text: 'Only upload to one app' }]);
 			}
 			dlg?.close();
+			busyToken = false;
 			await view.handle(err);
 		} finally {
 			busyToken = false;
@@ -200,7 +206,7 @@
 		</div>
 		<div class="actions"><button type="button" class="primary" onclick={() => dlg?.close()}>I have copied it</button></div>
 	{:else}
-		<form onsubmit={createToken} aria-busy={busyToken} novalidate>
+		<form onsubmit={createToken} aria-busy={busyToken} novalidate data-hold={busyToken}>
 			<Field id="token-name" label="Name" bind:value={tokenName} autocomplete="off" hint="What it is for, for example “backup script”." error={tokenErrors.name} />
 			<fieldset>
 				<legend>Access</legend>

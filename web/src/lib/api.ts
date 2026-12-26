@@ -40,6 +40,7 @@ export function giveUpAfter(ms: number): AbortSignal {
 }
 
 export class ApiError extends Error {
+	sent?: Sent;
 	constructor(
 		readonly status: number,
 		readonly code: string,
@@ -79,14 +80,23 @@ export function signedOutReason(code: string | undefined): string {
 
 let csrf = '';
 
+/** What a request refused for want of a code had sent. */
+type Sent = { to: string; body?: string; confirm?: string };
+/** Set while withStepUp asks again: that request then sends this, not what the form shows by now. */
+let again: Sent | undefined;
+
 type Options = { signal?: AbortSignal; body?: unknown; confirm?: string; dryRun?: boolean };
 
 async function call<T>(method: string, path: string, opts: Options = {}): Promise<T> {
+	const to = `${method} ${path}${opts.dryRun ? ' dry' : ''}`;
+	const before = again?.to === to ? again : undefined;
+	if (before) again = undefined;
+	const sent: Sent = before ?? { to, body: method === 'GET' ? undefined : JSON.stringify(opts.body ?? {}), confirm: opts.confirm };
 	const headers: Record<string, string> = { Accept: 'application/json' };
 	if (method !== 'GET') {
 		headers['Content-Type'] = 'application/json';
 		if (csrf) headers['X-SD-CSRF'] = csrf;
-		if (opts.confirm) headers['SD-Confirm'] = opts.confirm;
+		if (sent.confirm) headers['SD-Confirm'] = sent.confirm;
 		if (opts.dryRun) headers['SD-Dry-Run'] = '1';
 	}
 	let res: Response;
@@ -96,7 +106,7 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 			headers,
 			credentials: 'same-origin',
 			signal: opts.signal,
-			body: method === 'GET' ? undefined : JSON.stringify(opts.body ?? {})
+			body: sent.body
 		});
 	} catch (e) {
 		throw lostAnswer(e, opts.signal);
@@ -120,7 +130,9 @@ async function call<T>(method: string, path: string, opts: Options = {}): Promis
 			/* not JSON: keep the status text */
 		}
 		const ra = Number(res.headers.get('Retry-After'));
-		throw new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : undefined, triesLeft, failuresLeft, signInUrl, names);
+		const err = new ApiError(res.status, code, message, Number.isFinite(ra) && ra > 0 ? ra : undefined, triesLeft, failuresLeft, signInUrl, names);
+		if (err.needsStepUp) err.sent = sent;
+		throw err;
 	}
 	try {
 		return (await res.json()) as T;
@@ -234,6 +246,9 @@ export async function passkeyLogin(assertion: import('./passkey').PasskeyAsserti
 
 // ---- the signed-in account (Settings > Security) ------------------------------
 
+/** The server's words when what was confirmed is not so any more (a 409 `…_changed`): the page reads again and asks again. */
+export const changedSince = (e: unknown): string => (e instanceof ApiError && e.code.endsWith('_changed') ? e.message : '');
+
 export class Cancelled extends Error {
 	constructor() {
 		super('cancelled');
@@ -259,13 +274,22 @@ export function setStepUpFallback(fn: AskStepUp | undefined) {
  * `why` and `verb` name what the code is for, on a page whose handler takes them.
  */
 export async function withStepUp<T>(fn: () => Promise<T>, why?: string, verb?: string): Promise<T> {
+	// No code is asked for on a page that was left while the request ran.
+	const here = () => location.pathname + new URLSearchParams(location.search).get('project');
+	const at = here();
 	try {
 		return await fn();
 	} catch (e) {
 		const ask = askStepUp ?? askFallback;
 		if (!(e instanceof ApiError) || !e.needsStepUp || !ask) throw e;
-		if (!(await ask(why, verb))) throw new Cancelled();
-		return fn();
+		if (here() !== at || !(await ask(why, verb))) throw new Cancelled();
+		// The input was fixed when it was submitted: `fn` runs again, and its request sends those bytes.
+		again = e.sent;
+		try {
+			return await fn();
+		} finally {
+			again = undefined;
+		}
 	}
 }
 

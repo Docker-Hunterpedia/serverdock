@@ -320,7 +320,9 @@ func New(sink Sink, log *slog.Logger, opts ...Option) *Registry {
 	return r
 }
 
-var nameRe = regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+var nameRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$`)
+})
 
 // Register adds d. It panics when the definition breaks a rule:
 //   - the scope does not fit the risk (Read: any scope; Mutate: write or
@@ -422,7 +424,7 @@ func register(r *Registry, d *erased) {
 		panic(fmt.Sprintf("actions: Register(%q): %s", d.name, fmt.Sprintf(format, a...)))
 	}
 	switch {
-	case !nameRe.MatchString(d.name):
+	case !nameRe().MatchString(d.name):
 		mustf("name must look like area.verb")
 	case d.summary == "":
 		mustf("Summary is required")

@@ -775,6 +775,28 @@ test.describe('Service detail: keyboard only', () => {
 		expect(reqs.seen.filter((p) => p.endsWith('services.delete')).length).toBe(1); // the one the server refused for the missing step-up
 	});
 
+	test('delete with volumes names them; when there are others now it reads again and asks again', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		seedHistory(server);
+		server.sql("INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at) SELECT id, 'volume', 'data', '/data', 0, 'x' FROM services WHERE name = 'api'");
+		await signIn(page, server, admin);
+		const sent: unknown[] = [];
+		await page.route('**/api/v1/actions/services.delete', (r) => {
+			sent.push(r.request().postDataJSON());
+			server.sql("INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at) SELECT id, 'volume', 'uploads', '/up', 0, 'x' FROM services WHERE name = 'api'");
+			return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'volumes_changed', message: "The service's volumes are not the ones you were shown" } }) });
+		});
+		await open(page, server.baseURL, 'shop/api', '/settings');
+		await page.getByRole('button', { name: 'Delete service' }).click();
+		const d = dialog(page, /Delete shop\/api/);
+		await d.getByLabel('Also delete these volumes and their data').check();
+		await d.getByLabel('Type shop/api to confirm').fill('shop/api');
+		await d.getByRole('button', { name: 'Delete shop/api and its volumes' }).click();
+		await expect(d).toContainText('are not the ones you were shown');
+		await expect(d).toContainText('uploads, at /up');
+		expect(sent).toEqual([{ service: 'shop/api', delete_volumes: true, volumes: ['data'] }]);
+	});
+
 	test('a wrong target does not send the delete at all', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);

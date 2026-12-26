@@ -250,11 +250,15 @@ func TestRemovalEndsTheApproval(t *testing.T) {
 }
 
 type caches struct {
-	kept [][]int64
-	err  error
+	kept     [][]int64
+	err      error
+	deadline time.Duration
 }
 
-func (c *caches) RemoveUnused(_ context.Context, keep []int64) error {
+func (c *caches) RemoveUnused(ctx context.Context, keep []int64) error {
+	if d, ok := ctx.Deadline(); ok {
+		c.deadline = time.Until(d)
+	}
 	c.kept = append(c.kept, keep)
 	return c.err
 }
@@ -267,6 +271,9 @@ func TestDaily(t *testing.T) {
 	s.p.Caches = c
 	s.open()
 	s.p.Daily(context.Background())
+	if c.deadline <= 0 || c.deadline > dailyBound {
+		t.Error("the previews' part of the daily run has no limit: ", c.deadline)
+	}
 	s.close(2)
 	s.gone()
 	s.p.Daily(context.Background())

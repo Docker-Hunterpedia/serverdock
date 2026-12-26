@@ -2962,6 +2962,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/moves.cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel a move, or a way back, before it has switched. The app that ran before goes on. */
+        post: operations["moves.cancel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/moves.copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Copy an app to another server: a new app with its settings, variables and volumes, without domains, webhooks or switched-on jobs. The original keeps running. */
+        post: operations["moves.copy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/moves.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** One move of an app between servers, and the numbers of its deploy and build. */
+        post: operations["moves.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/moves.go_back": {
         parameters: {
             query?: never;
@@ -3821,7 +3872,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation. */
+        /** Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation; with dns_only it does only that, for a server revoked before. */
         post: operations["servers.revoke"];
         delete?: never;
         options?: never;
@@ -5690,7 +5741,10 @@ export interface components {
             /** @description saving this list would let in an address the active list does not (the classifier, plan 0018 E1) */
             weakens: boolean;
         };
-        AccessConfirmInput: Record<string, never>;
+        AccessConfirmInput: {
+            /** @description the ranges of the list on trial that you were shown (access.get: pending); when another list is on trial, nothing is kept (409 pending_changed). Without them, whatever is on trial is kept */
+            cidrs?: string[];
+        };
         AccessConfirmOutput: {
             active: {
                 /** @description an IPv4 or IPv6 address or range, for example 203.0.113.7/32 or 2001:db8::/48 */
@@ -5839,6 +5893,8 @@ export interface components {
         AdoptCloseInput: {
             /** @description the project the adoption made */
             project: string;
+            /** @description the adoption's state you were shown (adopt.list); when it is another now, or left out, nothing is closed (409 state_changed) */
+            state?: string;
         };
         AdoptCloseOutput: Record<string, never>;
         AdoptGoBackInput: {
@@ -8476,8 +8532,10 @@ export interface components {
             status: string;
         };
         DatabasesUpgradeUndoInput: {
-            /** @description <project>/<service> of a database */
+            /** @description <project>/<service> */
             service: string;
+            /** @description the version you were told it goes to (databases.get: undo_to); when the way back leads to another, nothing is changed (409 version_changed). Without it, whatever it leads to when the call arrives */
+            to?: string;
         };
         DatabasesUpgradeUndoOutput: {
             /** @description the deploy's number: follow it like any deploy */
@@ -10825,6 +10883,8 @@ export interface components {
             warnings?: string[];
         };
         DomainsUseInternalCaInput: {
+            /** @description of the root of the authority you were shown, as internal_ca.get shows it; when another one signs now, nothing is signed (409 ca_changed). Left out, the authority that signs when the call arrives is used */
+            fingerprint?: string;
             /** @description the domain */
             name: string;
             /** @description also when a signing request for your own authority is waiting: the certificate signed for it can then not be installed */
@@ -11006,6 +11066,8 @@ export interface components {
             project: string;
             /** @description the names of its services that you saw; with one more in the project nothing is deleted */
             services: string[];
+            /** @description needed with delete_volumes: every named volume you saw as <service name>/<volume name> (services.get: volumes and detached_volumes); an empty list when there is none. When it is left out, or a service has others now, nothing is deleted (409 volumes_changed) */
+            volumes?: string[];
         };
         EnvironmentsDeleteOutput: {
             project: string;
@@ -12164,6 +12226,16 @@ export interface components {
         };
         MovesBackPlanOutput: {
             blocks: string[];
+            /** @description names of apps on other servers that the old server could then get certificates for: send them back in accept_names */
+            covered_names: string[];
+            /** @description each domain that goes back: how the old server has its certificate and what happens to its DNS record */
+            domains: {
+                /** @description how the new server comes to have one */
+                certificate: string;
+                name: string;
+                /** @description what happens to its DNS record */
+                record: string;
+            }[];
             /** @description the server that is left */
             from?: string;
             move?: number;
@@ -12185,9 +12257,86 @@ export interface components {
             /** @description the server it goes back to */
             to?: string;
         };
+        MovesCancelInput: {
+            /** @description the move's id, as moves.list shows it */
+            move: number;
+        };
+        MovesCancelOutput: {
+            move: number;
+            status: string;
+        };
+        MovesCopyInput: {
+            /** @description the keys of the ticks that the plan asks for */
+            accept?: string[];
+            /** @description the plan value of the moves.plan answer (mode copy) that was read */
+            plan?: string;
+            /** @description the new project's name; one is chosen when absent */
+            project?: string;
+            /** @description copy (the default) takes the secret variables and files, names leaves them out */
+            secrets?: string;
+            /** @description the server to copy to; "local" is this one */
+            server: string;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        MovesCopyOutput: {
+            /** @description an app that is built again: the new app's build, whose end queues the deploy */
+            build?: number;
+            deploy?: number;
+            job: number;
+            move: number;
+            /** @description the new app: follow its deploy like any other */
+            service: string;
+        };
+        MovesGetInput: {
+            /** @description the move's id, as moves.list shows it */
+            move: number;
+        };
+        MovesGetOutput: {
+            /** @description the number of the new app's build, of an app that is built again */
+            build?: number;
+            bytes?: number;
+            created_at: string;
+            /** @description the number of the move's deploy, of the app named by to; of the way back, of from */
+            deploy?: number;
+            finished_at?: string;
+            /** @description <project>/<service> of the app it was moved from, as it is called now; empty when it is deleted */
+            from: string;
+            from_server: string;
+            from_service_id?: number;
+            /** @description history: the name when the move started. Never name an app by it */
+            from_was: string;
+            id: number;
+            /** @description which of the two apps has a live version now */
+            live?: string;
+            /** @description of a move: how long the app may be down */
+            max_down_min?: number;
+            mode: string;
+            reason?: string;
+            /** @description restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone */
+            reason_code?: string;
+            state: string;
+            /** @description what a move or way back that runs is waiting for, such as a server */
+            step?: string;
+            /** @description when the old app was stopped for the copy */
+            stopped_at?: string;
+            /** @description the same for the app it was moved to */
+            to: string;
+            to_server: string;
+            to_service_id?: number;
+            to_was: string;
+            /** @description when the new app was switched to */
+            up_at?: string;
+            /** @description domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page */
+            waiting_names?: string[];
+            /** @description why a waiting name could not be finished at the last look: name: reason */
+            waiting_reason?: string;
+        };
         MovesGoBackInput: {
             /** @description the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now */
             accept?: string[];
+            /** @description the names on other servers that a DNS check on the old server covers again, as moves.back_plan listed them in covered_names */
+            accept_names?: string[];
             /** @description the plan value of the moves.back_plan answer that was read */
             plan?: string;
             /** @description <project>/<service>: the moved app, or the one it was moved from */
@@ -12231,26 +12380,38 @@ export interface components {
                 to_was: string;
                 /** @description when the new app was switched to */
                 up_at?: string;
+                /** @description domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page */
+                waiting_names?: string[];
+                /** @description why a waiting name could not be finished at the last look: name: reason */
+                waiting_reason?: string;
             }[];
         };
         MovesMoveInput: {
             /** @description the keys of the ticks that the plan asks for */
             accept?: string[];
+            /** @description the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them */
+            accept_names?: string[];
             /** @description the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move */
             keep_name?: boolean;
             /** @description give up and go on as before after this many minutes of outage (1 to 360, default 30) */
             max_down_min?: number;
+            /** @description moves.plan only: move (the default) or copy */
+            mode?: string;
             /** @description moves.move: the plan value of the moves.plan answer that was read */
             plan?: string;
             /** @description the new project's name; one is chosen when absent */
             project?: string;
+            /** @description of a copy: copy (the default) takes the secret variables and files, names leaves them out */
+            secrets?: string;
             /** @description the server to move to; "local" is this one */
             server: string;
             /** @description <project>/<service> */
             service: string;
         };
         MovesMoveOutput: {
-            deploy: number;
+            /** @description an app that is built again: the new app's build, whose end queues the deploy */
+            build?: number;
+            deploy?: number;
             job: number;
             move: number;
             /** @description the new app: follow its deploy like any other */
@@ -12259,14 +12420,20 @@ export interface components {
         MovesPlanInput: {
             /** @description the keys of the ticks that the plan asks for */
             accept?: string[];
+            /** @description the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them */
+            accept_names?: string[];
             /** @description the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move */
             keep_name?: boolean;
             /** @description give up and go on as before after this many minutes of outage (1 to 360, default 30) */
             max_down_min?: number;
+            /** @description moves.plan only: move (the default) or copy */
+            mode?: string;
             /** @description moves.move: the plan value of the moves.plan answer that was read */
             plan?: string;
             /** @description the new project's name; one is chosen when absent */
             project?: string;
+            /** @description of a copy: copy (the default) takes the secret variables and files, names leaves them out */
+            secrets?: string;
             /** @description the server to move to; "local" is this one */
             server: string;
             /** @description <project>/<service> */
@@ -12274,16 +12441,32 @@ export interface components {
         };
         MovesPlanOutput: {
             blocks: string[];
+            /** @description whether this ServerDock can copy an app (moves.copy), in either mode */
+            can_copy: boolean;
             /** @description this takes the last app of the project with it, so keep_name is possible */
             can_keep_name: boolean;
+            /** @description names of apps on other servers that the new server could then get certificates for: send them back in accept_names */
+            covered_names: string[];
+            /** @description each domain: how the new server has its certificate and what happens to its DNS record */
+            domains: {
+                /** @description how the new server comes to have one */
+                certificate: string;
+                name: string;
+                /** @description what happens to its DNS record */
+                record: string;
+            }[];
             /** @description how many config files the new server will hold */
             files: number;
+            /** @description free on the new server's Docker disk */
+            free_bytes?: number | null;
             /** @description the server it runs on */
             from: string;
+            /** @description of a copy: the names of the secrets and what else holds some that go to the other server */
+            goes?: string[];
             /** @description how the new server gets the image */
             image: string;
             outage: string;
-            /** @description give it to moves.move: it is refused with plan_changed when the plan is another one by then */
+            /** @description give it to moves.move or moves.copy: it is refused with plan_changed when the plan is another one by then */
             plan: string;
             /** @description the project the app will be in */
             project: string;
@@ -12301,6 +12484,10 @@ export interface components {
             to: string;
             /** @description how many variables the new server will hold */
             variables: number;
+            /** @description the size of each volume; one that is absent could not be read */
+            volume_bytes?: {
+                [key: string]: number;
+            };
             /** @description the volumes whose contents are copied */
             volumes: string[];
         };
@@ -13806,6 +13993,8 @@ export interface components {
         ServersRevokeInput: {
             /** @description also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation */
             delete_dns?: boolean;
+            /** @description with delete_dns: delete the records of a server that is revoked already and revoke nothing; when the server of this name is not revoked (enrolled again, say), nothing is done (409 not_revoked) */
+            dns_only?: boolean;
             name: string;
         };
         ServersRevokeOutput: {
@@ -14709,6 +14898,8 @@ export interface components {
             keep_dns?: boolean;
             /** @description <project>/<service> */
             service: string;
+            /** @description with delete_volumes: the names of the volumes you saw (services.get: volumes and detached_volumes); when the service has others now, nothing is deleted (409 volumes_changed). A signed-in person has to send it; API tokens may not call this action at all */
+            volumes?: string[];
         };
         ServicesDeleteOutput: {
             cancelled?: number;
@@ -15702,8 +15893,10 @@ export interface components {
             }[];
         };
         ServicesPromoteInput: {
-            /** @description needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now */
+            /** @description needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now. It agrees to the version the refusal named: send its number as deploy */
             ack_other_image?: boolean;
+            /** @description the number of the live deploy of from that you saw; when another version runs there now, nothing is promoted (409 live_changed). A signed-in person has to send it, and so does everybody with ack_other_image; a token that leaves out both promotes whatever runs there when the call arrives */
+            deploy?: number;
             /** @description <project>/<service> whose live version is copied */
             from: string;
             /** @description <project>/<service> that gets it */
@@ -15721,6 +15914,8 @@ export interface components {
             status: string;
         };
         ServicesRedeployInput: {
+            /** @description the number of the live deploy you saw; when another version runs now, nothing is deployed (409 live_changed). Without it, whatever runs when the call arrives is deployed again */
+            deploy?: number;
             /** @description <project>/<service> */
             service: string;
         };
@@ -15774,9 +15969,9 @@ export interface components {
             };
         };
         ServicesRemoveVersionsInput: {
-            /** @description delete every version that can be deleted now (the live version stays). Give this or image_ids, not both */
+            /** @description delete every version that can be deleted now (the live version stays). With image_ids, those are what you were shown: when others can be deleted now, nothing is removed (409 versions_changed). Without image_ids, whatever can be deleted when the call arrives */
             all_but_live?: boolean;
-            /** @description 1 to 10 image ids (sha256:...) of the service's versions, from services.versions */
+            /** @description 1 to 10 image ids (sha256:...) of the service's versions, from services.versions. With all_but_live: every id you were shown as deletable */
             image_ids?: string[];
             /** @description <project>/<service> */
             service: string;
@@ -21866,6 +22061,8 @@ export interface components {
             job_id: number;
         };
         TemplatesClaimedInput: {
+            /** @description the app's address you were shown when you confirmed (templates.status); when it has another now, nothing is changed (409 address_changed) */
+            address?: string;
             project: string;
         };
         TemplatesClaimedOutput: {
@@ -43323,6 +43520,357 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["MovesBackPlanOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.cancel": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesCancelInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesCancelOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.copy": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesCopyInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesCopyOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesGetOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

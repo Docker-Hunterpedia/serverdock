@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -293,7 +294,9 @@ func statUID(st os.FileInfo) int {
 	return -1
 }
 
-var unitGroupRe = regexp.MustCompile(`(?m)^SupplementaryGroups=([a-z_][a-z0-9_-]{0,31})$`)
+var unitGroupRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?m)^SupplementaryGroups=([a-z_][a-z0-9_-]{0,31})$`)
+})
 
 // gather looks at the host. It changes nothing and runs no installed program except
 // through probeInstalled.
@@ -311,7 +314,7 @@ func (e *installEnv) gather(ctx context.Context, opts installOpts) (hostState, e
 			return s, rerr
 		}
 		s.UnitOurs = strings.HasPrefix(string(b), unitHeader+"\n")
-		if m := unitGroupRe.FindSubmatch(b); m != nil && s.UnitOurs {
+		if m := unitGroupRe().FindSubmatch(b); m != nil && s.UnitOurs {
 			s.UnitCurrent = string(b) == unitText(string(m[1]))
 		}
 	}

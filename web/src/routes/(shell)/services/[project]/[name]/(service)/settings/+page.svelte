@@ -3,7 +3,7 @@
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
+	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import AutoUpdateSection from '../../../../../../../lib/AutoUpdateSection.svelte';
 	import ConfigFileForm from '../../../../../../../lib/ConfigFileForm.svelte';
@@ -21,8 +21,10 @@
 	import { listNotice } from '../../../../../../../lib/flow.svelte';
 	import { builtHere } from '../../../../../../../lib/versions';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
+	import MoveSection from '../../../../../../../lib/MoveSection.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import {
+		isKept,
 		getDocker,
 		getService,
 		stopFirstReason,
@@ -35,8 +37,7 @@
 		type DeleteOutput,
 		type DockerInfo,
 		type ServiceChange,
-		type UpdateInput,
-		MOVED_REASON
+		type UpdateInput
 	} from '../../../../../../../lib/services';
 
 	const ctx = useService();
@@ -55,13 +56,15 @@
 	let config: ConfigFile | undefined = $state();
 	let configFailed = $state(false);
 	const from = (key: string) => mark(config, key);
+	/** Only kept: Delete is all there is to set. */
+	const kept = $derived(isKept(ctx.service));
 	onMount(() => {
-		if (!first.database)
+		if (!first.database && !isKept(first))
 			void getConfigFile(ctx.ref).then(
 				(c) => (config = c),
 				() => (configFailed = true)
 			);
-		void getDocker().then(
+		if (!isKept(first)) void getDocker().then(
 			(d) => (docker = d),
 			() => undefined
 		);
@@ -421,7 +424,7 @@
 
 	/** The records are read before the dialog opens: a second press meanwhile does nothing. */
 	let reading = false;
-	async function deleteService() {
+	async function deleteService(why?: string) {
 		if (reading || !ctx.idle()) return;
 		dStatus = '';
 		dSummary = null;
@@ -449,6 +452,7 @@
 		const r = await formDialog?.ask({
 			title: `Delete ${ref}?`,
 			lines: [
+				...(why ? [why] : []),
 				`This stops and removes the containers of ${ref}, so the app goes offline, and deletes its deploy history and logs. Anything stored inside its containers is lost. If it is the last service in project ${project}, the project goes too. This cannot be undone.`,
 				...dns.lines,
 				'Queued and running deploys of this service are cancelled when the delete is queued. Your next step is a fresh authenticator code.'
@@ -485,11 +489,12 @@
 		const deleteVolumes = n > 0 && (preview || r.checked);
 		const end = ctx.begin('');
 		if (!end) return;
+		let changed = '';
 		dStatus = 'Delete request sent, waiting for the answer…';
 		stepUpFor = `to delete ${ref}`;
 		try {
 			// The exact target goes in SD-Confirm; a fresh code is asked for if the 5-minute window has passed.
-			const out = await withStepUp(() => runAction<DeleteOutput>('services.delete', { service: ref, ...(deleteVolumes ? { delete_volumes: true } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, ref));
+			const out = await withStepUp(() => runAction<DeleteOutput>('services.delete', { service: ref, ...(deleteVolumes ? { delete_volumes: true, volumes: [...vols, ...detached].map((v) => v.name!) } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, ref));
 			listNotice.message = `Delete of ${ref} queued. It runs in the background and the service leaves this list when it is done${out.flagged ? ' (a running deploy was told to stop first)' : ''}${out.cancelled ? `; ${out.cancelled} queued ${out.cancelled === 1 ? 'job was' : 'jobs were'} cancelled` : ''}. If it is still listed after a few minutes, open it and use Delete again.`;
 			listNotice.job = out.job;
 			listNotice.ref = ref;
@@ -505,7 +510,9 @@
 				await ctx.fail(err);
 				return;
 			}
-			if (err.needsStepUp) {
+			changed = changedSince(err);
+			if (changed) await ctx.load(false);
+			else if (err.needsStepUp) {
 				// The code was accepted and the server still wants a fresh one: the window ended again.
 				again = true;
 				dSummary = 'Confirming again is needed. Nothing was deleted. Choose Delete again.';
@@ -516,6 +523,7 @@
 			stepUpFor = '';
 			end();
 		}
+		if (changed && ctx.ref === ref) await deleteService(changed);
 	}
 </script>
 
@@ -524,6 +532,7 @@
 <StepUpDialog bind:this={stepUp} />
 
 <div class="settings">
+	{#if !kept}
 	{#if svc.static}
 		<StaticSiteForm {ctx} {config} />
 	{:else}
@@ -532,7 +541,7 @@
 		<p class="note">Changes are saved now and used by the next deploy.</p>
 		{#if configFailed}<p class="note">Could not check which of these serverdock.toml sets. Reload the page to try again.</p>{/if}
 		<Alerts error={fSummary} links={fLinks} status={fStatus} bind:this={fAlerts} />
-		<form novalidate onsubmit={saveFields} oninput={clearError}>
+		<form novalidate onsubmit={saveFields} data-hold={fBusy} oninput={clearError}>
 			<Field id={idOf('containerPort')} label="Port your app listens on" bind:value={containerPort} inputmode="numeric" error={fErrors.containerPort} hint={`Where the app listens inside its container. A port can be changed here, not removed.${from('app.port')}`} />
 			<fieldset aria-describedby={from('health.path') ? 'st-health-file' : undefined}>
 				<legend>Health check</legend>
@@ -598,7 +607,7 @@
 		<h2 id="h-source">Image repository</h2>
 		<p class="note">Where the image comes from. To deploy another tag or digest of the same repository, use Deploy instead.</p>
 		<Alerts error={iSummary} status={iStatus} bind:this={iAlerts} />
-		<form novalidate onsubmit={saveSource} oninput={() => { iError = ''; iSummary = null; }}>
+		<form novalidate onsubmit={saveSource} data-hold={iBusy} oninput={() => { iError = ''; iSummary = null; }}>
 			<Field id="s-image" label="Image" bind:value={image} error={iError} hint="{builtHere(svc.image_ref) ? 'Empty, because this app is built here. ' : ''}Any repository or registry. It is used by the next deploy; nothing changes until you deploy." />
 			<div class="actions"><button type="submit" aria-disabled={iBusy ? 'true' : undefined}>{iBusy ? 'Saving…' : 'Change image repository'}</button><span class="inline" aria-hidden="true">{iStatus}</span></div>
 		</form>
@@ -632,12 +641,12 @@
 				<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
 			</p>
 			<div class="actions">
-				{#if !ctx.moved}<button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>{svc.public_port ? 'Change public port' : 'Expose on this port'}</button>{/if}
+				{#if !ctx.changeRefusal}<button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>{svc.public_port ? 'Change public port' : 'Expose on this port'}</button>{/if}
 				{#if svc.public_port}<button type="button" onclick={clearPort} aria-disabled={ctx.busy ? 'true' : undefined}>Stop exposing</button>{/if}
 				{#if canRetry}<button type="button" onclick={tryAgain} aria-disabled={ctx.busy ? 'true' : undefined}>Try again</button>{/if}
 				<span class="inline" aria-hidden="true">{pStatus}</span>
 			</div>
-			{#if ctx.moved}<p class="hint" data-testid="moved-reason">{MOVED_REASON}</p>{/if}
+			{#if ctx.changeRefusal}<p class="hint" data-testid="moved-reason">{ctx.changeRefusal}</p>{/if}
 		</form>
 	</section>
 
@@ -647,12 +656,18 @@
 		<PortsSection {ctx} />
 	{/if}
 
+	{#if !ctx.service?.database}
+		<MoveSection project={ctx.project} name={ctx.name} server={svc.server ?? ''} />
+	{/if}
+
+	{/if}
+
 	<section aria-labelledby="h-danger" class="danger">
 		<h2 id="h-danger">Danger zone</h2>
 		{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
 		<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
 		<Alerts error={dSummary} status={dStatus} bind:this={dAlerts} />
-		<div class="actions"><button type="button" class="danger-confirm" onclick={deleteService} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>
+		<div class="actions"><button type="button" class="danger-confirm" onclick={() => deleteService()} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>
 	</section>
 </div>
 

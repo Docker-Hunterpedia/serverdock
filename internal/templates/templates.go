@@ -61,7 +61,7 @@ type GetIn struct {
 
 // Validate implements actions.Validator.
 func (in GetIn) Validate() error {
-	if !idPattern.MatchString(in.Template) {
+	if !idPattern().MatchString(in.Template) {
 		return errors.New("template: not a template's id")
 	}
 	return nil
@@ -118,6 +118,20 @@ type InstallOut struct {
 // ProjectIn is the input of templates.claimed.
 type ProjectIn struct {
 	Project string `json:"project"`
+}
+
+// ClaimIn is the input of templates.claimed.
+type ClaimIn struct {
+	Project string `json:"project"`
+	Address string `json:"address,omitempty" doc:"the app's address you were shown when you confirmed (templates.status); when it has another now, nothing is changed (409 address_changed)"`
+}
+
+// Validate implements actions.Validator.
+func (in ClaimIn) Validate() error {
+	if len(in.Address) > 253 {
+		return errors.New("address is too long")
+	}
+	return ProjectIn{in.Project}.Validate()
 }
 
 // Validate implements actions.Validator.
@@ -196,9 +210,9 @@ func Register(r *actions.Registry, d Deps) func(service int64, status string) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in InstallIn) string { return in.Project },
 		Execute: d.install,
 	})
-	actions.Register(r, actions.Def[ProjectIn, ClaimedOut]{
+	actions.Register(r, actions.Def[ClaimIn, ClaimedOut]{
 		Name: "templates.claimed", Summary: "Confirm that the first account of an installed template is yours. Until then the project gets no open port, and no domain without a site login. Needs fresh two-factor confirmation; API tokens are always denied.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in ProjectIn) string { return in.Project },
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in ClaimIn) string { return in.Project },
 		Execute: d.claimed,
 	})
 	d.registerUpdate(r)

@@ -73,7 +73,8 @@ func TestPreviewRefusals(t *testing.T) {
 		{"services.update", m{"service": "base-pr-7/web", "strategy": "stop_first", "keep_versions": 2}, false},
 		{"services.update", m{"service": "other/web", "container_port": 9999}, false},
 		{"services.restart", m{"service": "base-pr-7/web"}, false},
-		{"services.delete", m{"service": "base-pr-7/web"}, false},
+		{"services.delete", m{"service": "base-pr-7/web"}, true},
+		{"services.delete", m{"service": "other/web"}, false},
 		{"services.remove_login", m{"service": "base-pr-7/web", "username": "a"}, false},
 		{"domains.add", m{"service": "base-pr-7/web", "name": "evil.example.net"}, true},
 		{"domains.add", m{"service": "other/web", "name": "shop.example.net"}, false},
@@ -92,6 +93,12 @@ func TestPreviewRefusals(t *testing.T) {
 		if err := guardErr(t, st, c.action, c.in); (err != nil) != c.refuse || (err != nil && !errors.Is(err, actions.ErrConflict)) {
 			t.Errorf("%s %v: %v", c.action, c.in, err)
 		}
+	}
+	// Only a revoked server lets one service of a preview go by itself (plan 0045).
+	there := guardFixture(t, "edge")
+	mustExec(t, there, `UPDATE servers SET state = 'revoked', cert_serial = NULL, cert_sha256 = NULL WHERE name = 'edge'`)
+	if err := guardErr(t, there, "services.delete", m{"service": "base-pr-7/web", "forget": true}); err != nil {
+		t.Error("on a revoked server: ", err)
 	}
 	// With a copy of a database the last login stays; a second one may go.
 	mustExec(t, st, `UPDATE previews SET seed_started_at = 'x'`) // begun, whole or not

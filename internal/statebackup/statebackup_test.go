@@ -561,6 +561,36 @@ func TestRestoreNeverGivesAnOldIDToANewApp(t *testing.T) {
 	}
 }
 
+// The same archive restored twice: what was given out after the first restore is never given
+// out after the second, because the counter is the time of the restore.
+func TestRestoreTwiceNeverRepeatsAnID(t *testing.T) {
+	dir, st := liveData(t)
+	addApp(t, st.W, "in-the-archive")
+	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	arch := filepath.Join(dir, StateDir, c.Name)
+	first := time.Now().Add(time.Hour)
+	var given []int64
+	for _, at := range []time.Time{first, first.Add(time.Minute)} {
+		restoreInto(t, dir, arch, at)
+		db := reopen(t, dir)
+		for _, name := range []string{"a", "b", "c"} {
+			id := addApp(t, db.W, name+at.Format("150405"))
+			if want := at.Unix() + int64(len(given)%3) + 1; id != want {
+				t.Fatalf("service id %d, want %d", id, want)
+			}
+			given = append(given, id)
+		}
+		_ = db.Close()
+	}
+	if given[3] <= given[2] {
+		t.Fatalf("ids given out: %v", given)
+	}
+}
+
 // The AUTOINCREMENT counter of every table the archive has goes up to the restore's
 // time or above, with rows in the table or none, and higher again on a later restore.
 func TestRestoreRaisesEveryIDCounter(t *testing.T) {

@@ -19,7 +19,7 @@
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
+	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
 	import { DeployWatch } from '../../../../../../../lib/deploywatch.svelte';
 	import { fromWords, loweredLines, notUsedLines } from '../../../../../../../lib/configfile';
 	import { takeCreated, type Created } from '../../../../../../../lib/flow.svelte';
@@ -189,7 +189,7 @@
 		}
 	}
 
-	async function redeploy() {
+	async function redeploy(why?: string) {
 		if (!d || busy || stale) return;
 		const forRef = ref;
 		const forNumber = number;
@@ -213,13 +213,22 @@
 		const ok = await dialog?.ask({
 			title: `Redeploy ${forRef}?`,
 			lines: [
+				...(why ? [why] : []),
 				`Redeploys the live version of ${forRef}: deploy #${cur.number} (${cur.image_ref}). It starts a new deploy that reuses that exact image with its settings${site ? '' : ', in a fresh container'}. Nothing is pulled again.`,
 				site ? 'The old files keep being served until the new ones are ready.' : strategyConsequence(cur.strategy || 'blue_green')
 			],
 			confirm: 'Redeploy'
 		});
 		if (!ok || forRef !== ref) return;
-		await queue('Redeploy request sent, waiting for the answer…', () => runAction<QueuedDeploy>('services.redeploy', { service: forRef }), forRef);
+		let changed = '';
+		const send = () =>
+			runAction<QueuedDeploy>('services.redeploy', { service: forRef, deploy: cur.number }).catch((e) => {
+				changed = changedSince(e);
+				throw e;
+			});
+		await queue('Redeploy request sent, waiting for the answer…', send, forRef);
+		// Another version went live meanwhile: read again, and ask again or say that this deploy is not the live one.
+		if (changed && forRef === ref && forNumber === number) await redeploy(changed);
 	}
 
 	async function rollBack() {
@@ -452,7 +461,7 @@
 		{:else if !noStart && (d.active || (canRollBackTo(d) && !folder))}
 			<div class="toolbar" data-vanishes>
 				{#if d.active}
-					<button type="button" data-testid="redeploy" onclick={redeploy} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Redeploy</button>
+					<button type="button" data-testid="redeploy" onclick={() => redeploy()} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Redeploy</button>
 				{/if}
 				{#if canRollBackTo(d) && !folder}
 					<button type="button" data-testid="rollback" onclick={rollBack} aria-disabled={busy || stale ? 'true' : undefined} aria-describedby={stale ? 'act-stale' : undefined}>Roll back to #{d.number}</button>

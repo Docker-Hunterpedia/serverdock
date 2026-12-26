@@ -352,13 +352,14 @@
 		revoked = undefined;
 		status = `Asking Cloudflare to delete the DNS records of ${n}…`;
 		try {
-			const out = await withStepUp(() => runAction<Schemas['ServersRevokeOutput']>('servers.revoke', { name: n, delete_dns: true }), `to delete the DNS records of ${n}`, 'Delete the records');
+			const out = await withStepUp(() => runAction<Schemas['ServersRevokeOutput']>('servers.revoke', { name: n, delete_dns: true, dns_only: true }), `to delete the DNS records of ${n}`, 'Delete the records');
 			revoked = out.dns_records?.length || out.dns_notice ? { records: out.dns_records ?? [], notice: out.dns_notice ?? '' } : undefined;
 			await load(false, true);
 			status = revoked ? `Asked Cloudflare to delete the DNS records of ${n}: see below.` : `No DNS record points at ${n}.`;
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
+			if (err instanceof ApiError && err.code === 'not_revoked') await load(false, true);
 			await fail(err, 'No record was deleted');
 		} finally {
 			busy = false;

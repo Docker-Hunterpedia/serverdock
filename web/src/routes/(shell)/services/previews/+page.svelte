@@ -14,7 +14,7 @@
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { listBuilds } from '../../../../lib/builds';
 	import { can, isAdmin } from '../../../../lib/me.svelte';
 	import { ageText, canRebuild, isOpen, previewNotes, previewState, commitLink, pullLink, type Preview, type PreviewSettings } from '../../../../lib/previews';
@@ -54,6 +54,12 @@
 		shown = '';
 		confirmDialog?.close();
 		setStepUpHandler(undefined);
+	});
+	// A question about one project must not stay over the page of another.
+	beforeNavigate(() => {
+		confirmDialog?.close();
+		stepUp?.close();
+		approveDialog?.close();
 	});
 	$effect(() => {
 		const p = project;
@@ -97,7 +103,7 @@
 		} catch (e) {
 			if (c !== ctrl) return true;
 			const msg = await loadErrorMessage(e);
-			if (msg === undefined) return true;
+			if (msg === undefined || c !== ctrl) return true;
 			loadFailed = true;
 			await fail(msg);
 			return false;
@@ -155,11 +161,14 @@
 		try {
 			await fn();
 			if (shown !== p) return;
-			say((await load(false)) ? done : `${done} The list could not be read again.`);
+			const read = await load(false);
+			if (shown !== p) return;
+			say(read ? done : `${done} The list could not be read again.`);
 			await keepFocus();
 		} catch (e) {
 			if (shown !== p) return;
 			await load(false);
+			if (shown !== p) return;
 			await failure(e);
 			await keepFocus();
 		} finally {
@@ -168,18 +177,23 @@
 	}
 
 	const name = (p: Preview) => `pull request ${p.number}`;
+	/** With its project, for what is confirmed. */
+	const named = (p: Preview) => `${p.project}, ${name(p)}`;
 	const typed = (p: Preview) => `${p.project}-pr-${p.number}`;
 
 	/** Approves the commit the dialog shows, never a newer one: when the server has a newer one, it is shown and a new code asked for. */
 	async function approve(p: Preview) {
 		if (busy) return;
 		let next = p;
+		const at = shown;
 		moved = false;
 		for (;;) {
 			const shownPreview = (asked = { ...next });
 			const sha = shownPreview.commit;
 			await tick();
-			if (!(await approveDialog?.ask(`to approve commit ${sha.slice(0, 7)} of ${name(p)}`, 'Approve this commit'))) return say('Cancelled. Nothing was approved.');
+			const yes = await approveDialog?.ask(`to approve commit ${sha.slice(0, 7)} of ${named(p)}`, 'Approve this commit');
+			if (shown !== at) return;
+			if (!yes) return say('Cancelled. Nothing was approved.');
 			let refused = false;
 			await change('Approving…', `Approved ${sha.slice(0, 7)} of ${name(p)}. It is not built yet: see its state here.`, async () => {
 				try {
@@ -189,6 +203,8 @@
 					throw e;
 				}
 			});
+			// The list is another project's by now: its pull request of this number is not this one.
+			if (shown !== at) return;
 			const now = previews?.find((x) => x.number === p.number);
 			if (!refused || !now?.needs_approval || now.commit === sha) return void (await keepFocus());
 			next = now;
@@ -198,13 +214,14 @@
 	async function rebuild(p: Preview) {
 		rebuilt = undefined;
 		if (busy) return;
+		const at = shown;
 		const ok = await confirmDialog?.ask({
-			title: `Rebuild the preview of ${name(p)}?`,
+			title: `Rebuild the preview of ${named(p)}?`,
 			lines: ['Its commit is built and deployed again. What the commit downloads while it builds is downloaded again.'],
 			confirm: 'Rebuild'
 		});
+		if (shown !== at) return;
 		if (!ok) return say('Cancelled. Nothing was rebuilt.');
-		const at = shown;
 		let refused = true;
 		await change('Asking for a rebuild…', `The preview of ${name(p)} is being made again.`, async () => {
 			await runAction('previews.rebuild', { project: p.project, number: p.number });
@@ -215,23 +232,27 @@
 	}
 	/** A removal needs a fresh code: asked for when the last one is old. */
 	const ask = (p: Preview) =>
-		withStepUp(() => runAction('previews.remove', { project: p.project, number: p.number }, undefined, typed(p)), `to remove the preview of ${name(p)}`, 'Remove preview');
+		withStepUp(() => runAction('previews.remove', { project: p.project, number: p.number }, undefined, typed(p)), `to remove the preview of ${named(p)}`, 'Remove preview');
 	const numbers = (n: number[]) => `pull request${n.length === 1 ? '' : 's'} ${n.join(', ')}`;
 	const removeLines = 'Its services are deleted with their volumes and data. This cannot be undone. A push does not bring it back: only reopening the pull request, or Rebuild.';
 	async function remove(p: Preview) {
-		const ok = await confirmDialog?.ask({ title: `Remove the preview of ${p.project}, ${name(p)}?`, lines: [removeLines], confirm: 'Remove preview', danger: true });
+		const at = shown;
+		const ok = await confirmDialog?.ask({ title: `Remove the preview of ${named(p)}?`, lines: [removeLines], confirm: 'Remove preview', danger: true });
+		if (shown !== at) return;
 		if (!ok) return say('Cancelled. Nothing was removed.');
 		await change('Asking for the removal…', `Removal of the preview of ${name(p)} was asked for. It is gone when this page says Closed.`, () => ask(p));
 	}
 	const open = $derived((previews ?? []).filter((p) => isOpen(p) && p.state !== 'removing'));
 	async function removeAll() {
 		const list = open;
+		const at = shown;
 		const ok = await confirmDialog?.ask({
 			title: `Remove all ${list.length} previews of ${project}?`,
 			lines: [`${numbers(list.map((p) => p.number))}.`.replace(/^p/, 'P'), removeLines],
 			confirm: 'Remove all',
 			danger: true
 		});
+		if (shown !== at) return;
 		if (!ok) return say('Cancelled. Nothing was removed.');
 		await removeEach(list);
 	}
@@ -265,6 +286,7 @@
 			}
 			if (signedOut) return await failure(signedOut);
 			const read = await load(false);
+			if (shown !== at) return;
 			const done = taken.length ? `Removal asked for ${numbers(taken)}.` : 'No removal was asked for.';
 			if (refused.size) await fail([done, ...[...refused].map(([why, n]) => `Not for ${numbers(n)}: ${why}.`.replace(/\.\.$/, '.'))].join(' '));
 			else say(`${done} Each is gone when this page says Closed.${read ? '' : ' The list could not be read again.'}`);
@@ -299,13 +321,17 @@
 	{#if asked}
 		<div data-testid="approve-facts">
 			{#if moved}<p class="warn">There is a newer commit than the one you looked at. Nothing was approved. Look at this one, then enter a new code.</p>{/if}
-			<p>Commit <code class="brk">{asked.commit}</code> of {name(asked)}, from a fork or a bot.</p>
+			<p>Commit <code class="brk">{asked.commit}</code> of {named(asked)}, from a fork or a bot.</p>
 			<p>Branch, named by the author: <bdi class="brk">{asked.branch}</bdi></p>
 			{#if askedCommit}<p><a href={askedCommit} target="_blank" rel="noopener noreferrer">Look at commit {asked.commit.slice(0, 7)} (opens another site)</a>. That page shows this commit's own changes; earlier commits of the pull request are part of what you approve.</p>{/if}
 			<p>This code is a stranger's. While it builds and runs it can reach:</p>
 			<ul>
 				<li>the preview variables that are not secret: {plain.length ? plain.join(', ') : 'none are set'};</li>
-				<li>the start commands of its services, copied from the project;</li>
+				{#if composed}
+					<li>the images and commands of its services, which the Compose file at this commit sets: its author chooses them, and a command runs in the app's own container;</li>
+				{:else}
+					<li>the start commands of its services, copied from the project;</li>
+				{/if}
 				<li>the other previews on that server, which run beside it;</li>
 				<li>the internet;</li>
 				<li>the local network of {where}, and its metadata address (169.254.169.254);</li>
@@ -382,7 +408,7 @@
 						<code>{p.commit.slice(0, 7)}</code>
 					{:else if key === 'address'}
 						{#each p.addresses as a (a)}<a class="brk" href="https://{a}" target="_blank" rel="noopener noreferrer">{a}<span class="sr"> (opens the preview)</span></a><br />{/each}
-						{#if p.addresses.length === 0}None{:else if p.behind_login}Behind a login{:else if p.login_pending}<strong>A changed login has not reached the proxy yet</strong>{:else}<strong>Open to everyone who knows the address</strong>{/if}
+						{#if p.addresses.length === 0}None{:else if p.behind_login}Behind a login{:else if p.login_pending}<strong>A changed login has not reached the proxy yet. Until then the old login applies. If there was none, anyone with the address can open the app.</strong>{:else}<strong>Open to everyone who knows the address</strong>{/if}
 					{:else if key === 'age'}
 						{ageText(p)}
 					{:else if key === 'actions'}

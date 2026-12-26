@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -36,12 +37,14 @@ const AgentLifetime = 365 * 24 * time.Hour
 const MaxCSRBytes = 4096
 
 // agentNameRe is the agent id rule of the hub (1 to 64 characters).
-var agentNameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
+var agentNameRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
+})
 
 // ValidAgentName reports whether name is a valid server name. "local" (any case)
 // is reserved for the in-process agent.
 func ValidAgentName(name string) bool {
-	return agentNameRe.MatchString(name) && !strings.EqualFold(name, "local")
+	return agentNameRe().MatchString(name) && !strings.EqualFold(name, "local")
 }
 
 // ErrBadCSR marks a certificate request the hub refuses.

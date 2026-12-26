@@ -38,7 +38,7 @@ var previewRules = map[string]previewRule{
 	"databases.upgrade": previewRefused, "databases.upgrade_try": previewRefused, "databases.upgrade_undo": previewRefused,
 	"templates.install": previewRefused, "templates.update": previewRefused, "templates.claimed": previewRefused,
 	"projects.clone": previewRefused, "services.promote": previewRefused,
-	"moves.move": previewRefused, "moves.go_back": previewRefused,
+	"moves.move": previewRefused, "moves.copy": previewRefused, "moves.go_back": previewRefused,
 	"environments.create": previewRefused, "environments.set": previewRefused, "environments.delete": previewRefused,
 	// The source, and builds and deploys by hand: ServerDock does them, from the pull request.
 	"services.set_source": previewRefused, "services.set_git_source": previewRefused, "services.set_static": previewRefused,
@@ -66,10 +66,12 @@ var previewRules = map[string]previewRule{
 	// The same image again, which also brings back a container that is gone; not for a
 	// preview that is being made or is ending.
 	"services.redeploy": previewSomeRefused,
+	// Only on a revoked server: with a service gone the preview would still say it is ready.
+	"services.delete": previewSomeRefused,
 
 	"image_hooks.delete": previewAllowed, "image_hooks.get": previewAllowed,
 	"previews.list": previewAllowed, "previews.compose_diff": previewAllowed, "previews.settings_get": previewAllowed,
-	"services.delete": previewAllowed, "services.restart": previewAllowed, "services.retry_port": previewAllowed,
+	"services.restart": previewAllowed, "services.retry_port": previewAllowed,
 	// An admin may run a command in a preview; a terminal there is the same (plan 0047).
 	"terminal.open":                previewAllowed,
 	"services.set_command":         previewAllowed,
@@ -247,6 +249,15 @@ var fixedByDeploy = []string{"image_ref", "container_port", "health", "drain_s",
 func previewSometimes(ctx context.Context, q queryer, name, ref string, in map[string]any) error {
 	project, service, _ := strings.Cut(ref, "/")
 	switch name {
+	case "services.delete":
+		var revoked bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects p JOIN servers s ON s.name = p.server_name COLLATE NOCASE WHERE p.name = ? AND s.state = 'revoked')`, project).Scan(&revoked); err != nil {
+			return err
+		}
+		if !revoked {
+			return actions.Conflict("this is a preview: remove it as a whole, with Remove under Services > Previews")
+		}
+		return nil
 	case "services.update":
 		if slices.ContainsFunc(fixedByDeploy, func(key string) bool { return in[key] != nil && in[key] != "" }) {
 			return actions.Conflict("%s", previewMessage)

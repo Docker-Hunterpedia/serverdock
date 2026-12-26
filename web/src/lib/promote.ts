@@ -1,7 +1,7 @@
 // The promote flow (plan 0038 F, plan 0039 D), shared by the service's Promote card and the Environments page:
 // name what the target lacks, confirm, and ask once more only when the server says it may be another program.
 import type ConfirmDialog from './ConfirmDialog.svelte';
-import { ApiError, runAction, withStepUp } from './api';
+import { ApiError, changedSince, runAction, withStepUp } from './api';
 import { promotionLines } from './configfile';
 import type { components } from './api-types';
 import { missingLines, withoutApiHint } from './environments';
@@ -19,6 +19,8 @@ export type PromoteFlow = {
 	/** What the source runs now, for the confirmation. */
 	image: string;
 	number: number;
+	/** Reads the source again after another version went live there; undefined when it cannot be shown. */
+	reread(): Promise<{ image: string; number: number } | undefined>;
 	/** The target's project is the production of the source's: the dialog says "production". */
 	toProduction: boolean;
 	/** False once the page shows something else: nothing more is asked or sent. */
@@ -45,7 +47,8 @@ async function missing(f: PromoteFlow): Promise<string[]> {
 	}
 }
 
-export async function promoteFlow(f: PromoteFlow): Promise<void> {
+/** `note` says why the question is asked again. */
+export async function promoteFlow(f: PromoteFlow, note?: string): Promise<void> {
 	// No message: it would still stand behind the dialog, saying a comparison is running.
 	const lock = f.begin('');
 	if (!lock) return;
@@ -66,6 +69,7 @@ export async function promoteFlow(f: PromoteFlow): Promise<void> {
 	if (!f.here()) return;
 	warnings = [...warnings, ...shapes, ...file];
 	const lines = [
+		...(note ? [note] : []),
 		`${f.to} deploys the image that ${f.from} runs now: ${f.image} (deploy #${f.number}). Nothing is built or pulled again.`,
 		'It keeps its own variables, files, limits, volumes and domains. Its health check decides whether the new version takes over.'
 	];
@@ -76,6 +80,7 @@ export async function promoteFlow(f: PromoteFlow): Promise<void> {
 	}
 	if (!f.here()) return;
 	const other = await send(f, false);
+	if (other === null) return again(f);
 	if (other === undefined || !f.here()) return;
 	const ok = await f.dialog.ask({
 		title: `Replace the program of ${f.to}?`,
@@ -86,8 +91,17 @@ export async function promoteFlow(f: PromoteFlow): Promise<void> {
 		danger: true
 	});
 	if (!f.here()) return;
-	if (ok) await send(f, true);
-	else f.cancelled();
+	if (!ok) f.cancelled();
+	else if ((await send(f, true)) === null) await again(f);
+}
+
+let stale = '';
+
+/** Another version went live than the one confirmed: nothing was promoted, so the new one is read and asked about. */
+async function again(f: PromoteFlow): Promise<void> {
+	const why = stale;
+	const now = f.here() ? await f.reread() : undefined;
+	if (now && f.here()) await promoteFlow({ ...f, ...now }, why);
 }
 
 async function differentShapes(from: string, to: string): Promise<string[]> {
@@ -100,12 +114,12 @@ async function differentShapes(from: string, to: string): Promise<string[]> {
 	}
 }
 
-/** Returns the server's reason when it asks to confirm that the program may be another one. */
-async function send(f: PromoteFlow, ack: boolean): Promise<string | undefined> {
+/** Returns the server's reason when it asks to confirm that the program may be another one, and null when the live version is not the one confirmed. */
+async function send(f: PromoteFlow, ack: boolean): Promise<string | null | undefined> {
 	const end = f.begin('Promote request sent, waiting for the answer…');
 	if (!end) return;
 	try {
-		const r = await withStepUp(() => runAction<Promoted>('services.promote', { from: f.from, to: f.to, ack_other_image: ack }), `to promote to ${f.to}`, 'Promote');
+		const r = await withStepUp(() => runAction<Promoted>('services.promote', { from: f.from, to: f.to, deploy: f.number, ack_other_image: ack }), `to promote to ${f.to}`, 'Promote');
 		if (f.here()) f.done(r);
 	} catch (e) {
 		if (!f.here()) return;
@@ -114,6 +128,7 @@ async function send(f: PromoteFlow, ack: boolean): Promise<string | undefined> {
 			return s.charAt(0).toUpperCase() + s.slice(1);
 		}
 		await f.fail(e);
+		if ((stale = changedSince(e))) return null;
 	} finally {
 		end();
 	}

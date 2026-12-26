@@ -2,6 +2,7 @@ package servers
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"time"
@@ -284,10 +285,16 @@ type RevokeOut struct {
 type RevokeIn struct {
 	Name      string `json:"name"`
 	DeleteDNS bool   `json:"delete_dns,omitempty" doc:"also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation"`
+	DNSOnly   bool   `json:"dns_only,omitempty" doc:"with delete_dns: delete the records of a server that is revoked already and revoke nothing; when the server of this name is not revoked (enrolled again, say), nothing is done (409 not_revoked)"`
 }
 
 // Validate implements actions.Validator.
-func (in RevokeIn) Validate() error { return NameIn{Name: in.Name}.Validate() }
+func (in RevokeIn) Validate() error {
+	if in.DNSOnly && !in.DeleteDNS {
+		return errors.New("dns_only goes with delete_dns")
+	}
+	return NameIn{Name: in.Name}.Validate()
+}
 
 // RemoveOut is the output of servers.remove.
 type RemoveOut struct {
@@ -424,7 +431,7 @@ func Register(r *actions.Registry, d Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[RevokeIn, RevokeOut]{
-		Name: "servers.revoke", Summary: "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation.",
+		Name: "servers.revoke", Summary: "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation; with dns_only it does only that, for a server revoked before.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, RemovesAccess: true,
 		Target: func(in RevokeIn) string { return in.Name },
 		Execute: func(ctx context.Context, c actions.Call, in RevokeIn) (RevokeOut, error) {
@@ -436,6 +443,9 @@ func Register(r *actions.Registry, d Deps) {
 			}
 			if in.DeleteDNS && !c.Actor.MFAFreshUntil().After(now()) {
 				return RevokeOut{}, &actions.DeniedError{Reason: "fresh two-factor confirmation required to delete DNS records", Code: "mfa_required"}
+			}
+			if in.DNSOnly {
+				return d.revokedRecords(ctx, in.Name)
 			}
 			name, err := d.Registry.Revoke(ctx, in.Name)
 			if errors.Is(err, ErrNotFound) {
@@ -466,6 +476,28 @@ func Register(r *actions.Registry, d Deps) {
 			return out, nil
 		},
 	})
+}
+
+// revokedRecords deletes the DNS records of a server that is revoked already. It revokes
+// nothing: a new server that got the name is refused here and stays as it is.
+func (d Deps) revokedRecords(ctx context.Context, asked string) (RevokeOut, error) {
+	var out RevokeOut
+	var state string
+	err := d.Registry.DB.R.QueryRowContext(ctx, `SELECT name, state FROM servers WHERE name = ?`, asked).Scan(&out.Name, &state)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return RevokeOut{}, actions.NotFound("no server named %q", asked)
+	case err != nil:
+		return RevokeOut{}, err
+	case state != StateRevoked:
+		return RevokeOut{}, actions.ConflictCode("not_revoked", "%s is not revoked (it was enrolled or added again): nothing was done", out.Name)
+	}
+	if d.Records != nil {
+		if out.DNSRecords, out.DNSNotice, err = d.Records(ctx, out.Name, true); err != nil {
+			return RevokeOut{}, err
+		}
+	}
+	return out, nil
 }
 
 // row is the stored part of a server's row; Connected only with the current certificate: a

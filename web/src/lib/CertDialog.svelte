@@ -227,7 +227,7 @@
 </script>
 
 <Dialog bind:this={dlg} {title} onclose={closed} wide>
-	<form novalidate onsubmit={submit}>
+	<form novalidate onsubmit={submit} data-hold={busy}>
 		{#if mode === 'add'}
 			<p>Upload it once. Then choose it on any domain it covers.</p>
 			<p class="help">

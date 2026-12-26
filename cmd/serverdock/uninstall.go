@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -62,10 +63,12 @@ func uninstallMain(args []string, stdout, stderr io.Writer) int {
 	return runUninstall(context.Background(), env, o)
 }
 
+var installIDRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{32}$`)
+})
+
 // readInstallID is meta.install_id, the id the app containers, networks and volumes carry
 // as their serverdock.instance label. "" when it cannot be read (no database yet).
-var installIDRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
-
 func readInstallID(dir string) string {
 	ro, err := store.OpenReadOnly(dir, readOnlyOptions(dir))
 	if err != nil {
@@ -75,7 +78,7 @@ func readInstallID(dir string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var id sql.NullString
-	if err := ro.DB.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'install_id'`).Scan(&id); err != nil || !installIDRe.MatchString(id.String) {
+	if err := ro.DB.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'install_id'`).Scan(&id); err != nil || !installIDRe().MatchString(id.String) {
 		return ""
 	}
 	return id.String
@@ -128,8 +131,12 @@ func (p uninstallPlan) empty() bool {
 }
 
 var (
-	binRemovableRe = regexp.MustCompile(`^(serverdock|serverdock-release-.+\.txt|serverdock-release-.+\.txt\.sig)$`)
-	keyFileRe      = regexp.MustCompile(`^[0-9a-f]{16}\.pem$`)
+	binRemovableRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(serverdock|serverdock-release-.+\.txt|serverdock-release-.+\.txt\.sig)$`)
+	})
+	keyFileRe = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9a-f]{16}\.pem$`)
+	})
 )
 
 func (e *installEnv) listNames(abs string) []string {
@@ -179,7 +186,7 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 	if st.DataKind == "dir" {
 		if st.BinKind == "dir" {
 			for _, n := range e.listNames(instData + "/bin") {
-				if binRemovableRe.MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
+				if binRemovableRe().MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
 					p.Bin = append(p.Bin, n)
 				}
 			}
@@ -206,7 +213,7 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 	ck, _, _ := lstatKind(e.p(instCLI))
 	p.Cache = ck != ""
 	for _, n := range e.listNames(instKeys) {
-		if keyFileRe.MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
+		if keyFileRe().MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
 			p.KeyFiles = append(p.KeyFiles, n)
 		}
 	}
@@ -842,7 +849,7 @@ func (e *installEnv) removeBinFiles() error {
 		return err
 	}
 	for _, n := range names {
-		if binRemovableRe.MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
+		if binRemovableRe().MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
 			e.logf("remove bin/%s", n)
 			if err := r.Remove(filepath.Join("bin", n)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
@@ -855,7 +862,7 @@ func (e *installEnv) removeBinFiles() error {
 
 func (e *installEnv) removeKeyFiles() error {
 	for _, n := range e.listNames(instKeys) {
-		if keyFileRe.MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
+		if keyFileRe().MatchString(n) || strings.HasPrefix(n, instTempPrefix) {
 			e.logf("remove key %s", n)
 			if err := removeIfExists(e.p(filepath.Join(instKeys, n))); err != nil {
 				return err

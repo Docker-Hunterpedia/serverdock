@@ -158,6 +158,9 @@ func (k *PreviewKit) Confine(ctx context.Context, tx *sql.Tx, service, base int6
 			return err
 		}
 	}
+	if base == 0 { // one the Compose file adds: it has the guard it was made with
+		return nil
+	}
 	// Every column but the key, so that a setting added later is copied too.
 	for _, table := range []struct{ name, key string }{{"app_guard", "service_id"}, {"guard_rules", "id"}} {
 		rows, err := tx.QueryContext(ctx, `SELECT name FROM pragma_table_info(?) WHERE name NOT IN ('service_id', ?) ORDER BY cid`, table.name, table.key)
@@ -189,7 +192,8 @@ func (k *PreviewKit) Confine(ctx context.Context, tx *sql.Tx, service, base int6
 }
 
 // Deploy is the deploy of a preview's service with its settings now. With from, the service
-// runs the image that from runs now (by id and digest), and that becomes its image.
+// runs the image that from runs now (by id and digest), and that becomes its image; with 0
+// it runs its own.
 func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64) (jobs.NewDeploy, error) {
 	var none jobs.NewDeploy
 	if !k.Ready() {
@@ -198,6 +202,13 @@ func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64
 	r, err := scanService(tx.QueryRowContext(ctx, `SELECT `+serviceCols+serviceFrom+` WHERE s.id = ?`, service))
 	if err != nil {
 		return none, err
+	}
+	f, err := loadFrozen(ctx, tx, service)
+	if err != nil {
+		return none, err
+	}
+	if from == 0 { // an image the preview's Compose file names
+		return k.newDeploy(service, r.name, k.d.snapshotOf(r, r.imageRef, f))
 	}
 	var raw string
 	var imageID, digest sql.NullString
@@ -212,10 +223,6 @@ func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64
 	if err != nil {
 		return none, err
 	}
-	f, err := loadFrozen(ctx, tx, service)
-	if err != nil {
-		return none, err
-	}
 	snap := k.d.snapshotOf(r, live.ImageRef, f)
 	snap.ImageID, snap.RepoDigest = live.ImageID, live.RepoDigest
 	if live.ConfigFileID != 0 {
@@ -223,15 +230,23 @@ func (k *PreviewKit) Deploy(ctx context.Context, tx *sql.Tx, service, from int64
 			return none, err
 		}
 	}
-	if err := snap.Validate(); err != nil {
-		return none, actions.Conflict("%s: %v", r.name, err)
-	}
-	out, err := snap.Marshal()
+	n, err := k.newDeploy(service, r.name, snap)
 	if err != nil {
 		return none, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = ?, updated_at = ? WHERE id = ?`, live.ImageRef, k.d.stamp(), service); err != nil {
 		return none, err
+	}
+	return n, nil
+}
+
+func (k *PreviewKit) newDeploy(service int64, name string, snap Snapshot) (jobs.NewDeploy, error) {
+	if err := snap.Validate(); err != nil {
+		return jobs.NewDeploy{}, actions.Conflict("%s: %v", name, err)
+	}
+	out, err := snap.Marshal()
+	if err != nil {
+		return jobs.NewDeploy{}, err
 	}
 	return jobs.NewDeploy{ServiceID: service, Kind: "deploy", Snapshot: out, Settings: snap.Settings(),
 		InTx: func(ctx context.Context, tx *sql.Tx) error {
@@ -307,4 +322,26 @@ func (k *PreviewKit) Address(ctx context.Context, tx *sql.Tx, service int64, nam
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE domains SET served_by_id = ?, acme_started_at = NULL WHERE name = ?`, servedBy, added.Name)
 	return err
+}
+
+// Forget removes the rows of a preview's service whose server is revoked, so that the preview
+// can be removed: nothing is sent there. after is called once tx is committed.
+func (k *PreviewKit) Forget(ctx context.Context, tx *sql.Tx, service int64) (after func(), err error) {
+	var revoked bool
+	var busy int
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services v JOIN projects p ON p.id = v.project_id JOIN previews w ON w.project_id = p.id
+			JOIN servers s ON s.name = p.server_name COLLATE NOCASE WHERE v.id = ?1 AND s.state = 'revoked'),
+		(SELECT count(*) FROM deploys WHERE service_id = ?1 AND status IN ('queued', 'running'))`, service).Scan(&revoked, &busy)
+	switch {
+	case err != nil:
+		return nil, err
+	case !revoked:
+		return nil, actions.Conflict("forget is only for a preview's service on a revoked server")
+	case busy > 0:
+		return nil, actions.Conflict("work is still queued or running for it")
+	}
+	if err := forgetRows(ctx, tx, service); err != nil {
+		return nil, err
+	}
+	return func() { k.d.forgotten(context.WithoutCancel(ctx), service) }, nil
 }

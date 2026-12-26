@@ -2,6 +2,7 @@
 package previews
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -83,6 +84,8 @@ const (
 	interruptedText = "interrupted by restart"
 	// How long the panel's Docker may take to answer with its id.
 	panelBound = 5 * time.Second
+	// How long the previews' part of the daily run may take.
+	dailyBound = 3 * time.Minute
 )
 
 func (p *Previews) now() time.Time {
@@ -135,6 +138,7 @@ type settling struct {
 	seed                        []string
 	loginUser, loginHash        string
 	enabler, approver           bool
+	fileRefused                 bool // the reader refused the kept file
 }
 
 // Settle brings the preview with this id in step with its row: it compares the row, the
@@ -163,7 +167,7 @@ func (p *Previews) settle(ctx context.Context, id int64, boot bool, panel func()
 	defer p.reportSoon(id)
 	// Asked before the transaction, and only for a fork's commit that is about to be applied.
 	var ask bool
-	if err := p.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews WHERE id = ? AND fork = 1 AND state NOT IN ('closed', 'removing', 'limit')
+	if err := p.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews WHERE id = ? AND fork = 1 AND state NOT IN ('closed', 'removing')
 		AND approved_sha IS NOT NULL AND ifnull(applied_sha, '') <> approved_sha)`, id).Scan(&ask); err != nil {
 		return err
 	}
@@ -262,6 +266,9 @@ func (s *settling) set(state, reason string) error {
 // the one reason that may leave this server, in a commit status (status.go).
 const codeStepFailed = "step_failed"
 
+// codeFileRefused marks a preview whose Compose file the reader refused.
+const codeFileRefused = "file_refused"
+
 // setCode is set with the reason's code. A removal's code says why it was asked for, and
 // stays.
 func (s *settling) setCode(state, reason, code string) error {
@@ -288,7 +295,17 @@ func (s *settling) run() error {
 	case s.state == "removing":
 		return s.remove()
 	case s.state == "limit":
-		return nil
+		// Counted again: the reason stays true, and a free place is used.
+		reason, err := s.limit()
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			return s.set("limit", reason)
+		}
+		if err := s.set("creating", ""); err != nil {
+			return err
+		}
 	}
 	return s.make()
 }
@@ -352,7 +369,7 @@ func (s *settling) make() error {
 		}
 		s.updated = now
 	}
-	if s.applied != want || s.project == 0 {
+	if s.applied != want || s.project == 0 || s.compose != "" && s.readSHA != want {
 		if done, err := s.apply(want); err != nil || !done {
 			return err
 		}
@@ -402,6 +419,19 @@ func (s *settling) attempt(fn func() error) (reason string, err error) {
 		return msg, nil
 	}
 	return "", err
+}
+
+// settleWaiting moves the previews on that wait for a place, the oldest first. base empty:
+// all of them.
+func (p *Previews) settleWaiting(ctx context.Context, base string) {
+	ids, err := p.ids(ctx, `SELECT id FROM previews WHERE state = 'limit' AND (?1 = '' OR base_project = ?1) ORDER BY created_at, id`, base)
+	if err != nil {
+		return
+	}
+	panel := p.panelOnce(ctx)
+	for _, id := range ids {
+		p.try(ctx, id, false, panel)
+	}
 }
 
 // limit says why one more preview may not be made now, "" when it may. It is counted in the
@@ -486,6 +516,11 @@ func (s *settling) apply(want string) (bool, error) {
 		}
 		return false, s.set("failed", reason)
 	}
+	// The file of this commit was refused: it is not parsed again until a push, a Rebuild or
+	// another path.
+	if s.compose != "" && s.readSHA == want && s.state == "failed" && s.reasonCode == codeFileRefused {
+		return false, nil
+	}
 	if s.compose != "" && s.readSHA != want {
 		return false, s.step(jobs.KindPreviewRead, want, "reading the Compose file")
 	}
@@ -494,6 +529,9 @@ func (s *settling) apply(want string) (bool, error) {
 		return false, err
 	}
 	if reason != "" {
+		if s.fileRefused {
+			return false, s.setCode("failed", reason, codeFileRefused)
+		}
 		return false, s.set("failed", reason)
 	}
 	return true, nil
@@ -501,8 +539,13 @@ func (s *settling) apply(want string) (bool, error) {
 
 // writeProject makes or changes the project inside apply's savepoint.
 func (s *settling) writeProject(want string) error {
+	var file []byte
+	var inFile []string
 	if s.compose != "" {
-		return actions.Conflict("the Compose file was read, and previews cannot be made from it yet: empty the Compose path in the preview settings")
+		var err error
+		if file, inFile, err = s.keptFile(want); err != nil {
+			return err
+		}
 	}
 	if yes, err := FromTemplate(s.ctx, s.tx, s.base); err != nil {
 		return err
@@ -552,6 +595,9 @@ func (s *settling) writeProject(want string) error {
 	// Databases first: the others' variables are filled from theirs.
 	slices.SortStableFunc(base, func(a, b baseService) int { return strings.Compare(b.engine, "") - strings.Compare(a.engine, "") })
 	for _, b := range base {
+		if b.engine == "" && slices.Contains(inFile, b.name) {
+			continue // fileServices makes it
+		}
 		i := slices.IndexFunc(ids, func(x service) bool { return x.name == b.name })
 		if i < 0 {
 			continue // added to the project after the preview was made
@@ -560,6 +606,14 @@ func (s *settling) writeProject(want string) error {
 		var baseService int64
 		if err := s.tx.QueryRowContext(s.ctx, `SELECT id FROM services WHERE project_id = ? AND name = ?`, s.baseID, b.name).Scan(&baseService); err != nil {
 			return err
+		}
+		// A service that the file does not list, and that ran, stays as it is. Any other one is
+		// the project's: what an earlier commit's file set does not stand.
+		kept := s.compose != "" && b.engine == "" && ids[i].ran
+		if b.engine == "" && !kept {
+			if err := s.p.Kit.Restore(s.ctx, s.tx, id, baseService); err != nil {
+				return err
+			}
 		}
 		if err := s.p.Kit.Confine(s.ctx, s.tx, id, baseService, s.memory, s.cpus); err != nil {
 			return err
@@ -586,11 +640,13 @@ func (s *settling) writeProject(want string) error {
 				return err
 			}
 		}
-		if err := s.p.Kit.SetEnv(s.ctx, s.tx, s.p.actor(s.base), id, vars); err != nil {
-			return err
-		}
-		if err := s.source(b, id); err != nil {
-			return err
+		if !kept {
+			if err := s.p.Kit.SetEnv(s.ctx, s.tx, s.p.actor(s.base), id, vars); err != nil {
+				return err
+			}
+			if err := s.source(b, id); err != nil {
+				return err
+			}
 		}
 		if err := s.protect(b, id, baseService); err != nil {
 			return err
@@ -600,6 +656,18 @@ func (s *settling) writeProject(want string) error {
 				return err
 			}
 		}
+	}
+	var kept any // of the file, for the settles after this one
+	if s.compose != "" {
+		stack, err := s.fileServices(file, base, listed, databases)
+		if err != nil {
+			return err
+		}
+		data, err := json.Marshal(applied(stack))
+		if err != nil {
+			return err
+		}
+		kept = string(data)
 	}
 	// Copied data is never left without a password: the savepoint keeps the old login. A
 	// copy that was only begun counts, as some of the data may be there.
@@ -611,7 +679,7 @@ func (s *settling) writeProject(want string) error {
 		}
 	}
 	at := s.stamp()
-	_, err = s.tx.ExecContext(s.ctx, `UPDATE previews SET applied_sha = ?, applied_at = ? WHERE id = ?`, want, at, s.id)
+	_, err = s.tx.ExecContext(s.ctx, `UPDATE previews SET applied_sha = ?, applied_at = ?, applied_file = ? WHERE id = ?`, want, at, kept, s.id)
 	s.applied, s.appliedAt = want, at
 	return err
 }
@@ -806,7 +874,7 @@ func outcomeOf(status, code string) outcome {
 		return stepNone
 	case status == "succeeded":
 		return stepGood
-	case status == "failed" && code == "interrupted":
+	case status == "failed" && (code == "interrupted" || code == deploy.CodeServerOffline || code == deploy.CodeServerDisconnected || code == deploy.CodeServerSyncing):
 		return stepCut
 	case status == "failed" || status == "cancelled":
 		return stepFailed
@@ -858,6 +926,44 @@ func (s *settling) deploy(want string) error {
 	ran := slices.ContainsFunc(services, func(x service) bool { return x.engine == "" && x.ran })
 	databasesLive := true
 	note := ""
+	var inFile, notes []string
+	var deps map[string][]string // of the file: who waits for whom
+	if s.compose != "" {
+		var kept appliedFile
+		var data string
+		if err := s.tx.QueryRowContext(s.ctx, `SELECT ifnull(applied_file, '') FROM previews WHERE id = ?`, s.id).Scan(&data); err != nil {
+			return err
+		}
+		if data == "" {
+			// Applied before this was kept: every service counts as the file's, with no order.
+			for _, x := range services {
+				kept.Services = append(kept.Services, appliedService{Name: x.name})
+			}
+		} else if err := json.Unmarshal([]byte(data), &kept); err != nil {
+			return err
+		}
+		notes = kept.Notes
+		// Databases first, then each after what it depends on (the reader's order).
+		deps = map[string][]string{}
+		at := map[string]int{}
+		for i, svc := range kept.Services {
+			inFile, at[svc.Name] = append(inFile, svc.Name), i
+			// A database waits for nothing: every app waits for it.
+			if slices.ContainsFunc(services, func(x service) bool { return x.name == svc.Name && x.engine == "" }) {
+				deps[svc.Name] = svc.DependsOn
+			}
+		}
+		slices.SortStableFunc(services, func(a, b service) int {
+			if a.engine != "" || b.engine != "" {
+				return strings.Compare(b.engine, a.engine)
+			}
+			return cmp.Compare(at[a.name], at[b.name])
+		})
+	}
+	var left, dropped []string // apps left as they are: not the project's, and no longer in the file
+	up := map[string]bool{}    // live at this commit
+	broken := map[string]bool{}
+	var waits []string
 	for _, x := range services {
 		if x.engine == "" && !databasesLive {
 			waiting = true
@@ -884,7 +990,24 @@ func (s *settling) deploy(want string) error {
 		if err != nil {
 			return err
 		}
+		if x.engine == "" && !slices.Contains(inFile, x.name) {
+			// One the project does not have is of an earlier commit's file, or was deleted from
+			// the project: nothing is made of it.
+			ours, err := s.exists(`SELECT 1 FROM services WHERE project_id = ? AND name = ?`, s.baseID, x.name)
+			if err != nil {
+				return err
+			}
+			switch {
+			case !ours:
+				left = append(left, x.name)
+				live = true
+			case s.compose != "" && x.ran:
+				dropped = append(dropped, x.name)
+				live = true
+			}
+		}
 		if live && !busy {
+			up[x.name] = true
 			continue
 		}
 		if x.engine != "" {
@@ -892,6 +1015,20 @@ func (s *settling) deploy(want string) error {
 		}
 		if busy {
 			waiting = true
+			continue
+		}
+		// Nothing is started before what it depends on runs, and not at all when that failed:
+		// the reason shown is that one's.
+		if i := slices.IndexFunc(deps[x.name], func(d string) bool { return !up[d] }); i >= 0 {
+			if d := deps[x.name][i]; broken[d] {
+				broken[x.name] = true
+			} else if !slices.ContainsFunc(services, func(y service) bool { return y.name == d }) {
+				fail(x.name+" depends on "+d+", which the project got after this preview was made: remove the preview, then press Rebuild", "")
+				broken[x.name] = true
+			} else {
+				waiting = true
+				waits = append(waits, x.name+" waits for "+d)
+			}
 			continue
 		}
 		last, step, err := s.lastStep(x, want)
@@ -904,14 +1041,16 @@ func (s *settling) deploy(want string) error {
 		switch last {
 		case stepFailed, stepCut:
 			fail(x.name+": the "+step+" failed", codeStepFailed)
+			broken[x.name] = true
 			continue
 		}
-		reason, err := s.attempt(func() error { return s.queue(x, want) })
+		reason, err := s.attempt(func() error { return s.queue(x, want, slices.Contains(inFile, x.name)) })
 		if err != nil {
 			return err
 		}
 		if reason != "" {
 			fail(x.name+": "+reason, "")
+			broken[x.name] = true
 			continue
 		}
 		waiting = true
@@ -920,9 +1059,18 @@ func (s *settling) deploy(want string) error {
 	case failed != "":
 		return s.setCode("failed", failed, code)
 	case waiting:
-		return s.show("creating", "")
+		return s.show("creating", strings.Join(waits, "; "))
 	}
-	return s.show("active", note)
+	if len(left) > 0 {
+		notes = append(notes, strings.Join(left, ", ")+": not in the project or its Compose file, and left as it is")
+	}
+	if len(dropped) > 0 {
+		notes = append(notes, strings.Join(dropped, ", ")+": no longer in the Compose file, and left as it is")
+	}
+	if note != "" {
+		notes = append(notes, note)
+	}
+	return s.show("active", strings.Join(notes, "; "))
 }
 
 // lastStep is what the newest build or deploy of want came to for x, which is not live.
@@ -957,8 +1105,9 @@ func (s *settling) lastStep(x service, want string) (outcome, string, error) {
 	return b, "build", nil
 }
 
-// queue queues the build of a service that is built, or the deploy of any other.
-func (s *settling) queue(x service, want string) error {
+// queue queues the build of a service that is built, or the deploy of any other. inFile: the
+// Compose file lists it.
+func (s *settling) queue(x service, want string, inFile bool) error {
 	step := jobs.PreviewStep{Preview: s.id, Commit: want}
 	if x.built {
 		set, err := build.LoadSettings(s.ctx, s.tx)
@@ -978,13 +1127,19 @@ func (s *settling) queue(x service, want string) error {
 		return nil
 	}
 	// A database keeps the image it has; anything else takes the one the project runs.
+	// So does one whose image the Compose file leaves as the project has it.
 	var from int64
-	err := s.tx.QueryRowContext(s.ctx, `SELECT id FROM services WHERE project_id = ? AND name = ?`, s.baseID, x.name).Scan(&from)
-	if errors.Is(err, sql.ErrNoRows) {
+	var theirs, ours string
+	err := s.tx.QueryRowContext(s.ctx, `SELECT b.id, b.image_ref, s.image_ref FROM services b, services s WHERE b.project_id = ? AND b.name = ? AND s.id = ?`, s.baseID, x.name, x.id).Scan(&from, &theirs, &ours)
+	switch {
+	case errors.Is(err, sql.ErrNoRows) && s.compose != "":
+		from = 0 // one the file added
+	case errors.Is(err, sql.ErrNoRows):
 		return actions.Conflict("the project no longer has this service")
-	}
-	if err != nil {
+	case err != nil:
 		return err
+	case inFile && ours != theirs:
+		from = 0
 	}
 	n, err := s.p.Kit.Deploy(s.ctx, s.tx, x.id, from)
 	if err != nil {
@@ -1062,7 +1217,7 @@ func (s *settling) seeded(want string) (bool, error) {
 		}
 	}
 	// A copy that cannot fit is said now, not found out when the database is killed.
-	total, _, err := previewMemoryMB(s.ctx, s.tx, s.baseID, s.memory)
+	total, _, err := previewMemoryMB(s.ctx, s.tx, s.baseID, s.memory, s.compose != "" && !s.fork)
 	if err != nil {
 		return false, err
 	}
@@ -1085,13 +1240,13 @@ func (s *settling) step(kind, want, what string) error {
 		return s.show("creating", "")
 	}
 	var state, text string
-	// A read's outcome counts until the row is touched: Rebuild and a change of the settings
-	// ask for the file again.
-	column, since := "created_at", s.appliedAt
+	// A read queued before the row was last touched does not count: Rebuild and a change of
+	// the settings ask for the file again, also while the old read still runs.
+	since := s.appliedAt
 	if kind == jobs.KindPreviewRead {
-		column, since = "finished_at", s.updated
+		since = s.updated
 	}
-	err := s.tx.QueryRowContext(s.ctx, `SELECT state, ifnull(error, '') FROM jobs WHERE lock_key = ? AND kind = ? AND json_extract(payload_json, '$.commit') = ? AND `+column+` >= ?
+	err := s.tx.QueryRowContext(s.ctx, `SELECT state, ifnull(error, '') FROM jobs WHERE lock_key = ? AND kind = ? AND json_extract(payload_json, '$.commit') = ? AND created_at >= ?
 		ORDER BY id DESC LIMIT 1`, jobs.PreviewLockKey(s.id), kind, want, since).Scan(&state, &text)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

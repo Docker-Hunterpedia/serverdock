@@ -33,6 +33,20 @@ func (in UpgradeIn) Validate() error {
 	return UpgradeCheckIn{in.Service}.Validate()
 }
 
+// UpgradeUndoIn is the input of databases.upgrade_undo.
+type UpgradeUndoIn struct {
+	Service string `json:"service" doc:"<project>/<service>"`
+	To      string `json:"to,omitempty" doc:"the version you were told it goes to (databases.get: undo_to); when the way back leads to another, nothing is changed (409 version_changed). Without it, whatever it leads to when the call arrives"`
+}
+
+// Validate implements actions.Validator.
+func (in UpgradeUndoIn) Validate() error {
+	if len(in.To) > 32 {
+		return errors.New("to is a version")
+	}
+	return UpgradeCheckIn{in.Service}.Validate()
+}
+
 // UpgradeOut says the deploy was queued.
 type UpgradeOut struct {
 	Service string `json:"service"`
@@ -56,10 +70,10 @@ func registerUpgrade(r *actions.Registry, d *Deps) {
 			return d.queueUpgrade(ctx, c, in)
 		},
 	})
-	actions.Register(r, actions.Def[UpgradeCheckIn, UpgradeOut]{
+	actions.Register(r, actions.Def[UpgradeUndoIn, UpgradeOut]{
 		Name: "databases.upgrade_undo", Summary: "Go back to the version before the last upgrade, on the volume kept from then; the same again goes forward. No backup is made first. What was written since stays in the other volume. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
-		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in UpgradeCheckIn) string { return in.Service },
-		Execute: func(ctx context.Context, c actions.Call, in UpgradeCheckIn) (UpgradeOut, error) {
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in UpgradeUndoIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in UpgradeUndoIn) (UpgradeOut, error) {
 			return d.queueUndo(ctx, c, in)
 		},
 	})
@@ -180,7 +194,7 @@ func (d *Deps) queueUpgrade(ctx context.Context, c actions.Call, in UpgradeIn) (
 	return out, err
 }
 
-func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn) (UpgradeOut, error) {
+func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeUndoIn) (UpgradeOut, error) {
 	info, err := d.db(ctx, in.Service)
 	if err != nil {
 		return UpgradeOut{}, err
@@ -213,6 +227,9 @@ func (d *Deps) queueUndo(ctx context.Context, c actions.Call, in UpgradeCheckIn)
 	}
 	if err != nil {
 		return UpgradeOut{}, err
+	}
+	if in.To != "" && in.To != otherVersion {
+		return UpgradeOut{}, actions.ConflictCode("version_changed", "The way back now leads to version %s, not %s: nothing was changed. Look at it again", otherVersion, in.To)
 	}
 	name, part, err := d.databaseVolume(ctx, info.ServiceID)
 	if err != nil {

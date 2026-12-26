@@ -179,7 +179,9 @@ func (r *localReader) Close() error {
 // ErrNoMarker is a folder that is not the one the target was made in.
 var ErrNoMarker = errors.New("the folder is there but the marker is not. Is the disk mounted?")
 
-var markerRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
+var markerRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{32}$`)
+})
 
 // Local is a target in a folder.
 type Local struct {
@@ -274,7 +276,7 @@ func readMarker(root *os.Root) (string, error) {
 	defer f.Close()
 	b, err := io.ReadAll(io.LimitReader(f, 64))
 	m := strings.TrimSpace(string(b))
-	if err != nil || !markerRe.MatchString(m) {
+	if err != nil || !markerRe().MatchString(m) {
 		return "", ErrNoMarker
 	}
 	return m, nil

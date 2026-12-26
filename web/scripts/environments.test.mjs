@@ -37,7 +37,7 @@ test('channels that list only the project or its apps, and the server text witho
 		{ name: 'one-other', apps: ['x/web', 'xx/web'] }
 	];
 	assert.deepEqual(onlyChannels(withApps, 'x'), ['apps', 'both']);
-	assert.equal(withoutApiHint('it is another image: promoting it may replace the program. Send ack_other_image to go on'), 'it is another image: promoting it may replace the program.');
+	assert.equal(withoutApiHint('it is another image: promoting it may replace the program. It would be deploy #2 of lab/web (nginx:1). Send ack_other_image with deploy 2 to go on'), 'it is another image: promoting it may replace the program. It would be deploy #2 of lab/web (nginx:1).');
 });
 
 test('environments follow their project in the Services list, production first', () => {

@@ -8,11 +8,13 @@ An environment is a project of its own, with its own name (usually `shop-staging
 
 ## Where to find it
 
+The button with the environment's name, on an app's page, on a database's page and under a project on **Services**, lists the project's environments. Choosing one opens the same app there, or that environment's list when it has no app of that name. Production is marked **Default**.
+
 Open **Services** and choose **Environments** under a project. The page shows what runs in each environment, side by side.
 
 ## Add an environment
 
-Choose **Add an environment…**, give it a name (1 to 20 lowercase letters, digits or `-`; `production`, `preview` and `pr-<number>` are reserved) and choose whether to copy the secret values or only list their names. You may be asked for a fresh authenticator code.
+Choose **Add an environment…** (or **New environment** in the switcher), give it a name (1 to 20 lowercase letters, digits or `-`; `production`, `preview` and `pr-<number>` are reserved) and choose whether to copy the secret values or only list their names. You may be asked for a fresh authenticator code.
 
 - The new project is `<project>-<name>`. If that is over 30 characters, you are asked for a name.
 - **Nothing is deployed.** Set what is missing, then deploy each service.
@@ -39,7 +41,7 @@ After a project changes its place, **running containers keep the old value until
 
 On the environments page choose **Promote to production…** beside a service. On a service's **Deploys** tab, **Promote this version** sends it to any service on the same server; in an environment, the production service of the same name is chosen already.
 
-Promoting deploys the exact image the source runs. Nothing is built or pulled again. The target keeps its own variables, files, limits, volumes and domains, and its health check decides whether the new version takes over. The confirmation names the variables and config files the target lacks. Databases are not promoted.
+Promoting deploys the exact image the source runs. Nothing is built or pulled again. The target keeps its own variables, files, limits, volumes and domains, and its health check decides whether the new version takes over. The confirmation names the variables and config files the target lacks. If another version has gone live on the source since you were asked, nothing is promoted and you are asked again. Databases are not promoted.
 
 "Queued" is not "live": follow the deploy to see how it ends.
 
@@ -60,7 +62,7 @@ The program has a rule too. Rolling back to the service's **own** earlier build 
 
 ## Delete an environment
 
-Choose **Delete this environment…**, type the project's name and confirm with a fresh code. Volumes are kept unless you tick the box. Databases are deleted last. Production is not deleted this way.
+Choose **Delete this environment…**, type the project's name and confirm with a fresh code. Volumes are kept unless you tick the box; the dialog lists them, and if a service has others by then nothing is deleted and you are asked again. Databases are deleted last. Production is not deleted this way.
 
 - The delete is queued; services leave the page as each one finishes. Use **Refresh**.
 - If it stops halfway, the message lists what was queued. Delete again for the rest; what is already being deleted is left alone.
@@ -78,5 +80,7 @@ serverdock app envs shop
 serverdock app promote shop-staging/web
 serverdock app promote shop-staging/web --to shop/web
 ```
+
+`app promote` takes whatever the source runs when the command arrives. A script that must promote one version only can run `app call services.promote` with `"deploy"` set to that deploy's number.
 
 `app promote` does not confirm that a program may be replaced. It prints the `app call` command an administrator can run to do that.

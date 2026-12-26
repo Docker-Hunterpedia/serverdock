@@ -71,6 +71,9 @@ function announcerWithoutInlineStyle(): Plugin {
 //
 // src/lib/terminal and @xterm/ stay out of both groups (plan 0047): xterm.js loads only where a terminal is used.
 //
+// lib/frozen.ts and lib/leave.ts stay out too: the root layout imports them, and in the group they took the whole lib
+// chunk into the first load (45.8 -> 137.6 KB, measured at the merge of blocks 3 and 4).
+//
 // includeDependenciesRecursively
 // needs preserveEntrySignatures other than SvelteKit's 'strict'; 'allow-extension' lets a route
 // chunk export more than SvelteKit reads, which SvelteKit ignores. The client build only.
@@ -81,7 +84,7 @@ const clientChunks = {
 			groups: [
 				// The protection screens' modules (plan 0040): in a chunk of their own, so that the other signed-in pages do not load it.
 				{ name: 'guard', test: /\/src\/lib\/(Guard[A-Za-z]*\.svelte|guard(rules|form\.svelte)?\.ts|CfLookup\.svelte|Cut\.svelte)/, priority: 1, minShareCount: 2, includeDependenciesRecursively: false },
-				{ name: 'lib', test: /\/src\/lib\/(?!terminal\/)/, minShareCount: 2, includeDependenciesRecursively: false },
+				{ name: 'lib', test: /\/src\/lib\/(?!terminal\/|(?:frozen|leave)\.ts)/, minShareCount: 2, includeDependenciesRecursively: false },
 				{ name: 'vendor', test: /\/node_modules\/(?!@xterm\/)(?!.*\/runtime\/client\/(payload|entry)\.js)/, minShareCount: 2, includeDependenciesRecursively: false }
 			]
 		}

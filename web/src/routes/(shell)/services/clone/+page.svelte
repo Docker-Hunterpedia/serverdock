@@ -12,7 +12,7 @@
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
-	import { PRODUCTION, environmentNameError, projectNameError, type ProjectRef } from '../../../../lib/environments';
+	import { PRODUCTION, QUICK_NAMES, environmentNameError, isPreview, projectNameError, type ProjectRef } from '../../../../lib/environments';
 	import { mutationMessage, servicePath } from '../../../../lib/services';
 
 	type Cloned = components['schemas']['ProjectsCloneOutput'];
@@ -23,6 +23,9 @@
 	/** The project's existing environments, to choose which one is copied. */
 	let sources: ProjectRef[] = $state([]);
 	let sourcesError = $state('');
+	let sourcesRead = $state(false);
+	// Shown once it is known which exist.
+	const quick = $derived(sourcesRead ? QUICK_NAMES.filter((n) => !sources.some((s) => s.environment === n)) : []);
 	let source = $state(PRODUCTION);
 	let envName = $state('');
 	let envError = $state('');
@@ -45,12 +48,14 @@
 		if (!asEnv) return;
 		try {
 			const r = await runAction<{ projects: ProjectRef[] }>('projects.list', {}, ctrl.signal);
-			sources = r.projects.filter((p) => p.environment_of === from);
+			sources = r.projects.filter((p) => p.environment_of === from && !isPreview(p.environment));
+			sourcesRead = true;
 		} catch (e) {
 			// Production is what is copied then; a session that ended is said on submit.
 			if (ctrl.signal.aborted) return;
 			if (!(e instanceof ApiError)) throw e;
 			sourcesError = e.message;
+			sourcesRead = true;
 		}
 	});
 	onDestroy(() => {
@@ -154,11 +159,16 @@
 {:else if !from}
 	<p>Choose the project first: open <a href="/services">Services</a> and use “Environments” under it.</p>
 {:else}
-	<form novalidate onsubmit={submit} class="narrow" aria-busy={busy}>
+	<form novalidate onsubmit={submit} class="narrow" aria-busy={busy} data-hold={busy}>
 		<Card id="clone" title={asEnv ? 'New environment' : 'New project'} landmark={false}>
 			{#if asEnv}
 				<p>Makes a standing environment of {from}, for example staging: a new project with the same services, settings and variables. Volumes start empty, databases get new passwords, and nothing is deployed until you deploy it.</p>
 				<p class="hint">Not copied: data, domains, public ports, host folders, webhooks, visitor logins and histories. Jobs and automatic deploys are switched off. Alert channels that list {from} also get the new environment's alerts.</p>
+				{#if quick.length}
+					<div class="actions quick" role="group" aria-label="Quick choices for the name">
+						{#each quick as n (n)}<button type="button" aria-pressed={envName === n} onclick={() => ((envName = n), (envError = ''))}>{n}</button>{/each}
+					</div>
+				{/if}
 				<Field id="f-env" label="Name of the environment" bind:value={envName} autocomplete="off" maxlength={20} error={envError} hint="For example staging. The apps see it as SD_ENV." />
 				{#if tooLong}
 					<Field id="f-to" label="Name of the new project" bind:value={to} autocomplete="off" error={nameError} hint="{derivedName} is over 30 characters: give a shorter name." />
@@ -214,6 +224,13 @@
 	.head :global(h1),
 	.narrow {
 		overflow-wrap: anywhere;
+	}
+	.quick {
+		margin: 0 0 0.75rem;
+	}
+	.quick button[aria-pressed='true'] {
+		border-color: var(--text);
+		font-weight: 700;
 	}
 	h3 {
 		margin: 1.25rem 0 0.25rem;

@@ -223,7 +223,7 @@ func (d Deps) change(ctx context.Context, in NumberIn, fn func(*sql.Tx, row) err
 	}
 	// After the commit. A failure leaves the row; Settle runs again at a start and daily.
 	if d.Settle != nil {
-		if err := d.Settle(ctx, id); err != nil {
+		if err := d.Settle(context.WithoutCancel(ctx), id); err != nil {
 			d.log().Warn("a preview could not be moved on", "preview", id, "err", agent.CleanText(err.Error(), 200))
 		}
 	}

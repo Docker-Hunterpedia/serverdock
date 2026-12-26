@@ -5,6 +5,7 @@
 	import { goto } from '$app/navigation';
 	import { ApiError, NETWORK_MESSAGE, reauth, signedOutReason } from './api';
 	import { Countdown, humanDuration } from './countdown.svelte';
+	import { closeOnLeave } from './leave';
 	import { currentOpener, trackOpener } from './opener';
 	import { onMount, tick } from 'svelte';
 	import Field from './Field.svelte';
@@ -38,6 +39,7 @@
 	let heading: HTMLHeadingElement | undefined = $state();
 	let opener: HTMLElement | null = null;
 	onMount(trackOpener);
+	closeOnLeave(() => finish(false));
 	let resolve: ((ok: boolean) => void) | undefined;
 
 	/** `why` names what the code is for, e.g. "to delete shop/api"; `action` names the confirm button after what it does (default "Confirm"). */
@@ -54,6 +56,10 @@
 			dialog.scrollTop = 0;
 		} else field?.focus();
 		return new Promise((r) => (resolve = r));
+	}
+	/** Closes the dialog as if Cancel was chosen (the page navigated away). */
+	export function close() {
+		finish(false);
 	}
 	function finish(ok: boolean) {
 		code = ''; // a used or abandoned code is never kept

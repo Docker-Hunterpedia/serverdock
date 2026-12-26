@@ -103,8 +103,8 @@ func movedCase(t *testing.T, state, stopped, old, new string) {
 			"services.rollback":          m{"service": app, "to": 1},
 			"services.restart":           ref,
 			"builds.start":               ref,
-			"services.promote as source": m{"from": app, "to": "p/other"},
-			"services.promote as target": m{"from": "p/other", "to": app},
+			"services.promote as source": m{"from": app, "to": "p/other", "deploy": 2},
+			"services.promote as target": m{"from": "p/other", "to": app, "deploy": 2},
 			"cron.run":                   m{"service": app, "name": "nightly"},
 			"services.run_command":       m{"service": app, "command": []string{"true"}},
 		} {
@@ -123,8 +123,14 @@ func movedCase(t *testing.T, state, stopped, old, new string) {
 				t.Errorf("%s of %s: refused %t, want %t (%v)", name, app, got, want, err)
 			}
 		}
+		// Compose asks the guard for the whole file before its first step (compose.Apply).
+		project, _, _ := strings.Cut(app, "/")
+		err := g.reg.Guarded(context.Background(), "compose.deploy", m{"project": project})
+		if want := rule != ""; refused(err) != want {
+			t.Errorf("compose.deploy of %s: refused %t, want %t (%v)", app, refused(err), want, err)
+		}
 		// The schedule asks too.
-		err := mayRunUnattended(context.Background(), g.st.R, h, apps[app], 0)
+		err = mayRunUnattended(context.Background(), g.st.R, h, apps[app], 0)
 		if want := rule == "all"; refused(err) != want {
 			t.Errorf("the schedule of %s: %v, want refused %t", app, err, want)
 		}

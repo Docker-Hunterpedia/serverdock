@@ -75,6 +75,10 @@ run . 3 || bad "a green package must pass"
 run . 3 docker || bad "a green package with the tag must pass"
 grep -q '^== part 0: 2 of 2 tests' "$tmp/out" || bad "the tagged tests are one part, which runs alone"
 [ "$(sed -nE 's/^== part .: ([0-9]+) of .*/\1/p' "$tmp/out" | paste -sd+ | bc)" = 8 ] || bad "all eight tests ran"
+run . 0 docker || bad "the tagged tests alone must pass"
+[ "$(grep '^== part' "$tmp/out")" = "== part 0: 2 of 2 tests, 0 skipped, exit 0" ] || bad "only the tagged tests run"
+if run . 0; then bad "no parts and no tag must fail"; fi
+if run . 0 nosuchtag; then bad "no parts and a tag no file has must fail"; fi
 if DO=fail run . 3; then bad "a red test must fail the run"; fi
 grep -q 'this one is red' "$tmp/out" || bad "the red test's output is shown"
 if DO=exit run . 3; then bad "a part that ends early must fail the run"; fi

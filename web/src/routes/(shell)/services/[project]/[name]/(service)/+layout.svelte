@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { builtHere, NO_BUILD } from '../../../../../../lib/versions';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
-	import { afterNavigate, beforeNavigate } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { bar } from '../../../../../../lib/bar.svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
+	import EnvironmentSwitcher from '../../../../../../lib/EnvironmentSwitcher.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
 	import PreviewLine from '../../../../../../lib/PreviewLine.svelte';
@@ -15,13 +16,14 @@
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import RestoreHold from '../../../../../../lib/RestoreHold.svelte';
 	import { partlyBack, summary } from '../../../../../../lib/processes';
-	import { ApiError, Cancelled, runAction, withStepUp } from '../../../../../../lib/api';
+	import { ApiError, Cancelled, changedSince, runAction, withStepUp } from '../../../../../../lib/api';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
 		DATABASE_OPEN,
 		DATABASE_UNCHECKED,
 		SEC6_DOCS_URL,
 		breakable,
+		isKept,
 		appAddress,
 		healthText,
 		mutationMessage,
@@ -139,13 +141,26 @@
 		['builds', 'Builds'],
 		['settings', 'Settings']
 	];
+	// An app that is only kept has its history and Delete; the other tabs are not there.
+	const KEPT_TABS = ['', 'deploys', 'settings'];
 	// Settings holds nothing a member may use.
 	// A static site has no output to follow; only one built from an image can have commands around a deploy.
-	const sections = $derived(SECTIONS.filter(([key]) => ((key !== 'settings' && key !== 'terminal') || isAdmin()) && !(svc?.static && (key === 'logs' || key === 'terminal' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
+	const sections = $derived(SECTIONS.filter(([key]) => (!kept || KEPT_TABS.includes(key)) && ((key !== 'settings' && key !== 'terminal') || isAdmin()) && !(svc?.static && (key === 'logs' || key === 'terminal' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
 	/** A member beside a folder of the server: only Redeploy and Restart (plan 0039). */
 	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 	const section = $derived(page.route.id?.split('/(service)')[1]?.slice(1) ?? '');
 	const sectionTitle = $derived(SECTIONS.find(([k]) => k === section)?.[1] ?? 'General');
+	const kept = $derived(isKept(svc));
+	const goneHere = $derived(kept && !KEPT_TABS.includes(section));
+	$effect(() => {
+		if (goneHere && svc) void goto(servicePath(svc), { replace: true, state: { gone: sectionTitle } });
+	});
+	/** The name of the page that was asked for and is not there. */
+	const gone = $derived(!section && kept ? (page.state as { gone?: string }).gone : undefined);
+	let goneNote: HTMLElement | undefined = $state();
+	$effect(() => {
+		if (gone) void tick().then(() => goneNote?.focus());
+	});
 	const noLive = 'The service has no live version yet. Deploy it first.';
 	// A service on another server: while its server is not connected, deploys and changes are refused. The reason is visible text.
 	const remote = $derived(!!svc && !!svc.server && svc.server !== 'local');
@@ -288,7 +303,7 @@
 		void asked?.then(() => (closed = true));
 	}
 
-	async function redeploy() {
+	async function redeploy(why?: string) {
 		if (!svc || !live || !ctx.idle()) return;
 		const ref = ctx.ref;
 		const cur = svc;
@@ -296,12 +311,23 @@
 		const ok = await confirmDialog?.ask({
 			title: `Redeploy ${ref}?`,
 			lines: [
+				...(why ? [why] : []),
 				`Starts a new deploy that reuses the exact image of live deploy #${l.number} (${l.image_ref}) with its settings${cur.static ? '' : ', in a fresh container'}. Nothing is pulled again.`,
 				consequence(cur)
 			],
 			confirm: 'Redeploy'
 		});
-		if (ok && ctx.ref === ref) await act(ref, 'Redeploying…', () => runAction<QueuedDeploy>('services.redeploy', { service: ref }), (q) => queuedMessage('Redeploy', q));
+		if (!ok || ctx.ref !== ref) return;
+		let stale = '';
+		const send = () =>
+			runAction<QueuedDeploy>('services.redeploy', { service: ref, deploy: l.number }).catch((e) => {
+				stale = changedSince(e);
+				throw e;
+			});
+		await act(ref, 'Redeploying…', send, (q) => queuedMessage('Redeploy', q));
+		if (!stale || ctx.ref !== ref) return;
+		await ctx.load(false);
+		if (ctx.ref === ref) await redeploy(stale);
 	}
 
 	async function restart() {
@@ -356,7 +382,10 @@
 	<div class="head">
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
-			{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.effective_strategy ?? svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
+			<div class="subline">
+				{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.effective_strategy ?? svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
+				{#if svc && !previewNo}<EnvironmentSwitcher project={ctx.project} app={ctx.name} current={svc.environment ?? ''} />{/if}
+			</div>
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {
@@ -384,7 +413,8 @@
 		</div>
 	{/if}
 	{#if folder}<p class="hint" data-testid="folder-reason">{FOLDER_REASON}</p>{/if}
-	{#if moved}<p class="banner" data-testid="moved"><StatusIcon name="info" /> This app was moved to another server. It does not run here, so it cannot be deployed or restarted here. Its data is still kept on this server.</p>{/if}
+	{#if moved}<p class="banner" data-testid="moved"><StatusIcon name="info" /> This app was moved to another server, so it cannot be deployed or restarted here. {remote ? svc?.server : 'This server'} keeps its data, variables and files.</p>{/if}
+	{#if svc?.move_left}<p class="banner" data-testid="move-left"><StatusIcon name="info" /> This app is {svc.move_left}.</p>{/if}
 	{#if svc && !live && !ctx.noStart}<p id="no-live" class="hint">{svc.static ? 'Redeploy needs' : 'Redeploy and Restart need'} a live version. {noLive}</p>{/if}
 
 	<Alerts error={ctx.error} links={ctx.links} status={ctx.status} bind:this={alerts} />
@@ -402,6 +432,7 @@
 		{/if}
 		{#if !ctx.loadError}
 		{#if svc.restore_held}<RestoreHold bind:this={restoreHold} refs={[svc.service]} done={heldDone} failed={(e) => ctx.fail(e)} />{/if}
+		{#if svc.restore_held && svc.move_id && isAdmin()}<p><a href="/moves/{svc.move_id}">See the move of this app</a></p>{/if}
 		{#if svc.database_open}
 			<div class="banner" data-testid="database-open"><p><StatusIcon name="error" /> <strong>Urgent:</strong> {DATABASE_OPEN}</p></div>
 		{:else if svc.database_unchecked}
@@ -438,11 +469,13 @@
 			</ul>
 		</nav>
 
-		{#if svc.maintenance}<p class="banner" data-testid="maintenance-on"><StatusIcon name="warn" /> The maintenance page is on: visitors see it instead of the app. <a href="{servicePath(svc)}/domains#maint-title">Change it</a></p>{/if}
+		{#if gone}<p class="banner" tabindex="-1" bind:this={goneNote} data-subpage data-testid="kept-gone"><StatusIcon name="info" /> The {gone} page is not there for this app: {moved ? 'it was moved to another server' : 'a move that failed left it behind'}, so only its deploy history{isAdmin() ? ' and Delete are' : ' is'} left.</p>{/if}
+
+		{#if svc.maintenance && !kept}<p class="banner" data-testid="maintenance-on"><StatusIcon name="warn" /> The maintenance page is on: visitors see it instead of the app. <a href="{servicePath(svc)}/domains#maint-title">Change it</a></p>{/if}
 
 		<!-- On every tab: Environment and Settings are where a change is saved. -->
-		{#if pending}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
+		{#if pending && !kept}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 
-		{@render children()}
+		{#if !goneHere}{@render children()}{/if}
 	{/if}
 {/if}

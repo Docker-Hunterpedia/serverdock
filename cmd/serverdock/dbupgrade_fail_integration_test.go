@@ -465,7 +465,7 @@ func TestIntegrationUpgradeStepFailures(t *testing.T) {
 	t.Run("deleted during the load", func(t *testing.T) {
 		g.use(t)
 		d.holdDuringLoad()
-		g.must("services.delete", d.ref, map[string]any{"service": d.ref, "delete_volumes": true})
+		g.must("services.delete", d.ref, g.admin.deleteWithData(d.ref))
 		g.wait("the delete", 5*time.Minute, func() bool {
 			var n int
 			g.scan(`SELECT COUNT(*) FROM services WHERE id = ?`, &n, d.id)
