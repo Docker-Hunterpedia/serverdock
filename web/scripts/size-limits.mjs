@@ -295,7 +295,10 @@ export const JS_TRACKS = {
 	// Plan 0046 G's accessibility points (the internal CA page): measured 594.9 KB in all, 0.3 KB more.
 	internalCAAccess: 300,
 	// Plan 0045 B (previews from a Compose file): measured 595.0 KB in all, 0.1 KB more.
-	previewsFromCompose: 100
+	previewsFromCompose: 100,
+	// Plan 0039 (the menu between a project's environments, and the short way to add one): measured 598.1 KB in all,
+	// 3.1 KB more; the menu's module and its lines on the service, database and new-service pages.
+	environmentMenu: 3_100
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
