@@ -115,7 +115,7 @@ func TestIntegrationPostgresCheckAndSecret(t *testing.T) {
 	wantRefused(t, res, err)
 
 	// The explorer's account (plan 0047), with everything that is made with it, is not listed;
-	// the script of the password helper removes it.
+	// the password helper removes it before it sets the password.
 	for _, sql := range []string{"CREATE ROLE serverdock_reader LOGIN CONNECTION LIMIT 2", "GRANT pg_read_all_data TO serverdock_reader", "ALTER ROLE serverdock_reader SET search_path = ''"} {
 		docker(t, "exec", r.container, "psql", "-U", "app", "-d", "app", "-v", "ON_ERROR_STOP=1", "-c", sql)
 	}
@@ -129,9 +129,18 @@ func TestIntegrationPostgresCheckAndSecret(t *testing.T) {
 	if err != nil || !slices.Contains(res.Roles, "serverdock_reader") {
 		t.Errorf("a superuser named as the reader is hidden: %+v %v", res, err)
 	}
-	docker(t, "exec", r.container, "sh", "-c", postgresSet)
-	if n := docker(t, "exec", r.container, "psql", "-U", "app", "-d", "app", "-Atc", "SELECT count(*) FROM pg_roles WHERE rolname = 'serverdock_reader'"); n != "0" {
-		t.Errorf("the reader account is left after the password helper's script: %s", n)
+	// The helper's two scripts, in its order. A superuser of that name is left alone.
+	helper := func() (string, string) {
+		docker(t, "exec", r.container, "sh", "-c", postgresNoLimit+pgRemoveReader)
+		docker(t, "exec", r.container, "sh", "-c", postgresSet)
+		return docker(t, "exec", r.container, "psql", "-U", "app", "-d", "app", "-Atc", "SELECT count(*) FROM pg_roles WHERE rolname = 'serverdock_reader'"), "the reader account after the password helper's scripts"
+	}
+	if n, what := helper(); n != "1" {
+		t.Errorf("%s, a superuser: %s", what, n)
+	}
+	docker(t, "exec", r.container, "psql", "-U", "app", "-d", "app", "-v", "ON_ERROR_STOP=1", "-c", "ALTER ROLE serverdock_reader NOSUPERUSER")
+	if n, what := helper(); n != "0" {
+		t.Errorf("%s: %s", what, n)
 	}
 
 	for _, sql := range []string{"CREATE ROLE reader LOGIN", "CREATE DATABASE other", "CREATE TABLE t(a int)", "GRANT SELECT ON t TO reader",
