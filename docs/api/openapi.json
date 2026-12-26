@@ -18702,6 +18702,10 @@
             "description": "this takes the last app of the project with it, so keep_name is possible",
             "type": "boolean"
           },
+          "files": {
+            "description": "how many config files the new server will hold",
+            "type": "integer"
+          },
           "from": {
             "description": "the server it runs on",
             "type": "string"
@@ -18724,6 +18728,10 @@
           "ready": {
             "description": "nothing blocks it",
             "type": "boolean"
+          },
+          "secrets": {
+            "description": "how many of them are secret",
+            "type": "integer"
           },
           "service": {
             "type": "string"
@@ -18757,6 +18765,10 @@
           "to": {
             "type": "string"
           },
+          "variables": {
+            "description": "how many variables the new server will hold",
+            "type": "integer"
+          },
           "volumes": {
             "description": "the volumes whose contents are copied",
             "items": {
@@ -18778,6 +18790,9 @@
           "image",
           "outage",
           "stays",
+          "variables",
+          "secrets",
+          "files",
           "plan"
         ],
         "type": "object"

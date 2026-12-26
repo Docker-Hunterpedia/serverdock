@@ -836,6 +836,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			if err := deploy.SettleMoves(context.WithoutCancel(ctx), st, moveSched, j.ID, time.Now()); err != nil {
 				log.Warn("a failed move could not be settled", "job", j.ID, "err", err.Error())
 			}
+			if err := deploy.RecordMove(context.WithoutCancel(ctx), st, auditLog, j.ID, false); err != nil {
+				log.Warn("the audit log could not be written for a move", "job", j.ID, "err", err.Error())
+			}
 			moved, err := deploy.MoveAppsOfJob(context.Background(), st, j.ID)
 			if err != nil {
 				log.Warn("the apps of a finished move could not be read; the next resync settles them", "job", j.ID, "err", err.Error())
@@ -869,7 +872,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err != nil {
 		return err
 	}
-	moveSched = deploy.MoveCleaner{Scheduler: sched, Ready: func(server string) bool {
+	moveSched = deploy.MoveCleaner{Scheduler: sched, LogRoot: filepath.Join(cfg.Data, "deploy-logs"), Ready: func(server string) bool {
 		return server == "" || resolver.Check(cpCtx, deploy.RemoteServer(server)) == nil
 	}}
 	// The domain part of the routes (plan 0006): on only with the embedded proxy.
@@ -1042,7 +1045,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	builds.engine.Servers = resolver
 	previewKit := &deploy.PreviewKit{}
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{ResyncApp: resyncApp, PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Audit: auditLog, ResyncApp: resyncApp, PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
@@ -1223,6 +1226,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if mgr != nil {
 		caPEM = mgr.CAPEM
 	}
+	// resyncApp is set below, with the actions.
+	settleLostMoves := func(ctx context.Context) {
+		apps, err := deploy.SettleLostMoves(ctx, st, moveSched, time.Now())
+		if err != nil {
+			log.Warn("a move whose end was not written could not be settled", "err", err.Error())
+		}
+		for _, a := range apps {
+			resyncApp(a.Server, a.Service)
+		}
+	}
 	ss := deploy.NewServerSync(deploy.SyncConfig{DNS: dnsSide, DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
 		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService, Instance: installID, Hooks: tr.Hooks,
 		Domains: domStore, DNS01: dnsSide, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
@@ -1232,7 +1245,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return err
 		}, OnSynced: func(server string) {
 			cronJobs.SweepServer(server)
-			// Plan 0046: what a failed move left there.
+			// Plan 0046: a move whose end was not written, and what a failed move left there.
+			settleLostMoves(cpCtx)
 			if err := deploy.RetryMoveCleanup(cpCtx, st, moveSched, server); err != nil {
 				log.Warn("what a failed move left on a server is not removed yet", "server", server, "err", err.Error())
 			}
@@ -1257,7 +1271,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				previewHooks.Deployed(service, status)
 			}
 		},
-		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, Hooks: tr.Hooks,
+		AutoUpdate: autoHub, AfterAutoUpdate: func(ctx context.Context) { afterAutoUpdate(ctx) }, Servers: ss, OnTask: taskEnded, HoldTasks: cronJobs.Hold, HoldNewTasks: cronJobs.HoldNew, Hooks: tr.Hooks,
 		Preview: previewHooks})
 	cronJobs.SetRunner(runner)
 	deploy.WireMoveRunner(tr.Hooks, runner)
@@ -1267,6 +1281,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		if resynced != nil {
 			resynced(ctx)
 		}
+		settleLostMoves(ctx)
 		if err := deploy.RetryMoveCleanup(ctx, st, moveSched, ""); err != nil {
 			log.Warn("what a failed move left on this server is not removed yet", "err", err.Error())
 		}
@@ -1323,7 +1338,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}, Forget: func(name string) {
 		ss.Forget(name)
 		resolver.Forget(name)
-		if err := deploy.ForgetRevokedMoves(cpCtx, st, time.Now()); err != nil {
+		if err := deploy.ForgetRevokedMoves(cpCtx, st, moveSched.LogRoot, time.Now()); err != nil {
 			log.Warn("what a failed move left on a revoked server is still listed", "server", name, "err", err.Error())
 		}
 	}, Sync: func(ctx context.Context, name string) (servers.SyncResult, error) {
