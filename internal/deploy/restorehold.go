@@ -2,9 +2,7 @@ package deploy
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/binary"
 	"errors"
 	"time"
 
@@ -25,6 +23,10 @@ import (
 // says where the newer data may be. Any other
 // open one ends as failed with the reason code "restored", and its new app is NOT deleted: it
 // may hold the only current data. held is how many apps were held.
+//
+// Ids name volumes on the servers, and none may be given out twice. That is the restore command's
+// job (statebackup, raiseIDs): it raised every counter before this start. No counter moves here:
+// one put far above the clock would leave the next restore without the time to go by.
 func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int64, err error) {
 	err = db.WriteTx(ctx, func(tx *sql.Tx) error {
 		var at string
@@ -33,17 +35,6 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 			return nil
 		}
 		if err != nil {
-			return err
-		}
-		// Volumes are named after service ids, and apps made after the archive may have left
-		// theirs on a server: the restored counter starts far above any of them. The step is
-		// random, so that restoring the same archive twice does not give the same ids out
-		// twice, also one made after an earlier restore. At most 2^32 a restore: far from the
-		// limit of an id and of what JavaScript holds.
-		var random [4]byte
-		_, _ = rand.Read(random[:]) // never fails
-		step := 1_000_000 + int64(binary.BigEndian.Uint32(random[:]))
-		if _, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = max(seq + ?, ?) WHERE name = 'services'`, step, now.Unix()); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE services SET restore_hold = 1 WHERE active_deploy_id IS NOT NULL AND static_json IS NULL`)
