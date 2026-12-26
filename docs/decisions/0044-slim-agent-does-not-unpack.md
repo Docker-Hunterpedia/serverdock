@@ -1,4 +1,4 @@
-# ADR 0044: The slim agent does not unpack image layers
+# 0044 — The slim agent does not unpack image layers
 
 **Status:** accepted (ruling on plan 0045, security review of C2's design, point S5)
 
