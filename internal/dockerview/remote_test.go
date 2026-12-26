@@ -50,6 +50,8 @@ func (a farAgent) Call(_ context.Context, op string, _ any, _ func(agent.Line)) 
 			Images:     dockerapi.InvList[dockerapi.InvImage]{Items: []dockerapi.InvImage{list("1"), list("2"), list("3")}, Total: 3},
 			Volumes:    dockerapi.InvList[dockerapi.InvVolume]{Items: []dockerapi.InvVolume{}},
 			Networks:   dockerapi.InvList[dockerapi.InvNetwork]{Items: []dockerapi.InvNetwork{}}}
+	case agent.OpDiskUsage:
+		v = agentops.DiskUsageResult{LayersSize: 500}
 	case agent.OpDockerRemove:
 		v = agentops.RemoveForeignResult{Outcome: agentops.OutcomeRemoved}
 	default:
@@ -188,5 +190,56 @@ func TestAPruneOnAnEnrolledServerNamesIt(t *testing.T) {
 		if got := pruneTarget(c.in); got != c.want {
 			t.Errorf("%q, want %q", got, c.want)
 		}
+	}
+}
+
+// A deploy on the server that ran the image after the loop began keeps it: the panel reads
+// its own records again before each removal.
+func TestAPruneKeepsAnImageADeployThereRanSinceTheList(t *testing.T) {
+	g, f := farRig(t)
+	ctx := context.Background()
+	on, err := g.v.On(ctx, "web1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	on.HK = &deploy.Housekeeping{DB: g.st}
+	ref := "sha256:" + strings.Repeat("3", 64)
+	g.exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, image_id, server_name)
+		VALUES (1, 2, 'deploy', '{}', 'failed', 'user', 'u', '2026-01-01T00:00:00.000Z', ?, 'web1')`, ref)
+	f.asked = nil
+	var oc PruneOutcome
+	var out PruneOut
+	var stopped string
+	on.removeOne(ctx, PruneIn{Kind: "images", Server: "web1"}, PruneItem{Ref: ref, Fingerprint: strings.Repeat("f", 64)}, &oc, &out, &stopped)
+	if oc.Status != StatusKept || len(f.asked) != 0 {
+		t.Fatalf("%+v %v", oc, f.asked)
+	}
+}
+
+// A prune on an enrolled server drops the kept answer of its disk use.
+func TestAPruneOnAnEnrolledServerDropsItsDiskUse(t *testing.T) {
+	g, f := farRig(t)
+	ctx := context.Background()
+	hk := &deploy.Housekeeping{DB: g.st, Servers: f, Disk: &deploy.DiskUse{}}
+	g.v.HK = hk
+	reg := actions.New(g.alog, nil)
+	deploy.RegisterHousekeepingActions(reg, hk)
+	admin := actions.UserActor("u", actions.RoleAdmin, actions.ScopeAdmin, g.clk.Now())
+	reads := func() int {
+		if _, err := reg.Invoke(ctx, admin, "housekeeping.disk", json.RawMessage(`{"server":"web1"}`), actions.Options{}); err != nil {
+			t.Fatal(err)
+		}
+		return len(slices.DeleteFunc(slices.Clone(f.asked), func(s string) bool { return s != "web1 "+agent.OpDiskUsage }))
+	}
+	if first, again := reads(), reads(); first != 1 || again != 1 {
+		t.Fatalf("the answer is not kept: %d %d (%v)", first, again, f.asked)
+	}
+	on, err := g.v.On(ctx, "web1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	on.dropAfterPrune()
+	if n := reads(); n != 2 {
+		t.Fatalf("asked %d times: the answer from before the prune was kept", n)
 	}
 }
