@@ -2,7 +2,17 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
-## Unreleased
+## v0.2.0 — 2026-12-26
+
+A new dashboard, 441 app templates, and the rest of Phase 2: builds and previews, moving apps between servers, app protection, environments and members, volume backups, and a web terminal.
+
+**What you get.** The dashboard starts from your projects, uses the whole screen and works on a phone. Templates have search, categories and logos: 8 are tested by ServerDock and 433 come from the community collection of Dokploy, which ServerDock does not test. Apps can be built on a builder server or in GitHub Actions, get a preview for each pull request, and move to another server from the panel. The full list is below.
+
+**Before you update.** Read "Breaking changes" and "Upgrade notes" below. An install of `v0.1.1` updates itself: open Settings › Updates and choose **Update now** (it asks for a two-factor code). Then upgrade the agents of connected servers on the Servers page: wildcards, tunnels, app protection, request logs, config files and environments need the new agent.
+
+**Known limits.** Cloudflare, S3, GitLab, Gitea and Bitbucket were tested against stand-ins or their documentation, not with real accounts. Moving an app was tested with one Docker daemon, not between two machines. Most community templates have not been installed by us. ServerDock now idles at about 77 MB with its proxy (54 MB in November).
+
+**Release keys.** `current` `0c1792caeeda08e1` (signs this release) and `next` `abaefd7f0b492a7c` (offline). How to verify: [SECURITY.md](SECURITY.md#release-signing-keys).
 
 ### Breaking changes
 - **An alert channel limited to projects that have all been deleted no longer gets every alert.** It now gets what every limited channel gets, the alerts about the server, and Settings › Notifications says so. To have it hear everything again, save it with nothing chosen. A list that cannot be read counts as limited too. An app alert that no channel takes is shown as not sent.
@@ -21,7 +31,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - The program's download is about 1.1 MB larger for it.
 
 ### Website
-- **The public website is redesigned** in the look of the dashboard, with a page of all templates.
+- **The public website and the README are redesigned** in the look of the dashboard, with a page of all templates.
 
 ### Builds and previews (plan 0045)
 - **Apps built from Git or from a folder you send can run on a connected server.** They are built on the panel's server, or on a builder chosen for their processor, and the image is passed on. The agent there has to be up to date. A deploy of an image made for another processor than the server's is refused before the old version is touched, unless the server has run such an image for the app before (32-bit images on a 64-bit server are not judged).

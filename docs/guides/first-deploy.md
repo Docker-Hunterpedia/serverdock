@@ -9,7 +9,7 @@ This guide takes a fresh server to a running app on HTTPS. It covers what Server
 
 | Item | Why |
 |---|---|
-| A Linux VPS with 1 GB RAM or more (Ubuntu 24.04 or Debian 12 tested) | ServerDock idles at about 54 MB beside your apps |
+| A Linux VPS with 1 GB RAM or more (Ubuntu 24.04 or Debian 12 tested) | ServerDock idles at about 77 MB beside your apps |
 | Docker Engine 25 or newer | The installer offers to install it from Docker's repository |
 | Ports 80 and 443 open | HTTPS certificates and your apps |
 | A domain name (optional, recommended) | Automatic HTTPS, passkeys and a panel without certificate warnings |
