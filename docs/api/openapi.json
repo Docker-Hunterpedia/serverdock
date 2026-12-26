@@ -5849,7 +5849,12 @@
       },
       "CleanupPreviewInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CleanupPreviewOutput": {
@@ -5866,7 +5871,7 @@
                   "type": "string"
                 },
                 "outcome": {
-                  "description": "run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone",
+                  "description": "run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone; absent: not removed, and summary or skipped says why",
                   "type": "string"
                 },
                 "refs": {
@@ -5920,7 +5925,12 @@
       },
       "CleanupRunInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "CleanupRunOutput": {
@@ -5937,7 +5947,7 @@
                   "type": "string"
                 },
                 "outcome": {
-                  "description": "run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone",
+                  "description": "run only: removed, removed_unrecorded (removed, but the record that its rollback is gone could not be written), in_use (a container uses it: kept) or gone; absent: not removed, and summary or skipped says why",
                   "type": "string"
                 },
                 "refs": {
@@ -9895,6 +9905,10 @@
           "fresh": {
             "description": "skip the cached answer when it is older than 10 seconds",
             "type": "boolean"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
           }
         },
         "type": "object"
@@ -10190,6 +10204,10 @@
             ],
             "type": "object"
           },
+          "mode": {
+            "description": "what that server's root lets the panel see and remove (agent --docker-page)",
+            "type": "string"
+          },
           "networks": {
             "items": {
               "additionalProperties": false,
@@ -10305,6 +10323,10 @@
           },
           "sampled_at": {
             "format": "date-time",
+            "type": "string"
+          },
+          "server": {
+            "description": "the enrolled server read; absent: this server",
             "type": "string"
           },
           "volumes": {
@@ -10461,6 +10483,10 @@
           },
           "kind": {
             "type": "string"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
           }
         },
         "required": [
@@ -10550,6 +10576,10 @@
         "additionalProperties": false,
         "properties": {
           "kind": {
+            "type": "string"
+          },
+          "server": {
+            "description": "an enrolled server; absent: this server",
             "type": "string"
           }
         },
@@ -10678,7 +10708,12 @@
       },
       "DockerVolumeSizesInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "server": {
+            "description": "an enrolled server; absent: this server",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "DockerVolumeSizesOutput": {
@@ -63230,7 +63265,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Remove what cleanup.preview lists. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on.",
+        "summary": "Remove what cleanup.preview lists. Confirm equals 'images', or 'images on \u003cserver\u003e' for an enrolled server. Images are never forced (an image a container uses is kept) and nothing is touched while a deploy, restart or delete is queued or running. The daily housekeeping run does the same when automatic cleanup is on.",
         "tags": [
           "cleanup"
         ],
@@ -69045,7 +69080,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Everything Docker holds on this server: containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock.",
+        "summary": "Everything Docker holds on this server, or on an enrolled one (server; what it shows there its root decides): containers, images, volumes and networks, including what ServerDock did not create, each marked as ServerDock's or not and with the containers that use it. Read-only; environment variables, commands, most labels, volume options and host paths are never read. Kept for 45 seconds; fresh reads again only when the answer is older than 10 seconds. Admin only: it lists the software the operator runs beside ServerDock.",
         "tags": [
           "docker"
         ],
@@ -69233,7 +69268,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune \u003cN\u003e \u003ckind\u003e', 'prune build cache', the volume's name (one volume) or 'delete \u003cN\u003e volumes'; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
+        "summary": "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune \u003cN\u003e \u003ckind\u003e', 'prune build cache', the volume's name (one volume) or 'delete \u003cN\u003e volumes', each followed by ' on \u003cserver\u003e' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
         "tags": [
           "docker"
         ],

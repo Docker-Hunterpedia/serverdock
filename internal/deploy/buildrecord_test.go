@@ -55,7 +55,7 @@ func TestCleanupSkipsWhileTheBuildJobRuns(t *testing.T) {
 	var recorded int
 	g.e.svc.Jobs = holdQueue{DeployQueue: g.e.svc.Jobs, hook: func() {
 		recorded = managedCount(t, g, id)
-		out, cerr = h.run(context.Background())
+		out, cerr = h.run(context.Background(), "")
 	}}
 	if err := g.runJob(q.Job); err != nil {
 		t.Fatal(err)
@@ -101,7 +101,7 @@ func TestBuiltImagesOfSupersededAndCancelledDeploysAreCleaned(t *testing.T) {
 	mustExec(t, g.st, `UPDATE jobs SET state = 'cancelled' WHERE state IN ('queued', 'running')`)
 	h, ops := g.cleanupRig(img1)
 	ops.images = append(ops.images, agentops.ImageEntry{ID: img2, RepoTags: []string{}, Size: 1 << 20})
-	out, err := h.run(context.Background())
+	out, err := h.run(context.Background(), "")
 	if err != nil || out.Skipped != "" {
 		t.Fatalf("%+v %v", out, err)
 	}
@@ -132,7 +132,7 @@ func TestDeployNotQueuedStillRecordsTheImage(t *testing.T) {
 	// Docker no longer lists it: the repair drops the row (no deploy references it).
 	h, ops := g.cleanupRig(id)
 	ops.images = nil
-	if _, err := h.run(context.Background()); err != nil {
+	if _, err := h.run(context.Background(), ""); err != nil {
 		t.Fatal(err)
 	}
 	if managedCount(t, g, id) != 0 {

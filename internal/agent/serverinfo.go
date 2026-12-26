@@ -56,7 +56,7 @@ const (
 	CapImage = "image/1"
 	// CapDockerID (plan 0045): the agent answers the field docker_id when a hub asks for it.
 	CapDockerID = "docker_id/1"
-	// CapServerOps (plan 0046 C) is the capability of the seven Docker ops on an enrolled
+	// CapServerOps (plan 0046 C) is the capability of the Docker page's ops on an enrolled
 	// server; no agent lists it until all of them work. CapSiteCerts (plan 0046 D) is that of
 	// site_cert_request and site_cert_install and needs proxy/1.
 	CapServerOps = "server_ops/1"
