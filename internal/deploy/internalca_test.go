@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"database/sql"
@@ -20,6 +21,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 )
 
 // caRig is an enrolled server that can hold certificates, with a service on it.
@@ -364,6 +366,88 @@ func TestInternalCADoesNotUndoAChoiceMadeMeanwhile(t *testing.T) {
 			t.Error(why, err)
 		}
 	}
+}
+
+// What an admin changes on purpose while the daily run is signing is no failure of the run
+// (proof of 46-G): nothing is left to sign. Each change comes while the server installs the
+// first name's chain.
+func TestInternalCADailyIsNotFailedByAChoiceMadeMeanwhile(t *testing.T) {
+	const first, second = "a.example.org", "b.example.org"
+	for _, c := range []struct {
+		name   string
+		change func(t *testing.T, g *remoteDomRig)
+		signed int
+	}{
+		{"switched to automatic", func(t *testing.T, g *remoteDomRig) { g.must(t, "domains.use_automatic", m{"name": first}) }, 1},
+		{"given a stored certificate", func(t *testing.T, g *remoteDomRig) {
+			box, err := secretbox.New(bytes.Repeat([]byte{3}, 32)) // the rig's key, which its store lacks
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.ds.Box = box
+			chain, key := (&domRig{t: t, now: time.Now()}).selfSignedFor([]string{first}, 90*24*time.Hour)
+			c := g.must(t, "certificates.add", CertificateAddIn{Name: "stored", ChainPEM: chain, KeyPEM: key}).(CertificateChangeOut)
+			// No domain on an enrolled server can choose one through the actions: this is the row
+			// as that choice leaves it.
+			mustExec(t, g.DB, `UPDATE domains SET cert_source = 'upload', certificate_id = ? WHERE name = ?`, c.Certificate.ID, first)
+		}, 1},
+		{"removed", func(t *testing.T, g *remoteDomRig) { g.must(t, "domains.remove", m{"name": first}) }, 1},
+		{"given a signing request of its own", func(t *testing.T, g *remoteDomRig) {
+			g.must(t, "certificates.site_request", m{"name": first})
+			// Made now, as the daily run's own clock reads it.
+			mustExec(t, g.DB, `UPDATE site_certificates SET requested_at = ? WHERE state = 'requested'`, time.Now().Add(61*24*time.Hour).UTC().Format(time.RFC3339))
+		}, 1},
+		{"switched before its turn", func(t *testing.T, g *remoteDomRig) { g.must(t, "domains.use_automatic", m{"name": second}) }, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var meanwhile func()
+			g, _ := caRig(t, func(h map[string]agent.Handler) {
+				install := h[agent.OpSiteCertInstall]
+				h[agent.OpSiteCertInstall] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+					if f := meanwhile; f != nil {
+						meanwhile = nil
+						f()
+					}
+					return install(ctx, raw, out)
+				}
+			})
+			g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"example.org"}})
+			for _, host := range []string{first, second} {
+				g.must(t, "domains.add", m{"service": "shop/api", "name": host})
+				g.must(t, "domains.use_internal_ca", m{"name": host})
+			}
+			h := &Housekeeping{DB: g.DB, Run: g.reg.SystemInvoker()}
+			h.Now = func() time.Time { return time.Now().Add(61 * 24 * time.Hour) }
+			meanwhile = func() { c.change(t, g) }
+			signed, err := h.internalCADaily(context.Background())
+			if meanwhile != nil {
+				t.Fatal("the change was never made")
+			}
+			if err != nil || signed != c.signed {
+				t.Fatalf("signed %d, %v", signed, err)
+			}
+		})
+	}
+}
+
+// A domain removed while its server was signing is said to be gone, not to be on the server
+// and waiting for the same chain.
+func TestInternalCASaysThatADomainWasRemovedMeanwhile(t *testing.T) {
+	const host = "wiki.example.org"
+	var meanwhile func()
+	g, _ := caRig(t, func(h map[string]agent.Handler) {
+		install := h[agent.OpSiteCertInstall]
+		h[agent.OpSiteCertInstall] = func(ctx context.Context, raw json.RawMessage, out *agent.Out) (any, error) {
+			if meanwhile != nil {
+				meanwhile()
+			}
+			return install(ctx, raw, out)
+		}
+	})
+	g.must(t, "internal_ca.create", m{"name": "home", "zones": []string{"example.org"}})
+	g.must(t, "domains.add", m{"service": "shop/api", "name": host})
+	meanwhile = func() { g.must(t, "domains.remove", m{"name": host}) }
+	g.refused(t, "domains.use_internal_ca", m{"name": host}, "changed or removed meanwhile")
 }
 
 // Removing an authority keeps a signing request of the admin's own that still waits: its key
