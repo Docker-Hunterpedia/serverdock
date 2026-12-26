@@ -914,6 +914,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		log.Warn("automatic updates interrupted by the last stop were settled", "updates", n)
 	}
 	// Plan 0046: a move that the last stop cut ends here; its new app's delete waits for the scheduler.
+	// The apps are not resynced here: the first sync does that.
+	if _, err := deploy.SettleLostMoves(ctx, st, moveSched, auditLog, time.Now()); err != nil {
+		log.Warn("a cut-off move could not be settled", "err", err.Error())
+	}
 	if err := deploy.SettleMoves(ctx, st, moveSched, 0, time.Now()); err != nil {
 		log.Warn("a cut-off move could not be settled", "err", err.Error())
 	}
@@ -1226,9 +1230,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if mgr != nil {
 		caPEM = mgr.CAPEM
 	}
-	// resyncApp is set below, with the actions.
 	settleLostMoves := func(ctx context.Context) {
-		apps, err := deploy.SettleLostMoves(ctx, st, moveSched, time.Now())
+		apps, err := deploy.SettleLostMoves(ctx, st, moveSched, auditLog, time.Now())
 		if err != nil {
 			log.Warn("a move whose end was not written could not be settled", "err", err.Error())
 		}
@@ -1441,6 +1444,11 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine)}),
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
+		PushMissed: func(ctx context.Context, target string) {
+			if err := deploy.NotePushMissed(ctx, st, target, time.Now()); err != nil {
+				log.Warn("a push that a move refused could not be noted", "err", err.Error())
+			}
+		},
 		MCP:      mcp.New(mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked}),
 		LiveLogs: liveLogs, Uploads: ups,
 	})

@@ -213,6 +213,20 @@ new app's rows → build or pull → check → [hold jobs, stop old] → transfe
 - **While a row is `switched` or `returning`, `from_deploy_id` counts as live** in `versions.go` (`WhyNot`), `prune.go:23`, `env.go:553` and `files.go:556`, as `Live` in `keepSet`, and in the `keep` list of 0045's `built_images_remove`. Otherwise its image, its row or its variables could be cleaned up, and the way back with them.
 - **Lists, CLI and API show the old app with the state `moved`,** not "not deployed", and offer no Rollback (`services.go:1103,1117`, `deployreads.go:219`).
 
+**A built app is built again from the source it has now.** Where its repository, Dockerfile or folder differ from what the running version was built from, or there is no record of that, the plan names them and asks for a tick: it can be another program, and it gets the app's data.
+
+### A copy
+
+`moves.copy` makes the same new app and leaves the original as it is: nothing of it is stopped, refused or changed. Only the new app waits until the copy has ended.
+
+- **Stays with the original:** domains, webhook and CI deploy hook, commit statuses, alert routing, API tokens limited to the app, automatic updates, backup schedules and public ports. Scheduled jobs are copied switched off; automatic deploys are off.
+- **Always a tick:** the copy runs beside the original with the same variables and data, so its workers can work the same queues and send the same mail twice.
+- Domains and public ports do not block a copy, as it gets none. Secret variables and files can be left out, as in a clone; with names only, whatever holds a managed database's password stays too (a variable, a file, a command), marked secret or not.
+- **The plan names, never with a value,** the secrets that go and what stays, and that the volumes, the site logins and a Git app's saved Git access go along in full.
+- **Volumes are read while the original runs**, so the plan of an app with volumes asks for a tick: files that change while they are copied may not fit together. There is no "stop for the copy".
+- **A managed database is blocked**, by the rule of volume backups (plan 0042): a database's data folder is not copied while it runs. "Known" means what 0042 means, a row in `databases`; an app that runs a database image by hand is not blocked, but when its image says which database it carries (the check adoption uses) the tick says that this looks like, say, PostgreSQL and that a copy of its files made while it runs may not start or may be damaged. The way out is by hand (dump, load into the new one): managed databases exist on the panel's server only, and `backups.restore` takes only a database's own backups.
+- The row goes `preparing`, `running`, then `done` or `failed`; there is no switch and no way back.
+
 ### The name stays
 
 **When the last app of the old project has moved, the two projects swap their names** in the commit: three UPDATEs through a temporary name. Volumes, networks and labels use ids and do not notice.
@@ -271,7 +285,7 @@ It changes nothing. It answers what goes, what stays, blockers, warnings, each d
 
 - Both servers connected and synced. On each enrolled side: `volume_stream/1` and `server_ops/1` when there is a volume (its size needs the latter); `image/1` on an enrolled target when the app is built; and every capability the app's settings need. A missing one gives `server_agent_old` and names it. **Nothing starts with half of them.**
 - For an app from Git, the checks of `BuildRecorded`, asked without starting anything: no builder for that processor, a server away, an agent too old, a server for forks, no recorded commit.
-- Free space there: at least 1.2 times the volumes. While filling, 0042's watch applies.
+- Free space there: the volumes plus a margin that stays free, 5 % of that disk, at least 1 GB and at most 5 GB (decided; it replaces "1.2 times the volumes"); a size or free space that cannot be read blocks the move. While filling, 0042's watch applies.
 
 ### Both machines are pinned
 

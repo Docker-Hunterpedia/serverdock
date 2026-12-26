@@ -48,6 +48,15 @@ func (b *Builder) removeCache(ctx context.Context, project int64) error {
 // 5 GB, so that a large disk does not refuse a load while gigabytes are free.
 func diskMargin(total uint64) uint64 { return min(max(total/20, 1<<30), maxDiskMargin) }
 
+// RoomMargin is diskMargin for a disk that something else is to fill (plan 0046, a move's
+// volumes). A total of 0 is a size the server did not say: the margin is then the largest.
+func RoomMargin(total uint64) uint64 {
+	if total == 0 {
+		return maxDiskMargin
+	}
+	return diskMargin(total)
+}
+
 // diskLow says what is too low on the disk of dir ("": nothing); err: it cannot be read.
 func (b *Builder) diskLow(dir string) (string, error) {
 	free, total, err := b.cfg.freeDisk(dir)

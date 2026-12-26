@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
@@ -22,6 +23,7 @@ func TestFailedMoveDeletesOnlyWhatItMade(t *testing.T) {
 	m := newMoveRig(t)
 	ctx := context.Background()
 	mustExec(t, m.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'logs', '/logs', 'x')`, m.old)
+	m.ops.volSizes = append(m.ops.volSizes, dockerapi.VolumeSize{Name: volumeName(instance, m.old, "logs", ""), Size: 1, SizeKnown: true})
 	m.deployed(t)
 	res, err := m.move()
 	if err != nil {
@@ -289,3 +291,59 @@ func TestSparePassLeavesAMovesVolume(t *testing.T) {
 type removeFunc func(name string)
 
 func (f removeFunc) VolumeRemove(_ context.Context, name string, _ int64) error { f(name); return nil }
+
+// The helper of a cut transfer can still hold a volume that the move made: the delete looks a
+// few times, and if it stays held keeps the app's rows, to be tried again.
+func TestFailedMoveCleanupWaitsForAHeldVolume(t *testing.T) {
+	tries, wait := leftTries, leftWait
+	leftTries, leftWait = 3, time.Millisecond
+	t.Cleanup(func() { leftTries, leftWait = tries, wait })
+	for name, heldFor := range map[string]int{"let go": 2, "stays held": 100} {
+		t.Run(name, func(t *testing.T) {
+			m := newMoveRig(t)
+			ctx := context.Background()
+			res, err := m.move()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := res.(MoveOut)
+			var newID int64
+			if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves WHERE id = ?`, out.Move).Scan(&newID); err != nil {
+				t.Fatal(err)
+			}
+			data := volumeName(instance, newID, "data", "")
+			rn := &run{r: m.runner, snap: Snapshot{Move: out.Move}}
+			rn.svc.id = newID
+			if f := rn.ensureVolume(ctx, "data", "", data); f != nil {
+				t.Fatal(f.msg)
+			}
+			asked := 0
+			m.ops.volInUse, m.ops.vols = map[string]bool{data: true}, map[string]int64{data: newID}
+			m.ops.volRemoveFn = func(string) error {
+				if asked++; asked > heldFor {
+					m.ops.mu.Lock()
+					delete(m.ops.volInUse, data)
+					m.ops.mu.Unlock()
+				}
+				return nil
+			}
+			mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE id = ?`, out.Job)
+			if err := SettleMoves(ctx, m.st, m.sched, 0, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			var job int64
+			if err := m.st.R.QueryRow(`SELECT id FROM jobs WHERE kind = 'service_delete'`).Scan(&job); err != nil {
+				t.Fatal(err)
+			}
+			m.sched.OpenGate()
+			state := m.wait(job)
+			var left int
+			if err := m.st.R.QueryRow(`SELECT count(*) FROM services WHERE id = ?`, newID).Scan(&left); err != nil {
+				t.Fatal(err)
+			}
+			if heldFor < 3 && (state != jobs.StateSucceeded || left != 0 || asked != 3) || heldFor >= 3 && (state != jobs.StateFailed || left != 1 || asked != 3) {
+				t.Fatal(state, left, asked)
+			}
+		})
+	}
+}

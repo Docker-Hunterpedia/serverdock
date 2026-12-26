@@ -91,6 +91,9 @@ type BuildEngine struct {
 
 	// FollowUps queue what follows a good build instead of its deploy, by BuildNext kind.
 	FollowUps map[string]FollowUp
+	// BeforeBuild is asked, by the same kind, before such a build sends the app's source or
+	// variables to a builder or an image to its server.
+	BeforeBuild map[string]func(ctx context.Context, next jobs.BuildNext) error
 
 	sendSilence  time.Duration // tests; 0: the default
 	builderLimit time.Duration // tests; 0: the build's time limit and builderMargin
@@ -806,7 +809,7 @@ func (e *BuildEngine) log(ctx context.Context, d *svcDeps, in BuildLogIn) (Build
 	return BuildLogOut{Text: text[after:], Next: int64(len(text)), Truncated: tr, Kept: true}, nil
 }
 
-func (e *BuildEngine) cancel(ctx context.Context, d *svcDeps, in BuildRefIn) (BuildCancelOut, error) {
+func (e *BuildEngine) cancel(ctx context.Context, d *svcDeps, by actions.Actor, in BuildRefIn) (BuildCancelOut, error) {
 	b, _, job, err := e.one(ctx, d, in.Service, in.Number)
 	if err != nil {
 		return BuildCancelOut{}, err
@@ -816,6 +819,18 @@ func (e *BuildEngine) cancel(ctx context.Context, d *svcDeps, in BuildRefIn) (Bu
 	}
 	if !job.Valid || e.Jobs == nil {
 		return BuildCancelOut{}, actions.Conflict("build #%d has no job to cancel", in.Number)
+	}
+	// Cancelling a move is an administrator's: its build ends it too. Its deploy is a data
+	// deploy, which deploys.cancel already keeps to one.
+	if !by.Admin() {
+		var moving bool
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves m JOIN jobs j ON j.lock_key = 'service:' || m.to_service_id
+			WHERE j.id = ? AND m.state IN ('preparing', 'running'))`, job.Int64).Scan(&moving); err != nil {
+			return BuildCancelOut{}, err
+		}
+		if moving {
+			return BuildCancelOut{}, &actions.DeniedError{Reason: "only an administrator can cancel the build of a move"}
+		}
 	}
 	if err := e.Jobs.Cancel(ctx, job.Int64, "cancelled"); err != nil {
 		if errors.Is(err, jobs.ErrNotCancellable) {
@@ -828,6 +843,7 @@ func (e *BuildEngine) cancel(ctx context.Context, d *svcDeps, in BuildRefIn) (Bu
 	if b.Status == "queued" {
 		out.Status = "cancelled"
 		e.cancelled(ctx, job.Int64)
+		d.settleCancelled(ctx, job.Int64)
 	}
 	return out, nil
 }
@@ -965,8 +981,8 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 	actions.Register(r, actions.Def[BuildRefIn, BuildCancelOut]{
 		Name: "builds.cancel", Summary: "Cancel a queued build, or stop a running one.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in BuildRefIn) string { return in.Service },
-		Execute: func(ctx context.Context, _ actions.Call, in BuildRefIn) (BuildCancelOut, error) {
-			return e.cancel(ctx, d, in)
+		Execute: func(ctx context.Context, c actions.Call, in BuildRefIn) (BuildCancelOut, error) {
+			return e.cancel(ctx, d, c.Actor, in)
 		},
 	})
 	actions.Register(r, actions.Def[actions.None, BuildSettingsOut]{

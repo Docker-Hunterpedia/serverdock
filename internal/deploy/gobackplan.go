@@ -217,7 +217,7 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 		skip             []string
 	}{
 		{"scheduled jobs", "cron_jobs", "name", []string{"id", "enabled", "next_at", "created_at", "updated_at"}},
-		{"volumes", "(SELECT * FROM service_volumes WHERE kind = 'volume' AND detached_at IS NULL)", "name", []string{"id", "created_at"}},
+		{"volumes", "(SELECT * FROM service_volumes WHERE kind = 'volume' AND detached_at IS NULL)", "name", []string{"id", "part", "created_at"}},
 		{"redirects", "path_redirects", "path", []string{"id", "created_at"}},
 		{"logins", "site_logins", "username", []string{"id", "created_at", "updated_at"}},
 		{"protection rules", "guard_rules", "name", []string{"id", "created_at", "updated_at"}},

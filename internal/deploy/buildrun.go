@@ -286,6 +286,15 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	log = build.NewLogBuffer(req.Secrets())
 	e.live.Store(b.id, log)
 	defer e.live.Delete(b.id)
+	var ask func(context.Context) error // nil: an ordinary build
+	if next, err := e.buildNext(ctx, in.Job); err != nil {
+		return fail(build.CodePrecheck, "what follows this build could not be read")
+	} else if next != nil && e.BeforeBuild[next.Kind] != nil {
+		ask = func(ctx context.Context) error { return e.BeforeBuild[next.Kind](ctx, *next) }
+		if err := ask(ctx); err != nil {
+			return fail(build.CodePrecheck, err.Error())
+		}
+	}
 	// Nothing is built whose image could not be sent, or for which there is no place.
 	arch := runtime.GOARCH
 	if !b.server.Local {
@@ -296,7 +305,7 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 		if upload {
 			log.Line("== A folder you send is built on this server.")
 		}
-		req.Sink = e.sendSink(b.server, req.Tag, log)
+		req.Sink = e.sendSink(b.server, req.Tag, log, ask)
 	}
 	builder, err := e.place(ctx, b.server, arch, upload, req.Preview)
 	if err != nil {
@@ -385,7 +394,8 @@ func (e *BuildEngine) runBuild(ctx context.Context, c actions.Call, in RunBuildI
 	} else if next != nil && next.Kind != NextDeploy {
 		if err := e.followUp(b, *next, res, log); err != nil {
 			e.Log.Warn("what follows a build could not be queued", "build", b.id, "err", agent.CleanText(err.Error(), 200))
-			return fail("deploy_not_queued", "the image was built, but what follows this build could not be queued")
+			// A refusal says why (a server that is not the confirmed one, say).
+			return fail("deploy_not_queued", shownConfig(err, errors.New("the image was built, but what follows this build could not be queued")).Error())
 		}
 		return RunBuildOut{Build: b.number, Status: "succeeded"}, nil
 	}

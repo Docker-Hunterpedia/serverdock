@@ -125,6 +125,7 @@ func (s *Scheduler) EnqueueAutoUpdateDeploy(ctx context.Context, n NewAutoUpdate
 	if err != nil {
 		return out, err
 	}
+	s.ended(ctx, out.Superseded...)
 	s.Notify()
 	return out, nil
 }

@@ -109,6 +109,9 @@ func (s *Server) hookHandler(github bool) http.Handler {
 			hr := hookResult{Service: c.Target}
 			if err != nil && !errors.Is(err, audit.ErrAuditOutcome) { // that one ran; only its audit row is missing
 				hr.Error = webhookErrorText(err)
+				if s.cfg.PushMissed != nil {
+					s.cfg.PushMissed(context.WithoutCancel(r.Context()), c.Target)
+				}
 				if c.Forget != nil {
 					if ferr := c.Forget(context.WithoutCancel(r.Context())); ferr != nil && s.cfg.Log != nil {
 						s.cfg.Log.Warn("a delivery that started no build stays remembered, so sending it again does nothing", "service", c.Target, "err", ferr.Error())

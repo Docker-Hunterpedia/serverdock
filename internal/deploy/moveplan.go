@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -22,14 +23,29 @@ import (
 const localName = "local"
 
 // defaultHoldMin is how long the app may be down before the move gives up.
-const defaultHoldMin = 30
+const defaultHoldMin, maxHoldMin = 30, 360
 
 const busyMessage = "a deploy, restart or other job of this app is queued or running"
 
-// The ticks a move can ask for.
+// The ticks a move or a copy can ask for.
 const (
 	tickImage    = "image_unconfirmed"
 	tickSiblings = "siblings"
+	tickTwice    = "runs_twice"        // a copy only
+	tickLive     = "files_may_not_fit" // a copy of volumes only
+	tickSource   = "source_changed"
+	// tickLess is accepted after a try in which less than half of a volume arrived; no plan
+	// asks for it.
+	tickLess = "less_arrived"
+)
+
+// engineShown is how a warning names an engine that an image says it carries.
+var engineShown = map[string]string{"postgres": "PostgreSQL", "mysql": "MySQL", "redis": "Redis", "mongodb": "MongoDB", "clickhouse": "ClickHouse"}
+
+// The modes of app_moves.
+const (
+	modeMove = "move"
+	modeCopy = "copy"
 )
 
 // MoveIn is the input of moves.plan and moves.move.
@@ -42,7 +58,34 @@ type MoveIn struct {
 	Plan    string   `json:"plan,omitempty" doc:"moves.move: the plan value of the moves.plan answer that was read"`
 	// KeepName swaps the two projects' names in the commit (the last app of its project only).
 	KeepName bool `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
+	// Mode is what moves.plan is asked about; moves.move and moves.copy are one each.
+	Mode    string `json:"mode,omitempty" enum:"move,copy" doc:"moves.plan only: move (the default) or copy"`
+	Secrets string `json:"secrets,omitempty" enum:"copy,names" doc:"of a copy: copy (the default) takes the secret variables and files, names leaves them out"`
 }
+
+func (in MoveIn) mode() string {
+	if in.Mode == "" {
+		return modeMove
+	}
+	return in.Mode
+}
+
+// CopyIn is the input of moves.copy.
+type CopyIn struct {
+	Service string   `json:"service" doc:"<project>/<service>"`
+	Server  string   `json:"server" doc:"the server to copy to; \"local\" is this one"`
+	Project string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
+	Secrets string   `json:"secrets,omitempty" enum:"copy,names" doc:"copy (the default) takes the secret variables and files, names leaves them out"`
+	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
+	Plan    string   `json:"plan,omitempty" doc:"the plan value of the moves.plan answer (mode copy) that was read"`
+}
+
+func (in CopyIn) move() MoveIn {
+	return MoveIn{Service: in.Service, Server: in.Server, Project: in.Project, Secrets: in.Secrets, Accept: in.Accept, Plan: in.Plan, Mode: modeCopy}
+}
+
+// Validate implements actions.Validator.
+func (in CopyIn) Validate() error { return in.move().Validate() }
 
 // Validate implements actions.Validator.
 func (in MoveIn) Validate() error {
@@ -57,7 +100,7 @@ func (in MoveIn) Validate() error {
 			return fmt.Errorf("project: %w", err)
 		}
 	}
-	if in.MaxMin < 0 || in.MaxMin > 360 {
+	if in.MaxMin < 0 || in.MaxMin > maxHoldMin {
 		return errors.New("max_down_min must be 1 to 360")
 	}
 	if len(in.Plan) > 64 {
@@ -66,10 +109,24 @@ func (in MoveIn) Validate() error {
 	if len(in.Accept) > 8 {
 		return errors.New("too many ticks")
 	}
+	switch {
+	case in.mode() != modeMove && in.mode() != modeCopy:
+		return errors.New("mode must be move or copy")
+	case in.Secrets != "" && in.Secrets != CloneCopySecrets && in.Secrets != CloneSecretNames:
+		return errors.New("secrets must be copy or names")
+	case in.mode() == modeMove && in.Secrets == CloneSecretNames:
+		return errors.New("a move takes the secret variables and files with it")
+	case in.mode() == modeCopy && (in.KeepName || in.MaxMin != 0):
+		return errors.New("a copy stops nothing and takes no name: keep_name and max_down_min are for a move")
+	}
 	return nil
 }
 
 func (in MoveIn) holdMin() int {
+	// A copy stops nothing: it gets as long as one volume copy may take (agentops).
+	if in.mode() == modeCopy {
+		return maxHoldMin
+	}
 	if in.MaxMin == 0 {
 		return defaultHoldMin
 	}
@@ -97,18 +154,22 @@ type MovePlanOut struct {
 	To      string `json:"to"`
 	Project string `json:"project" doc:"the project the app will be in"`
 	// CanKeepName: the form offers the tick.
-	CanKeepName bool       `json:"can_keep_name" doc:"this takes the last app of the project with it, so keep_name is possible"`
-	Ready       bool       `json:"ready" doc:"nothing blocks it"`
-	Blocks      []string   `json:"blocks"`
-	Ticks       []MoveTick `json:"ticks"`
-	Volumes     []string   `json:"volumes" doc:"the volumes whose contents are copied"`
-	Image       string     `json:"image" doc:"how the new server gets the image"`
-	Outage      string     `json:"outage"`
-	Stays       []string   `json:"stays" doc:"what stays behind"`
-	Variables   int        `json:"variables" doc:"how many variables the new server will hold"`
-	Secrets     int        `json:"secrets" doc:"how many of them are secret"`
-	Files       int        `json:"files" doc:"how many config files the new server will hold"`
-	Plan        string     `json:"plan" doc:"give it to moves.move: it is refused with plan_changed when the plan is another one by then"`
+	CanKeepName bool             `json:"can_keep_name" doc:"this takes the last app of the project with it, so keep_name is possible"`
+	Goes        []string         `json:"goes,omitempty" doc:"for a copy: the names of the secrets and what else holds some that go to the other server"`
+	CanCopy     bool             `json:"can_copy" doc:"whether this ServerDock can copy an app (moves.copy), in either mode"`
+	Ready       bool             `json:"ready" doc:"nothing blocks it"`
+	Blocks      []string         `json:"blocks"`
+	Ticks       []MoveTick       `json:"ticks"`
+	Volumes     []string         `json:"volumes" doc:"the volumes whose contents are copied"`
+	Sizes       map[string]int64 `json:"volume_bytes,omitempty" doc:"the size of each volume; one that is absent could not be read"`
+	Free        *int64           `json:"free_bytes,omitempty" doc:"free on the new server's Docker disk"`
+	Image       string           `json:"image" doc:"how the new server gets the image"`
+	Outage      string           `json:"outage"`
+	Stays       []string         `json:"stays" doc:"what stays behind"`
+	Variables   int              `json:"variables" doc:"how many variables the new server will hold"`
+	Secrets     int              `json:"secrets" doc:"how many of them are secret"`
+	Files       int              `json:"files" doc:"how many config files the new server will hold"`
+	Plan        string           `json:"plan" doc:"give it to moves.move or moves.copy: it is refused with plan_changed when the plan is another one by then"`
 }
 
 // moveSubject is what a plan found, for moves.move.
@@ -123,6 +184,8 @@ type moveSubject struct {
 	live           int64
 	snap           Snapshot
 	ref            string // the image reference the new server pulls
+	commit         string // set instead of ref: the recorded commit that is built again
+	mode, secrets  string
 	volumes        int
 }
 
@@ -161,9 +224,11 @@ type moveQuerier interface {
 // it that the database knows. own is the move that asks again from its own job (0: none).
 func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own int64) (MovePlanOut, moveSubject, error) {
 	out := MovePlanOut{Service: in.Service, Blocks: []string{}, Ticks: []MoveTick{}, Volumes: []string{}, Stays: []string{
-		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules"}}
+		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules", "the token for commit statuses"}}
 	var s moveSubject
 	block := func(format string, a ...any) { out.Blocks = append(out.Blocks, fmt.Sprintf(format, a...)) }
+	s.mode, s.secrets = in.mode(), cmp.Or(in.Secrets, CloneCopySecrets)
+	out.CanCopy = d.Hooks != nil && d.Hooks.Copies
 	app, err := d.load(ctx, q, in.Service)
 	if err != nil {
 		return out, s, err
@@ -183,7 +248,8 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	switch saved, err := notDeployed(ctx, d, q, app); {
 	case err != nil:
 		return out, s, err
-	case saved:
+	// A queued copy froze its settings: what is saved on the original afterwards is not its.
+	case saved && (own == 0 || s.mode == modeMove):
 		block("the app has saved changes that are not deployed: deploy them first, or undo them")
 	}
 	out.From = serverShown(s.from)
@@ -204,9 +270,13 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			*m.pin = pin
 		}
 	}
-	// The app itself.
+	// The app itself. A database's files are not copied while it runs (plan 0042's rule).
+	database := "a managed database cannot be moved"
+	if s.mode == modeCopy {
+		database = "a database is not copied by its files while it runs, and ServerDock cannot yet restore a backup of it into another database: dump it with its own tools and load the dump into the new one by hand"
+	}
 	for _, c := range []struct{ query, why string }{
-		{`SELECT EXISTS (SELECT 1 FROM databases WHERE service_id = ?1)`, "a managed database cannot be moved"},
+		{`SELECT EXISTS (SELECT 1 FROM databases WHERE service_id = ?1)`, database},
 		{`SELECT EXISTS (SELECT 1 FROM db_poolers WHERE service_id = ?1)`, "a database's connection pooler cannot be moved"},
 		{`SELECT EXISTS (SELECT 1 FROM compose_stacks c JOIN services s ON s.project_id = c.project_id WHERE s.id = ?1)`, "an app of a Compose project cannot be moved"},
 		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND state = 'found')`, foundVolumeMessage},
@@ -228,12 +298,15 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			block("%s", c.why)
 		}
 	}
-	var open bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE id <> ?2 AND state IN ('preparing', 'running', 'returning') AND (from_service_id = ?1 OR to_service_id = ?1))`,
+	var open sql.NullString
+	if err := q.QueryRowContext(ctx, `SELECT MIN(mode) FROM app_moves WHERE id <> ?2 AND state IN ('preparing', 'running', 'returning') AND (from_service_id = ?1 OR to_service_id = ?1)`,
 		app.id, own).Scan(&open); err != nil {
 		return out, s, err
 	}
-	if open {
+	switch open.String {
+	case modeCopy:
+		block("the app is being copied already")
+	case modeMove:
 		block("the app is being moved already")
 	}
 	if envOf.Valid {
@@ -261,7 +334,8 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		if binds {
 			block("an app that mounts a folder of the server cannot move to an enrolled server")
 		}
-		if forwards || publicPort.Valid {
+		// A copy gets no port.
+		if s.mode == modeMove && (forwards || publicPort.Valid) {
 			block("an app with a public port cannot move to an enrolled server")
 		}
 		if static {
@@ -277,7 +351,8 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, app.id).Scan(&domains); err != nil {
 		return out, s, err
 	}
-	if domains {
+	// A copy gets no name: the original keeps its own.
+	if domains && s.mode == modeMove {
 		block("the app has domains, and moving domains is not built yet: remove them first")
 	}
 	// The image.
@@ -299,7 +374,30 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			s.ref = pin.Repository() + "@" + pin.Digest
 			out.Image = out.To + " pulls " + agent.CleanText(s.ref, 300)
 		case builtHere(s.snap.ImageRef):
-			block("moving an app that ServerDock built is not built yet")
+			// No image goes from one server to another: the recorded commit is built again.
+			var again bool
+			if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM builds WHERE service_id = ?1 AND commit_sha = ?2 AND status = 'succeeded' AND source = 'git')
+				AND EXISTS (SELECT 1 FROM git_sources WHERE service_id = ?1)`, app.id, s.snap.Commit).Scan(&again); err != nil {
+				return out, s, err
+			}
+			switch {
+			case !again || d.Builds == nil && own == 0 || s.snap.Commit == "": // a running move has been built
+				wayOut := "Deploy it once from a Git repository or a registry, then move it."
+				if s.to == "" {
+					wayOut = "Run `serverdock up` there as a new app."
+				}
+				block("the running version has no registry digest and no commit that can be built again (it was uploaded or promoted). %s", wayOut)
+			default:
+				s.commit = s.snap.Commit
+				out.Image = fmt.Sprintf("%s gets a new build of commit %.7s. It can differ from the one that runs now, for example when a base image has changed since.", out.To, s.commit)
+				changed, err := sourceChanged(ctx, q, app.id, s.snap.ImageRef, out.To)
+				if err != nil {
+					return out, s, err
+				}
+				if changed != "" {
+					out.Ticks = append(out.Ticks, MoveTick{tickSource, changed})
+				}
+			}
 		case digest.String == "":
 			block("the running version has no registry digest and no commit to build: deploy it once from a registry, then move it")
 		case !policy.SameRepository(s.snap.ImageRef, digest.String):
@@ -333,16 +431,41 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		return out, s, err
 	}
 	s.volumes = len(out.Volumes)
-	if s.volumes > 0 {
+	if s.mode == modeCopy {
+		out.Outage = fmt.Sprintf("%s keeps running on %s; nothing of it is stopped or changed.", in.Service, out.From)
+		if s.volumes > 0 {
+			out.Ticks = append(out.Ticks, MoveTick{tickLive, "Its volumes are copied while it runs: files that change while they are copied may not fit together."})
+		}
+		with := "with the same variables and data"
+		if s.secrets == CloneSecretNames {
+			with = "with its settings and volumes, without its secret variables and files (what the volumes hold goes along, secrets included)"
+		}
+		out.Ticks = append(out.Ticks, MoveTick{tickTwice, fmt.Sprintf("The copy runs beside %s %s. From its first start, its processes and workers can work the same queues and send the same mail and webhooks a second time.", in.Service, with)})
+		if err := copyStays(ctx, q, &out, s.app); err != nil {
+			return out, s, err
+		}
+	} else if s.volumes > 0 {
 		out.Outage = fmt.Sprintf("The app is down while its data goes from %s to %s. We don't know how long that takes. If the copy is not done after %d minutes, ServerDock gives up and starts the app on %s again, once %s is connected.",
 			out.From, out.To, in.holdMin(), out.From, out.From)
 	} else {
 		out.Outage = "The old app runs until the new one is healthy."
 	}
+	if s.commit != "" {
+		out.Outage = "First " + out.To + " gets a new build. The app keeps running meanwhile. " + out.Outage
+	}
 	// The job of the move asks only what speaks against the app: the rest is about making the
 	// new one, which is there.
 	if own != 0 {
 		return out, s, nil
+	}
+	// Offered only after a run that ended for this: a part is otherwise never taken.
+	var short bool
+	if err := q.QueryRowContext(ctx, `SELECT ifnull((SELECT reason_code = ?4 FROM app_moves WHERE from_service_id = ?1 AND ifnull(to_server, '') = ?2 COLLATE NOCASE
+		AND mode = ?3 ORDER BY id DESC LIMIT 1), 0)`, s.app, s.to, s.mode, tickLess).Scan(&short); err != nil {
+		return out, s, err
+	}
+	if short {
+		out.Ticks = append(out.Ticks, MoveTick{tickLess, "Last time less than half of a volume arrived, so the new app was not started. This time take what arrives, however little."})
 	}
 	if err := d.moveHolds(ctx, q, &out, s.app); err != nil {
 		return out, s, err
@@ -361,10 +484,111 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		return out, s, err
 	}
 	if commands {
-		out.Stays = append(out.Stays, noCommandsNote)
+		note := noCommandsNote
+		if s.mode == modeCopy {
+			note = "the commands before and after a deploy do not run at the copy's first start: it is the same version on copied data"
+		}
+		out.Stays = append(out.Stays, note)
 	}
 	out.Ready = len(out.Blocks) == 0
 	return out, s, nil
+}
+
+// copyContents names, never with a value, the secrets of the app that go to the other server
+// and those that stay. It reads as the copy will, and writes nothing.
+func (d *svcDeps) copyContents(ctx context.Context, tx *sql.Tx, out *MovePlanOut, s moveSubject) error {
+	sources, swaps, err := d.cloneSources(ctx, tx, s.projectID, s.project)
+	if err != nil {
+		var ue *actions.UserError
+		if !errors.As(err, &ue) {
+			return err
+		}
+		out.Blocks = append(out.Blocks, ue.Msg)
+		return nil
+	}
+	i := slices.IndexFunc(sources, func(c cloneSource) bool { return c.id == s.app })
+	if i < 0 {
+		return nil
+	}
+	note := func(format string, a ...any) {
+		// A copy gets no new database, so there is no new password to set.
+		out.Stays = append(out.Stays, strings.Replace(fmt.Sprintf(format, a...), " with the new one", "", 1))
+	}
+	if s.secrets != CloneSecretNames {
+		swaps = nil
+	} else if err := dropPasswords(ctx, tx, s.app, swaps, note, false); err != nil {
+		return err
+	}
+	in := CloneIn{Secrets: s.secrets}
+	vars, err := cloneVars(in, sources[i], swaps, note)
+	if err != nil {
+		return err
+	}
+	files, err := cloneFiles(in, sources[i], swaps, note)
+	if err != nil {
+		return err
+	}
+	out.Variables, out.Secrets, out.Files = len(vars), 0, len(files)
+	for _, v := range vars {
+		if v.Secret {
+			out.Secrets++
+			out.Goes = append(out.Goes, "the secret variable "+v.Name)
+		}
+	}
+	for _, f := range files {
+		if f.Secret {
+			out.Goes = append(out.Goes, "the secret file "+f.Path)
+		}
+	}
+	var logins, git bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM site_logins WHERE service_id = ?1),
+		EXISTS (SELECT 1 FROM git_sources WHERE service_id = ?1 AND (credential_id IS NOT NULL OR github_installation IS NOT NULL))`, s.app).Scan(&logins, &git); err != nil {
+		return err
+	}
+	if len(out.Volumes) > 0 {
+		out.Goes = append(out.Goes, "the volumes, in full, with whatever secrets they hold")
+	}
+	if logins {
+		out.Goes = append(out.Goes, "the site logins, with their password hashes")
+	}
+	if git {
+		out.Goes = append(out.Goes, "the same saved Git access")
+	}
+	return nil
+}
+
+// copyStays names what the original keeps and the copy does not get.
+func copyStays(ctx context.Context, q moveQuerier, out *MovePlanOut, app int64) error {
+	out.Stays = []string{"deploy history, builds, logs, metrics, backups and kept volumes", "audit entries, alert routing and API tokens limited to this app"}
+	for _, c := range []struct{ query, text string }{
+		{`SELECT name FROM domains WHERE service_id = ? ORDER BY name`, "the domain %s: the copy has no address of its own"},
+		{`SELECT 'webhook' FROM webhooks WHERE service_id = ?`, "the %s address: pushes go to the original"},
+		{`SELECT 'deploy hook of CI' FROM image_hooks WHERE service_id = ?`, "the %s"},
+		{`SELECT branch FROM git_sources WHERE service_id = ? AND auto_deploy = 1`, "automatic deploys of branch %s: off on the copy"},
+		{`SELECT c.name FROM git_sources g JOIN git_credentials c ON c.id = g.status_credential_id WHERE g.service_id = ?`, "commit statuses with the token %s"},
+		{`SELECT name FROM cron_jobs WHERE service_id = ? ORDER BY name`, "the scheduled job %s is copied switched off"},
+		{`SELECT volume FROM volume_schedules WHERE service_id = ? AND schedule_cron IS NOT NULL ORDER BY volume`, "the backup schedule of volume %s"},
+		{`SELECT level FROM auto_update_policies WHERE service_id = ? AND enabled = 1`, "automatic updates (%s)"},
+		{`SELECT upper(proto) || ' ' || public_port FROM port_forwards WHERE service_id = ? ORDER BY public_port`, "the public port %s"},
+		{`SELECT public_port FROM services WHERE id = ? AND public_port IS NOT NULL`, "the public port %s"},
+	} {
+		rows, err := q.QueryContext(ctx, c.query, app)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var v string
+			if err := rows.Scan(&v); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			out.Stays = append(out.Stays, fmt.Sprintf(c.text, agent.CleanText(v, 128)))
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // moveHolds counts what the new server will be given to hold. The old one keeps it all.
@@ -437,6 +661,10 @@ func (d *svcDeps) moveSiblings(ctx context.Context, q moveQuerier, out *MovePlan
 				if other.id == a.id || (a.id != s.app && other.id != s.app) || !namesHost(v.Value, other.name) {
 					continue
 				}
+				// The original stays where its siblings find it.
+				if a.id != s.app && s.mode == modeCopy {
+					continue
+				}
 				if a.id == s.app {
 					found = append(found, v.Name+" names "+other.name+", which stays")
 				} else {
@@ -463,11 +691,15 @@ func namesHost(value, app string) bool {
 // apps of the same project moved to before.
 func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanOut, s *moveSubject) error {
 	var earlier sql.NullString
-	// By the project's id: a name swap gives a name to another project.
-	// Also when that old app was deleted since: the row keeps its project.
+	// Apps that went the same way share a project, so that they find each other: moved ones
+	// with moved ones, copies with copies. By the project's id: a name swap gives a name to
+	// another project. A moved app's project is found also when that old app was deleted
+	// since; an earlier copy's only while its original is still an app of this project.
 	err := q.QueryRowContext(ctx, `SELECT p.name FROM app_moves m JOIN services t ON t.id = m.to_service_id JOIN projects p ON p.id = t.project_id
-		WHERE m.mode = 'move' AND m.state IN ('switched', 'done') AND json_extract(m.choices_json, '$.from_project') = ?1
-		AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.projectID, s.to).Scan(&earlier)
+		WHERE m.mode = ?3 AND m.state IN ('switched', 'done') AND json_extract(m.choices_json, '$.from_project') = ?1
+		AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE
+		AND (m.mode = 'move' OR EXISTS (SELECT 1 FROM services o WHERE o.id = m.from_service_id AND o.project_id = ?1))
+		ORDER BY m.id DESC LIMIT 1`, s.projectID, s.to, s.mode).Scan(&earlier)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -520,6 +752,40 @@ func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out 
 	return nil
 }
 
+// sourceChanged says how the source the app has now differs from the one its live image was
+// built from, or "". The new build uses the present one, so it can be another program, and it
+// gets the app's volumes.
+func sourceChanged(ctx context.Context, q jobs.RowQuerier, app int64, image, to string) (string, error) {
+	var repo, file, dir sql.NullString
+	var nowRepo, nowFile, nowDir string
+	if err := q.QueryRowContext(ctx, `SELECT repo_url, dockerfile, context_dir FROM git_sources WHERE service_id = ?`, app).Scan(&nowRepo, &nowFile, &nowDir); err != nil {
+		return "", err
+	}
+	err := q.QueryRowContext(ctx, `SELECT source_repo, source_dockerfile, source_dir FROM builds WHERE image_tag = ? AND status = 'succeeded' ORDER BY id DESC LIMIT 1`, image).
+		Scan(&repo, &file, &dir)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", err
+	}
+	if !repo.Valid {
+		return fmt.Sprintf("There is no record of what the running version was built from. %s builds it from %s, %s in folder %s.",
+			to, agent.CleanText(nowRepo, 200), agent.CleanText(nowFile, 100), agent.CleanText(nowDir, 100)), nil
+	}
+	var differs []string
+	for _, c := range []struct {
+		what, was, now string
+		same           bool
+	}{{"repository", repo.String, nowRepo, sameRepoURL(repo.String, nowRepo)}, {"Dockerfile", file.String, nowFile, file.String == nowFile}, {"folder", dir.String, nowDir, dir.String == nowDir}} {
+		if !c.same {
+			differs = append(differs, fmt.Sprintf("the %s is now %s, it was %s", c.what, agent.CleanText(c.now, 200), agent.CleanText(c.was, 200)))
+		}
+	}
+	if len(differs) == 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("The source changed since the running version was built: %s. %s builds from the new one, which can be another program, and it gets the app's data.",
+		strings.Join(differs, "; "), to), nil
+}
+
 // judgeKeepName says whether the old project's name can go along, and blocks a move that asks
 // for it when it cannot.
 func judgeKeepName(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanOut, s moveSubject) error {
@@ -550,17 +816,50 @@ func judgeKeepName(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanO
 func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubject) {
 	caps := []string{agent.CapDeploy}
 	if s.volumes > 0 {
-		caps = append(caps, agent.CapVolumeStream)
+		// The size of a volume is asked with the Docker ops (plan 0046 C).
+		caps = append(caps, agent.CapVolumeStream, agent.CapServerOps)
 	}
+	reachable := true
 	for _, server := range []string{s.from, s.to} {
 		if server == "" {
 			continue
 		}
 		if d.Gate == nil {
 			out.Blocks = append(out.Blocks, "this ServerDock cannot reach other servers")
+			reachable = false
 			continue
 		}
 		if err := d.Gate.Check(ctx, RemoteServer(server), caps...); err != nil {
+			out.Blocks = append(out.Blocks, agent.CleanText(err.Error(), 300))
+			reachable = false
+		}
+	}
+	// Room for the data, while nothing is stopped yet.
+	if s.volumes > 0 && reachable {
+		room := MoveRoom{Free: -1, Why: "this ServerDock cannot ask for it"}
+		if d.Hooks != nil && d.Hooks.MoveRoom != nil {
+			room = d.Hooks.MoveRoom(ctx, s.app, s.from, s.to)
+		}
+		out.Sizes = room.Sizes
+		if room.Free >= 0 {
+			out.Free = &room.Free
+		}
+		out.Blocks = append(out.Blocks, roomBlocks(out.Volumes, room, out.From, out.To)...)
+	}
+	// An app that runs a database by hand, not as a managed one, gets the stronger warning.
+	if s.mode == modeCopy && s.volumes > 0 && reachable && d.Hooks != nil && d.Hooks.MoveEngines != nil {
+		if engines := d.Hooks.MoveEngines(ctx, s.live, s.from); len(engines) > 0 {
+			name := cmp.Or(engineShown[engines[0]], "a database")
+			for i := range out.Ticks {
+				if out.Ticks[i].Key == tickLive {
+					out.Ticks[i].Text = "This looks like " + name + ": a copy of its files made while it runs may not start or may be damaged."
+				}
+			}
+		}
+	}
+	// A builder of the target's processor, and room for the image there.
+	if s.commit != "" {
+		if err := d.Builds.checkPlace(ctx, s.to); err != nil {
 			out.Blocks = append(out.Blocks, agent.CleanText(err.Error(), 300))
 		}
 	}
@@ -573,7 +872,22 @@ func (d *svcDeps) planMove(ctx context.Context, _ actions.Call, in MoveIn) (Move
 	if err != nil {
 		return out, err
 	}
+	if s.mode != modeCopy {
+		d.judgeServers(ctx, &out, s)
+		out.Plan = movePlanHash(out, s, in.KeepName)
+		return out, nil
+	}
+	tx, err := d.DB.R.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return out, err
+	}
+	err = d.copyContents(ctx, tx, &out, s)
+	_ = tx.Rollback()
+	if err != nil {
+		return out, err
+	}
+	// Before the servers are asked: moves.copy compares what it can read again itself.
+	out.Plan = copyPlanHash(out, s)
 	d.judgeServers(ctx, &out, s)
-	out.Plan = movePlanHash(out, s, in.KeepName)
 	return out, nil
 }

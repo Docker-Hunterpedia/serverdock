@@ -82,6 +82,15 @@ type DataHooks struct {
 	// when not nil, is called when the deploy ends, on every way out. A deploy of a move is
 	// refused without MoveTransfer and MoveCommit.
 	MoveTransfer func(ctx context.Context, d DataDeploy) (release func(), err error)
+	// MoveRoom asks the two servers of a move for the size of the app's volumes and the free
+	// space on the target. moves.plan says it cannot be read without it.
+	MoveRoom func(ctx context.Context, service int64, from, to string) MoveRoom
+	// MoveEngines names the database engines that the image of a deploy says it carries,
+	// asked of the server from ("": this one), as adoption asks it (plan 0046 A8).
+	MoveEngines func(ctx context.Context, deploy int64, from string) []string
+	// Copies says that MoveTransfer and MoveCommit also run a copy (app_moves.mode), which
+	// stops and switches nothing. Without it moves.copy is refused.
+	Copies bool
 	// MoveCheck is the first thing such a deploy does, before anything is sent to a server:
 	// each server it will be given to is still the machine that was confirmed. back says
 	// the deploy is the way back.

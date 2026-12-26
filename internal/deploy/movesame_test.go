@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -304,6 +305,7 @@ func TestMoveAndGoBackCompareTheMachinesFirst(t *testing.T) {
 // after the copy, also when it has config files.
 func TestMoveMakesTheContainerAfterTheCopy(t *testing.T) {
 	m := newMoveRig(t)
+	m.ops.volSizes[0].Size = 5 // what the fake volume holds
 	if _, err := m.invoke(adminActor(), "services.files_set", map[string]any{"service": "p/web", "base_version": 0,
 		"files": []map[string]any{{"path": "/etc/app.conf", "content": "x"}}}); err != nil {
 		t.Fatal(err)
@@ -420,6 +422,7 @@ func TestMoveAndGoBackRefuseAPlanThatChanged(t *testing.T) {
 	v := newMoveRig(t)
 	stale := v.planned("moves.plan", `{"service":"p/web","server":"web2"}`)
 	mustExec(t, v.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'logs', '/logs', 'x')`, v.old)
+	v.ops.volSizes = append(v.ops.volSizes, dockerapi.VolumeSize{Name: volumeName(instance, v.old, "logs", ""), Size: 1, SizeKnown: true})
 	v.deployed(t)
 	var changed *actions.UserError
 	if _, err := v.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(stale), actions.Options{Confirm: "p/web"}); !errors.As(err, &changed) || changed.Code != codePlanChanged {
@@ -777,13 +780,65 @@ func TestMoveLeftovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if apps, err := SettleLostMoves(ctx, m.st, m.sched, time.Now()); err != nil || len(apps) != 0 {
+	if apps, err := SettleLostMoves(ctx, m.st, m.sched, nil, time.Now()); err != nil || len(apps) != 0 {
 		t.Fatal("a queued move was settled", apps, err)
 	}
 	mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE id = ?`, res.(MoveOut).Job)
-	apps, err := SettleLostMoves(ctx, m.st, m.sched, time.Now())
+	log := &auditRows{}
+	apps, err := SettleLostMoves(ctx, m.st, m.sched, log, time.Now())
+	if len(log.got) != 2 || log.got[1].Action != "moves.failed" {
+		t.Error("the end is not in the audit", log.got)
+	}
 	var state string
 	if e := m.st.R.QueryRow(`SELECT state FROM app_moves`).Scan(&state); err != nil || e != nil || state != "failed" || len(apps) == 0 {
 		t.Fatal(state, apps, err, e)
+	}
+}
+
+// What a deploy sets by itself is not a change somebody saved: a volume switch, and a
+// serverdock.toml laid over the settings.
+func TestSavedSettingsAreComparedAsDeployed(t *testing.T) {
+	a, b := baseSnap(), baseSnap()
+	a.Switch = &DataSwitch{Volume: "data"}
+	if !sameSettings(a, b) {
+		t.Error("a switched volume reads as a change")
+	}
+
+	m := newMoveRig(t)
+	ctx := context.Background()
+	box := testBox(t, 1)
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st, Box: box}}
+	var file int64
+	if err := m.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+		file, err = storeConfig(ctx, tx, box, m.old, []byte("version = 1\n[app]\nmemory = \"512MB\"\n"), "x")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := d.loadID(ctx, m.old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := loadFrozen(ctx, m.st.R, m.old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := d.snapshotOf(r, r.imageRef, f)
+	live.MemoryMB, live.ConfigFileID = 512, file
+	raw, err := live.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = NULL WHERE id = ?`, m.old)
+	mustExec(t, m.st, `DELETE FROM deploys WHERE id = ?`, m.live)
+	mustExec(t, m.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, image_id, actor_kind, actor_id, created_at)
+		VALUES (?, ?, 1, 'deploy', ?, 'succeeded', ?, 'user', '1', 'x')`, m.live, m.old, string(raw), "sha256:"+strings.Repeat("d", 64))
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, m.live, m.old)
+	if changed, err := notDeployed(ctx, d, m.st.R, r); err != nil || changed {
+		t.Fatal("the file's own values read as a change", err)
+	}
+	r.graceS++
+	if changed, err := notDeployed(ctx, d, m.st.R, r); err != nil || !changed {
+		t.Fatal("a saved change is not seen", err)
 	}
 }

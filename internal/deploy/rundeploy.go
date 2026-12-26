@@ -448,6 +448,11 @@ func (rn *run) moveWhy(err error) string {
 	if errors.As(err, &said) {
 		why = said.Msg
 	}
+	var mode string
+	_ = rn.r.cfg.DB.R.QueryRow(`SELECT mode FROM app_moves WHERE id = ?`, rn.snap.Move).Scan(&mode)
+	if mode == modeCopy {
+		return "the app could not be copied: " + why
+	}
 	return "the app could not be moved: " + why
 }
 
