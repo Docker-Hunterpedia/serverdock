@@ -724,6 +724,7 @@ func TestCopyWithAConfigFileAndNames(t *testing.T) {
 	for name, c := range map[string]struct{ file, want string }{
 		"password": {"version = 1\n[env]\nDB_DSN = \"host=db user=app password=" + pw + "\"\n", "sets DB_DSN with a database password"},
 		"required": {"version = 1\n[require]\nenv = [\"API_KEY\"]\n", "requires API_KEY, which stays behind"},
+		"command":  {"version = 1\n[app]\ncommand = [\"/app\", \"--key=$(API_KEY)\"]\n", "app.command: argument 2 refers to a variable"},
 		"neither":  {"version = 1\n[env]\nMODE = \"prod\"\n", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

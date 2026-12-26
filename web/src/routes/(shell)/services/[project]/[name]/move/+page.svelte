@@ -319,7 +319,7 @@
 				<p>{namesAfter(!!planned?.keep_name, plan)}</p>
 				{#if plan.variables !== undefined}<p data-testid="move-counts">Variables: {plan.variables}, of them secret: {plan.secrets}. Config files: {plan.files}.</p>{/if}
 				{#if plan.goes?.length}
-					<p>{planned?.mode === 'copy' ? `Secrets that go to ${serverWord(plan.to)}, and what else holds some:` : 'Also handed over to the new app:'}</p>
+					<p>Secrets that go to {serverWord(plan.to)}, and what else holds some:</p>
 					<ul data-testid="move-goes">{#each plan.goes as g, i (i)}<li>{g}</li>{/each}</ul>
 				{/if}
 				{#if plan.image}<p>{plan.image}</p>{/if}

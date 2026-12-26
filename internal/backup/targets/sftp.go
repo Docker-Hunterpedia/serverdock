@@ -393,7 +393,7 @@ func (s *SFTP) readRemoteMarker(c *sftp.Client) (string, error) {
 		return "", err
 	}
 	m := strings.TrimSpace(string(b))
-	if !markerRe.MatchString(m) {
+	if !markerRe().MatchString(m) {
 		return "", ErrNoMarker
 	}
 	return m, nil

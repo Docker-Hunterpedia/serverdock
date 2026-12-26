@@ -189,7 +189,7 @@ func startSSHD(t *testing.T, image, pubKey string) *sshdHost {
 	}
 	fp := docker(t, "", "exec", h.name, "ssh-keygen", "-lf", "/etc/ssh/ssh_host_ed25519_key.pub")
 	f := strings.Fields(fp)
-	if len(f) < 2 || !hostKeyRE.MatchString(f[1]) {
+	if len(f) < 2 || !hostKeyRE().MatchString(f[1]) {
 		t.Fatalf("no host key fingerprint in %q", fp)
 	}
 	h.hostKey = f[1]

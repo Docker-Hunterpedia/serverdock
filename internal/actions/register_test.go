@@ -266,7 +266,7 @@ func TestWalkEveryAction(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	for _, a := range list {
-		if seen[a.Name] || !nameRe.MatchString(a.Name) || a.Summary == "" {
+		if seen[a.Name] || !nameRe().MatchString(a.Name) || a.Summary == "" {
 			t.Errorf("bad action %q", a.Name)
 		}
 		seen[a.Name] = true

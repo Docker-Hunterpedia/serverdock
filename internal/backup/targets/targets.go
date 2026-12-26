@@ -11,6 +11,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/stream"
+	"sync"
 )
 
 // Env is what opening a target needs from the server.
@@ -50,7 +51,9 @@ func Open(t agentops.TargetArgs, env Env) (stream.Target, error) {
 	}
 }
 
-var keyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,511}$`)
+var keyRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,511}$`)
+})
 
 // checkKey keeps a folder or SFTP target to the names ServerDock writes, so that it never
 // reads, overwrites or deletes anything else: copies below "serverdock/", state archives
@@ -58,7 +61,7 @@ var keyRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,511}$`)
 func checkKey(key string) error {
 	ours := strings.HasPrefix(key, "serverdock/") || strings.HasPrefix(key, "serverdock-state/") ||
 		strings.HasPrefix(key, "serverdock-test-") && !strings.Contains(key, "/")
-	if !ours || !keyRe.MatchString(key) || path.Clean(key) != key || strings.Contains(key, "..") {
+	if !ours || !keyRe().MatchString(key) || path.Clean(key) != key || strings.Contains(key, "..") {
 		return errors.New("that is not the name of a ServerDock copy")
 	}
 	return nil

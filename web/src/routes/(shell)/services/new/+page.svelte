@@ -3,6 +3,8 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
+	import EnvironmentPick from '../../../../lib/EnvironmentPick.svelte';
+	import type { ProjectRef } from '../../../../lib/environments';
 	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
@@ -19,7 +21,7 @@
 		actionMessage,
 		appAddress,
 		deployPath,
-		listProjects,
+		listProjectRefs,
 		listServices,
 		panelHost,
 		servicePath,
@@ -64,6 +66,7 @@
 	let envShowTyped = $state(false);
 
 	let projects: string[] = $state([]);
+	let refs: ProjectRef[] = $state([]);
 	// Where each project with services runs ('local' or a server's name), and the enrolled servers to choose from.
 	let projectServer: Record<string, string> = $state({});
 	let remotes: ServerRow[] = $state([]);
@@ -79,7 +82,8 @@
 	onMount(async () => {
 		ctrl = new AbortController();
 		try {
-			projects = await listProjects(ctrl.signal);
+			refs = await listProjectRefs(ctrl.signal);
+			projects = refs.map((p) => p.name);
 		} catch {
 			/* only a convenience: the field still takes any name */
 		}
@@ -346,6 +350,7 @@
 			<div>
 				<Field id="f-project" label="Project" bind:value={project} list="project-list" error={errors.project} describedby={remotes.length > 0 || existingServer !== undefined ? 'project-server-hint' : undefined} hint="A group of services. A new name makes a new project." />
 				<datalist id="project-list">{#each projects as p (p)}<option value={p}></option>{/each}</datalist>
+				<EnvironmentPick id="f-environment" projects={refs} bind:project />
 			</div>
 			<Field id="f-name" label="Name" bind:value={name} autocomplete="off" error={errors.name} hint="Lowercase letters, digits and -, for example web." />
 			{#if chooseServer}

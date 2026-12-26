@@ -195,8 +195,13 @@ func (l *loader) service(name string, n *yaml.Node) (Service, bool) {
 		case "extends":
 			l.fileRefs(path, v, key)
 		default:
-			if key == "build" && l.review {
+			if key == "build" && (l.review || l.preview) {
 				svc.Build = l.build(path, v)
+				if l.preview {
+					for _, other := range svc.Build.Other {
+						l.bad(path+"."+other, "a preview builds with context and dockerfile only")
+					}
+				}
 				break
 			}
 			if text, ok := noted[key]; ok {

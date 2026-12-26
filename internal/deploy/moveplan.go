@@ -160,7 +160,7 @@ type MovePlanOut struct {
 	Project string `json:"project" doc:"the project the app will be in"`
 	// CanKeepName: the form offers the tick.
 	CanKeepName bool             `json:"can_keep_name" doc:"this takes the last app of the project with it, so keep_name is possible"`
-	Goes        []string         `json:"goes,omitempty" doc:"what goes to the other server that a person should know: for a copy the names of the secrets and what else holds some; for a move the token for commit statuses"`
+	Goes        []string         `json:"goes,omitempty" doc:"of a copy: the names of the secrets and what else holds some that go to the other server"`
 	CanCopy     bool             `json:"can_copy" doc:"whether this ServerDock can copy an app (moves.copy), in either mode"`
 	Ready       bool             `json:"ready" doc:"nothing blocks it"`
 	Blocks      []string         `json:"blocks"`
@@ -377,7 +377,8 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			return out, s, err
 		}
 		if token {
-			out.Goes = append(out.Goes, "the token for commit statuses (it comes back when you go back)")
+			// The panel sends the statuses with it: nothing of it reaches a server.
+			out.Stays = append(out.Stays, "the token for commit statuses stays in the panel: commit statuses go on for the new app")
 		}
 	}
 	// The image.
@@ -616,6 +617,10 @@ func (d *svcDeps) copyFile(ctx context.Context, tx *sql.Tx, out *MovePlanOut, s 
 	}
 	if why := fileHolds(file, data, swaps); why != "" {
 		out.Blocks = append(out.Blocks, why)
+	}
+	// As the copy itself judges the file, so that a plan that is ready is not refused after all.
+	if err := checkRefs(file, s.snap, vars); err != nil {
+		out.Blocks = append(out.Blocks, err.Error()+": a variable stays behind, so copy with the secrets")
 	}
 	have := map[string]bool{}
 	for _, v := range vars {
