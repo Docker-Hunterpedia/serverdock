@@ -2826,6 +2826,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/moves.back_plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What going back would leave behind and what blocks it. It changes nothing. */
+        post: operations["moves.back_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/moves.go_back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Give a moved app back to the server it came from: the old version is deployed there on its kept data. What was changed on the new server since the move stays there. */
+        post: operations["moves.go_back"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/moves.list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The moves of apps between servers, newest first. */
+        post: operations["moves.list"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/moves.move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move an app to another server: a new app is made there, the old one is stopped, its volumes are copied, and the new one takes over. The old volumes are kept. */
+        post: operations["moves.move"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/moves.plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What moving an app to another server would do and what blocks it. It changes nothing. */
+        post: operations["moves.plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/netdata.refresh": {
         parameters: {
             query?: never;
@@ -11457,6 +11542,152 @@ export interface components {
             }[];
             note?: string;
         };
+        MovesBackPlanInput: {
+            /** @description <project>/<service>: the moved app, or the one it was moved from */
+            service: string;
+        };
+        MovesBackPlanOutput: {
+            blocks: string[];
+            /** @description the server that is left */
+            from?: string;
+            move?: number;
+            /** @description the app that is left */
+            moved?: string;
+            /** @description to be shown before the confirmation */
+            notes: string[];
+            /** @description give it to moves.go_back: it is refused with plan_changed when the plan is another one by then */
+            plan?: string;
+            /** @description nothing blocks it */
+            ready: boolean;
+            /** @description the app that gets the traffic back */
+            service?: string;
+            /** @description what moves.go_back needs in accept, by key */
+            ticks: {
+                key: string;
+                text: string;
+            }[];
+            /** @description the server it goes back to */
+            to?: string;
+        };
+        MovesGoBackInput: {
+            /** @description the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now */
+            accept?: string[];
+            /** @description the plan value of the moves.back_plan answer that was read */
+            plan?: string;
+            /** @description <project>/<service>: the moved app, or the one it was moved from */
+            service: string;
+        };
+        MovesGoBackOutput: {
+            deploy: number;
+            job: number;
+            move: number;
+            notice: string;
+            /** @description the app that gets the traffic back: follow its deploy */
+            service: string;
+        };
+        MovesListInput: Record<string, never>;
+        MovesListOutput: {
+            moves: {
+                bytes?: number;
+                created_at: string;
+                /** @description <project>/<service> of the app it was moved from, as it is called now; empty when it is deleted */
+                from: string;
+                from_server: string;
+                from_service_id?: number;
+                /** @description history: the name when the move started. Never name an app by it */
+                from_was: string;
+                id: number;
+                /** @description which of the two apps has a live version now */
+                live?: string;
+                mode: string;
+                reason?: string;
+                /** @description restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone */
+                reason_code?: string;
+                state: string;
+                /** @description what a move or way back that runs is waiting for, such as a server */
+                step?: string;
+                /** @description when the old app was stopped for the copy */
+                stopped_at?: string;
+                /** @description the same for the app it was moved to */
+                to: string;
+                to_server: string;
+                to_service_id?: number;
+                to_was: string;
+                /** @description when the new app was switched to */
+                up_at?: string;
+            }[];
+        };
+        MovesMoveInput: {
+            /** @description the keys of the ticks that the plan asks for */
+            accept?: string[];
+            /** @description the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move */
+            keep_name?: boolean;
+            /** @description give up and go on as before after this many minutes of outage (1 to 360, default 30) */
+            max_down_min?: number;
+            /** @description moves.move: the plan value of the moves.plan answer that was read */
+            plan?: string;
+            /** @description the new project's name; one is chosen when absent */
+            project?: string;
+            /** @description the server to move to; "local" is this one */
+            server: string;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        MovesMoveOutput: {
+            deploy: number;
+            job: number;
+            move: number;
+            /** @description the new app: follow its deploy like any other */
+            service: string;
+        };
+        MovesPlanInput: {
+            /** @description the keys of the ticks that the plan asks for */
+            accept?: string[];
+            /** @description the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move */
+            keep_name?: boolean;
+            /** @description give up and go on as before after this many minutes of outage (1 to 360, default 30) */
+            max_down_min?: number;
+            /** @description moves.move: the plan value of the moves.plan answer that was read */
+            plan?: string;
+            /** @description the new project's name; one is chosen when absent */
+            project?: string;
+            /** @description the server to move to; "local" is this one */
+            server: string;
+            /** @description <project>/<service> */
+            service: string;
+        };
+        MovesPlanOutput: {
+            blocks: string[];
+            /** @description this takes the last app of the project with it, so keep_name is possible */
+            can_keep_name: boolean;
+            /** @description how many config files the new server will hold */
+            files: number;
+            /** @description the server it runs on */
+            from: string;
+            /** @description how the new server gets the image */
+            image: string;
+            outage: string;
+            /** @description give it to moves.move: it is refused with plan_changed when the plan is another one by then */
+            plan: string;
+            /** @description the project the app will be in */
+            project: string;
+            /** @description nothing blocks it */
+            ready: boolean;
+            /** @description how many of them are secret */
+            secrets: number;
+            service: string;
+            /** @description what stays behind */
+            stays: string[];
+            ticks: {
+                key: string;
+                text: string;
+            }[];
+            to: string;
+            /** @description how many variables the new server will hold */
+            variables: number;
+            /** @description the volumes whose contents are copied */
+            volumes: string[];
+        };
         NetdataRefreshInput: {
             /** @description tor, country or hosting (hosting networks and Bing) */
             kind: string;
@@ -13629,6 +13860,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -14199,6 +14434,10 @@ export interface components {
             memory_mb?: number;
             /** @description not_available for a service on another server: CPU and memory are not read from it yet */
             metrics?: string;
+            /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+            move_id?: number;
+            /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+            move_left?: string;
             name: string;
             needs_attention?: string;
             /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -14596,6 +14835,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -15127,6 +15370,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -15648,6 +15895,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -16134,6 +16385,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -16583,6 +16838,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -17099,6 +17358,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -17530,6 +17793,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -18004,6 +18271,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -18459,6 +18730,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -18888,6 +19163,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -19319,6 +19598,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -19758,6 +20041,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -20230,6 +20517,10 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
+                /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
+                move_left?: string;
                 name: string;
                 needs_attention?: string;
                 /** @description the next deploy sets no-new-privileges: a process in the container cannot gain more rights than it started with */
@@ -41121,6 +41412,595 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["MetricsTopOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.back_plan": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesBackPlanInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesBackPlanOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.go_back": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesGoBackInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesGoBackOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.list": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesListInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesListOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.move": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesMoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesMoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.plan": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesPlanInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesPlanOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;
