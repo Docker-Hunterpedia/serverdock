@@ -65,7 +65,7 @@ func localAgent(t *testing.T) *agentops.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ops, err := agentops.Handlers(agentops.Deps{Docker: d, Instance: strings.Repeat("4", 32), CheckCreate: policy.CheckCreateAgent,
+	ops, err := agentops.Handlers(agentops.Deps{Docker: d, Instance: strings.Repeat("4", 32), CheckCreate: policy.CheckCreateAgent, PanelOps: agentops.PanelOps,
 		AllowLoopbackRegistry: true, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)

@@ -265,7 +265,7 @@ func servedRig(t *testing.T, f http.Handler, set ...func(*agentops.Deps)) *agent
 	})
 	docker := dockerapi.New(sock)
 	t.Cleanup(docker.Close)
-	deps := agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: quiet}
+	deps := agentops.Deps{Docker: docker, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, PanelOps: agentops.PanelOps, Log: quiet}
 	for _, s := range set {
 		s(&deps)
 	}

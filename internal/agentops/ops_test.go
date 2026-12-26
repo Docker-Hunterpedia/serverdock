@@ -52,7 +52,7 @@ func TestHandlersRequirePolicyAndInstance(t *testing.T) {
 }
 
 func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
-	h, err := Handlers(Deps{Docker: dockerapi.New("/x"), Instance: testInstance, CheckCreate: policy.CheckCreateAgent})
+	h, err := Handlers(Deps{Docker: dockerapi.New("/x"), Instance: testInstance, CheckCreate: policy.CheckCreateAgent, PanelOps: PanelOps})
 	if err != nil {
 		t.Fatal(err)
 	}

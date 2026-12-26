@@ -105,7 +105,7 @@ func volumeSocketRig(t *testing.T) *agentops.Client {
 	t.Helper()
 	d := dockerapi.New("/var/run/docker.sock")
 	t.Cleanup(d.Close)
-	ops, err := agentops.Handlers(agentops.Deps{Docker: d, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, Log: slog.New(slog.DiscardHandler)})
+	ops, err := agentops.Handlers(agentops.Deps{Docker: d, Instance: vcInstance, CheckCreate: policy.CheckCreateAgent, PanelOps: agentops.PanelOps, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)
 	}

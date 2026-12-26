@@ -71,7 +71,7 @@ func newAdoptReal(t *testing.T) *adoptReal {
 		t.Fatal(err)
 	}
 	r := &adoptReal{t: t, h: &handlers{Deps: Deps{Docker: d}}}
-	table, err := Handlers(Deps{Docker: d, Instance: adoptInstance, CheckCreate: policy.CheckCreateAgent, AdoptFolder: func(p string) (string, error) {
+	table, err := Handlers(Deps{Docker: d, Instance: adoptInstance, CheckCreate: policy.CheckCreateAgent, PanelOps: PanelOps, AdoptFolder: func(p string) (string, error) {
 		if r.judged++; r.judged == 2 && r.during != nil {
 			r.during()
 		}

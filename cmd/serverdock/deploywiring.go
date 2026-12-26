@@ -87,6 +87,7 @@ func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoo
 		d.SiteCerts = proxy.OpenSiteCerts(data, log) // plan 0046 D
 	}
 	d.AdoptFolder = folder
+	d.PanelOps = agentops.PanelOps
 	ops, err := agentops.Handlers(d)
 	if err != nil {
 		return nil, err

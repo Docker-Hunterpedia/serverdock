@@ -31,7 +31,7 @@ func TestIntegrationImageRemoveTwoBuildNames(t *testing.T) {
 	}
 	docker := dockerapi.New(sock)
 	t.Cleanup(docker.Close)
-	sess := attachAgent(t, docker, Deps{Docker: docker, Instance: itRandHex(16), CheckCreate: policy.CheckCreateAgent, Log: quiet})
+	sess := attachAgent(t, docker, Deps{Docker: docker, Instance: itRandHex(16), CheckCreate: policy.CheckCreateAgent, PanelOps: PanelOps, Log: quiet})
 	cl := NewClient(sess)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

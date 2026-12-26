@@ -633,7 +633,7 @@ func newRigMode(t *testing.T, mode agent.Mode, mods ...func(*Deps)) *rig {
 	docker := dockerapi.New(sock)
 	t.Cleanup(docker.Close)
 
-	deps := Deps{Docker: docker, Instance: testInstance, CheckCreate: policy.CheckCreateAgent, Log: quiet,
+	deps := Deps{Docker: docker, Instance: testInstance, CheckCreate: policy.CheckCreateAgent, PanelOps: PanelOps, Log: quiet,
 		freeBytes: func(string) (uint64, error) { return 100 << 30, nil },
 		AppSubnet: func(context.Context) (string, error) { return testSubnet, nil },
 		// As on this server: the hook is wired, and no database is open.
