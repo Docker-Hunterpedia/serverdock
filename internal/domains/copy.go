@@ -105,7 +105,7 @@ var rows = sync.OnceValue(func() map[string]row {
 		"proxy_config_failed": {"▲ Proxy configuration not applied", "The proxy couldn't apply the latest configuration: <reason>. Apps keep serving with the previous configuration; new domains and changes wait.",
 			"Fix the cause, then press Try again."},
 		"byo_waiting": {"… Waiting for your certificate", "This domain uses an uploaded certificate, and none is uploaded yet. Visitors see a certificate warning, or Cloudflare error 526.",
-			"Upload the certificate and key, or switch to automatic HTTPS."},
+			"Upload the certificate and key, or switch to automatic HTTPS. A private name is signed with the internal CA instead."},
 		"byo_expiring": {"◇ Expires in <n> days", "The uploaded certificate expires on <date>. ServerDock can't renew uploaded certificates.",
 			"Create a new certificate (for Origin certificates, in Cloudflare > SSL/TLS > Origin Server) and replace this one."},
 		"byo_expired": {"✕ Certificate expired", "The uploaded certificate expired on <date>. Browsers, and Cloudflare in Full (strict), reject it.",

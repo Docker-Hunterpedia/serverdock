@@ -32,6 +32,9 @@ var (
 	ErrEnrollmentChanged = errors.New("domainstore: the server was enrolled again")
 	// ErrCAExists: there is an active authority already, or an older root is still listed.
 	ErrCAExists = errors.New("domainstore: an internal CA exists")
+	// ErrDomainChanged: the domain was removed, moved or given another certificate while its
+	// server was asked.
+	ErrDomainChanged = errors.New("domainstore: the domain changed meanwhile")
 	// ErrCAInUse: a name is served with a certificate of this authority.
 	ErrCAInUse = errors.New("domainstore: a name uses a certificate of this internal CA")
 )
@@ -207,6 +210,10 @@ func (s *Store) RemoveCA(ctx context.Context, id int64) error {
 		}
 		// A row that is waiting for a certificate keeps the domain's request: it becomes the
 		// admin's own to answer.
+		if _, err := tx.ExecContext(ctx, `UPDATE site_certificates SET source = 'own', ca_id = NULL, chain_pem = NULL, sha256 = NULL, not_after = NULL, installed_at = NULL
+			WHERE ca_id = ? AND state = 'requested'`, id); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM site_certificates WHERE ca_id = ?`, id); err != nil {
 			return err
 		}
@@ -376,6 +383,25 @@ func (s *Store) HeldServers(ctx context.Context) ([]HeldServer, error) {
 		if confirmed != h.EnrolledAt && signedBefore(signed, h.EnrolledAt) {
 			out = append(out, h)
 		}
+	}
+	return out, rows.Err()
+}
+
+// SignedServers are the names of the servers that ever got a certificate of an internal CA,
+// also removed and revoked ones: the alerts that may be open for them.
+func (s *Store) SignedServers(ctx context.Context) ([]string, error) {
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT substr(key, length('internal_ca_signed:') + 1) FROM meta WHERE key GLOB 'internal_ca_signed:*'`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		out = append(out, name)
 	}
 	return out, rows.Err()
 }

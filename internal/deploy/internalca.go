@@ -352,14 +352,24 @@ func (d *svcDeps) newInternalCA(ctx context.Context, in InternalCAIn, host strin
 	if err != nil {
 		return none, actions.InvalidInput("%v", err)
 	}
-	// A private name outside the new zones could never be signed again.
+	// A private name outside the new zones, or a public one that the authority serves now,
+	// could never be signed again.
 	rows, err := d.DomainStore.List(ctx)
+	if err != nil {
+		return none, err
+	}
+	signed, err := d.DomainStore.InternalRows(ctx, d.Now())
 	if err != nil {
 		return none, err
 	}
 	for _, row := range rows {
 		if domains.Private(row.Name) && !internalca.InZones(zones, row.Name) {
 			return none, actions.Conflict("%s is a private name outside these zones: add its zone, or remove the domain first", row.Name)
+		}
+	}
+	for _, row := range signed {
+		if !internalca.InZones(zones, row.Name) {
+			return none, actions.Conflict("%s is served with the internal CA and is outside these zones: add its zone, or switch it to another certificate first", row.Name)
 		}
 	}
 	made, err := internalca.New(in.Name, zones, d.Now())
@@ -417,7 +427,7 @@ func (d *svcDeps) removeInternalCA(ctx context.Context, in InternalCARemoveIn) (
 		}
 		for _, row := range rows {
 			if domains.Private(row.Name) {
-				return none, actions.Conflict("%s is a private name and can only be served with this authority: remove the domain first, or replace the authority", row.Name)
+				return none, actions.Conflict("%s is a private name and may need this authority: remove the domain first, or replace the authority", row.Name)
 			}
 		}
 	}
@@ -542,7 +552,7 @@ func (d *svcDeps) signInternal(ctx context.Context, cur domainstore.Domain, serv
 	}
 	key, err := d.Box.Open(caAAD(ca.ID), sealed)
 	if err != nil {
-		return none, actions.Conflict("the key of the internal CA cannot be opened; make a new authority")
+		return none, actions.Conflict("the key of the internal CA cannot be opened; use replace to make a new authority")
 	}
 	defer clear(key)
 	ops, release, err := d.siteOps(ctx, server)
@@ -625,6 +635,21 @@ func (h *Housekeeping) internalCADaily(ctx context.Context) (signed int, err err
 		return 0, nil
 	}
 	st := &domainstore.Store{DB: h.DB, Now: h.now}
+	// A server that was revoked or removed, or confirmed elsewhere, waits for nothing: its
+	// alert ends here.
+	held, err := st.HeldServers(ctx)
+	if err != nil {
+		return 0, err
+	}
+	all, err := st.SignedServers(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, name := range all {
+		if h.Resolve != nil && !slices.ContainsFunc(held, func(s domainstore.HeldServer) bool { return strings.EqualFold(s.Server, name) }) {
+			h.Resolve(alerts.KindInternalCAConfirm + ":" + name)
+		}
+	}
 	cas, err := st.CAs(ctx)
 	if err != nil || len(cas) == 0 {
 		return 0, err
@@ -639,10 +664,6 @@ func (h *Housekeeping) internalCADaily(ctx context.Context) (signed int, err err
 	}
 	if h.Run == nil {
 		return 0, nil
-	}
-	held, err := st.HeldServers(ctx)
-	if err != nil {
-		return 0, err
 	}
 	for _, s := range held {
 		if h.Notice != nil {
