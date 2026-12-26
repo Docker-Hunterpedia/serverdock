@@ -333,7 +333,7 @@
 	<!-- What is saved is not live yet: the way to deploy it is the first thing on the page. -->
 	<div class="saved panel strong" data-testid="env-saved">
 		<Badge symbol="○" word="Not applied yet" />
-		<button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined} aria-describedby="deploy-now-why">Deploy now</button>
+		{#if !ctx.noStart}<button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined} aria-describedby="deploy-now-why">Deploy now</button>{/if}
 		<p id="deploy-now-why" class="hint">{liveDeploy ? `Starts a redeploy of the live version with these variables. ${strategyConsequence(svc.effective_strategy ?? svc.strategy)}` : 'Starts the first deploy with these variables.'}</p>
 	</div>
 {/if}

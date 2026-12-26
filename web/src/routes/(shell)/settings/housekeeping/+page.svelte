@@ -3,14 +3,16 @@
 	// Settings > Housekeeping (plan 0011 steps 3 and 4): disk cleanup with a preview, and the daily run's settings
 	// (automatic cleanup, the "update available" check). Cleanup only ever removes images ServerDock pulled that no
 	// live, queued, running or kept rollback version uses.
-	import { goto } from '$app/navigation';
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { page } from '$app/state';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import DiskUse from '../../../../lib/DiskUse.svelte';
 	import FormDialog from '../../../../lib/FormDialog.svelte';
+	import ServerSelect from '../../../../lib/ServerSelect.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
@@ -35,10 +37,31 @@
 	let autoCleanup = $state(true);
 	let updateCheck = $state(true);
 	let ctrl: AbortController | undefined;
+	// Which server's disk the first two cards show and clean; the rest holds for all of them.
+	const server = $derived(page.url.searchParams.get('server') ?? '');
+	const on = $derived(server ? { server } : {});
+	const choose = (s: string) => goto(s ? `?server=${encodeURIComponent(s)}` : page.url.pathname, { reset: false });
+	let shownServer: string | undefined;
+	$effect(() => {
+		const s = server;
+		untrack(() => {
+			if (shownServer !== undefined && s !== shownServer && hk) {
+				// Another server: nothing of the last one stays on screen.
+				preview = undefined;
+				previewError = null;
+				usedPct = undefined;
+				status = '';
+				alert = null;
+				ctrl?.abort();
+				void loadPreview((ctrl = new AbortController()));
+			}
+			shownServer = s;
+		});
+	});
 
 	async function loadPreview(c: AbortController) {
 		try {
-			preview = await runAction<Cleanup>('cleanup.preview', {}, c.signal);
+			preview = await runAction<Cleanup>('cleanup.preview', on, c.signal);
 			previewError = null;
 		} catch (e) {
 			if (c !== ctrl) return;
@@ -65,12 +88,18 @@
 		if (announce && c === ctrl) status = preview ? `Updated. ${preview.summary}` : 'Updated.';
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask('to clean up the disk', 'Clean up'));
+		setStepUpHandler((why, verb) => stepUp!.ask(why || 'to clean up the disk', verb || 'Clean up'));
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
 		setStepUpHandler(undefined);
+		formDialog?.close();
+		confirmDialog?.close();
+	});
+
+	// A confirmation that is open belongs to what was shown when it opened.
+	beforeNavigate(() => {
 		formDialog?.close();
 		confirmDialog?.close();
 	});
@@ -91,6 +120,14 @@
 		alerts?.focus();
 	}
 
+	/** Names the server a result is about, also when the page shows another one by now. */
+	const where = (of: string) => (of ? ` on ${of}` : server ? ' on this server' : '');
+
+	async function readAgain() {
+		ctrl?.abort();
+		await Promise.all([loadPreview((ctrl = new AbortController())), disk?.reload()]);
+	}
+
 	async function cleanUp() {
 		if (busy || !preview) return;
 		if (preview.images.length === 0) {
@@ -98,8 +135,11 @@
 			return;
 		}
 		const n = preview.images.length;
+		// The server is what the dialog names, whatever the page shows by the time it is sent.
+		const of = server;
+		const input = of ? { server: of } : {};
 		const asked = await formDialog?.ask({
-			title: 'Clean up the disk now?',
+			title: of ? `Clean up the disk of ${of} now?` : 'Clean up the disk now?',
 			lines: [
 				`Removes ${n} old ${n === 1 ? 'image' : 'images'} (up to ${sizeText(preview.images_bytes)}).`,
 				'Kept: every live version, anything queued or running, the versions each service keeps (its Versions kept setting), and every image ServerDock did not pull. A removed version of a registry image can still be rolled back to: its image is pulled again.',
@@ -120,14 +160,15 @@
 		alert = null;
 		status = 'Cleaning up…';
 		try {
-			const out = await withStepUp(() => runAction<Cleanup>('cleanup.run', {}, undefined, 'images'));
-			status = `Done: ${out.summary}`;
-			const c = (ctrl = new AbortController());
-			await Promise.all([loadPreview(c), disk?.reload()]);
+			const out = await withStepUp(() => runAction<Cleanup>('cleanup.run', input, undefined, 'images'), `to clean up the disk${of ? ` of ${of}` : ''}`, 'Clean up');
+			status = `Done${where(of)}: ${out.summary}`;
+			await readAgain();
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
-			await failWith(err, 'The cleanup');
+			await failWith(err, `The cleanup${where(of)}`);
+			// Something may have been removed before it failed: what is listed is read again.
+			if (!(err instanceof Cancelled)) await readAgain();
 		} finally {
 			busy = false;
 		}
@@ -217,9 +258,12 @@
 	<p class="note">Loading…</p>
 {:else}
 	<div class="stack">
-		<DiskUse bind:this={disk} bind:usedPct canClean={!!preview} {busy} oncleanup={cleanUp} onempty={emptyCache} />
+		<ServerSelect id="hk-server" value={server} {choose} />
+		{#key server}
+			<DiskUse bind:this={disk} bind:usedPct {server} canClean={!!preview} {busy} oncleanup={cleanUp} onempty={emptyCache} />
+		{/key}
 
-		<Card id="cleanup" title="Disk cleanup" testid="cleanup">
+		<Card id="cleanup" title={server ? `Disk cleanup on ${server}` : 'Disk cleanup'} testid="cleanup">
 			{#snippet actions()}
 				<button type="button" onclick={() => load(true)}>Refresh</button>
 			{/snippet}

@@ -36,7 +36,7 @@
 	import WebhookCard from '../../../../../../../lib/WebhookCard.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { FOLDER_REASON, can, isAdmin, usesServerFolder } from '../../../../../../../lib/me.svelte';
-	import { deployPath, loadErrorMessage, mutationMessage, notDone } from '../../../../../../../lib/services';
+	import { deployPath, loadErrorMessage, mutationMessage, notDone, MOVED_REASON } from '../../../../../../../lib/services';
 	import { builtHere } from '../../../../../../../lib/versions';
 	import { absolute } from '../../../../../../../lib/time';
 
@@ -413,9 +413,10 @@
 {#if git || uploaded}
 	<div class="stack"><Card landmark={false} id="c-builds" title="Builds" testid="card-builds">
 		{#snippet actions()}
-			{#if git && !folder}<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>{/if}
+			{#if git && !folder && !ctx.noStart}<button type="button" class="primary" onclick={startBuild} aria-disabled={ctx.busy ? 'true' : undefined}>Build now</button>{/if}
 		{/snippet}
 		{#if folder}<p class="hint">{FOLDER_REASON}</p>{/if}
+		{#if ctx.moved}<p class="hint" data-testid="moved-reason">{MOVED_REASON}</p>{/if}
 		{#if buildsError}
 			<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the builds. {buildsError}</p>
 			<p><button type="button" onclick={() => void loadBuilds()}>Try again</button></p>

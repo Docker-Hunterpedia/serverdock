@@ -11,6 +11,7 @@
 	import DomainState from '../../../lib/DomainState.svelte';
 	import { splitHeading } from '../../../lib/domains';
 	import StateBadge from '../../../lib/StateBadge.svelte';
+	import RestoreHold from '../../../lib/RestoreHold.svelte';
 	import { takeListNotice } from '../../../lib/flow.svelte';
 	import { absolute, relative } from '../../../lib/time';
 	import { COLLAPSED_KEY, matchesFilter, matchesQuery, environmentOrder, projectPills, readCollapsed, showingText, writeCollapsed, type Filter } from '../../../lib/serviceslist';
@@ -109,6 +110,23 @@
 		ctrl?.abort();
 		clearTimeout(clearTimer);
 	});
+
+	// Apps a state restore held (plan 0046).
+	const held = $derived((services ?? []).filter((s) => s.restore_held).map((s) => s.service));
+	async function heldDone(message: string) {
+		await load(false);
+		status = message;
+		await tick();
+		alerts?.focusStatus();
+	}
+	async function heldFailed(e: unknown) {
+		const msg = await loadErrorMessage(e);
+		if (msg === undefined) return;
+		status = '';
+		error = msg;
+		await tick();
+		alerts?.focus();
+	}
 
 	// ---- filter, collapse (all in the browser, on the list already loaded: no request) ----
 	let query = $state('');
@@ -239,6 +257,7 @@
 		</div>
 	</Card>
 {:else}
+	{#if held.length}<RestoreHold refs={held} done={heldDone} failed={heldFailed} />{/if}
 	<div class="toolbar" role="group" aria-label="Filter services">
 		<label class="sr" for="svc-q">Filter by name or image</label>
 		<input class="search" id="svc-q" type="search" placeholder="Filter by name or image" bind:value={query} autocomplete="off" spellcheck="false" />
@@ -284,6 +303,7 @@
 							<span class="sl ell">{#if builtHere(r.image_ref)}{r.git ? 'Built from Git' : 'Uploaded folder'}{:else}<code>{r.image_ref}</code>{/if}</span>
 						{:else if key === 'state'}
 							<StateBadge state={r.state} instances={r.instances} />
+							{#if r.restore_held}<span class="sl oom"><b>Held after a restore</b></span>{/if}
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
 							{#if r.server && r.server !== 'local'}<span class="sl" data-testid="svc-server">on <a href={serverPath(r.server)}>{r.server}</a>{#if r.server_status && r.server_status !== 'connected'}{' · '}<span class="nw">{statusMark(r.server_status).word}</span>: its state may be out of date{/if}</span>{/if}
 						{:else if key === 'address'}
@@ -332,8 +352,9 @@
 		margin: 0 0 1rem;
 	}
 	.search {
-		flex: 1 1 15rem;
-		max-width: 22.5rem;
+		flex: 1 1 min(15rem, 100%);
+		min-width: 0;
+		max-width: min(22.5rem, 100%);
 		min-height: var(--target);
 		border: 1px solid var(--field);
 		border-radius: 0.625rem;
@@ -472,7 +493,9 @@
 		border-radius: 999px;
 		border: 1px solid var(--line-2);
 		color: var(--muted);
-		white-space: nowrap;
+		/* One line, unless large text on a narrow screen leaves no room for it. */
+		max-width: 100%;
+		overflow-wrap: anywhere;
 	}
 	/* A problem keeps its word, its icon and a red border, so a collapsed project never hides it. */
 	.pill.bad {

@@ -141,3 +141,10 @@ test('runtime helpers: uptime, memory, cpu, and the two copyable commands', () =
 	assert.equal(execCommand('x; reboot'), '');
 	assert.ok(!safeName('a b') && !safeName('x;rm') && !safeName("a'b") && !safeName(undefined) && !safeName(''));
 });
+
+test('a moved app and a held app are said, and a moved one is not "not deployed"', () => {
+	const rows = [row('a', 'x', 'moved'), row('b', 'x', 'exited', { restore_held: true })];
+	const pills = projectPills(rows);
+	assert.deepEqual(pills.filter((p) => ['moved', 'held', 'notdeployed'].includes(p.key)).map((p) => [p.text, p.bad]), [['1 held after a restore', true], ['1 moved', false]]);
+	assert.equal(matchesFilter(rows[0], 'notdeployed', () => false), false);
+});

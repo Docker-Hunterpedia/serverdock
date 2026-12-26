@@ -80,7 +80,7 @@
 				{/if}
 				{#if several}
 					{#if several.missing.length}
-						<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> Missing: {names(several.missing)}. ServerDock cannot find {several.missing.length === 1 ? 'that container' : 'those containers'}; a restart cannot bring {several.missing.length === 1 ? 'it' : 'them'} back. <button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy to create {several.missing.length === 1 ? 'it' : 'them'} again</button></p>
+						<p class="warn" data-testid="state-missing"><span aria-hidden="true">◆</span> Missing: {names(several.missing)}. ServerDock cannot find {several.missing.length === 1 ? 'that container' : 'those containers'}; a restart cannot bring {several.missing.length === 1 ? 'it' : 'them'} back. {#if !ctx.noStart}<button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy to create {several.missing.length === 1 ? 'it' : 'them'} again</button>{/if}</p>
 					{/if}
 					{#if several.down.length}
 						<p class="warn" data-testid="state-partly"><StatusIcon name={several.webUp ? 'warn' : 'error'} /> {several.running} of {several.of} containers run. Not running: {names(several.down)}. {visitorsServed(list!)}</p>
@@ -149,8 +149,12 @@
 			{#if svc.metrics === 'not_available'}<p class="hint" data-testid="metrics-na"><span aria-hidden="true">◌</span> {METRICS_TEXT}</p>{/if}
 		{:else}
 			<div class="cardtext">
-				<p>Nothing is running: this service has no live version yet.</p>
-				{#if svc.git}<p class="hint">Next deploy builds <code>{svc.git.branch}</code> from git.</p>{:else if builtHere(svc.image_ref)}<p class="hint">{svc.image_ref === NO_BUILD ? "No upload has built yet. Run serverdock up in the app's folder." : 'Next deploy runs the image of the newest upload.'}</p>{:else}<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>{/if}
+				{#if svc.state === 'moved'}
+					<p data-testid="moved-card">Nothing of it runs here: the app was moved to another server.</p>
+				{:else}
+					<p>Nothing is running: this service has no live version yet.</p>
+					{#if svc.git}<p class="hint">Next deploy builds <code>{svc.git.branch}</code> from git.</p>{:else if builtHere(svc.image_ref)}<p class="hint">{svc.image_ref === NO_BUILD ? "No upload has built yet. Run serverdock up in the app's folder." : 'Next deploy runs the image of the newest upload.'}</p>{:else}<p class="hint">Next deploy uses <code>{svc.image_ref}</code>.</p>{/if}
+				{/if}
 			</div>
 		{/if}
 	</Card>
@@ -213,7 +217,7 @@
 				{#if ctx.runtimeFailed}<p class="hint"><span aria-hidden="true">◌</span> Uptime and restarts are unknown: Docker could not be asked just now.</p>{/if}
 			{/if}
 			{#if !live}
-				<p class="hint"><span aria-hidden="true">◌</span> No running container to show: this service has no live version yet.</p>
+				<p class="hint"><span aria-hidden="true">◌</span> No running container to show: {svc.state === 'moved' ? 'the app was moved to another server' : 'this service has no live version yet'}.</p>
 			{:else if ctx.runtimeFailed}
 				<p class="hint"><span aria-hidden="true">◌</span> Unknown: ServerDock could not read the containers from Docker just now. Use Refresh to try again.</p>
 			{:else if !rt}

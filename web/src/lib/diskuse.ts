@@ -23,7 +23,7 @@ export type DiskOther = { bytes?: number | null; at_most?: boolean; unknown_reas
 export type DiskUse = { sampled_at: string; complete: boolean; disk?: DiskFs; rows: DiskRow[]; other: DiskOther };
 export type ClearCacheOut = { removed: boolean; summary: string; was_bytes?: number | null };
 
-export const getDiskUse = (signal?: AbortSignal) => runAction<DiskUse>('housekeeping.disk', {}, signal);
+export const getDiskUse = (server: string, signal?: AbortSignal) => runAction<DiskUse>('housekeeping.disk', server ? { server } : {}, signal);
 export const clearBuildCache = () => runAction<ClearCacheOut>('builds.clear_cache', {});
 
 /** Which group a row belongs to, and what it says. `check` is the command a person runs to look for themselves. */

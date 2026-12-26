@@ -15,7 +15,7 @@ export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/m
 export const MCP_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/mcp.md';
 export const SEC6_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
 
-export type ServiceState = 'published' | 'not_deployed' | 'running' | 'restarting' | 'exited' | 'missing' | 'unknown';
+export type ServiceState = 'published' | 'not_deployed' | 'running' | 'restarting' | 'exited' | 'missing' | 'unknown' | 'moved';
 
 // The shapes come from the generated API types (docs/api/openapi.json); only the
 // state word is narrowed to the words the API documents.
@@ -64,9 +64,11 @@ const STATES: Record<ServiceState, Mark> = {
 	missing: { symbol: '◆', word: 'Missing' },
 	unknown: { symbol: '◌', word: 'Unknown' },
 	not_deployed: { symbol: '○', word: 'Not deployed' },
-	published: { symbol: '●', word: 'Published' }
+	published: { symbol: '●', word: 'Published' },
+	// Moved to another server (plan 0046): stopped, its data kept for the way back.
+	moved: { symbol: '→', word: 'Moved' }
 };
-export const STATE_ORDER: ServiceState[] = ['running', 'published', 'restarting', 'exited', 'missing', 'unknown', 'not_deployed'];
+export const STATE_ORDER: ServiceState[] = ['running', 'published', 'restarting', 'exited', 'missing', 'unknown', 'not_deployed', 'moved'];
 export function stateInfo(state: string): Mark {
 	return STATES[state as ServiceState] ?? STATES.unknown;
 }
@@ -139,6 +141,7 @@ export type Attention = { symbol?: string; icon?: IconName; text: string };
 export function attentionOf(s: Service): Attention[] {
 	const out: Attention[] = [];
 	const l = s.last_deploy;
+	if (s.restore_held) out.push({ icon: 'warn', text: 'Held after a restore: nothing of it starts by itself until an administrator confirms it or deploys it.' });
 	if (l && l.status === 'failed') {
 		const safe = l.app_safe === 'yes' ? 'the previous version kept serving' : l.app_safe === 'no' ? 'the app is not safe' : 'whether the app is safe is unknown';
 		out.push({ icon: 'error', text: `Last deploy #${l.number} failed (${safe}).` });
@@ -253,6 +256,12 @@ export function deployResult(d: DeployItem, neverLive = false): Mark {
 
 /** Only a deploy that was once live, and is not live now, can be rolled back to. */
 /** ...unless its image was deleted and cannot be pulled again (built here, or no digest): the server refuses it with a 409. */
+/** Nothing of the app is started from here: it was moved away, or a restore holds it and only an administrator ends that. */
+export const cannotStart = (s: { state?: string; restore_held?: boolean } | undefined, admin: boolean) => s?.state === 'moved' || (!admin && !!s?.restore_held);
+
+/** Said where a moved app would be started or changed to run here (plan 0046). */
+export const MOVED_REASON = 'This app was moved to another server, so it cannot be changed to run here.';
+
 export const canRollBackTo = (d: DeployItem) => d.was_live && !d.active && d.rollback !== 'unavailable';
 
 const STAGES: Record<string, string> = {

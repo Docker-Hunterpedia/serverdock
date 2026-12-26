@@ -316,9 +316,14 @@
 			busy = false;
 		}
 		const server = enrolled(svc?.server);
+		// A key made on the app's server stays there (plan 0046 D): no one removes it with the domain.
+		const at = server ?? 'this server';
+		const own = !d.site_certificate
+			? []
+			: [d.site_certificate.installed ? `${at} keeps a working key and certificate until the certificate ends. If the server was taken over, revoke the certificate at your own authority.` : `${at} keeps the key it made for your own authority. If the server was taken over, revoke at your own authority any certificate you had signed for it.`];
 		const ok = await confirm?.ask({
 			title: `Remove ${name}?`,
-			lines: [...(wild ? [`After that, visitors of ${name}, their cookies included, reach ${wild.service} through ${wild.name}.`] : []), ...(d.challenge === 'dns' && server ? [DNS_CHECK_STAYS(server)] : []), `Visitors can no longer reach ${svcName} at ${name}. ${d.source === 'upload' ? (stored ? `The stored certificate ${stored} stays in Settings › Certificates.` : 'No certificate was chosen, so none is kept.') : 'ServerDock keeps the stored certificate, so adding the domain again reuses it.'} The proxy loads the new configuration once.`],
+			lines: [...(wild ? [`After that, visitors of ${name}, their cookies included, reach ${wild.service} through ${wild.name}.`] : []), ...(d.challenge === 'dns' && server ? [DNS_CHECK_STAYS(server)] : []), `Visitors can no longer reach ${svcName} at ${name}.${d.source === 'upload' ? (stored ? ` The stored certificate ${stored} stays in Settings › Certificates.` : d.site_certificate ? '' : ' No certificate was chosen, so none is kept.') : ' ServerDock keeps the stored certificate, so adding the domain again reuses it.'} The proxy loads the new configuration once.`, ...own],
 			confirm: `Remove ${name}`,
 			danger: true,
 			...(d.records?.length
@@ -381,6 +386,7 @@
 			title: `Switch ${name} to automatic HTTPS?`,
 			lines: [
 				`ServerDock will ask Let's Encrypt for a free certificate for ${name}. Until it arrives, visitors see a certificate warning.`,
+				...(d.site_certificate?.installed ? ['The certificate of your own authority and its key stay on the server of the app.'] : []),
 				...(stored ? [`The stored certificate ${stored} is kept in Settings › Certificates, for other domains to use.`] : []),
 				'You will be asked for a fresh code from your authenticator app.'
 			],
@@ -405,7 +411,7 @@
 	const rows = $derived(
 		d
 			? ([
-					['Source', d.source === 'upload' ? (d.certificate_name ? `Stored certificate ${d.certificate_name}` : 'A stored certificate (none chosen yet)') : d.state === 'test' ? "Automatic (Let's Encrypt staging, test)" : "Automatic (Let's Encrypt)"],
+					['Source', d.source === 'upload' ? (d.certificate_name ? `Stored certificate ${d.certificate_name}` : d.site_certificate?.installed ? 'Signed by your own authority; the key is on the server of the app' : d.site_certificate ? 'Your own authority (no certificate is installed)' : 'A stored certificate (none chosen yet)') : d.state === 'test' ? "Automatic (Let's Encrypt staging, test)" : "Automatic (Let's Encrypt)"],
 					['Certificate check', d.challenge === 'dns' ? 'By a DNS check at Cloudflare' : d.challenge === 'http' ? 'Over HTTP' : ''],
 					['Issuer', d.issuer ?? ''],
 					['Valid from', d.not_before ? absoluteUTC(d.not_before) : ''],
@@ -586,7 +592,7 @@
 					</div>
 				{:else}
 					<div class="acts"><a class="button" href="{domainPath(ref, d.name)}/certificate">Use my own certificate<span class="sr"> for {d.name}</span></a></div>
-					<p class="hint cardtext">Uses a stored certificate you provide, for example a Cloudflare Origin certificate, instead of Let's Encrypt.</p>
+					<p class="hint cardtext">Uses a stored certificate you provide, for example a Cloudflare Origin certificate, or one your own authority signs, instead of Let's Encrypt.</p>
 				{/if}
 			</Card>
 		</div>

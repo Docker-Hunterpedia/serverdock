@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -18,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
@@ -181,8 +183,17 @@ func TestSiteCertificateOnAnEnrolledServer(t *testing.T) {
 		t.Fatal(names, err)
 	}
 
+	// All names of the installed certificate are answered, and an empty chain removes nothing.
+	if !slices.Equal(got.Domain.SiteCertificate.Names, []string{host}) {
+		t.Fatal(got.Domain.SiteCertificate.Names)
+	}
+	for _, in := range []m{{"name": host}, {"name": host, "chain_pem": ""}, {"name": host, "chain_pem": chain, "remove": true}} {
+		if _, err := g.call("certificates.site_install", in); !errors.Is(err, actions.ErrInvalidInput) {
+			t.Fatal(in, err)
+		}
+	}
 	// Removing it while it serves is refused; after the switch back it goes from the server.
-	if _, err := g.call("certificates.site_install", m{"name": host}); err == nil {
+	if _, err := g.call("certificates.site_install", m{"name": host, "remove": true}); err == nil {
 		t.Fatal("the certificate in use was removed")
 	}
 	if _, err := g.call("domains.use_automatic", m{"name": host}); err != nil {
@@ -191,7 +202,7 @@ func TestSiteCertificateOnAnEnrolledServer(t *testing.T) {
 	if d, _ := g.ds.Get(context.Background(), host); d.CertSource != "acme" || len(lastUploaded(g)) != 0 {
 		t.Fatal(d.CertSource, lastUploaded(g))
 	}
-	if _, err := g.call("certificates.site_install", m{"name": host}); err != nil {
+	if _, err := g.call("certificates.site_install", m{"name": host, "remove": true}); err != nil {
 		t.Fatal(err)
 	}
 	if sites.Has(host) || count(t, g, `SELECT count(*) FROM site_certificates`) != 0 {
