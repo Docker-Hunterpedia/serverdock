@@ -8,6 +8,7 @@
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
+	import EnvironmentName from '../../../../lib/EnvironmentName.svelte';
 	import Field from '../../../../lib/Field.svelte';
 	import FormDialog from '../../../../lib/FormDialog.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
@@ -444,6 +445,12 @@
 		</div>
 	{/if}
 
+	<ul class="names" role="list" aria-label="Environments" data-testid="env-names">
+		{#each envs as e (e.project)}
+			<li><EnvironmentName name={e.environment} /><span class="small wrap">{e.project}</span></li>
+		{/each}
+	</ul>
+
 	<Card id="compare-table" title="What runs where" testid="envs">
 		<div class="envtable">
 		<ResponsiveTable caption="Services by environment" hideCaption cardsWhenTight {columns} {rows} rowKey={(r: string) => r} rowLabel={(r: string) => r} empty="These projects have no services.">
@@ -568,6 +575,23 @@
 {/if}
 
 <style>
+	.names {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+		list-style: none;
+		margin: 0 0 1rem;
+		padding: 0;
+	}
+	.names li {
+		min-width: 0;
+		padding: 0.5rem 0.75rem;
+		border: 1px solid var(--line-2);
+		border-radius: 0.5rem;
+	}
+	.names .small {
+		display: block;
+	}
 	.apart {
 		margin-top: 1rem;
 	}

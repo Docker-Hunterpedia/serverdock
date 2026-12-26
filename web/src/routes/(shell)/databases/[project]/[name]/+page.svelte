@@ -10,6 +10,7 @@
 	import Alerts from '../../../../../lib/Alerts.svelte';
 	import Badge from '../../../../../lib/Badge.svelte';
 	import Card from '../../../../../lib/Card.svelte';
+	import EnvironmentSwitcher from '../../../../../lib/EnvironmentSwitcher.svelte';
 	import Field from '../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../lib/FormDialog.svelte';
 	import { focusStatus } from '../../../../../lib/focus';
@@ -31,6 +32,7 @@
 	// A member reads the backups; the schedule and the buttons are an administrator's.
 	const may = isAdmin();
 	let preview = $state(false);
+	let environment = $state('');
 	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
 	let db: Database | undefined = $state();
 	let open = $state(false);
@@ -77,6 +79,7 @@
 			const own = services?.find((s) => s.service === ref);
 			if (services) [open, unchecked] = [!!own?.database_open, !!own?.database_unchecked];
 			if (own) preview = previewNumber(own.environment) > 0;
+			if (own) environment = own.environment ?? '';
 			const before = db?.upgrade;
 			db = all.find((d) => d.service === ref);
 			list = l;
@@ -273,6 +276,7 @@
 	<div>
 		<PageHeading>{ref}</PageHeading>
 		{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a> · times are UTC</p>{/if}
+		{#if db && !preview}<EnvironmentSwitcher project={page.params.project ?? ''} app={page.params.name ?? ''} current={environment} database />{/if}
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => (void pooler?.load(), void access?.load(), void load(true))}>Refresh</button>

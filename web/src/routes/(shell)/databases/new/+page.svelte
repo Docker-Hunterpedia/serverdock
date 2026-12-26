@@ -1,6 +1,9 @@
 <script lang="ts">
 	// Databases (plan 0008): the one-click database services, and a form to create one.
 	// A database is an ordinary service; its password lives in a secret variable and is never shown here.
+	import EnvironmentPick from '../../../../lib/EnvironmentPick.svelte';
+	import type { ProjectRef } from '../../../../lib/environments';
+	import { listProjectRefs } from '../../../../lib/services';
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp, type ActionInput } from '../../../../lib/api';
@@ -20,6 +23,7 @@
 	let stepUp: StepUpDialog | undefined = $state();
 
 	let project = $state('');
+	let refs: ProjectRef[] = $state([]);
 	let name = $state('');
 	/** The radio chosen: an engine, or `mongodb@7.0` for the version offered beside the default. */
 	let choice = $state('postgres');
@@ -40,6 +44,11 @@
 	onMount(() => {
 		setStepUpHandler(() => stepUp!.ask('to create the database', 'Create'));
 		void tick().then(() => document.querySelector<HTMLElement>('h1')?.focus());
+		// Only for the choice of an environment: the field takes any name without it.
+		listProjectRefs().then(
+			(r) => (refs = r),
+			() => {}
+		);
 		listEngines().then(
 			(e) => (offers = e),
 			() => (offersFailed = true)
@@ -143,6 +152,7 @@
 			{/each}
 			<div class="formgrid">
 			<Field id="db-project" label="Project" bind:value={project} error={errors.project} hint="The project of the services that use it." autocomplete="off" />
+				<EnvironmentPick id="db-environment" projects={refs} bind:project />
 			<Field id="db-name" label="Name" bind:value={name} error={errors.name} hint="The host name other services connect to, for example db." autocomplete="off" />
 			</div>
 			{#if engine === 'clickhouse'}

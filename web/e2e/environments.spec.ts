@@ -457,3 +457,81 @@ test('The environment form says when the environments could not be loaded', asyn
 	await open(page, server, admin, '/services/clone?project=shop&as=environment');
 	await expect(page.locator('main')).toContainText('The environments of shop could not be loaded (the database is busy): production is copied.');
 });
+
+const switcher = (page: Page) => page.getByTestId('env-switcher');
+const button = (page: Page, of: string) => page.getByRole('button', { name: new RegExp(`^Environment of ${of}:`) });
+
+test('The switcher goes to the same app in another environment, or to its list when the app is not there', async ({ page, server, admin }) => {
+	shop(server);
+	seedService(server, { project: 'shop', name: 'worker', image: 'alpine:3' });
+	await open(page, server, admin, '/services/shop/web');
+	const b = button(page, 'web');
+	await expect(b).toContainText('production');
+	await b.click();
+	await expect(b).toHaveAttribute('aria-expanded', 'true');
+	const rows = switcher(page).getByRole('listitem');
+	await expect(rows).toHaveCount(2);
+	await expect(rows.first()).toContainText('Default');
+	await expect(rows.first()).toContainText('Production environment');
+	await expect(rows.first()).toContainText('Current environment');
+	await expect(rows.nth(1)).toContainText('Staging environment');
+	await expect(switcher(page).getByRole('link', { name: 'New environment' })).toBeVisible();
+	await sound(page, 'the open switcher');
+	await page.keyboard.press('Escape');
+	await expect(switcher(page)).toHaveCount(0);
+	await expect(b).toBeFocused();
+	await b.click();
+	await switcher(page).getByRole('link', { name: /Staging environment/ }).click();
+	await expect(page).toHaveURL(/\/services\/shop-staging\/web$/);
+	await expect(button(page, 'web')).toContainText('staging');
+	await expect(switcher(page)).toHaveCount(0);
+
+	await page.goto(`${server.baseURL}/services/shop/worker`);
+	await button(page, 'worker').click();
+	await expect(switcher(page)).toContainText('No app worker here');
+	await switcher(page).getByRole('link', { name: /Staging environment/ }).click();
+	await expect(page).toHaveURL(/\/services#env-shop-staging$/);
+	await expect(page.locator('details[data-project="shop-staging"] > summary')).toBeFocused();
+
+	// On Services itself: the same list at a project, and choosing one opens and focuses it.
+	await page.locator('details[data-project="shop-staging"]').getByRole('button', { name: /^Environment of shop-staging:/ }).click();
+	await switcher(page).getByRole('link', { name: /Production environment/ }).click();
+	await expect(page.locator('details[data-project="shop"] > summary')).toBeFocused();
+});
+
+test('A member switches environments and is offered no new one; a failed read is said in the list', async ({ page, server, admin }) => {
+	shop(server);
+	await signIn(page, server, admin);
+	server.sql("UPDATE users SET scope = 'write'");
+	await page.goto(`${server.baseURL}/services/shop/web`);
+	await button(page, 'web').click();
+	await expect(switcher(page)).toContainText('Staging environment');
+	await expect(switcher(page).getByRole('link', { name: 'New environment' })).toHaveCount(0);
+	await page.keyboard.press('Escape');
+	await mockActionError(page, 'environments.get', 409, 'conflict', 'the database is busy');
+	await button(page, 'web').click();
+	await expect(switcher(page)).toContainText('The environments could not be loaded');
+});
+
+test('A new environment from the switcher, its name chosen with a button, and the environment of a new app', async ({ page, server, admin }) => {
+	seedService(server, { project: 'shop', name: 'web', image: 'nginx:1.27', containerPort: 8080, deploys: live });
+	seedService(server, { project: 'shop-staging', name: 'web', image: 'nginx:1.27', containerPort: 8080 });
+	environment(server, 'shop-staging', 'staging', 'shop');
+	await open(page, server, admin, '/services/shop/web');
+	await button(page, 'web').click();
+	await switcher(page).getByRole('link', { name: 'New environment' }).click();
+	const quick = page.getByRole('group', { name: 'Quick choices for the name' });
+	await expect(quick.getByRole('button')).toHaveText(['dev', 'test']);
+	await quick.getByRole('button', { name: 'dev' }).click();
+	await expect(page.getByLabel('Name of the environment')).toHaveValue('dev');
+	await expect(page.getByTestId('resulting-name')).toHaveText('The new project is called shop-dev.');
+	await sound(page, 'the environment form with quick choices');
+
+	await page.goto(`${server.baseURL}/services/environments?project=shop`);
+	await expect(page.getByTestId('env-names')).toContainText('Staging environment');
+	await sound(page, 'the environments page with names');
+	await page.goto(`${server.baseURL}/services/new`);
+	await page.getByLabel('Project', { exact: true }).fill('shop');
+	await page.getByLabel('Environment', { exact: true }).selectOption({ label: 'staging (shop-staging)' });
+	await expect(page.getByLabel('Project', { exact: true })).toHaveValue('shop-staging');
+});

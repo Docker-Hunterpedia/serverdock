@@ -1,6 +1,7 @@
 // Services in the SPA: the types of services.list and system.exposure (see
 // docs/api/openapi.json), the state words with their symbols (word plus symbol,
 // never colour alone), and the helpers the Services list, New service and Overview share.
+import type { ProjectRef } from './environments';
 import { goto } from '$app/navigation';
 import { ApiError, NETWORK_MESSAGE, UNREACHABLE, runAction, signedOutReason } from './api';
 import { plain as plainName, unlessLost } from './labels';
@@ -30,7 +31,8 @@ export type CreateInput = Schemas['ServicesCreateInput'];
 export type CreateOutput = Omit<Schemas['ServicesCreateOutput'], 'service'> & { service: Service };
 
 export const listServices = (signal?: AbortSignal) => runAction<{ services: Service[] }>('services.list', {}, signal).then((r) => r.services);
-export const listProjects = (signal?: AbortSignal) => runAction<{ projects: { name: string }[] }>('projects.list', {}, signal).then((r) => r.projects.map((p) => p.name));
+export const listProjectRefs = (signal?: AbortSignal) => runAction<{ projects: ProjectRef[] }>('projects.list', {}, signal).then((r) => r.projects);
+export const listProjects = (signal?: AbortSignal) => listProjectRefs(signal).then((r) => r.map((p) => p.name));
 export const getExposure = (signal?: AbortSignal) => runAction<Exposure>('system.exposure', {}, signal);
 
 // The server checks (system.checks, plan 0009 D16a): supervision, free disk space for DATA and the clock.

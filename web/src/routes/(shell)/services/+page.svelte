@@ -7,6 +7,8 @@
 	import Alerts from '../../../lib/Alerts.svelte';
 	import Card from '../../../lib/Card.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
+	import EnvironmentSwitcher from '../../../lib/EnvironmentSwitcher.svelte';
+	import { previewNumber } from '../../../lib/previews';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import DomainState from '../../../lib/DomainState.svelte';
 	import { splitHeading } from '../../../lib/domains';
@@ -84,6 +86,18 @@
 		} finally {
 			if (c === ctrl) loading = false;
 		}
+		if (c === ctrl && !announce) void showAsked();
+	}
+	/** `#env-<project>` (the environment switcher): that project is opened and gets the focus. */
+	async function showAsked() {
+		const name = location.hash.startsWith('#env-') ? location.hash.slice(5) : '';
+		if (!name || !services?.some((s) => s.project === name)) return;
+		clearFilter();
+		collapsed = new Set([...collapsed].filter((p) => p !== name));
+		await tick();
+		const found = document.querySelector<HTMLElement>(`details[data-project="${CSS.escape(name)}"]`);
+		found?.querySelector('summary')?.focus();
+		found?.scrollIntoView({ block: 'start' });
 	}
 	// One timeout, started by the Refresh click, clears "Updated."; nothing runs while idle.
 	let clearTimer: ReturnType<typeof setTimeout> | undefined;
@@ -209,6 +223,9 @@
 	/** The time of day of an event today's list shows ("02:23 UTC"). */
 	const timeOfDay = (iso: string) => (Number.isNaN(Date.parse(iso)) ? 'at an unknown time' : new Date(iso).toISOString().slice(11, 16) + ' UTC');
 </script>
+
+<!-- A link to this page with another `#env-` is no navigation of the router. -->
+<svelte:window onhashchange={() => void showAsked()} />
 
 <svelte:head>
 	<title>Services · ServerDock</title>
@@ -338,6 +355,7 @@
 					{/snippet}
 				</ResponsiveTable>
 			</div>
+			{#if !previewNumber(all[0]?.environment)}<div class="pswitch"><EnvironmentSwitcher {project} current={all[0]?.environment ?? ''} /></div>{/if}
 			<p class="pfoot"><a href="/services/environments?project={encodeURIComponent(all[0]?.environment_of || project)}">Environments<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a>{' · '}<a href="/services/previews?project={encodeURIComponent(all[0]?.environment_of || project)}">Previews<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a></p>
 		</details>
 	{/each}
@@ -589,6 +607,9 @@
 			-webkit-line-clamp: unset;
 			line-clamp: unset;
 		}
+	}
+	.pswitch {
+		padding: 0 1rem;
 	}
 	.pfoot {
 		margin: 0;
