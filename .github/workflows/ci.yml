@@ -1490,6 +1490,11 @@ jobs:
     if: needs.changes.outputs.moves == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        # The steps of a move take 26 minutes, the other three tests 9.
+        part: [steps, others]
     permissions:
       contents: read
     env:
@@ -1572,12 +1577,18 @@ jobs:
           SD_PEBBLE_REQUIRED: "1"
           PEBBLE_VA_NOSLEEP: "1"
           PEBBLE_WFE_NONCEREJECT: "0"
+          PART: ${{ matrix.part }}
         run: |
-          go test -race -tags integration -count=1 -timeout 40m -v \
-            -run '^TestIntegrationMoveKillNine(InTheBuild|Domains|OfACopy)?$' \
-            ./cmd/serverdock 2>&1 | grep -v '^{' | tee moves.log
-          status="${PIPESTATUS[0]}"
-          .github/scripts/pass-check.sh moves.log TestIntegrationMoveKillNine TestIntegrationMoveKillNineInTheBuild TestIntegrationMoveKillNineDomains TestIntegrationMoveKillNineOfACopy
+          if [ "$PART" = steps ]; then
+            tests=(TestIntegrationMoveKillNine)
+            go test -race -tags integration -count=1 -timeout 40m -v -run '^TestIntegrationMoveKillNine$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee moves.log
+            status="${PIPESTATUS[0]}"
+          else
+            tests=(TestIntegrationMoveKillNineInTheBuild TestIntegrationMoveKillNineDomains TestIntegrationMoveKillNineOfACopy)
+            go test -race -tags integration -count=1 -timeout 40m -v -run '^TestIntegrationMoveKillNine(InTheBuild|Domains|OfACopy)$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee moves.log
+            status="${PIPESTATUS[0]}"
+          fi
+          .github/scripts/pass-check.sh moves.log "${tests[@]}"
           exit "$status"
       - name: registry log on failure
         if: failure()
