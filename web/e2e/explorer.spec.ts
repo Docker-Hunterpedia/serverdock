@@ -105,7 +105,7 @@ test('rows: every sort of value as text, the limits said, the table by keyboard'
 	// The key column stays at the left, except where large text leaves it too little room.
 	const left = () => region.locator('tbody th').first().evaluate((e) => getComputedStyle(e).left);
 	expect(await left()).toBe('0px');
-	const narrow = page.viewportSize()!.width <= 320;
+	const narrow = page.viewportSize()!.width < 480;
 	await page.evaluate(() => (document.documentElement.style.fontSize = '200%'));
 	await expect.poll(left).toBe(narrow ? 'auto' : '0px');
 	if (process.env.SHOTS) {
