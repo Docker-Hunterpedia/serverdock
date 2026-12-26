@@ -85,7 +85,7 @@
 // inside the maintainer's approval of up to 620 KB for everything loaded in normal use.
 // Blocks 3 and 4 in one build (2026-12-26): measured 589.4 KB in all, first load 45.8 KB, the terminal chunk 82.5 KB
 // apart, CSS 34.9 KB. The ceiling is the measured total plus 4.6 KB (ADR 0042 point 1).
-// With 46-G and the later tips of both blocks in one build: measured 598.5 KB, CSS 35.2 KB; the ceiling is that plus 4.5 KB.
+// With 46-G and the later tips of both blocks in one build: measured 599.1 KB, CSS 35.2 KB; the ceiling is that plus 3.9 KB.
 export const BUDGET = 603_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
@@ -314,6 +314,9 @@ export const JS_TRACKS = {
 	// The review's S3 then: what a database says while its terminal is open and after it, +0.2 KB (546.7 -> 546.9 KB),
 	// and the update dialog's lines and the same sentence in the terminal's two questions, +0.2 KB (547.1 KB).
 	mergeBlock4: 2_900,
+	// 47-F1, alerts per app: the notifications page names apps beside projects and says what a channel gets when
+	// they are deleted: measured +0.5 KB (547.1 -> 547.6 KB).
+	alertsPerApp: 500,
 	// Plan 0047 E2: web/static/sw.js, the push messages' service worker.
 	pushWorker: 1_300,
 	// Plan 0047 E4: Settings > Devices and switching alerts on in a browser, measured +4.6 KB (524.2 -> 528.8 KB), of which
@@ -321,7 +324,7 @@ export const JS_TRACKS = {
 	// A lazily loaded route but for the check after a sign-in.
 	pushDevices: 4_200,
 	// Blocks 3 and 4 in one build take 0.8 KB more than their tracks, measured 589.4 KB in all.
-	mergedBlocks34: 1_400,
+	mergedBlocks34: 1_500,
 	// Plan 0046 G (the internal certificate authority's page and the confirmations on a domain and a server): measured
 	// 576.3 KB in all, 8.6 KB more; lazy route chunks, first load 45.6 KB.
 	internalCA: 8_600

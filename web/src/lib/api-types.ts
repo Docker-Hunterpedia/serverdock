@@ -12382,6 +12382,8 @@ export interface components {
         NotifyListInput: Record<string, never>;
         NotifyListOutput: {
             channels: {
+                /** @description and the alerts of these apps, each <project>/<service> */
+                apps?: string[];
                 enabled: boolean;
                 /** @description whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned */
                 has_secret: boolean;
@@ -12393,8 +12395,10 @@ export interface components {
                 last_error?: string;
                 /** @description when a send last succeeded */
                 last_sent_at?: string;
+                /** @description projects or apps were chosen: it gets only theirs and the alerts about no project, also when all of them are gone (then projects and apps are absent) */
+                limited?: boolean;
                 name: string;
-                /** @description the channel gets the alerts of these projects (and those about no project); absent: every alert */
+                /** @description the channel gets the alerts of these projects (and those about no project) */
                 projects?: string[];
                 /** @description the public settings: the host of a webhook, Discord or Slack URL (the URL is secret), the Telegram chat, the SMTP server, sender and recipients, the ntfy or Gotify server */
                 settings: {
@@ -12411,6 +12415,8 @@ export interface components {
             }[];
         };
         NotifySetInput: {
+            /** @description apps, each <project>/<service>, whose alerts go to this channel, beside those of its projects */
+            apps?: string[];
             /**
              * Format: password
              * @description telegram: the bot token from BotFather; sealed, never returned
@@ -12433,7 +12439,7 @@ export interface components {
              * @description email: the SMTP password; sealed, never returned
              */
             password?: string;
-            /** @description names of the projects whose alerts go to this channel; empty or left out: every alert. An alert about no project goes to every channel; the daily digest only to channels for every alert */
+            /** @description names of the projects whose alerts go to this channel. With no project and no app: every alert. An alert about no project goes to every channel; the daily digest and the list of image updates only to channels for every alert */
             projects?: string[];
             /** @description ntfy and gotify: the https:// address of the server, at a public address */
             server?: string;
@@ -12473,6 +12479,8 @@ export interface components {
         };
         NotifySetOutput: {
             channel: {
+                /** @description and the alerts of these apps, each <project>/<service> */
+                apps?: string[];
                 enabled: boolean;
                 /** @description whether the secret part is stored (a URL, signing key, token, user key, ntfy topic or password); it is never returned */
                 has_secret: boolean;
@@ -12484,8 +12492,10 @@ export interface components {
                 last_error?: string;
                 /** @description when a send last succeeded */
                 last_sent_at?: string;
+                /** @description projects or apps were chosen: it gets only theirs and the alerts about no project, also when all of them are gone (then projects and apps are absent) */
+                limited?: boolean;
                 name: string;
-                /** @description the channel gets the alerts of these projects (and those about no project); absent: every alert */
+                /** @description the channel gets the alerts of these projects (and those about no project) */
                 projects?: string[];
                 /** @description the public settings: the host of a webhook, Discord or Slack URL (the URL is secret), the Telegram chat, the SMTP server, sender and recipients, the ntfy or Gotify server */
                 settings: {

@@ -205,16 +205,32 @@ func (s *Server) callLogs(w http.ResponseWriter, r *http.Request, id json.RawMes
 		rpcFail(w, http.StatusTooManyRequests, id, codeRateLimited, "too many log reads on this server; all tokens together may make 20 a minute. Try again in a few seconds")
 		return
 	}
+	// Refused here, a call writes no row: that is what bounds the audit log.
+	switch free, own, err := s.takeDay(r.Context(), key); {
+	case err != nil:
+		s.cfg.Log.Error("the log calls of the last day could not be counted", "err", err.Error())
+		w.Header().Set("Retry-After", "2")
+		rpcFail(w, http.StatusServiceUnavailable, id, codeAudit, "the audit log could not be read, so nothing was read; try again")
+		return
+	case !free.IsZero():
+		w.Header().Set("Retry-After", strconv.FormatInt(max(int64(time.Until(free)/time.Second), 1), 10))
+		why := fmt.Sprintf("this server allows %d log calls in 24 hours, over all tokens, and that many were made", s.day.limit)
+		if own {
+			why = fmt.Sprintf("one token may make %d log calls in 24 hours, half of the %d for all tokens together, and this one made that many", s.day.limit/2, s.day.limit)
+		}
+		rpcFail(w, http.StatusTooManyRequests, id, codeRateLimited, why+". The next one is free at "+free.UTC().Format(time.RFC3339))
+		return
+	}
 	reqID := newID()
 	c, err := s.logCall(name, raw, projects)
 	if err != nil {
 		// A refused call is recorded too: a client that tries names leaves a trace.
-		refused := audit.Entry{ActorKind: string(actions.KindMCP), ActorID: key, Action: logActions[name], Risk: "read", ArgsJSON: `{"refused":true}`, RequestID: reqID}
-		// A fixed text: the error can quote what the client typed.
-		_, aerr := audit.Execute(r.Context(), s.cfg.Audit, s.cfg.Log, redact.New(), refused, func(context.Context) (struct{}, error) {
-			return struct{}{}, errors.New("the call was refused")
-		})
-		if errors.Is(aerr, audit.ErrAuditUnavailable) {
+		// One row: nothing is read, so there is no outcome to tell apart. A fixed text: the
+		// error can quote what the client typed.
+		actx, cancel := context.WithTimeout(r.Context(), audit.IntentWait)
+		defer cancel()
+		if _, aerr := s.cfg.Audit.Append(actx, audit.Entry{ActorKind: string(actions.KindMCP), ActorID: key, Action: logActions[name], Risk: "read",
+			Phase: audit.PhaseDenied, Result: audit.ResultDenied, Error: "the call was refused", ArgsJSON: `{"refused":true}`, RequestID: reqID}); aerr != nil {
 			w.Header().Set("Retry-After", "2")
 			rpcFail(w, http.StatusServiceUnavailable, id, codeAudit, "the audit log is not writable, so nothing was read; try again")
 			return
@@ -228,9 +244,14 @@ func (s *Server) callLogs(w http.ResponseWriter, r *http.Request, id json.RawMes
 	}
 	entry := audit.Entry{ActorKind: string(actions.KindMCP), ActorID: key, Action: logActions[name], Target: s.rd.Text(c.target), Risk: "read", ArgsJSON: s.rd.Text(string(recorded)), RequestID: reqID}
 	lines := 0
+	var full error // what the client is told where the audit row gets a short text
 	out, err := audit.Execute(r.Context(), linesInOutcome{s.cfg.Audit, c.args, &lines}, s.cfg.Log, redact.New(), entry, func(ctx context.Context) (deploy.AILogs, error) {
 		got, err := c.read(ctx)
 		lines = len(got.Lines)
+		if errors.Is(err, actions.ErrNotFound) {
+			// The text names the apps without a request log: too long for every row.
+			full, err = err, errors.New("not found")
+		}
 		return got, err
 	})
 	switch {
@@ -239,6 +260,9 @@ func (s *Server) callLogs(w http.ResponseWriter, r *http.Request, id json.RawMes
 		rpcFail(w, http.StatusServiceUnavailable, id, codeAudit, "the audit log is not writable, so nothing was read; try again")
 		return
 	case err != nil && !errors.Is(err, audit.ErrAuditOutcome):
+		if full != nil {
+			err = full
+		}
 		writeRPC(w, http.StatusOK, response{JSONRPC: "2.0", ID: id, Result: toolError(s.errText(err, reqID))})
 		return
 	case err != nil:
@@ -269,7 +293,7 @@ func logText(o deploy.AILogs) string {
 		fmt.Fprintf(&b, " of %d containers", o.Containers)
 	}
 	if !o.Back.IsZero() {
-		b.WriteString(", back to " + o.Back.UTC().Format(time.RFC3339))
+		b.WriteString(", back to " + o.Back.UTC().Format("2006-01-02T15:04:05.000000000Z"))
 	}
 	fmt.Fprintf(&b, ". Lines given: %d.\n", len(o.Lines))
 	for _, n := range o.Notes {

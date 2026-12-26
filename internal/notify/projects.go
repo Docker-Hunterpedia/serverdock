@@ -38,22 +38,22 @@ func AlsoCover(ctx context.Context, tx *sql.Tx, listed, added int64) (covered, o
 	for _, c := range all {
 		var ids []int64
 		if json.Unmarshal([]byte(c.raw), &ids) != nil || !slices.Contains(ids, listed) {
-			continue // a list that cannot be read gets every alert already
+			continue // a list that cannot be read names no project
 		}
 		// Deleted projects stay in the stored list but do not count against the limit.
-		live, _, err := liveProjects(ctx, tx, sql.NullString{String: c.raw, Valid: true})
+		kept, _, err := live(ctx, tx, projectName, sql.NullString{String: c.raw, Valid: true})
 		if err != nil {
 			return nil, nil, nil, err
 		}
-		if len(live) >= maxProjects {
+		if len(kept) >= maxProjects {
 			if c.enabled {
 				full = append(full, c.name)
 			}
 			continue
 		}
-		live = append(live, added)
-		slices.Sort(live)
-		change[c.id] = live
+		kept = append(kept, added)
+		slices.Sort(kept)
+		change[c.id] = kept
 		if c.enabled {
 			covered = append(covered, c.name)
 		} else {

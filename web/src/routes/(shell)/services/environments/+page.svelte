@@ -295,10 +295,10 @@
 	async function channelLines(name: string): Promise<string[]> {
 		try {
 			const only = onlyChannels((await runAction<Channels>('notify.list')).channels ?? [], name);
-			return only.map((c) => `The alert channel ${c} lists only ${name}: after the delete it gets every alert, other projects' included.`);
+			return only.map((c) => `The alert channel ${c} lists only ${name}: after the delete it gets only the alerts about the server.`);
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 401) throw e;
-			return [`ServerDock could not read the alert channels. A channel that lists only ${name} gets every alert after the delete: check Settings › Notifications.`];
+			return [`ServerDock could not read the alert channels. A channel that lists only ${name} gets only the alerts about the server after the delete: check Settings › Notifications.`];
 		}
 	}
 

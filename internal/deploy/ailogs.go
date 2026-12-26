@@ -60,7 +60,12 @@ const (
 )
 
 const (
-	aiTooMuch      = "Too much output before that time. Choose a later start."
+	aiTooMuch     = "Too much output before that time in %s. Choose a later start"
+	aiMore        = "There are more lines: only the newest are given. Search for a text, or ask for an earlier time."
+	aiMoreUntimed = "There are more lines than one answer holds. These lines have no times: they stand container by container, and some containers may be missing. Name one app."
+	aiDeployMore  = "The kept log has more lines than one answer holds: only its end is given."
+	// The time of a line as given: as exact as Docker's, so that paging back with it loses none.
+	aiStamp        = "2006-01-02T15:04:05.000000000Z"
 	aiTooMany      = "No lines: there are too many secret values in this project to check the lines against, so none were given."
 	aiTooSlow      = "No lines: removing secrets from this much output took too long. Name one app, or ask for a shorter time."
 	aiNoSecrets    = "No lines: the secret values of an app in this project could not be read, so its logs cannot be shown safely."
@@ -73,10 +78,12 @@ const (
 type AILogs struct {
 	Notes      []string
 	Lines      []string
-	Containers int       // containers read
-	Read       int       // lines read
-	Back       time.Time // the oldest line read; zero when it is not known
-	Remote     bool      // the lines come from another server's agent
+	Containers int // containers read
+	Read       int // lines read
+	// Back is how far back the read reaches without a gap; zero when it is not known.
+	Back   time.Time
+	Remote bool // the lines come from another server's agent
+	noPast bool // a read about a past time was given up
 }
 
 func (o *AILogs) note(format string, a ...any) { o.Notes = append(o.Notes, fmt.Sprintf(format, a...)) }
@@ -134,19 +141,40 @@ func (l *LiveLogs) AISearch(ctx context.Context, in AISearch) (AILogs, error) {
 		out.note("%s", noSecretsNote(err))
 		return out, nil
 	}
-	win := agent.LogWindow{Timestamps: true}
-	if !in.Since.IsZero() {
-		win.Since = in.Since.Unix()
+	span := aiSpan{since: in.Since, until: in.Until, from: in.Since}
+	if span.from.IsZero() && !in.Until.IsZero() {
+		span.from = in.Until.Add(-agent.LogWindowSpan)
 	}
-	if !in.Until.IsZero() {
-		win.Until = in.Until.Unix()
-	}
-	lines, err := l.aiOutput(ctx, in.Project, in.App, win, rd, in.Text, &out)
+	lines, err := l.aiOutput(ctx, in.Project, in.App, span, rd, in.Text, &out)
 	if err != nil {
 		return AILogs{}, err
 	}
-	out.Lines = aiSelect(lines, &out)
+	out.Lines = aiSelect(lines, &out, aiMore)
 	return out, nil
+}
+
+// aiSpan is the time a read is about: lines from since on and before until. Zero is not
+// asked for. from is where what the client asks about begins.
+type aiSpan struct{ since, until, from time.Time }
+
+// window is what the agent is asked. It knows whole seconds, so the end is rounded up and
+// the panel then goes by each line's own time (outside).
+func (s aiSpan) window() agent.LogWindow {
+	win := agent.LogWindow{Timestamps: true}
+	if !s.since.IsZero() {
+		win.Since = s.since.Unix()
+	}
+	if !s.until.IsZero() {
+		win.Until = s.until.Unix()
+		if s.until.Nanosecond() > 0 {
+			win.Until++
+		}
+	}
+	return win
+}
+
+func (s aiSpan) outside(l aiLine) bool {
+	return !l.at.IsZero() && (l.at.Before(s.since) || !s.until.IsZero() && !l.at.Before(s.until))
 }
 
 // aiLine is one line as read, before anything is removed from it.
@@ -159,7 +187,7 @@ type aiLine struct {
 type aiContainer struct{ label, id string }
 
 // aiContainers are the containers of the live versions of a project's apps, or of one app.
-func (l *LiveLogs) aiContainers(ctx context.Context, project, app string, out *AILogs) (src LiveLogSource, release func(), list []aiContainer, err error) {
+func (l *LiveLogs) aiContainers(ctx context.Context, project, app string, from time.Time, out *AILogs) (src LiveLogSource, release func(), list []aiContainer, err error) {
 	var server sql.NullString
 	err = l.DB.R.QueryRowContext(ctx, `SELECT server_name FROM projects WHERE name = ?`, project).Scan(&server)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -222,6 +250,16 @@ func (l *LiveLogs) aiContainers(ctx context.Context, project, app string, out *A
 				return nil, nil, nil, err
 			}
 		}
+		if s.active.Valid && !from.IsZero() {
+			var started string
+			if err = l.DB.R.QueryRowContext(ctx, `SELECT COALESCE(started_at, created_at) FROM deploys WHERE id = ?`, s.active.Int64).Scan(&started); err != nil {
+				release()
+				return nil, nil, nil, err
+			}
+			if at, perr := time.Parse(time.RFC3339, started); perr == nil && at.After(from) {
+				out.note("%s was deployed at %s; the output of the version before is not here.", s.name, at.UTC().Format(time.RFC3339))
+			}
+		}
 		var own []aiContainer
 		for _, c := range running {
 			if !s.active.Valid || c.Service != s.id || c.Deploy != s.active.Int64 {
@@ -251,15 +289,17 @@ func (l *LiveLogs) aiContainers(ctx context.Context, project, app string, out *A
 // aiOutput reads the containers within the limits of one call and gives, of each, the
 // cleaned lines that hold text and can still be among the newest. A read about a past time
 // that did not reach its end gives no lines at all.
-func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.LogWindow, rd *redact.Redactor, text string, out *AILogs) ([]aiLine, error) {
-	src, release, containers, err := l.aiContainers(ctx, project, app, out)
+func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, span aiSpan, rd *redact.Redactor, text string, out *AILogs) ([]aiLine, error) {
+	src, release, containers, err := l.aiContainers(ctx, project, app, span.from, out)
 	if err != nil {
 		return nil, err
 	}
 	defer release()
 	// Reading and cleaning each have a time of their own, over all containers.
 	readLeft, cleanLeft := aiReadTime, cmp.Or(l.aiCleanFor, aiCleanTime)
+	win := span.window()
 	past := win.Since != 0 || win.Until != 0
+	var oldest, cut time.Time // of all lines read, and of the containers that reached a limit
 	budget := aiReadBytes
 	var lines []aiLine
 	skipped, keyed := false, 0
@@ -303,11 +343,17 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.
 		readLeft -= time.Since(start)
 		if got.full || (win.Until != 0 && !got.complete) {
 			out.Lines = nil
-			out.note(aiTooMuch)
+			suggest := "."
+			if app == "" {
+				suggest = ", or name one app."
+			}
+			out.noPast = true
+			out.note(aiTooMuch+suggest, c.label)
 			return nil, nil
 		}
 		if win.Until != 0 && got.failed {
 			out.Lines = nil
+			out.noPast = true
 			out.note("%s: its output could not be read, so no lines are given.", c.label)
 			return nil, nil
 		}
@@ -322,8 +368,21 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.
 		if got.long > 0 {
 			out.note("%s: %d lines over 64 KiB were dropped.", c.label, got.long)
 		}
-		if !got.oldest.IsZero() && (out.Back.IsZero() || got.oldest.Before(out.Back)) {
-			out.Back = got.oldest
+		if !got.oldest.IsZero() && (oldest.IsZero() || got.oldest.Before(oldest)) {
+			oldest = got.oldest
+		}
+		if limit := got.limit(win); limit != "" {
+			back := ""
+			if !got.oldest.IsZero() {
+				back = ", back to " + got.oldest.UTC().Format(aiStamp)
+				if got.oldest.After(cut) {
+					cut = got.oldest
+				}
+			}
+			out.note("%s: only its newest %s read%s.", c.label, limit, back)
+		}
+		if got.skipped && got.read == 0 {
+			out.note("%s: the only line read was left out, so nothing of it is shown here. The panel shows it.", c.label)
 		}
 		runtime.GC() // what the read left behind
 		start = time.Now()
@@ -333,8 +392,14 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.
 			return nil, nil
 		}
 		cleanLeft -= time.Since(start)
-		lines = append(lines, aiPick(got.lines, text)...)
+		// After the cleaning, which sees every line that was read, and before the search.
+		lines = append(lines, aiPick(slices.DeleteFunc(got.lines, span.outside), text)...)
 		skipped, keyed = skipped || got.skipped, keyed+got.keyed
+	}
+	// Older lines of another container do not make up for those of one that was cut.
+	out.Back = cut
+	if cut.IsZero() {
+		out.Back = oldest
 	}
 	out.noteKeys(keyed)
 	if skipped {
@@ -347,10 +412,32 @@ func (l *LiveLogs) aiOutput(ctx context.Context, project, app string, win agent.
 type aiGot struct {
 	lines                  []aiLine
 	read, long             int
+	pieces, bytes          int // as Docker and the agent count against their limits
 	oldest                 time.Time
 	complete, full, failed bool
 	skipped                bool // the first line was left out
 	keyed                  int  // lines dropped as part of a key
+}
+
+// limit says which limit of one read the container reached, "" for none. Docker's tail
+// counts a long line once for each part of 16 KiB; the agent, about a time before now,
+// counts whole lines and bytes.
+func (g aiGot) limit(win agent.LogWindow) string {
+	switch {
+	case win.Until == 0 && g.pieces >= aiReadLines, win.Until != 0 && g.lines1() >= agent.LogWindowLines:
+		return "1,000 lines were"
+	case win.Until != 0 && g.bytes > agent.LogWindowBytes-aiLongLine-1<<10:
+		return "1 MiB was"
+	}
+	return ""
+}
+
+// lines1 is the whole lines of the stream, with the first one, which is left out.
+func (g aiGot) lines1() int {
+	if g.skipped {
+		return g.read + 1
+	}
+	return g.read
 }
 
 // aiRead reads one container's stream, at most *budget bytes of it. A last line without its
@@ -379,15 +466,18 @@ func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
 		}
 		line := strings.TrimRight(string(buf), "\r\n")
 		buf = buf[:0]
+		got.pieces++
 		var at time.Time
 		if stamped {
 			var rest string
 			var ok bool
 			if at, rest, ok = unstamp(line); ok {
+				got.pieces += (len(line) - dockerStampLen - len(rest)) / dockerStampLen
 				line = rest
 			} else if strings.HasPrefix(line, "serverdock-agent: ") {
 				// An app's lines carry Docker's time, so this one is the agent's own.
 				got.full, got.failed = got.full || line == agent.LogWindowFullLine, true
+				got.pieces--
 				continue
 			}
 		}
@@ -408,7 +498,7 @@ func aiRead(r io.Reader, where string, stamped bool, budget *int) (got aiGot) {
 		}
 		pem.feed(aiLine{at: at, where: where, text: cleanRaw(line)})
 	}
-	*budget = int(lim.N)
+	got.bytes, *budget = *budget-int(lim.N), int(lim.N)
 	got.lines, got.keyed = pem.kept, pem.dropped
 	return got
 }
@@ -719,13 +809,14 @@ func aiCleanBlocks(ctx context.Context, lines []aiLine, rd *redact.Redactor, blo
 	return true
 }
 
-// aiGive cleans every line and returns the newest of those that hold text, oldest first.
+// aiGive cleans every line of a kept log and returns the newest of those that hold text,
+// oldest first.
 func (l *LiveLogs) aiGive(ctx context.Context, lines []aiLine, rd *redact.Redactor, text string, out *AILogs) []string {
 	if !l.aiCleanAll(ctx, lines, rd, cmp.Or(l.aiCleanFor, aiCleanTime)) { // before the sort: the containers' lines still stand together
 		out.note(aiTooSlow)
 		return nil
 	}
-	return aiSelect(aiPick(lines, text), out)
+	return aiSelect(aiPick(lines, text), out, aiDeployMore)
 }
 
 // aiPick takes cleaned lines and gives the newest that hold text in what is left, each cut,
@@ -756,20 +847,23 @@ func aiHead(line aiLine) (head string) {
 		head = line.where + " "
 	}
 	if !line.at.IsZero() {
-		head += line.at.UTC().Format("2006-01-02T15:04:05.000Z") + " "
+		head += line.at.UTC().Format(aiStamp) + " "
 	}
 	return head
 }
 
 // aiSelect returns the newest of the picked lines that fit in one answer, oldest first.
-func aiSelect(lines []aiLine, out *AILogs) []string {
+func aiSelect(lines []aiLine, out *AILogs, more string) []string {
 	slices.SortStableFunc(lines, func(a, b aiLine) int { return a.at.Compare(b.at) })
 	var given []string
 	size := 0
 	for i := len(lines) - 1; i >= 0; i-- {
 		s := aiHead(lines[i]) + lines[i].text
 		if len(given) >= aiMaxLines || size+len(s) > aiMaxBytes {
-			out.note("There are more lines: only the newest are given. Search for a text, or ask for an earlier time.")
+			if more == aiMore && lines[i].at.IsZero() {
+				more = aiMoreUntimed
+			}
+			out.note("%s", more)
 			break
 		}
 		size += len(s) + 1
@@ -922,7 +1016,7 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 			_, app, _ := strings.Cut(ref, "/")
 			out.Remote = a.server != ""
 			out.note("The request was to %s of %s. %s", app, project, forwardNote)
-			lines, err := l.aiOutput(rctx, project, "", agent.LogWindow{Timestamps: true}, rd, id, &out)
+			lines, err := l.aiAround(rctx, project, at, line, rd, id, &out)
 			if err != nil {
 				var ue *actions.UserError
 				if !errors.As(err, &ue) {
@@ -930,12 +1024,87 @@ func (l *LiveLogs) AITrace(ctx context.Context, projects []string, id string) (A
 				}
 				out.note("The output was not searched: %s", ue.Msg)
 			}
-			out.Lines = append([]string{request}, aiSelect(lines, &out)...)
+			out.Lines = append([]string{request}, aiSelect(lines, &out, aiMore)...)
 			return out, nil
 		}
 	}
+	// Said of the token's projects whatever the ID, so it tells nothing about it.
+	unlogged, err := l.aiUnlogged(ctx, projects)
+	if err != nil {
+		return out, err
+	}
 	if len(out.Notes) > 0 {
+		out.Notes = append(out.Notes, unlogged...)
 		return out, nil // a log that was not read could hold it
 	}
-	return out, actions.NotFound("no request with this ID in the projects of this token")
+	return out, actions.NotFound("%s", strings.Join(append([]string{"no request with this ID in the projects of this token."}, unlogged...), " "))
+}
+
+// aiAround reads the output from 2 s before the request to 2 s after its end. When that
+// cannot be read, the newest output is, and the answer's "back to" says how far it goes.
+func (l *LiveLogs) aiAround(ctx context.Context, project string, at time.Time, request RequestLine, rd *redact.Redactor, id string, out *AILogs) ([]aiLine, error) {
+	start, end := at, at
+	if ended, err := time.Parse(time.RFC3339Nano, request.Time); err == nil {
+		end = ended
+		if began := ended.Add(-time.Duration(request.Millis) * time.Millisecond); began.Before(start) {
+			start = began
+		}
+	}
+	span := aiSpan{since: start.Add(-2 * time.Second), until: end.Add(2 * time.Second)}
+	span.from = span.since
+	// A copy, so that nothing of a read that was given up is said twice.
+	try := *out
+	try.Notes = slices.Clone(out.Notes)
+	lines, err := l.aiOutput(ctx, project, "", span, rd, id, &try)
+	var ue *actions.UserError
+	if err != nil && !errors.As(err, &ue) {
+		return nil, err
+	}
+	if err == nil && !try.noPast {
+		*out = try
+		return lines, nil
+	}
+	// The first read gave no line, so two are never held at once.
+	lines, err = l.aiOutput(ctx, project, "", aiSpan{from: span.from}, rd, id, out)
+	if err == nil {
+		out.note("The output around the time of the request could not be read, so only the newest output was searched.")
+	}
+	return lines, err
+}
+
+// aiUnlogged names the apps of the projects whose request log cannot hold every request.
+func (l *LiveLogs) aiUnlogged(ctx context.Context, projects []string) (notes []string, err error) {
+	var none, errorsOnly []string
+	for _, project := range projects {
+		err := queryEach(ctx, l.DB.R, `SELECT p.name || '/' || s.name, ifnull(x.log_mode, 'off') FROM services s JOIN projects p ON p.id = s.project_id
+			LEFT JOIN app_guard x ON x.service_id = s.id WHERE p.name = ? ORDER BY s.name`, []any{project}, func(rows *sql.Rows) error {
+			var ref, mode string
+			if err := rows.Scan(&ref, &mode); err != nil {
+				return err
+			}
+			switch mode {
+			case "off":
+				none = append(none, ref)
+			case "errors":
+				errorsOnly = append(errorsOnly, ref)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	for _, n := range []struct {
+		says string
+		apps []string
+	}{{"No request log is kept for", none}, {"Only requests that failed are logged for", errorsOnly}} {
+		if len(n.apps) == 0 {
+			continue
+		}
+		if more := len(n.apps) - aiMaxContainers; more > 0 {
+			n.apps = append(n.apps[:aiMaxContainers], fmt.Sprintf("%d more", more))
+		}
+		notes = append(notes, n.says+" "+strings.Join(n.apps, ", ")+".")
+	}
+	return notes, nil
 }
