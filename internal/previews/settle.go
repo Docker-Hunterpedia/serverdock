@@ -594,11 +594,17 @@ func (s *settling) writeProject(want string) error {
 		if err := s.tx.QueryRowContext(s.ctx, `SELECT id FROM services WHERE project_id = ? AND name = ?`, s.baseID, b.name).Scan(&baseService); err != nil {
 			return err
 		}
+		// A service that the file does not list, and that ran, stays as it is. Any other one is
+		// the project's: what an earlier commit's file set does not stand.
+		kept := s.compose != "" && b.engine == "" && ids[i].ran
+		if b.engine == "" && !kept {
+			if err := s.p.Kit.Restore(s.ctx, s.tx, id, baseService); err != nil {
+				return err
+			}
+		}
 		if err := s.p.Kit.Confine(s.ctx, s.tx, id, baseService, s.memory, s.cpus); err != nil {
 			return err
 		}
-		// A service that the file does not list, and that ran, stays as it is.
-		kept := s.compose != "" && b.engine == "" && ids[i].ran
 		var vars []deploy.PreviewVar
 		if b.engine != "" {
 			own, err := s.p.Kit.Env(s.ctx, s.tx, id)
@@ -907,7 +913,7 @@ func (s *settling) deploy(want string) error {
 			return err
 		}
 	}
-	var left []string // apps that ran and that the file does not list
+	var left []string // apps of the preview that are left as they are
 	for _, x := range services {
 		if x.engine == "" && !databasesLive {
 			waiting = true
@@ -934,9 +940,17 @@ func (s *settling) deploy(want string) error {
 		if err != nil {
 			return err
 		}
-		if s.compose != "" && x.engine == "" && x.ran && !slices.Contains(inFile, x.name) {
-			left = append(left, x.name)
-			live = true
+		if x.engine == "" && !slices.Contains(inFile, x.name) {
+			// One the project does not have is of an earlier commit's file, or was deleted from
+			// the project: nothing is made of it.
+			ours, err := s.exists(`SELECT 1 FROM services WHERE project_id = ? AND name = ?`, s.baseID, x.name)
+			if err != nil {
+				return err
+			}
+			if !ours || s.compose != "" && x.ran {
+				left = append(left, x.name)
+				live = true
+			}
 		}
 		if live && !busy {
 			continue
@@ -977,7 +991,7 @@ func (s *settling) deploy(want string) error {
 		return s.show("creating", "")
 	}
 	if len(left) > 0 {
-		gone := strings.Join(left, ", ") + ": not in the Compose file, and left as it is"
+		gone := strings.Join(left, ", ") + ": not in the project or its Compose file, and left as it is"
 		if note != "" {
 			gone += "; " + note
 		}
@@ -1130,7 +1144,7 @@ func (s *settling) seeded(want string) (bool, error) {
 		}
 	}
 	// A copy that cannot fit is said now, not found out when the database is killed.
-	total, _, err := previewMemoryMB(s.ctx, s.tx, s.baseID, s.memory)
+	total, _, err := previewMemoryMB(s.ctx, s.tx, s.baseID, s.memory, s.compose != "" && !s.fork)
 	if err != nil {
 		return false, err
 	}

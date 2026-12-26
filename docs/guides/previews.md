@@ -51,7 +51,7 @@ that has waited longest first.
 A push that reaches ServerDock while it is down, for example during its own update, is
 lost unless the Git host sends it again: the preview goes on showing the commit before.
 Push again, or send the delivery again from the webhook's page at the Git host. An event
-that ServerDock could not record is answered with an error, so that the host's list shows
+that ServerDock failed to record is answered with an error, so that the host's list shows
 it. A lost close is made good by the maximum age.
 
 When a preview's server is revoked, removing the preview forgets it in ServerDock and
@@ -73,8 +73,8 @@ With a Compose path in the preview settings, each preview is made from the file 
 - The project's databases stay ServerDock databases, whatever the file says about a service of the same name.
 - `build:` with `context` and `dockerfile` is accepted for a service that the project builds from this repository. Both must be inside the repository.
 - Published ports are left out. Folders, paths of the server and `env_file` are refused.
-- A preview has at most two services more than the project; a fork's preview none.
-- A service of the project that the file does not list is made as without a file. Once it has run, a service that is no longer listed stays as it is and is named on the page; it goes with the preview.
+- A preview has at most two services more than the project; a fork's preview none. The services no longer in the file count: when a renamed one does not fit, remove the preview, then press Rebuild.
+- A service of the project that the file does not list is made as without a file. Once it has run, or when the project does not have it, a service that is no longer listed stays as it is and is named on the page; it goes with the preview.
 - A file that is refused makes no change: the preview says why.
 
 ## What the Compose file changes

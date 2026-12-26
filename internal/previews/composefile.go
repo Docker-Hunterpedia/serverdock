@@ -90,7 +90,7 @@ func (s *settling) fileServices(file []byte, base []baseService, listed map[stri
 		if s.fork {
 			return actions.Conflict("the Compose file adds services, which a fork's preview cannot have")
 		}
-		return actions.Conflict("the preview would have %d services, the ones no longer in the file among them: at most %d, %d more than the project", len(has), most, extraServices)
+		return actions.Conflict("the preview would have %d services, the ones no longer in the file among them: at most %d, %d more than the project: remove the preview, then press Rebuild", len(has), most, extraServices)
 	}
 
 	for _, svc := range stack.Services {

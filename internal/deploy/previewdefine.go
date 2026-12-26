@@ -211,3 +211,47 @@ func defineVolumes(ctx context.Context, tx *sql.Tx, id int64, list []VolumeIn, n
 	}
 	return nil
 }
+
+// Restore gives a preview's service the definition of the project's service base again: what
+// a Compose file of an earlier commit set stands no longer, once the file does not define
+// the service. The caller confines it and points its source at the pull request afterwards.
+func (k *PreviewKit) Restore(ctx context.Context, tx *sql.Tx, service, base int64) error {
+	if !k.Ready() {
+		return errNoKit()
+	}
+	now := k.d.stamp()
+	// A service built from Git keeps the image its last build gave it, as in Copy.
+	if _, err := tx.ExecContext(ctx, `UPDATE services SET image_ref = CASE WHEN NOT EXISTS (SELECT 1 FROM git_sources WHERE service_id = b.id) THEN b.image_ref
+			WHEN substr(services.image_ref, 1, length(?3)) = ?3 THEN services.image_ref ELSE ?4 END,
+		container_port = b.container_port, health_kind = b.health_kind, health_path = b.health_path, health_timeout_s = b.health_timeout_s, health_passes = b.health_passes,
+		strategy = b.strategy, drain_s = b.drain_s, stop_grace_s = b.stop_grace_s, memory_mb = b.memory_mb, cpus_milli = b.cpus_milli, no_new_privileges = b.no_new_privileges,
+		command_json = b.command_json, run_json = b.run_json, processes_json = b.processes_json, static_json = b.static_json
+		FROM (SELECT * FROM services WHERE id = ?2) AS b WHERE services.id = ?1`, service, base, build.ImageHost+"/", placeholderImage); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM git_sources WHERE service_id = ?`, service); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, static_folder, config_path, method, created_at, updated_at)
+		SELECT ?, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, 0, static_folder, config_path, method, ?, ? FROM git_sources WHERE service_id = ?`,
+		service, now, now, base); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT name, target, read_only FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NULL ORDER BY id`, base)
+	if err != nil {
+		return err
+	}
+	var volumes []VolumeIn
+	for rows.Next() {
+		v := VolumeIn{Kind: policy.MountVolume}
+		if err := rows.Scan(&v.Name, &v.Target, &v.ReadOnly); err != nil {
+			rows.Close()
+			return err
+		}
+		volumes = append(volumes, v)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	return defineVolumes(ctx, tx, service, volumes, now)
+}

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -73,7 +74,7 @@ func TestHookForgetsOnlyWhatFailed(t *testing.T) {
 // the Git host's list shows it; the delivery is forgotten, so sending it again is accepted.
 func TestHookPreviewEventThatFailed(t *testing.T) {
 	forgot := 0
-	fail := &failingActions{err: actions.Unavailable("the database is busy")}
+	fail := &failingActions{err: errors.New("database is locked")}
 	srv := New(Config{Hooks: &forgetHooks{action: webhook.PullAction, f: func(context.Context) error { forgot++; return nil }}, Actions: fail})
 	send := func() *httptest.ResponseRecorder {
 		r := httptest.NewRequest("POST", "/api/v1/hooks/abc", strings.NewReader("{}"))
@@ -86,6 +87,15 @@ func TestHookPreviewEventThatFailed(t *testing.T) {
 	if rec := send(); rec.Code != 503 || forgot != 1 {
 		t.Fatalf("%d %s, forgotten %d times", rec.Code, rec.Body, forgot)
 	}
+	// A refusal (the quota, a time in the future) does not get better by sending it again at
+	// once: it is answered as before.
+	for _, err := range []error{actions.Unavailable("too many pull request events; try again later"), actions.InvalidInput("the pull request's time is in the future")} {
+		fail.err = err
+		if rec := send(); rec.Code != 202 {
+			t.Errorf("%v: %d", err, rec.Code)
+		}
+	}
+	forgot = 1
 	fail.err = nil
 	if rec := send(); rec.Code != 202 || !strings.Contains(rec.Body.String(), `"accepted":1`) || forgot != 1 {
 		t.Errorf("sent again: %d %s, forgotten %d times", rec.Code, rec.Body, forgot)

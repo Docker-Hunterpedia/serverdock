@@ -88,8 +88,10 @@ func (s *Server) hookHandler(github bool) http.Handler {
 			if err != nil && !errors.Is(err, audit.ErrAuditOutcome) { // that one ran; only its audit row is missing
 				hr.Error = webhookErrorText(err)
 				// A pull request's event that was not recorded is lost unless it is sent again:
-				// the Git host's list of deliveries must show it (plan 0045).
-				if c.Action == webhook.PullAction {
+				// the Git host's list of deliveries must show it (plan 0045). Only for a failure
+				// of ours, where sending again helps: a refusal (a quota, a bad time) is
+				// answered as before.
+				if c.Action == webhook.PullAction && !refused(err) {
 					status = http.StatusServiceUnavailable
 				}
 				if c.Forget != nil {
@@ -108,6 +110,13 @@ func (s *Server) hookHandler(github bool) http.Handler {
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(out)
 	})
+}
+
+// refused: the call was judged and refused, rather than failed.
+func refused(err error) bool {
+	var ue *actions.UserError
+	var de *actions.DeniedError
+	return errors.As(err, &ue) || errors.As(err, &de) || errors.Is(err, actions.ErrInvalidInput)
 }
 
 // webhookErrorText is what a sender is told about a call that did not run: the

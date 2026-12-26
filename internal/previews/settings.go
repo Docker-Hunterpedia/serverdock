@@ -651,7 +651,7 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 			if limit == 0 {
 				limit = defaultMemory
 			}
-			total, _, err := previewMemoryMB(ctx, tx, project, limit)
+			total, _, err := previewMemoryMB(ctx, tx, project, limit, in.ComposePath != "")
 			if err != nil {
 				return err
 			}
@@ -955,7 +955,7 @@ func (d Deps) settingsGet(ctx context.Context, in ProjectIn) (SettingsOut, error
 	if out.Provider == "github" && !lastUsed.Valid {
 		out.Notice = noPullEvent
 	}
-	if out.PreviewMemoryMB, _, err = previewMemoryMB(ctx, q, project, out.MemoryMB); err != nil {
+	if out.PreviewMemoryMB, _, err = previewMemoryMB(ctx, q, project, out.MemoryMB, out.ComposePath != ""); err != nil {
 		return out, err
 	}
 	return out, d.serverMemory(ctx, out.Server, &out)

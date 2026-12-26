@@ -128,7 +128,7 @@ func TestComposeServiceNoLongerListed(t *testing.T) {
 	}
 	s.built(shaB)
 	s.settle()
-	if got := s.state(); got != "active: cache: not in the Compose file, and left as it is" {
+	if got := s.state(); got != "active: cache: not in the project or its Compose file, and left as it is" {
 		t.Fatal(got)
 	}
 	if s.services() != "cache db web" || s.column("cache", "image_ref") != image || s.count("deploys WHERE service_id = ?", s.id("cache")) != deploys {
@@ -155,7 +155,7 @@ func TestComposeProjectServiceNoLongerListed(t *testing.T) {
 			s.settle()
 		}
 	}
-	if got := s.state(); got != "active: web: not in the Compose file, and left as it is" || s.pending() != "" {
+	if got := s.state(); got != "active: web: not in the project or its Compose file, and left as it is" || s.pending() != "" {
 		t.Fatal(got, s.pending())
 	}
 	if s.column("web", "env_version_id") != env {
@@ -299,5 +299,95 @@ func TestComposeImageOfTheProject(t *testing.T) {
 		if strings.Contains(got, `"image_id":"sha256:`+strings.Repeat("1", 64)) != pinned || !strings.Contains(got, "nginx") {
 			t.Error(file, ": ", got, s.state())
 		}
+	}
+}
+
+// A service of an earlier commit's file that never ran is not made again, and a preview
+// does not stay failed for it; emptying the path ends the same way.
+func TestComposeServiceOfAnEarlierFileIsNotMadeAgain(t *testing.T) {
+	for what, without := range map[string]func(*settleRig){
+		"the file dropped it": func(s *settleRig) { s.serve(composeWebOnly) },
+		"the path is emptied": func(s *settleRig) { s.save(m{"compose_path": ""}) },
+	} {
+		s := composeRig(t, composeFile)
+		s.end("deploy", ok) // the database
+		s.settle()
+		s.end("deploy", failed) // cache, which never ran
+		s.end("build", ok)
+		s.queueDeploy(s.id("web"), shaA)
+		s.end("deploy", ok)
+		s.settle()
+		cache := s.count("deploys WHERE service_id = ?", s.id("cache"))
+		without(s)
+		s.event(ev{"updated", shaB, 2, false})
+		s.settle()
+		if strings.Contains(s.pending(), "preview_read") {
+			s.apply(shaB)
+		}
+		for range 3 {
+			if strings.Contains(s.pending(), "build") {
+				s.built(shaB)
+				s.settle()
+			}
+		}
+		if got := s.state(); got != "active: cache: not in the project or its Compose file, and left as it is" || s.pending() != "" {
+			t.Error(what, ": ", got, " ", s.pending())
+		}
+		if s.count("deploys WHERE service_id = ?", s.id("cache")) != cache {
+			t.Error(what, ": it was deployed again")
+		}
+	}
+}
+
+// What a file set on a service of the project stands no longer once no file defines it:
+// Dockerfile, context, source, command and volumes are the project's again.
+func TestComposeDefinitionDoesNotOutliveTheFile(t *testing.T) {
+	const file = `
+services:
+  web:
+    build: {context: app, dockerfile: Dockerfile.prod}
+    command: ["bad"]
+    volumes: ["data:/data"]
+volumes: {data: {}}
+`
+	const image = "services:\n  web: {image: nginx, command: [\"bad\"], volumes: [\"data:/data\"]}\nvolumes: {data: {}}\n"
+	const other = "services:\n  cache: {image: redis}\n"
+	definition := func(s *settleRig) string {
+		return s.text(`SELECT ifnull(command_json, '-') || ' ' || ifnull(container_port, '-') || ' ' ||
+			(SELECT COUNT(*) FROM service_volumes v WHERE v.service_id = s.id AND detached_at IS NULL) || ' ' ||
+			ifnull((SELECT ifnull(dockerfile, '') || '@' || ifnull(context_dir, '') FROM git_sources g WHERE g.service_id = s.id), 'no source') FROM services s WHERE id = ?`, s.id("web"))
+	}
+	for what, c := range map[string]struct {
+		file    string
+		without func(*settleRig)
+	}{
+		"the path is emptied":   {file, func(s *settleRig) { s.save(m{"compose_path": ""}) }},
+		"never ran, not listed": {image, func(s *settleRig) { s.serve(other) }},
+	} {
+		s := composeRig(t, c.file)
+		if got := definition(s); !strings.HasPrefix(got, `["bad"]`) {
+			t.Fatal(what, ": ", got)
+		}
+		clean := newSettleRig(t, nil)
+		clean.open()
+		c.without(s)
+		s.event(ev{"updated", shaB, 2, false})
+		s.settle()
+		if strings.Contains(s.pending(), "preview_read") {
+			s.apply(shaB)
+		}
+		if got, want := definition(s), definition(clean); got != want {
+			t.Errorf("%s: %q, want %q (%s)", what, got, want, s.state())
+		}
+	}
+}
+
+// The services a file may add count toward what a preview may use.
+func TestPreviewMemoryCountsAddedServices(t *testing.T) {
+	g := newRig(t)
+	without := g.save(nil).PreviewMemoryMB
+	with := g.save(m{"compose_path": "compose.yaml"}).PreviewMemoryMB
+	if with != without+extraServices*defaultMemory {
+		t.Error(without, with)
 	}
 }
