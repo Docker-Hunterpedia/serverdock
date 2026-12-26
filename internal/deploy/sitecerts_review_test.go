@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 )
 
 func siteLocalRig(t *testing.T) (*domRig, *proxy.SiteCerts) {
@@ -69,5 +70,16 @@ func TestOwnCertificateReplacesAStoredOne(t *testing.T) {
 	shown, err := g.ds.ShownUploads(context.Background())
 	if err != nil || !shown[host].Site {
 		t.Fatalf("%+v %v", shown[host], err)
+	}
+}
+
+// What was said about a name ends with it: the expiry alert's and the "not signed again" one.
+func TestRemovingADomainEndsItsNotSignedAlert(t *testing.T) {
+	g := newDomRig(t)
+	const host = "app.example.org"
+	g.add(host)
+	g.must(g.user(true), "domains.remove", m{"name": host})
+	if keys := g.resolvedKeys(); !slices.Contains(keys, alerts.InternalCAServedDiffers(host).Key) {
+		t.Fatal(keys)
 	}
 }

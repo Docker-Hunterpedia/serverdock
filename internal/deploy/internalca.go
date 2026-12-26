@@ -595,9 +595,6 @@ func (d *svcDeps) signInternal(ctx context.Context, cur domainstore.Domain, serv
 	out, err := d.useInstalled(ctx, cur, server, func(tx *sql.Tx) error {
 		return d.DomainStore.UseInternalCertTx(ctx, tx, cur, server, enrolled, ca.ID, chain)
 	})
-	if err == nil {
-		d.resolveAlert(alerts.InternalCAServedDiffers(cur.Name).Key)
-	}
 	return out, err
 }
 

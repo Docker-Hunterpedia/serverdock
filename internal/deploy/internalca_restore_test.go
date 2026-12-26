@@ -41,7 +41,12 @@ func TestInternalCADoesNotSignOverACertificateItDoesNotKnow(t *testing.T) {
 	check := func(t *testing.T, h *Housekeeping, sha func() string) {
 		t.Helper()
 		var raised []string
-		h.Notice = func(_, key, _, _ string) { raised = append(raised, key) }
+		h.Notice = func(_, key, _, detail string) {
+			raised = append(raised, key)
+			if strings.HasSuffix(key, ":served/"+host) && !strings.Contains(detail, "between installing") {
+				t.Error("the other cause is not named:", detail)
+			}
+		}
 		h.Now = func() time.Time { return time.Now().Add(61 * 24 * time.Hour) }
 		first := sha()
 		served.sha, served.left = strings.Repeat("a", 64), 90*24*time.Hour
