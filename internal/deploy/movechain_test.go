@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
@@ -136,5 +137,22 @@ func TestGoBackAlongAChainOfMoves(t *testing.T) {
 				t.Fatal("after both:", c.holder(t), c.ref(t, c.a), project)
 			}
 		})
+	}
+}
+
+// The first move of a chain waits for no name: the domain is where the second one took it,
+// and nobody may be told to point it back, also while the first still has it unpointed.
+func TestMovedOnNameIsNotListedAsWaiting(t *testing.T) {
+	c := newChain(t)
+	mustExec(t, c.st, `UPDATE app_moves SET finished_at = ?, choices_json = json_set(choices_json, '$.unpointed', json('["shop.example.com"]'))`,
+		jobs.FormatTime(time.Now().Add(-72*time.Hour)))
+	out, err := c.invoke(adminActor(), "moves.list", map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range out.(AppMovesOut).Moves {
+		if want := m.ID == c.second; (len(m.Waiting) == 1) != want {
+			t.Error(m.ID, m.Waiting)
+		}
 	}
 }

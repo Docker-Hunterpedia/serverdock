@@ -1,8 +1,10 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -68,13 +70,52 @@ func TestHookForgetsOnlyWhatFailed(t *testing.T) {
 	}
 }
 
+// Plan 0045: a pull request's event that was not recorded is answered with an error, so that
+// the Git host's list shows it; the delivery is forgotten, so sending it again is accepted.
+func TestHookPreviewEventThatFailed(t *testing.T) {
+	forgot := 0
+	fail := &failingActions{err: errors.New("database is locked")}
+	srv := New(Config{Hooks: &forgetHooks{action: webhook.PullAction, f: func(context.Context) error { forgot++; return nil }}, Actions: fail})
+	send := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest("POST", "/api/v1/hooks/abc", strings.NewReader("{}"))
+		r.Host = "127.0.0.1:8443"
+		r.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, r)
+		return rec
+	}
+	if rec := send(); rec.Code != 503 || forgot != 1 {
+		t.Fatalf("%d %s, forgotten %d times", rec.Code, rec.Body, forgot)
+	}
+	// A refusal (the quota, a time in the future) does not get better by sending it again at
+	// once: it is answered as before.
+	for _, err := range []error{actions.RateLimited("too many pull request events; try again later"), actions.InvalidInput("the pull request's time is in the future")} {
+		fail.err = err
+		if rec := send(); rec.Code != 202 {
+			t.Errorf("%v: %d", err, rec.Code)
+		}
+	}
+	// ServerDock itself refusing changes, during its own update, is not such a refusal.
+	fail.err = actions.Unavailable(actions.ErrWritesClosed)
+	if rec := send(); rec.Code != 503 {
+		t.Errorf("while updating: %d", rec.Code)
+	}
+	forgot = 1
+	fail.err = nil
+	if rec := send(); rec.Code != 202 || !strings.Contains(rec.Body.String(), `"accepted":1`) || forgot != 1 {
+		t.Errorf("sent again: %d %s, forgotten %d times", rec.Code, rec.Body, forgot)
+	}
+}
+
 type forgetHooks struct {
+	action string
+
 	fakeHooks
 	f func(context.Context) error
 }
 
 func (h *forgetHooks) Generic(context.Context, string, http.Header, []byte) ([]webhook.Call, error) {
-	return []webhook.Call{{ActorID: "abc", Target: "p/abc", Action: "builds.start", Forget: h.f}}, nil
+	return []webhook.Call{{ActorID: "abc", Target: "p/abc", Action: cmp.Or(h.action, "builds.start"), Forget: h.f}}, nil
 }
 
 type failingActions struct {

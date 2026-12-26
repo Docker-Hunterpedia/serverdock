@@ -291,7 +291,7 @@ event ──► waiting (fork) ──approve──► creating ──► active 
 - **A new commit of a fork** goes back to `waiting`. The approved version keeps running: "Running 3f2a91c. 9c01d2e waits for approval."
 - **The approval names one commit** and is refused when it is no longer the newest. The dialog links to the changes at the provider and says what the code can reach: the plain preview variables, the internet, **this server's local network and its metadata address (169.254.169.254)**, processor and memory. It adds: "You also approve whatever this commit downloads while it builds and runs. Rebuild downloads it again."
 - **The approval is checked** when the build is queued, when it runs, and in the transaction that queues its deploy. Each time, the person who gave it must still be an admin.
-- **Limits:** `max_open` per project and **10 per server**, counted in the transaction that makes the project. The next one gets the state `limit` and says which are open. It starts with the next push or with Rebuild.
+- **Limits:** `max_open` per project and **10 per server**, counted in the transaction that makes the project. The next one gets the state `limit` and says which are open. It starts by itself when a place is free (a preview is closed, or `max_open` is raised), the one that has waited longest first.
 - **Age** counts from the last push and is checked by the daily housekeeping job, without a new timer.
 
 ### `previews.settle(id)`: the one function that moves a preview
@@ -310,7 +310,7 @@ event ──► waiting (fork) ──approve──► creating ──► active 
 
 It compares row, services and jobs, **in one write transaction**, queues what is missing and sets the state. It can run at any time and any number of times.
 
-0. **`closed`:** nothing. **Settings row gone:** set `removing`, `base_gone`. **`limit`:** nothing, until an event or Rebuild sets `creating`.
+0. **`closed`:** nothing. **Settings row gone:** set `removing`, `base_gone`. **`limit`:** count again; still full: the reason as it is now; free: `creating`, and go on.
 1. **`removing`:** queue a delete for each service that has none queued or running, databases last. When the last service is gone, clear `applied_*`, `read_sha`, `compose_file`, `seeded_at` and `retries`, and set `closed`. **A reopen during `removing`** is only noted in `reason_code`. The last delete also clears `approved_sha`, `approved_by` and `approved_at`: **an approval ends with its preview**. After it the row becomes `creating` (a fork: always `waiting`) instead of `closed`. A fork's preview that is reopened or rebuilt after it was closed waits for an approval too.
 2. **Which commit:** a fork's `approved_sha`, otherwise `head_sha`. None approved: `waiting`, and nothing more happens. A newer commit that waits shows as `waiting` but does not stop the approved one.
 3. **Not applied yet:** count the limits. With a Compose file, queue `preview_read` unless `read_sha` is that commit. Then make or change the project and set `applied_sha` and `applied_at`.
@@ -596,6 +596,10 @@ jobs:
 | What happens | What is seen | What keeps running |
 |---|---|---|
 | A close event is lost | Removed by age | everything |
+| A push event is lost (ServerDock was down) | The preview shows the commit before; push again, or send the delivery again at the Git host. An event that could not be recorded is answered 503 | the version before |
+| A reopen and a newer push arrive swapped, or two pushes of the same second | The one taken last wins (not repaired: what each provider sends for a closed pull request was not checked); the next push repairs it | the version that was taken |
+| The preview's server is not connected yet after a restart | Looked at again when the server has been synced | the version before |
+| The preview's server is revoked | The removal forgets the rows; containers and volumes stay on that server | everything else |
 | Two pushes within seconds | The first build ends "the branch moved on"; the second replaces it | the version before |
 | Their events arrive in the wrong order | The older one is ignored | — |
 | The provider refuses statuses | Reason on the preview's page | the preview |

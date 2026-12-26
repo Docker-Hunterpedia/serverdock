@@ -150,7 +150,7 @@ func (d Deps) event(ctx context.Context, in webhook.PullInput) (EventOut, error)
 			return err
 		}
 		if held+len(in.Deliveries) > webhook.PullQuota {
-			return actions.Unavailable("too many pull request events; try again later")
+			return actions.RateLimited("too many pull request events; try again later")
 		}
 		for _, delivery := range in.Deliveries {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO webhook_deliveries(source, delivery, expires_at) VALUES (?, ?, ?)
@@ -175,7 +175,8 @@ func (d Deps) event(ctx context.Context, in webhook.PullInput) (EventOut, error)
 	}
 	// After the commit. A failure leaves the row; Settle runs again at a start and daily.
 	if id != 0 && d.Settle != nil {
-		if err := d.Settle(ctx, id); err != nil {
+		// Also when the sender has gone: the delivery counts as received by now.
+		if err := d.Settle(context.WithoutCancel(ctx), id); err != nil {
 			d.log().Warn("a preview could not be moved on", "preview", id, "err", agent.CleanText(err.Error(), 200))
 		}
 	}

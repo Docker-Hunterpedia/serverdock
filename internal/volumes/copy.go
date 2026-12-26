@@ -14,6 +14,7 @@ import (
 	"net"
 	"regexp"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -104,7 +105,9 @@ func (p progressReader) Read(b []byte) (int, error) {
 const uploadExtra = 10 * time.Minute
 
 // serverPath is an absolute path inside a sentence; the slashes of a URL do not start one.
-var serverPath = regexp.MustCompile(`(^|[\s"'(=])/[^/\s"'),:][^\s"'),:]*`)
+var serverPath = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(^|[\s"'(=])/[^/\s"'),:][^\s"'),:]*`)
+})
 
 // targetReason is why the target did not take a copy. Read tokens and MCP read it on the
 // copy's row, and it goes out in the alert: a network error names hosts, addresses and the
@@ -127,7 +130,7 @@ func targetReason(err error, text string) string {
 	case errors.As(cause, &cert):
 		return "its certificate was not accepted"
 	case ne == nil && dns == nil && !errors.As(cause, &op):
-		return serverPath.ReplaceAllString(agent.CleanText(text, 250), "${1}(a path on the server)")
+		return serverPath().ReplaceAllString(agent.CleanText(text, 250), "${1}(a path on the server)")
 	case errors.Is(cause, context.DeadlineExceeded), errors.As(cause, &late) && late.Timeout():
 		return "it did not answer in time"
 	}

@@ -61,7 +61,7 @@ type GetIn struct {
 
 // Validate implements actions.Validator.
 func (in GetIn) Validate() error {
-	if !idPattern.MatchString(in.Template) {
+	if !idPattern().MatchString(in.Template) {
 		return errors.New("template: not a template's id")
 	}
 	return nil

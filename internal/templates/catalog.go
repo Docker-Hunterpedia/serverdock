@@ -12,6 +12,7 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
+	"sync"
 )
 
 // The kinds of a first account (plan 0044, E).
@@ -122,8 +123,12 @@ type Image struct {
 }
 
 var (
-	idPattern     = regexp.MustCompile(`^[a-z][a-z0-9-]{0,29}$`)
-	digestPattern = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	idPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z][a-z0-9-]{0,29}$`)
+	})
+	digestPattern = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	})
 )
 
 const lockFile = "images.lock"
@@ -166,7 +171,7 @@ func readLock(fsys fs.FS) (map[string]string, error) {
 		return nil, errors.New("images.lock: not an [images] table")
 	}
 	for image, digest := range f.Images {
-		if !digestPattern.MatchString(digest) {
+		if !digestPattern().MatchString(digest) {
 			return nil, fmt.Errorf("images.lock: %s: not a digest", image)
 		}
 	}
@@ -206,7 +211,7 @@ func (t *Template) load(project string, vars []compose.VarIn) (*compose.Stack, e
 }
 
 func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, error) {
-	if !idPattern.MatchString(id) {
+	if !idPattern().MatchString(id) {
 		return nil, errors.New("the folder's name is not a template name")
 	}
 	meta, err := fs.ReadFile(fsys, id+"/template.toml")

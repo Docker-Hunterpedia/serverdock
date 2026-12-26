@@ -57,6 +57,10 @@
 		} else field?.focus();
 		return new Promise((r) => (resolve = r));
 	}
+	/** Closes the dialog as if Cancel was chosen (the page navigated away). */
+	export function close() {
+		finish(false);
+	}
 	function finish(ok: boolean) {
 		code = ''; // a used or abandoned code is never kept
 		const r = resolve;

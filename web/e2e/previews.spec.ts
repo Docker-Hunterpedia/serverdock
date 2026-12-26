@@ -418,6 +418,9 @@ test('[mocked previews] the Compose changes in the approval dialog, before the c
 	const dialog = page.getByRole('dialog', { name: 'Approve this commit' });
 	await expect(dialog).toBeVisible();
 	expect(asked).toEqual([]);
+	// The commands are the stranger's with a Compose file, not the project's.
+	await expect(dialog).toContainText('the images and commands of its services, which the Compose file at this commit sets');
+	await expect(dialog).not.toContainText('copied from the project');
 	await dialog.getByText('What changes in the Compose file', { exact: true }).click();
 	const status = dialog.getByRole('status').filter({ hasText: 'not of the commit you are approving' });
 	await expect(status).toContainText('These changes are of commit 9f8e7d6, not of the commit you are approving.');
@@ -518,7 +521,7 @@ test('[mocked previews] a removal asks for a fresh code when the last one is old
 	await page.getByTestId('card-previews').getByRole('button', { name: 'Remove pull request 14' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Remove preview' }).click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(step).toContainText('to remove the preview of pull request 14');
+	await expect(step).toContainText('to remove the preview of shop, pull request 14');
 	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
 	await step.getByRole('button', { name: 'Remove preview' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Removal of the preview' })).toBeVisible();
@@ -606,6 +609,110 @@ test('[mocked previews] a changed login that the proxy lacks is not called open'
 	await mock(page, [preview(19, { state: 'active', addresses: ['pr-19-web-shop.preview.example.com'], login_pending: true, preview: 'shop-pr-19' })], SETTINGS);
 	await goto(page, server);
 	const card = page.getByTestId('card-previews');
-	await expect(card.getByText('A changed login has not reached the proxy yet').filter({ visible: true })).toBeVisible();
+	await expect(card.getByText('A changed login has not reached the proxy yet. Until then the old login applies. If there was none, anyone with the address can open the app.').filter({ visible: true })).toBeVisible();
 	await expect(card).not.toContainText('Open to everyone who knows the address');
+});
+
+// A question, a late answer and the loop after a refusal stay with the project they were about.
+const SHOP = [preview(12, { state: 'waiting', fork: true, needs_approval: true }), preview(14, {})];
+const BETA = [preview(12, { project: 'beta', state: 'waiting', fork: true, needs_approval: true, commit: OLD }), preview(14, { project: 'beta' })];
+
+/** shop's previews, reached so that two steps back in the history is beta's page, without a reload. */
+async function twoProjects(page: Page, server: TestServer, admin: Admin) {
+	seedService(server, { project: 'beta', name: 'web', image: 'nginx:1.27', containerPort: 8080 });
+	await open(page, server, admin);
+	const sent: string[] = [];
+	await page.route('**/api/v1/actions/previews.*', (route) => {
+		const action = new URL(route.request().url()).pathname.split('/').pop()!;
+		const project = route.request().postDataJSON()?.project;
+		if (action === 'previews.list') return route.fulfill(json({ previews: project === 'beta' ? BETA : SHOP }));
+		if (action === 'previews.settings_get') return route.fulfill(json({ ...SETTINGS, project, max_open: project === 'beta' ? 5 : 3 }));
+		sent.push(`${action} ${project}`);
+		return route.fulfill(json(SHOP[0]));
+	});
+	await page.goto(`${server.baseURL}/services`);
+	for (const name of ['beta', 'shop']) {
+		await page.getByRole('link', { name: `Previews of ${name}`, exact: true }).click();
+		await expect(page.getByTestId('card-previews')).toBeVisible();
+		if (name === 'beta') await page.getByRole('link', { name: 'Services', exact: true }).first().click();
+	}
+	return sent;
+}
+async function jump(page: Page) {
+	await page.evaluate(() => history.go(-2));
+	await expect(page.getByRole('heading', { level: 1, name: 'Previews of beta' })).toBeVisible();
+	await expect(page.getByTestId('card-previews')).toBeVisible();
+}
+
+test('[mocked previews] a question about one project does not stay over another', async ({ page, server, admin }) => {
+	const sent = await twoProjects(page, server, admin);
+	const card = page.getByTestId('card-previews');
+	await card.getByRole('button', { name: 'Rebuild pull request 14' }).click();
+	await expect(page.getByRole('dialog', { name: 'Rebuild the preview of shop, pull request 14?' })).toBeVisible();
+	await jump(page);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	await page.evaluate(() => history.go(2));
+	await expect(page.getByRole('heading', { level: 1, name: 'Previews of shop' })).toBeVisible();
+	await card.getByRole('button', { name: 'Approve pull request 12' }).click();
+	await expect(page.getByRole('dialog', { name: 'Approve this commit' })).toContainText('of shop, pull request 12');
+	await jump(page);
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+	expect(sent).toEqual([]);
+});
+
+test('[mocked previews] an approval refused after a change of project asks nothing about the other one', async ({ page, server, admin }) => {
+	await twoProjects(page, server, admin);
+	let answer!: () => void;
+	const held = new Promise<void>((r) => (answer = r));
+	let asked = 0;
+	await page.route('**/api/v1/actions/previews.approve', async (route) => {
+		asked++;
+		await held;
+		await route.fulfill(refuse(409, 'conflict', 'there is a newer commit'));
+	});
+	await page.getByTestId('card-previews').getByRole('button', { name: 'Approve pull request 12' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Approve this commit' });
+	await dialog.getByLabel('Code from your authenticator').fill(nextCode(admin));
+	await dialog.getByRole('button', { name: 'Approve this commit' }).click();
+	await expect.poll(() => asked).toBe(1);
+	await jump(page);
+	const answered = page.waitForResponse('**/api/v1/actions/previews.approve');
+	answer();
+	await answered;
+	// A turn of the page's loop, in which the question would open.
+	await page.getByRole('button', { name: 'Refresh' }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Updated.' })).toBeVisible();
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+
+test('[mocked previews] the settings are inert while they are saved, and a late answer says nothing elsewhere', async ({ page, server, admin }) => {
+	await twoProjects(page, server, admin);
+	let answer!: () => void;
+	let held = new Promise<void>((r) => (answer = r));
+	await page.route('**/api/v1/actions/previews.settings_set', async (route) => {
+		await held;
+		await route.fulfill(json({ ...SETTINGS, max_open: 3 }));
+	});
+	const form = page.getByTestId('card-preview-settings');
+	const max = form.getByLabel('Previews open at once');
+	const inert = () => max.evaluate((el) => el.closest('[inert]') !== null);
+	const save = form.getByRole('button', { name: 'Save settings' });
+	await max.press('Enter');
+	await expect.poll(inert).toBe(true);
+	answer();
+	await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toBeVisible();
+	expect(await inert()).toBe(false);
+	await expect(max).toBeFocused();
+
+	held = new Promise<void>((r) => (answer = r));
+	await save.click();
+	await expect.poll(inert).toBe(true);
+	await jump(page);
+	await expect(max).toHaveValue('5');
+	const answered = page.waitForResponse('**/api/v1/actions/previews.settings_set');
+	answer();
+	await answered;
+	await page.getByTestId('card-previews').hover();
+	await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toHaveCount(0);
+	await expect(max).toHaveValue('5');
 });

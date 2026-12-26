@@ -104,6 +104,11 @@ func TestRestoreRemovesOpenPreviews(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// One that was being removed to be made again would be made after the restore, unasked.
+	if _, err := st.W.Exec(`INSERT INTO previews(base_project, number, state, reason_code, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at)
+		VALUES ('shop', 4, 'removing', 'reopened', 0, 'topic', ?, 'x', 'gitea', 'git.example', 'a/b', 'x', 'x', 'x')`, strings.Repeat("a", 40)); err != nil {
+		t.Fatal(err)
+	}
 	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +119,7 @@ func TestRestoreRemovesOpenPreviews(t *testing.T) {
 	if err := reopen(t, dir).R.QueryRow(`SELECT group_concat(state || ':' || ifnull(reason_code, '-')) FROM (SELECT * FROM previews ORDER BY number)`).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got != "removing:restored,removing:restored,closed:-" {
+	if got != "removing:restored,removing:restored,closed:-,removing:restored" {
 		t.Errorf("previews: %q", got)
 	}
 }
