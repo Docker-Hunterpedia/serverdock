@@ -13,6 +13,7 @@ import (
 type RefusedPushOut struct {
 	At     string `json:"at" doc:"when the newest such push arrived"`
 	Commit string `json:"commit,omitempty" doc:"the commit it named; left out when it named none"`
+	Reason string `json:"reason,omitempty" doc:"held: a restore of the server held the app; moved: a move of the app refused it"`
 }
 
 // NoteRefusedPush records on the app named "<project>/<service>" that a push to it started
@@ -28,7 +29,8 @@ func NoteRefusedPush(ctx context.Context, db *store.Store, ref, commit string, a
 		commit = ""
 	}
 	return db.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE services SET refused_push_at = ?1, refused_push_commit = NULLIF(?2, '')
+		_, err := tx.ExecContext(ctx, `UPDATE services SET refused_push_at = ?1, refused_push_commit = NULLIF(?2, ''),
+			refused_push_reason = CASE WHEN restore_hold = 1 THEN 'held' ELSE 'moved' END
 			WHERE name = ?4 AND project_id = (SELECT id FROM projects WHERE name = ?3) AND (restore_hold = 1 OR EXISTS
 				(SELECT 1 FROM app_moves m WHERE m.from_service_id = services.id AND (m.state = 'switched' OR m.mode = 'move' AND m.state IN ('preparing', 'running', 'returning'))
 					OR m.to_service_id = services.id AND m.mode = 'move' AND m.state IN ('preparing', 'running', 'returning')))`,
@@ -50,8 +52,8 @@ func commitShape(s string) bool {
 	return true
 }
 
-// clearRefusedPush forgets a refused push: a version went live since.
+// clearRefusedPush forgets a refused push: a new version went live since.
 func clearRefusedPush(ctx context.Context, tx *sql.Tx, service int64) error {
-	_, err := tx.ExecContext(ctx, `UPDATE services SET refused_push_at = NULL, refused_push_commit = NULL WHERE id = ? AND refused_push_at IS NOT NULL`, service)
+	_, err := tx.ExecContext(ctx, `UPDATE services SET refused_push_at = NULL, refused_push_commit = NULL, refused_push_reason = NULL WHERE id = ? AND refused_push_at IS NOT NULL`, service)
 	return err
 }

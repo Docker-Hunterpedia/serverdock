@@ -397,11 +397,14 @@ func (rn *run) commitTx(ctx context.Context) error {
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errors.New("the service changed while this deploy was running")
 		}
+		// A redeploy or a rollback puts no pushed version live: the note of a refused push stays.
+		if rn.svc.kind != "redeploy" && rn.svc.kind != deployKindRollback {
+			if err := clearRefusedPush(ctx, tx, rn.svc.id); err != nil {
+				return err
+			}
+		}
 		// A version that goes live ends the hold: for a held app only a signed-in administrator
 		// could queue it (RestoreRefusal).
-		if err := clearRefusedPush(ctx, tx, rn.svc.id); err != nil {
-			return err
-		}
 		if err := endRestoreHold(ctx, tx, rn.svc.id); err != nil {
 			return err
 		}

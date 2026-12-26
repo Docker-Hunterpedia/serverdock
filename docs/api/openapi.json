@@ -25561,6 +25561,10 @@
                   "commit": {
                     "description": "the commit it named; left out when it named none",
                     "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -27247,6 +27251,10 @@
               "commit": {
                 "description": "the commit it named; left out when it named none",
                 "type": "string"
+              },
+              "reason": {
+                "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                "type": "string"
               }
             },
             "required": [
@@ -28388,6 +28396,10 @@
                     },
                     "commit": {
                       "description": "the commit it named; left out when it named none",
+                      "type": "string"
+                    },
+                    "reason": {
+                      "description": "held: a restore of the server held the app; moved: a move of the app refused it",
                       "type": "string"
                     }
                   },
@@ -29958,6 +29970,10 @@
                   "commit": {
                     "description": "the commit it named; left out when it named none",
                     "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -31466,6 +31482,10 @@
                   "commit": {
                     "description": "the commit it named; left out when it named none",
                     "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -32888,6 +32908,10 @@
                   "commit": {
                     "description": "the commit it named; left out when it named none",
                     "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -34175,6 +34199,10 @@
                   },
                   "commit": {
                     "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
                     "type": "string"
                   }
                 },
@@ -35704,6 +35732,10 @@
                   "commit": {
                     "description": "the commit it named; left out when it named none",
                     "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -36949,6 +36981,10 @@
                   },
                   "commit": {
                     "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
                     "type": "string"
                   }
                 },
@@ -38336,6 +38372,10 @@
                   "commit": {
                     "description": "the commit it named; left out when it named none",
                     "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -39639,6 +39679,10 @@
                   "commit": {
                     "description": "the commit it named; left out when it named none",
                     "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -40878,6 +40922,10 @@
                   },
                   "commit": {
                     "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
                     "type": "string"
                   }
                 },
@@ -42127,6 +42175,10 @@
                   },
                   "commit": {
                     "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
                     "type": "string"
                   }
                 },
@@ -43396,6 +43448,10 @@
                   },
                   "commit": {
                     "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
                     "type": "string"
                   }
                 },
@@ -44789,6 +44845,10 @@
                   },
                   "commit": {
                     "description": "the commit it named; left out when it named none",
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "held: a restore of the server held the app; moved: a move of the app refused it",
                     "type": "string"
                   }
                 },

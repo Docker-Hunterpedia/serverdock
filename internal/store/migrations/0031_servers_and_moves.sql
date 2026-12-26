@@ -63,9 +63,11 @@ END;
 ALTER TABLE services ADD COLUMN restore_hold INTEGER NOT NULL DEFAULT 0 CHECK (restore_hold IN (0, 1));
 
 -- A push that started nothing because a restore held the app or a move refused it: when, and
--- the commit it named, if it named one. Cleared when a version goes live.
+-- the commit it named, if it named one, and which of the two it was. Cleared when a deploy
+-- other than a redeploy or a rollback goes live.
 ALTER TABLE services ADD COLUMN refused_push_at TEXT;
 ALTER TABLE services ADD COLUMN refused_push_commit TEXT CHECK (refused_push_commit IS NULL OR length(refused_push_commit) <= 64);
+ALTER TABLE services ADD COLUMN refused_push_reason TEXT CHECK (refused_push_reason IN ('held', 'moved'));
 
 -- The internal CA. The root's key is never stored: it signs one issuer and is thrown away.
 -- issuer_key: secretbox AppColumns, AAD "internal_ca/<id>/issuer_key". A new row is written as

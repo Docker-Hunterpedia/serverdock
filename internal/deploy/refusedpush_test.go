@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
 // A refused push is recorded where a restore or a move is why, with the commit it named.
@@ -34,7 +35,7 @@ func TestNoteRefusedPush(t *testing.T) {
 		t.Fatalf("an app that may run: %+v", got)
 	}
 	mustExec(t, c.st, `UPDATE services SET restore_hold = 1 WHERE id = ?`, c.svc)
-	if got := note(sha); got == nil || got.Commit != sha || !strings.HasPrefix(got.At, "2026-12-26T14:02:00") {
+	if got := note(sha); got == nil || got.Commit != sha || got.Reason != "held" || !strings.HasPrefix(got.At, "2026-12-26T14:02:00") {
 		t.Fatalf("held: %+v", got)
 	}
 	for _, bad := range []string{"", "main", "<script>alert(1)</script>", strings.Repeat("a", 65)} {
@@ -46,7 +47,7 @@ func TestNoteRefusedPush(t *testing.T) {
 	moveRow(t, c.st, c.svc, nil, "preparing")
 	for state, want := range map[string]bool{"preparing": true, "running": true, "returning": true, "switched": true, "done": false, "failed": false} {
 		mustExec(t, c.st, `UPDATE app_moves SET state = ?`, state)
-		if got := note(sha); (got != nil) != want {
+		if got := note(sha); (got != nil) != want || want && got.Reason != "moved" {
 			t.Errorf("the old app of a %s move: %+v", state, got)
 		}
 	}
@@ -156,7 +157,7 @@ func TestAMovedAppOffersNoRollback(t *testing.T) {
 	}
 }
 
-// A push by a git host's webhook does not build a held app, or one that was moved.
+// A push by a git host's webhook does not build a held app.
 func TestAWebhookPushIsRefusedWhileHeld(t *testing.T) {
 	b := newBuildRig(t)
 	b.createGit("web", nil)
@@ -184,5 +185,32 @@ func TestConfirmingARestoredAppResyncsIt(t *testing.T) {
 	}
 	if len(asked) != 1 || asked[0] != id {
 		t.Fatalf("resynced: %v", asked)
+	}
+}
+
+// A redeploy or a rollback ends the hold but puts no pushed version live: the note stays.
+func TestARedeployKeepsTheNoteOfARefusedPush(t *testing.T) {
+	for _, kind := range []string{"redeploy", deployKindRollback} {
+		t.Run(kind, func(t *testing.T) {
+			g := newRRig(t)
+			g.start(false)
+			first, job := g.deploy(g.svc)
+			g.wait(job)
+			mustExec(t, g.st, `UPDATE services SET restore_hold = 1, refused_push_at = 'x', refused_push_commit = 'abcdef0', refused_push_reason = 'held' WHERE id = ?`, g.svc)
+			s := baseSnap()
+			raw, err := s.Marshal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := g.sched.EnqueueDeploy(context.Background(), jobs.NewDeploy{ServiceID: g.svc, Kind: kind, SourceDeployID: first, Snapshot: raw,
+				Settings: s.Settings(), Actor: jobs.ActorOf(actions.TokenActor("1", actions.RoleAdmin, actions.ScopeWrite))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.wait(out.JobID)
+			if got := text(t, g.st, `SELECT restore_hold || '/' || ifnull(refused_push_commit, '-') || '/' || ifnull((SELECT status FROM deploys WHERE job_id = ?), '-') FROM services WHERE id = ?`, out.JobID, g.svc); got != "0/abcdef0/succeeded" {
+				t.Fatal(got)
+			}
+		})
 	}
 }

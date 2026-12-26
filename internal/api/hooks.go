@@ -109,7 +109,8 @@ func (s *Server) hookHandler(github bool) http.Handler {
 			hr := hookResult{Service: c.Target}
 			if err != nil && !errors.Is(err, audit.ErrAuditOutcome) { // that one ran; only its audit row is missing
 				hr.Error = webhookErrorText(err)
-				if s.cfg.RefusedPush != nil {
+				// A pull request's call is aimed at a project: there is no app to note it on.
+				if s.cfg.RefusedPush != nil && c.Action != webhook.PullAction {
 					var in struct {
 						Commit string `json:"commit"`
 					}

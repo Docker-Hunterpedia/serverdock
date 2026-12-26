@@ -13465,6 +13465,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -14028,6 +14030,8 @@ export interface components {
                 at: string;
                 /** @description the commit it named; left out when it named none */
                 commit?: string;
+                /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                reason?: string;
             } | null;
             /** @description the saved copies of the web process; left out when it is 1 */
             replicas?: number;
@@ -14418,6 +14422,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -14942,6 +14948,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -15456,6 +15464,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -15935,6 +15945,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -16375,6 +16387,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -16884,6 +16898,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -17308,6 +17324,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -17775,6 +17793,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -18223,6 +18243,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -18645,6 +18667,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -19069,6 +19093,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -19501,6 +19527,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
@@ -19966,6 +19994,8 @@ export interface components {
                     at: string;
                     /** @description the commit it named; left out when it named none */
                     commit?: string;
+                    /** @description held: a restore of the server held the app; moved: a move of the app refused it */
+                    reason?: string;
                 } | null;
                 /** @description the saved copies of the web process; left out when it is 1 */
                 replicas?: number;
