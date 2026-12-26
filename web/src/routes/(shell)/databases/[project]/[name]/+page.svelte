@@ -10,6 +10,7 @@
 	import Alerts from '../../../../../lib/Alerts.svelte';
 	import Badge from '../../../../../lib/Badge.svelte';
 	import Card from '../../../../../lib/Card.svelte';
+	import { screen } from '../../../../../lib/screen.svelte';
 	import EnvironmentSwitcher from '../../../../../lib/EnvironmentSwitcher.svelte';
 	import Field from '../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../lib/FormDialog.svelte';
@@ -270,14 +271,14 @@
 	<title>{ref} · Databases · ServerDock</title>
 </svelte:head>
 
-<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/databases">Databases</a></li><li aria-current="page">{ref}</li></ol></nav>
+<nav aria-label="Breadcrumb"><ol class="crumbs onbar"><li><a href="/databases">Databases</a></li><li aria-current="page">{ref}</li></ol></nav>
 
 <div class="head">
 	<div>
 		<PageHeading>{ref}</PageHeading>
 		<div class="subline">
 			{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a>{#if may && !db.on_another_server && ['postgres', 'mysql', 'redis'].includes(db.engine)}{' '}· <a href="/databases/{ref}/data">Data</a>{/if} · times are UTC</p>{/if}
-			{#if db && environment && !preview}<EnvironmentSwitcher project={page.params.project ?? ''} app={page.params.name ?? ''} current={environment} database />{/if}
+			{#if !screen.wide && db && environment && !preview}<EnvironmentSwitcher project={page.params.project ?? ''} app={page.params.name ?? ''} current={environment} database />{/if}
 		</div>
 	</div>
 	<div class="actions">
@@ -301,7 +302,7 @@
 	<p class="banner" role="note"><StatusIcon name="error" /> A restore did not finish, so the database may be partly restored. Restore again, or restore the backup taken just before it.</p>
 {/if}
 
-<div class="stack">
+<div class="duo">
 	{#if db}
 		<Card id="connect" title="Connect">
 			<dl class="kv">
@@ -372,7 +373,7 @@
 		{:else if preview}
 			<p class="hint">A preview's database is not backed up.</p>
 		{:else}
-		<form onsubmit={saveSchedule} novalidate data-hold={busy}>
+		<form class="fcols" onsubmit={saveSchedule} novalidate data-hold={busy}>
 			<fieldset class="when">
 				<legend>When to back up</legend>
 				{#each PRESETS as p (p.id)}
@@ -397,7 +398,7 @@
 		{/if}
 	</Card>
 
-	<Card id="backups" title="Backups">
+	<Card id="backups" title="Backups" wide>
 		{#if list}
 			{@const t = list.restore_test}
 			<p class="tested"><StatusIcon name={t?.state === 'failed' ? 'error' : t?.state === 'passed' ? 'ok' : 'info'} /> <span>{testWords(t, loadedAt)}</span></p>

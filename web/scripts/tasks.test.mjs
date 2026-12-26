@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { argvOf, cronOf, lineOf, runMark, scheduleText, took, whenOf } from '../src/lib/tasks.ts';
-import { applyImport, looksSecret, parseDotenv, planImport } from '../src/lib/dotenv.ts';
+import { looksSecret, parseDotenv, planImport } from '../src/lib/dotenv.ts';
+import { checkRows, varsFor } from '../src/lib/env.ts';
+import { KEPT, lineErrors, paint, putImport, rowsFromText, textFrom } from '../src/lib/envtext.ts';
 
 test('a command line and its argv are each other’s inverse', () => {
 	for (const argv of [['/bin/sh', '-c', 'cd /app && npm run migrate'], ['node', 'a b.js', '--name=x'], ['echo', '', "it's", '"q"', 'back\\slash'], ['/bin/sh', '-c'], ['/bin/sh', 'x.sh']]) {
@@ -47,16 +49,42 @@ test('.env: a problem names its line and never repeats a value', () => {
 	assert.ok(!JSON.stringify(problems).includes('hunter2'));
 });
 
+const row = (name, over = {}) => ({ key: 1, name, saved: true, wasSecret: false, secret: false, replacing: false, value: 'v', ...over });
+const secretRow = (name) => row(name, { wasSecret: true, secret: true, value: '' });
+
+test('the variables as text: every value is read back as it was', () => {
+	const values = ['', 'plain', ' spaces ', 'a #b', '#x', '"q"', "it's", "'", 'a\nb', "a'\nb\\n\"$HOME", 'a\r\nb', '\\', 'x\u2028y', 'postgres://u:p@h/db?x=1'];
+	const rows = values.map((value, i) => row(`V${i}`, { value }));
+	const { rows: out, problems } = rowsFromText(textFrom(rows), rows, {});
+	assert.deepEqual(problems, []);
+	assert.deepEqual(out.map((r) => r.value), values);
+});
+
+test('the variables as text: a saved secret is kept, replaced, or refused when half of it is changed', () => {
+	const saved = [secretRow('TOKEN'), row('PLAIN')];
+	const text = textFrom(saved);
+	assert.equal(text, `TOKEN=${KEPT}\nPLAIN=v`);
+	assert.deepEqual(varsFor(rowsFromText(text, saved, {}).rows), [{ name: 'TOKEN', secret: true, keep: true }, { name: 'PLAIN', secret: false, value: 'v' }]);
+	const typed = rowsFromText('TOKEN=longer-than-8\nPLAIN=v', saved, {});
+	assert.deepEqual(varsFor(typed.rows)[0], { name: 'TOKEN', secret: true, value: 'longer-than-8' });
+	assert.deepEqual(rowsFromText(`TOKEN=${KEPT}x`, saved, {}).problems.map((p) => p.line), [1]);
+	assert.deepEqual(rowsFromText(`\nOTHER=${KEPT}`, saved, {}).problems.map((p) => p.line), [2], 'a renamed secret has no value to keep');
+	// Not a secret any more: the value has to be typed, so checkRows refuses it and nothing is sent as dots.
+	const plain = rowsFromText(text, saved, { TOKEN: false });
+	assert.equal(lineErrors(plain, checkRows(plain.rows))[0].line, 1);
+	assert.ok(!JSON.stringify(varsFor(plain.rows)).includes('•'));
+	assert.deepEqual(rowsFromText('A=1\nA=2', [], {}).problems.map((p) => p.line), [2]);
+	assert.deepEqual(rowsFromText('A=1\nAPI_TOKEN=abcdefgh', [], { A: true }).rows.map((r) => r.secret), [true, true]);
+});
+
 test('the import changes and adds, and never removes', () => {
-	const row = (name, over = {}) => ({ key: name, name, saved: true, wasSecret: false, secret: false, replacing: false, value: 'v', ...over });
-	const rows = [row('KEEP'), row('SAME'), row('CHANGE'), row('PASSWORD', { wasSecret: true, secret: true, value: '' })];
-	const items = planImport(rows, parseDotenv('SAME=v\nCHANGE=w\nPASSWORD=longer-than-8\nAPI_TOKEN=abcdefgh\nPIN_KEY=123').vars);
-	assert.deepEqual(items.map((i) => i.what), ['same', 'changed', 'secret', 'new', 'new']);
-	const out = applyImport(rows, items);
-	assert.deepEqual(out.map((r) => r.name), ['KEEP', 'SAME', 'CHANGE', 'PASSWORD', 'API_TOKEN', 'PIN_KEY']);
-	assert.equal(out[2].value, 'w');
-	assert.deepEqual([out[3].replacing, out[3].secret, out[3].value], [true, true, 'longer-than-8']);
-	assert.deepEqual([out[4].secret, out[5].secret, out[4].saved], [true, false, false]);
-	assert.equal(rows[2].value, 'v', 'the rows given are not changed');
+	const rows = [row('KEEP'), row('SAME'), row('KEYFILE', { value: 'a\nb' }), row('CHANGE'), secretRow('PASSWORD')];
+	const items = planImport(rows, parseDotenv('SAME=v\nCHANGE=w\nKEYFILE=one\nPASSWORD=longer-than-8\nAPI_TOKEN=abcdefgh').vars);
+	assert.deepEqual(items.map((i) => i.what), ['same', 'changed', 'changed', 'secret', 'new']);
+	assert.equal(putImport(`# mine\n${textFrom(rows)}`, items), '# mine\nKEEP=v\nSAME=v\nKEYFILE=one\nCHANGE=w\nPASSWORD=longer-than-8\nAPI_TOKEN=abcdefgh');
 	assert.ok(!looksSecret('LOG_LEVEL', 'information'));
+});
+
+test('hidden values are drawn as dots, names are not', () => {
+	assert.deepEqual(paint("A=xy\nK='1\n2'\n# c", true).map((l) => l.map((p) => p.text).join('')), ['A=••', 'K=••', '••', '# c']);
 });

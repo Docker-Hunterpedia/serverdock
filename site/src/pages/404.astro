@@ -3,12 +3,15 @@ import Base from '../layouts/Base.astro';
 ---
 
 <Base title="Page not found" description="This page does not exist." path="/404.html" noindex>
-	<div class="notfound">
-		<h1>Page not found</h1>
-		<p class="lead">This page does not exist, or it has moved.</p>
-		<div class="cta">
-			<a class="btn btn-primary" href="/">Home</a>
-			<a class="btn btn-secondary" href="/docs/">Docs</a>
+	<div class="sec hero">
+		<div class="wrap notfound">
+			<p class="kicker">404</p>
+			<h1>Page not found</h1>
+			<p class="lead">This page does not exist, or it has moved.</p>
+			<div class="actions">
+				<a class="btn btn--primary" href="/">Home</a>
+				<a class="btn" href="/docs/">Docs</a>
+			</div>
 		</div>
 	</div>
 </Base>

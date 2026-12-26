@@ -44,6 +44,7 @@
 </svelte:head>
 <div class="head">
 	<div>
+		<p class="eyebrow">ServerDock</p>
 		<PageHeading>Settings</PageHeading>
 		<p class="sub" role="status">{!admin ? 'Your account. The settings of the panel and the server need an administrator.' : loading ? 'Reading the status…' : failed ? 'The status could not be read. The cards still open.' : 'Everything about this panel, its server and your account'}</p>
 	</div>

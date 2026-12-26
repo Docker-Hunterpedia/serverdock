@@ -12,8 +12,7 @@
     "types": "openapi-typescript ../docs/api/openapi.json -o src/lib/api-types.ts",
     "size": "node scripts/size-check.mjs",
     "e2e": "playwright test",
-    "check:e2e": "tsc --noEmit -p tsconfig.e2e.json",
-    "screens": "playwright test -c playwright.screens.config.ts"
+    "check:e2e": "tsc --noEmit -p tsconfig.e2e.json"
   },
   "dependencies": {
     "@sveltejs/kit": "3.5.1",

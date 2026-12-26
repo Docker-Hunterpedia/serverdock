@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"io/fs"
-	"slices"
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -112,12 +111,11 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ClaimIn) (ClaimedO
 	if account != "unclaimed" {
 		return out, actions.Conflict("%s has no first account to claim", in.Project)
 	}
-	all, err := Catalog(d.Files)
+	t, err := lookup(d.Files, id)
 	if err != nil {
 		return out, err
 	}
-	i := slices.IndexFunc(all, func(t *Template) bool { return t.ID == id })
-	if i < 0 {
+	if t == nil {
 		// What the claim would change is not known any more: say so, and let the person go on.
 		var closed bool
 		if err := d.DB.R.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.maintenance = 1)`, in.Project).Scan(&closed); err != nil {
@@ -132,7 +130,6 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ClaimIn) (ClaimedO
 		out.Notice = "This ServerDock no longer has the template: check yourself that sign-up is closed before you remove the login."
 		return out, nil
 	}
-	t := all[i]
 	if t.FirstAccount.Recipe != "" {
 		// There is nothing to confirm: this is "try again".
 		if err := d.secure(ctx, in.Project, t); err != nil {

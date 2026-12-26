@@ -4,9 +4,12 @@ import type { components } from './api-types';
 type Schemas = components['schemas'];
 
 export type Catalog = Schemas['TemplatesListOutput'];
-export type Template = NonNullable<Catalog['templates'][number]>;
+/** A template as the list has it. */
+export type Entry = NonNullable<Catalog['templates'][number]>;
+/** The whole of one template, from templates.get. */
+export type Template = Schemas['TemplatesGetOutput'];
 /** The API's list type allows null entries, which the server never sends. */
-export const entries = (c: Catalog | undefined) => (c?.templates ?? []).filter((t): t is Template => t !== null);
+export const entries = (c: Catalog | undefined) => (c?.templates ?? []).filter((t): t is Entry => t !== null);
 export type InstallInput = Schemas['TemplatesInstallInput'];
 export type InstallOutput = Schemas['TemplatesInstallOutput'];
 export type TemplateStatus = Schemas['TemplatesStatusOutput'];

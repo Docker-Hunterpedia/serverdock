@@ -5,6 +5,12 @@ Google common crawler IP ranges (internal/netdata/search.bin)
 (https://creativecommons.org/licenses/by/4.0/). Changed: sorted, merged and stored as binary
 ranges. Source and date: internal/netdata/sources.txt.
 
+Dokploy/templates, the community templates and their pictures (templates/community.zip) (MIT)
+Copyright (c) 2024 Dokploy and Carlos Ortiz
+From https://github.com/Dokploy/templates, commit 9e71cec. Changed: rewritten into ServerDock's
+format by internal/templates/importer. The MIT permission notice is the one printed below. The
+names and logos of the apps belong to their owners.
+
 BurntSushi/toml, the TOML reader linked into the serverdock binary (MIT)
 Copyright (c) 2013 TOML authors
 

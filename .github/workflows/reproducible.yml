@@ -1,7 +1,7 @@
 # Reproducibility check (plan 0009 D21 item 6). Builds both release binaries twice in the pinned image
 # (build/release.Dockerfile, through the same `make release-build` that the release and the maintainer use)
-# and compares them byte for byte. Weekly, and when a build input changes. Nothing is published, nothing is
-# signed, no secret is used. A difference means the release build is not reproducible and a release must
+# and compares them byte for byte. It runs weekly, after a merge to main that changes a build input, and by
+# hand; not on pull requests. Nothing is published, nothing is signed, no secret is used. A difference means the release build is not reproducible and a release must
 # not go out until it is fixed (RELEASING.md).
 name: reproducible
 on:
@@ -20,21 +20,13 @@ on:
       - "web/.nvmrc"
       - "web/vite.config.ts"
       - ".github/workflows/reproducible.yml"
-  # On a pull request only the files that define the build image and the build script (and this file) start
-  # it: it is the most expensive workflow here. A change to the other inputs is checked after it merges
-  # (the push trigger above) and by the weekly run.
-  pull_request:
-    paths:
-      - "build/release.Dockerfile"
-      - "build/release-inner.sh"
-      - ".github/workflows/reproducible.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: reproducible-${{ github.event.pull_request.number || github.ref }}
+  group: reproducible-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

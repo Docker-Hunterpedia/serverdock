@@ -126,8 +126,7 @@
 		border: 1px dashed var(--faint);
 		border-radius: 0.75rem;
 		padding: 1rem 1.125rem;
-		background: var(--soft);
-		max-width: 44rem;
+		background: var(--surface-soft);
 	}
 	.strip {
 		display: flex;
@@ -145,7 +144,7 @@
 	.tag {
 		padding: 0 0.375rem;
 		font-size: 0.75rem;
-		border: 1px solid var(--line2);
+		border: 1px solid var(--line-2);
 		border-radius: 0.25rem;
 	}
 	.nowrap {

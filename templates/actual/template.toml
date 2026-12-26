@@ -1,6 +1,7 @@
 name     = "Actual"
 version  = "1"
 summary  = "A budget you keep yourself"
+category = "Productivity"
 homepage = "https://actualbudget.org"
 source   = "https://github.com/actualbudget/actual"
 licence  = "MIT"

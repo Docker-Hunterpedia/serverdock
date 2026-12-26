@@ -175,8 +175,8 @@ type EnvRevealOut struct {
 
 // ---- registration ----
 
-// RegisterEnvActions registers services.env_get, services.env_set and
-// services.env_reveal. It is NOT called by the server yet (step 7 does it). It
+// RegisterEnvActions registers services.env_get, services.env_set,
+// services.env_reveal and projects.links. It is NOT called by the server yet (step 7 does it). It
 // panics on a missing database.
 func RegisterEnvActions(r *actions.Registry, deps EnvDeps) {
 	if deps.DB == nil {
@@ -193,6 +193,14 @@ func RegisterEnvActions(r *actions.Registry, deps EnvDeps) {
 		Name: "services.env_get", Summary: "A service's environment variables: names, whether each is a secret, and the values of plain variables. Secret values and their lengths are never returned.",
 		Risk: actions.RiskRead, Scope: actions.ScopeWrite,
 		Execute: func(ctx context.Context, _ actions.Call, in ServiceRefIn) (EnvGetOut, error) { return e.get(ctx, in) },
+	})
+	// The same power as env_get: it says something about secret values.
+	actions.Register(r, actions.Def[ProjectLinksIn, ProjectLinksOut]{
+		Name: "projects.links", Summary: "Which services of a project use which others: the names of the variables whose value has another service of the project as a host. No value is returned.",
+		Risk: actions.RiskRead, Scope: actions.ScopeWrite,
+		Execute: func(ctx context.Context, _ actions.Call, in ProjectLinksIn) (ProjectLinksOut, error) {
+			return e.links(ctx, in)
+		},
 	})
 	actions.Register(r, actions.Def[EnvSetIn, EnvSetOut]{
 		Name: "services.env_set", Summary: "Replace a service's environment variables (the complete list). The change applies at the next deploy.",

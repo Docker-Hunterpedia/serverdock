@@ -1,0 +1,59 @@
+---
+import Base from '../../layouts/Base.astro';
+import PageHead from '../../components/PageHead.astro';
+import AppCard from '../../components/AppCard.astro';
+import Shot from '../../components/Shot.astro';
+import { byCategory, ownCount, templates } from '../../lib/templates';
+import { REPO } from '../../config';
+
+const all = templates();
+const own = ownCount();
+const others = all.length - own;
+const groups = byCategory();
+---
+
+<Base title="Templates" description={`The ${all.length} app templates of ServerDock's next release, by category.`} path="/templates/">
+	<PageHead kicker="Templates" title={`${all.length} ready apps.`} next>
+		<p class="lead">Choose one, name a project, and ServerDock sets up its services, database and passwords. {own} are written in this repository with pinned images.{others > 0 && ` ${others} come from a public collection and are not tested by ServerDock.`}</p>
+	</PageHead>
+	<section class="sec sec--tight">
+		<div class="wrap">
+			<div class="find" hidden>
+				<label for="find">Search templates</label>
+				<input id="find" type="search" autocomplete="off" placeholder={`Search ${all.length} templates`} />
+				<p id="found" role="status"></p>
+			</div>
+			<nav aria-label="Template categories">
+				<ul class="chips" role="list">
+					{groups.map((g) => <li><a href={`#${g.slug}`}>{g.name} <span>{g.items.length}</span></a></li>)}
+				</ul>
+			</nav>
+			{groups.map((g) => (
+				<section class="cat" aria-labelledby={g.slug}>
+					<h2 id={g.slug}>{g.name}</h2>
+					<ul class="apps" role="list">
+						{g.items.map((app) => <AppCard app={app} />)}
+					</ul>
+				</section>
+			))}
+		</div>
+	</section>
+	<section class="sec" aria-labelledby="how">
+		<div class="wrap two">
+			<div>
+				<div class="head">
+					<h2 id="how">What a template<br />can and cannot do.</h2>
+					<p>A template is a Compose file and a short description inside ServerDock. Nothing is fetched from another catalogue, and it can do nothing a pasted Compose file cannot.</p>
+				</div>
+				<ul class="list" role="list">
+					<li><p><b>First account.</b> <span>Where the first visitor makes the account, ServerDock puts a site login in front until you have made yours.</span></p></li>
+					<li><p><b>Imported templates.</b> <span>Their images are not pinned and nobody has checked their first accounts or default passwords, so each starts behind a site login.</span></p></li>
+					<li><p><b>Memory.</b> <span>Plan it before you choose. WordPress with MySQL used about 520 MB in our test, half of a 1 GB server.</span></p></li>
+					<li><p><b>Logos and names</b> <span>belong to their projects and are shown to say which app a card installs.</span></p></li>
+				</ul>
+				<a class="more" href={`${REPO}/blob/main/docs/guides/templates.md`}>The templates guide<span class="ext" aria-hidden="true"></span></a>
+			</div>
+			<Shot id="templates" />
+		</div>
+	</section>
+</Base>

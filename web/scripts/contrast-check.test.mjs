@@ -19,11 +19,11 @@ test('the real app.css and components pass every check', () => {
 
 test('the dark and increased-contrast token sets are read, not just the light one', () => {
 	const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
-	assert.equal(tokens(css).bg, '#fafafa');
-	assert.equal(tokens(css, { dark: true }).bg, '#0a0a0b');
+	assert.equal(tokens(css).bg, '#ffffff');
+	assert.equal(tokens(css, { dark: true }).bg, '#000000');
 	assert.equal(tokens(css, { more: true }).text, '#000000');
 	assert.equal(tokens(css, { dark: true, more: true }).text, '#ffffff');
-	assert.equal(tokens(css, { dark: true, more: true }).bg, '#0a0a0b'); // inherited from the dark block
+	assert.equal(tokens(css, { dark: true, more: true }).bg, '#000000'); // inherited from the dark block
 });
 
 test('a deliberately bad pair in a fixture fails', () => {
@@ -64,7 +64,7 @@ test('the forced-dark attribute block carries the same tokens as the dark media 
 
 test('a bad token in the forced-dark block fails the contrast check', () => {
 	const css = readFileSync(new URL('../src/app.css', import.meta.url), 'utf8');
-	const bad = css.replace("\t--ok: #4ade80;\n}\n:root[data-theme='light']", "\t--ok: #4ade80;\n\t--faint: #1c1c1c;\n}\n:root[data-theme='light']");
+	const bad = css.replace("\n}\n:root[data-theme='light']", "\n\t--faint: #1c1c1c;\n}\n:root[data-theme='light']");
 	assert.notEqual(bad, css);
 	assert.ok(checkTokens(bad).some((f) => f.startsWith('dark:') && f.includes('faint')), 'a bad forced-dark token was not caught');
 });

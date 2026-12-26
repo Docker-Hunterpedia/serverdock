@@ -75,8 +75,8 @@ check "web/dist is embedded by Go" true true web/dist/index.html
 check "node version is read by the image test" true true web/.nvmrc
 check "web package.json is read by the image test" true true web/package.json
 check "web vite config is read by the image test" true true web/vite.config.ts
-check "committed screenshots" false true site/public/screens/x.webp
-check "screenshot script" false true site/scripts/screens.mjs
+check "committed screenshots" false false site/public/screens/x.webp
+check "screenshot script" false false site/scripts/screens-local.mjs
 check "other site script" false false site/scripts/gates.mjs
 check "docsx is not docs" true true docsx/a
 check "PR template" false false .github/pull_request_template.md

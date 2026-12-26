@@ -8,9 +8,10 @@
 :root {
 	color-scheme: light dark;
 
-	--bg: #fafafa; /* the page */
+	--bg: #ffffff; /* the page */
 	--surface: #ffffff; /* cards, fields, dialogs */
-	--surface-soft: #f4f4f5; /* sidebar, notes, collapsed cards */
+	--surface-soft: #f7f7f8; /* notes, chips, collapsed cards */
+	--logo: #fafafa; /* behind an app's logo: light in every theme, because most logos are drawn for it */
 	--surface-2: #ececee; /* hover and current navigation item */
 	--line: #e4e4e7; /* decorative card and row borders: never carries meaning alone */
 	--line-2: #d9d9de; /* decorative table header rule */
@@ -28,6 +29,8 @@
 	--amber: #a15c00; /* warning and high: icon and border only, never text (4.4:1 on surface-2) */
 	--info: #1d4ed8; /* info: icon only */
 	--ok: #137333; /* ok: icon only */
+	--code-name: #1d4ed8; /* a variable's name and value in the editor */
+	--code-value: #137333;
 	--danger: var(--red); /* errors are red text, a 2 px border and a word, never colour alone */
 	--code-bg: #0e141b; /* the dark block of .codeblock, in every theme */
 	--code-text: #e8ecf1;
@@ -52,19 +55,20 @@
    tokens appear twice because a media query and an attribute cannot share one rule. */
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme='light']) {
-		--bg: #0a0a0b;
-		--surface: #0f0f11;
-		--surface-soft: #161618;
-		--surface-2: #242427;
+		--bg: #000000;
+		--surface: #0a0a0b;
+		--surface-soft: #121214;
+		--logo: #fafafa;
+		--surface-2: #212124;
 		--line: #242428;
 		--line-2: #303036;
 		--field: #6e6e77;
 		--text: #fafafa;
 		--muted: #a1a1aa;
 		--faint: #92929c;
-		--accent: #e8e8ea;
-		--on-accent: #18181b;
-		--accent-border: #e8e8ea;
+		--accent: #fafafa;
+		--on-accent: #09090b;
+		--accent-border: #fafafa;
 		--accent-mark: #c8f36a;
 		--focus: #c8f36a;
 		--code-bg: #050506;
@@ -73,22 +77,25 @@
 		--amber: #f5b83d;
 		--info: #8ab4f8;
 		--ok: #4ade80;
+		--code-name: #8ab4f8;
+		--code-value: #86dfa0;
 	}
 }
 :root[data-theme='dark'] {
-	--bg: #0a0a0b;
-	--surface: #0f0f11;
-	--surface-soft: #161618;
-	--surface-2: #242427;
+	--bg: #000000;
+	--surface: #0a0a0b;
+	--surface-soft: #121214;
+	--logo: #fafafa;
+	--surface-2: #212124;
 	--line: #242428;
 	--line-2: #303036;
 	--field: #6e6e77;
 	--text: #fafafa;
 	--muted: #a1a1aa;
 	--faint: #92929c;
-	--accent: #e8e8ea;
-	--on-accent: #18181b;
-	--accent-border: #e8e8ea;
+	--accent: #fafafa;
+	--on-accent: #09090b;
+	--accent-border: #fafafa;
 	--accent-mark: #c8f36a;
 	--focus: #c8f36a;
 	--code-bg: #050506;
@@ -97,6 +104,8 @@
 	--amber: #f5b83d;
 	--info: #8ab4f8;
 	--ok: #4ade80;
+	--code-name: #8ab4f8;
+	--code-value: #86dfa0;
 }
 :root[data-theme='light'] {
 	color-scheme: light;
@@ -122,6 +131,8 @@
 		--amber: #7a4500;
 		--info: #1e3a8a;
 		--ok: #0b5a26;
+		--code-name: #1e3a8a;
+		--code-value: #0b5a26;
 		--focus-width: 4px;
 	}
 	@media (prefers-color-scheme: dark) {
@@ -141,6 +152,8 @@
 			--amber: #ffd27a;
 			--info: #b4d0ff;
 			--ok: #86efac;
+			--code-name: #b4d0ff;
+			--code-value: #a7f3c0;
 		}
 	}
 	:root[data-theme='dark'] {
@@ -159,6 +172,8 @@
 		--amber: #ffd27a;
 		--info: #b4d0ff;
 		--ok: #86efac;
+		--code-name: #b4d0ff;
+		--code-value: #a7f3c0;
 	}
 }
 
@@ -169,6 +184,7 @@
 		--bg: Canvas;
 		--surface: Canvas;
 		--surface-soft: Canvas;
+		--logo: Canvas;
 		--surface-2: Canvas;
 		--line: CanvasText;
 		--line-2: CanvasText;
@@ -186,6 +202,8 @@
 		--amber: CanvasText;
 		--info: CanvasText;
 		--ok: CanvasText;
+		--code-name: CanvasText;
+		--code-value: CanvasText;
 		--code-bg: Canvas;
 		--code-text: CanvasText;
 	}
@@ -268,10 +286,10 @@ table a:hover,
 }
 
 h1 {
-	font-size: 1.5rem;
-	font-weight: 650;
-	letter-spacing: -0.02em;
-	line-height: 1.25;
+	font-size: 1.875rem;
+	font-weight: 600;
+	letter-spacing: -0.035em;
+	line-height: 1.2;
 	margin: 0 0 1rem;
 	overflow-wrap: break-word; /* a long name that has no space wraps only when it would overflow */
 }
@@ -571,7 +589,8 @@ button:disabled:hover {
 	margin-bottom: 0.25rem;
 }
 .field input:not([type='checkbox'], [type='radio'], [type='file']),
-.field select {
+.field select,
+.field textarea {
 	display: block;
 	width: 100%;
 	min-height: var(--target);
@@ -896,6 +915,24 @@ h2[tabindex='-1']:focus {
 .head .actions {
 	gap: 0.5rem;
 }
+/* A phone: the buttons of a page share one row under its heading, each as wide as there is room. */
+@media (max-width: 56.24rem) {
+	.head .actions {
+		flex-basis: 100%;
+	}
+	.head .actions > :not(:only-child, .more-menu) {
+		flex: 1 1 auto;
+	}
+	.strip {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.25rem), 1fr));
+	}
+	.strip > * {
+		padding: 0.875rem min(1rem, 4vw);
+	}
+	h1 {
+		font-size: 1.625rem;
+	}
+}
 /* A long name with no space wraps inside the heading's column instead of widening the page. */
 .head > div:not(.actions) {
 	min-width: 0;
@@ -929,21 +966,35 @@ h2[tabindex='-1']:focus {
 }
 /* Cards side by side while they fit, one column when they do not: no breakpoint of its own. */
 .panel,
-.settings > section,
+.settings [data-part] > section:not(.panel),
 .setmain > section {
 	background: var(--surface);
 	border: 1px solid var(--line);
 	border-radius: 0.75rem;
 	min-width: 0;
 }
-.settings > .danger {
+.settings [data-part] > section.danger {
 	border-color: var(--red);
 }
-/* A service's Settings tab: each section is a card. */
-.settings {
-	max-width: 48rem;
+/* A service's Settings tab: each section is a card, its fields side by side while they fit. */
+.settings form,
+.settings form > fieldset,
+.fcols {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+	gap: 0 1.5rem;
+	align-items: start;
 }
-.settings > section,
+.settings form > :not(.field),
+.fcols > :not(.field),
+.settings fieldset > :not(.field) {
+	grid-column: 1 / -1;
+}
+.settings .choices {
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
+	gap: 0.25rem 1.5rem;
+}
+.settings [data-part] > section:not(.panel),
 .setmain > section {
 	padding: 1rem min(1.125rem, 6vw) 1.125rem;
 	margin: 0 0 1.125rem;
@@ -996,6 +1047,23 @@ h2[tabindex='-1']:focus {
 .crumbs [aria-current] {
 	color: var(--text);
 	font-weight: 600;
+}
+/* A page of cards in two columns where there is room for them. */
+.duo {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr));
+	gap: 1.125rem;
+	align-items: start;
+	margin: 0 0 1.125rem;
+}
+.duo > *,
+.duo > .panel,
+.duo > .panel ~ * {
+	min-width: 0;
+	margin-block: 0;
+}
+.duo > .wide {
+	grid-column: 1 / -1;
 }
 .kv + .cardtext {
 	margin-top: 0.75rem;
@@ -1171,9 +1239,6 @@ meter {
 }
 
 /* ---- forms: field grid, fieldsets, choices, kind cards, disclosures (plan 0016 step 8) ---- */
-.narrow {
-	max-width: 48rem;
-}
 .formgrid {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
@@ -1282,7 +1347,6 @@ details.more[open] {
 }
 .setmain {
 	min-width: 0;
-	max-width: 56rem;
 }
 .setmain > section h2 {
 	margin-top: 0;
@@ -1368,52 +1432,179 @@ details.more[open] {
 
 /* ---- tabs: one segmented strip for every set of sub-pages (a service, Docker, a Settings section) ---- */
 .tabstrip {
-	margin: 0 0 1.25rem;
+	margin: 0 0 1.5rem;
 	max-width: 100%;
 	overflow-x: auto;
 	scroll-padding-inline: 6px; /* room for the focus ring when a tab is scrolled into view */
+	border-bottom: 1px solid var(--line);
 }
 .tabstrip ul {
 	display: flex;
-	gap: 0.125rem;
+	gap: 1.5rem;
 	width: max-content;
 	list-style: none;
 	margin: 0;
-	padding: 0.25rem;
-	background: var(--surface-soft);
-	border: 1px solid var(--line);
-	border-radius: 0.625rem;
+	padding: 0;
 }
 .tabstrip a {
 	display: flex;
 	align-items: center;
 	gap: 0.25rem;
-	min-height: var(--target);
-	padding: 0 0.875rem;
+	min-height: 2.75rem;
+	padding: 0.125rem 0 0;
 	color: var(--muted);
 	font-weight: 500;
 	text-decoration: none;
 	white-space: nowrap;
-	border: 1px solid transparent;
-	border-radius: 0.4375rem;
+	border-bottom: 2px solid transparent;
 }
 .tabstrip a:hover {
 	color: var(--text);
 }
-.tabstrip a[aria-current='page'] {
+/* The open tab: the text colour and a line under it. */
+.tabstrip a[aria-current] {
 	color: var(--text);
-	font-weight: 600;
-	background: var(--surface-2);
-	border-color: var(--line-2);
+	border-bottom-color: var(--text);
 }
 .tabstrip a:focus-visible {
-	outline-offset: -2px;
+	outline-offset: -3px;
 }
 @media (forced-colors: active) {
 	.tabstrip a {
 		border-color: Canvas;
 	}
-	.tabstrip a[aria-current='page'] {
+	.tabstrip a[aria-current] {
 		border-color: CanvasText;
+	}
+}
+/* The pages inside a tab: small filled pills, so the two rows are never mixed up. */
+.tabstrip.pills {
+	border: 0;
+}
+.tabstrip.pills ul {
+	gap: 0.25rem;
+}
+.tabstrip.pills a {
+	min-height: var(--target);
+	padding: 0 0.75rem;
+	border: 1px solid transparent;
+	border-radius: 0.4375rem;
+}
+.tabstrip.pills a[aria-current] {
+	background: var(--surface-2);
+	border-color: var(--line-2);
+}
+
+/* ---- the clean dashboard, second pass (2026-12-26): small capitals over large headings, one strip of figures, chips ---- */
+.eyebrow {
+	margin: 0 0 0.375rem;
+	color: var(--faint);
+	font-size: 0.6875rem;
+	font-weight: 600;
+	letter-spacing: 0.09em;
+	text-transform: uppercase;
+}
+.eyebrow a {
+	color: inherit;
+	text-decoration: none;
+}
+.eyebrow a:hover {
+	color: var(--text);
+	text-decoration: underline;
+}
+.strip {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.75rem), 1fr));
+	margin: 0 0 1.5rem;
+	overflow: hidden;
+	border: 1px solid var(--line);
+	border-radius: 0.625rem;
+	background: var(--surface);
+}
+.strip > * {
+	min-width: 0;
+	padding: 1rem min(1.25rem, 5vw);
+	box-shadow: -1px 0 0 var(--line), 0 -1px 0 var(--line);
+}
+.strip dt {
+	color: var(--faint);
+	font-size: 0.6875rem;
+	font-weight: 600;
+	letter-spacing: 0.09em;
+	text-transform: uppercase;
+}
+.strip dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.strip .fig {
+	display: inline-flex;
+	align-items: center;
+	min-height: var(--target);
+	font-size: 1.375rem;
+	font-weight: 600;
+	line-height: 1.2;
+	letter-spacing: -0.03em;
+	text-decoration-color: transparent;
+}
+.strip a.fig:hover {
+	text-decoration-color: currentColor;
+}
+.strip .fig.bad {
+	color: var(--red);
+}
+.search {
+	flex: 1 1 min(15rem, 100%);
+	min-width: 0;
+	max-width: min(22.5rem, 100%);
+	min-height: var(--target);
+	border: 1px solid var(--field);
+	border-radius: 0.5rem;
+	padding: 0 0.75rem;
+	font: inherit;
+	background: var(--surface);
+	color: var(--text);
+}
+.chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.375rem;
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+button.chip {
+	padding: 0 0.75rem;
+	border-color: transparent;
+	background: none;
+	color: var(--muted);
+	font-size: 0.8125rem;
+}
+button.chip:hover {
+	color: var(--text);
+}
+button.chip[aria-pressed='true'] {
+	background: var(--surface-2);
+	border-color: var(--line-2);
+	color: var(--text);
+}
+.chip .n {
+	color: var(--faint);
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+}
+@media (forced-colors: active) {
+	button.chip[aria-pressed='true'] {
+		border-width: 3px;
+	}
+}
+/* A field in a wide card is not wider than what is typed in it. */
+.panel-body .field {
+	max-width: 40rem;
+}
+/* The path of a page is on the bar under the top bar on a wide screen; a phone has it in the page. */
+@media (min-width: 56.25rem) {
+	.crumbs.onbar {
+		display: none;
 	}
 }

@@ -6,43 +6,34 @@
 	import Card from '../../lib/Card.svelte';
 	import { flash } from '../../lib/flow.svelte';
 	import { can, isAdmin } from '../../lib/me.svelte';
+	import Icon from '../../lib/Icon.svelte';
+	import NewProject from '../../lib/NewProject.svelte';
 	import PageHeading from '../../lib/PageHeading.svelte';
-	import ResponsiveTable from '../../lib/ResponsiveTable.svelte';
-	import Ring from '../../lib/Ring.svelte';
-	import StateBadge from '../../lib/StateBadge.svelte';
+	import ProjectCard from '../../lib/ProjectCard.svelte';
+	import ViewToggle from '../../lib/ViewToggle.svelte';
+	import { groupProjects } from '../../lib/projects';
+	import { isDeploying } from '../../lib/serviceslist';
 	import { ApiError, Cancelled, runAction, signedOutReason } from '../../lib/api';
 	import { listServers, type ServerRow } from '../../lib/servers';
 	import { getMaintenance, type Maintenance } from '../../lib/maintenance';
 	import { goto } from '$app/navigation';
 	import { domainPath, isPausedName, listDomains, panelStatus, retryAvailable, type DomainList, type PanelStatus } from '../../lib/domains';
-	import { listDatabases, type Database } from '../../lib/databases';
 	import {
-		activityLine,
 		attentionEntries,
 		checkState,
 		clockText,
-		factsOf,
-		getActivity,
-		getHost,
-		getTop,
 		dismissKey,
 		getSetup,
 		getPasskeyState,
 		type PasskeyState,
 		setupSteps,
-		ringsOf,
-		subtitleOf,
-		topRows,
-		type TopRow,
-		type ActivityItem,
-		type Setup,
-		type SystemHost,
-		type Top
+		type Setup
 	} from '../../lib/overview';
 	import {
 		notDone,
 		DOCS_URL,
 		ackDocker,
+		attentionOf,
 		checkTopic,
 		clockCheck,
 		getDocker,
@@ -58,7 +49,6 @@
 		type Service
 	} from '../../lib/services';
 	import { GUIDE_TEXT, withCommands } from '../../lib/shield';
-	import { collapseRuns } from '../../lib/labels';
 	import { absolute } from '../../lib/time';
 	import { getShield, type ShieldStatus } from '../../lib/shield';
 
@@ -84,14 +74,7 @@
 	let panel: PanelStatus | undefined = $state();
 	let docker: DockerInfo | undefined = $state();
 	let checks: SystemChecks | undefined = $state();
-	let host: SystemHost | undefined = $state();
-	let databases: Database[] | undefined = $state();
-	let panelCertEnd: string | undefined = $state();
-	let top: Top | undefined = $state();
-	let topFailed = $state(false);
-	let activity: ActivityItem[] | undefined = $state();
 	let maintenance: Maintenance | undefined = $state();
-	let activityFailed = $state(false);
 	let shield: ShieldStatus | undefined = $state();
 	let serverRows: ServerRow[] | undefined = $state();
 	let requests: number | undefined = $state();
@@ -128,9 +111,9 @@
 		error = null;
 		ackError = null;
 		clearTimeout(clearTimer);
-		status = announce ? 'Refreshing the overview…' : '';
+		status = announce ? 'Refreshing the projects…' : '';
 		try {
-			const [list, exp, dock, chk, dl, pn, hst, act, mnt, shd, dbs, tp, stp, svr, chg] = await Promise.all([
+			const [list, exp, dock, chk, dl, pn, mnt, shd, stp, svr, chg] = await Promise.all([
 				listServices(c.signal),
 				ask('system.exposure', () => getExposure(c.signal)),
 				ask('system.docker', () => getDocker(c.signal)),
@@ -145,18 +128,12 @@
 							return undefined;
 						})
 					: undefined,
-				ask('system.host', () => getHost(c.signal)),
-				ask('activity.recent', () => getActivity(c.signal)),
 				ask('system.maintenance', () => getMaintenance(c.signal)),
 				ask('shield.status', () => getShield(c.signal)),
-				ask('databases.list', () => listDatabases(c.signal)),
-				ask('metrics.top', () => getTop(c.signal)),
 				ask('overview.setup', () => getSetup(c.signal)),
 				ask('servers.list', () => listServers(c.signal)),
 				ask('changes.list', () => runAction<{ pending: number }>('changes.list', { brief: true }, c.signal))
 			]);
-			// The panel's own certificate date is read only when there is no panel domain (a domain's date is in panel.status).
-			const cert = pn && !pn.domain ? await soft(runAction<{ not_after?: string }>('system.panel_cert', {}, c.signal)) : undefined;
 			// Secure sign-in is read only while the checklist shows; if it cannot be read the item is left out.
 			const pkr = stp.x && !stp.x.hidden ? await soft(getPasskeyState(c.signal)) : undefined;
 			if (c !== ctrl) return;
@@ -167,13 +144,6 @@
 			exposure = exp.x;
 			docker = dock.x;
 			checks = chk.x;
-			host = hst.x;
-			databases = dbs.x;
-			panelCertEnd = cert?.x?.not_after;
-			top = tp.x;
-			topFailed = !tp.ok;
-			activity = act.x;
-			activityFailed = !act.ok;
 			maintenance = mnt.x;
 			shield = shd.x;
 			serverRows = svr.x?.servers;
@@ -187,7 +157,7 @@
 					`Updated. ${n} ${n === 1 ? 'service' : 'services'}, ${needing === 0 ? 'nothing needs attention' : `${needing} ${needing === 1 ? 'item needs' : 'items need'} attention`}.` +
 					(exp.ok ? '' : ' Could not check which other containers publish ports.') +
 					(!admin ? '' : chk.ok ? (clockCheck(chk.x) && clockCheck(chk.x)!.state !== 'ok' ? ` The clock status is ${checkState(clockCheck(chk.x)!.state).word.toLowerCase()}.` : '') : ' Could not read the server checks.') +
-					(hst.ok && dock.ok && act.ok && shd.ok && dbs.ok && tp.ok && chg.ok ? '' : ' Some details could not be read.');
+					(dock.ok && shd.ok && chg.ok ? '' : ' Some details could not be read.');
 				clearLater();
 			} else status = '';
 		} catch (e) {
@@ -198,10 +168,6 @@
 			exposure = undefined;
 			docker = undefined;
 			checks = undefined;
-			host = undefined;
-			databases = undefined;
-			top = undefined;
-			activity = undefined;
 			shield = undefined;
 			serverRows = undefined;
 			setup = undefined;
@@ -348,23 +314,34 @@
 		retryBusy = false;
 	}
 
-	// ---- the cards' view models ----
-	const rings = $derived(ringsOf(host).filter((r) => admin || r.key === 'cpu' || r.key === 'memory'));
-	const now = $derived(new Date(host?.sampled_at ?? (loadedAt || Date.now())));
-	const facts = $derived(factsOf({ services, databases, docker, panel, panelCertEnd, host, now }).filter((f) => admin || f.key === 'services' || f.key === 'databases'));
-	const sub = $derived(subtitleOf(host));
-	const busiest = $derived(topRows(top, services ?? []));
-	const topColumns = [
-		{ key: 'service', label: 'Service' },
-		{ key: 'status', label: 'Status' },
-		{ key: 'cpu', label: 'CPU' },
-		{ key: 'mem', label: 'Memory' }
-	];
-	const lines = $derived(collapseRuns(activity ?? []).map((it, i) => ({ ...activityLine(it, i, dlist?.domains), n: it.n, from: it.from })));
+	// ---- the projects ----
+	let newProject: NewProject | undefined = $state();
+	let query = $state('');
+	type Show = 'all' | 'deploying' | 'attention';
+	let show: Show = $state('all');
+	const attn = (s: Service) => attentionOf(s).length > 0;
+	const projects = $derived(groupProjects(services ?? [], attn));
+	const deploying = $derived((services ?? []).filter(isDeploying));
+	const failed = $derived((services ?? []).filter((s) => s.last_deploy?.status === 'failed'));
+	const running = $derived((services ?? []).filter((s) => s.state === 'running').length);
+	const troubled = $derived(projects.filter((p) => p.bad > 0).length);
+	const busy = $derived(projects.filter((p) => p.deploying > 0).length);
+	const chips = $derived([
+		{ key: 'all' as Show, label: 'All', n: projects.length },
+		{ key: 'deploying' as Show, label: 'Deploying', n: busy },
+		{ key: 'attention' as Show, label: 'Needs attention', n: troubled }
+	]);
+	const q = $derived(query.trim().toLowerCase());
+	const shown = $derived(
+		projects.filter((p) => (show === 'all' || (show === 'deploying' ? p.deploying > 0 : p.bad > 0)) && (q === '' || p.name.toLowerCase().includes(q) || p.services.some((s) => `${s.name} ${s.image_ref} ${s.domains?.map((d) => d.name).join(' ') ?? ''}`.toLowerCase().includes(q))))
+	);
+	const connected = $derived((serverRows ?? []).filter((s) => s.status === 'connected' || s.kind === 'local').length);
+	const count = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+	const named = (l: Service[]) => l.slice(0, 2).map((s) => s.service).join(', ') + (l.length > 2 ? ` and ${l.length - 2} more` : '');
 </script>
 
 <svelte:head>
-	<title>Overview · ServerDock</title>
+	<title>Projects · ServerDock</title>
 </svelte:head>
 
 {#if unrecorded}
@@ -383,16 +360,19 @@
 	</div>
 {/if}
 
+{#if admin}<NewProject bind:this={newProject} taken={projects.map((p) => p.name)} />{/if}
+
 <div class="head">
 	<div>
-		<PageHeading>Overview</PageHeading>
-		{#if loadedAt}
-			<p class="sub">{#if sub.at && !error}{sub.lead}{sub.lead ? ' · ' : ''}updated <time datetime={sub.at.iso}>{sub.at.text}</time>{:else}{error ? 'Last loaded' : 'Loaded'} <time datetime={loadedAt}>{clockText(loadedAt)}</time>{/if}</p>
-		{/if}
+		<p class="eyebrow">ServerDock</p>
+		<PageHeading>Your projects</PageHeading>
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
-		{#if admin}<a class="primary" href="/services/new">New service</a>{/if}
+		{#if admin}
+			<a class="button" href="/compose">Import a Compose file</a>
+			<button type="button" class="primary" onclick={() => newProject?.open()}><Icon name="plus" /> Create project</button>
+		{/if}
 	</div>
 </div>
 
@@ -400,9 +380,9 @@
 
 
 {#if error}
-	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the overview. Use Refresh to try again.</p>
+	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the projects. Use Refresh to try again.</p>
 {:else if services === undefined}
-	<p class="note">Loading the overview…</p>
+	<p class="note">Loading the projects…</p>
 {:else}
 	{#if steps}
 		{@const doneN = steps.filter((x) => x.done).length}
@@ -425,22 +405,26 @@
 		</div>
 	{/if}
 
-	<dl class="facts">
-		{#each facts as f (f.key)}
-			<div data-fact={f.key}>
-				<dt>{f.label}</dt>
-				<dd>
-					{#if f.href}<a href={f.href}>{f.text}</a>{:else}<span class="fv">{f.text}</span>{/if}
-					{#if f.sub.length}<span class="small">{#each f.sub as p, i (i)}{#if typeof p === 'string'}{p}{:else}<time datetime={p.iso}>{p.text}</time>{/if}{/each}</span>{/if}
-				</dd>
+	<dl class="strip">
+		<div data-fact="services">
+			<dt>Services</dt>
+			<dd><a class="fig" href="/services">{services.length}</a><span class="small">{running} running in {count(projects.length, 'project')}</span></dd>
+		</div>
+		<div data-fact="deploying">
+			<dt>Deploying</dt>
+			<dd>{#if deploying.length}<a class="fig" href="/services?show=deploying">{deploying.length}</a>{:else}<span class="fig">0</span>{/if}<span class="small">{deploying.length ? named(deploying) : 'Nothing in progress'}</span></dd>
+		</div>
+		<div data-fact="failed">
+			<dt>Failed deploys</dt>
+			<dd>{#if failed.length}<a class="fig bad" href="/services?show=attention">{failed.length}</a>{:else}<span class="fig">0</span>{/if}<span class="small">{failed.length ? named(failed) : 'The last deploy of every service went well'}</span></dd>
+		</div>
+		{#if admin}
+			<div data-fact="servers">
+				<dt>Servers</dt>
+				<dd>{#if serverRows}<a class="fig" href="/infrastructure">{serverRows.length}</a><span class="small">{connected === serverRows.length ? 'All connected' : `${connected} connected`}</span>{:else}<span class="fig"><span aria-hidden="true">◌</span><span class="sr">Unknown</span></span><span class="small">Could not be read</span>{/if}</dd>
 			</div>
-		{/each}
+		{/if}
 	</dl>
-
-	<section class="usage" aria-labelledby="usage-title">
-		<h2 id="usage-title" class="sr">Server usage</h2>
-		{#each rings as r (r.key)}<Ring ring={r} />{/each}
-	</section>
 
 	{#if entries.length > 0}
 		<div class="stack">
@@ -485,65 +469,34 @@
 		</div>
 	{/if}
 
-	<div class="row wide">
-		{#if services.length === 0}
-			<Card id="empty" title="No services yet" testid="empty-card">
-				{#if admin}
-					<p>Deploy an image and ServerDock runs it, checks it is healthy and updates it without taking it offline.</p>
-					<p class="acts"><a class="primary" href="/services/new">Deploy an image</a></p>
-					<p class="acts">Or start from <a href="/compose">a Compose stack</a> or <a href="/databases/new">a database</a>.</p>
-					<p class="acts"><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
-				{:else}
-					<p>There is nothing to run yet. An administrator creates services.</p>
-				{/if}
-			</Card>
-		{:else}
-			<Card id="busiest" title="Busiest services" testid="busiest-card">
-				{#if topFailed || !top}
-					<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the busiest services. Use Refresh to try again.</p>
-				{:else if !top.collected}
-					<p class="note">Not collected on this server.</p>
-				{:else if busiest.length === 0}
-					<p class="note">No samples yet: nothing ran in the last minute.</p>
-				{:else}
-					<ResponsiveTable caption="Busiest services" hideCaption columns={topColumns} rows={busiest} rowKey={(r: TopRow) => r.service} rowLabel={(r: TopRow) => r.service} empty="">
-						{#snippet cell(r: TopRow, key: string)}
-							{#if key === 'service'}
-								<a href={servicePath(r)}>{r.service}</a>
-							{:else if key === 'status'}
-								{#if r.state}<StateBadge state={r.state} instances={r.instances} />{:else}<span aria-hidden="true">◌</span>{' '}Unknown{/if}
-							{:else if key === 'cpu'}
-								{#if r.cpu === '◌'}<span aria-hidden="true">◌</span><span class="sr">Unknown</span>{:else}{r.cpu}<span class="sr"> of one core</span>{/if}
-							{:else if r.mem === '◌'}<span aria-hidden="true">◌</span><span class="sr">Unknown</span>{:else}{r.mem}{/if}
-						{/snippet}
-					</ResponsiveTable>
-				{/if}
-				<p class="acts more"><a href="/services">All {services.length} {services.length === 1 ? 'service' : 'services'}</a></p>
-			</Card>
-		{/if}
-
-		{#if admin}
-		<Card id="activity" title="Recent activity" testid="activity-card">
-			{#if activityFailed}
-				<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the recent activity. Use Refresh to try again.</p>
-			{:else if lines.length === 0}
-				<p class="note">Nothing has happened yet.</p>
+	{#if services.length === 0}
+		<Card id="empty" title="No services yet" testid="empty-card">
+			{#if admin}
+				<p>Deploy an image and ServerDock runs it, checks it is healthy and updates it without taking it offline.</p>
+				<p class="acts"><button type="button" class="primary" onclick={() => newProject?.open()}>Create your first project</button></p>
+				<p class="acts">Or start from <a href="/services/new">an image</a>, <a href="/compose">a Compose stack</a> or <a href="/databases/new">a database</a>.</p>
+				<p class="acts"><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
 			{:else}
-				<ul class="rows act" role="list">
-					{#each lines as l (l.key)}
-						<li>
-							<span>
-								{#if l.subject}<strong>{#if l.subjectHref}<a href={l.subjectHref}>{l.subject}</a>{:else}{l.subject}{/if}</strong>{' · '}{/if}{#if l.deployHref}<a href={l.deployHref}>{l.label}{#if l.subject}<span class="sr"> for {l.subject}</span>{/if}</a>{:else}{l.label}{#if l.n > 1}{' '}<span aria-hidden="true">× {l.n}</span><span class="sr">, {l.n} times</span>{/if}{/if}
-							</span>
-							<time class="small" datetime={l.at}>{#if l.n > 1}{clockText(l.from).replace(/ UTC$/, '')}–{/if}{clockText(l.at)}</time>
-							{#if l.detail}<small class="small">{l.detail}</small>{/if}
-						</li>
-					{/each}
-				</ul>
+				<p>There is nothing to run yet. An administrator creates services.</p>
 			{/if}
 		</Card>
-		{/if}
-	</div>
+	{:else}
+		<div class="toolbar" role="group" aria-label="Filter projects">
+			<label class="sr" for="proj-q">Search projects and services</label>
+			<input class="search" id="proj-q" type="search" placeholder="Search projects and services" bind:value={query} autocomplete="off" spellcheck="false" />
+			<ul class="chips" role="list">
+				{#each chips as c (c.key)}
+					<li><button type="button" class="chip" aria-pressed={show === c.key} onclick={() => (show = c.key)}>{c.label}{' '}<span class="n">{c.n}</span></button></li>
+				{/each}
+			</ul>
+			<div class="right"><ViewToggle /></div>
+		</div>
+		<p class="sr" role="status">{q || show !== 'all' ? `Showing ${shown.length} of ${count(projects.length, 'project')}` : ''}</p>
+		<ul class="grid" role="list" data-testid="projects">
+			{#each shown as p (p.name)}<li><ProjectCard {p} now={Date.parse(loadedAt)} /></li>{/each}
+		</ul>
+		{#if shown.length === 0}<p class="note">No project matches. <button type="button" class="link" onclick={() => ((query = ''), (show = 'all'))}>Clear the filter</button></p>{/if}
+	{/if}
 {/if}
 
 <style>
@@ -613,62 +566,33 @@
 	}
 	.alist > li {
 		grid-template-columns: 1.375rem minmax(0, 1fr);
+		align-items: center;
 	}
-	/* Four usage bars from 900 px, two below (plan 0017 D6), while each card keeps 10 rem: with large text they wrap. */
-	.usage {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, max(10rem, calc(50% - 0.375rem))), 1fr));
-		gap: 0.75rem;
-		margin: 0 0 1.125rem;
-	}
+	/* What to do is at the end of the line, where there is room. */
 	@media (min-width: 56.25rem) {
-		.usage {
-			grid-template-columns: repeat(auto-fit, minmax(max(10rem, calc(25% - 0.5625rem)), 1fr));
+		.alist > li {
+			padding: 0.25rem 0;
+			min-height: 2.75rem;
+		}
+		.alist > li > div {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+		}
+		.alist .acts {
+			margin-left: auto;
 		}
 	}
-	.facts {
+	.right {
+		margin-left: auto;
+	}
+	.grid {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
-		gap: 0.75rem;
-		margin: 0 0 0.75rem;
-	}
-	.facts > div {
-		padding: 0.875rem 1.25rem;
-		background: var(--surface);
-		border: 1px solid var(--line);
-		border-radius: 0.75rem;
-		min-width: 0;
-	}
-	.facts dt {
-		font-size: 0.8125rem;
-		font-weight: 550;
-		color: var(--muted);
-	}
-	.facts dd {
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
+		gap: 0.875rem;
 		margin: 0;
-		font-weight: 650;
-		font-size: 1.25rem;
-		letter-spacing: -0.01em;
-		overflow-wrap: anywhere;
-	}
-	.facts dd a,
-	.fv {
-		display: inline-flex;
-		align-items: center;
-		min-height: var(--target);
-		text-decoration-color: transparent;
-	}
-	.facts dd a:hover {
-		text-decoration-color: currentColor;
-	}
-	.facts .small {
-		display: block;
-		font-weight: 400;
-		font-size: 0.8125rem;
-		letter-spacing: 0;
-	}
-	.more {
-		margin: 0.5rem 0 0;
+		padding: 0;
+		list-style: none;
 	}
 	p {
 		margin: 0 0 0.75rem;

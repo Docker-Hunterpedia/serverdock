@@ -30,6 +30,7 @@ app metrics.top
 app previews.compose_diff
 app previews.list
 app previews.rebuild
+app projects.links
 app projects.list
 app requests.search
 app requests.trace

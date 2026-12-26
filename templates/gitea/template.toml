@@ -1,6 +1,7 @@
 name     = "Gitea"
 version  = "1"
 summary  = "Git repositories with issues and pull requests"
+category = "Development"
 homepage = "https://about.gitea.com"
 source   = "https://github.com/go-gitea/gitea"
 licence  = "MIT"

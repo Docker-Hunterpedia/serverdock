@@ -411,8 +411,8 @@
 <StepUpDialog bind:this={stepUp} />
 
 <nav aria-label="Breadcrumb">
-	<ol class="crumbs" role="list">
-		<li><a href="/services">Services</a></li>
+	<ol class="crumbs onbar" role="list">
+		<li><a href="/">Projects</a></li>
 		<li><span aria-current="page">Environments</span></li>
 	</ol>
 </nav>
@@ -503,8 +503,9 @@
 		{#if others.length === 0 && production}<p class="hint">{info.project} has only production. {isAdmin() ? 'Add an environment such as staging to try a version before it goes live.' : ''}</p>{/if}
 	</Card>
 
+	<div class="duo">
 	{#if envs.length > 1}
-		<Card id="compare" title="Compare variables and files">
+		<Card id="compare" wide title="Compare variables and files">
 			<p class="note">Which names of variables, paths of config files and services only one of two environments has. Values are never compared or shown.</p>
 			<form novalidate onsubmit={compare} class="form">
 				<div class="field">
@@ -542,7 +543,7 @@
 	{/if}
 
 	{#if !isAdmin()}
-		<p class="note apart">Adding, adopting, cloning and deleting environments needs an administrator.</p>
+		<p class="note wide">Adding, adopting, cloning and deleting environments needs an administrator.</p>
 	{:else}
 	{#if !info.production_missing}
 		<Card id="add" title="Add an environment">
@@ -592,6 +593,7 @@
 		</Card>
 	{/if}
 	{/if}
+	</div>
 {/if}
 
 <style>
@@ -611,9 +613,6 @@
 	}
 	.names .small {
 		display: block;
-	}
-	.apart {
-		margin-top: 1rem;
 	}
 	/* A name has at most 30 characters and no place to break: it may break anywhere at 320 px. */
 	.head > div {

@@ -93,12 +93,14 @@
 // With the move pages, the environment menu, previews from Compose and the data explorer in one build the measured total is
 // 629.4 KB (629,438 B, first load 46.5 KB, CSS 36.8 KB). Everything beyond the first load is loaded on demand. The budget is
 // that plus at most 5 KB (ADR 0042 point 1), under the ceiling of 636 KB (amendment of 2026-12-26). Reset at the close of Phase 2.
-export const BUDGET = 634_000;
+// The new dashboard (2026-12-26): 651.1 KB measured, first load 46.6 KB, CSS 43.4 KB. The maintainer set the limits to 800 KB of
+// JavaScript and 100 KB of CSS in writing (2026-12-26; ADR 0042 amendment): ceilings, not measurements.
+export const BUDGET = 800_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
 // of its own.
-export const JS_CEILING = 636_000;
+export const JS_CEILING = 800_000;
 export const TERMINAL_LIMIT = 90_000;
 
 // The first load: the scripts index.html preloads, which every page needs before it shows anything. 50 KB gzip (ADR 0042
@@ -358,7 +360,9 @@ export const JS_TRACKS = {
 	explorerPage: 7_100,
 	// Plan 0039 and w3/confirm (what a person confirms is what is sent: held forms, dialogs closed on leaving a page):
 	// measured 600.4 KB in all, 2.3 KB more; first load 46.2 KB.
-	confirmWhatIsSent: 2_300
+	confirmWhatIsSent: 2_300,
+	// The new dashboard and what comes after it: the rest up to the 800 KB the maintainer set (2026-12-26); 651.1 KB measured.
+	newDashboard: 169_700
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
@@ -376,4 +380,5 @@ export const CSS_BASELINE = 12_567;
 // 36.0 KB in all for the merge of blocks 3 and 4 (2026-12-26; ADR 0042): the environment menu's floating list (0.4 KB) and
 // block 4's terminal and explorer (a trial merge measured 35.2 KB without the menu).
 // 37.5 KB in all with blocks 3 and 4 and the data explorer in one build: 36,828 B measured (2026-12-26; ADR 0042 amendment).
-export const CSS_ALLOWANCE = 24_933;
+// 100 KB in all, set by the maintainer (2026-12-26) for the new dashboard; 43.4 KB measured.
+export const CSS_ALLOWANCE = 87_433;

@@ -41,8 +41,7 @@ The short address forwards to `install.sh` of the latest GitHub release. The ins
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: light)" srcset="site/public/screens/overview-light-1600.webp">
-    <img src="site/public/screens/overview-dark-1600.webp" alt="The ServerDock Overview: server usage bars for CPU, memory, disk and swap, the services running, and recent activity." width="100%">
+    <img src="site/public/screens/projects-1600.webp" alt="The ServerDock projects page with demo data: counts of services and servers, what needs attention, and a card for each project." width="100%">
   </picture>
 </p>
 

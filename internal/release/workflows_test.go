@@ -377,23 +377,16 @@ func TestReleaseJobsUseNoGoCache(t *testing.T) {
 	}
 }
 
-// The reproducibility check is the dearest workflow: a pull request starts it only for the build image,
-// the build script and the workflow itself; the other inputs start it after the merge. Its version is
-// derived from build/FLOOR.
+// The reproducibility check is the dearest workflow: no pull request starts it. A push to main that
+// changes a build input does, as do the weekly run and a run by hand. Its version is derived from
+// build/FLOOR.
 func TestReproducibleTriggersAndVersion(t *testing.T) {
 	rep := wfText(t, "reproducible.yml")
-	pr := rep[strings.Index(rep, "\n  pull_request:\n"):]
-	pr = pr[:strings.Index(pr, "\n  workflow_dispatch:")]
-	var got []string
-	for _, m := range regexp.MustCompile(`(?m)^      - "([^"]+)"$`).FindAllStringSubmatch(pr, -1) {
-		got = append(got, m[1])
+	if strings.Contains(stripComments(rep), "pull_request") {
+		t.Error("reproducible.yml must not run for pull requests")
 	}
-	want := []string{"build/release.Dockerfile", "build/release-inner.sh", ".github/workflows/reproducible.yml"}
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("pull_request paths are %v, want %v", got, want)
-	}
-	push := rep[strings.Index(rep, "\n  push:\n"):strings.Index(rep, "\n  # On a pull request")]
-	for _, p := range []string{"Makefile", "go.mod", "go.sum", "web/package.json", "web/package-lock.json", "web/.nvmrc", "web/vite.config.ts"} {
+	push := rep[strings.Index(rep, "\n  push:\n"):strings.Index(rep, "\n  workflow_dispatch:")]
+	for _, p := range []string{"build/release.Dockerfile", "build/release-inner.sh", "Makefile", "go.mod", "go.sum", "web/package.json", "web/package-lock.json", "web/.nvmrc", "web/vite.config.ts"} {
 		if !strings.Contains(push, `"`+p+`"`) {
 			t.Errorf("a push to main must start the reproducibility check for %s", p)
 		}

@@ -5,9 +5,7 @@ package templates
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -41,7 +39,7 @@ type Deps struct {
 
 // ListOut is the output of templates.list.
 type ListOut struct {
-	Templates []*Template `json:"templates"`
+	Templates []Entry `json:"templates" doc:"tested and community templates, by id; templates.get has the rest of one"`
 	// Installed are the projects that came from a template.
 	Installed []Installed `json:"installed"`
 }
@@ -61,7 +59,7 @@ type GetIn struct {
 
 // Validate implements actions.Validator.
 func (in GetIn) Validate() error {
-	if !idPattern().MatchString(in.Template) {
+	if !communityID().MatchString(in.Template) {
 		return errors.New("template: not a template's id")
 	}
 	return nil
@@ -162,7 +160,7 @@ func Register(r *actions.Registry, d Deps) func(service int64, status string) {
 		Name: "templates.list", Summary: "List the apps ServerDock can install from its own catalog, with their licences, images and who can sign in first.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ListOut, error) {
-			all, err := Catalog(d.Files)
+			all, err := listed(d.Files)
 			if err != nil {
 				return ListOut{}, err
 			}
@@ -220,24 +218,11 @@ func Register(r *actions.Registry, d Deps) func(service int64, status string) {
 }
 
 func (d Deps) find(id string) (*Template, error) {
-	all, err := Catalog(d.Files)
-	if err != nil {
-		return nil, err
+	t, err := lookup(d.Files, id)
+	if err == nil && t == nil {
+		err = actions.NotFound("there is no template %s", id)
 	}
-	for _, t := range all {
-		if t.ID == id {
-			return t, nil
-		}
-	}
-	return nil, actions.NotFound("there is no template %s", id)
-}
-
-func randomHex(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
+	return t, err
 }
 
 // call runs an action as the same actor, with its own checks and audit row.
@@ -275,7 +260,7 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 	case in.Domain != "" && closed && in.LoginUser == "":
 		return out, actions.InvalidInput("login_user: %s starts without an account of yours, so the address opens only behind a site login", t.Name)
 	}
-	vars, err := t.values(in.Domain, randomHex)
+	vars, err := t.values(in.Domain, generate)
 	if err != nil {
 		return out, err
 	}
@@ -373,10 +358,11 @@ func (d Deps) reserve(ctx context.Context, t *Template, project, mark string) er
 	})
 }
 
-// tested refuses a queued deploy that does not take the digest that was tested.
+// tested refuses a queued deploy that does not take the digest that was tested. A
+// community template has no tested digest, and its deploys take the tag.
 func (d Deps) tested(ctx context.Context, pins []deploy.Pin, services []compose.DeployedService) error {
 	for _, s := range services {
-		if s.Job == 0 {
+		if s.Job == 0 || !slices.ContainsFunc(pins, func(p deploy.Pin) bool { return p.Service == s.Service }) {
 			continue
 		}
 		var digest string
@@ -392,11 +378,14 @@ func (d Deps) tested(ctx context.Context, pins []deploy.Pin, services []compose.
 
 // pins are the tested digests of the template's images, for the deploys of one call.
 func (t *Template) pins(project string) []deploy.Pin {
-	out := make([]deploy.Pin, len(t.Images))
-	for i, img := range t.Images {
+	out := make([]deploy.Pin, 0, len(t.Images))
+	for _, img := range t.Images {
+		if img.Digest == "" {
+			continue // a community template: the tag as it is
+		}
 		database := slices.ContainsFunc(t.Databases, func(d Database) bool { return d.Service == img.Service })
 		// The app's own image may move to a new major version; a database's never.
-		out[i] = deploy.Pin{Service: project + "/" + img.Service, Image: img.Image, Digest: img.Digest, Database: database, MajorOK: !database}
+		out = append(out, deploy.Pin{Service: project + "/" + img.Service, Image: img.Image, Digest: img.Digest, Database: database, MajorOK: !database})
 	}
 	return out
 }

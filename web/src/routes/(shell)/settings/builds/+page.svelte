@@ -447,7 +447,7 @@
 	<p><button type="button" onclick={retry}>Try again</button></p>
 {/if}
 
-<div class="stack">
+<div class="duo">
 	<Card landmark={false} id="c-limits" title="Build limits" testid="card-limits">
 		{#if !limits}
 			<p class="note">{limitsError ? 'The limits could not be read.' : 'Loading the limits…'}</p>
@@ -459,7 +459,7 @@
 				<dt>Builds at once</dt>
 				<dd data-testid="build-concurrency">1 <span class="small">One running slot is shared by builds, backups, restores and housekeeping, so a worker always stays free for deploys. More builds wait in the queue.</span></dd>
 			</dl>
-			<form novalidate onsubmit={saveLimits} aria-busy={lbusy} class="form">
+			<form novalidate onsubmit={saveLimits} aria-busy={lbusy} class="form two">
 				<Field id="b-mem" label="Memory (MB)" bind:value={mem} inputmode="numeric" autocomplete="off" error={lerrors.mem} hint="256 to 16384. The container has no swap: a build that needs more fails." />
 				<Field id="b-cpu" label="CPU (CPUs)" bind:value={cpu} inputmode="decimal" autocomplete="off" error={lerrors.cpu} hint="0.25 to 16, for example 1 or 0.5." />
 				<Field id="b-cache" label="Build cache cap (MB)" bind:value={cache} inputmode="numeric" autocomplete="off" error={lerrors.cache} hint="512 to 102400. Older cache is removed to stay under it." />
@@ -468,9 +468,7 @@
 			</form>
 		{/if}
 	</Card>
-</div>
 
-<div class="stack">
 	<Card landmark={false} id="c-builders" title="Builder servers" testid="card-builders">
 		{#if !limits || !servers}
 			<p class="note">{limitsError || serversError ? 'Status unknown: the builders could not be read.' : 'Loading the builders…'}</p>
@@ -501,9 +499,7 @@
 			{/if}
 		{/if}
 	</Card>
-</div>
 
-<div class="stack">
 	<Card landmark={false} id="c-github" title="GitHub App" testid="card-github">
 		{#if githubError}
 			<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the GitHub App. {githubError}</p>
@@ -591,6 +587,15 @@
 </Dialog>
 
 <style>
+	.two {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+		gap: 0 1.5rem;
+		align-items: start;
+	}
+	.two > .actions {
+		grid-column: 1 / -1;
+	}
 	.form {
 		max-width: 36rem;
 		margin-top: 0.75rem;

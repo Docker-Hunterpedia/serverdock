@@ -433,6 +433,8 @@ func validInput(name string) string {
 	// The service actions: bodies that validate, against the fixture's service p/x.
 	case "services.get", "services.runtime", "services.retry_port", "services.deploy", "services.redeploy", "services.restart", "services.delete", "services.env_get", "services.files_get", "services.auto_update_off":
 		return `{"service":"p/x"}`
+	case "projects.links":
+		return `{"project":"p"}`
 	case "services.env_set":
 		return `{"service":"p/x","base_version":0,"vars":[]}`
 	case "services.files_set":

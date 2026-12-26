@@ -291,7 +291,7 @@
 
 {#if may}
 <Card id="around" title="Before and after a deploy" subpage={!!ctx.service?.static}>
-	<form novalidate onsubmit={saveDeploy}>
+	<form class="fcols" novalidate onsubmit={saveDeploy}>
 		<CommandField id="dc-before" label="Before the new version starts (migrations)" bind:line={before} error={dErrs.before} describedby="dc-before-more" hint={`Runs once per deploy, in the new image with the new variables, so it must be safe to run twice.${mark(config, 'deploy.before')}`} />
 		<p class="hint" id="dc-before-more">If it fails, the old version keeps serving, but the database may already be changed; after an interruption the next deploy runs it again. {ctx.service?.strategy === 'stop_first' ? 'The old version serves until it is stopped, so the change must work with it until then.' : 'The old version serves while it runs, and for a moment beside the new one, so the change must work with both: add first, remove in a later release.'}</p>
 		{#if before.text.trim()}<Field id="dc-beforeS" label="Stop it after (seconds)" bind:value={beforeS} inputmode="numeric" error={dErrs.beforeS} />{/if}

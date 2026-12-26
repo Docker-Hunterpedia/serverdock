@@ -8,4 +8,4 @@
 </svelte:head>
 <PageHeading>This page needs an administrator</PageHeading>
 <p>You are signed in as a member: you can run the apps that exist. Ask an administrator for the rest.</p>
-<p><a class="button" href="/">Back to the Overview</a></p>
+<p><a class="button" href="/">Back to your projects</a></p>

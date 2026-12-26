@@ -1,0 +1,17 @@
+---
+import type { Template } from '../lib/templates';
+
+interface Props { app: Template; heading?: 'h3' | 'p' }
+const { app } = Astro.props;
+---
+
+<li class="app">
+	<span class="app-logo" aria-hidden="true">
+		{app.logo ? <img src={`/template-logos/${app.id}.webp`} alt="" width="28" height="28" loading="lazy" decoding="async" /> : app.name.slice(0, 1).toUpperCase()}
+	</span>
+	<div>
+		<h3>{app.name}</h3>
+		<p>{app.summary}</p>
+		<small>{app.category}</small>
+	</div>
+</li>

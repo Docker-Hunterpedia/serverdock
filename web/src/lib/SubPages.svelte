@@ -4,7 +4,7 @@
 	// page with a problem has the icon and the hidden words "(problem)". On a phone the row scrolls sideways and the current link is brought into view.
 	import StatusIcon from './StatusIcon.svelte';
 	type Item = { href: string; label: string; count?: number; problem?: 'warn' | 'error' };
-	let { section, items, current }: { section: string; items: Item[]; current: string } = $props();
+	let { section, items, current, pills = false }: { section: string; items: Item[]; current: string; pills?: boolean } = $props();
 	let list: HTMLUListElement | undefined = $state();
 	$effect(() => {
 		void current;
@@ -12,7 +12,7 @@
 	});
 </script>
 
-<nav aria-label="{section} pages" class="tabstrip subpages">
+<nav aria-label="{section} pages" class="tabstrip subpages {pills ? 'pills' : ''}">
 	<ul role="list" bind:this={list}>
 		{#each items as it (it.href)}
 			<li>

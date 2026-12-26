@@ -40,6 +40,8 @@ func TestAWrongTemplateIsRefused(t *testing.T) {
 	}
 	lock, meta, file := read("images.lock"), read("umami/template.toml"), read("umami/compose.yaml")
 	for name, c := range map[string]struct{ file, old, new, want string }{
+		"no category":                  {"meta", "category = \"Analytics\"\n", "", "category"},
+		"an unknown category":          {"meta", `"Analytics"`, `"Statistics"`, "category"},
 		"no first account":             {"meta", "kind   = \"default_password\"\n", "", "first_account"},
 		"an unknown kind":              {"meta", `"default_password"`, `"none"`, "first_account"},
 		"an unknown recipe":            {"meta", `recipe = "umami"`, `recipe = "other"`, "recipe"},

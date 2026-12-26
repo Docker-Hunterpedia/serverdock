@@ -1,43 +1,26 @@
 ---
-import { REPO } from '../config';
+import { FOOTER } from '../nav';
 import Logo from './Logo.astro';
 ---
 
-<footer class="site-footer">
-	<div class="site-footer-in">
-		<div class="footer-brand">
-			<a class="brand" href="/"><Logo />ServerDock</a>
-			<p>A lightweight, self-hosted server manager, built to run on a 1&nbsp;GB VPS.</p>
+<footer class="foot">
+	<div class="wrap">
+		<div class="foot-cols">
+			<div class="foot-brand">
+				<a class="brand" href="/"><Logo />ServerDock</a>
+				<p>A small, open-source, self-hosted server manager, built to run on a 1&nbsp;GB VPS.</p>
+			</div>
+			{FOOTER.map((c) => (
+				<nav aria-label={c.title}>
+					<h2>{c.title}</h2>
+					<ul>
+						{c.items.map((i) => <li><a href={i.href}>{i.label}{i.external && <span class="ext" aria-hidden="true"></span>}</a></li>)}
+					</ul>
+				</nav>
+			))}
 		</div>
-		<nav class="footer-col" aria-labelledby="footer-product">
-			<h2 id="footer-product">Product</h2>
-			<ul>
-				<li><a href="/features/">Features</a></li>
-				<li><a href="/philosophy/">Philosophy</a></li>
-				<li><a href="/compare/">Compare</a></li>
-				<li><a href="/roadmap/">Roadmap</a></li>
-				<li><a href={`${REPO}/blob/main/CHANGELOG.md`}>Changelog<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
-			</ul>
-		</nav>
-		<nav class="footer-col" aria-labelledby="footer-docs">
-			<h2 id="footer-docs">Documentation</h2>
-			<ul>
-				<li><a href="/docs/install/">Install guide</a></li>
-				<li><a href="/docs/architecture/">Architecture</a></li>
-				<li><a href="/docs/ui/">UI guide</a></li>
-			</ul>
-		</nav>
-		<nav class="footer-col" aria-labelledby="footer-trust">
-			<h2 id="footer-trust">Trust</h2>
-			<ul>
-				<li><a href="/security/">Security model</a></li>
-				<li><a href="/benchmarks/">Benchmarks</a></li>
-				<li><a href="/contributing/">Contributing</a></li>
-				<li><a href={REPO}>GitHub<span class="sr-only"> (on GitHub)</span><span class="ext" aria-hidden="true"></span></a></li>
-			</ul>
-		</nav>
-		<div class="footer-base">
-			<p>AGPL-3.0. No tracking, no cookies, no third-party scripts. Hosted on Cloudflare Pages.</p>
+		<div class="foot-base">
+			<p>AGPL-3.0. No tracking, no cookies, no third-party requests. Hosted on Cloudflare Pages.</p>
 			<p>Built with AI agents, led by a human.</p>
 		</div>
 	</div>

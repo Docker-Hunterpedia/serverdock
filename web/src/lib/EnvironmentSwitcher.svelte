@@ -88,7 +88,9 @@
 	function rowOf(env: NonNullable<Info['environments']>[number]) {
 		const has = !!app && (env.services ?? []).some((s) => s.name === app);
 		const href = !has
-			? `/services#env-${env.project}`
+			? onpick
+				? `/services#env-${env.project}`
+				: `/projects/${encodeURIComponent(env.project)}`
 			: database
 				? `/databases/${encodeURIComponent(env.project)}/${encodeURIComponent(app!)}`
 				: servicePath({ project: env.project, name: app! });
@@ -115,7 +117,7 @@
 							<!-- A database page is not loaded again for another address of its own route. -->
 							<a href={r.href} data-sveltekit-reload={database && r.has ? '' : undefined} aria-current={env.project === project ? 'true' : undefined} onclick={(e) => pick(e, env.project)}>
 								<EnvironmentName name={env.environment} current={env.project === project} />
-								{#if env.project !== project && app && !r.has}<span class="why">No app {app} here: opens its list of services</span>{/if}
+								{#if env.project !== project && app && !r.has}<span class="why">No app {app} here: opens its services</span>{/if}
 							</a>
 						</li>
 					{/each}

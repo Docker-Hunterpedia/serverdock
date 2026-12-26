@@ -1,6 +1,7 @@
 name     = "WordPress"
 version  = "1"
 summary  = "Websites and blogs"
+category = "Websites"
 homepage = "https://wordpress.org"
 source   = "https://github.com/docker-library/wordpress"
 licence  = "GPL-2.0-or-later"

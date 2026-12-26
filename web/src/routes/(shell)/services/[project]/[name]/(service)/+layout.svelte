@@ -7,16 +7,22 @@
 	import { bar } from '../../../../../../lib/bar.svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
+	import { screen } from '../../../../../../lib/screen.svelte';
+	import SideMenu from '../../../../../../lib/SideMenu.svelte';
+	import SubPages from '../../../../../../lib/SubPages.svelte';
+	import { partOf, partsOf } from '../../../../../../lib/servicesettings';
 	import EnvironmentSwitcher from '../../../../../../lib/EnvironmentSwitcher.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
 	import PreviewLine from '../../../../../../lib/PreviewLine.svelte';
 	import { previewNumber } from '../../../../../../lib/previews';
+	import MoreMenu, { type MoreItem } from '../../../../../../lib/MoreMenu.svelte';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import RestoreHold from '../../../../../../lib/RestoreHold.svelte';
 	import { partlyBack, summary } from '../../../../../../lib/processes';
 	import { ApiError, Cancelled, changedSince, runAction, withStepUp } from '../../../../../../lib/api';
+	import { projectPath } from '../../../../../../lib/nav';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
 		DATABASE_OPEN,
@@ -92,7 +98,8 @@
 		if (!wantPort && !(same && inGroup(nav.from?.route.id) && inGroup(nav.to.route.id))) return;
 		await tick();
 		await tick();
-		const target = wantPort ? document.getElementById('h-port') : document.querySelector<HTMLElement>('main [data-subpage]');
+		const target = wantPort ? document.getElementById('h-port') : [...document.querySelectorAll<HTMLElement>('main [data-subpage], main [data-part] > section > h2')].find((h) => h.offsetParent); // the parts of Settings that are not open are there, hidden
+		if (target) target.tabIndex = -1;
 		target?.focus();
 	});
 
@@ -131,26 +138,49 @@
 	const SECTIONS = [
 		['', 'General'],
 		['deploys', 'Deploys'],
+		['builds', 'Builds'],
 		['logs', 'Logs'],
+		['requests', 'Requests'],
 		['terminal', 'Terminal'],
 		['environment', 'Environment'],
 		['domains', 'Domains'],
-		['jobs', 'Jobs'],
 		['protection', 'Protection'],
-		['requests', 'Requests'],
-		['builds', 'Builds'],
-		['settings', 'Settings']
+		['settings', 'Settings'],
+		['jobs', 'Jobs']
 	];
+	// Six tabs; what belongs together is in one of them, as pages of its own with their own address.
+	const TABS = [[''], ['deploys', 'builds'], ['logs', 'requests', 'terminal'], ['environment'], ['domains', 'protection'], ['settings', 'jobs']];
 	// An app that is only kept has its history and Delete; the other tabs are not there.
 	const KEPT_TABS = ['', 'deploys', 'settings'];
 	// Settings holds nothing a member may use.
 	// A static site has no output to follow; only one built from an image can have commands around a deploy.
 	const sections = $derived(SECTIONS.filter(([key]) => (!kept || KEPT_TABS.includes(key)) && ((key !== 'settings' && key !== 'terminal') || isAdmin()) && !(svc?.static && (key === 'logs' || key === 'terminal' || (key === 'jobs' && !svc.static.dir.startsWith('/'))))));
+	const sectionHref = (key: string) => (svc ? servicePath(svc) : '') + (key && `/${key}`);
+	const tabs = $derived(TABS.map((t) => sections.filter(([k]) => t.includes(k))).filter((t) => t.length > 0));
+	// What is done less often, behind the "⋯" button: each has a page of its own.
+	const more = $derived.by(() => {
+		if (!svc || !isAdmin()) return [];
+		const has = (k: string) => sections.some(([key]) => key === k);
+		const out: MoreItem[] = [];
+		if (svc.database) out.push({ href: `/databases/${ctx.ref}`, label: 'Database page', icon: 'databases' });
+		if (has('terminal')) out.push({ href: sectionHref('terminal'), label: 'Open a terminal', icon: 'monitor' });
+		if (has('jobs')) out.push({ href: sectionHref('jobs'), label: 'Jobs and commands', icon: 'list' });
+		if (!kept && !svc.database) out.push({ href: sectionHref('move'), label: 'Move to another server', icon: 'refresh' });
+		out.push({ href: `${sectionHref('settings')}?part=delete`, label: 'Delete service', icon: 'archive', danger: true });
+		return out;
+	});
+	const inTab = $derived(tabs.find((t) => t.some(([k]) => k === section)));
 	/** A member beside a folder of the server: only Redeploy and Restart (plan 0039). */
 	const folder = $derived(!isAdmin() && usesServerFolder(svc));
 	const section = $derived(page.route.id?.split('/(service)')[1]?.slice(1) ?? '');
-	const sectionTitle = $derived(SECTIONS.find(([k]) => k === section)?.[1] ?? 'General');
 	const kept = $derived(isKept(svc));
+	/** Settings has its parts, and the jobs, in a list beside the page. A member has only the jobs, so no list. */
+	const setItems = $derived(
+		(section === 'settings' || section === 'jobs') && isAdmin() && !kept
+			? [...partsOf(svc).map((p) => ({ ...p, href: `${sectionHref('settings')}?part=${p.id}` })), ...(sections.some(([k]) => k === 'jobs') ? [{ href: sectionHref('jobs'), label: 'Jobs and commands', icon: 'list' as const }] : [])]
+			: undefined
+	);
+	const sectionTitle = $derived(SECTIONS.find(([k]) => k === section)?.[1] ?? 'General');
 	const goneHere = $derived(kept && !KEPT_TABS.includes(section));
 	$effect(() => {
 		if (goneHere && svc) void goto(servicePath(svc), { replace: true, state: { gone: sectionTitle } });
@@ -373,9 +403,9 @@
 	<p><a class="button" href="/services">Back to Services</a></p>
 {:else}
 	<nav aria-label="Breadcrumb">
-		<ol class="crumbs" role="list">
-			<li><a href="/services">Services</a></li>
-			<li><span>{ctx.project}{#if svc?.environment_of}{' '}({svc.environment} of {svc.environment_of}){/if}</span></li>
+		<ol class="crumbs onbar" role="list">
+			<li><a href="/">Projects</a></li>
+			<li><a href={projectPath(ctx.project)}>{ctx.project}{#if svc?.environment_of}{' '}({svc.environment} of {svc.environment_of}){/if}</a></li>
 			<li><span aria-current="page">{ctx.name}</span></li>
 		</ol>
 	</nav>
@@ -384,7 +414,7 @@
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
 			<div class="subline">
 				{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.effective_strategy ?? svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
-				{#if svc && !previewNo}<EnvironmentSwitcher project={ctx.project} app={ctx.name} current={svc.environment ?? ''} />{/if}
+				{#if svc && !previewNo && !screen.wide}<EnvironmentSwitcher project={ctx.project} app={ctx.name} current={svc.environment ?? ''} />{/if}
 			</div>
 		</div>
 		<div class="actions">
@@ -402,6 +432,7 @@
 			{#if !folder && !ctx.noStart}
 				<button type="button" class="primary" onclick={() => (refusal ? ctx.alert(refusal) : deploy())} aria-disabled={!svc || ctx.busy || refusal ? 'true' : undefined} aria-describedby={refusal ? 'server-refusal-text' : undefined}>Deploy</button>
 			{/if}
+			<MoreMenu label="More for {ctx.ref}" items={more} />
 		</div>
 	</div>
 	{#if previewBase && previewNo}
@@ -463,11 +494,12 @@
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions (only keeps the focused tab inside the strip; the links are the controls) -->
 		<nav aria-label="Service sections" class="tabstrip" onfocusin={showTab}>
 			<ul role="list">
-				{#each sections as [key, label] (key)}
-					<li><a href="{servicePath(svc)}{key && `/${key}`}" aria-current={section === key ? 'page' : undefined}>{label}</a></li>
+				{#each tabs as t (t[0][0])}
+					<li><a href={sectionHref(t[0][0])} aria-current={t !== inTab ? undefined : t.length === 1 ? 'page' : 'true'}>{t[0][1]}</a></li>
 				{/each}
 			</ul>
 		</nav>
+		{#if inTab && inTab.length > 1 && !setItems}<SubPages section={inTab[0][1]} pills items={inTab.map(([key, label]) => ({ href: sectionHref(key), label }))} current={sectionHref(section)} />{/if}
 
 		{#if gone}<p class="banner" tabindex="-1" bind:this={goneNote} data-subpage data-testid="kept-gone"><StatusIcon name="info" /> The {gone} page is not there for this app: {moved ? 'it was moved to another server' : 'a move that failed left it behind'}, so only its deploy history{isAdmin() ? ' and Delete are' : ' is'} left.</p>{/if}
 
@@ -476,6 +508,22 @@
 		<!-- On every tab: Environment and Settings are where a change is saved. -->
 		{#if pending && !kept}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 
-		{#if !goneHere}{@render children()}{/if}
+		<div class:two={!!setItems}>
+			{#if setItems}<SideMenu label="Settings of {ctx.name}" items={setItems} current={section === 'jobs' ? sectionHref('jobs') : `${sectionHref('settings')}?part=${partOf(page.url, partsOf(svc))}`} />{/if}
+			<div class="pagebody">{#if !goneHere}{@render children()}{/if}</div>
+		</div>
 	{/if}
 {/if}
+
+<style>
+	.pagebody {
+		min-width: 0;
+	}
+	@media (min-width: 56.25rem) {
+		.two {
+			display: grid;
+			grid-template-columns: 13rem minmax(0, 1fr);
+			gap: 2rem;
+		}
+	}
+</style>

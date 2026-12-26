@@ -7,6 +7,22 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Breaking changes
 - **An alert channel limited to projects that have all been deleted no longer gets every alert.** It now gets what every limited channel gets, the alerts about the server, and Settings › Notifications says so. To have it hear everything again, save it with nothing chosen. A list that cannot be read counts as limited too. An app alert that no channel takes is shown as not sent.
 
+### A new dashboard
+- **A new look,** black or light, that uses the whole width. Each page says what it is for and has one main button; the rare actions are behind "⋯". The menu at the left has groups and can be closed. The rules are in [docs/design-system.md](docs/design-system.md).
+- **Projects first.** The first page shows the projects, what needs attention and what is being deployed. "Create project" makes an empty project to add services to.
+- **A project's board** draws a line between services that use each other. It is read from the names in their variables; a secret's value is never shown (new action `projects.links`).
+- **Environment variables are edited as one text,** `NAME=value` per line, with secrets hidden.
+- **ShieldDock's page** says what it protects, whether each part is on, and how to turn it on.
+- **Phones:** every page is laid out for a small screen.
+
+### More templates
+- **433 community templates** beside the 8 that ServerDock tests, with search, categories and logos. They come from the public collection of Dokploy (MIT, see NOTICE). They are **not tested by ServerDock**, their images are not pinned, and each starts behind a site login until you say its first account is yours. [Decision](docs/decisions/0051-community-templates.md).
+- `templates.list` now answers with a short entry for each template; `templates.get` has the rest. Both have `category`, `origin`, `app_version` and `logo`.
+- The program's download is about 1.1 MB larger for it.
+
+### Website
+- **The public website is redesigned** in the look of the dashboard, with a page of all templates.
+
 ### Builds and previews (plan 0045)
 - **Apps built from Git or from a folder you send can run on a connected server.** They are built on the panel's server, or on a builder chosen for their processor, and the image is passed on. The agent there has to be up to date. A deploy of an image made for another processor than the server's is refused before the old version is touched, unless the server has run such an image for the app before (32-bit images on a 64-bit server are not judged).
 - **Builder servers.** `serverdock-agent builder on` and `builder off` make a connected server a builder, with limits of its own. Settings › Builds chooses the builder for each processor (amd64, arm64); that needs a signed-in administrator with a fresh two-factor code, and API tokens cannot. A builder that cannot be used fails the build: it does not run on the panel's server instead. A folder you send is always built on the panel's server. Root on a builder can read the source, the Git token and all variables of the apps built there. [Guide](docs/guides/builds-elsewhere.md). Not yet tried with an arm64 server and an amd64 panel.

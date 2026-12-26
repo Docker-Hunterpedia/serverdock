@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import StatusIcon from '../../../lib/StatusIcon.svelte';
 	// Deploy a Compose stack (plan 0008): paste or upload a file, check it (every refused key is listed with its
 	// reason), then apply it. Values come only from the variables below; secret ones become secret variables.
@@ -17,7 +18,7 @@
 	import { listNotice } from '../../../lib/flow.svelte';
 
 	type Var = { key: number; name: string; value: string; secret: boolean };
-	let project = $state('');
+	let project = $state(page.url.searchParams.get('project') ?? '');
 	let file = $state('');
 	let vars: Var[] = $state([]);
 	let nextKey = 1;
@@ -202,7 +203,7 @@
 	<title>Compose stack · ServerDock</title>
 </svelte:head>
 
-<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/services">Services</a></li><li aria-current="page">Compose stack</li></ol></nav>
+<nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/">Projects</a></li><li aria-current="page">Compose stack</li></ol></nav>
 <div class="head">
 	<div>
 		<PageHeading>Deploy a Compose stack</PageHeading>

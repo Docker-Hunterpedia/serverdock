@@ -1,6 +1,7 @@
 name     = "ntfy"
 version  = "1"
 summary  = "Sends notifications to your phone and desktop"
+category = "Communication"
 homepage = "https://ntfy.sh"
 source   = "https://github.com/binwiederhier/ntfy"
 licence  = "Apache-2.0 OR GPL-2.0"

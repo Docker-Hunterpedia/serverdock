@@ -76,7 +76,7 @@
 	{#if !items}
 		<p class="note">{failed ? '◌ Status unknown: could not load. Use Refresh to try again.' : 'Loading…'}</p>
 	{:else}
-		<div class="stack">
+		<div class="duo">
 			{#if failed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load again. What is shown may be out of date.</p>{/if}
 			{#each items as i (i.kind)}
 				<Card id="net-{i.kind}" title={NAMES[i.kind] ?? i.kind} subpage testid="net-{i.kind}">

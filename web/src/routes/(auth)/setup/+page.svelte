@@ -384,7 +384,7 @@
 				{#if dns}<DnsResult result={dns} />{/if}
 			{/if}
 			<label class="choice"><input type="radio" name="addr" value="ip" bind:group={choice} /> <b>Keep the IP address for now</b></label>
-			{#if choice === 'ip'}<p class="hint">The browser keeps warning about the self-signed certificate, and passkeys cannot be used. The Overview's Getting started list reminds you.</p>{/if}
+			{#if choice === 'ip'}<p class="hint">The browser keeps warning about the self-signed certificate, and passkeys cannot be used. The Projects page's Getting started list reminds you.</p>{/if}
 		</fieldset>
 		<p class="hint">Once the domain has a trusted certificate, signing in on the IP address is switched off. An SSH tunnel always works.</p>
 		<div class="actions">
@@ -408,7 +408,7 @@
 		{/if}
 	</ul>
 	<div class="actions">
-		<button type="button" class="primary" onclick={finish}>Go to the Overview</button>
+		<button type="button" class="primary" onclick={finish}>Go to your projects</button>
 	</div>
 {/if}
 

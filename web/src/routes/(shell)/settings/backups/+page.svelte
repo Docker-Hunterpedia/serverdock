@@ -90,7 +90,7 @@
 				view.stepVerb = 'Confirm';
 				await setTask('state_backup', on);
 				await view.load();
-				return on ? 'The daily backup is on.' : 'The daily backup is off. The Overview says so once the newest archive is more than 48 hours old.';
+				return on ? 'The daily backup is on.' : 'The daily backup is off. The Projects page says so once the newest archive is more than 48 hours old.';
 			},
 			'Nothing was changed: '
 		);
@@ -114,7 +114,7 @@
 			async () => {
 				await showDismissed();
 				await view.load();
-				return 'Dismissed notices and the Getting started checklist are shown again on the Overview.';
+				return 'Dismissed notices and the Getting started checklist are shown again on the Projects page.';
 			},
 			'Nothing was changed: '
 		);
@@ -178,7 +178,7 @@
 		{/if}
 
 		<Card id="notices" title="Notices">
-			<p class="txt">A notice you dismissed on the Overview stays hidden in every browser, and so does the Getting started checklist.</p>
+			<p class="txt">A notice you dismissed on the Projects page stays hidden in every browser, and so does the Getting started checklist.</p>
 			<div class="acts"><button type="button" onclick={showAgain} aria-disabled={view.busy ? 'true' : undefined}>Show dismissed notices</button></div>
 		</Card>
 		<p class="txt">Database backups and their schedules are on each database's Backups tab. <a href="/databases">Go to Databases</a></p>

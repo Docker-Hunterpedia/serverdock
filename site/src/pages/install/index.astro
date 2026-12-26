@@ -1,9 +1,10 @@
 ---
 import Base from '../../layouts/Base.astro';
-import Callout from '../../components/Callout.astro';
+import PageHead from '../../components/PageHead.astro';
+import Cmd from '../../components/Cmd.astro';
 import TableRegion from '../../components/TableRegion.astro';
 import { RELEASE } from '../../lib/status';
-import { IDLE_RAM_MB, INSTALL_CMD, REPO } from '../../config';
+import { IDLE_RAM_MB, REPO } from '../../config';
 
 const base = 'https://github.com/Docker-Hunterpedia/serverdock/releases/latest/download';
 const verify = [
@@ -17,35 +18,25 @@ const verify = [
 	`sha256sum install.sh`,
 	`sudo sh install.sh`,
 ].join('\n');
-const description = RELEASE
-	? `Install ServerDock v${RELEASE.version} with one command on a fresh Debian or Ubuntu server. It checks a signed release before it runs anything.`
-	: 'How ServerDock installs with one command on a fresh Debian or Ubuntu server. v0.1.0 is not published yet, so the command does not work yet.';
+const description = `Install ServerDock v${RELEASE!.version} with one command on a fresh Debian or Ubuntu server. It checks a signed release before it runs anything.`;
 ---
 
 <Base title="Install" description={description} path="/install/">
-	<div class="page-head">
-		<h1>Install ServerDock</h1>
-		{!RELEASE && (
-			<div data-release="pre">
-				<Callout kind="warn" title="Not published yet">
-					<p>v0.1.0 is not released, so this command does not work yet. This page shows how it will work. <a href={`${REPO}/releases`}>Follow the releases on GitHub</a>.</p>
-				</Callout>
-			</div>
-		)}
-		<p class="lead">One command on a fresh server. It checks a signed release before it runs anything.</p>
-		<p class="cmd-label" id="cmd-label">Run this on your server as a user who can use sudo</p>
-		<pre class="cmd" tabindex="0" aria-labelledby="cmd-label"><code>{INSTALL_CMD}</code></pre>
-		<p class="cmd-hint">One click selects the whole command. Then copy it (Ctrl+C or Cmd+C; on a phone, Copy).</p>
-		{RELEASE && <p>Latest release: v{RELEASE.version} (<time datetime={RELEASE.date}>{RELEASE.date}</time>) · <a href={`${REPO}/releases/tag/v${RELEASE.version}`}>release notes</a></p>}
+	<PageHead kicker="Install" title="One command on a fresh server.">
+		<p class="lead">Run it as a user who can use sudo. It checks a signed release before it runs anything.</p>
+		<div class="install-cmd"><Cmd /></div>
+		<p class="note">Latest release: v{RELEASE!.version} (<time datetime={RELEASE!.date}>{RELEASE!.date}</time>) · <a href={`${REPO}/releases/tag/v${RELEASE!.version}`}>release notes</a></p>
 		<dl class="facts">
 			<div><dt>Needs</dt><dd>root (sudo)</dd></div>
 			<div><dt>Changes</dt><dd>only what is listed below</dd></div>
 			<div><dt>Undo</dt><dd><code>sudo serverdock uninstall</code></dd></div>
 		</dl>
-	</div>
+	</PageHead>
 
-	<section aria-labelledby="req">
-		<header class="section-head"><h2 id="req">Requirements</h2></header>
+	<section class="sec" aria-labelledby="req">
+		<div class="wrap split">
+			<div><h2 id="req">Requirements</h2></div>
+			<div class="text">
 		<TableRegion captionId="req-cap">
 			<table>
 				<caption id="req-cap">What the server needs</caption>
@@ -63,11 +54,15 @@ const description = RELEASE
 		{RELEASE?.tested?.length
 			? <p>Tested installs: {RELEASE.tested.map((t) => `${t.os} (${t.arch})`).join(', ')}.</p>
 			: <p>Tested installs: no install is recorded yet.</p>}
+			</div>
+		</div>
 	</section>
 
-	<section aria-labelledby="does">
-		<header class="section-head"><h2 id="does">What the command does</h2></header>
-		<ol class="prose">
+	<section class="sec" aria-labelledby="does">
+		<div class="wrap split">
+			<div><h2 id="does">What the command does</h2></div>
+			<div class="text">
+		<ol>
 			<li>Checks the server: root, Linux with systemd, the architecture, and the tools it needs (<code>curl</code>, <code>openssl</code>, <code>sha256sum</code>).</li>
 			<li>Downloads the release manifest and its signature, <b>verifies the signature with the release keys inside the script</b>, then downloads the program and checks its size and SHA-256. If anything does not match, it stops and changes nothing.</li>
 			<li>Runs the pre-flight checks: OS, memory, disk, ports 80 and 443, Docker. If Docker is missing, it asks first.</li>
@@ -81,14 +76,15 @@ const description = RELEASE
 			<pre tabindex="0" aria-label="Verify-first commands"><code>{verify}</code></pre>
 			<p>The two release key ids are in the <a href="/security/">Security policy</a>.</p>
 		</details>
+			</div>
+		</div>
 	</section>
 
-	<section aria-labelledby="first">
-		<header class="section-head">
-			<h2 id="first">After install: your first ten minutes</h2>
-			<p class="section-lead">The full walk-through is <a href="/docs/guides/first-deploy/">Your first deploy</a>.</p>
-		</header>
-		<ol class="prose">
+	<section class="sec" aria-labelledby="first">
+		<div class="wrap split">
+			<div><h2 id="first">After install: your first ten minutes</h2><p>The full walk-through is <a href="/docs/guides/first-deploy/">Your first deploy</a>.</p></div>
+			<div class="text">
+		<ol>
 			<li><b>Open the panel.</b> The installer prints <code>https://&lt;your server&gt;/setup</code>. The browser warns about a self-signed certificate: compare its SHA-256 fingerprint with the one the installer printed.</li>
 			<li><b>Create the admin with two-factor.</b> Paste the setup token (<code>sudo cat /var/lib/serverdock/setup-token</code>), choose a password, scan the code with an authenticator app, and save the ten recovery codes.</li>
 			<li><b>Give the panel a domain</b> (recommended). Point an A record at the server, then Settings › Panel address › Check DNS › Save. Then add a passkey.</li>
@@ -97,11 +93,15 @@ const description = RELEASE
 			<li><b>Add a notification channel</b> in Settings › Notifications, so failures reach you.</li>
 		</ol>
 		<p>See these screens on the <a href="/features/">Features page</a>.</p>
+			</div>
+		</div>
 	</section>
 
-	<section aria-labelledby="wrong">
-		<header class="section-head"><h2 id="wrong">If something goes wrong</h2></header>
-		<div class="prose">
+	<section class="sec" aria-labelledby="wrong">
+		<div class="wrap split">
+			<div><h2 id="wrong">If something goes wrong</h2></div>
+			<div class="text">
+		<div>
 			<h3>Docker is installed but older than 25</h3>
 			<p>Remove the distribution's packages (<code>sudo apt-get remove docker.io containerd runc</code>), then run the command again ending with <code>| sudo sh -s -- --install-docker</code>.</p>
 			<h3>Port 80 or 443 is in use</h3>
@@ -114,13 +114,19 @@ const description = RELEASE
 			<p><code>sudo serverdock status</code> says why in words. <code>sudo journalctl -u serverdock -n 50</code> shows the log, and <code>sudo serverdock doctor --bundle report.tar.gz</code> makes a redacted bundle for an issue.</p>
 			<p>The installer refused because a signature did not match? Stop, and report it privately: see the <a href="/security/">Security policy</a>.</p>
 		</div>
+			</div>
+		</div>
 	</section>
 
-	<section aria-labelledby="update">
-		<header class="section-head"><h2 id="update">Update and uninstall</h2></header>
-		<div class="prose">
+	<section class="sec" aria-labelledby="update">
+		<div class="wrap split">
+			<div><h2 id="update">Update and uninstall</h2></div>
+			<div class="text">
+		<div>
 			<p><b>Update:</b> Settings › Updates › Update now. Your apps keep running; the panel is away for a few seconds.</p>
 			<p><b>Uninstall:</b> <code>sudo serverdock uninstall</code> removes the service and keeps your data in <code>/var/lib/serverdock</code>. <code>--dry-run</code> shows what it would do; <code>--purge</code> also removes the data after you type the server's host name.</p>
+		</div>
+			</div>
 		</div>
 	</section>
 </Base>

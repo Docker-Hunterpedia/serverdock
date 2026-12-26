@@ -1,113 +1,302 @@
 ---
 import Base from '../layouts/Base.astro';
-import Screen from '../components/Screen.astro';
-import { IDLE_RAM_MB, INSTALL_CMD, REPO } from '../config';
-import { getScreen } from '../lib/screens';
-import { RELEASE, STATUS } from '../lib/status';
+import Shot from '../components/Shot.astro';
+import Cmd from '../components/Cmd.astro';
+import Code from '../components/Code.astro';
+import Next from '../components/Next.astro';
+import AppCard from '../components/AppCard.astro';
+import CompareTable from '../components/CompareTable.astro';
+import { IDLE_CPU, IDLE_RAM_MB, REPO } from '../config';
+import { RELEASE } from '../lib/status';
+import { bandSources, leadingInteger, rowA } from '../lib/benchmarks';
+import { templates, ownCount } from '../lib/templates';
+import { row } from '../data/compare';
 
-// The home page of the approved 2026-12-12 design (docs/design/rebrand/Main.dc.html). No client JavaScript: the site's
-// Content-Security-Policy is script-src 'none', so the install command is text to select, not a Copy button.
-const hero = getScreen('overview');
-// Real CI captures at 1440 x 900 with the sidebar. The Overview is shown in the light theme on purpose, and its caption says so.
-const strip = [
-	{ screen: getScreen('services') },
-	{ screen: getScreen('overview'), theme: 'light' as const, label: 'Light theme.' },
-	{ screen: getScreen('deploy-live') },
-	{ screen: getScreen('rollback-dialog') },
-	{ screen: getScreen('new-service') },
+const all = templates();
+const own = ownCount();
+// The cards on Home: what is written here first, then well-known apps of the list, when it has them.
+const PICK = ['n8n', 'ghost', 'metabase', 'nextcloud', 'minio', 'appwrite', 'outline', 'plausible'];
+const home = [...all.filter((t) => t.origin === 'serverdock'), ...PICK.flatMap((id) => all.filter((t) => t.id === id && t.origin !== 'serverdock'))].slice(0, 12);
+
+const band = ['idle-ram', 'idle-cpu', 'zero-downtime', 'crash-points'];
+const stats = [
+	[`${IDLE_RAM_MB} MB`, 'memory when idle'],
+	[IDLE_CPU, 'CPU when idle'],
+	[String(leadingInteger(rowA('zero-downtime').value)), 'failed requests during a deploy under load'],
+	[String(leadingInteger(rowA('crash-points').value)), 'deploy stages tested with kill -9'],
 ];
-const early = STATUS.milestones.find((m) => m.id === STATUS.early_usable)!;
-// The command of docs/install.md, character for character.
-const INSTALL = INSTALL_CMD;
 
-const FLOW = 'A git push or a Docker image goes to ServerDock, which builds it, checks its health and sets up HTTPS, then runs it on your server beside your other apps.';
-const apps = [['web', 'shop.example.com \u00b7 HTTPS'], ['api', 'api.example.com \u00b7 HTTPS'], ['db', 'postgres:17 \u00b7 backed up to S3']];
 const features = [
-	['Small footprint', 'One binary. Built to run on a 1 GB VPS beside your apps.'],
-	['Automatic HTTPS', "Let's Encrypt for every domain, or bring your own certificate, such as a Cloudflare Origin one."],
-	['One-click rollback', 'Keep past versions and go back in seconds. It says honestly when an old image is gone.'],
-	['Databases and backups', 'Postgres, MySQL and Redis, with scheduled, verified backups to any S3 bucket, and restore.'],
-	['Git push to deploy', 'Build from a GitHub repo on every push, with live build logs.'],
-	['Opt-in auto-updates', 'Per service, in your time window, with a backup first. Never across a major version.'],
-	['ShieldDock', 'Host checks for open ports, SSH, firewall and pending restarts, in plain words.'],
-	['Logs and usage', 'Live logs and CPU, memory and disk per service, without an extra monitoring stack.'],
-	['The Docker page', 'See every container, image, volume and network, and clean up safely with a preview.'],
-	['Passkeys and 2FA', 'Two-factor sign-in from day one, plus passkeys and scoped API tokens.'],
-	["Alerts that don't nag", 'E-mail, Telegram or webhook. One message per problem, a reminder after a day.'],
-	['Every action audited', 'Who did what and when, for people, tokens and the system itself.'],
+	['Small footprint', 'One Go binary with SQLite inside. No Redis, no Swarm, no Kubernetes.', false],
+	['Automatic HTTPS', "Let's Encrypt for your domains, or upload a certificate of your own.", false],
+	['Rollback', 'Keep 1 to 10 versions of a service and go back to one of them.', false],
+	['More than one server', 'A new server connects out to the panel. No inbound port, no stored SSH key.', false],
+	['Passkeys and 2FA', 'Two-factor sign-in from the first run, passkeys, and API tokens that expire.', false],
+	['Audit log', 'Every action records who did it and when: people, tokens and the system.', false],
+	['Environments and members', 'Staging next to production, and people who deploy without being admins.', true],
+	['Web terminal', "A shell in an app's container, for administrators with a fresh two-factor code.", true],
+	['Previews', 'A copy of a project for each pull request, at its own address.', true],
+] as const;
+
+const curl = `curl -X POST https://panel.example.com/api/v1/actions/services.deploy \\
+  -H "Authorization: Bearer $SERVERDOCK_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d '{"service":"shop/web"}'`;
+const cli = `serverdock app login https://panel.example.com
+serverdock app list
+serverdock app deploy shop/web
+serverdock app logs shop/web --tail 200
+serverdock app rollback shop/web --to 12`;
+const mcp = `# a read token; the client can look, not change
+claude mcp add --transport http serverdock https://panel.example.com/mcp \\
+  --header "Authorization: Bearer sd_..."`;
+const gha = `# ServerDock writes this workflow for you (shortened here)
+name: ServerDock deploy shop/web
+on:
+  push:
+    branches: ["main"]
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment: serverdock-shop.web
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and push
+        run: docker build ... && docker push ...
+      - name: Queue the deploy
+        run: curl ... "$HOOK_URL"   # signed with a secret`;
+
+const faq = [
+	['Is it free?', 'Yes. ServerDock is AGPL-3.0, all of it. There is no paid tier.'],
+	['What does the server need?', 'Debian 12 or 13, or Ubuntu 22.04, 24.04 or 26.04, on amd64 or arm64. It is built for 1 GB of RAM and refuses to install below 512 MB. Ports 80 and 443 must be free. It asks before it installs Docker.'],
+	['Does it send data anywhere?', 'There is no telemetry and no account. Apart from services you set up, such as Let’s Encrypt, your registries or S3, it makes a daily check for a newer signed release, which you can turn off.'],
+	['What happens to my apps if I uninstall it?', 'They are ordinary Docker containers and keep running. Nothing manages them after that, and their domains stop answering until you put another proxy in front.'],
+	['Can one panel manage several servers?', 'Yes, since v0.1.1. You run one printed command on the new server and it connects out to the panel.'],
+	['Is it ready for production?', 'It is early. Several features are built and have not been tried against the real service yet; the feature list and the roadmap say which.'],
 ];
 ---
 
-<Base bare title="Home" description={RELEASE ? `ServerDock is a lightweight, open-source, self-hosted server manager built to run on a 1 GB VPS. v${RELEASE.version} installs with one command.` : "ServerDock is a lightweight, open-source, self-hosted server manager built to run on a 1 GB VPS. Pre-release: no release is published yet."} path="/">
-	<div class="hm">
-		<section class="hm-hero">
-			<div class="hm-in">
-				<p class="pill-status"><span class="dot-lime" aria-hidden="true"></span>{RELEASE ? `v${RELEASE.version}` : 'Pre-release'} · open source · AGPL-3.0</p>
-				<h1>Your own PaaS, on the server <span class="hm-accent">you already pay for.</span></h1>
-				<p class="lead">Deploy apps and databases from an image or a git push, with automatic HTTPS, backups and one-click rollback. A self-hosted alternative to Heroku, Render and Railway that idles at about {IDLE_RAM_MB}&nbsp;MB in our CI benchmark.</p>
-				<div class="cta">
-					<a class="btn btn-primary" href="/install/">Install on your server</a>
-					<a class="btn btn-secondary" href="/docs/">Read the docs</a>
-				</div>
-				<div class="hm-install">
-					<span class="hm-prompt" aria-hidden="true">$</span>
-					<div class="hm-cmd" role="region" aria-label="Install command" tabindex="0"><code>{INSTALL}</code></div>
-				</div>
-				<p class="hm-note">Click the command to select it, then copy it.{RELEASE ? <> It installs v{RELEASE.version}, the latest signed release.</> : <span data-release="pre"> No release is published yet: it works once the first release is out (milestone {early.id}: {early.title}).</span>}</p>
+<Base title="Home" description="ServerDock is a small, open-source, self-hosted PaaS: one Go binary that deploys apps and databases on a 1 GB VPS." path="/">
+	<section class="sec hero">
+		<div class="wrap">
+			<a class="pill" href={`${REPO}/releases/tag/v${RELEASE!.version}`}>v{RELEASE!.version} · open source · AGPL-3.0</a>
+			<h1>Your own PaaS on a 1&nbsp;GB server.</h1>
+			<p class="lead">Deploy apps and databases from an image or a git push, with automatic HTTPS, backups and rollback. One binary on a server you own.</p>
+			<div class="actions">
+				<a class="btn btn--primary" href="/install/">Install ServerDock</a>
+				<a class="btn" href="/docs/">Read the docs</a>
 			</div>
-		</section>
+			<Cmd />
+			<p class="hero-note">Run it on a fresh server as a user who can use sudo. It checks a signed release before it runs anything.</p>
+			<Shot id="projects" eager sizes="(min-width: 72rem) 66rem, 100vw" />
+			<p class="demo-note">Demo data. The screenshots on this site show the dashboard of the next release.</p>
+		</div>
+	</section>
 
-		<section class="hm-in hm-shot" aria-label="The ServerDock Overview">
-			<Screen screen={hero} eager frame="window" path="panel.example.com" sizes="(min-width: 75rem) 72rem, 100vw" fullLink={false} zoom />
-		</section>
-
-		<section class="hm-band hm-how" aria-labelledby="how">
-			<div class="hm-in">
-				<p class="hm-kicker">How it works</p>
-				<h2 id="how">From a push to a live app, on one small server.</h2>
-				<p class="hm-how-lead">ServerDock builds each commit, waits for the health check, then switches traffic. If the check fails, the old version keeps running.</p>
-				<div class="flow" role="group" aria-label={FLOW}>
-					<ul class="fl-src" role="list">
-						<li class="fl-box"><svg class="fl-ico" viewBox="0 0 26 30" aria-hidden="true" focusable="false"><circle cx="5" cy="5" r="4" /><circle cx="5" cy="25" r="4" /><circle cx="21" cy="9" r="4" /><path d="M5 9v12M21 13c0 7-16 3-16 8" /></svg>git push</li>
-						<li class="fl-box"><svg class="fl-ico" viewBox="0 0 26 26" aria-hidden="true" focusable="false"><path d="M13 1 25 7v12l-12 6L1 19V7Z" /><path d="M1 7l12 6 12-6M13 13v12" /></svg>Docker image</li>
-					</ul>
-					<svg class="fl-conn" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 25C50 25 50 45 100 45" /><path d="M0 75C50 75 50 55 100 55" /></svg>
-					<div class="fl-sd"><strong>ServerDock</strong><span>build · health check · HTTPS</span></div>
-					<svg class="fl-conn" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="M0 50C50 50 50 18 100 18" /><path d="M0 50H100" /><path d="M0 50C50 50 50 82 100 82" /></svg>
-					<div class="fl-server">
-						<p>your-server · 1 GB VPS</p>
-						<ul role="list">
-							{apps.map(([name, note]) => <li><span class="fl-dot" aria-hidden="true"></span><b>{name}</b><span>{note}</span></li>)}
-						</ul>
-					</div>
+	<section class="sec" aria-labelledby="push">
+		<div class="wrap two two--even">
+			<div>
+				<div class="head">
+					<p class="kicker">Build and deploy</p>
+					<h2 id="push">Push code.<br />Get a running app.</h2>
+					<p>Connect a repository or name an image. The new version starts beside the old one and gets traffic only after its health check passes.</p>
 				</div>
+				<ul class="points" role="list">
+					<li><h3>Git, images, Compose</h3><p>A Dockerfile from GitHub, a registry image, or a Compose stack that passes the policy check.</p></li>
+					<li><h3>No Dockerfile <Next /></h3><p>Railpack can build from the source alone.</p></li>
+					<li><h3>Automatic rollback</h3><p>If the new version is not healthy, the old one keeps serving.</p></li>
+					<li><h3>More Git hosts <Next /></h3><p>Push to deploy from GitLab, Gitea, Forgejo and Bitbucket Cloud.</p></li>
+				</ul>
+				<a class="more" href="/features/#deploy">All deploy features →</a>
 			</div>
-		</section>
+			<figure class="panel">
+				<figcaption class="panel-head">Deploy #19 · shop/web <span>Example, not a live deploy</span></figcaption>
+				<ol class="log">
+					<li><i>✓</i><span>Clone example/shop@main</span><em>2 s</em></li>
+					<li><i>✓</i><span>Build from Dockerfile</span><em>48 s</em></li>
+					<li><i>✓</i><span>Checks</span><em>1 s</em></li>
+					<li><i>✓</i><span>Start the new version</span><em>3 s</em></li>
+					<li><i>✓</i><span>Health check GET /healthz → 200</span><em>6 s</em></li>
+					<li><i>✓</i><span>Switch traffic</span><em>1 s</em></li>
+					<li><i>✓</i><span>Drain and retire the old version</span><em>10 s</em></li>
+					<li class="cursor"><i>▍</i><span>Live at https://shop.example.com</span></li>
+				</ol>
+				<p class="panel-foot">The old version served until the health check passed.</p>
+			</figure>
+		</div>
+	</section>
 
-		<section class="hm-in hm-feat" aria-labelledby="feat">
-			<p class="hm-kicker">Features</p>
-			<h2 id="feat">Everything a small team needs. Nothing it has to babysit.</h2>
-			<ul class="hm-grid" role="list">
-				{features.map(([t, d]) => <li><h3>{t}</h3><p>{d}</p></li>)}
+	<section class="sec" aria-labelledby="apps">
+		<div class="wrap">
+			<div class="head">
+				<p class="kicker">Templates <Next /></p>
+				<h2 id="apps">Ready apps,<br />one click away.</h2>
+				<p>{all.length} templates. {own} are written in this repository with pinned images. The other {all.length - own} come from a public collection and are not tested by ServerDock.</p>
+			</div>
+			<ul class="apps apps--home" role="list">
+				{home.map((app) => <AppCard app={app} />)}
 			</ul>
-		</section>
+			<a class="more" href="/templates/">Browse all {all.length} templates →</a>
+		</div>
+	</section>
 
-		<section class="hm-band hm-band--top" aria-labelledby="see">
-			<div class="hm-in">
-				<h2 id="see">See it before you install it</h2>
-				<div class="hm-strip">
-					{strip.map((s) => <Screen screen={s.screen} theme={s.theme} label={s.label} widths={[800]} sizes="(min-width: 75rem) 24rem, (min-width: 48rem) 33vw, 100vw" fullLink={false} zoom />)}
+	<section class="sec" aria-labelledby="data">
+		<div class="wrap two two--flip">
+			<div>
+				<div class="head">
+					<p class="kicker">Databases and backups</p>
+					<h2 id="data">A database,<br />and a way back.</h2>
+					<p>Create PostgreSQL, MySQL or Redis in one form. Backups are encrypted, sent to any S3 bucket and read back to check them.</p>
+				</div>
+				<ul class="list" role="list">
+					<li><p><b>Restore with a typed confirmation.</b> <span>Nothing is overwritten by accident.</span></p></li>
+					<li><p><b>ServerDock backs itself up</b> <span>every day, encrypted with your passphrase.</span></p></li>
+					<li><p><b>Restore tests</b> <Next /> <span>A backup is restored into a throwaway container and read back.</span></p></li>
+					<li><p><b>Volume backups, MongoDB, ClickHouse</b> <Next /> <span>Also SFTP and folder targets.</span></p></li>
+				</ul>
+			</div>
+			<Shot id="new-database" />
+		</div>
+	</section>
+
+	<section class="sec" aria-labelledby="shield">
+		<div class="wrap two">
+			<div>
+				<div class="head">
+					<p class="kicker">ShieldDock</p>
+					<h2 id="shield">It watches<br />the server too.</h2>
+					<p>ShieldDock checks the host and says what to fix in plain words. It can also limit who may open the panel.</p>
+				</div>
+				<div class="panel">
+					<div class="panel-head">What it checks <span>Example results</span></div>
+					<ul class="checks" role="list">
+						<li><span class="dot dot--warn" aria-hidden="true"></span><p>System updates<small>4 updates are waiting, 1 for security.</small></p><em>Warning</em></li>
+						<li><span class="dot" aria-hidden="true"></span><p>SSH password sign-in<small>SSH accepts keys only.</small></p><em>OK</em></li>
+						<li><span class="dot" aria-hidden="true"></span><p>Restart needed<small>No restart is needed.</small></p><em>OK</em></li>
+						<li><span class="dot" aria-hidden="true"></span><p>Open ports<small>Only SSH, 80 and 443 answer.</small></p><em>OK</em></li>
+						<li><span class="dot" aria-hidden="true"></span><p>Firewall<small>A firewall is on.</small></p><em>OK</em></li>
+					</ul>
+					<p class="panel-foot"><Next /> Per-app protection: rate limits, address rules, timed bans and a request log.</p>
+				</div>
+				<a class="more" href="/features/#shield">What ShieldDock does →</a>
+			</div>
+			<Shot id="shield" />
+		</div>
+	</section>
+
+	<section class="sec" aria-labelledby="watch">
+		<div class="wrap">
+			<div class="head head--center">
+				<p class="kicker">Monitoring</p>
+				<h2 id="watch">See what each<br />service is doing.</h2>
+				<p>CPU and memory per service, live logs and log search, without a second monitoring stack. Alerts go to e-mail, Telegram or a webhook.</p>
+			</div>
+			<div class="charts">
+				<div class="panel chart-card">
+					<div class="chart-top"><h3>CPU · shop/api</h3><strong>8.4%</strong></div>
+					<svg class="spark" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="Example chart: CPU use moves between about 5 and 20 percent over an hour.">
+						<line x1="0" y1="25" x2="300" y2="25" /><line x1="0" y1="62" x2="300" y2="62" />
+						<path class="area" d="M0 78 12 74 24 80 36 70 48 72 60 52 72 66 84 70 96 68 108 76 120 72 132 58 144 74 156 70 168 77 180 73 192 40 204 62 216 72 228 70 240 76 252 68 264 74 276 71 288 78 300 73V100H0Z" />
+						<path d="M0 78 12 74 24 80 36 70 48 72 60 52 72 66 84 70 96 68 108 76 120 72 132 58 144 74 156 70 168 77 180 73 192 40 204 62 216 72 228 70 240 76 252 68 264 74 276 71 288 78 300 73" />
+					</svg>
+					<p class="axis" aria-hidden="true"><span>1 h ago</span><span>example data</span><span>now</span></p>
+				</div>
+				<div class="panel chart-card">
+					<div class="chart-top"><h3>Memory · shop/api</h3><strong>412 MiB</strong></div>
+					<svg class="spark" viewBox="0 0 300 100" preserveAspectRatio="none" role="img" aria-label="Example chart: memory grows slowly to 412 of 512 MiB over an hour.">
+						<line x1="0" y1="25" x2="300" y2="25" /><line x1="0" y1="62" x2="300" y2="62" />
+						<path class="area" d="M0 52 30 50 60 48 90 49 120 44 150 42 180 41 200 36 230 34 260 31 280 30 300 28V100H0Z" />
+						<path d="M0 52 30 50 60 48 90 49 120 44 150 42 180 41 200 36 230 34 260 31 280 30 300 28" />
+					</svg>
+					<p class="axis" aria-hidden="true"><span>1 h ago</span><span>example data</span><span>now</span></p>
+				</div>
+				<div class="panel">
+					<div class="panel-head">Alerts <span>Example</span></div>
+					<ul class="checks" role="list">
+						<li><span class="dot dot--warn" aria-hidden="true"></span><p>shop/api is close to its memory limit<small>412 of 512 MiB</small></p><em>now</em></li>
+						<li><span class="dot" aria-hidden="true"></span><p>Backup of shop/db finished<small>Read back and checked</small></p><em>03:00</em></li>
+						<li><span class="dot" aria-hidden="true"></span><p>Certificate renewed<small>shop.example.com</small></p><em>2 d</em></li>
+					</ul>
 				</div>
 			</div>
-		</section>
+		</div>
+	</section>
 
-		<section class="hm-in hm-open" aria-labelledby="open">
-			<h2 id="open">Open source. Yours to run.</h2>
-			<p>No account, no cloud lock-in. Signed releases, a public security model, and every limit written down.</p>
-			<div class="cta">
-				<a class="btn btn-primary" href="/install/">Install ServerDock</a>
-				<a class="btn btn-secondary" href={REPO}>Star on GitHub</a>
+	<section class="sec" aria-labelledby="api">
+		<div class="wrap two">
+			<div>
+				<div class="head">
+					<p class="kicker">API</p>
+					<h2 id="api">Every action<br />is an API.</h2>
+					<p>The panel, the REST API, the command line and AI clients call the same list of typed actions. A token can never do more than its scope.</p>
+				</div>
+				<ul class="list" role="list">
+					<li><p><b>REST with OpenAPI.</b> <span>Tokens are read, write or admin, and they expire.</span></p></li>
+					<li><p><b>MCP, read-only.</b> <span>An AI client can look at services, deploys and checks. Secrets are removed.</span></p></li>
+					<li><p><b>CLI and GitHub Actions</b> <Next /> <span>Deploy from a terminal or a CI job.</span></p></li>
+				</ul>
 			</div>
-		</section>
-	</div>
+			<div class="tabs" data-tabs="Ways to call ServerDock">
+				<Code id="api-rest" tab="REST" title="REST" code={curl} />
+				<Code id="api-cli" tab="CLI" title="Command line" code={cli} next />
+				<Code id="api-mcp" tab="MCP" title="MCP for Claude Code" code={mcp} />
+				<Code id="api-gha" tab="GitHub Actions" title="GitHub Actions" code={gha} next />
+			</div>
+		</div>
+	</section>
+
+	<section class="sec" aria-labelledby="more">
+		<div class="wrap">
+			<div class="head">
+				<p class="kicker">Features</p>
+				<h2 id="more">What a small team needs.<br />Little to look after.</h2>
+			</div>
+			<ul class="grid grid--3" role="list">
+				{features.map(([t, d, n]) => <li><h3>{t} {n && <Next />}</h3><p>{d}</p></li>)}
+			</ul>
+			<a class="more" href="/features/">See every feature →</a>
+		</div>
+	</section>
+
+	<section class="sec sec--tight" aria-labelledby="numbers">
+		<div class="wrap">
+			<h2 id="numbers" class="sr-only">Measured numbers</h2>
+			<ul class="grid grid--4 stats" role="list">
+				{stats.map(([v, l]) => <li><strong class="stat">{v}</strong><p>{l}</p></li>)}
+			</ul>
+			<p class="source">{bandSources(band).map((s) => `${s.phrase}${s.date ? `, ${s.date}` : ''}`).join('. ')}. <a href="/benchmarks/">How we measure</a>.</p>
+		</div>
+	</section>
+
+	<section class="sec" aria-labelledby="versus">
+		<div class="wrap">
+			<div class="head">
+				<p class="kicker">Compare</p>
+				<h2 id="versus">Smaller, with<br />different trade-offs.</h2>
+				<p>Coolify and Dokploy are mature projects with more history. ServerDock aims to stay small and strict.</p>
+			</div>
+			<CompareTable id="home-cmp" caption="Coolify and Dokploy cells checked November 2026 from their docs and GitHub issues. Idle memory for them is what users reported." groups={[{ rows: ['Minimum server', 'Panel memory when idle', 'What it runs'].map(row) }]} />
+			<a class="more" href="/compare/">Full comparison and sources →</a>
+		</div>
+	</section>
+
+	<section class="sec" aria-labelledby="faq">
+		<div class="wrap split">
+			<div><h2 id="faq">Questions</h2><p>Something else? Ask in the <a href={`${REPO}/discussions`}>GitHub discussions</a>.</p></div>
+			<div class="faq">
+				{faq.map(([q, a]) => <details><summary>{q}</summary><p>{a}</p></details>)}
+			</div>
+		</div>
+	</section>
+
+	<section class="sec" aria-labelledby="start">
+		<div class="wrap">
+			<div class="head head--center">
+				<h2 id="start">Try it on the server<br />you already have.</h2>
+				<p>One command. Signed releases, a public threat model, and the known gaps written down.</p>
+			</div>
+			<div class="hero-cmd"><Cmd id="install-cmd-end" /></div>
+			<div class="head head--center closing"><div class="actions"><a class="btn btn--primary" href="/install/">Install guide</a><a class="btn" href={REPO}>View on GitHub<span class="ext" aria-hidden="true"></span></a></div></div>
+		</div>
+	</section>
 </Base>

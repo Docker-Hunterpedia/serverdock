@@ -1,0 +1,21 @@
+---
+// A doc with the sidebar and "On this page".
+import DocsNav from './DocsNav.astro';
+import DocBody from './DocBody.astro';
+import Toc from './Toc.astro';
+import type { LoadedDoc } from '../lib/load-doc';
+interface Props { doc: LoadedDoc; current?: string; nav?: boolean }
+const { doc, current, nav = true } = Astro.props;
+const toc = doc.headings.filter((h) => h.depth === 2 || h.depth === 3).map((h) => ({ href: `#${h.slug}`, label: h.text }));
+---
+
+<div class="sec">
+	<div class={`wrap docs${toc.length > 0 ? ' docs--toc' : ''}`}>
+		{nav ? <DocsNav current={current} /> : <div></div>}
+		{toc.length > 0 && <Toc items={toc} />}
+		<div class="docs-main">
+			<DocBody doc={doc} />
+			<slot />
+		</div>
+	</div>
+</div>

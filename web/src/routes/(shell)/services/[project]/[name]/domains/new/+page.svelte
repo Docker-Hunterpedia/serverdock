@@ -251,7 +251,7 @@
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs" role="list">
-		<li><a href="/services">Services</a></li>
+		<li><a href="/">Projects</a></li>
 		<li>{project}</li>
 		<li><a href={servicePath({ project, name: svcName })}>{svcName}</a></li>
 		<li><a href={domainsPath(ref)}>Domains</a></li>

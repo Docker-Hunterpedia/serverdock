@@ -1525,6 +1525,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		},
 		MCP:      mcp.New(mcpConfig),
 		LiveLogs: liveLogs, Uploads: ups, TerminalAttach: tr.TerminalAttach,
+		TemplateLogo: func(id string) ([]byte, bool, error) { return templates.Logo(catalogfiles.FS, id) },
 	})
 	started = true
 	cpErr := make(chan error, 3)

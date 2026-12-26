@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Databases (plan 0008): the one-click database services, and a form to create one.
 	// A database is an ordinary service; its password lives in a secret variable and is never shown here.
+	import { page } from '$app/state';
 	import EnvironmentPick from '../../../../lib/EnvironmentPick.svelte';
 	import type { ProjectRef } from '../../../../lib/environments';
 	import { listProjectRefs } from '../../../../lib/services';
@@ -22,7 +23,7 @@
 	let alerts: Alerts | undefined = $state();
 	let stepUp: StepUpDialog | undefined = $state();
 
-	let project = $state('');
+	let project = $state(page.url.searchParams.get('project') ?? '');
 	let refs: ProjectRef[] = $state([]);
 	let name = $state('');
 	/** The radio chosen: an engine, or `mongodb@7.0` for the version offered beside the default. */
@@ -154,13 +155,13 @@
 			<Field id="db-project" label="Project" bind:value={project} error={errors.project} hint="The project of the services that use it." autocomplete="off" />
 				<EnvironmentPick id="db-environment" projects={refs} bind:project />
 			<Field id="db-name" label="Name" bind:value={name} error={errors.name} hint="The host name other services connect to, for example db." autocomplete="off" />
-			</div>
 			{#if engine === 'clickhouse'}
-				<p class="hint">ClickHouse's database is named app.</p>
+				<p class="hint self">ClickHouse's database is named app.</p>
 			{/if}
 			{#if named}
 				<Field id="db-dbname" label="Database name (optional)" bind:value={dbName} error={errors.dbname} hint="Default app." autocomplete="off" />
 			{/if}
+			</div>
 			<label class="chk"><input type="checkbox" bind:checked={deployNow} /> Start it now (queue the first deploy)</label>
 			<p class="hint">A password is generated and stored as a secret variable. Your next step is a fresh authenticator code, because the database gets a volume.</p>
 			<div class="actions">
@@ -182,8 +183,8 @@
 		border: 0;
 		margin: 0 0 1rem;
 		padding: 0;
-		display: flex;
-		flex-wrap: wrap;
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 11rem), 1fr));
 		gap: 0.5rem;
 	}
 	.engines legend {

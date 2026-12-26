@@ -39,6 +39,7 @@
 
 <div class="head">
 	<div>
+		<p class="eyebrow">Projects</p>
 		<PageHeading>Databases</PageHeading>
 		<p class="sub">Databases as services, with encrypted backups · times are UTC</p>
 	</div>

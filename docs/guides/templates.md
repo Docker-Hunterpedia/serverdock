@@ -2,6 +2,13 @@
 
 A template installs an app from a catalog that is inside ServerDock. Nothing is fetched from another catalog: the files are in [`templates/`](../../templates), under the MIT licence, and a template can do nothing a pasted Compose file cannot.
 
+## Two kinds
+
+- **ServerDock templates.** Written by us from each app's documentation. CI installs, checks and updates each with its real images.
+- **Community templates.** Imported from the [Dokploy templates](https://github.com/Dokploy/templates) (MIT, see `NOTICE`; [ADR 0051](../decisions/0051-community-templates.md)). ServerDock does not test them. Their images are not pinned, many use `latest`, and nobody has checked their first accounts or default passwords. Each starts behind a site login and takes no domain or port until you press **The account is claimed**. An app that signs in with the `Authorization` request header cannot be used while the site login is there.
+
+What follows about digests, tested updates and the first account is about ServerDock templates.
+
 ## Install
 
 Open **Templates**, choose one, name a new project and, if you like, give a domain. Some apps need HTTPS and so need the domain.
@@ -41,6 +48,8 @@ The project's page compares it with the template in your ServerDock. Settings yo
 A template that leaves the catalog gets no more updates. The installed app goes on running; you can still claim its first account, and you check yourself that sign-up is closed.
 
 ## Contribute a template
+
+The community templates are not edited by hand: the import tool writes them (ADR 0051).
 
 A template is one folder, `templates/<name>/`:
 

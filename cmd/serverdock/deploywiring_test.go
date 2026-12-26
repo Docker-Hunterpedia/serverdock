@@ -503,7 +503,7 @@ func TestServerRegistryHasTheServiceActions(t *testing.T) {
 	defer stop()
 	for _, n := range []string{"projects.list", "services.list", "services.get", "services.create", "services.update", "services.set_source",
 		"services.set_public_port", "services.retry_port", "system.exposure", "system.checks", "system.host", "activity.recent", "services.delete", "services.restart", "services.redeploy", "services.rollback",
-		"services.env_get", "services.env_set", "services.env_reveal", "services.files_get", "services.files_set", "services.file_reveal", "registries.list", "registries.set", "registries.delete", "deploys.log"} {
+		"services.env_get", "services.env_set", "services.env_reveal", "projects.links", "services.files_get", "services.files_set", "services.file_reveal", "registries.list", "registries.set", "registries.delete", "deploys.log"} {
 		if _, ok := addrs.reg.Lookup(n); !ok {
 			t.Errorf("%s is not registered", n)
 		}
@@ -808,6 +808,7 @@ func TestServerRegistersEnvAndRegistryActionsAndWiresTheRedactor(t *testing.T) {
 		auditRead bool
 	}{
 		"services.env_get":     {actions.RiskRead, actions.ScopeWrite, false, false},
+		"projects.links":       {actions.RiskRead, actions.ScopeWrite, false, false},
 		"services.env_set":     {actions.RiskMutate, actions.ScopeAdmin, false, false},
 		"services.env_reveal":  {actions.RiskRead, actions.ScopeAdmin, true, false},
 		"services.files_get":   {actions.RiskRead, actions.ScopeWrite, false, false},

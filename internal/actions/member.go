@@ -13,6 +13,7 @@ import (
 var memberApps = map[string]bool{
 	// See the apps.
 	"projects.list":        true,
+	"projects.links":       true,
 	"environments.get":     true,
 	"environments.diff":    true,
 	"services.list":        true,

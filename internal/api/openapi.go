@@ -83,6 +83,17 @@ func BuildOpenAPI(list []actions.Info) (map[string]any, error) {
 			"409": errRef("no_container"), "503": errRef("busy, unavailable or audit_unavailable"),
 		},
 	}}
+	// The picture of a template (ADR 0051): an administrator's session only.
+	paths["/api/v1/templates/{id}/logo"] = map[string]any{"get": map[string]any{
+		"operationId": "templates.logo", "tags": []any{"templates"},
+		"summary":    "The picture of a template of the catalog, where templates.list says it has one (logo). An administrator's session only (no token). The browser may keep it for a day.",
+		"security":   []any{map[string]any{"cookieAuth": []any{}}},
+		"parameters": []any{map[string]any{"name": "id", "in": "path", "required": true, "schema": map[string]any{"type": "string"}}},
+		"responses": map[string]any{
+			"200": map[string]any{"description": "A WebP image.", "content": map[string]any{"image/webp": map[string]any{"schema": map[string]any{"type": "string", "format": "binary"}}}},
+			"401": errRef("unauthenticated"), "403": errRef("forbidden"), "404": errRef("not_found"),
+		},
+	}}
 	paths["/api/v1/openapi.json"] = map[string]any{"get": map[string]any{
 		"operationId": "openapi", "summary": "This document.", "tags": []any{"api"},
 		"security":  []any{map[string]any{"cookieAuth": []any{}}, map[string]any{"bearerAuth": []any{}}},

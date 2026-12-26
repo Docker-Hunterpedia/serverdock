@@ -3,16 +3,17 @@
 	import { serverPath, statusMark } from '../../../lib/servers';
 	import Mark from '../../../lib/Mark.svelte';
 	import { afterNavigate } from '$app/navigation';
+	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import Card from '../../../lib/Card.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
-	import EnvironmentSwitcher from '../../../lib/EnvironmentSwitcher.svelte';
-	import { previewNumber } from '../../../lib/previews';
+	import { projectPath } from '../../../lib/nav';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import DomainState from '../../../lib/DomainState.svelte';
 	import { splitHeading } from '../../../lib/domains';
 	import StateBadge from '../../../lib/StateBadge.svelte';
+	import ViewToggle from '../../../lib/ViewToggle.svelte';
 	import RestoreHold from '../../../lib/RestoreHold.svelte';
 	import { takeListNotice } from '../../../lib/flow.svelte';
 	import { absolute, relative } from '../../../lib/time';
@@ -143,7 +144,8 @@
 
 	// ---- filter, collapse (all in the browser, on the list already loaded: no request) ----
 	let query = $state('');
-	let chip: Filter = $state('all');
+	const asked = page.url.searchParams.get('show');
+	let chip: Filter = $state(asked === 'attention' || asked === 'deploying' ? asked : 'all');
 	let collapsed: Set<string> = $state(new Set());
 	const browserStorage = () => {
 		try {
@@ -232,6 +234,7 @@
 
 <div class="head">
 	<div>
+		<p class="eyebrow"><a href="/">Projects</a> / List</p>
 		<PageHeading>Services</PageHeading>
 		{#if services && !error}<p class="sub">{services.length} {services.length === 1 ? 'service' : 'services'} in {groups.length} {groups.length === 1 ? 'project' : 'projects'} · loaded {utcClock(loadedAt)}</p>{/if}
 	</div>
@@ -279,10 +282,11 @@
 		<input class="search" id="svc-q" type="search" placeholder="Filter by name or image" bind:value={query} autocomplete="off" spellcheck="false" />
 		<ul class="chips" role="list">
 			{#each chips as c (c.key)}
-				<li><button type="button" class="chip" aria-pressed={chip === c.key} onclick={() => (chip = c.key)}>{#if chip === c.key}<span aria-hidden="true">✓</span>{' '}{/if}{c.label}{' '}<span class="n">{counts[c.key]}</span></button></li>
+				<li><button type="button" class="chip" aria-pressed={chip === c.key} onclick={() => (chip = c.key)}>{c.label}{' '}<span class="n">{counts[c.key]}</span></button></li>
 			{/each}
 		</ul>
 		<div class="tb-r">
+			<ViewToggle list />
 			<button type="button" class="lnk" onclick={() => !filtering && setAll(true)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}>Expand all projects</button>
 			<button type="button" class="lnk" onclick={() => !filtering && setAll(false)} aria-disabled={filtering ? 'true' : undefined} aria-describedby={filtering ? 'tb-why' : undefined}>Collapse all projects</button>
 			{#if filtering}<span id="tb-why" class="sr">Not available while a filter is on: clear the filter first.</span>{/if}
@@ -354,8 +358,7 @@
 					{/snippet}
 				</ResponsiveTable>
 			</div>
-			{#if !previewNumber(all[0]?.environment)}<div class="pswitch"><EnvironmentSwitcher {project} current={all[0]?.environment ?? ''} onpick={(p) => void showAsked(p)} /></div>{/if}
-			<p class="pfoot"><a href="/services/environments?project={encodeURIComponent(all[0]?.environment_of || project)}">Environments<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a>{' · '}<a href="/services/previews?project={encodeURIComponent(all[0]?.environment_of || project)}">Previews<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a></p>
+			<p class="pfoot"><a href={projectPath(project)}><span>Open {project}</span></a>{' · '}<a href="/services/environments?project={encodeURIComponent(all[0]?.environment_of || project)}">Environments<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a>{' · '}<a href="/services/previews?project={encodeURIComponent(all[0]?.environment_of || project)}">Previews<span class="sr">{' '}of {all[0]?.environment_of || project}{#if all[0]?.environment_of}, from {project}{/if}</span></a></p>
 		</details>
 	{/each}
 {/if}
@@ -367,50 +370,6 @@
 		gap: 0.625rem;
 		align-items: center;
 		margin: 0 0 1rem;
-	}
-	.search {
-		flex: 1 1 min(15rem, 100%);
-		min-width: 0;
-		max-width: min(22.5rem, 100%);
-		min-height: var(--target);
-		border: 1px solid var(--field);
-		border-radius: 0.625rem;
-		padding: 0 0.75rem;
-		font: inherit;
-		background: var(--surface);
-		color: var(--text);
-	}
-	.chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.375rem;
-		list-style: none;
-		margin: 0;
-		padding: 0;
-	}
-	.chip {
-		min-height: var(--target);
-		border-radius: 999px;
-		padding: 0 0.875rem;
-		font-size: 0.8125rem;
-		font-weight: 600;
-		border-color: var(--line-2);
-		color: var(--muted);
-		background: var(--surface);
-	}
-	.chip:hover {
-		border-color: var(--text);
-		color: var(--text);
-	}
-	.chip[aria-pressed='true'] {
-		background: var(--surface-2);
-		color: var(--text);
-		border-color: var(--text);
-	}
-	.chip .n {
-		font-family: var(--mono);
-		font-weight: 500;
-		font-size: 0.75rem;
 	}
 	.tb-r {
 		margin-left: auto;
@@ -525,9 +484,6 @@
 		.pill.bad {
 			border-width: 2px;
 		}
-		.chip[aria-pressed='true'] {
-			border-width: 3px;
-		}
 	}
 	.tw {
 		padding: 0.25rem 1.125rem 0.625rem;
@@ -608,11 +564,10 @@
 			line-clamp: unset;
 		}
 	}
-	.pswitch {
-		padding: 0 1rem;
-	}
 	.pfoot {
 		margin: 0;
+		color: var(--muted);
+		font-size: 0.8125rem;
 		padding: 0.25rem 1.25rem;
 		border-top: 1px solid var(--line);
 	}

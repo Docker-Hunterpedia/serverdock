@@ -1,6 +1,7 @@
 name     = "Uptime Kuma"
 version  = "1"
 summary  = "Checks that your sites answer, and tells you when they do not"
+category = "Monitoring"
 homepage = "https://uptime.kuma.pet"
 source   = "https://github.com/louislam/uptime-kuma"
 licence  = "MIT"

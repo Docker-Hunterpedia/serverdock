@@ -38,6 +38,10 @@ func TestEnv(t *testing.T) {
 		t.Error("this one is red")
 	case "exit":
 		os.Exit(0)
+	case "norace":
+		if raceOn {
+			t.Error("built with -race")
+		}
 	}
 }
 G
@@ -58,6 +62,8 @@ func TestDockerOne(t *testing.T) {
 }
 func TestDockerTwo(t *testing.T) { os.Remove(os.Getenv("MARK")) }
 G
+printf '//go:build race\n\npackage m\n\nconst raceOn = true\n' >race_test.go
+printf '//go:build !race\n\npackage m\n\nconst raceOn = false\n' >norace_test.go
 cat >c_test.go <<'G'
 //go:build !docker
 
@@ -82,6 +88,8 @@ if run . 0 nosuchtag; then bad "no parts and a tag no file has must fail"; fi
 if DO=fail run . 3; then bad "a red test must fail the run"; fi
 grep -q 'this one is red' "$tmp/out" || bad "the red test's output is shown"
 if DO=exit run . 3; then bad "a part that ends early must fail the run"; fi
+if DO=norace run . 3; then bad "the race detector is on by default"; fi
+DO=norace run --no-race . 3 || bad "--no-race must build without the race detector"
 if run ./missing 2; then bad "a missing package must fail"; fi
 if run .; then bad "no number of parts must fail"; fi
 

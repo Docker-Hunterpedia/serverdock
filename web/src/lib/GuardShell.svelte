@@ -2,9 +2,9 @@
 	// What the app protection pages of ShieldDock share: the heading, the way between them, one
 	// error and one status region, and the fresh code.
 	import { goto } from '$app/navigation';
-	import { page } from '$app/state';
 	import { onDestroy, onMount, tick, type Snippet } from 'svelte';
 	import Alerts from './Alerts.svelte';
+	import ShieldTabs from './ShieldTabs.svelte';
 	import PageHeading from './PageHeading.svelte';
 	import StepUpDialog from './StepUpDialog.svelte';
 	import { ApiError, Cancelled, UNREACHABLE, setStepUpHandler, signedOutReason, unknownOutcome } from './api';
@@ -40,36 +40,20 @@
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 		await alert(e.code === 'network' ? `${what} ${check ? unknownOutcome(check) : UNREACHABLE}` : `${what} ${e.message}`);
 	}
-
-	const PAGES = [
-		['/shield/apps', 'App protection'],
-		['/shield/bans', 'Bans'],
-		['/shield/network', 'Network data'],
-		['/shield/cloudflare', 'Cloudflare lookups']
-	];
 </script>
 
 <StepUpDialog bind:this={stepUp} />
 
-<nav aria-label="Breadcrumb">
-	<ol class="crumbs" role="list">
-		<li><a href="/shield">ShieldDock</a></li>
-		<li><span aria-current="page">{title}</span></li>
-	</ol>
-</nav>
 <div class="head">
 	<div>
+		<p class="eyebrow"><a href="/shield">ShieldDock</a></p>
 		<PageHeading>{title}</PageHeading>
 		<p class="sub">{sub}</p>
 	</div>
 	<div class="actions"><button type="button" onclick={onrefresh}>Refresh</button></div>
 </div>
 
-<nav aria-label="App protection pages" class="tabstrip">
-	<ul role="list">
-		{#each PAGES as [href, label] (href)}<li><a {href} aria-current={page.url.pathname === href ? 'page' : undefined}>{label}</a></li>{/each}
-	</ul>
-</nav>
+<ShieldTabs />
 
 <Alerts bind:this={alerts} {error} {links} {status} />
 

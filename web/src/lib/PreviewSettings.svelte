@@ -321,7 +321,7 @@
 		<div inert={busy}>
 		<p><label class="chk"><input type="checkbox" bind:checked={enabled} /> Previews are on</label></p>
 
-		<fieldset>
+		<fieldset class="fcols">
 			<legend>Repository</legend>
 			<div class="field">
 				<label for="pv-provider">Git host</label>
@@ -352,7 +352,7 @@
 			<Field id="pv-compose" label="Compose file (optional)" hint="Its path in the repository. Empty: the project's services as they are." error={errors['pv-compose']} bind:value={composePath} />
 		</fieldset>
 
-		<fieldset>
+		<fieldset class="fcols">
 			<legend>Where and at which address</legend>
 			<div class="field">
 				<label for="pv-server">Server</label>
@@ -374,7 +374,7 @@
 			{/if}
 		</fieldset>
 
-		<fieldset>
+		<fieldset class="fcols">
 			<legend>Limits</legend>
 			<Field id="pv-max" label="Previews open at once (1 to 20)" inputmode="numeric" error={errors['pv-max']} bind:value={maxOpen} />
 			<Field id="pv-age" label="Days after the last push before removal (1 to 90)" inputmode="numeric" error={errors['pv-age']} bind:value={maxAge} />
@@ -389,7 +389,7 @@
 			{/if}
 		</fieldset>
 
-		<fieldset>
+		<fieldset class="fcols">
 			<legend>Variables of previews</legend>
 			<p class="hint">No value of the project is copied. A variable left empty is not set. A secret is never given to a fork. Write {'{{db.NAME}}'} for a variable of the preview's own database service db.</p>
 			<p>Commands are copied: put no secret in them.</p>
@@ -423,7 +423,7 @@
 		</fieldset>
 
 		{#if databases.length}
-			<fieldset>
+			<fieldset class="fcols">
 				<legend>Database data</legend>
 				<p class="hint">A preview's database starts empty.</p>
 				{#if server}
@@ -437,7 +437,7 @@
 			</fieldset>
 		{/if}
 
-		<fieldset>
+		<fieldset class="fcols">
 			<legend>Login</legend>
 			<p class="hint">For addresses whose service has no login of its own. Recommended.</p>
 			<Field id="pv-user" label="User name (empty: no login)" bind:value={loginUser} autocomplete="off" error={errors['pv-user']} />

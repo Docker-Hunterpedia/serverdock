@@ -75,8 +75,8 @@ test('every recent track is a multiple of 100, and the hard budget (a ceiling th
 		assert.equal(JS_TRACKS[name] % 100, 0, name);
 	assert.ok(JS_TRACKS.uxPolish > 0);
 	assert.ok(BUDGET >= JS_BASELINE + JS_ALLOWANCE, 'the tracks fit under the hard budget');
-	// 500 KB (2026-12-22, ADR 0036); higher for Phase 2, as far as it is measured (2026-12-23; 634 KB with blocks 3 and 4 in one build, ADR 0042).
-	assert.ok(BUDGET <= 634_000, 'the hard budget is not raised further without the measured size and its reason, inside the maintainer\'s written approval for Phase 2');
+	// 500 KB (2026-12-22, ADR 0036); higher for Phase 2, as far as it is measured (2026-12-23; 800 KB set by the maintainer, 2026-12-26, ADR 0042).
+	assert.ok(BUDGET <= 800_000, 'the hard budget is not raised further without the measured size and its reason, inside the maintainer\'s written approval');
 });
 
 // ADR 0042: the terminal chunk counts apart. files: path under _app/immutable to [text, bytes of padding].
@@ -125,7 +125,7 @@ test('xterm.js anywhere but in the one chunk loaded on demand fails', () => {
 
 test('the budget stays under the ceiling and the terminal limit is 90 KB (ADR 0042)', () => {
 	assert.ok(BUDGET <= JS_CEILING);
-	assert.equal(JS_CEILING, 636_000);
+	assert.equal(JS_CEILING, 800_000);
 	assert.equal(TERMINAL_LIMIT, 90_000);
 });
 

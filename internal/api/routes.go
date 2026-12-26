@@ -114,6 +114,9 @@ type Config struct {
 	Uploads UploadReceiver
 	// UploadStall and UploadTotal bound a transfer; 0 is uploads.Stall and uploads.Total.
 	UploadStall, UploadTotal time.Duration
+	// TemplateLogo is the picture of a template of the catalog, by its id; nil means there
+	// is none.
+	TemplateLogo func(id string) (webp []byte, ok bool, err error)
 	// ExtraRoutes are added to the table (tests: a SessionOrToken route and a
 	// WebSocket route, until the real ones exist).
 	ExtraRoutes []Route
@@ -217,6 +220,7 @@ func (s *Server) table() []Route {
 		{Method: "GET", Pattern: "/api/v1/auth/session", Auth: Session, Handler: or(a.SessionInfo)},
 		{Method: "POST", Pattern: "/api/v1/auth/reauth", Auth: Session, Handler: or(a.Reauth)},
 		{Method: "POST", Pattern: "/api/v1/auth/logout", Auth: Session, Handler: or(a.Logout)},
+		{Method: "GET", Pattern: templateLogoPattern, Auth: Session, Handler: http.HandlerFunc(s.templateLogo)},
 		// Webhooks (plan 0007): the signature is the credential.
 		{Method: "POST", Pattern: "/api/v1/hooks/github", Auth: Signature, Handler: s.hookHandler(true)},
 		{Method: "POST", Pattern: "/api/v1/hooks/{id}", Auth: Signature, Handler: s.hookHandler(false)},

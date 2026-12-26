@@ -1,0 +1,26 @@
+---
+// A screenshot of the dashboard (demo data) in a window frame.
+import { shot } from '../lib/shots';
+
+interface Props { id: string; sizes?: string; eager?: boolean; alt?: string }
+const { id, sizes = '(min-width: 62rem) 38rem, 100vw', eager = false, alt } = Astro.props;
+const s = shot(id);
+const url = (name: string) => `/screens/${name}?v=${s.version}`;
+const first = s.files[0];
+const phone = s.viewport === 'phone';
+---
+
+<figure class={phone ? 'window window--phone' : 'window'}>
+	{!phone && <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>panel.example.com{s.path === '/' ? '' : s.path}</span></div>}
+	<img
+		src={url(first.name)}
+		srcset={s.files.map((f) => `${url(f.name)} ${f.width}w`).join(', ')}
+		sizes={phone ? '14rem' : sizes}
+		width={first.width}
+		height={first.height}
+		alt={alt ?? s.alt}
+		loading={eager ? undefined : 'lazy'}
+		fetchpriority={eager ? 'high' : undefined}
+		decoding="async"
+	/>
+</figure>

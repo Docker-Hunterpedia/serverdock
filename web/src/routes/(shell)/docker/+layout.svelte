@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { screen } from '../../../lib/screen.svelte';
 	// The Docker page (plan 0022): what Docker holds on this server, ServerDock's or not. Four tabs share one read;
 	// the lists are read-only, and clean-up opens a preview dialog (PruneDialog) that needs a fresh two-factor code.
 	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
@@ -63,13 +64,15 @@
 
 <div class="head">
 	<div>
+		<p class="eyebrow">Infrastructure</p>
 		<PageHeading>Docker</PageHeading>
 		<p class="sub">{!server ? 'Everything Docker runs on this server, including what ServerDock did not create' : `Docker on ${server}`}{data.inv ? ` · Read at ${utcTime(data.inv.sampled_at)}` : ''}</p>
 	</div>
 	<div class="actions"><a class="button" href="/adopt">Adopt running containers</a><button type="button" onclick={refresh} aria-disabled={data.loading ? 'true' : undefined}>Refresh</button></div>
 </div>
 
-<ServerSelect id="docker-server" value={server} {choose} />
+<!-- On a wide screen the servers are beside the page. -->
+{#if !screen.wide}<ServerSelect id="docker-server" value={server} {choose} />{/if}
 {#if server && data.inv}<p class="note" data-testid="docker-mode"><span aria-hidden="true">◌</span> <span>{modeText(server, data.inv.mode)}</span></p>{/if}
 
 <p class="note"><span aria-hidden="true">◌</span> <span><b>Read-only.</b> ServerDock removes something here only when you review it, tick it, and confirm with a two-factor code. Its daily cleanup never touches what ServerDock did not create.</span></p>

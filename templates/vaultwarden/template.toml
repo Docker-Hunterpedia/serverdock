@@ -1,6 +1,7 @@
 name     = "Vaultwarden"
 version  = "1"
 summary  = "A password manager for the Bitwarden apps"
+category = "Security"
 homepage = "https://github.com/dani-garcia/vaultwarden"
 source   = "https://github.com/dani-garcia/vaultwarden"
 licence  = "AGPL-3.0"

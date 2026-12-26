@@ -7,6 +7,7 @@
 	import Card from '../../../../lib/Card.svelte';
 	import GuardAttack from '../../../../lib/GuardAttack.svelte';
 	import GuardRules from '../../../../lib/GuardRules.svelte';
+	import GuardStart from '../../../../lib/GuardStart.svelte';
 	import GuardShell from '../../../../lib/GuardShell.svelte';
 	import GuardStatus from '../../../../lib/GuardStatus.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
@@ -21,7 +22,10 @@
 	let shell: GuardShell | undefined = $state();
 	let overview: Overview | undefined = $state();
 	let rules: Guard | undefined = $state();
+	let starter: GuardStart | undefined = $state();
 	let services: string[] = $state([]);
+	/** Apps that a visitor can reach: only these need protection. */
+	let open: { service: string; server: string }[] = $state([]);
 	let people: Person[] = $state([]);
 	let failed = $state(false);
 	let chosen = $state('');
@@ -48,6 +52,7 @@
 			overview = o;
 			rules = r;
 			services = s.services.map((x) => x.service);
+			open = s.services.filter((x) => x.domains?.length || x.public_port).map((x) => ({ service: x.service, server: x.server ?? '' }));
 			people = p.people;
 			chosen ||= o.apps[0]?.service ?? services[0] ?? '';
 			failed = false;
@@ -87,39 +92,59 @@
 		}
 	}
 
+	type Row = { service: string; server: string; app?: App };
+	const rows = $derived.by((): Row[] => {
+		const apps = overview?.apps ?? [];
+		const rest = open.filter((o) => !apps.some((a) => a.service === o.service));
+		return [...apps.map((a) => ({ service: a.service, server: a.server ?? '', app: a })), ...rest];
+	});
+	const isOn = (r: Row) => !!r.app && r.app.status.state !== 'off';
+	const hrefOf = (service: string) => `/services/${service.split('/').map(encodeURIComponent).join('/')}/protection`;
 	const appOf = (service: string) => overview?.apps.find((a) => a.service === service);
-	const [project, name] = $derived(chosen.split('/'));
 	const who = $derived(people.filter((p) => p.role === 'member'));
 	const tokens = $derived(people.reduce((n, p) => n + p.tokens, 0));
 	const columns = [
 		{ key: 'app', label: 'App' },
 		{ key: 'server', label: 'Server' },
-		{ key: 'state', label: 'State' },
-		{ key: 'attack', label: 'Under attack' }
+		{ key: 'state', label: 'Protection' },
+		{ key: 'attack', label: 'Under attack' },
+		{ key: 'do', label: 'Action' }
 	];
 </script>
 
 <svelte:head><title>App protection · ShieldDock · ServerDock</title></svelte:head>
 
-<GuardShell bind:this={shell} title="App protection" sub="What protects your apps, as their servers confirmed it." onrefresh={() => load(true)}>
+<GuardShell bind:this={shell} title="App protection" sub="Refuses scanners, floods of requests and unwanted addresses before they reach an app." onrefresh={() => load(true)}>
 	{#if !overview || !rules}
 		<p class="note">{failed ? '◌ Status unknown: could not load. Use Refresh to try again.' : 'Loading…'}</p>
 	{:else}
+		<ol class="steps" aria-label="How it works">
+			<li><b>Turn it on for an app</b><span>One button below. You see what it switches on before it is saved.</span></li>
+			<li><b>It watches for 24 hours</b><span>Scanners and bans are only counted, so you can check that no real visitor is caught.</span></li>
+			<li><b>Then it refuses them</b><span>Open the app's settings at any time for limits, rules and the browser check.</span></li>
+		</ol>
 		<div class="stack">
 			{#if failed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load again. What is shown may be out of date.</p>{/if}
-			<Card id="apps" title="Protected apps" testid="protected-apps">
-				<ResponsiveTable caption="Protected apps" hideCaption {columns} rows={overview.apps} rowKey={(a: App) => a.service} rowLabel={(a: App) => a.service} empty="No app is protected. Open a service's Protection tab.">
-					{#snippet cell(a: App, key: string)}
-						{#if key === 'app'}<a class="long" href="/services/{a.service.split('/').map(encodeURIComponent).join('/')}/protection">{a.service}</a>
-						{:else if key === 'server'}{a.server || 'this server'}
-						{:else if key === 'state'}<span class="long" data-state={a.status.state}><span aria-hidden="true">{stateMark(a.status.state).symbol}</span> {stateMark(a.status.state).word}{a.status.reason ? `: ${a.status.reason}` : ''}</span>
-						{:else}{a.attack_until ? `Until ${absolute(a.attack_until)}` : 'Off'}{/if}
+			<Card id="apps" title="Your apps" testid="protected-apps">
+				<ResponsiveTable caption="Your apps" hideCaption {columns} {rows} rowKey={(r: Row) => r.service} rowLabel={(r: Row) => r.service} empty="No app has a domain or a public port yet, so there is nothing to protect.">
+					{#snippet cell(r: Row, key: string)}
+						{#if key === 'app'}<a class="long" href={hrefOf(r.service)}>{r.service}</a>
+						{:else if key === 'server'}{r.server && r.server !== 'local' ? r.server : 'This server'}
+						{:else if key === 'state'}
+							{@const st = r.app?.status ?? { state: 'off', reason: undefined }}
+							<span class="long" data-state={st.state}><span aria-hidden="true" class:icon-ok={st.state === 'enforcing'}>{stateMark(st.state).symbol}</span> {stateMark(st.state).word}{st.reason ? `: ${st.reason}` : ''}</span>
+						{:else if key === 'attack'}{r.app?.attack_until ? `Until ${absolute(r.app.attack_until)}` : 'Off'}
+						{:else if isOn(r)}<a class="button" href={hrefOf(r.service)}>Settings<span class="sr"> of the protection of {r.service}</span></a>
+						{:else if r.app && consoleOff(r.app.status)}<a class="button" href={hrefOf(r.service)}>Switch on again<span class="sr"> for {r.service}</span></a>
+						{:else}<button type="button" class="primary" onclick={() => starter?.open(r.service)}>Turn on<span class="sr"> protection for {r.service}</span></button>{/if}
 					{/snippet}
 				</ResponsiveTable>
 				<p class="small">{RESTART_SENTENCE}</p>
 			</Card>
 
-			<Card id="attack" title="Under attack">
+			<div class="duo">
+			<Card id="attack" title="An app is under attack now">
+				<p>One button for the strictest protection. It ends by itself after the hours you choose.</p>
 				{#if !services.length}<p>There is no app yet.</p>
 				{:else}
 					<div class="field">
@@ -127,16 +152,9 @@
 						<select id="attack-app" bind:value={chosen}>{#each services as s (s)}<option value={s}>{s}</option>{/each}</select>
 					</div>
 					<GuardAttack service={chosen} until={appOf(chosen)?.attack_until} off={!!appOf(chosen) && consoleOff(appOf(chosen)!.status)} canEdit onsaved={saved} onfail={(m) => void shell?.alert(m)} />
-					<p><a href="/services/{encodeURIComponent(project)}/{encodeURIComponent(name)}/protection">Open its Protection tab</a> for limits, rules, bans and the browser check.</p>
+					<p class="acts"><a class="button" href={hrefOf(chosen)}>Open its protection settings</a></p>
 				{/if}
 			</Card>
-
-			<Card id="all-rules" title="Rules for all apps" testid="all-rules">
-				<GuardStatus status={overview.rules_status} testid="rules-state" />
-				{#if overview.servers_behind.length}<p class="unknown-note" data-testid="servers-behind">These servers do not have the rules yet: {overview.servers_behind.join(', ')}. They get them when they connect.</p>{/if}
-				<GuardRules service="" guard={rules} canEdit reload={async () => void (await load())} onsaved={saved} onfail={(m) => void shell?.alert(m)} />
-			</Card>
-
 			<Card id="logs" title="Request logs">
 				<form onsubmit={saveLogs} novalidate>
 					<div class="field">
@@ -152,11 +170,57 @@
 					<p class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Save log settings</button></p>
 				</form>
 			</Card>
+			</div>
+
+			<Card id="all-rules" title="Rules for all apps" testid="all-rules">
+				<GuardStatus status={overview.rules_status} testid="rules-state" />
+				{#if overview.servers_behind.length}<p class="unknown-note" data-testid="servers-behind">These servers do not have the rules yet: {overview.servers_behind.join(', ')}. They get them when they connect.</p>{/if}
+				<GuardRules service="" guard={rules} canEdit reload={async () => void (await load())} onsaved={saved} onfail={(m) => void shell?.alert(m)} />
+			</Card>
 		</div>
 	{/if}
 </GuardShell>
+<GuardStart bind:this={starter} onsaved={saved} onfail={(m) => void shell?.alert(m)} />
 
 <style>
+	.steps {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+		margin: 0 0 1.125rem;
+		padding: 0;
+		overflow: hidden;
+		border: 1px solid var(--line);
+		border-radius: 0.75rem;
+		background: var(--surface);
+		counter-reset: s;
+		list-style: none;
+	}
+	.steps li {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 0.125rem 0.75rem;
+		padding: 1rem 1.25rem;
+		box-shadow: -1px 0 0 var(--line), 0 -1px 0 var(--line);
+	}
+	.steps li::before {
+		counter-increment: s;
+		content: counter(s);
+		grid-row: span 2;
+		display: grid;
+		place-items: center;
+		width: 1.75rem;
+		height: 1.75rem;
+		border: 1px solid var(--line-2);
+		border-radius: 50%;
+		font-weight: 600;
+	}
+	.steps b {
+		font-weight: 600;
+	}
+	.steps span {
+		color: var(--muted);
+		font-size: 0.8125rem;
+	}
 	.long {
 		overflow-wrap: anywhere;
 	}

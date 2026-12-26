@@ -7,6 +7,8 @@
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
+	import Icon, { type NavIcon } from '../../../lib/Icon.svelte';
+	import ShieldTabs from '../../../lib/ShieldTabs.svelte';
 	import Card from '../../../lib/Card.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
@@ -99,7 +101,7 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
-			// The server checks are a courtesy read: a failure marks only their own part (as on the Overview before).
+			// The server checks are a courtesy read: a failure marks only their own part (as on the Projects page before).
 			const soft = <T,>(p: Promise<T>) =>
 				p.then(
 					(x) => ({ ok: true as const, x }),
@@ -269,6 +271,31 @@
 		}
 	}
 
+	type Layer = { id: string; icon: NavIcon; title: string; text: string; on: boolean; warn: boolean; state: string };
+	const own = $derived((checks?.checks ?? []).map((c) => ({ ...c, own: true as const })));
+	const bad = (state: string) => state !== 'ok';
+	/** What needs you comes first; the order is otherwise the server's. */
+	const hostRows = $derived([...(shield?.checks ?? [])].sort((a, b) => Number(bad(b.state)) - Number(bad(a.state))));
+	const ownRows = $derived([...own].sort((a, b) => Number(bad(b.state)) - Number(bad(a.state))));
+	const wrong = $derived([...(shield?.checks ?? []), ...own].filter((c) => c.state === 'warning' || c.state === 'problem').length + (exposed > 0 ? 1 : 0));
+	const unread = $derived([...(shield?.checks ?? []), ...own].filter((c) => !['ok', 'warning', 'problem'].includes(c.state)).length + (checksFailed || exposureFailed ? 1 : 0));
+	const APPS: Record<string, string> = { not_available: 'Not available on this server yet', off: 'Off: no app is protected', on: 'On, confirmed by the servers' };
+	const layers = $derived.by((): Layer[] => {
+		if (!shield || !access) return [];
+		const app = shield.app_protection;
+		return [
+			{ id: 'apps', icon: 'globe', title: 'Your apps', text: 'Refuses scanners, floods of requests and addresses you do not want, before they reach an app. You turn it on for each app.', on: app === 'on', warn: !Object.hasOwn(APPS, app), state: APPS[app] ?? 'Some protection is not enforced' },
+			{ id: 'panel', icon: 'lock', title: 'This panel', text: 'Lets only the addresses on your list open the sign-in page. Everybody else gets no answer from it.', on: enabled && !pending, warn: pending || access.unreadable, state: access.unreadable ? 'The list could not be read' : pending ? `On trial until ${clock(access.deadline ?? '')}` : enabled ? `On: ${access.active.length} ${access.active.length === 1 ? 'address range' : 'address ranges'} allowed` : 'Off: any address can open it' },
+			{ id: 'host', icon: 'servers', title: 'This server', text: 'Looks at SSH, system updates, open ports and the firewall, and tells you what to fix. It is always on and changes nothing.', on: !wrong && !unread, warn: wrong > 0, state: wrong ? `${wrong} ${wrong === 1 ? 'check needs' : 'checks need'} attention` : unread ? `${unread} could not be read` : 'All checks are OK' }
+		];
+	});
+	const notes = $derived(shield ? stateLines(shield).filter((l) => !/^(On|Off|Unreadable|App protection)\b/.test(l.text)) : []);
+	async function setUp() {
+		startEdit();
+		await tick();
+		document.getElementById('access-title')?.scrollIntoView({ block: 'start' });
+	}
+
 	const columns = [
 		{ key: 'cidr', label: 'Address range' },
 		{ key: 'label', label: 'Label' },
@@ -284,14 +311,16 @@
 
 <div class="head">
 	<div>
+		<p class="eyebrow">Infrastructure</p>
 		<PageHeading>ShieldDock</PageHeading>
-		<p class="sub">Host security checks and who can reach this panel.</p>
+		<p class="sub">Protects your apps, this panel and this server. Each part works on its own.</p>
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => load(true)}>Refresh</button>
 	</div>
 </div>
 
+<ShieldTabs />
 <Alerts {error} {links} {status} bind:this={alerts} />
 
 {#snippet cmdText(t: string, split: typeof withCommands)}{#each split(t) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}{/snippet}
@@ -301,52 +330,66 @@
 {:else if !shield || !access}
 	<p class="note">Loading ShieldDock…</p>
 {:else}
-	<div class="stack">
-		<Card id="state" title="State" testid="shield-state">
-			<ul class="plain" role="list">
-				{#each stateLines(shield) as l, i (i)}<li><Mark symbol={l.symbol} icon={l.icon} /> {l.text}</li>{/each}
-			</ul>
-		</Card>
+	<ul class="layers" role="list" data-testid="shield-state">
+		{#each layers as l (l.id)}
+			<li data-layer={l.id}>
+				<h2><span class="ico"><Icon name={l.icon} /></span>{l.title}</h2>
+				<p class="now">{#if l.warn}<StatusIcon name="warn" />{:else if l.on}<StatusIcon name="ok" />{:else}<span aria-hidden="true">○</span>{/if} {l.state}</p>
+				<p class="what">{l.text}</p>
+				<div class="do">
+					{#if l.id === 'apps'}
+						<a class={l.on || l.warn ? 'button' : 'primary'} href="/shield/apps">{l.on || l.warn ? 'Manage protected apps' : 'Protect an app'}</a>
+						{#if l.on || l.warn}<a class="button" href="/shield/bans">Open bans</a>{/if}
+					{:else if l.id === 'panel'}
+						{#if pending}<a class="primary" href="#access">Keep or undo it</a>
+						{:else if access.behind_cdn || access.unreadable}<a class="button" href="#access">See why</a>
+						{:else}<button type="button" class:primary={!enabled} onclick={setUp}>{enabled ? 'Change the list' : 'Set up an allowlist'}</button>{/if}
+					{:else}
+						<a class="button" href="#host">{wrong ? 'See what to fix' : 'See the checks'}</a>
+					{/if}
+				</div>
+			</li>
+		{/each}
+	</ul>
+	{#if notes.length}
+		<ul class="notes" role="list">{#each notes as l, i (i)}<li><Mark symbol={l.symbol} icon={l.icon} /> {l.text}</li>{/each}</ul>
+	{/if}
 
-		<Card id="apps" title="App protection" testid="app-protection">
-			<ul class="rows" role="list">
-				<li><span><a href="/shield/apps">Protected apps</a><span class="small">Their state, Under attack, rules for all apps and the request logs.</span></span></li>
-				<li><span><a href="/shield/bans">Bans</a><span class="small">Banned and slowed addresses.</span></span></li>
-				<li><span><a href="/shield/network">Network data</a><span class="small">Country, Tor and hosting lists.</span></span></li>
-				<li><span><a href="/shield/cloudflare">Cloudflare lookups</a><span class="small">Zones and their read-only tokens.</span></span></li>
-			</ul>
-		</Card>
+	{#snippet check(title: string, detail: string, state: string, split: typeof withCommands)}
+		{@const w = checkState(state)}
+		{#if state === 'ok'}<StatusIcon name="ok" />{:else}<Mark symbol={w.symbol} icon={w.icon} />{/if}
+		<span>{title}<span class="small">{@render cmdText(detail, split)}</span></span>
+	{/snippet}
 
-		<Card id="host" title="Host checks" testid="host-checks">
+	<div class="duo">
+		<Card id="host" title="Server checks" testid="host-checks">
 			<ul class="rows" role="list">
-				{#each shield.checks as c (c.id)}
-					{@const w = checkState(c.state)}
+				{#each hostRows as c (c.id)}
 					<li data-shield-check={c.id} data-state={c.state}>
-						<Mark symbol={w.symbol} icon={w.icon} />
-						<span>
-							{c.title}
-							<span class="small">{@render cmdText(c.detail, withCommands)}</span>
-							{#if c.id === 'restart-needed' && c.state === 'warning'}<span class="small">Restart with: <code>sudo reboot</code></span>{/if}
-							{#if c.id === 'updates' && hostUpdatesOn}<span class="small">Install them in <a href="/settings/updates#server-updates">Settings › Updates</a>.</span>{/if}
-							<span class="small">{sourceText(c)}.</span>
-							{#if safeDocs(c.docs) || safeDocs(c.guide)}
-								<span class="acts">{#if safeDocs(c.docs)}<a href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer">Read about {c.title.toLowerCase()} (opens GitHub)</a>{/if}{#if safeDocs(c.guide)}<a href={safeDocs(c.guide)} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: {c.title}</span></a>{/if}</span>
-							{/if}
-						</span>
-						<span class="st">{w.word}</span>
+						{@render check(c.title, c.detail, c.state, withCommands)}
+						<span class="st">{checkState(c.state).word}</span>
+						{#if c.source === 'doctor' || bad(c.state)}
+							<div class="fix">
+								{#if c.id === 'restart-needed' && c.state === 'warning'}<span class="small">Restart with: <code>sudo reboot</code></span>{/if}
+								{#if c.source === 'doctor'}<span class="small">{sourceText(c)}.</span>{/if}
+								{#if bad(c.state)}
+									{#if c.id === 'updates' && hostUpdatesOn}<a class="button" href="/settings/updates#server-updates">Install updates</a>{/if}
+									{#if safeDocs(c.guide)}<a class="button" href={safeDocs(c.guide)} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: {c.title}</span></a>
+									{:else if safeDocs(c.docs)}<a class="button" href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer"><span>How to fix it<span class="sr">: {c.title}</span> (opens GitHub)</span></a>{/if}
+								{/if}
+							</div>
+						{/if}
 					</li>
 				{/each}
 			</ul>
-			<h3 id="server-checks-title">ServerDock's own checks</h3>
+			<h3 id="server-checks-title">ServerDock itself</h3>
 			<div data-testid="checks-card" role="group" aria-labelledby="server-checks-title">
 				{#if checksFailed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the server checks. Use Refresh to try again.</p>{/if}
 				<ul class="rows" role="list">
-					{#each checks?.checks ?? [] as c (c.id)}
-						{@const w = serverState(c.state)}
+					{#each ownRows as c (c.id)}
 						<li id="check-{c.id}" data-check={c.id}>
-							<Mark symbol={w.symbol} icon={w.icon} />
-							<span>{c.title}<span class="small">{@render cmdText(c.detail, serverCommands)}</span></span>
-							<span class="st">{w.word}</span>
+							{@render check(c.title, c.detail, c.state, serverCommands)}
+							<span class="st">{serverState(c.state).word}</span>
 						</li>
 					{/each}
 					{#if exposed > 0}
@@ -373,7 +416,7 @@
 						</li>
 					{:else if exposure}
 						<li id="exposure-row" data-testid="exposure-row">
-							<span aria-hidden="true">●</span>
+							<StatusIcon name="ok" />
 							<span>Other containers publish ports<span class="small">No other container publishes a port on this server's address.</span></span>
 							<span class="st">OK</span>
 						</li>
@@ -396,10 +439,10 @@
 					{/if}
 				{/if}
 			</div>
-			<p class="small more">Some checks need root. Run <code>sudo serverdock doctor</code> on the server, then use Refresh. ServerDock never changes the host from here.</p>
+			<p class="small more">Some checks need root: run <code>sudo serverdock doctor</code> on the server, then use Refresh. <a href="{DOCS}#host-checks" target="_blank" rel="noopener noreferrer">What each check means (opens GitHub)</a></p>
 		</Card>
 
-		<Card id="access" title="Panel IP allowlist" testid="panel-access">
+		<Card id="access" title="Who can open this panel" testid="panel-access">
 			{#if access.unreadable}
 				<p class="warn"><span aria-hidden="true">✕</span> <strong>Problem:</strong> the stored allowlist could not be read, so only an SSH tunnel reaches the panel. Reset it on the server with the command below.</p>
 			{/if}
@@ -418,6 +461,13 @@
 				</dd>
 			</dl>
 
+			{#if !enabled && !pending && !editing}
+				<ol class="steps">
+					<li>Write down the addresses that may open the panel, such as your office.</li>
+					<li>The list is on trial for {Math.round(access.window_seconds / 60)} minutes.</li>
+					<li>Press <b>Keep the new list</b>. If you do not, it undoes itself, so you cannot lock yourself out.</li>
+				</ol>
+			{/if}
 			{#if pending}
 				<div class="trial" data-testid="trial">
 					<p>
@@ -472,28 +522,120 @@
 				</p>
 			{:else if !access.behind_cdn && !access.unreadable}
 				<p class="acts">
-					<button type="button" onclick={startEdit}>{enabled ? 'Change the list' : 'Set up an allowlist'}</button>
+					<button type="button" class:primary={!enabled && !pending} onclick={startEdit}>{enabled ? 'Change the list' : 'Set up an allowlist'}</button>
 					{#if enabled || pending}<button type="button" onclick={turnOff} aria-disabled={busy ? 'true' : undefined}>Turn off</button>{/if}
 				</p>
 			{/if}
 
-			<h3 id="hooks-title">Webhooks</h3>
-			<dl class="kv wide">
-				<dt>Webhooks must also pass the allowlist</dt>
-				<dd data-testid="hooks-strict">{access.hooks_strict ? 'On' : 'Off'}</dd>
-			</dl>
-			<p class="small" id="hooks-hint">Signed webhooks (GitHub, generic) are accepted from any address because their signature is checked. Turn this on to require the allowlist for them too.{#if !enabled && !pending}{' '}It has no effect while the allowlist is off.{/if}</p>
-			<p class="acts"><button type="button" onclick={toggleHooks} aria-disabled={busy ? 'true' : undefined} aria-describedby="hooks-hint" data-testid="hooks-toggle">{access.hooks_strict ? 'Turn off for webhooks' : 'Turn on for webhooks'}</button></p>
-
-			<h3 id="reset-title">Locked out? Reset the list from the server</h3>
-			<p>Over SSH on the server, run <code data-testid="reset-command">{access.reset_command || 'sudo serverdock access reset'}</code>.</p>
-			<p class="small">Apps keep running: the server does not need stopping. An SSH tunnel to the panel (loopback) is never blocked either.</p>
-			<p class="small more"><a href={DOCS + '#panel-ip-allowlist'} target="_blank" rel="noopener noreferrer">Read about the panel IP allowlist (opens GitHub)</a></p>
+			<div class="more-group">
+				<details class="more">
+					<summary>Webhooks: {access.hooks_strict ? 'must pass the list too' : 'accepted from any address'}</summary>
+					<p id="hooks-hint">Signed webhooks (GitHub, generic) are accepted from any address because their signature is checked. You can require the list for them too.{#if !enabled && !pending}{' '}It has no effect while the list is off.{/if}</p>
+					<p>Webhooks must also pass the list: <strong data-testid="hooks-strict">{access.hooks_strict ? 'On' : 'Off'}</strong></p>
+					<p class="acts"><button type="button" onclick={toggleHooks} aria-disabled={busy ? 'true' : undefined} aria-describedby="hooks-hint" data-testid="hooks-toggle">{access.hooks_strict ? 'Turn off for webhooks' : 'Turn on for webhooks'}</button></p>
+				</details>
+				<details class="more">
+					<summary>Locked out? Reset the list from the server</summary>
+					<p>Over SSH on the server, run <code data-testid="reset-command">{access.reset_command || 'sudo serverdock access reset'}</code>.</p>
+					<p class="small">Apps keep running: the server does not need stopping. An SSH tunnel to the panel (loopback) is never blocked either.</p>
+				</details>
+			</div>
+			<p class="small more-link"><a href={DOCS + '#panel-ip-allowlist'} target="_blank" rel="noopener noreferrer">Read about the panel IP allowlist (opens GitHub)</a></p>
 		</Card>
 	</div>
 {/if}
 
 <style>
+	.layers {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+		gap: 1rem;
+		margin: 0 0 1.125rem;
+		padding: 0;
+		list-style: none;
+	}
+	.layers li {
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+		padding: 1.25rem;
+		border: 1px solid var(--line);
+		border-radius: 0.75rem;
+		background: var(--surface);
+	}
+	.layers h2 {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		margin: 0;
+	}
+	.ico {
+		display: grid;
+		place-items: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		border: 1px solid var(--line-2);
+		border-radius: 0.5rem;
+		background: var(--surface-soft);
+	}
+	.layers p {
+		margin: 0;
+	}
+	.now {
+		display: flex;
+		align-items: baseline;
+		gap: 0.5rem;
+		font-weight: 600;
+	}
+	.now :global(svg) {
+		align-self: center;
+	}
+	.what {
+		color: var(--muted);
+	}
+	.do {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		margin-top: auto;
+		padding-top: 0.25rem;
+	}
+	.notes {
+		margin: 0 0 1.125rem;
+		padding: 0.75rem 1.25rem;
+		border: 1px solid var(--line);
+		border-radius: 0.75rem;
+		list-style: none;
+	}
+	.fix {
+		grid-column: 2 / -1;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		margin-top: 0.5rem;
+	}
+	.fix .small {
+		flex-basis: 100%;
+	}
+	.steps {
+		display: grid;
+		gap: 0.375rem;
+		margin: 0.75rem 0 1rem;
+		padding-left: 1.25rem;
+		color: var(--muted);
+	}
+	.more-group {
+		display: grid;
+		gap: 0.5rem;
+		margin-top: 1.125rem;
+	}
+	.more-group details {
+		margin: 0;
+	}
+	.more-link {
+		margin: 0.75rem 0 0;
+	}
 	.more {
 		margin: 0.75rem 0 0;
 	}

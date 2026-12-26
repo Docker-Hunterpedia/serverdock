@@ -124,7 +124,7 @@
 			margin: 1rem -1.5rem -1.5rem;
 			padding: 0.5rem 0.75rem;
 			background: var(--surface);
-			border-top: 1px solid var(--line2);
+			border-top: 1px solid var(--line-2);
 		}
 	}
 	/* On a very short screen (200 % zoom) a pinned bar would hide much of the form and half cover the control above it. */

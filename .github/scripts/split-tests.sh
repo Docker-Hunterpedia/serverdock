@@ -1,8 +1,8 @@
 #!/bin/bash
-# Run the tests of one large package under -race in parts at the same time, each a process of
-# its own (plan 0042: internal/deploy alone came to the 20 minutes of one go test).
+# Run the tests of one large package in parts at the same time, each a process of its own: under
+# -race, or without it with --no-race.
 #
-#   split-tests.sh PACKAGE_DIR PARTS [TAG]
+#   split-tests.sh [--no-race] PACKAGE_DIR PARTS [TAG]
 #
 # The tests of files built only with TAG (the ones with a real Docker) share a daemon and its
 # ports, and some measure dropped connections under load: they run first, alone, one after
@@ -11,15 +11,20 @@
 # none is lost.
 set -euo pipefail
 
+race=-race
+if [ "${1:-}" = --no-race ]; then
+	race=
+	shift
+fi
 if [ "$#" -lt 2 ]; then
-	echo "usage: split-tests.sh PACKAGE_DIR PARTS [TAG]" >&2
+	echo "usage: split-tests.sh [--no-race] PACKAGE_DIR PARTS [TAG]" >&2
 	exit 2
 fi
 dir=$1 parts=$2 tag=${3:-}
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/split-tests.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-go test -race ${tag:+-tags "$tag"} -c -o "$work/tests" "$dir"
+go test ${race:+"$race"} ${tag:+-tags "$tag"} -c -o "$work/tests" "$dir"
 cd "$dir"
 "$work/tests" -test.list . | grep -E '^(Test|Fuzz|Example)' >"$work/all"
 

@@ -29,7 +29,7 @@
 <nav class="crumbs" aria-label="Breadcrumb">
 	<ol>
 		<li>
-			<a href="/settings"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 6-6 6 6 6" /></svg>Settings</a>
+			<a href="/settings">Settings</a>
 		</li>
 		{#if sub}
 			<li><a href={sectionHref ?? '/settings'}>{section}</a></li>
@@ -56,11 +56,21 @@
 		margin: 0 0 0.5rem;
 		padding: 0;
 		list-style: none;
-		font-size: 0.875rem;
-		color: var(--muted);
+		font-size: 0.6875rem;
+		font-weight: 600;
+		letter-spacing: 0.09em;
+		text-transform: uppercase;
+		color: var(--faint);
+	}
+	h1 {
+		margin-bottom: 0.25rem;
+	}
+	.crumbs a {
+		color: inherit;
+		text-decoration: none;
 	}
 	.crumbs li + li::before {
-		content: '›';
+		content: '/';
 		margin-right: 0.25rem;
 		color: var(--faint);
 	}
@@ -68,19 +78,7 @@
 		display: inline-flex;
 		align-items: center;
 		min-height: var(--target, 2.75rem);
-	}
-	.crumbs svg {
-		width: 1rem;
-		height: 1rem;
-		fill: none;
-		stroke: currentColor;
-		stroke-width: 2;
-		stroke-linecap: round;
-		stroke-linejoin: round;
-	}
-	.crumbs [aria-current='page'] {
-		color: var(--text);
-		font-weight: 600;
+		margin-block: -0.625rem;
 	}
 	.phonebar {
 		display: none;

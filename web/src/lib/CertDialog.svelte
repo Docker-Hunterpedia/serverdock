@@ -307,8 +307,8 @@
 	.help {
 		margin: 0 0 1rem;
 		padding: 0.625rem 0.75rem;
-		background: var(--soft);
-		border: 1px solid var(--line2);
+		background: var(--surface-soft);
+		border: 1px solid var(--line-2);
 		border-radius: 0.5rem;
 		font-size: 0.875rem;
 	}
@@ -319,7 +319,7 @@
 	.tag {
 		padding: 0 0.375rem;
 		font-size: 0.75rem;
-		border: 1px solid var(--line2);
+		border: 1px solid var(--line-2);
 		border-radius: 0.25rem;
 	}
 </style>

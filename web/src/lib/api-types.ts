@@ -3659,6 +3659,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/projects.links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Which services of a project use which others: the names of the variables whose value has another service of the project as a host. No value is returned. */
+        post: operations["projects.links"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/projects.list": {
         parameters: {
             query?: never;
@@ -5793,6 +5810,23 @@ export interface paths {
         };
         /** Whether first-run setup is open, and until when. */
         get: operations["setup.status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/templates/{id}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The picture of a template of the catalog, where templates.list says it has one (logo). An administrator's session only (no token). The browser may keep it for a day. */
+        get: operations["templates.logo"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13754,6 +13788,21 @@ export interface components {
             project: string;
             /** @description the new services, as <project>/<service>; none is deployed */
             services: string[];
+        };
+        ProjectsLinksInput: {
+            /** @description the project's name */
+            project: string;
+        };
+        ProjectsLinksOutput: {
+            links: {
+                from: string;
+                /** @description the variables of from that point at to */
+                names: string[];
+                to: string;
+            }[];
+            project: string;
+            /** @description the services whose saved variables cannot be read (lost with the master key, or damaged): their links are unknown */
+            unread: string[];
         };
         ProjectsListInput: Record<string, never>;
         ProjectsListOutput: {
@@ -22324,38 +22373,49 @@ export interface components {
             template: string;
         };
         TemplatesGetOutput: {
+            /** @description the tag of the web service's image */
+            app_version: string;
+            /** @description Analytics, Automation, Communication, Databases, Development, Files, Media, Monitoring, Productivity, Security, Websites, AI or Other */
+            category: string;
             databases?: {
                 engine: string;
                 service: string;
             }[];
-            /** @description the project's own pages the template was written from */
-            docs: string[];
+            /** @description the whole text, where it is longer than the summary */
+            description?: string;
+            /** @description the project's own pages */
+            docs?: string[];
             first_account: {
                 /** @description generated, setup or default_password */
                 kind: string;
                 note: string;
                 recipe?: string;
             };
-            generated: string[];
-            homepage: string;
+            generated?: string[];
+            homepage?: string;
             id: string;
             images: {
-                digest: string;
+                /** @description the tested build; a community template has none */
+                digest?: string;
                 image: string;
                 service: string;
             }[];
-            /** @description of the program that is installed */
-            licence: string;
+            /** @description of the program that is installed; left out when it is not known */
+            licence?: string;
+            /** @description GET /api/v1/templates/{id}/logo has a picture */
+            logo: boolean;
             name: string;
             needs: {
                 https: boolean;
                 memory_mb?: number;
             };
-            source: string;
+            /** @description serverdock (tested by ServerDock) or community (imported, not tested) */
+            origin: string;
+            source?: string;
             summary: string;
             /** @description of the template */
             version: string;
-            volumes: string[];
+            volumes?: string[];
             web: {
                 port: number;
                 service: string;
@@ -22404,44 +22464,29 @@ export interface components {
                 /** @description of the template, as applied last */
                 version: string;
             }[];
-            templates: ({
+            /** @description tested and community templates, by id; templates.get has the rest of one */
+            templates: {
+                /** @description the tag of the web service's image */
+                app_version: string;
+                category: string;
                 databases?: {
                     engine: string;
                     service: string;
                 }[];
-                /** @description the project's own pages the template was written from */
-                docs: string[];
-                first_account: {
-                    /** @description generated, setup or default_password */
-                    kind: string;
-                    note: string;
-                    recipe?: string;
-                };
-                generated: string[];
-                homepage: string;
                 id: string;
-                images: {
-                    digest: string;
-                    image: string;
-                    service: string;
-                }[];
-                /** @description of the program that is installed */
-                licence: string;
+                /** @description GET /api/v1/templates/{id}/logo has a picture */
+                logo: boolean;
                 name: string;
                 needs: {
                     https: boolean;
                     memory_mb?: number;
                 };
-                source: string;
+                /** @description serverdock (tested by ServerDock) or community (imported, not tested) */
+                origin: string;
                 summary: string;
                 /** @description of the template */
                 version: string;
-                volumes: string[];
-                web: {
-                    port: number;
-                    service: string;
-                };
-            } | null)[];
+            }[];
         };
         TemplatesStatusInput: {
             project: string;
@@ -48661,6 +48706,123 @@ export interface operations {
             };
         };
     };
+    "projects.links": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectsLinksInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["ProjectsLinksOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "projects.list": {
         parameters: {
             query?: never;
@@ -62542,6 +62704,55 @@ export interface operations {
                         token_expires_at?: string;
                         token_file?: string;
                     };
+                };
+            };
+        };
+    };
+    "templates.logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A WebP image. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/webp": string;
+                };
+            };
+            /** @description Error (unauthenticated). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (forbidden). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

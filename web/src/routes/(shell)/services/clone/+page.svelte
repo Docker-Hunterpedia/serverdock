@@ -126,7 +126,7 @@
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs">
-		<li><a href="/services">Services</a></li>
+		<li><a href="/">Projects</a></li>
 		{#if asEnv && from}<li><a href="/services/environments?project={encodeURIComponent(from)}">Environments of {from}</a></li>{/if}
 		<li><span aria-current="page">{asEnv ? 'Add an environment' : 'Clone a project'}</span></li>
 	</ol>

@@ -1,9 +1,11 @@
-// Reading a .env file into the variables editor (plan 0037). Pure, so node can test it. Nothing here saves anything: the rows it
-// returns are what the user sees and can still change before Save variables. Values are never logged and never put in a message.
-import { blankRow, isKept, type EnvRow } from './env.ts';
+// Reading a .env file, and the text of the variables editor (plan 0037). Pure, so node can test it. Nothing here saves anything: the
+// user sees the text and can still change it before Save variables. Values are never logged and never put in a message.
+import { isKept, type EnvRow } from './env.ts';
 
-export type DotenvVar = { name: string; value: string; line: number };
-export type Dotenv = { vars: DotenvVar[]; problems: { line: number; text: string }[] };
+/** line and end: the first and the last line of the variable (a quoted value may span lines). */
+export type DotenvVar = { name: string; value: string; line: number; end: number };
+/** repeated: the names that are given again, with the line. */
+export type Dotenv = { vars: DotenvVar[]; problems: { line: number; text: string }[]; repeated: { line: number; name: string }[] };
 
 const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t', '"': '"', '\\': '\\', $: '$' };
 
@@ -16,10 +18,11 @@ export function parseDotenv(text: string): Dotenv {
 	const lines = text.replace(/^\uFEFF/, '').split(/\r\n|\n|\r/);
 	const vars = new Map<string, DotenvVar>();
 	const problems: Dotenv['problems'] = [];
+	const repeated: Dotenv['repeated'] = [];
 	for (let i = 0; i < lines.length; i++) {
 		const line = i + 1;
 		if (/^\s*(#|$)/.test(lines[i])) continue;
-		const m = /^\s*(?:export\s+)?([^=\s]+)\s*=\s*(.*)$/.exec(lines[i]);
+		const m = /^\s*(?:export\s+)?([^=\s]+)\s*=\s*([^]*)$/.exec(lines[i]);
 		if (!m) {
 			problems.push({ line, text: 'This is not a NAME=value line.' });
 			continue;
@@ -45,11 +48,11 @@ export function parseDotenv(text: string): Dotenv {
 		if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) problems.push({ line, text: 'The name may only have letters, digits and _, and starts with a letter or _.' });
 		else if (/^sd_/i.test(name)) problems.push({ line, text: `${name} is left out: names starting with SD_ are set by ServerDock.` });
 		else {
-			vars.delete(name);
-			vars.set(name, { name, value, line });
+			if (vars.delete(name)) repeated.push({ line, name });
+			vars.set(name, { name, value, line, end: i + 1 });
 		}
 	}
-	return { vars: [...vars.values()], problems };
+	return { vars: [...vars.values()], problems, repeated };
 }
 
 // Values that are a secret whatever they are called: known token shapes, a private key, a URL with a password.
@@ -67,16 +70,4 @@ export function planImport(rows: EnvRow[], vars: DotenvVar[]): ImportItem[] {
 		const r = by.get(v.name);
 		return { ...v, what: !r ? 'new' : isKept(r) ? 'secret' : r.value === v.value ? 'same' : 'changed' };
 	});
-}
-
-/** The rows after the import: changed values in place, new ones at the end, everything else untouched. */
-export function applyImport(rows: EnvRow[], items: ImportItem[]): EnvRow[] {
-	const by = new Map(items.map((v) => [v.name, v]));
-	const out = rows.map((r) => {
-		const v = by.get(r.name);
-		if (!v || v.what === 'same') return r;
-		return { ...r, value: v.value, replacing: r.replacing || v.what === 'secret' };
-	});
-	for (const v of items) if (v.what === 'new') out.push({ ...blankRow(), name: v.name, value: v.value, secret: looksSecret(v.name, v.value) });
-	return out;
 }

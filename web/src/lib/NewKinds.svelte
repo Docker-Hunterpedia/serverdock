@@ -1,33 +1,35 @@
 <script lang="ts">
-	// "What do you want to add?": the same four tiles on every create page (image, git, Compose, database). They are links, so
+	// "What do you want to add?": the same tiles on every create page (image, git, Compose, database). They are links, so
 	// each way to start has its own address, and the current one says so with aria-current as well as its border.
+	import { page } from '$app/state';
 	import Icon, { type NavIcon } from './Icon.svelte';
-	let { current }: { current: 'image' | 'git' | 'compose' | 'database' | 'static' } = $props();
+	let { current, project = page.url.searchParams.get('project') ?? '' }: { project?: string; current?: 'image' | 'git' | 'compose' | 'database' | 'static' } = $props();
 	const KINDS: { id: string; href: string; title: string; text: string; icon: NavIcon }[] = [
 		{ id: 'image', href: '/services/new', title: 'Docker image', text: 'Run a ready image', icon: 'pkg' },
 		{ id: 'git', href: '/services/new?from=git', title: 'Git repository', text: 'Build from a Dockerfile', icon: 'wrench' },
 		{ id: 'compose', href: '/compose', title: 'Docker Compose', text: 'Several services at once', icon: 'services' },
 		{ id: 'database', href: '/databases/new', title: 'Database', text: 'Postgres, MySQL, Redis, MongoDB, ClickHouse', icon: 'databases' },
-		{ id: 'static', href: '/services/new?from=static', title: 'Static site', text: 'Ready files, no container', icon: 'pkg' }
+		{ id: 'static', href: '/services/new?from=static', title: 'Static site', text: 'Ready files, no container', icon: 'globe' }
 	];
+	/** The project that was open stays chosen on every one of these pages. */
+	const to = (href: string) => (project ? `${href}${href.includes('?') ? '&' : '?'}project=${encodeURIComponent(project)}` : href);
 </script>
 
 <nav aria-label="What to add" class="kinds">
 	<ul role="list">
 		{#each KINDS as k (k.id)}
-			<li><a href={k.href} aria-current={k.id === current ? 'page' : undefined}><Icon name={k.icon} /><b>{k.title}</b><small>{k.text}</small></a></li>
+			<li><a href={to(k.href)} aria-current={k.id === current ? 'page' : undefined}><Icon name={k.icon} /><b>{k.title}</b><small>{k.text}</small></a></li>
 		{/each}
 	</ul>
 </nav>
 
 <style>
 	.kinds {
-		max-width: 48rem;
 		margin: 0 0 1.125rem;
 	}
 	ul {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
 		gap: 0.75rem;
 		list-style: none;
 		margin: 0;

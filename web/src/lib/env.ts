@@ -58,16 +58,8 @@ export function rowsFrom(vars: EnvGet['vars']): EnvRow[] {
 	return vars.map((v) => ({ key: newKey(), name: v.name, saved: true, wasSecret: v.secret, secret: v.secret, replacing: false, value: v.secret ? '' : (v.value ?? '') }));
 }
 
-/** The id of a row's name or value input (the error summary links to it). */
-export const envFieldId = (idp: string, key: number, field: 'name' | 'value') => `${idp}-${field === 'name' ? 'name' : 'val'}-${key}`;
-
-export const blankRow = (): EnvRow => ({ key: newKey(), name: '', saved: false, wasSecret: false, secret: false, replacing: false, value: '' });
-
 /** A saved secret that is kept as it is: its value is not in the page and is not sent. */
 export const isKept = (r: EnvRow) => r.saved && r.wasSecret && r.secret && !r.replacing;
-
-/** The value of this row is typed text (so it shows as typed text, or masked): not a kept secret. */
-export const hasTypedValue = (r: EnvRow) => !isKept(r);
 
 const encoder = new TextEncoder();
 export const byteLength = (s: string) => encoder.encode(s).length;
@@ -136,8 +128,6 @@ export function checkRows(rows: EnvRow[]): EnvProblems {
 	return out;
 }
 
-export const hasProblems = (p: EnvProblems) => p.summary.length > 0;
-
 /** The services.env_set variables for these rows. A kept secret sends no value; everything else sends what the row holds. */
 export function varsFor(rows: EnvRow[]): EnvVarIn[] {
 	return rows.map((r) => (isKept(r) ? { name: r.name, secret: true, keep: true } : { name: r.name, secret: r.secret, value: r.value }));
@@ -203,6 +193,3 @@ function sentence(t: string): string {
 	const c = s[0].toUpperCase() + s.slice(1);
 	return /[.!?]$/.test(c) ? c : c + '.';
 }
-
-/** The text a refused paste says: a one-line field cannot keep line breaks, and silently dropping them would change the value. */
-export const MULTILINE_PASTE = 'This value has more than one line. This field takes one line: use a one-line form of the value (for example base64).';

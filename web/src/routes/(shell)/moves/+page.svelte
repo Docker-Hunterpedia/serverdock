@@ -47,6 +47,7 @@
 
 <div class="head">
 	<div>
+		<p class="eyebrow">Infrastructure</p>
 		<PageHeading>Moves of apps</PageHeading>
 		<p class="sub"><a href="/servers">Back to Servers</a>{#if readAt}{' '}· Read at {absolute(readAt)}{/if}</p>
 	</div>

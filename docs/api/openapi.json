@@ -24950,6 +24950,67 @@
         ],
         "type": "object"
       },
+      "ProjectsLinksInput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "description": "the project's name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "ProjectsLinksOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "links": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "type": "string"
+                },
+                "names": {
+                  "description": "the variables of from that point at to",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "to": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "names"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "project": {
+            "type": "string"
+          },
+          "unread": {
+            "description": "the services whose saved variables cannot be read (lost with the master key, or damaged): their links are unknown",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "links",
+          "unread"
+        ],
+        "type": "object"
+      },
       "ProjectsListInput": {
         "additionalProperties": false,
         "properties": {},
@@ -50409,6 +50470,14 @@
       "TemplatesGetOutput": {
         "additionalProperties": false,
         "properties": {
+          "app_version": {
+            "description": "the tag of the web service's image",
+            "type": "string"
+          },
+          "category": {
+            "description": "Analytics, Automation, Communication, Databases, Development, Files, Media, Monitoring, Productivity, Security, Websites, AI or Other",
+            "type": "string"
+          },
           "databases": {
             "items": {
               "additionalProperties": false,
@@ -50428,8 +50497,12 @@
             },
             "type": "array"
           },
+          "description": {
+            "description": "the whole text, where it is longer than the summary",
+            "type": "string"
+          },
           "docs": {
-            "description": "the project's own pages the template was written from",
+            "description": "the project's own pages",
             "items": {
               "type": "string"
             },
@@ -50472,6 +50545,7 @@
               "additionalProperties": false,
               "properties": {
                 "digest": {
+                  "description": "the tested build; a community template has none",
                   "type": "string"
                 },
                 "image": {
@@ -50483,16 +50557,19 @@
               },
               "required": [
                 "service",
-                "image",
-                "digest"
+                "image"
               ],
               "type": "object"
             },
             "type": "array"
           },
           "licence": {
-            "description": "of the program that is installed",
+            "description": "of the program that is installed; left out when it is not known",
             "type": "string"
+          },
+          "logo": {
+            "description": "GET /api/v1/templates/{id}/logo has a picture",
+            "type": "boolean"
           },
           "name": {
             "type": "string"
@@ -50511,6 +50588,10 @@
               "https"
             ],
             "type": "object"
+          },
+          "origin": {
+            "description": "serverdock (tested by ServerDock) or community (imported, not tested)",
+            "type": "string"
           },
           "source": {
             "type": "string"
@@ -50549,17 +50630,15 @@
           "id",
           "name",
           "version",
+          "app_version",
+          "origin",
+          "logo",
           "summary",
-          "homepage",
-          "source",
-          "licence",
-          "docs",
+          "category",
           "web",
           "needs",
           "first_account",
-          "images",
-          "volumes",
-          "generated"
+          "images"
         ],
         "type": "object"
       },
@@ -50694,9 +50773,17 @@
             "type": "array"
           },
           "templates": {
+            "description": "tested and community templates, by id; templates.get has the rest of one",
             "items": {
               "additionalProperties": false,
               "properties": {
+                "app_version": {
+                  "description": "the tag of the web service's image",
+                  "type": "string"
+                },
+                "category": {
+                  "type": "string"
+                },
                 "databases": {
                   "items": {
                     "additionalProperties": false,
@@ -50716,71 +50803,12 @@
                   },
                   "type": "array"
                 },
-                "docs": {
-                  "description": "the project's own pages the template was written from",
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "first_account": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "kind": {
-                      "description": "generated, setup or default_password",
-                      "type": "string"
-                    },
-                    "note": {
-                      "type": "string"
-                    },
-                    "recipe": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "note"
-                  ],
-                  "type": "object"
-                },
-                "generated": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "homepage": {
-                  "type": "string"
-                },
                 "id": {
                   "type": "string"
                 },
-                "images": {
-                  "items": {
-                    "additionalProperties": false,
-                    "properties": {
-                      "digest": {
-                        "type": "string"
-                      },
-                      "image": {
-                        "type": "string"
-                      },
-                      "service": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "service",
-                      "image",
-                      "digest"
-                    ],
-                    "type": "object"
-                  },
-                  "type": "array"
-                },
-                "licence": {
-                  "description": "of the program that is installed",
-                  "type": "string"
+                "logo": {
+                  "description": "GET /api/v1/templates/{id}/logo has a picture",
+                  "type": "boolean"
                 },
                 "name": {
                   "type": "string"
@@ -50800,7 +50828,8 @@
                   ],
                   "type": "object"
                 },
-                "source": {
+                "origin": {
+                  "description": "serverdock (tested by ServerDock) or community (imported, not tested)",
                   "type": "string"
                 },
                 "summary": {
@@ -50809,50 +50838,20 @@
                 "version": {
                   "description": "of the template",
                   "type": "string"
-                },
-                "volumes": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "web": {
-                  "additionalProperties": false,
-                  "properties": {
-                    "port": {
-                      "type": "integer"
-                    },
-                    "service": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "service",
-                    "port"
-                  ],
-                  "type": "object"
                 }
               },
               "required": [
                 "id",
                 "name",
                 "version",
+                "app_version",
                 "summary",
-                "homepage",
-                "source",
-                "licence",
-                "docs",
-                "web",
-                "needs",
-                "first_account",
-                "images",
-                "volumes",
-                "generated"
+                "category",
+                "origin",
+                "logo",
+                "needs"
               ],
-              "type": [
-                "object",
-                "null"
-              ]
+              "type": "object"
             },
             "type": "array"
           }
@@ -92847,6 +92846,188 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/projects.links": {
+      "post": {
+        "operationId": "projects.links",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectsLinksInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectsLinksOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Which services of a project use which others: the names of the variables whose value has another service of the project as a host. No value is returned.",
+        "tags": [
+          "projects"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
     "/api/v1/actions/projects.list": {
       "post": {
         "operationId": "projects.list",
@@ -114364,6 +114545,73 @@
         "summary": "Whether first-run setup is open, and until when.",
         "tags": [
           "setup"
+        ]
+      }
+    },
+    "/api/v1/templates/{id}/logo": {
+      "get": {
+        "operationId": "templates.logo",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/webp": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A WebP image."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (forbidden)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (not_found)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The picture of a template of the catalog, where templates.list says it has one (logo). An administrator's session only (no token). The browser may keep it for a day.",
+        "tags": [
+          "templates"
         ]
       }
     },

@@ -102,7 +102,7 @@
 {#if !guard || !form}
 	<p class="note">{g.failed ? '◌ Status unknown: could not load the protection. Use Refresh to try again.' : 'Loading the protection…'}</p>
 {:else}
-	<div class="stack">
+	<div class="duo">
 		<Card id="guard-state" title="Protection" subpage testid="guard-card">
 			{#if g.failed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the protection again. What is shown may be out of date.</p>{/if}
 			<GuardStatus status={guard.status} server={guard.server} />
@@ -125,19 +125,19 @@
 			<GuardAttack service={ref} until={guard.attack_until} domains={guard.domains} off={consoleOff(guard.status)} {canEdit} onsaved={g.saved} onfail={(m) => void ctx.alert(m)} />
 		</Card>
 
-		<Card id="guard-rules" title="Rules">
+		<Card id="guard-rules" title="Rules" wide>
 			<GuardRules service={ref} {guard} canEdit={can('guard.rules_set')} reload={async () => void (await g.load())} onsaved={g.saved} onfail={(m) => void ctx.alert(m)} />
 		</Card>
 
 		{#if !canEdit}
-			<Card id="guard-settings" title="Settings">
+			<Card id="guard-settings" title="Settings" wide>
 				<p class="small">Only an administrator can change these.</p>
 				<dl class="kv wide">{#each summary as k (k)}<dt>{FIELD_LABELS[k]}</dt><dd>{shown(form[k])}</dd>{/each}</dl>
 			</Card>
 		{:else}
-			<form onsubmit={save} novalidate class="stack">
+			<form onsubmit={save} novalidate class="duo wide">
 				{#if g.changes.length}
-					<div class="unknown-note" data-testid="settings-changes">
+					<div class="unknown-note wide" data-testid="settings-changes">
 						<p>Changed by somebody else:</p>
 						<ul>{#each g.changes as c, i (i)}<li>{c}</li>{/each}</ul>
 					</div>
@@ -198,8 +198,8 @@
 					<p class="small">A header the app sets itself is never changed.</p>
 				</Card>
 
-				{#if consoleOff(guard.status)}<p class="unknown-note">{OFF_SENTENCE} Saving switches it on again.</p>{/if}
-				<p class="actions"><button type="submit" class="primary" aria-disabled={g.busy ? 'true' : undefined}>Save protection</button></p>
+				{#if consoleOff(guard.status)}<p class="unknown-note wide">{OFF_SENTENCE} Saving switches it on again.</p>{/if}
+				<p class="actions wide"><button type="submit" class="primary" aria-disabled={g.busy ? 'true' : undefined}>Save protection</button></p>
 			</form>
 		{/if}
 	</div>

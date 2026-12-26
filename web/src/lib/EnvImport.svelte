@@ -1,11 +1,11 @@
 <script lang="ts">
 	// Import a .env file into the variables editor (plan 0037): paste or choose a file, see what is new and what changes, then add it to
-	// the list. Nothing is saved here, nothing is removed, and the text is forgotten when the dialog closes.
+	// the text. Nothing is saved here, nothing is removed, and the text is forgotten when the dialog closes.
 	import Dialog from './Dialog.svelte';
-	import { applyImport, looksSecret, parseDotenv, planImport } from './dotenv';
+	import { looksSecret, parseDotenv, planImport, type ImportItem } from './dotenv';
 	import type { EnvRow } from './env';
 
-	let { rows, onimport }: { rows: EnvRow[]; onimport: (rows: EnvRow[], message: string) => void } = $props();
+	let { rows, onimport }: { rows: EnvRow[]; onimport: (items: ImportItem[], message: string) => void } = $props();
 	let dialog: Dialog | undefined = $state();
 	let text = $state('');
 	let fileError = $state('');
@@ -26,7 +26,7 @@
 	function add(e: SubmitEvent) {
 		e.preventDefault();
 		if (!added && !changed) return;
-		onimport(applyImport(rows, items), `${added} added and ${changed} changed. Not saved yet: check the list, then use Save variables.`);
+		onimport(items, `${added} added and ${changed} changed. Not saved yet: check the text, then use Save variables.`);
 		dialog?.close();
 	}
 </script>
@@ -51,7 +51,7 @@
 			</ul>
 		{/if}
 		<div class="actions">
-			<button type="submit" class="primary" aria-disabled={added || changed ? undefined : 'true'}>Add to the list</button>
+			<button type="submit" class="primary" aria-disabled={added || changed ? undefined : 'true'}>Add to the text</button>
 			<button type="button" onclick={() => dialog?.close()}>Cancel</button>
 		</div>
 	</form>

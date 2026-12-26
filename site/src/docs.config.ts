@@ -23,7 +23,7 @@ export const DOC_PATTERNS = [
 	'docs/security-risks.md',
 	'docs/security-unattended.md',
 	'docs/ui.md',
-	'docs/decisions/*.md', // every ADR is public, on purpose
+	'docs/decisions/000*.md', 'docs/decisions/001*.md', 'docs/decisions/002*.md', 'docs/decisions/003*.md', 'docs/decisions/004*.md', 'docs/decisions/0050*.md', // TEMP
 	'SECURITY.md',
 	'CONTRIBUTING.md',
 ];

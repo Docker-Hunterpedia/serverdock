@@ -100,11 +100,11 @@
 	{#if !list}
 		<p class="note">{failed ? '◌ Status unknown: could not load. Use Refresh to try again.' : 'Loading…'}</p>
 	{:else}
-		<div class="stack">
+		<div class="duo">
 			<Card id="zones" title="Zones" subpage testid="zones">
 				{#if failed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load again. What is shown may be out of date.</p>{/if}
 				{#if !list.zones.length}<p>No zone is set up.</p>{/if}
-				<ul class="rows" role="list">
+				<ul class="rows act" role="list">
 					{#each list.zones as z (z.id)}
 						<li>
 							<span class="long"><strong>{z.label}</strong> <code>{z.zone_id}</code>

@@ -16,8 +16,6 @@ export const STORAGE = `e2e/.auth.json.${HTTPS_PORT}`;
 // Unset, one run does both: the docker projects wait for all the UI projects.
 const SET = process.env.E2E_SET ?? 'all';
 const DOCKER_SPECS = /.*\.docker\.spec\.ts/;
-// The screenshot capture (plan 0014) runs only through playwright.screens.config.ts, in no set of this config.
-const SCREENS_CAPTURE = /screens\.capture\.ts$/;
 // The xterm.js CSP proof (plan 0047 A1) is about browser engines, not screens: desktop (Chromium), Firefox and
 // WebKit run it, the other UI projects skip it, and Firefox runs nothing else.
 const XTERM_PROOF = /xterm-proof\.spec\.ts$/;
@@ -81,7 +79,7 @@ export default defineConfig({
 			}
 		}
 	]
-		.map((p) => ({ ...p, testIgnore: [DOCKER_SPECS, SCREENS_CAPTURE, ...(PROOF_ENGINES.includes(p.name) ? [] : [XTERM_PROOF])] }))
+		.map((p) => ({ ...p, testIgnore: [DOCKER_SPECS, ...(PROOF_ENGINES.includes(p.name) ? [] : [XTERM_PROOF])] }))
 		.filter(() => SET !== 'docker')
 		.concat(
 			[
@@ -93,7 +91,6 @@ export default defineConfig({
 				.map((p, i, all) => ({
 					...p,
 					testMatch: DOCKER_SPECS,
-					testIgnore: SCREENS_CAPTURE,
 					fullyParallel: false,
 					// Serial even in a local all-in-one run (Docker networks and containers appearing change the host's interfaces).
 					workers: 1,

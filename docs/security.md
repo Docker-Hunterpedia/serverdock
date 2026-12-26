@@ -252,7 +252,7 @@ Log text reaching MCP clients is covered by G13.
 |---|---|---|---|
 | Compromised third-party Action, or a mutable tag | Every Action pinned to a commit SHA | `ci.yml` | Built |
 | Workflow token abuse from fork PRs | Top-level `contents: read`; no `pull_request_target`; event values through `env:` only | `ci.yml`, rule 11 | Built |
-| Gaming the bench gate (reusing a result from another workflow or app) | `gh run list --workflow ci.yml`; pathspec-based docs-only check; fail-closed gate; required check pinned to the GitHub Actions app (maintainer setting) | `.github/scripts/bench-needed.sh` | Built |
+| Gaming the bench gate | No result of an earlier run is reused: a full run (nightly, `release/**`, by hand, label `ci:full`) needs a bench result of its own, and a short run says that the bench was not run; fail-closed when the `changes` job gave no decision; required check pinned to the GitHub Actions app (maintainer setting) | `bench-gate` in `.github/workflows/ci.yml` | Built |
 | Changing CI without review | CODEOWNERS on `/.github/` plus "require code owner review" (maintainer setting) | `.github/CODEOWNERS` | Built (file); setting per maintainer |
 | Vulnerable dependency | `govulncheck` (pinned version) on every PR | `ci.yml` | Built. **Gap G14**: no Dependabot or Renovate config. |
 | Bench image with the Docker socket | Base images pinned by digest; the socket is mounted only in bench scenarios 3–4 | `bench/` | Open item #7 (ongoing) |

@@ -33,6 +33,7 @@ export const PAIRS = [
 	['text', 'surface-soft', TEXT, '.banner text on surface-soft'],
 	['code-text', 'code-bg', TEXT, '.codeblock text on its dark block'],
 	['code-text', 'code-bg', UI, '.codeblock button outline and focus ring on its dark block'],
+	...['code-name', 'code-value'].flatMap((fg) => ['surface', 'surface-2'].map((bg) => [fg, bg, TEXT, `${fg} text of the variables editor on ${bg}`])),
 	['field', 'surface', UI, 'field border on surface'],
 	['field', 'surface-soft', UI, 'field border on surface-soft'],
 	['field', 'surface-2', UI, 'field border on surface-2'],

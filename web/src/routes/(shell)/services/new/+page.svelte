@@ -8,11 +8,13 @@
 	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
-	import EnvEditor from '../../../../lib/EnvEditor.svelte';
+	import EnvText from '../../../../lib/EnvText.svelte';
+	import Icon from '../../../../lib/Icon.svelte';
+	import { errorLinks, lineErrors, rowsFromText, type LineError, type Marks } from '../../../../lib/envtext';
 	import Field from '../../../../lib/Field.svelte';
 	import NewKinds from '../../../../lib/NewKinds.svelte';
 	import { getGithubStatus } from '../../../../lib/builds';
-	import { checkRows, createVars, envFieldId, hasProblems, mapServerError, type EnvRow, type RowErrors } from '../../../../lib/env';
+	import { checkRows, createVars, mapServerError } from '../../../../lib/env';
 	import { created } from '../../../../lib/flow.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import { listServers, refusalText, statusMark, type ServerRow } from '../../../../lib/servers';
@@ -31,7 +33,7 @@
 		type CreateOutput
 	} from '../../../../lib/services';
 
-	let project = $state('default');
+	let project = $state(page.url.searchParams.get('project') || 'default');
 	let name = $state('');
 	let image = $state('');
 	// Image or git (?from=git): the same form, so what was typed stays when the kind is changed.
@@ -60,10 +62,13 @@
 	let graceS = $state('');
 	let advancedOpen = $state(false);
 	// The optional variables of the new service (saved with it as version 1). Nothing here is saved before Create.
-	let envRows: EnvRow[] = $state([]);
+	let envText = $state('');
+	let envMarks: Marks = $state.raw({});
+	const envRead = $derived(rowsFromText(envText, [], envMarks));
+	const envRows = $derived(envRead.rows);
 	let envOpen = $state(false);
-	let envErrors: Record<number, RowErrors> = $state({});
-	let envShowTyped = $state(false);
+	let envErrors: LineError[] = $state([]);
+	let envHidden = $state(false);
 
 	let projects: string[] = $state([]);
 	let refs: ProjectRef[] = $state([]);
@@ -146,7 +151,7 @@
 	}
 
 	/** Checks what the browser can check; the server stays the authority and its answers are mapped back to fields. */
-	function validate(): { input?: CreateInput; errs: Record<string, string>; env?: ReturnType<typeof checkRows> } {
+	function validate(): { input?: CreateInput; errs: Record<string, string>; env?: LineError[] } {
 		const errs: Record<string, string> = {};
 		for (const [key, v] of [['project', project], ['name', name]])
 			if (!/^[a-z][a-z0-9-]{0,29}$/.test(v.trim()) || v.trim().endsWith('-')) errs[key] = 'Use 1 to 30 lowercase letters, digits or -, starting with a letter.';
@@ -176,10 +181,8 @@
 		const kind = site ? 'running' : effectiveKind;
 		if (kind !== 'running' && cp === undefined) errs.containerPort = 'This health check needs the port your app listens on. Fill it in, or choose "Stays running".';
 		if (kind === 'http' && !/^\/\S{0,255}$/.test(healthPath.trim())) errs.healthPath = 'Enter a path that starts with /, for example /health.';
-		// A row left blank is not a variable: only filled rows are checked and sent.
-		const filled = envRows.filter((r) => r.name.trim() !== '' || r.value !== '');
-		const env = checkRows(filled);
-		if (Object.keys(errs).length || hasProblems(env)) return { errs, env };
+		const env = lineErrors(envRead, checkRows(envRows));
+		if (Object.keys(errs).length || env.length) return { errs, env };
 		const input: CreateInput = {
 			project: project.trim(),
 			name: name.trim(),
@@ -201,7 +204,7 @@
 		if (dom) input.domain = dom;
 		if (typeof dr === 'number') input.drain_s = dr;
 		if (typeof gr === 'number') input.stop_grace_s = gr;
-		if (filled.length) input.env = createVars(filled);
+		if (envRows.length) input.env = createVars(envRows);
 		return { input, errs };
 	}
 
@@ -221,16 +224,16 @@
 		return undefined;
 	}
 
-	async function fail(msg: string, errs: Record<string, string>, env?: ReturnType<typeof checkRows>) {
+	async function fail(msg: string, errs: Record<string, string>, env: LineError[] = []) {
 		errors = errs;
-		envErrors = env?.rows ?? {};
+		envErrors = env;
 		summary = msg;
 		links = [
 			...Object.keys(errs).map((k) => ({ id: k === 'server' && existingServer !== undefined ? 'f-server-fixed' : `f-${FIELDS[k][0]}`, text: `${FIELDS[k][1]}: ${errs[k]}` })),
-			...(env?.summary ?? []).map((p) => ({ id: p.key === null ? 'nenv-add' : envFieldId('nenv', p.key, p.field === 'form' ? 'value' : p.field), text: p.text }))
+			...errorLinks('nenv-text', env)
 		];
 		// A field inside the closed disclosure must be reachable from the summary: it opens by itself.
-		if (env && hasProblems(env)) envOpen = true;
+		if (env.length) envOpen = true;
 		// A field inside the closed Advanced disclosure must be reachable from the summary.
 		if (['publicPort', 'healthPath', 'timeoutS', 'passes', 'drainS', 'graceS'].some((k) => k in errs)) advancedOpen = true;
 		await tick();
@@ -262,13 +265,13 @@
 		status = ''; // a stale "Port set to 80." must not sit above a new alert
 		const { input, errs, env } = validate();
 		if (!input) {
-			const n = Object.keys(errs).length + (env?.summary.length ?? 0);
+			const n = Object.keys(errs).length + (env?.length ?? 0);
 			await fail(n === 1 ? 'One field needs fixing before the service can be created.' : `${n} fields need fixing before the service can be created.`, errs, env);
 			return;
 		}
 		busy = true;
 		errors = {};
-		envErrors = {};
+		envErrors = [];
 		summary = null;
 		links = [];
 		status = git ? 'Creating the service and queueing the first build…' : 'Creating the service and queueing the first deploy…';
@@ -299,7 +302,7 @@
 			if (err.status === 400 && /variable "/.test(err.message)) {
 				const m = mapServerError(err.message, envRows);
 				if (m.key !== null) {
-					await fail('1 problem. The service was not created.', {}, { rows: { [m.key]: { [m.field === 'name' ? 'name' : 'value']: m.text } }, summary: [{ ...m, text: `${envRows.find((r) => r.key === m.key)?.name || 'Variable'}: ${m.text}` }] });
+					await fail('1 problem. The service was not created.', {}, [{ line: m.key, text: `${envRows.find((r) => r.key === m.key)?.name}: ${m.text}` }]);
 					return;
 				}
 			}
@@ -322,7 +325,7 @@
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs" role="list">
-		<li><a href="/services">Services</a></li>
+		<li><a href="/">Projects</a></li>
 		<li><span aria-current="page">New service</span></li>
 	</ol>
 </nav>
@@ -429,26 +432,8 @@
 	<details class="more first" bind:open={envOpen}>
 		<summary>Environment variables (optional)</summary>
 		<p class="hint">Used by the first deploy. Secrets are hidden after the service is created.</p>
-		<EnvEditor
-			bind:rows={envRows}
-			bind:showTyped={envShowTyped}
-			idp="nenv"
-			caption="Environment variables of the new service"
-			errors={envErrors}
-			onedit={() => {}}
-			say={(m) => (status = m)}
-			onfielderror={(key, field, text) => {
-				envErrors = { ...envErrors, [key]: { ...envErrors[key], [field]: text } };
-				status = text;
-				document.getElementById(envFieldId('nenv', key, field))?.focus();
-			}}
-			onclearerror={(key, field) => {
-				const e = envErrors[key];
-				if (!e || !(field in e)) return;
-				const { [field]: _gone, ...rest } = e;
-				envErrors = { ...envErrors, [key]: rest };
-			}}
-		/>
+		<div class="acts"><button type="button" aria-pressed={!envHidden} onclick={() => (envHidden = !envHidden)}><Icon name={envHidden ? 'eye' : 'eyeoff'} /> Show values</button></div>
+		<EnvText bind:text={envText} bind:marks={envMarks} read={envRead} idp="nenv" label="Environment variables of the new service" hidden={envHidden} errors={envErrors} onedit={() => (envErrors = [])} />
 	</details>
 
 	<details class="more" bind:open={advancedOpen}>

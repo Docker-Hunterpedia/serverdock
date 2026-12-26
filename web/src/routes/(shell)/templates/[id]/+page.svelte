@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../lib/api';
+	import AppIcon from '../../../../lib/AppIcon.svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import Field from '../../../../lib/Field.svelte';
@@ -40,7 +41,7 @@
 		runAction<Template>('templates.get', { template: page.params.id! }).then(
 			(t) => {
 				template = t;
-				project = t.id;
+				project = page.url.searchParams.get('project') || t.id;
 			},
 			(err) => (alert = err instanceof ApiError ? err.message : 'The template could not be read.')
 		);
@@ -113,43 +114,25 @@
 
 <nav aria-label="Breadcrumb"><ol class="crumbs"><li><a href="/templates">Templates</a></li><li aria-current="page">{template?.name ?? '…'}</li></ol></nav>
 <div class="head">
-	<div>
+	{#if template}<AppIcon id={template.id} name={template.name} logo={template.logo} />{/if}
+	<div class="t">
 		<PageHeading>{template ? `Install ${template.name}` : 'Install a template'}</PageHeading>
 		{#if template}<p class="sub">{template.summary}</p>{/if}
 	</div>
+	{#if template}
+		<div class="actions">
+			{#if template.homepage}<a class="button" href={template.homepage} target="_blank" rel="noopener noreferrer">Website<span class="sr"> (opens in a new tab)</span></a>{/if}
+			{#if template.source}<a class="button" href={template.source} target="_blank" rel="noopener noreferrer">Source<span class="sr"> code (opens in a new tab)</span></a>{/if}
+		</div>
+	{/if}
 </div>
 
 <Alerts error={alert} {links} {status} bind:this={alerts} />
 {#if unfinished}<p><a href="/templates/installed/{unfinished}">Open {unfinished}</a> to see what is missing.</p>{/if}
 
 {#if template}
-	<div class="stack narrow">
-		<Card id="about" title="What is installed">
-			<p>Licence: {template.licence}. <a href={template.homepage} rel="noreferrer">Website</a> · <a href={template.source} rel="noreferrer">Source</a></p>
-			<ul class="rows" role="list">
-				{#each template.images as i (i.service)}<li><div><strong>{i.service}</strong>: <code>{i.image}</code></div></li>{/each}
-			</ul>
-			<dl>
-				<dt>Services</dt>
-				<dd>{template.images.map((i) => i.service).join(', ')}</dd>
-				{#if template.databases?.length}<dt>Database</dt><dd>{template.databases.map((d) => `${d.service} (${d.engine}), with database backups`).join(', ')}</dd>{/if}
-				<dt>Volumes</dt>
-				<dd>{template.volumes.join(', ') || 'none'}</dd>
-				{#if template.generated.length}<dt>Variables ServerDock makes</dt><dd>{#each template.generated as g (g)}<code>{g}</code>{' '}{/each}</dd>{/if}
-				{#if template.needs.memory_mb}<dt>Memory</dt><dd>About {template.needs.memory_mb} MB when we tried it: much of a 1 GB server.</dd>{/if}
-				<dt>HTTPS</dt>
-				<dd>{template.needs.https ? 'Needed: it needs a domain.' : 'Not needed to install.'}</dd>
-			</dl>
-			<p>Written from the project's own pages:</p>
-			<ul class="docs">
-				{#each template.docs as d (d)}<li><a href={d} rel="noreferrer">{d}</a></li>{/each}
-			</ul>
-		</Card>
-		<Card id="account" title="The first account">
-			<p>{ACCOUNT_WORDS[template.first_account.kind]}</p>
-			{#each lines(template.first_account.note) as l, n (n)}<p>{l}</p>{/each}
-		</Card>
-		<Card id="install" title="Install">
+	<div class="duo">
+		<Card id="install" title="Your new project">
 			<form onsubmit={install} novalidate>
 				<Field id="t-project" label="New project's name" bind:value={project} error={errors.project} autocomplete="off" />
 				{#if later}<p class="hint">Add a domain on the project's service after ServerDock has changed the default password.</p>{:else}<Field id="t-domain" label={template.needs.https ? 'Domain' : 'Domain (optional)'} bind:value={domain} error={errors.domain} autocomplete="off" hint={template.needs.https ? 'Point its DNS record at this server first.' : 'Without one the app has no public address yet; add one later on the service page.'} />{/if}
@@ -169,16 +152,43 @@
 				{#if needsLogin}<p class="hint" id="t-copy-first">Copy the password before you press Install; it is not shown again.</p>{/if}
 				<p class="hint">Your next step is a fresh authenticator code, because a template sets storage and variables.</p>
 				<div class="actions">
-					<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined} aria-describedby={needsLogin ? 't-copy-first' : undefined}>Install</button>
+					<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined} aria-describedby={needsLogin ? 't-copy-first' : undefined}>{busy ? 'Installing…' : `Install ${template.name}`}</button>
+					<a class="button" href="/templates">Cancel</a>
 				</div>
 			</form>
 		</Card>
+		<div>
+			<Card id="about" title="What you get">
+				<dl class="srows">
+					{#each template.images as i (i.service)}<div><dt>{i.service}</dt><dd><code>{i.image}</code></dd></div>{/each}
+					{#if template.databases?.length}<div><dt>Database</dt><dd>{template.databases.map((d) => `${d.service} (${d.engine}), with database backups`).join(', ')}</dd></div>{/if}
+					<div><dt>Volumes</dt><dd>{template.volumes?.join(', ') || 'None'}</dd></div>
+					{#if template.generated?.length}<div><dt>Made for you</dt><dd>{#each template.generated as g (g)}<code>{g}</code>{' '}{/each}</dd></div>{/if}
+					{#if template.needs.memory_mb}<div><dt>Memory</dt><dd>About {template.needs.memory_mb} MB when we tried it: much of a 1 GB server.</dd></div>{/if}
+					<div><dt>Domain</dt><dd>{template.needs.https ? 'Needed, because the app works only with HTTPS.' : 'Not needed to install.'}</dd></div>
+					{#if template.licence}<div><dt>Licence</dt><dd>{template.licence}</dd></div>{/if}
+					<div><dt>Tested</dt><dd>{template.origin === 'serverdock' ? 'By ServerDock, with exactly these versions.' : 'Not by ServerDock. It comes from a public template collection.'}</dd></div>
+				</dl>
+				{#if template.docs?.length}<details class="more">
+					<summary>{template.origin === 'serverdock' ? "Written from the project's own pages" : 'Documentation'}</summary>
+					<ul class="docs">{#each template.docs as d (d)}<li><a href={d} rel="noreferrer">{d}</a></li>{/each}</ul>
+				</details>{/if}
+			</Card>
+			<Card id="account" title="The first account">
+				{#if template.origin === 'serverdock'}<p>{ACCOUNT_WORDS[template.first_account.kind]}</p>{/if}
+				{#each lines(template.first_account.note) as l, n (n)}<p>{l}</p>{/each}
+			</Card>
+		</div>
 	</div>
 {/if}
 
 <StepUpDialog bind:this={stepUp} />
 
 <style>
+	.t {
+		flex: 1 1 16rem;
+		min-width: 0;
+	}
 	fieldset {
 		margin: 0 0 1rem;
 		min-width: 0;
@@ -198,19 +208,20 @@
 		height: 1.25rem;
 		margin: 0;
 	}
-	.rows li > div {
-		grid-column: 1 / -1;
+	.srows {
+		margin: 0;
+	}
+	details {
+		margin: 1rem 0 0;
+	}
+	.docs {
+		margin: 0;
+		padding-left: 1.125rem;
 	}
 	/* A link on its own line is a target of its own: 24 px at least. */
 	.docs a {
 		display: inline-block;
 		min-height: 1.5rem;
-	}
-	dt {
-		font-weight: 600;
-	}
-	dd {
-		margin: 0 0 0.5rem;
 	}
 	p,
 	dd,

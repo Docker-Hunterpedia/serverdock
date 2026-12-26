@@ -6,8 +6,8 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,25 +148,21 @@ func (d Deps) status(ctx context.Context, project string) (StatusOut, *Template,
 	if out.States, err = d.services(ctx, project); err != nil {
 		return out, nil, err
 	}
-	all, err := Catalog(d.Files)
-	if err != nil {
+	t, err := lookup(d.Files, out.Template)
+	if err != nil || t == nil {
 		return out, nil, err
-	}
-	i := slices.IndexFunc(all, func(t *Template) bool { return t.ID == out.Template })
-	if i < 0 {
-		return out, nil, nil
 	}
 	if out.Account, err = d.settle(ctx, project, out.Template, out.Account); err != nil {
 		return out, nil, err
 	}
-	out.Name, out.Available, out.Note = all[i].Name, all[i].Version, all[i].FirstAccount.Note
-	out.Web = project + "/" + all[i].Web.Service
-	out.ClosesSignup = len(all[i].FirstAccount.Then) > 0
-	out.Missing = missing(all[i], project, out)
-	if all[i].FirstAccount.Recipe != "" && out.Account == "unclaimed" {
+	out.Name, out.Available, out.Note = t.Name, t.Version, t.FirstAccount.Note
+	out.Web = project + "/" + t.Web.Service
+	out.ClosesSignup = len(t.FirstAccount.Then) > 0
+	out.Missing = missing(t, project, out)
+	if t.FirstAccount.Recipe != "" && out.Account == "unclaimed" {
 		out.PasswordStep, out.PasswordNote = d.passwordStep(project, out)
 	}
-	return out, all[i], nil
+	return out, t, nil
 }
 
 type updatePlan struct {
@@ -307,6 +303,9 @@ func (d Deps) plan(ctx context.Context, c actions.Call, in UpdateIn) (updatePlan
 func (d Deps) newImages(ctx context.Context, t *Template, project string) ([]string, error) {
 	out := []string{}
 	for _, img := range t.Images {
+		if img.Digest == "" {
+			continue
+		}
 		var due bool
 		err := d.DB.R.QueryRowContext(ctx, `SELECT s.image_ref = ?1 AND NOT EXISTS (SELECT 1 FROM deploys x WHERE x.service_id = s.id AND x.committed_at IS NOT NULL
 				AND (ifnull(json_extract(x.snapshot_json, '$.pin_digest'), '') = ?2 OR ifnull(x.repo_digest, '') LIKE '%@' || ?2))
@@ -392,13 +391,20 @@ var newSecretKey = sync.OnceValue(func() []byte {
 })
 
 func derive(project, name string, n int) string {
-	var out []byte
-	for i := 0; len(out) < n; i++ {
-		m := hmac.New(sha256.New, newSecretKey())
-		m.Write([]byte(project + "\x00" + name + "\x00" + string(rune('a'+i))))
-		out = m.Sum(out)
+	s, _ := Variable{Generate: n}.value(derived(project, name))
+	return s
+}
+
+func derived(project, name string) source {
+	return func(n int) ([]byte, error) {
+		var out []byte
+		for i := 0; len(out) < n; i++ {
+			m := hmac.New(sha256.New, newSecretKey())
+			fmt.Fprintf(m, "%s\x00%s\x00%d", project, name, i)
+			out = m.Sum(out)
+		}
+		return out[:n], nil
 	}
-	return hex.EncodeToString(out[:n])
 }
 
 // current are the variables of an update: what the app holds where the file puts each one,
@@ -439,7 +445,7 @@ func (d Deps) current(ctx context.Context, t *Template, project string) ([]compo
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	vars, err := t.values(domain, func(int) (string, error) { return "", nil })
+	vars, err := t.values(domain, func(Variable) (string, error) { return "", nil })
 	if err != nil {
 		return nil, err
 	}
@@ -460,9 +466,11 @@ func (d Deps) current(ctx context.Context, t *Template, project string) ([]compo
 			}
 		}
 		if !found && v.Generate > 0 {
-			vars[i].Value = derive(project, v.Name, v.Generate)
+			if vars[i].Value, err = v.value(derived(project, v.Name)); err != nil {
+				return nil, err
+			}
 		}
-		if !found && v.From == "domain" && domain == "" {
+		if !found && v.From != "" && domain == "" {
 			return nil, actions.Conflict("%s has no domain, and the template needs the app's address: add one first", project)
 		}
 	}

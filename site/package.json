@@ -3,18 +3,14 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
-  "description": "ServerDock's public website. A static Astro site with no client JavaScript; Node is needed to build it only.",
+  "description": "ServerDock's public website. A static Astro site; one small script adds copy buttons, tabs and a filter. Node is needed to build it only.",
   "scripts": {
     "dev": "ASTRO_TELEMETRY_DISABLED=1 astro dev --host 127.0.0.1",
     "build": "ASTRO_TELEMETRY_DISABLED=1 astro build",
     "check": "ASTRO_TELEMETRY_DISABLED=1 astro check",
     "gates": "node scripts/gates.mjs dist",
-    "weight": "node scripts/page-weight.mjs dist",
-    "test": "node --test --test-concurrency=1 \"test/*.test.mjs\"",
-    "build:test": "SITE_STYLEGUIDE=1 ASTRO_TELEMETRY_DISABLED=1 astro build --outDir dist-test",
-    "wireframes": "node scripts/wireframes.mjs",
-    "shots": "node scripts/shots.mjs",
-    "e2e": "playwright test"
+    "screens": "node scripts/screens-local.mjs",
+    "test": "playwright test"
   },
   "dependencies": {
     "astro": "7.4.13"

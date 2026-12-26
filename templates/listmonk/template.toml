@@ -1,6 +1,7 @@
 name     = "listmonk"
 version  = "1"
 summary  = "Newsletters and mailing lists"
+category = "Communication"
 homepage = "https://listmonk.app"
 source   = "https://github.com/knadh/listmonk"
 licence  = "AGPL-3.0"

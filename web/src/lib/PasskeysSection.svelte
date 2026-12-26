@@ -154,7 +154,6 @@
 
 <style>
 	section {
-		max-width: 56rem;
 		margin: 0 0 2rem;
 	}
 	h2 {

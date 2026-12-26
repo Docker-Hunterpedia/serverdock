@@ -274,7 +274,8 @@
 			<DiskUse bind:this={disk} bind:usedPct {server} named={switched} canClean={!!preview} {busy} oncleanup={cleanUp} onempty={emptyCache} />
 		{/key}
 
-		<Card id="cleanup" title={server ? `Disk cleanup on ${server}` : 'Disk cleanup'} testid="cleanup">
+		<div class="duo">
+		<Card id="cleanup" wide title={server ? `Disk cleanup on ${server}` : 'Disk cleanup'} testid="cleanup">
 			{#snippet actions()}
 				<button type="button" onclick={() => load(true)}>Refresh</button>
 			{/snippet}
@@ -332,6 +333,7 @@
 				<div class="actions"><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save</button></div>
 			</form>
 		</Card>
+		</div>
 	</div>
 {/if}
 

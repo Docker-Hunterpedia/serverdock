@@ -22,16 +22,30 @@ const (
 	AccountDefault   = "default_password" // the app starts with a known login
 )
 
+// categories are the groups the page sorts the catalog into. A template has exactly one.
+var categories = []string{"Analytics", "Automation", "Communication", "Databases", "Development", "Files", "Media", "Monitoring", "Productivity", "Security", "Websites", "AI", "Other"}
+
+// Where a template comes from.
+const (
+	OriginServerDock = "serverdock" // written here and tested with its images
+	OriginCommunity  = "community"  // imported from a public collection; nobody tried it
+)
+
 // Template is one entry of the catalog.
 type Template struct {
-	ID           string       `json:"id"`
+	ID           string       `toml:"-" json:"id"`
 	Name         string       `toml:"name" json:"name"`
 	Version      string       `toml:"version" json:"version" doc:"of the template"`
+	AppVersion   string       `toml:"-" json:"app_version" doc:"the tag of the web service's image"`
+	Origin       string       `toml:"-" json:"origin" doc:"serverdock (tested by ServerDock) or community (imported, not tested)"`
+	Logo         bool         `toml:"-" json:"logo" doc:"GET /api/v1/templates/{id}/logo has a picture"`
 	Summary      string       `toml:"summary" json:"summary"`
-	Homepage     string       `toml:"homepage" json:"homepage"`
-	Source       string       `toml:"source" json:"source"`
-	Licence      string       `toml:"licence" json:"licence" doc:"of the program that is installed"`
-	Docs         []string     `toml:"docs" json:"docs" doc:"the project's own pages the template was written from"`
+	Description  string       `toml:"description" json:"description,omitempty" doc:"the whole text, where it is longer than the summary"`
+	Category     string       `toml:"category" json:"category" doc:"Analytics, Automation, Communication, Databases, Development, Files, Media, Monitoring, Productivity, Security, Websites, AI or Other"`
+	Homepage     string       `toml:"homepage" json:"homepage,omitempty"`
+	Source       string       `toml:"source" json:"source,omitempty"`
+	Licence      string       `toml:"licence" json:"licence,omitempty" doc:"of the program that is installed; left out when it is not known"`
+	Docs         []string     `toml:"docs" json:"docs,omitempty" doc:"the project's own pages"`
 	Web          Web          `toml:"web" json:"web"`
 	Needs        Needs        `toml:"needs" json:"needs"`
 	FirstAccount FirstAccount `toml:"first_account" json:"first_account"`
@@ -39,11 +53,11 @@ type Template struct {
 	Variables    []Variable   `toml:"variable" json:"-"`
 	Check        Check        `toml:"check" json:"-"`
 	Test         Test         `toml:"test" json:"-"`
-	Images       []Image      `json:"images"`
+	Images       []Image      `toml:"-" json:"images"`
 	// Volumes are the named volumes it keeps data in, and Generated the variables whose
 	// values ServerDock makes: names only.
-	Volumes   []string `json:"volumes"`
-	Generated []string `json:"generated"`
+	Volumes   []string `toml:"-" json:"volumes,omitempty"`
+	Generated []string `toml:"-" json:"generated,omitempty"`
 	file      string
 }
 
@@ -95,13 +109,17 @@ type Database struct {
 	Engine  string `toml:"engine" json:"engine"`
 }
 
-// Variable is a value the compose file asks for: exactly one of the three says where it
-// comes from.
+// Variable is a value the compose file asks for: exactly one of generate, from and default
+// says where it comes from.
 type Variable struct {
-	Name     string  `toml:"name"`
-	Generate int     `toml:"generate"` // random bytes, written as hex; a secret
-	From     string  `toml:"from"`     // "domain": the app's own address
-	Default  *string `toml:"default"`
+	Name string `toml:"name"`
+	// Generate makes a secret: random bytes written as hex, unless Shape says otherwise.
+	Generate int `toml:"generate"`
+	// Shape is what a generated value looks like: "" (Generate bytes as hex), "base64"
+	// (Generate bytes), "hex" or "password" (Generate characters), "uuid" or "jwt".
+	Shape   string  `toml:"shape"`
+	From    string  `toml:"from"` // "domain": the app's own address; "host": its name alone
+	Default *string `toml:"default"`
 }
 
 // Check is what CI asks the installed app.
@@ -119,12 +137,17 @@ type Test struct {
 type Image struct {
 	Service string `json:"service"`
 	Image   string `json:"image"`
-	Digest  string `json:"digest"`
+	Digest  string `json:"digest,omitempty" doc:"the tested build; a community template has none"`
 }
 
 var (
 	idPattern = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^[a-z][a-z0-9-]{0,29}$`)
+	})
+	// communityID is what an id may look like at all; the collection has names that start
+	// with a digit and longer ones than a folder of ours.
+	communityID = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,49}$`)
 	})
 	digestPattern = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -133,7 +156,7 @@ var (
 
 const lockFile = "images.lock"
 
-// Catalog reads every template of fsys, and refuses the whole catalog when one is wrong:
+// Catalog reads every template that is a folder of fsys (the tested ones), and refuses the whole catalog when one is wrong:
 // it comes with the binary, so a mistake is found by the tests.
 func Catalog(fsys fs.FS) ([]*Template, error) {
 	lock, err := readLock(fsys)
@@ -149,7 +172,10 @@ func Catalog(fsys fs.FS) ([]*Template, error) {
 		if !e.IsDir() {
 			continue
 		}
-		t, err := readTemplate(fsys, e.Name(), lock)
+		if !idPattern().MatchString(e.Name()) {
+			return nil, fmt.Errorf("template %s: the folder's name is not a template name", e.Name())
+		}
+		t, err := readTemplate(fsys, e.Name(), lock, false)
 		if err != nil {
 			return nil, fmt.Errorf("template %s: %w", e.Name(), err)
 		}
@@ -180,19 +206,21 @@ func readLock(fsys fs.FS) (map[string]string, error) {
 
 // values are the variables of the request for a file: every declared one has a value, so
 // that a secret one is always passed.
-func (t *Template) values(domain string, secret func(bytes int) (string, error)) ([]compose.VarIn, error) {
+func (t *Template) values(domain string, secret func(Variable) (string, error)) ([]compose.VarIn, error) {
 	out := make([]compose.VarIn, 0, len(t.Variables))
 	for _, v := range t.Variables {
 		in := compose.VarIn{Name: v.Name}
 		switch {
 		case v.Generate > 0:
-			s, err := secret(v.Generate)
+			s, err := secret(v)
 			if err != nil {
 				return nil, err
 			}
 			in.Value, in.Secret = s, true
 		case v.From == "domain":
 			in.Value = "https://" + domain
+		case v.From == "host":
+			in.Value = domain
 		default:
 			in.Value = *v.Default
 		}
@@ -210,10 +238,9 @@ func (t *Template) load(project string, vars []compose.VarIn) (*compose.Stack, e
 	return compose.Load(compose.Inline(t.file), project, in)
 }
 
-func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, error) {
-	if !idPattern().MatchString(id) {
-		return nil, errors.New("the folder's name is not a template name")
-	}
+// readTemplate reads one folder. A community template has no tested images, no [check] and
+// no [test]; in return it can only be one whose first account is nobody's (kind setup).
+func readTemplate(fsys fs.FS, id string, lock map[string]string, community bool) (*Template, error) {
 	meta, err := fs.ReadFile(fsys, id+"/template.toml")
 	if err != nil {
 		return nil, err
@@ -222,7 +249,10 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 	if err != nil {
 		return nil, err
 	}
-	t := &Template{ID: id, file: string(file), Volumes: []string{}, Generated: []string{}}
+	t := &Template{ID: id, Origin: OriginServerDock, file: string(file)}
+	if community {
+		t.Origin = OriginCommunity
+	}
 	md, err := toml.Decode(string(meta), t)
 	if err != nil {
 		return nil, fmt.Errorf("template.toml: %w", err)
@@ -233,10 +263,20 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 	if n, err := strconv.Atoi(t.Version); t.Version != "" && (err != nil || n < 0 || strconv.Itoa(n) != t.Version) {
 		return nil, fmt.Errorf("template.toml: version %q is not a whole number", t.Version)
 	}
-	for what, v := range map[string]string{"name": t.Name, "version": t.Version, "summary": t.Summary, "homepage": t.Homepage, "source": t.Source, "licence": t.Licence, "check.path": t.Check.Path} {
+	required := map[string]string{"name": t.Name, "version": t.Version, "summary": t.Summary}
+	if !community {
+		required["homepage"], required["source"], required["licence"], required["check.path"] = t.Homepage, t.Source, t.Licence, t.Check.Path
+	}
+	for what, v := range required {
 		if v == "" {
 			return nil, fmt.Errorf("template.toml: %s is required", what)
 		}
+	}
+	if !slices.Contains(categories, t.Category) {
+		return nil, fmt.Errorf("template.toml: category %q: give one of %s", t.Category, strings.Join(categories, ", "))
+	}
+	if community && (t.FirstAccount.Kind != AccountSetup || t.FirstAccount.Recipe != "" || len(t.FirstAccount.Then) != 0) {
+		return nil, errors.New("template.toml: the first account of a community template is setup, with no recipe and no effects")
 	}
 	switch t.FirstAccount.Kind {
 	case AccountGenerated, AccountSetup, AccountDefault:
@@ -246,7 +286,7 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 	if (t.FirstAccount.Kind == AccountDefault) != (recipes[t.FirstAccount.Recipe] != "") {
 		return nil, errors.New("template.toml: first_account: the kind default_password names a recipe, and only it does")
 	}
-	if t.FirstAccount.Note == "" || len(t.Docs) == 0 || t.Check.Status < 100 {
+	if t.FirstAccount.Note == "" || !community && (len(t.Docs) == 0 || t.Check.Status < 100) {
 		return nil, errors.New("template.toml: first_account.note, docs and check.status are required")
 	}
 	for _, v := range t.Variables {
@@ -256,8 +296,9 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 				n++
 			}
 		}
-		if n != 1 || v.Generate < 0 || v.Generate > 64 || v.From != "" && (v.From != "domain" || !t.Needs.HTTPS) {
-			return nil, fmt.Errorf("template.toml: variable %s: give generate (1 to 64), from = \"domain\" (with needs.https) or default", v.Name)
+		if n != 1 || v.Generate < 0 || v.Generate > maxGenerate(v.Shape) || v.Shape != "" && v.Generate == 0 ||
+			v.From != "" && (v.From != "domain" && v.From != "host" || !t.Needs.HTTPS) {
+			return nil, fmt.Errorf("template.toml: variable %s: give generate (1 to 64, with a shape up to 512), from = \"domain\" or \"host\" (with needs.https) or default", v.Name)
 		}
 	}
 	for _, v := range t.Variables {
@@ -265,7 +306,7 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 			t.Generated = append(t.Generated, v.Name)
 		}
 	}
-	vars, err := t.values("app.example.com", func(n int) (string, error) { return strings.Repeat("a", 2*n), nil })
+	vars, err := t.values("app.example.com", func(v Variable) (string, error) { return v.value(zeroes) })
 	if err != nil {
 		return nil, err
 	}
@@ -304,10 +345,16 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 			}
 		}
 		digest := lock[s.Image]
-		if digest == "" {
+		if digest == "" && !community {
 			return nil, fmt.Errorf("images.lock has no digest for %s", s.Image)
 		}
 		t.Images = append(t.Images, Image{Service: s.Name, Image: s.Image, Digest: digest})
+	}
+	// What the web service runs, as the tag says it.
+	if _, tag, ok := cutTag(services[t.Web.Service].Image); ok {
+		t.AppVersion = tag
+	} else {
+		t.AppVersion = "latest"
 	}
 	if services[t.Web.Service].ContainerPort != t.Web.Port || t.Web.Port == 0 {
 		return nil, errors.New("template.toml: web is not the port of a service")
@@ -352,13 +399,13 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string) (*Template, err
 		}
 	}
 	// Without an older version to start from, CI would call an update tested that never ran.
-	if len(t.Test.From) == 0 {
+	if len(t.Test.From) == 0 && !community {
 		return nil, errors.New("template.toml: [test] from is missing")
 	}
 	for name, tag := range t.Test.From {
 		s, ok := services[name]
 		repo, _, cut := cutTag(s.Image)
-		if !ok || !cut || lock[repo+":"+tag] == "" {
+		if !ok || !cut || lock[repo+":"+tag] == "" || community {
 			return nil, fmt.Errorf("template.toml: test.from %s: images.lock has no digest for that version", name)
 		}
 	}

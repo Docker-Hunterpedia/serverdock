@@ -1,6 +1,7 @@
 name     = "Umami"
 version  = "1"
 summary  = "Website statistics without cookies"
+category = "Analytics"
 homepage = "https://umami.is"
 source   = "https://github.com/umami-software/umami"
 licence  = "MIT"

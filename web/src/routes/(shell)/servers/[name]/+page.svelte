@@ -448,6 +448,7 @@
 			</Card>
 		{/if}
 
+		<div class="duo">
 		<Card id="status" title="Status" testid="server-status" landmark={false}>
 			<dl class="kv">
 				<dt>Connection</dt>
@@ -543,6 +544,7 @@
 			</Card>
 			{#if local}<HostShell />{/if}
 		{/if}
+		</div>
 
 		<Card id="apps" title="Projects and services on this server" testid="server-apps" landmark={false}>
 			{#if services === undefined}

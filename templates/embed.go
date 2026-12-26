@@ -7,7 +7,7 @@ import "embed"
 // FS has images.lock and the templates that are ready. A folder that is not listed here is
 // not in the binary.
 //
-//go:embed images.lock
+//go:embed images.lock community.zip
 //go:embed actual/compose.yaml actual/template.toml
 //go:embed gitea/compose.yaml gitea/template.toml
 //go:embed listmonk/compose.yaml listmonk/template.toml

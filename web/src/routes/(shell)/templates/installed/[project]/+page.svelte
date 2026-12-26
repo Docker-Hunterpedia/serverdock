@@ -147,14 +147,15 @@
 <div class="head">
 	<div>
 		<PageHeading>{project}</PageHeading>
-		{#if info}<p class="sub">{info.name ?? info.template}, installed from a template. <a href="/services">Its services</a></p>{/if}
+		{#if info}<p class="sub">{info.name ?? info.template}, installed from a template</p>{/if}
 	</div>
+	<div class="actions"><a class="primary" href="/projects/{project}">Open project</a></div>
 </div>
 
 <Alerts error={alert} {status} bind:this={alerts} />
 
 {#if info}
-	<div class="stack narrow">
+	<div class="duo">
 		<Card id="state" title="What runs" subpage>
 			{#each info.missing as m (m)}<p><strong>Not finished:</strong> {m}</p>{/each}
 			{#if info.missing.length}<p>Pressing Install again will not finish it: <a href="/services">delete the project's services</a> and install again.</p>{/if}

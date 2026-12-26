@@ -1,0 +1,13 @@
+---
+interface Props { kicker: string; title: string; next?: boolean }
+const { kicker, title, next = false } = Astro.props;
+import Next from './Next.astro';
+---
+
+<section class="sec phead">
+	<div class="wrap">
+		<p class="kicker">{kicker} {next && <Next />}</p>
+		<h1>{title}</h1>
+		<slot />
+	</div>
+</section>

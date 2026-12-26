@@ -139,7 +139,10 @@
 <svelte:head><title>Change requests · ServerDock</title></svelte:head>
 
 <div class="head">
-	<PageHeading>Change requests</PageHeading>
+	<div>
+		<p class="eyebrow">Projects</p>
+		<PageHeading>Change requests</PageHeading>
+	</div>
 	<button type="button" onclick={() => load(true)}>Refresh</button>
 </div>
 <p class="hint">An AI client can ask for a change here if its token may. Nothing happens before you approve it. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How it works (opens GitHub)</a></p>

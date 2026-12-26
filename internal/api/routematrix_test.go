@@ -399,6 +399,7 @@ func realBehaviour(rt Route, status int, code string) (int, string) {
 		"POST /api/v1/auth/2fa/passkey/begin": {409, "passkey_unavailable", "the matrix's Host is an IP or localhost, never the panel domain"},
 		"POST /api/v1/auth/passkey/begin":     {409, "passkey_unavailable", "the matrix's Host is an IP or localhost, never the panel domain"},
 		"POST /api/v1/auth/passkey/login":     {409, "passkey_unavailable", "the matrix's Host is an IP or localhost, never the panel domain"},
+		"GET /api/v1/templates/{id}/logo":     {404, "not_found", "the fixture wires no catalog, so there is no picture"},
 		"POST /api/v1/actions/{name}":         {404, "unknown_action", "the matrix asks for the action named x, which does not exist"},
 	}
 	if ex, ok := exceptions[rt.Method+" "+rt.Pattern]; ok {
@@ -448,6 +449,7 @@ func known() map[string]AuthKind {
 		"POST /api/v1/auth/passkey/begin":         Public,
 		"POST /api/v1/auth/passkey/login":         Public,
 		"GET /api/v1/auth/session":                Session,
+		"GET /api/v1/templates/{id}/logo":         Session,
 		"POST /api/v1/auth/reauth":                Session,
 		"POST /api/v1/auth/logout":                Session,
 		"POST /api/v1/hooks/github":               Signature,
@@ -623,6 +625,7 @@ func TestServiceActionsRouteMatrix(t *testing.T) {
 		// Sensitive: no token or MCP, fresh two-factor; the generic matrix in rest_test.go
 		// covers that rule, and the deploy package tests the action.)
 		{"services.env_get", `{"service":"p/x"}`, actions.ScopeWrite, 200, ""},
+		{"projects.links", `{"project":"p"}`, actions.ScopeWrite, 200, ""},
 		{"services.env_set", `{"service":"p/nosuch","base_version":0,"vars":[]}`, actions.ScopeAdmin, 404, "not_found"},
 		// Config files (plan 0038): the same rules. (file_reveal is Sensitive, like env_reveal.)
 		{"services.files_get", `{"service":"p/x"}`, actions.ScopeWrite, 200, ""},
