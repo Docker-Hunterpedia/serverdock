@@ -13,7 +13,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 const inGroup = (group: string) => Object.entries(routes).filter(([, r]) => r.group === group);
 
 /** The pages that send the browser on, on this server: what is looked at is where they lead. */
-const REDIRECTS: Record<string, string[]> = { settings: ['(shell)/settings/servers -> /servers'] };
+const REDIRECTS: Record<string, Record<string, string>> = { settings: { '(shell)/settings/maintenance': '/settings/backups', '(shell)/settings/servers': '/servers' } };
 
 /** Opens each page and collects what axe finds, so that one run names every page that has something. */
 async function sweep(page: Page, server: TestServer, group: string) {
@@ -23,6 +23,9 @@ async function sweep(page: Page, server: TestServer, group: string) {
 		if (route === '(shell)/databases/[project]/[name]') await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'db', database: true }), []);
 		await test.step(route, async () => {
 			await page.goto(server.baseURL + at);
+			// Some of these redirect in the browser, after the page is there: what is looked at must not depend on which was first.
+			const to = REDIRECTS[group]?.[route];
+			if (to) await page.waitForURL((url) => url.pathname === to);
 			await expect(page.locator('h1').first(), route).toBeAttached();
 			await expect(page.getByText(/^Loading\b/), route).toHaveCount(0);
 			// A page that sends the browser elsewhere would not have been looked at.
@@ -33,7 +36,7 @@ async function sweep(page: Page, server: TestServer, group: string) {
 		});
 	}
 	expect(found, 'axe violations').toEqual([]);
-	expect(elsewhere, 'pages that sent the browser elsewhere').toEqual(REDIRECTS[group] ?? []);
+	expect(elsewhere, 'pages that sent the browser elsewhere').toEqual(Object.entries(REDIRECTS[group] ?? {}).map(([route, to]) => `${route} -> ${to}`));
 }
 
 for (const group of ['apps', 'create', 'server', 'settings']) {
