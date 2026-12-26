@@ -744,15 +744,19 @@ func (d *domainRoutes) scheduleResume(ctx context.Context) {
 // budget runs D10a's restart budget for a load that is about to happen. It commits
 // before the load and returns the part with any newly paused names marked, and the
 // names whose restart was recorded. With count false it only asks for the certificates, so
-// that nothing is sent to a server that cannot say which it has.
-func (d *domainRoutes) budget(ctx context.Context, p domainPart, count bool) (domainPart, []string, error) {
+// that nothing is sent to a server that cannot say which it has, and returns the names
+// without one as asked.
+func (d *domainRoutes) budget(ctx context.Context, p domainPart, count bool) (out domainPart, recorded, asked []string, err error) {
 	need, err := d.needing(ctx, p.autoNames(), false)
-	if err != nil || !count {
-		return p, nil, err
+	if err != nil {
+		return p, nil, nil, err
+	}
+	if !count {
+		return p, nil, need, nil
 	}
 	res, err := d.cfg.Store.RunBudget(ctx, need)
 	if err != nil {
-		return p, nil, fmt.Errorf("recording the certificate restart budget: %w", err)
+		return p, nil, nil, fmt.Errorf("recording the certificate restart budget: %w", err)
 	}
 	for _, n := range res.Paused {
 		p.setPaused(n)
@@ -760,7 +764,7 @@ func (d *domainRoutes) budget(ctx context.Context, p domainPart, count bool) (do
 	if len(res.Paused) > 0 {
 		d.scheduleResume(ctx)
 	}
-	return p, res.Recorded, nil
+	return p, res.Recorded, nil, nil
 }
 
 // reconcile keeps the proxy's upload map equal to the database (M1(a)); listed is the
@@ -1035,9 +1039,10 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	// load the server reports is counted after.
 	first := r.server != "" && d.lastTLS == ""
 	var recorded []string
+	var asked []string // the names without a certificate, when the budget did not count them
 	if mayLoad {
 		d.reconcile(ctx, setOf(part.uploaded))
-		part, recorded, err = d.budget(ctx, part, !first)
+		part, recorded, asked, err = d.budget(ctx, part, !first)
 		if err != nil {
 			// Nothing was sent: an unrecorded restart must not be taken.
 			return err
@@ -1117,7 +1122,10 @@ func (r *Routes) sendDomains(ctx context.Context, retry bool) error {
 	}
 	if extra > 0 {
 		names := recorded
-		if names == nil {
+		switch {
+		case mayLoad && first:
+			names = asked // answered before the send: a second question that fails loses nothing
+		case names == nil:
 			names, _ = d.needing(ctx, part.autoNames(), false)
 		}
 		_ = d.cfg.Store.RecordRestarts(ctx, names, extra)

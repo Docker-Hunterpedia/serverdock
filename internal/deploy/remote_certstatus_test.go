@@ -95,17 +95,28 @@ func TestSyncAsksTheCertificatesOverItsOwnSession(t *testing.T) {
 // without a certificate is not paused by the first send, and only a load the server reports is
 // counted.
 func TestRestartsOfServerDockDoNotPauseAnEnrolledServersName(t *testing.T) {
-	for _, loads := range []int{0, 1} {
-		t.Run(fmt.Sprintf("loads-%d", loads), func(t *testing.T) {
+	for _, c := range []struct {
+		loads int
+		deaf  bool // the server cannot be asked again once it has the list
+	}{{0, false}, {1, false}, {1, true}} {
+		t.Run(fmt.Sprintf("loads-%d-deaf-%v", c.loads, c.deaf), func(t *testing.T) {
 			g := certRig(t) // the certificate is not there yet
+			var sent atomic.Bool
+			status := g.box.handlers()[agent.OpCertStatus]
 			apply := g.box.handlers()[agent.OpProxyApply]
-			g.box.extra = map[string]agent.Handler{agent.OpProxyApply: func(ctx context.Context, raw json.RawMessage, o *agent.Out) (any, error) {
+			g.box.extra = map[string]agent.Handler{agent.OpCertStatus: func(ctx context.Context, raw json.RawMessage, o *agent.Out) (any, error) {
+				if c.deaf && sent.Load() {
+					return nil, errors.New("no")
+				}
+				return status(ctx, raw, o)
+			}, agent.OpProxyApply: func(ctx context.Context, raw json.RawMessage, o *agent.Out) (any, error) {
+				sent.Store(true)
 				out, err := apply(ctx, raw, o)
 				if err != nil {
 					return nil, err
 				}
 				res := out.(agentops.ApplyResult)
-				res.Loads = loads
+				res.Loads = c.loads
 				return res, nil
 			}}
 			a := g.EnrolledAgent(t, "web1", g.box.handlers(), nil)
@@ -115,13 +126,14 @@ func TestRestartsOfServerDockDoNotPauseAnEnrolledServersName(t *testing.T) {
 				t.Fatal("the session did not sync")
 			}
 			for range 3 {
+				sent.Store(false)
 				a = g.restarted(t, a, g.box.handlers())
 			}
 			n, paused := g.restarts(t)
 			if paused {
 				t.Error("the name was paused")
 			}
-			if want := 4 * loads; n != want {
+			if want := 4 * c.loads; n != want {
 				t.Errorf("%d restarts recorded, want %d", n, want)
 			}
 			g.box.mu.Lock()
