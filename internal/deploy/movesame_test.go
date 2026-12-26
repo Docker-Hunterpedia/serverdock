@@ -308,6 +308,7 @@ func TestMoveMakesTheContainerAfterTheCopy(t *testing.T) {
 		"files": []map[string]any{{"path": "/etc/app.conf", "content": "x"}}}); err != nil {
 		t.Fatal(err)
 	}
+	m.deployed(t)
 	from := volumeName(instance, m.old, "data", "")
 	m.runner.cfg.Box = testBox(t, 1) // the actions' box, to read the files back
 	m.runner.cfg.Ops = &moveOpsFake{fakeOps: m.ops, vols: map[string][]byte{from: volumeTar()}}
@@ -412,6 +413,16 @@ func TestMoveAndGoBackRefuseAPlanThatChanged(t *testing.T) {
 		}
 	}
 	if err := start(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	// A volume that came since the plan was read: another amount is copied.
+	v := newMoveRig(t)
+	stale := v.planned("moves.plan", `{"service":"p/web","server":"web2"}`)
+	mustExec(t, v.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'logs', '/logs', 'x')`, v.old)
+	v.deployed(t)
+	var changed *actions.UserError
+	if _, err := v.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(stale), actions.Options{Confirm: "p/web"}); !errors.As(err, &changed) || changed.Code != codePlanChanged {
 		t.Fatal(err)
 	}
 
@@ -699,5 +710,80 @@ func TestCancelledQueuedMoveEnds(t *testing.T) {
 	}
 	if got := state(); got != "switched" || mayRunMove(context.Background(), m.st.R, newID, 0) != nil {
 		t.Fatal(got)
+	}
+}
+
+// A saved setting that the live version does not run with stops a move, in the plan and when
+// the job asks again.
+func TestMoveWaitsForSavedSettingsToBeDeployed(t *testing.T) {
+	m := newMoveRig(t)
+	mustExec(t, m.st, `UPDATE services SET memory_mb = 128 WHERE id = ?`, m.old)
+	if out := m.plan(t); out.Ready || len(out.Blocks) != 1 || !strings.Contains(out.Blocks[0], "not deployed") {
+		t.Fatalf("%+v", out.Blocks)
+	}
+	m.deployed(t)
+	m.runner.cfg.Ops = &moveOpsFake{fakeOps: m.ops, vols: map[string][]byte{volumeName(instance, m.old, "data", ""): volumeTar()}}
+	res, err := m.move()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `UPDATE services SET memory_mb = 256 WHERE id = ?`, m.old)
+	m.sched.OpenGate()
+	if state := m.wait(res.(MoveOut).Job); state != jobs.StateFailed {
+		t.Fatal(state)
+	}
+}
+
+// A command that does not end is named as what it is, not as a server that cannot be reached.
+func TestMoveNamesTheCommandItWaitedFor(t *testing.T) {
+	m := newMoveRig(t)
+	mustExec(t, m.st, `INSERT INTO task_runs(service_id, kind, state, started_at, command_json) VALUES (?, 'run', 'running', 1, '["true"]')`, m.old)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := m.runner.waitCommands(ctx, m.old)
+	// The read itself may be what the context ended.
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	var u *actions.UserError
+	if !errors.As(err, &commandRuns{}) || !errors.As(err, &u) || !strings.Contains(u.Msg, "a one-off command still runs") {
+		t.Fatal(err)
+	}
+}
+
+// An old app deleted before its siblings moved does not send them to a second project; a public
+// port is not handed to an app on another server; a move whose end was not written is settled
+// when a server is synced.
+func TestMoveLeftovers(t *testing.T) {
+	m := newMoveRig(t)
+	newID := m.switched(t)
+	mustExec(t, m.st, `UPDATE services SET public_port = 20000 WHERE id = ?`, newID)
+	mustExec(t, m.st, `UPDATE app_moves SET from_server = 'web1', from_instance = 'x', from_cert_serial = '1', to_server = NULL, to_instance = NULL, to_cert_serial = NULL`)
+	if _, err := judgeBack(context.Background(), m.st.R, newID); err == nil || !strings.Contains(err.Error(), "public port") {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `UPDATE app_moves SET from_server = NULL, from_instance = NULL, from_cert_serial = NULL, to_server = 'web2', to_instance = 'bbbbbbbbbbbbbbbb', to_cert_serial = '02'`)
+	mustExec(t, m.st, `INSERT INTO services(project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		SELECT project_id, 'api', image_ref, container_port, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at FROM services WHERE id = ?`, m.old)
+	mustExec(t, m.st, `DELETE FROM services WHERE id = ?`, m.old)
+	out, err := m.invoke(adminActor(), "moves.plan", MoveIn{Service: "p/api", Server: "web2"})
+	if err != nil || out.(MovePlanOut).Project != "p-2" {
+		t.Fatalf("%v %+v", err, out)
+	}
+
+	m = newMoveRig(t)
+	res, err := m.move()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if apps, err := SettleLostMoves(ctx, m.st, m.sched, time.Now()); err != nil || len(apps) != 0 {
+		t.Fatal("a queued move was settled", apps, err)
+	}
+	mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE id = ?`, res.(MoveOut).Job)
+	apps, err := SettleLostMoves(ctx, m.st, m.sched, time.Now())
+	var state string
+	if e := m.st.R.QueryRow(`SELECT state FROM app_moves`).Scan(&state); err != nil || e != nil || state != "failed" || len(apps) == 0 {
+		t.Fatal(state, apps, err, e)
 	}
 }

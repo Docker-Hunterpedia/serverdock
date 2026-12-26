@@ -119,7 +119,9 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 	ref := s.newName + "/" + s.name
 	choices, err := json.Marshal(struct {
 		Accept []string `json:"accept,omitempty"`
-	}{in.Accept})
+		// FromProject outlives the old app: its siblings are moved to the same project.
+		FromProject int64 `json:"from_project"`
+	}{in.Accept, s.projectID})
 	if err != nil {
 		return err
 	}
@@ -144,7 +146,6 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 	}
 	snap := d.snapshotOf(r, s.ref, f)
 	snap.withoutCommands()
-	// By its digest: a tag may mean another image by now.
 	snap.Move = out.Move
 	if err := snap.Validate(); err != nil {
 		return actions.InvalidInput("%v", err)
@@ -279,7 +280,7 @@ func samePins(ctx context.Context, q jobs.RowQuerier, m openMove) error {
 func samePin(ctx context.Context, q jobs.RowQuerier, server string, pin machine) error {
 	now, err := pinOf(ctx, q, server)
 	if errors.Is(err, errNoMachine) || err == nil && now != pin {
-		return actions.Conflict("%s is not the machine that was confirmed: it was enrolled again, or removed", serverShown(server))
+		return actions.Conflict("%s is not the machine that was confirmed: it was enrolled again or removed, and this version cannot confirm it anew, also for the same machine", serverShown(server))
 	}
 	return err
 }
@@ -333,12 +334,12 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 	if err := samePin(ctx, r.cfg.DB.R, m.fromServer, m.fromPin); err != nil {
 		return release, err
 	}
-	unlock, err := r.cfg.Locks.Lock(ctx, m.from)
+	unlock, err := r.cfg.Locks.LockAfter(ctx, m.to, m.from) // the job holds the new app's
 	if err != nil {
 		return release, err
 	}
 	undo = append(undo, unlock)
-	if err := src.holdForMove(ctx, m.from, &undo); err != nil {
+	if err := src.holdForMove(ctx, m.from, false, &undo); err != nil {
 		return release, err
 	}
 	// Still the app that was judged: the same live version, and no domain or volume that is new.
@@ -460,7 +461,6 @@ func copyVolume(ctx context.Context, source, target moveOps, out agentops.Volume
 	return sent.Bytes, skipped, nil
 }
 
-// moveState sets columns of the move's row while it is open.
 // moveRuns asks every refusal of the plan again, before anything stops, and marks the move
 // running. A name that cannot go along is left behind with a reason and the move goes on.
 func (r *Runner) moveRuns(ctx context.Context, m openMove) error {
@@ -499,6 +499,7 @@ func (r *Runner) moveRuns(ctx context.Context, m openMove) error {
 	})
 }
 
+// moveState sets columns of the move's row while it is open.
 func (r *Runner) moveState(ctx context.Context, move int64, set string) error {
 	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE app_moves SET `+set+` WHERE id = ? AND state IN ('preparing', 'running')`, move)
@@ -518,20 +519,28 @@ func addReason(ctx context.Context, tx *sql.Tx, move int64, say string) error {
 	return err
 }
 
-// holdForMove keeps new runs of the app from starting, waits for the ones that run and ends
-// what a run left, so that nothing else writes into the volumes. What it holds goes to undo.
-func (r *Runner) holdForMove(ctx context.Context, service int64, undo *[]func()) error {
-	if r.cfg.HoldNewTasks != nil {
-		*undo = append(*undo, r.cfg.HoldNewTasks(service))
-	}
-	if err := r.waitCommands(ctx, service); err != nil {
-		return err
+// holdForMove keeps new runs of the app from starting, waits for the ones that run (or, with
+// endRunning, ends them) and ends what a run left, so that nothing else writes into the
+// volumes. What it holds goes to undo.
+func (r *Runner) holdForMove(ctx context.Context, service int64, endRunning bool, undo *[]func()) error {
+	if !endRunning {
+		if r.cfg.HoldNewTasks != nil {
+			*undo = append(*undo, r.cfg.HoldNewTasks(service))
+		}
+		if err := r.waitCommands(ctx, service); err != nil {
+			return err
+		}
 	}
 	if r.cfg.HoldTasks != nil {
 		*undo = append(*undo, r.cfg.HoldTasks(ctx, service))
 	}
 	return r.endServiceTasks(ctx, service)
 }
+
+// commandRuns is waitCommands giving up: the reason is the command, not the server.
+type commandRuns struct{ error }
+
+func (c commandRuns) Unwrap() error { return c.error }
 
 // waitCommands waits, with the app still up, for a scheduled job or command of the service.
 func (r *Runner) waitCommands(ctx context.Context, service int64) error {
@@ -547,7 +556,7 @@ func (r *Runner) waitCommands(ctx context.Context, service int64) error {
 		}
 		select {
 		case <-bounded.Done():
-			return actions.Conflict("%s still runs: try the move when it has ended", agent.CleanText(name, 64))
+			return commandRuns{actions.Conflict("%s still runs: try again when it has ended", agent.CleanText(name, 64))}
 		case <-time.After(5 * time.Second):
 		}
 	}

@@ -216,6 +216,9 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 		what, table, key string
 		skip             []string
 	}{
+		{"scheduled jobs", "cron_jobs", "name", []string{"id", "enabled", "next_at", "created_at", "updated_at"}},
+		{"volumes", "(SELECT * FROM service_volumes WHERE kind = 'volume' AND detached_at IS NULL)", "name", []string{"id", "created_at"}},
+		{"redirects", "path_redirects", "path", []string{"id", "created_at"}},
 		{"logins", "site_logins", "username", []string{"id", "created_at", "updated_at"}},
 		{"protection rules", "guard_rules", "name", []string{"id", "created_at", "updated_at"}},
 		{"protection settings", "app_guard", "", []string{"version", "created_at", "updated_at"}},
@@ -235,6 +238,13 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 			out = append(out, "the "+t.what)
 		}
 	}
+	settings, err := changedSettings(ctx, q, m.from, m.to)
+	if err != nil {
+		return nil, err
+	}
+	if len(settings) > 0 {
+		out = append(out, "the settings: "+strings.Join(settings, ", "))
+	}
 	if closed[0] != closed[1] {
 		out = append(out, "the maintenance page")
 	}
@@ -243,6 +253,41 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 	}
 	if digest[0] != "" && digest[1] != "" && digest[0] != digest[1] {
 		out = append(out, "the version that runs")
+	}
+	return out, nil
+}
+
+// copiedSettings are the columns of services that cloneService copies, as a person knows them.
+var copiedSettings = []struct{ column, name string }{
+	{"container_port", "port"}, {"health_kind", "health check"}, {"health_path", "health check path"}, {"health_timeout_s", "health check time"},
+	{"health_passes", "health check passes"}, {"strategy", "deploy strategy"}, {"drain_s", "drain time"}, {"stop_grace_s", "stop time"},
+	{"memory_mb", "memory limit"}, {"cpus_milli", "CPU limit"}, {"no_new_privileges", "privileges"}, {"command_json", "command"},
+	{"run_json", "run options"}, {"keep_versions", "kept versions"}, {"before_deploy_json", "command before a deploy"},
+	{"after_deploy_json", "command after a deploy"}, {"replicas", "replicas"}, {"processes_json", "processes"},
+	{"static_json", "static site"}, {"config_file_off", "config file"},
+}
+
+func changedSettings(ctx context.Context, q moveQuerier, a, b int64) ([]string, error) {
+	var cols []string
+	for _, c := range copiedSettings {
+		cols = append(cols, c.column)
+	}
+	var rows [2][]any
+	for i, id := range []int64{a, b} {
+		rows[i] = make([]any, len(cols))
+		into := make([]any, len(cols))
+		for j := range into {
+			into[j] = &rows[i][j]
+		}
+		if err := q.QueryRowContext(ctx, `SELECT `+strings.Join(cols, ", ")+` FROM services WHERE id = ?`, id).Scan(into...); err != nil {
+			return nil, err
+		}
+	}
+	var out []string
+	for j, c := range copiedSettings {
+		if fmt.Sprint(rows[0][j]) != fmt.Sprint(rows[1][j]) {
+			out = append(out, c.name)
+		}
 	}
 	return out, nil
 }
