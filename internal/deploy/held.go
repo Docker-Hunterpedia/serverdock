@@ -69,7 +69,8 @@ var heldRules = map[string]heldRef{
 	"previews.approve": heldNone, "previews.rebuild": heldNone, "previews.remove": heldNone,
 	// Adoption's own actions: start makes a new project, and the others are the ways out of
 	// the hold.
-	"adopt.start": heldNone, "adopt.go_back": heldNone, "adopt.close": heldNone, "jobs.run_adopt": heldNone,
+	"moves.cancel": heldNone, // ends a move; a held app is not moved
+	"adopt.start":  heldNone, "adopt.go_back": heldNone, "adopt.close": heldNone, "jobs.run_adopt": heldNone,
 
 	// The server, the panel, accounts and settings: no app.
 	"access.confirm": heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,

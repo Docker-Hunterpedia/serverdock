@@ -14,12 +14,11 @@
 	import { loadErrorMessage, mutationMessage, notDone } from './services';
 
 	type Props = {
-		/** Said once, in the page's status region, which then takes focus. */
-		say: (text: string) => void | Promise<void>;
-		fail: (text: string) => void | Promise<void>;
 		signedOut: (e: ApiError) => void;
+		/** True while the CA or a server waits to be confirmed: the page says so at its top. */
+		waiting?: boolean;
 	};
-	let { say, fail, signedOut }: Props = $props();
+	let { signedOut, waiting = $bindable(false) }: Props = $props();
 
 	let data: CAs | undefined = $state();
 	let loadError = $state('');
@@ -29,6 +28,28 @@
 	const active = $derived(data?.cas.find((c) => c.state === 'active'));
 	const old = $derived(data?.cas.filter((c) => c.state !== 'active') ?? []);
 	const STATE: Record<string, string> = { active: 'In use', retired: 'Replaced. Its root is still to be removed from the devices.', lost: 'Its key cannot be opened any more. It signs nothing.' };
+
+	$effect(() => {
+		waiting = !!active?.unconfirmed || !!data?.unconfirmed_servers?.length;
+	});
+
+	// What an action came to is said under the section's heading, and takes focus there: the button
+	// that asked may be gone, and the page's own regions are far above it.
+	let regions: Alerts | undefined = $state();
+	let said = $state('');
+	let problem: string | null = $state(null);
+	async function say(text: string) {
+		problem = null;
+		said = text;
+		await tick();
+		regions?.focusStatus();
+	}
+	async function fail(text: string) {
+		said = '';
+		problem = text;
+		await tick();
+		regions?.focus();
+	}
 
 	async function load() {
 		try {
@@ -270,7 +291,8 @@
 <ConfirmDialog bind:this={confirm} />
 
 <section aria-labelledby="ica-title" data-testid="internal-ca" class="ica">
-	<h2 id="ica-title">Internal CA</h2>
+	<h2 id="ica-title" tabindex="-1">Internal CA</h2>
+	<Alerts error={problem} status={said} bind:this={regions} />
 	<p>For names no public authority can certify, such as wiki.corp.internal. <a href="https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/internal-ca.md">Read the guide</a></p>
 	<p>{DEVICES_ONLY}</p>
 
@@ -364,7 +386,7 @@
 	{/if}
 </section>
 
-<Dialog bind:this={form} title={replacing ? `Replace ${replacing.name}` : 'Make an internal CA'} onclose={clear} headingFirst={!!replacing} wide>
+<Dialog bind:this={form} title={replacing ? `Replace ${replacing.name}` : 'Make an internal CA'} onclose={clear} headingFirst={!!replacing} wide dismissable={!busy}>
 	<form novalidate onsubmit={make} aria-busy={busy}>
 		{#if replacing}
 			<p>A new CA is made beside {replacing.name}, which then signs no more. Its certificates work until they end. Afterwards: install the new root, switch the names, remove the old root.</p>
@@ -389,11 +411,14 @@
 	</form>
 </Dialog>
 
-<Dialog bind:this={removal} title={removing?.state === 'active' ? `Remove the internal CA ${removing.name}?` : `Remove the old root of ${removing?.name ?? ''}?`} onclose={clear} headingFirst>
+<Dialog bind:this={removal} title={removing?.state === 'active' ? `Remove the internal CA ${removing.name}?` : `Remove the old root of ${removing?.name ?? ''}?`} onclose={clear} headingFirst dismissable={!busy}>
 	{#if removing}
 		<form novalidate onsubmit={remove} aria-busy={busy}>
 			<p>Its fingerprint: <span class="mono">{fingerprintPairs(removing.fingerprint)}</span></p>
 			<p>Remove this root from every device that has it. ServerDock cannot do that, or see whether you did.</p>
+			{#if removing.names?.length}
+				<p data-testid="still-used"><strong>Domains are still served with it: {removing.names.join(', ')}.</strong> It cannot be removed until they use another certificate.</p>
+			{/if}
 			<Alerts error={summary} {links} {status} bind:this={removeAlerts} />
 			<label class="chk"><input type="checkbox" id="ica-removed" bind:checked={everywhere} /><span>Removed everywhere</span></label>
 			<Field id="ica-typed" label="Type {removing.name} to confirm" bind:value={typed} autocomplete="off" error={typedError} />

@@ -9,7 +9,7 @@
 	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
 	import { queuedMessage, useService } from '../../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../../lib/rollback';
-	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, imageParts, neverLiveBefore, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../../lib/services';
+	import { KIND_WORDS, canRollBackTo, deployPath, deployResult, imageParts, isKept, neverLiveBefore, stagesSummary, triggeredBy, type DeployItem, type QueuedDeploy } from '../../../../../../../lib/services';
 	import { absolute } from '../../../../../../../lib/time';
 
 	const ctx = useService();
@@ -109,7 +109,7 @@
 
 {#key ctx.ref}
 	{#if !ctx.noStart}<PromoteCard />{/if}
-	<KeptVersions />
+	{#if !isKept(ctx.service)}<KeptVersions />{/if}
 {/key}
 
 <style>

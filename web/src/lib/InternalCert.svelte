@@ -1,6 +1,7 @@
 <script lang="ts">
 	// A certificate of the panel's internal CA for one domain (plan 0046 G): the app's server makes
 	// the key, the panel signs for that one name. "Trusted" is never said: the panel sees no device.
+	import { beforeNavigate } from '$app/navigation';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Mark from './Mark.svelte';
@@ -30,6 +31,8 @@
 	const inUse = $derived(!!cert?.internal_ca && domain.source === 'upload' && !domain.certificate_id);
 	let busy = $state(false);
 	let dialog: ConfirmDialog | undefined = $state();
+	// A question is about the domain it names: it does not stay open over another one.
+	beforeNavigate(() => dialog?.close());
 
 	const use = $derived.by(() => {
 		if (!inUse || !cert?.installed) return undefined;
@@ -48,38 +51,40 @@
 		return { icon: undefined, symbol: '…', word: 'A signing request of your own authority is waiting', text: 'Using the internal CA replaces its key.' };
 	});
 
-	async function sign(replace: boolean): Promise<DomainChange | undefined> {
-		stepCtx.why = `to sign a certificate for ${domain.name}`;
+	async function sign(name: string, replace: boolean): Promise<DomainChange | undefined> {
+		stepCtx.why = `to sign a certificate for ${name}`;
 		stepCtx.verb = 'Sign';
 		say(`Asking ${where} for a key and signing…`);
 		try {
-			return await withStepUp(() => runAction<DomainChange>('domains.use_internal_ca', { name: domain.name, ...(replace ? { replace: true } : {}) }));
+			return await withStepUp(() => runAction<DomainChange>('domains.use_internal_ca', { name, ...(replace ? { replace: true } : {}) }));
 		} catch (e) {
 			if (replace || !(e instanceof ApiError) || e.code !== 'site_request_waiting') throw e;
 			say('');
 			const ok = await dialog?.ask({
-				title: `Replace the waiting signing request for ${domain.name}?`,
+				title: `Replace the waiting signing request for ${name}?`,
 				lines: ['A certificate signed for that request can then not be installed.'],
 				confirm: 'Replace and use the internal CA'
 			});
-			return ok ? sign(true) : undefined;
+			return ok ? sign(name, true) : undefined;
 		}
 	}
 
 	async function start() {
 		if (busy || !active) return;
+		// What is signed is what was asked about, whatever the page shows by then.
+		const name = domain.name;
 		const ok = await dialog?.ask({
-			title: `Use the internal CA for ${domain.name}?`,
-			lines: [`${where} makes a new key, and ${active.name} signs a certificate for ${domain.name} only.`, DEVICES_ONLY, 'You will be asked for a fresh code from your authenticator app.'],
+			title: `Use the internal CA for ${name}?`,
+			lines: [`${where} makes a new key, and ${active.name} signs a certificate for ${name} only.`, DEVICES_ONLY, 'You will be asked for a fresh code from your authenticator app.'],
 			confirm: 'Use the internal CA'
 		});
 		if (!ok) return;
 		busy = true;
 		try {
-			const out = await sign(false);
+			const out = await sign(name, false);
 			if (!out) return say('Cancelled. Nothing was changed.');
 			await changed();
-			say(out.notice || (out.applied ? `${domain.name} is served with a certificate of ${active.name}.` : `Signed, but not in use yet for ${domain.name}.`));
+			say(out.notice || (out.applied ? `${name} is served with a certificate of ${active.name}.` : `Signed, but not in use yet for ${name}.`));
 		} catch (e) {
 			await changed();
 			await caught(e, 'Not signed: ');

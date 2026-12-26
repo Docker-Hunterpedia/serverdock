@@ -27,6 +27,11 @@ type FollowUp func(ctx context.Context, tx *sql.Tx, next jobs.BuildNext, built B
 type Built struct {
 	Service      int64
 	Tag, ImageID string
+	// What the build was made from, for a deploy of it: the commit, the row of its
+	// serverdock.toml (0 for none) and the folder of the repository the image holds.
+	Commit string
+	Config int64
+	Folder string
 }
 
 // followUp ends a good build and queues what next says, in one transaction: once, and never
@@ -54,7 +59,7 @@ func (e *BuildEngine) followUp(b buildRow, next jobs.BuildNext, res build.Result
 		if n, err := r.RowsAffected(); err != nil || n != 1 {
 			return errors.New("the build is no longer running")
 		}
-		if err := run(ctx, tx, next, Built{Service: b.service, Tag: res.Tag, ImageID: res.ImageID}); err != nil {
+		if err := run(ctx, tx, next, Built{Service: b.service, Tag: res.Tag, ImageID: res.ImageID, Commit: b.commit, Config: b.configID, Folder: b.folder}); err != nil {
 			return err
 		}
 		return e.storeLogTx(ctx, tx, b, log)
@@ -82,14 +87,21 @@ func (e *BuildEngine) CheckRecorded(ctx context.Context, app int64, commit strin
 	case !git:
 		return no("the new app has no Git source to build from")
 	}
+	return e.checkPlace(ctx, server.String)
+}
+
+// checkPlace asks whether there is a place for a build of an app on server ("": this one) and
+// for its image to go. A move asks it before the new app exists (plan 0046).
+func (e *BuildEngine) checkPlace(ctx context.Context, server string) error {
 	target, arch := LocalServer(), runtime.GOARCH
-	if server.String != "" {
-		target = RemoteServer(server.String)
+	if server != "" {
+		target = RemoteServer(server)
+		var err error
 		if arch, err = e.checkTarget(ctx, target); err != nil {
 			return err
 		}
 	}
-	_, err = e.place(ctx, target, arch, false, nil)
+	_, err := e.place(ctx, target, arch, false, nil)
 	return err
 }
 
@@ -104,20 +116,30 @@ func (e *BuildEngine) BuildRecorded(ctx context.Context, c actions.Call, app int
 	if err := e.CheckRecorded(ctx, app, commit, newApp); err != nil {
 		return jobs.BuildEnqueued{}, err
 	}
-	g, ok, err := loadGit(ctx, e.DB.R, newApp)
-	if err != nil || !ok {
-		return jobs.BuildEnqueued{}, errors.New("the new app's source could not be read")
-	}
-	set, err := build.LoadSettings(ctx, e.DB.R)
+	n, err := recordedBuild(ctx, e.DB.R, c, newApp, commit, next)
 	if err != nil {
 		return jobs.BuildEnqueued{}, err
 	}
-	return e.Jobs.EnqueueBuild(ctx, jobs.NewBuild{ServiceID: newApp, Ref: g.branch, Commit: commit, Trigger: jobs.TriggerUser, Actor: jobs.ActorOf(c.Actor),
-		TimeoutS: BuildJobTimeout(set), Next: &next})
+	return e.Jobs.EnqueueBuild(ctx, n)
 }
 
 // errStopped is what follows a build that was asked to stop.
 var errStopped = errors.New("the build was stopped")
+
+// recordedBuild is the build of commit that BuildRecorded queues for newApp. A move queues it
+// in the transaction that makes newApp (plan 0046).
+func recordedBuild(ctx context.Context, q rowQuerier, c actions.Call, newApp int64, commit string, next jobs.BuildNext) (jobs.NewBuild, error) {
+	g, ok, err := loadGit(ctx, q, newApp)
+	if err != nil || !ok {
+		return jobs.NewBuild{}, errors.New("the new app's source could not be read")
+	}
+	set, err := build.LoadSettings(ctx, q)
+	if err != nil {
+		return jobs.NewBuild{}, err
+	}
+	return jobs.NewBuild{ServiceID: newApp, Ref: g.branch, Commit: commit, Trigger: jobs.TriggerUser, Actor: jobs.ActorOf(c.Actor),
+		TimeoutS: BuildJobTimeout(set), Next: &next}, nil
+}
 
 // place picks where the build of an app on target, a server with the processor arch, runs
 // (plan 0045). A builder that cannot be used fails the build: it does not fall back to this

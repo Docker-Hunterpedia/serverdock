@@ -335,7 +335,7 @@ func TestHostileBuilderLeavesNothing(t *testing.T) {
 				var lt *sendTarget
 				if target == "enrolled" {
 					lt = newSendTarget(t, t.TempDir())
-					d, sink = lt.d, (&BuildEngine{Servers: lt}).sendSink(RemoteServer("box"), sendRef, log)
+					d, sink = lt.d, (&BuildEngine{Servers: lt}).sendSink(RemoteServer("box"), sendRef, log, nil)
 				} else {
 					var docker *dockerapi.Client
 					d, docker = newSendDaemon(t, t.TempDir())
@@ -373,7 +373,7 @@ func TestCheckTargetRefusesWhatCannotBeSent(t *testing.T) {
 		t.Fatalf("after a late stop: %v", err)
 	}
 	log := build.NewLogBuffer(nil)
-	_, err := e.sendSink(box, sendRef, log)(ctx, bytes.NewReader(sendArchive(sendRef, sendRef, "", layerTar(10))))
+	_, err := e.sendSink(box, sendRef, log, nil)(ctx, bytes.NewReader(sendArchive(sendRef, sendRef, "", layerTar(10))))
 	if err == nil || !strings.Contains(err.Error(), "still be unpacking") || len(lt.d.named()) != 0 {
 		t.Fatalf("after a late stop: %v %v", err, lt.d.named())
 	}
@@ -418,7 +418,7 @@ func TestBuiltRemovalAndDailyClean(t *testing.T) {
 	ids := map[int]string{}
 	for n := 1; n <= 4; n++ {
 		names[n] = fmt.Sprintf("serverdock.invalid/s%d:b%d", svc, n)
-		id, err := b.e.sendSink(RemoteServer("box"), names[n], build.NewLogBuffer(nil))(ctx,
+		id, err := b.e.sendSink(RemoteServer("box"), names[n], build.NewLogBuffer(nil), nil)(ctx,
 			bytes.NewReader(sendArchive(names[n], names[n], "", layerTar(int64(n*100)))))
 		if err != nil {
 			t.Fatal(err)
@@ -592,7 +592,7 @@ func TestSendingEndsWithAQuietBuilder(t *testing.T) {
 			e := &BuildEngine{Servers: lt, sendSilence: c.silence}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
-			_, err := quiet(t).RunBuild(ctx, sendRequest(e.sendSink(RemoteServer("box"), sendRef, log)), log, nil)
+			_, err := quiet(t).RunBuild(ctx, sendRequest(e.sendSink(RemoteServer("box"), sendRef, log, nil)), log, nil)
 			if err == nil || !strings.Contains(err.Error(), c.want) || ctx.Err() != nil || lt.leased.Load() != 0 {
 				t.Fatalf("%v (leases %d, %v)", err, lt.leased.Load(), ctx.Err())
 			}
@@ -669,7 +669,7 @@ func TestSendingKeepsItsPromises(t *testing.T) {
 	send := func(change func(v any, err error) (any, error)) (*BuildEngine, error) {
 		lt = newSendTarget(t, t.TempDir(), after(change))
 		e := &BuildEngine{Servers: lt}
-		_, err := e.sendSink(box, sendRef, build.NewLogBuffer(nil))(ctx, bytes.NewReader(archive))
+		_, err := e.sendSink(box, sendRef, build.NewLogBuffer(nil), nil)(ctx, bytes.NewReader(archive))
 		return e, err
 	}
 	if _, err := send(func(v any, err error) (any, error) { return v, err }); err != nil || inside.Load() != 1 {
@@ -716,7 +716,7 @@ func TestDeletedAppsImagesGo(t *testing.T) {
 	now := time.Now()
 	b.e.Servers, b.e.Now = lt, func() time.Time { return now }
 	name := fmt.Sprintf("serverdock.invalid/s%d:b1", svc)
-	if _, err := b.e.sendSink(RemoteServer("box"), name, build.NewLogBuffer(nil))(ctx, bytes.NewReader(sendArchive(name, name, "", layerTar(10)))); err != nil {
+	if _, err := b.e.sendSink(RemoteServer("box"), name, build.NewLogBuffer(nil), nil)(ctx, bytes.NewReader(sendArchive(name, name, "", layerTar(10)))); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.st.WriteTx(ctx, func(tx *sql.Tx) error {
@@ -1198,7 +1198,7 @@ func TestDailyCleanKeepsWhatARollbackNeedsThere(t *testing.T) {
 	for n := 1; n <= 3; n++ {
 		name := fmt.Sprintf("serverdock.invalid/s%d:b%d", svc, n)
 		names = append(names, name)
-		id, err := b.e.sendSink(RemoteServer("box"), name, build.NewLogBuffer(nil))(ctx,
+		id, err := b.e.sendSink(RemoteServer("box"), name, build.NewLogBuffer(nil), nil)(ctx,
 			bytes.NewReader(sendArchive(name, name, "", layerTar(int64(n*100)))))
 		if err != nil {
 			t.Fatal(err)
@@ -1236,7 +1236,7 @@ func TestSendingWaitsForAServerThatIsAway(t *testing.T) {
 	name := "serverdock.invalid/s1:b1"
 	send := func() (string, error) {
 		log := build.NewLogBuffer(nil)
-		_, err := b.e.sendSink(RemoteServer("box"), name, log)(context.Background(), bytes.NewReader(sendArchive(name, name, "", layerTar(10))))
+		_, err := b.e.sendSink(RemoteServer("box"), name, log, nil)(context.Background(), bytes.NewReader(sendArchive(name, name, "", layerTar(10))))
 		return logText(log), err
 	}
 	lt.refuse.Store(3)
@@ -1469,7 +1469,7 @@ func TestSendingDoesNotWaitForWhatWaitingCannotCure(t *testing.T) {
 	b.e.Servers, b.e.targetWait, b.e.targetEvery = tooOld{}, 200*time.Millisecond, time.Millisecond
 	name := "serverdock.invalid/s1:b1"
 	log := build.NewLogBuffer(nil)
-	_, err := b.e.sendSink(RemoteServer("box"), name, log)(context.Background(), bytes.NewReader(sendArchive(name, name, "", layerTar(10))))
+	_, err := b.e.sendSink(RemoteServer("box"), name, log, nil)(context.Background(), bytes.NewReader(sendArchive(name, name, "", layerTar(10))))
 	var f *build.Failure
 	if !errors.As(err, &f) || f.Code != build.CodeTransfer || !strings.Contains(f.Msg, "Upgrade its agent, then build again.") {
 		t.Fatalf("%v", err)

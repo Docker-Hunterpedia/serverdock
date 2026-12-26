@@ -21,8 +21,10 @@
 	import { listNotice } from '../../../../../../../lib/flow.svelte';
 	import { builtHere } from '../../../../../../../lib/versions';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
+	import MoveSection from '../../../../../../../lib/MoveSection.svelte';
 	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import {
+		isKept,
 		getDocker,
 		getService,
 		stopFirstReason,
@@ -35,8 +37,7 @@
 		type DeleteOutput,
 		type DockerInfo,
 		type ServiceChange,
-		type UpdateInput,
-		MOVED_REASON
+		type UpdateInput
 	} from '../../../../../../../lib/services';
 
 	const ctx = useService();
@@ -55,13 +56,15 @@
 	let config: ConfigFile | undefined = $state();
 	let configFailed = $state(false);
 	const from = (key: string) => mark(config, key);
+	/** Only kept: Delete is all there is to set. */
+	const kept = $derived(isKept(ctx.service));
 	onMount(() => {
-		if (!first.database)
+		if (!first.database && !isKept(first))
 			void getConfigFile(ctx.ref).then(
 				(c) => (config = c),
 				() => (configFailed = true)
 			);
-		void getDocker().then(
+		if (!isKept(first)) void getDocker().then(
 			(d) => (docker = d),
 			() => undefined
 		);
@@ -524,6 +527,7 @@
 <StepUpDialog bind:this={stepUp} />
 
 <div class="settings">
+	{#if !kept}
 	{#if svc.static}
 		<StaticSiteForm {ctx} {config} />
 	{:else}
@@ -632,12 +636,12 @@
 				<a href={SEC6_DOCS_URL} target="_blank" rel="noopener noreferrer">Read about this (opens GitHub)</a>
 			</p>
 			<div class="actions">
-				{#if !ctx.moved}<button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>{svc.public_port ? 'Change public port' : 'Expose on this port'}</button>{/if}
+				{#if !ctx.changeRefusal}<button type="submit" class="primary" aria-disabled={ctx.busy ? 'true' : undefined}>{svc.public_port ? 'Change public port' : 'Expose on this port'}</button>{/if}
 				{#if svc.public_port}<button type="button" onclick={clearPort} aria-disabled={ctx.busy ? 'true' : undefined}>Stop exposing</button>{/if}
 				{#if canRetry}<button type="button" onclick={tryAgain} aria-disabled={ctx.busy ? 'true' : undefined}>Try again</button>{/if}
 				<span class="inline" aria-hidden="true">{pStatus}</span>
 			</div>
-			{#if ctx.moved}<p class="hint" data-testid="moved-reason">{MOVED_REASON}</p>{/if}
+			{#if ctx.changeRefusal}<p class="hint" data-testid="moved-reason">{ctx.changeRefusal}</p>{/if}
 		</form>
 	</section>
 
@@ -645,6 +649,12 @@
 		<p class="note">To reach this database from outside, use <a href="/databases/{ctx.ref}#access">Access from outside</a> on its page.</p>
 	{:else if !svc.static && (!svc.server || svc.server === 'local')}
 		<PortsSection {ctx} />
+	{/if}
+
+	{#if !ctx.service?.database}
+		<MoveSection project={ctx.project} name={ctx.name} server={svc.server ?? ''} />
+	{/if}
+
 	{/if}
 
 	<section aria-labelledby="h-danger" class="danger">

@@ -1001,6 +1001,9 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 			if err := d.refuseRemoteDomain(ctx, in.Name); err != nil {
 				return DomainChangeOut{}, err
 			}
+			if err := movedUnpointed(ctx, d.DB.R, in.Name); err != nil {
+				return DomainChangeOut{}, err
+			}
 			sv, err := d.serviceID(ctx, in.Service)
 			if err != nil {
 				return DomainChangeOut{}, err
@@ -1645,7 +1648,7 @@ func (d *svcDeps) coveredGate(ctx context.Context, c actions.Call, name, server 
 	if err != nil {
 		return false, nil // the store refuses a bad name itself
 	}
-	all, err := domainstore.NamesByServer(ctx, d.DB.R)
+	all, err := domainstore.TrustByServer(ctx, d.DB.R)
 	if err != nil {
 		return false, err
 	}

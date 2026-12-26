@@ -44,8 +44,10 @@ type Config struct {
 	// wrote, so two different clocks would make a retry fire early or late.
 	Now func() time.Time
 	// OnDone, if set, is called on the worker's goroutine after a job's result was
-	// recorded (including a job left running by a shutdown), and on the caller's after a
-	// cancel ended a queued job. It must be cheap and
+	// recorded (including a job left running by a shutdown), and on the caller's when
+	// Cancel, CancelDeploy, the cancel of a session's or a person's jobs, or a newer deploy
+	// ended a queued job. A queued job that a service's delete, CancelServiceWork or a newer
+	// build ends gets no call. It must be cheap and
 	// must not block: the deploy package uses it to ask the reconciler for the
 	// per-service resync of the job's service. A panic in it is recovered.
 	OnDone func(Job)
