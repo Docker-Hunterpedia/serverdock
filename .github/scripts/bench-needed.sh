@@ -15,8 +15,9 @@
 # (non-force) PR push is docs-only AND the latest bench-gate job of the ci.yml
 # workflow on BEFORE concluded success. Any doubt means the full diff against
 # the base. Check runs from other apps or workflows are never consulted.
-set -u
+set -uf # -f: the path patterns below are for git, never for the shell
 
+TEST_ONLY=':(exclude,glob)cmd/**/*_test.go :(exclude,glob)internal/**/*_test.go :(exclude)web/e2e'
 ZERO=0000000000000000000000000000000000000000
 OUT=${GITHUB_OUTPUT:-/dev/stdout}
 
@@ -34,14 +35,15 @@ has_commit() {
 # (the public website, plan 0014: not embedded, not benched), and no .go file
 # changed anywhere (docs/ may hold Go code that `go vet ./...` compiles; the
 # .go check also covers site/). `site/` is anchored at the repo root, so `sitex/`
-# and `web/site/` still count. .github/workflows/site.yml is NOT excluded. It
-# uses git pathspecs
-# and exit codes, never parsed path text, so quoting, newlines and non-ASCII
+# and `web/site/` still count. Test code that no program holds (`_test.go` under cmd/ and
+# internal/, web/e2e/) does not count either: the bench measures the built program.
+# .github/workflows/site.yml is NOT excluded. It uses git pathspecs and exit codes, never parsed path text, so quoting, newlines and non-ASCII
 # names cannot hide a file. Any other result, including a git error, is "not
 # docs-only", i.e. bench.
+# shellcheck disable=SC2086 # TEST_ONLY is a fixed list, split on purpose
 docs_only() {
-	git diff --quiet "$1" "$2" -- ':(glob)**/*.go' || return 1
-	git diff --quiet "$1" "$2" -- ':(exclude)docs' ':(exclude,glob)**/*.md' ':(exclude).github/CODEOWNERS' ':(exclude)site/' || return 1
+	git diff --quiet "$1" "$2" -- ':(glob)**/*.go' $TEST_ONLY || return 1
+	git diff --quiet "$1" "$2" -- $TEST_ONLY ':(exclude)docs' ':(exclude,glob)**/*.md' ':(exclude).github/CODEOWNERS' ':(exclude)site/' || return 1
 }
 
 # full_diff decides from the whole PR (or push) diff against the base.
@@ -50,7 +52,7 @@ full_diff() {
 		emit true "unknown base: running the bench to be safe"
 	fi
 	if docs_only "$BASE" "${SHA:-HEAD}"; then
-		emit false "docs-only against the base"
+		emit false "docs-only against the base (or tests that no program holds)"
 	fi
 	emit true "bench-relevant files changed against the base"
 }
