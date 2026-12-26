@@ -87,7 +87,15 @@ func (d *svcDeps) startMove(ctx context.Context, c actions.Call, in MoveIn) (Mov
 	}
 	queue.Notify()
 	d.ensureRoutes(ctx)
+	d.recordMove(ctx, out.Job)
 	return out, nil
+}
+
+// recordMove is RecordMove for a move just queued: it is queued either way.
+func (d *svcDeps) recordMove(ctx context.Context, job int64) {
+	if err := RecordMove(context.WithoutCancel(ctx), d.DB, d.Audit, job, true); err != nil && d.Log != nil {
+		d.Log.Warn("the audit log could not be written for a move", "job", job, "err", err.Error())
+	}
 }
 
 // queueMove writes, in one transaction, the new app, the move's row and its job: no moment has
@@ -111,7 +119,9 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 	ref := s.newName + "/" + s.name
 	choices, err := json.Marshal(struct {
 		Accept []string `json:"accept,omitempty"`
-	}{in.Accept})
+		// FromProject outlives the old app: its siblings are moved to the same project.
+		FromProject int64 `json:"from_project"`
+	}{in.Accept, s.projectID})
 	if err != nil {
 		return err
 	}
@@ -136,7 +146,6 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 	}
 	snap := d.snapshotOf(r, s.ref, f)
 	snap.withoutCommands()
-	// By its digest: a tag may mean another image by now.
 	snap.Move = out.Move
 	if err := snap.Validate(); err != nil {
 		return actions.InvalidInput("%v", err)
@@ -189,6 +198,10 @@ func (d *svcDeps) copyApp(ctx context.Context, tx *sql.Tx, c actions.Call, s mov
 			if err := copyRows(ctx, tx, table, s.app, id); err != nil {
 				return 0, err
 			}
+		}
+		// An app that is closed for maintenance comes up closed.
+		if _, err := tx.ExecContext(ctx, `UPDATE services SET (maintenance, maintenance_message) = (SELECT maintenance, maintenance_message FROM services WHERE id = ?1) WHERE id = ?2`, s.app, id); err != nil {
+			return 0, err
 		}
 		return id, nil
 	}
@@ -267,7 +280,7 @@ func samePins(ctx context.Context, q jobs.RowQuerier, m openMove) error {
 func samePin(ctx context.Context, q jobs.RowQuerier, server string, pin machine) error {
 	now, err := pinOf(ctx, q, server)
 	if errors.Is(err, errNoMachine) || err == nil && now != pin {
-		return actions.Conflict("%s is not the machine that was confirmed: it was enrolled again, or removed", serverShown(server))
+		return actions.Conflict("%s is not the machine that was confirmed: it was enrolled again or removed, and this version cannot confirm it anew, also for the same machine", serverShown(server))
 	}
 	return err
 }
@@ -318,16 +331,16 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 	if src.pickErr != nil {
 		return release, src.pickErr
 	}
-	unlock, err := r.cfg.Locks.Lock(ctx, m.from)
+	if err := samePin(ctx, r.cfg.DB.R, m.fromServer, m.fromPin); err != nil {
+		return release, err
+	}
+	unlock, err := r.cfg.Locks.LockAfter(ctx, m.to, m.from) // the job holds the new app's
 	if err != nil {
 		return release, err
 	}
 	undo = append(undo, unlock)
-	if err := src.waitCommands(ctx, m.from); err != nil {
+	if err := src.holdForMove(ctx, m.from, false, &undo); err != nil {
 		return release, err
-	}
-	if r.cfg.HoldTasks != nil {
-		undo = append(undo, r.cfg.HoldTasks(ctx, m.from))
 	}
 	// Still the app that was judged: the same live version, and no domain or volume that is new.
 	var live sql.NullInt64
@@ -390,12 +403,12 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT image_id FROM deploys WHERE id = ?`, live.Int64).Scan(&image); err != nil {
 		return release, err
 	}
-	var bytes int64
+	var bytes, skipped int64
 	started := time.Now()
 	for _, v := range vols {
 		from := volumeName(src.cfg.Instance, m.from, v.name, v.part)
 		to := volumeName(d.on.cfg.Instance, m.to, v.name, "")
-		n, err := copyVolume(bounded, source, target,
+		n, left, err := copyVolume(bounded, source, target,
 			agentops.VolumeOutArgs{Service: m.from, Volume: from, Image: image.String, MaxS: m.maxMin * 60},
 			agentops.VolumeInArgs{Service: m.to, Volume: to, Image: d.ImageID})
 		if err != nil {
@@ -404,11 +417,16 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 			}
 			return release, fmt.Errorf("volume %s: %w", v.name, err)
 		}
-		bytes += n
+		bytes, skipped = bytes+n, skipped+left
 	}
 	if err := r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET raw_bytes = ?, copy_ms = ? WHERE id = ?`, bytes, time.Since(started).Milliseconds(), m.id)
-		return err
+		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET raw_bytes = ?, copy_ms = ? WHERE id = ?`, bytes, time.Since(started).Milliseconds(), m.id); err != nil {
+			return err
+		}
+		if skipped == 0 {
+			return nil
+		}
+		return addReason(ctx, tx, m.id, fmt.Sprintf("Device files and sockets in the volumes were not copied: %d", skipped))
 	}); err != nil {
 		return release, err
 	}
@@ -417,11 +435,11 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy) (release func()
 
 // copyVolume sends one volume from one server into the empty volume on the other, through a
 // parse and a new write here. Nothing is stored. It answers the bytes of the files, once what
-// arrived sums to what left.
-func copyVolume(ctx context.Context, source, target moveOps, out agentops.VolumeOutArgs, in agentops.VolumeInArgs) (int64, error) {
+// arrived sums to what left, and how many devices and sockets the source left out.
+func copyVolume(ctx context.Context, source, target moveOps, out agentops.VolumeOutArgs, in agentops.VolumeInArgs) (n, skipped int64, err error) {
 	var sent agentops.TreeSum
 	res, err := target.VolumeIn(ctx, in, func(w io.Writer) error {
-		_, err := source.VolumeOut(ctx, out, func(r io.Reader) error {
+		from, err := source.VolumeOut(ctx, out, func(r io.Reader) error {
 			sum, err := agentops.RewriteTar(r, w)
 			if err != nil {
 				return err
@@ -431,18 +449,18 @@ func copyVolume(ctx context.Context, source, target moveOps, out agentops.Volume
 			_, err = io.Copy(io.Discard, io.LimitReader(r, 1<<20))
 			return err
 		})
+		skipped = from.Skipped
 		return err
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	if res.TreeSHA256 != sent.SHA256 || res.Entries != sent.Entries || res.Bytes != sent.Bytes {
-		return 0, errors.New("what arrived is not what was read")
+		return 0, 0, errors.New("what arrived is not what was read")
 	}
-	return sent.Bytes, nil
+	return sent.Bytes, skipped, nil
 }
 
-// moveState sets columns of the move's row while it is open.
 // moveRuns asks every refusal of the plan again, before anything stops, and marks the move
 // running. A name that cannot go along is left behind with a reason and the move goes on.
 func (r *Runner) moveRuns(ctx context.Context, m openMove) error {
@@ -470,11 +488,18 @@ func (r *Runner) moveRuns(ctx context.Context, m openMove) error {
 		return r.moveState(ctx, m.id, `state = 'running'`)
 	}
 	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'running', swap_names = 0, reason = ? WHERE id = ? AND state = 'preparing'`, notSwapped+why, m.id)
-		return err
+		res, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'running', swap_names = 0, reason = ? WHERE id = ? AND state = 'preparing'`, notSwapped+why, m.id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return errors.New("the move is not open any more")
+		}
+		return nil
 	})
 }
 
+// moveState sets columns of the move's row while it is open.
 func (r *Runner) moveState(ctx context.Context, move int64, set string) error {
 	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE app_moves SET `+set+` WHERE id = ? AND state IN ('preparing', 'running')`, move)
@@ -487,6 +512,35 @@ func (r *Runner) moveState(ctx context.Context, move int64, set string) error {
 		return nil
 	})
 }
+
+// addReason puts another thing that is to be said on the move's row.
+func addReason(ctx context.Context, tx *sql.Tx, move int64, say string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE app_moves SET reason = substr(COALESCE(reason || '. ', '') || ?, 1, 500) WHERE id = ?`, say, move)
+	return err
+}
+
+// holdForMove keeps new runs of the app from starting, waits for the ones that run (or, with
+// endRunning, ends them) and ends what a run left, so that nothing else writes into the
+// volumes. What it holds goes to undo.
+func (r *Runner) holdForMove(ctx context.Context, service int64, endRunning bool, undo *[]func()) error {
+	if !endRunning {
+		if r.cfg.HoldNewTasks != nil {
+			*undo = append(*undo, r.cfg.HoldNewTasks(service))
+		}
+		if err := r.waitCommands(ctx, service); err != nil {
+			return err
+		}
+	}
+	if r.cfg.HoldTasks != nil {
+		*undo = append(*undo, r.cfg.HoldTasks(ctx, service))
+	}
+	return r.endServiceTasks(ctx, service)
+}
+
+// commandRuns is waitCommands giving up: the reason is the command, not the server.
+type commandRuns struct{ error }
+
+func (c commandRuns) Unwrap() error { return c.error }
 
 // waitCommands waits, with the app still up, for a scheduled job or command of the service.
 func (r *Runner) waitCommands(ctx context.Context, service int64) error {
@@ -502,7 +556,7 @@ func (r *Runner) waitCommands(ctx context.Context, service int64) error {
 		}
 		select {
 		case <-bounded.Done():
-			return actions.Conflict("%s still runs: try the move when it has ended", agent.CleanText(name, 64))
+			return commandRuns{actions.Conflict("%s still runs: try again when it has ended", agent.CleanText(name, 64))}
 		case <-time.After(5 * time.Second):
 		}
 	}
@@ -560,8 +614,7 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 		if err != nil || skipped == "" {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE app_moves SET reason = ? WHERE id = ?`, skipped, back.id)
-		return err
+		return addReason(ctx, tx, back.id, skipped)
 	}
 	if !errors.Is(err, errNotThisMove) {
 		return err
@@ -591,8 +644,7 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 	if err != nil || skipped == "" {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE app_moves SET reason = ? WHERE id = ?`, skipped, m.id)
-	return err
+	return addReason(ctx, tx, m.id, skipped)
 }
 
 // handOver gives what one app of a move did by itself to the other one.

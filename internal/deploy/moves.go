@@ -16,7 +16,8 @@ import (
 // Plan 0046 A: moving an app to another server. A move makes a new app there, copies the data
 // while the old app is stopped, and switches in the new app's first deploy commit. The rows of
 // app_moves alone decide which of the two may run (mayRunMove). moveplan.go judges a move,
-// moverun.go runs it. Domains, the names swap, the way back and copies are not built yet.
+// moverun.go runs it, goback.go
+// goes back. Domains and copies are not built yet.
 
 // WireMoves sets what a move needs of the deploy side's hooks: DataHooks.MayRun here, and
 // WireMoveRunner the two stages once there is a runner.
@@ -83,6 +84,71 @@ func preparingMay(name string) bool {
 	return false
 }
 
+// keptGuard refuses what may not be done with an app that is not the live one any more: the
+// old app of a switched move, and the new one that a failed move left behind.
+func (d *svcDeps) keptGuard(ctx context.Context, name string, id int64) error {
+	var ref, to, state string
+	var swapped bool
+	err := d.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name, COALESCE(m.to_server, ''), m.state, m.swapped FROM app_moves m
+		JOIN services s ON s.id = ?1 JOIN projects p ON p.id = s.project_id
+		WHERE m.mode = 'move' AND m.state = 'switched' AND m.from_service_id = ?1
+			OR m.state = 'failed' AND m.reason_code IS NOT 'restored' AND m.to_service_id = ?1
+		ORDER BY m.id DESC LIMIT 1`, id).Scan(&ref, &to, &state, &swapped)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	case state == "failed":
+		if leftMay(name) {
+			return nil
+		}
+		return actions.Conflict("%s is what a move that failed left behind: it can only be deleted", ref)
+	// An environment is named after its project: one made of the given-up name would be
+	// left with it after going back.
+	case swapped && name == "environments.create":
+		return actions.Conflict("%s is kept for going back and its project's name was swapped: go back or delete it first", ref)
+	case switchedOldMay(name):
+		return nil
+	}
+	repair, err := d.repairs(ctx, name, id)
+	if err != nil || repair {
+		return err
+	}
+	return actions.Conflict("%s was moved to %s and is kept for going back: delete it or go back first", ref, serverShown(to))
+}
+
+// repairs says whether name puts right a state of the app that would keep the way back from
+// working, while the app is in that state.
+func (d *svcDeps) repairs(ctx context.Context, name string, id int64) (bool, error) {
+	var query string
+	switch name {
+	case "volumes.keep_current", "volumes.switch":
+		query = `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND state = 'found')`
+	case "services.env_set":
+		query = `SELECT env_lost FROM services WHERE id = ?`
+	case "services.files_set":
+		query = `SELECT files_lost FROM services WHERE id = ?`
+	default:
+		return false, nil
+	}
+	var yes bool
+	err := d.DB.R.QueryRowContext(ctx, query, id).Scan(&yes)
+	return yes, err
+}
+
+// leftMay is what may be done with the app a failed move left behind besides reading it: it
+// is deleted, and nothing put into it, which the clean-up would delete unasked. The rest
+// adds to its project or copies from it.
+func leftMay(name string) bool {
+	switch name {
+	case "services.delete", "projects.delete", "environments.delete",
+		"services.create", "databases.create", "templates.install", "compose.deploy", "environments.create", "projects.clone", "templates.claimed":
+		return true
+	}
+	return false
+}
+
 // moveFree are the actions a move never refuses: they end things.
 func moveFree(name string) bool {
 	return name == "deploys.cancel" || name == "builds.cancel" || name == "services.command_stop" || strings.HasPrefix(name, "jobs.")
@@ -119,15 +185,8 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 		return err
 	}
 	for _, id := range services {
-		var ref, to string
-		err := d.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name, COALESCE(m.to_server, '') FROM app_moves m
-			JOIN services s ON s.id = m.from_service_id JOIN projects p ON p.id = s.project_id
-			WHERE m.mode = 'move' AND m.state = 'switched' AND m.from_service_id = ?`, id).Scan(&ref, &to)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		if err := d.keptGuard(ctx, name, id); err != nil {
 			return err
-		}
-		if err == nil && !switchedOldMay(name) {
-			return actions.Conflict("%s was moved to %s and is kept for going back: delete it or go back first", ref, serverShown(to))
 		}
 		var state string
 		var old bool
@@ -200,7 +259,7 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 	}); err != nil {
 		return err
 	}
-	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.to_service_id, m.to_ref, COALESCE(m.to_server, '') FROM app_moves m
+	rows, err := db.R.QueryContext(ctx, `SELECT m.id, m.to_service_id, m.to_ref, COALESCE(m.to_server, ''), `+machineGone+` FROM app_moves m
 		WHERE m.state IN ('preparing', 'running') AND (?1 = 0 OR m.job_id = ?1 OR EXISTS
 			(SELECT 1 FROM jobs j WHERE j.id = ?1 AND j.lock_key = 'service:' || m.to_service_id))
 		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || m.to_service_id AND j.state IN ('queued', 'running'))`, job)
@@ -212,11 +271,12 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 		to     sql.NullInt64
 		ref    string
 		server string
+		gone   bool
 	}
 	var all []cut
 	for rows.Next() {
 		var c cut
-		if err := rows.Scan(&c.id, &c.to, &c.ref, &c.server); err != nil {
+		if err := rows.Scan(&c.id, &c.to, &c.ref, &c.server, &c.gone); err != nil {
 			rows.Close()
 			return err
 		}
@@ -249,7 +309,7 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 			errs = errors.Join(errs, err)
 			continue
 		}
-		if !failed || !c.to.Valid {
+		if !failed || !c.to.Valid || c.gone {
 			continue
 		}
 		// A server that cannot be asked now is asked when it is synced (RetryMoveCleanup).
@@ -257,7 +317,45 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 			errs = errors.Join(errs, removeLeft(ctx, del, leftApp{move: c.id, service: c.to.Int64, ref: c.ref}))
 		}
 	}
-	return errors.Join(errs, ForgetRevokedMoves(ctx, db, now))
+	var logs string
+	if l, ok := del.(interface{ Logs() string }); ok {
+		logs = l.Logs()
+	}
+	return errors.Join(errs, ForgetRevokedMoves(ctx, db, logs, now))
+}
+
+// SettleLostMoves settles the moves whose job is over and whose end was not written, and
+// answers the apps to resync. It runs when a server is synced, this one or an enrolled one.
+func SettleLostMoves(ctx context.Context, db *store.Store, del MoveDeleter, now time.Time) ([]MovedApp, error) {
+	rows, err := db.R.QueryContext(ctx, `SELECT m.job_id FROM app_moves m WHERE m.state IN ('preparing', 'running', 'returning') AND m.job_id IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = m.job_id AND j.state IN ('queued', 'running'))`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var lost []int64
+	for rows.Next() {
+		var job int64
+		if err := rows.Scan(&job); err != nil {
+			return nil, err
+		}
+		lost = append(lost, job)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	var apps []MovedApp
+	var errs error
+	for _, job := range lost {
+		if err := SettleMoves(ctx, db, del, job, now); err != nil {
+			errs = errors.Join(errs, err)
+			continue
+		}
+		a, err := MoveAppsOfJob(ctx, db, job)
+		errs = errors.Join(errs, err)
+		apps = append(apps, a...)
+	}
+	return apps, errs
 }
 
 // registerMoveActions adds moves.plan, list, move and go_back. Cancel is deploys.cancel on the

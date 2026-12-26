@@ -1415,3 +1415,65 @@ func TestEnqueueDeleteValidates(t *testing.T) {
 		}
 	}
 }
+
+// A cancel that ends a queued job calls the done hook for it, on each of the four paths: no
+// worker ever will, and what waits for the job's end would wait until a restart.
+func TestCancelOfAQueuedJobCallsTheDoneHook(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	var mu sync.Mutex
+	got := map[int64]int{}
+	s, _ := start(t, e, func(context.Context, Job) error { return nil }, func(c *Config) {
+		c.OnDone = func(j Job) {
+			mu.Lock()
+			defer mu.Unlock()
+			if j.State == StateCancelled {
+				got[j.ID]++
+			}
+		}
+	})
+	// The gate stays shut, so every job stays queued.
+	queue := func(k string) int64 {
+		n := job(k)
+		n.Actor.ID = "7"
+		id, err := s.Enqueue(ctx, n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	want := []int64{queue("service:1")}
+	if err := s.Cancel(ctx, want[0], "asked"); err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, queue("service:2"))
+	if _, err := s.CancelDeploy(ctx, want[1], "asked", nil); err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, queue("service:3"))
+	if n, err := s.CancelSessionJobs(ctx, []string{"sess1"}, "revoked"); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	for _, person := range []bool{false, true} {
+		want = append(want, queue("service:4"))
+		var after func()
+		if err := e.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+			if person {
+				after, err = s.CancelPersonJobsTx(ctx, tx, 7, false, "removed")
+			} else {
+				after, err = s.CancelSessionJobsTx(ctx, tx, []string{"sess1"}, "revoked")
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		after()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, id := range want {
+		if got[id] != 1 {
+			t.Error("job", id, "was told", got[id], "times")
+		}
+	}
+}

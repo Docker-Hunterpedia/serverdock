@@ -13,11 +13,13 @@ import (
 
 // CheckMoveCleanup refuses (actions.ErrDenied) unless service is the new app of the move, the
 // move failed, and not because a restore ended it: then the new app may hold the only current
-// data.
+// data. And unless its server still is the machine it was made on: asking another one would
+// say "already gone" of data that stays.
 func CheckMoveCleanup(ctx context.Context, q RowQuerier, service, move int64) error {
 	var ok bool
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE id = ? AND mode IN ('move', 'copy') AND to_service_id = ?
-		AND state = 'failed' AND reason_code IS NOT 'restored')`, move, service).Scan(&ok); err != nil {
+		AND state = 'failed' AND reason_code IS NOT 'restored'
+		AND NOT EXISTS (SELECT 1 FROM servers s WHERE s.name = app_moves.to_server AND s.instance_id <> app_moves.to_instance))`, move, service).Scan(&ok); err != nil {
 		return err
 	}
 	if !ok {
