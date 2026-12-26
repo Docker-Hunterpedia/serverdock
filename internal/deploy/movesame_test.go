@@ -657,3 +657,47 @@ func TestHoldNewLeavesWhatRuns(t *testing.T) {
 		t.Fatal("still held")
 	}
 }
+
+// A queued move, and a queued way back, that are cancelled end at once (not at the next
+// start): the move fails, the way back leaves the app where it was.
+func TestCancelledQueuedMoveEnds(t *testing.T) {
+	m := newMoveRig(t)
+	m.stop()
+	m.onDone = func(j jobs.Job) {
+		if err := SettleMoves(context.Background(), m.st, m.sched, j.ID, time.Now()); err != nil {
+			t.Error(err)
+		}
+	}
+	m.start(true)
+	// The actions keep the scheduler they were wired with; it queues in the same store.
+	state := func() (state string) {
+		if err := m.st.R.QueryRow(`SELECT state FROM app_moves ORDER BY id DESC LIMIT 1`).Scan(&state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	res, err := m.move()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.sched.Cancel(context.Background(), res.(MoveOut).Job, "asked"); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); got != "failed" || mayRunMove(context.Background(), m.st.R, m.old, 0) != nil {
+		t.Fatal(got)
+	}
+	// The way back.
+	mustExec(t, m.st, `DELETE FROM services WHERE id = (SELECT to_service_id FROM app_moves)`)
+	mustExec(t, m.st, `DELETE FROM projects WHERE name = 'p-2'`)
+	newID := m.switched(t)
+	back, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.sched.Cancel(context.Background(), back.Job, "asked"); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); got != "switched" || mayRunMove(context.Background(), m.st.R, newID, 0) != nil {
+		t.Fatal(got)
+	}
+}
