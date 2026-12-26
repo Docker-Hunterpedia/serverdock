@@ -86,6 +86,21 @@ func (d *svcDeps) queueRun(ctx context.Context, c actions.Call, in MoveIn) (Move
 		if len(again.Blocks) > 0 {
 			return actions.Conflict("%s", again.Blocks[0])
 		}
+		// The servers had nothing against it, asked above: so this is the plan as it is now.
+		again.Ready = true
+		now := movePlanHash(again, s, in.KeepName)
+		if s.mode == modeCopy {
+			if err := d.copyContents(ctx, tx, &again, s); err != nil {
+				return err
+			}
+			if len(again.Blocks) > 0 {
+				return actions.Conflict("%s", again.Blocks[0])
+			}
+			now = copyPlanHash(again, s)
+		}
+		if in.Plan != now {
+			return errPlanChanged()
+		}
 		for _, t := range again.Ticks {
 			accepted := false
 			for _, k := range in.Accept {

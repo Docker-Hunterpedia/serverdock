@@ -84,8 +84,40 @@ func (m *moveRig) plan(t *testing.T) MovePlanOut {
 }
 
 // move is moves.move as an admin with a fresh code and the typed name.
+// plannedOn, and planned, add to in the plan value that reading the plan now would give.
+func (m *moveRig) planned(plan, in string) string { return plannedOn(m.t, m.reg, plan, in) }
+
+func plannedOn(t *testing.T, reg *actions.Registry, plan, in string) string {
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(in), &fields); err != nil {
+		t.Fatal(err)
+	}
+	ask := map[string]any{"service": fields["service"]}
+	if plan == "moves.plan" {
+		ask = fields
+	}
+	raw, err := json.Marshal(ask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := reg.Invoke(context.Background(), adminActor(), plan, raw, actions.Options{})
+	if err != nil {
+		return in // the action refuses it with its own words
+	}
+	switch out := res.Out.(type) {
+	case MovePlanOut:
+		fields["plan"] = out.Plan
+	case GoBackPlanOut:
+		fields["plan"] = out.Plan
+	}
+	if raw, err = json.Marshal(fields); err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func (m *moveRig) move() (any, error) {
-	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"})
+	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"})
 	return res.Out, err
 }
 
@@ -542,7 +574,7 @@ func TestQueuedMoveEndsWithItsRevokedSession(t *testing.T) {
 			mustExec(t, m.st, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, ip_key, user_agent)
 				VALUES (x'01', 'sess-m', 1, 1, 1, 9, 9, 9, 'ip', 'ua')`)
 			sess := actions.UserSessionActor("1", "sess-m", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
-			if _, err := m.reg.Invoke(context.Background(), sess, "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"}); err != nil {
+			if _, err := m.reg.Invoke(context.Background(), sess, "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"}); err != nil {
 				t.Fatal(err)
 			}
 			if err := revoke(m); err != nil {
@@ -655,7 +687,7 @@ func TestMoveStopsWhenLessThanHalfArrives(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			m := newMoveRig(t)
 			m.ops.volSizes[0].Size = c.size
-			res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"`+c.accept+`}`), actions.Options{Confirm: "p/web"})
+			res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"`+c.accept+`}`)), actions.Options{Confirm: "p/web"})
 			if err != nil {
 				t.Fatal(err)
 			}

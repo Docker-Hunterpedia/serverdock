@@ -15,7 +15,23 @@ import (
 )
 
 // copyIt is moves.copy as a signed-in admin, with the tick unless in says otherwise.
+// copyPlan is the plan value that moves.plan answers for in; empty when it refuses.
+func (m *moveRig) copyPlan(in CopyIn) string {
+	raw, err := json.Marshal(in.move())
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.plan", raw, actions.Options{})
+	if err != nil {
+		return ""
+	}
+	return res.Out.(MovePlanOut).Plan
+}
+
 func (m *moveRig) copyIt(who actions.Actor, in CopyIn) (MoveOut, error) {
+	if in.Plan == "" {
+		in.Plan = m.copyPlan(in)
+	}
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return MoveOut{}, err
@@ -440,7 +456,7 @@ func TestCopyTargetAndLimit(t *testing.T) {
 	if _, err := m.copyIt(adminActor(), CopyIn{Service: "old/web", Server: "web2", Project: "q", Accept: theCopy.Accept}); err == nil || !strings.Contains(err.Error(), "100") {
 		t.Fatal("copied past the limit", err)
 	}
-	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"old/web","server":"web2","project":"q"}`), actions.Options{Confirm: "old/web"}); err != nil {
+	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"old/web","server":"web2","project":"q"}`)), actions.Options{Confirm: "old/web"}); err != nil {
 		t.Fatal("a move stands one over the limit", err)
 	}
 }
@@ -548,5 +564,37 @@ func TestCopyJobPausesTheImageCleanup(t *testing.T) {
 		if busy, err := busyJobs(ctx, m.st.R); err != nil || busy != 1 {
 			t.Fatal(state, "the clean-up does not wait", busy, err)
 		}
+	}
+}
+
+// What was read is what is copied: another choice for the secrets, another project, or other
+// names that go along or stay make it another plan.
+func TestCopyPlanChanged(t *testing.T) {
+	m := newMoveRig(t)
+	refused := func(what string, in CopyIn) {
+		t.Helper()
+		if _, err := m.copyIt(adminActor(), in); err == nil || !strings.Contains(err.Error(), "plan has changed") {
+			t.Error(what, err)
+		}
+	}
+	read := theCopy
+	read.Plan = m.copyPlan(theCopy)
+	if read.Plan == "" || read.Plan != m.copyPlan(theCopy) {
+		t.Fatal("no stable plan")
+	}
+	other := read
+	other.Secrets = "names"
+	refused("other secrets", other)
+	other = read
+	other.Project = "elsewhere"
+	refused("another project", other)
+	if _, err := m.invoke(adminActor(), "services.files_set", map[string]any{"service": "p/web", "base_version": 0,
+		"files": []map[string]any{{"path": "/etc/key", "content": "k", "secret": true}}}); err != nil {
+		t.Fatal(err)
+	}
+	refused("a new secret file", read)
+	read.Plan = m.copyPlan(theCopy)
+	if _, err := m.copyIt(adminActor(), read); err != nil {
+		t.Fatal(err)
 	}
 }

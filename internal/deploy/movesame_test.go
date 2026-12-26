@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
@@ -160,7 +161,7 @@ func TestRunningMoveAsksAgain(t *testing.T) {
 		SELECT project_id, 'api', image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, 'x', 'x' FROM services WHERE id = ?`
 	start := func(t *testing.T) (*moveRig, openMove) {
 		m := newMoveRig(t)
-		res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2","keep_name":true}`), actions.Options{Confirm: "p/web"})
+		res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2","keep_name":true}`)), actions.Options{Confirm: "p/web"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -328,7 +329,7 @@ func TestMoveMakesTheContainerAfterTheCopy(t *testing.T) {
 // which app is in the way. A queued job of another app is no reason at all.
 func TestGoBackWithoutTheNames(t *testing.T) {
 	m := newMoveRig(t)
-	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2","keep_name":true}`), actions.Options{Confirm: "p/web"})
+	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2","keep_name":true}`)), actions.Options{Confirm: "p/web"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +359,7 @@ func TestGoBackWithoutTheNames(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 	back := func(accept string) (GoBackOut, error) {
-		res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.go_back", []byte(`{"service":"p/web"`+accept+`}`), actions.Options{Confirm: "p/web"})
+		res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.go_back", []byte(m.planned("moves.back_plan", `{"service":"p/web"`+accept+`}`)), actions.Options{Confirm: "p/web"})
 		if err != nil {
 			return GoBackOut{}, err
 		}
@@ -379,5 +380,71 @@ func TestGoBackWithoutTheNames(t *testing.T) {
 	if err := m.st.R.QueryRow(`SELECT a.state, p.name, a.reason FROM app_moves a JOIN services s ON s.id = a.from_service_id JOIN projects p ON p.id = s.project_id`).
 		Scan(&state, &old, &reason); err != nil || state != "returned" || old != "p-2" || reason != "p-2 kept its name, as was chosen" {
 		t.Fatal(state, old, reason, err)
+	}
+}
+
+// The plan that was read is the one that is acted on: the same ticks with another text behind
+// them, or another project, are another plan.
+func TestMoveAndGoBackRefuseAPlanThatChanged(t *testing.T) {
+	m := newMoveRig(t)
+	start := func(in string) error {
+		_, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(in), actions.Options{Confirm: "p/web"})
+		return err
+	}
+	read := m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)
+	// Somebody takes the project's name: the move would now be into another one.
+	mustExec(t, m.st, `INSERT INTO projects(name, created_at) VALUES ('p-2', 'x')`)
+	for _, in := range []string{read, `{"service":"p/web","server":"web2"}`} {
+		var said *actions.UserError
+		if err := start(in); !errors.As(err, &said) || said.Code != codePlanChanged || said.Msg != "The plan has changed: read it again" {
+			t.Fatal(in, err)
+		}
+	}
+	if err := start(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	b := newMoveRig(t)
+	newID := b.switched(t)
+	mustExec(t, b.st, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (?, 'guest', 'h', 1, 1)`, newID)
+	in := b.planned("moves.back_plan", `{"service":"p-2/web","accept":["changed","server_away"]}`)
+	mustExec(t, b.st, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (?, 'second', 'h', 1, 1)`, newID)
+	_, err := b.reg.Invoke(context.Background(), adminActor(), "moves.go_back", []byte(in), actions.Options{Confirm: "p-2/web"})
+	var said *actions.UserError
+	if !errors.As(err, &said) || said.Code != codePlanChanged {
+		t.Fatal(err)
+	}
+}
+
+// A moved app and what a failed move left say which move that was about.
+func TestServiceSaysItsMove(t *testing.T) {
+	m := newMoveRig(t)
+	get := func(ref string) int64 {
+		t.Helper()
+		res, err := m.invoke(adminActor(), "services.get", map[string]any{"service": ref})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.(ServiceOut).MoveID
+	}
+	if get("p/web") != 0 {
+		t.Fatal("not moved")
+	}
+	m.switched(t)
+	var id int64
+	if err := m.st.R.QueryRow(`SELECT id FROM app_moves`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if get("p/web") != id || get("p-2/web") != 0 {
+		t.Fatal(get("p/web"), get("p-2/web"))
+	}
+	for _, c := range []struct {
+		set      string
+		old, new int64
+	}{{`state = 'failed'`, 0, id}, {`state = 'failed', reason_code = 'restored'`, id, id}} {
+		mustExec(t, m.st, `UPDATE app_moves SET `+c.set)
+		if get("p/web") != c.old || get("p-2/web") != c.new {
+			t.Fatal(c.set, get("p/web"), get("p-2/web"))
+		}
 	}
 }

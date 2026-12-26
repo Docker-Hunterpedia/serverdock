@@ -21,6 +21,8 @@ type builtRig struct {
 	old int64
 }
 
+func (m *builtRig) planned(plan, in string) string { return plannedOn(m.t, m.reg, plan, in) }
+
 const builtCommit = "cccccccccccccccccccccccccccccccccccccccc"
 
 func newBuiltRig(t *testing.T, set ...func(map[string]agent.Handler)) *builtRig {
@@ -65,7 +67,7 @@ func (m *builtRig) plan(t *testing.T) MovePlanOut {
 // move is moves.move; it answers the move's build job.
 func (m *builtRig) move(t *testing.T) (MoveOut, int64) {
 	t.Helper()
-	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"})
+	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +216,7 @@ func TestMovePlanOfABuiltAppRefusals(t *testing.T) {
 			if p.Ready || !strings.Contains(strings.Join(p.Blocks, "; "), c.want) {
 				t.Fatalf("%q", p.Blocks)
 			}
-			if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"}); err == nil {
+			if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"}); err == nil {
 				t.Error("moved all the same")
 			}
 			var n int
@@ -301,7 +303,7 @@ func TestMoveBuildOutlivesASignOut(t *testing.T) {
 			m := newBuiltRig(t)
 			m.fb.send = true
 			sess := seedSession(t, m.svcRig, "sess-m")
-			res, err := m.reg.Invoke(context.Background(), sess, "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"})
+			res, err := m.reg.Invoke(context.Background(), sess, "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -348,10 +350,10 @@ func TestMoveNamesAChangedSource(t *testing.T) {
 	if len(p.Ticks) != 1 || p.Ticks[0].Key != tickSource || !strings.Contains(p.Ticks[0].Text, "other/thing") || !strings.Contains(p.Ticks[0].Text, "Dockerfile.dev") || strings.Contains(p.Ticks[0].Text, "folder") {
 		t.Fatalf("%+v", p.Ticks)
 	}
-	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"}); err == nil || !strings.Contains(err.Error(), tickSource) {
+	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"}); err == nil || !strings.Contains(err.Error(), tickSource) {
 		t.Fatal("moved without the tick", err)
 	}
-	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2","accept":["source_changed"]}`), actions.Options{Confirm: "p/web"}); err != nil {
+	if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2","accept":["source_changed"]}`)), actions.Options{Confirm: "p/web"}); err != nil {
 		t.Fatal(err)
 	}
 }

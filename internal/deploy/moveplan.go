@@ -55,6 +55,7 @@ type MoveIn struct {
 	Project string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
 	MaxMin  int      `json:"max_down_min,omitempty" doc:"give up and go on as before after this many minutes of outage (1 to 360, default 30)"`
 	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
+	Plan    string   `json:"plan,omitempty" doc:"moves.move: the plan value of the moves.plan answer that was read"`
 	// KeepName swaps the two projects' names in the commit (the last app of its project only).
 	KeepName bool `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
 	// Mode is what moves.plan is asked about; moves.move and moves.copy are one each.
@@ -76,10 +77,11 @@ type CopyIn struct {
 	Project string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
 	Secrets string   `json:"secrets,omitempty" enum:"copy,names" doc:"copy (the default) takes the secret variables and files, names leaves them out"`
 	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
+	Plan    string   `json:"plan,omitempty" doc:"the plan value of the moves.plan answer (mode copy) that was read"`
 }
 
 func (in CopyIn) move() MoveIn {
-	return MoveIn{Service: in.Service, Server: in.Server, Project: in.Project, Secrets: in.Secrets, Accept: in.Accept, Mode: modeCopy}
+	return MoveIn{Service: in.Service, Server: in.Server, Project: in.Project, Secrets: in.Secrets, Accept: in.Accept, Plan: in.Plan, Mode: modeCopy}
 }
 
 // Validate implements actions.Validator.
@@ -100,6 +102,9 @@ func (in MoveIn) Validate() error {
 	}
 	if in.MaxMin < 0 || in.MaxMin > 360 {
 		return errors.New("max_down_min must be 1 to 360")
+	}
+	if len(in.Plan) > 64 {
+		return errors.New("plan is the value that moves.plan answered")
 	}
 	if len(in.Accept) > 8 {
 		return errors.New("too many ticks")
@@ -157,6 +162,7 @@ type MovePlanOut struct {
 	Image       string           `json:"image" doc:"how the new server gets the image"`
 	Outage      string           `json:"outage"`
 	Stays       []string         `json:"stays" doc:"what stays behind"`
+	Plan        string           `json:"plan" doc:"give it to moves.move or moves.copy: it is refused with plan_changed when the plan is another one by then"`
 }
 
 // moveSubject is what a plan found, for moves.move.
@@ -464,12 +470,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 
 // copyContents names, never with a value, the secrets of the app that go to the other server
 // and those that stay. It reads as the copy will, and writes nothing.
-func (d *svcDeps) copyContents(ctx context.Context, out *MovePlanOut, s moveSubject) error {
-	tx, err := d.DB.R.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
+func (d *svcDeps) copyContents(ctx context.Context, tx *sql.Tx, out *MovePlanOut, s moveSubject) error {
 	sources, swaps, err := d.cloneSources(ctx, tx, s.projectID, s.project)
 	if err != nil {
 		var ue *actions.UserError
@@ -806,11 +807,22 @@ func (d *svcDeps) planMove(ctx context.Context, _ actions.Call, in MoveIn) (Move
 	if err != nil {
 		return out, err
 	}
-	if s.mode == modeCopy {
-		if err := d.copyContents(ctx, &out, s); err != nil {
-			return out, err
-		}
+	if s.mode != modeCopy {
+		d.judgeServers(ctx, &out, s)
+		out.Plan = movePlanHash(out, s, in.KeepName)
+		return out, nil
 	}
+	tx, err := d.DB.R.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return out, err
+	}
+	err = d.copyContents(ctx, tx, &out, s)
+	_ = tx.Rollback()
+	if err != nil {
+		return out, err
+	}
+	// Before the servers are asked: moves.copy compares what it can read again itself.
+	out.Plan = copyPlanHash(out, s)
 	d.judgeServers(ctx, &out, s)
 	return out, nil
 }

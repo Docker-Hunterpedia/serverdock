@@ -239,6 +239,7 @@ type ServiceOut struct {
 	// --forget-app-secrets); deploying is refused until they are saved again.
 	EnvLost      bool   `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
 	RestoreHeld  bool   `json:"restore_held,omitempty" doc:"ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand"`
+	MoveID       int64  `json:"move_id,omitempty" doc:"set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list"`
 	MoveLeft     string `json:"move_left,omitempty" doc:"set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again"`
 	PushMissedAt string `json:"push_missed_at,omitempty" doc:"when a push arrived that was not deployed because the app was being moved; gone after the next deploy of this app"`
 	// DatabaseOpen stands beside NeedsAttention, not in it.
@@ -895,7 +896,9 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	(SELECT json_extract(m.choices_json, '$.push_missed_at') FROM app_moves m WHERE (m.from_service_id = s.id OR m.to_service_id = s.id) AND m.mode = 'move'
 		AND json_extract(m.choices_json, '$.push_missed_at') IS NOT NULL
 		AND NOT EXISTS (SELECT 1 FROM deploys x WHERE x.service_id = s.id AND x.id IS NOT m.deploy_id AND x.created_at > json_extract(m.choices_json, '$.push_missed_at'))
-		ORDER BY m.id DESC LIMIT 1)`
+		ORDER BY m.id DESC LIMIT 1),
+	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state = 'switched' AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
+		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1)`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -960,6 +963,8 @@ type svcRow struct {
 	// leftOn is set for the new app of a failed move: its server, "" is this one.
 	leftOn     sql.NullString
 	pushMissed sql.NullString
+	// moveID is the move that says why the app is moved, left behind or restored.
+	moveID sql.NullInt64
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -979,7 +984,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database,
-		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.pushMissed)
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.pushMissed, &r.moveID)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	if r.database { // plan 0042: the older ones too
 		r.timeoutS = max(r.timeoutS, databaseHealthTimeoutS)
@@ -1111,6 +1116,7 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	o.EnvLost, o.FilesLost, o.Database = r.envLost, r.filesLost, r.database
 	o.RestoreHeld = r.restoreHeld
 	o.PushMissedAt = r.pushMissed.String
+	o.MoveID = r.moveID.Int64
 	if r.leftOn.Valid {
 		o.MoveLeft = "from a move that failed, will be removed"
 		if r.leftOn.String != "" {
