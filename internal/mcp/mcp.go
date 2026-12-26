@@ -94,9 +94,9 @@ type Config struct {
 	Changes Changes
 	// Logs reads logs for the tokens made for it; nil: none can.
 	Logs Logs
-	// LogCalls are the times of the log calls the audit holds since a time, at most limit
+	// LogCalls are the log calls the audit holds since a time, at most limit
 	// (audit.Logger.Recent). Without it the log tools read nothing.
-	LogCalls func(ctx context.Context, since time.Time, limit int, actions ...string) ([]time.Time, error)
+	LogCalls func(ctx context.Context, since time.Time, limit int, actions ...string) ([]audit.Call, error)
 }
 
 // Server answers MCP requests for one already-authenticated read token.

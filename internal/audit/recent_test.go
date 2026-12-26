@@ -28,7 +28,7 @@ func TestRecentCountsEachCallOnceAndOnlySinceThen(t *testing.T) {
 	now = day.Add(-time.Hour)
 	add("a.read", PhaseDenied, 0)
 	got, err := l.Recent(t.Context(), day.Add(-24*time.Hour), 10, "a.read")
-	if err != nil || len(got) != 2 || !got[0].Equal(day.Add(-time.Hour)) || !got[1].Equal(day.Add(-2*time.Hour)) {
+	if err != nil || len(got) != 2 || !got[0].At.Equal(day.Add(-time.Hour)) || !got[1].At.Equal(day.Add(-2*time.Hour)) || got[0].ActorID != "token:1" {
 		t.Fatal(got, err)
 	}
 	if got, err = l.Recent(t.Context(), day.Add(-24*time.Hour), 1, "a.read"); err != nil || len(got) != 1 {

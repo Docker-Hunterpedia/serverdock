@@ -206,7 +206,7 @@ func (s *Server) callLogs(w http.ResponseWriter, r *http.Request, id json.RawMes
 		return
 	}
 	// Refused here, a call writes no row: that is what bounds the audit log.
-	switch free, err := s.takeDay(r.Context()); {
+	switch free, own, err := s.takeDay(r.Context(), key); {
 	case err != nil:
 		s.cfg.Log.Error("the log calls of the last day could not be counted", "err", err.Error())
 		w.Header().Set("Retry-After", "2")
@@ -214,7 +214,11 @@ func (s *Server) callLogs(w http.ResponseWriter, r *http.Request, id json.RawMes
 		return
 	case !free.IsZero():
 		w.Header().Set("Retry-After", strconv.FormatInt(max(int64(time.Until(free)/time.Second), 1), 10))
-		rpcFail(w, http.StatusTooManyRequests, id, codeRateLimited, fmt.Sprintf("this server allows %d log calls in 24 hours, over all tokens, and that many were made. The next one is free at %s", s.day.limit, free.UTC().Format(time.RFC3339)))
+		why := fmt.Sprintf("this server allows %d log calls in 24 hours, over all tokens, and that many were made", s.day.limit)
+		if own {
+			why = fmt.Sprintf("one token may make %d log calls in 24 hours, half of the %d for all tokens together, and this one made that many", s.day.limit/2, s.day.limit)
+		}
+		rpcFail(w, http.StatusTooManyRequests, id, codeRateLimited, why+". The next one is free at "+free.UTC().Format(time.RFC3339))
 		return
 	}
 	reqID := newID()
@@ -240,9 +244,14 @@ func (s *Server) callLogs(w http.ResponseWriter, r *http.Request, id json.RawMes
 	}
 	entry := audit.Entry{ActorKind: string(actions.KindMCP), ActorID: key, Action: logActions[name], Target: s.rd.Text(c.target), Risk: "read", ArgsJSON: s.rd.Text(string(recorded)), RequestID: reqID}
 	lines := 0
+	var full error // what the client is told where the audit row gets a short text
 	out, err := audit.Execute(r.Context(), linesInOutcome{s.cfg.Audit, c.args, &lines}, s.cfg.Log, redact.New(), entry, func(ctx context.Context) (deploy.AILogs, error) {
 		got, err := c.read(ctx)
 		lines = len(got.Lines)
+		if errors.Is(err, actions.ErrNotFound) {
+			// The text names the apps without a request log: too long for every row.
+			full, err = err, errors.New("not found")
+		}
 		return got, err
 	})
 	switch {
@@ -251,6 +260,9 @@ func (s *Server) callLogs(w http.ResponseWriter, r *http.Request, id json.RawMes
 		rpcFail(w, http.StatusServiceUnavailable, id, codeAudit, "the audit log is not writable, so nothing was read; try again")
 		return
 	case err != nil && !errors.Is(err, audit.ErrAuditOutcome):
+		if full != nil {
+			err = full
+		}
 		writeRPC(w, http.StatusOK, response{JSONRPC: "2.0", ID: id, Result: toolError(s.errText(err, reqID))})
 		return
 	case err != nil:
