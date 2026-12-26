@@ -6,6 +6,7 @@
 	import { page } from '$app/state';
 	import { ApiError, Cancelled, actionCall, runAction, setStepUpHandler, withStepUp, type ActionInput, type ActionName } from '../../../../../../lib/api';
 	import Card from '../../../../../../lib/Card.svelte';
+	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import ExplorerCell from '../../../../../../lib/ExplorerCell.svelte';
 	import Field from '../../../../../../lib/Field.svelte';
 	import NeedsAdmin from '../../../../../../lib/NeedsAdmin.svelte';
@@ -25,6 +26,7 @@
 	let note = $state('');
 	let busy = $state(false);
 	let stepUp: StepUpDialog | undefined = $state();
+	let confirm: ConfirmDialog | undefined = $state();
 	let stateHeading: HTMLElement | undefined = $state();
 
 	let table: Table | undefined = $state();
@@ -46,7 +48,7 @@
 		ctrl?.abort();
 		setStepUpHandler(undefined);
 	});
-	onMount(() => setStepUpHandler(() => stepUp!.ask(`to read the data of ${ref}`, 'Show')));
+	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
 	$effect(() => {
 		void ref;
 		untrack(() => {
@@ -72,17 +74,18 @@
 	};
 
 	/** Runs one request at a time: a newer one ends the older. Returns undefined when nothing is to be shown of it. */
-	async function ask<T, N extends ActionName = ActionName>(action: N, input: ActionInput<N>): Promise<T | undefined> {
+	/** `why` and `verb` are what the code's dialog says it is for. */
+	async function ask<T, N extends ActionName = ActionName>(action: N, input: ActionInput<N>, why = '', verb = 'Confirm'): Promise<T | undefined> {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		failed = '';
 		busy = true;
 		try {
-			const out = await withStepUp(() => runAction<T>(...actionCall(action, input, c.signal)));
+			const out = await withStepUp(() => runAction<T>(...actionCall(action, input, c.signal)), why, verb);
 			return c === ctrl ? out : undefined;
 		} catch (e) {
 			if (c !== ctrl || c.signal.aborted) return;
-			if (e instanceof Cancelled) say('Cancelled. Nothing more was read.');
+			if (e instanceof Cancelled) say('Cancelled. Nothing was done.');
 			else {
 				failed = e instanceof ApiError ? e.message : 'It could not be read.';
 				say(failed);
@@ -99,7 +102,26 @@
 	}
 
 	async function turn(on: boolean) {
-		const out = await ask<{ note?: string }, 'explorer.enable' | 'explorer.disable'>(on ? 'explorer.enable' : 'explorer.disable', { service: ref });
+		const of = `the data explorer of ${ref}`;
+		if (
+			!on &&
+			!(await confirm!.ask({
+				title: `Turn off ${of}?`,
+				lines: [
+					'The account serverdock_reader is removed from this database. Your tables and data stay.',
+					...(view?.engine === 'postgres' ? ["What somebody gave that account goes to the database's main user."] : [])
+				],
+				confirm: 'Turn off and remove the account',
+				danger: true
+			}))
+		)
+			return;
+		const out = await ask<{ note?: string }, 'explorer.enable' | 'explorer.disable'>(
+			on ? 'explorer.enable' : 'explorer.disable',
+			{ service: ref },
+			on ? `to turn on ${of}, which adds an account to the database` : `to turn off ${of} and remove its account`,
+			on ? 'Turn on' : 'Turn off'
+		);
 		if (!out) return;
 		forget();
 		note = out.note ?? '';
@@ -114,7 +136,7 @@
 		if (t !== table) rows = undefined;
 		table = t;
 		say('Reading rows…');
-		const out = await ask<Rows, 'explorer.rows'>('explorer.rows', { service: ref, schema: t.schema, table: t.name, offset });
+		const out = await ask<Rows, 'explorer.rows'>('explorer.rows', { service: ref, schema: t.schema, table: t.name, offset }, `to show rows of ${full(t)} in ${ref}`, 'Show rows');
 		if (!out) return;
 		if (out.account_missing) return void (await load());
 		rows = out;
@@ -132,7 +154,7 @@
 			searched = false;
 		}
 		say('Reading keys…');
-		const out = await ask<Keys, 'explorer.keys'>('explorer.keys', { service: ref, pattern: asked, cursor: more ? cursor : '' });
+		const out = await ask<Keys, 'explorer.keys'>('explorer.keys', { service: ref, pattern: asked, cursor: more ? cursor : '' }, `to list keys of ${ref}`, 'Show keys');
 		if (!out) return;
 		if (out.account_missing) return void (await load());
 		keys = more ? [...keys, ...out.keys] : out.keys;
@@ -146,7 +168,7 @@
 		key = k;
 		value = undefined;
 		say('Reading the key…');
-		const out = await ask<KeyOut, 'explorer.key'>('explorer.key', { service: ref, key: k.id ?? '' });
+		const out = await ask<KeyOut, 'explorer.key'>('explorer.key', { service: ref, key: k.id ?? '' }, `to show a key of ${ref}`, 'Show key');
 		if (!out) return;
 		if (out.account_missing) return void (await load());
 		value = out.value;
@@ -306,6 +328,7 @@
 	{/if}
 {/if}
 
+<ConfirmDialog bind:this={confirm} />
 <StepUpDialog bind:this={stepUp} />
 
 <style>

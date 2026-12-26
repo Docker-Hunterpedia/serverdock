@@ -126,14 +126,41 @@ test('a fresh code asked again keeps the place', async ({ page, server, admin })
 	await page.getByRole('button', { name: 'Next rows' }).click();
 	await expect(dialog).toBeVisible();
 	await page.keyboard.press('Escape');
-	await expect(announced(page)).toHaveText('Cancelled. Nothing more was read.');
+	await expect(announced(page)).toHaveText('Cancelled. Nothing was done.');
 	await expect(region.locator('caption')).toContainText('Rows 1 to 50');
 
 	await page.getByRole('button', { name: 'Next rows' }).click();
+	await expect(dialog).toContainText('to show rows of public.wide in shop/db');
 	await dialog.getByLabel('Code from your authenticator').fill('123456');
-	await dialog.getByRole('button', { name: 'Show' }).click();
+	await dialog.getByRole('button', { name: 'Show rows' }).click();
 	await expect(region.locator('caption')).toContainText('Rows 51 to 100');
 	expect(sent.map((s) => s.offset)).toEqual([0, 50, 50, 50]);
+});
+
+test('turning off says what is removed, and the code asked for says what it is for', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockAction(page, 'explorer.tables', TABLES);
+	const sent = await answers(page, 'explorer.disable', () => ({ service: 'shop/db', enabled: false }), [1]);
+	await page.route('**/api/v1/auth/reauth', (r) => r.fulfill({ contentType: 'application/json', body: '{}' }));
+	await open(page, server);
+	const off = page.getByRole('button', { name: 'Turn off and remove the account' });
+	const question = page.getByRole('dialog', { name: 'Turn off the data explorer of shop/db?' });
+
+	await off.click();
+	await expect(question).toContainText('The account serverdock_reader is removed from this database. Your tables and data stay.');
+	await expect(question.getByRole('button', { name: 'Cancel' })).toBeFocused();
+	await sound(page, 'the question before turning off');
+	await question.getByRole('button', { name: 'Cancel' }).click();
+	await expect(off).toBeFocused();
+	expect(sent).toHaveLength(0);
+
+	await off.click();
+	await question.getByRole('button', { name: 'Turn off and remove the account' }).click();
+	const code = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await expect(code).toContainText('to turn off the data explorer of shop/db and remove its account');
+	await code.getByLabel('Code from your authenticator').fill('123456');
+	await code.getByRole('button', { name: 'Turn off', exact: true }).click();
+	await expect.poll(() => sent.length).toBe(2);
 });
 
 test('redis: database 0 only, keys left out are said, a key is not put into the address', async ({ page, server, admin }) => {
