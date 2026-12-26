@@ -2,7 +2,8 @@
 // shown once is not lost on the way. The pages are moved the way Back does it, without a reload.
 import type { Page } from '@playwright/test';
 import { expect, signIn, test } from './fixtures';
-import { mockAction, seedService } from './seed';
+import { mockDomains } from './domains-helpers';
+import { mockAction, mockServiceDetail, seedService, serviceFixture } from './seed';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -37,6 +38,27 @@ test('a database page reached by a jump reads that database and sends what it sh
 	await jump(page, -2);
 	await expect(page.getByRole('heading', { level: 1 })).toContainText('shop/db');
 	await expect(keep).toHaveValue('30');
+});
+
+test("a certificate page reached by a jump between two domains reads that domain", async ({ page, server, admin }) => {
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'web', server: 'web-2', server_status: 'connected' }));
+	await mockDomains(page, [
+		{ service: 'shop/web', name: 'a.example.com', source: 'upload', state: 'secure', site_certificate: { state: 'requested', requested_at: '2026-12-20T10:00:00Z' } },
+		{ service: 'shop/web', name: 'b.example.com', source: 'automatic', state: 'secure' }
+	]);
+	await mockAction(page, 'certificates.list', { certificates: [] });
+	await signIn(page, server, admin);
+	const at = (n: string) => `/services/shop/web/domains/${n}.example.com/certificate`;
+	const waiting = page.getByText('Waiting for the signed certificate.');
+	await page.goto(`${server.baseURL}${at('a')}`);
+	await expect(waiting).toBeVisible();
+	await visit(page, '/services');
+	await visit(page, at('b'));
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('b.example.com');
+	await expect(waiting).toHaveCount(0);
+	await jump(page, -2);
+	await expect(page.getByRole('heading', { level: 1 })).toContainText('a.example.com');
+	await expect(waiting).toBeVisible();
 });
 
 test('a claim asked after a jump names and sends the project and the address that are shown', async ({ page, server, admin }) => {
