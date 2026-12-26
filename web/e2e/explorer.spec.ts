@@ -63,7 +63,7 @@ test('off: what turning it on adds, and an old account that could only be shut',
 	await expect(page.locator('main')).toContainText('serverdock_reader');
 	await expect(page.locator('main')).toContainText(PROMISE);
 	await expect(page.getByTestId('old-account')).toHaveText(
-		'The old read-only account could not be removed; it cannot sign in. Switch the explorer off and on to try again.'
+		'The old read-only account was not removed, because it owns something or has rights in a database that takes no connections. It cannot sign in. Turning the explorer on names what it owns.'
 	);
 	await expect(page.getByRole('button', { name: 'Turn off and remove the account' })).toBeVisible();
 	await sound(page, 'the explorer while off');

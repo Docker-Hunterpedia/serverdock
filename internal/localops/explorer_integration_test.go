@@ -308,7 +308,7 @@ func explorerPostgres(t *testing.T, image string) {
 	pgCancel(t, r, sql)
 	pgOthersCode(t, r, sql, read)
 	pgLargeCompressed(t, r, sql, read)
-	pgHandOver(t, r, sql)
+	pgOwner(t, r, sql)
 	pgRemoval(t, r, sql)
 
 	// Disable removes it; asking then says the account is missing.
@@ -404,12 +404,23 @@ func pgOthersCode(t *testing.T, r *rig, sql func(string) string, read func(strin
 		CREATE TABLE low_rls (a int); ALTER TABLE low_rls ENABLE ROW LEVEL SECURITY;
 		CREATE TYPE low_mood AS ENUM ('a');
 		RESET ROLE;
-		CREATE TABLE typed (a public.low_mood); CREATE TABLE typed_list (a public.low_mood[]);`)
+		CREATE TABLE typed (a public.low_mood); CREATE TABLE typed_list (a public.low_mood[]);
+		CREATE TABLE secret (a text);
+		SET ROLE low;
+		CREATE FUNCTION peek(int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $f$ BEGIN IF current_user = 'serverdock_reader' THEN RAISE 'it ran as the reader'; END IF; RETURN $1; END $f$;
+		CREATE TABLE by_predicate (a int); CREATE INDEX ON by_predicate (a) WHERE a > public.peek(1);
+		CREATE TABLE by_expression (a int); CREATE INDEX ON by_expression ((a + public.peek(1)));
+		CREATE TABLE by_statistics (a int, b int); CREATE STATISTICS by_statistics_s ON (a + public.peek(1)), b FROM by_statistics;
+		CREATE TABLE by_partition (a int) PARTITION BY RANGE ((a + public.peek(1))); CREATE TABLE by_partition_1 PARTITION OF by_partition FOR VALUES FROM (0) TO (100);
+		RESET ROLE;
+		CREATE VIEW over_low AS SELECT * FROM by_predicate;
+		CREATE TABLE above (a int) PARTITION BY RANGE (a); CREATE TABLE above_1 PARTITION OF above FOR VALUES FROM (0) TO (100); ALTER TABLE above_1 OWNER TO low;`)
 	list, err := read("tables", "", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, reason := range map[string]string{"low_plain": "", "t": "", "v": "", "hidden": "", "low_view": "owner", "low_rls": "owner", "typed": "owner", "typed_list": "owner", "f": "foreign", "parts": "foreign"} {
+	for name, reason := range map[string]string{"low_plain": "owner", "t": "", "v": "", "hidden": "", "low_view": "owner", "low_rls": "owner", "typed": "owner", "typed_list": "owner",
+		"by_predicate": "owner", "by_expression": "owner", "by_statistics": "owner", "by_partition": "owner", "over_low": "owner", "above": "owner", "f": "foreign", "parts": "foreign"} {
 		x := tableNamed(list.Tables, name)
 		if x == nil || x.Openable != (reason == "") || x.Reason != reason {
 			t.Errorf("%s: %+v, want reason %q", name, x, reason)
@@ -428,8 +439,8 @@ func pgOthersCode(t *testing.T, r *rig, sql func(string) string, read func(strin
 // all of it to cut it. The peak of the reader's own memory is measured while it reads.
 func pgLargeCompressed(t *testing.T, r *rig, sql func(string) string, read func(string, string, string, int) (agentops.ExplorerReadResult, error)) {
 	t.Helper()
-	sql(`CREATE TABLE packed (a int PRIMARY KEY, b jsonb, c jsonb, d jsonb, e jsonb, f jsonb, g bytea);
-		INSERT INTO packed SELECT n, j, j, j, j, j, convert_to(repeat('a', 60000000), 'UTF8') FROM (SELECT pg_catalog.to_jsonb(repeat('a', 60000000)) AS j) x, generate_series(1, 2) n;`)
+	sql(`CREATE TABLE packed (a int PRIMARY KEY, b jsonb, c jsonb, d jsonb, e jsonb, f jsonb, g bytea, h text, i text);
+		INSERT INTO packed SELECT n, j, j, j, j, j, convert_to(repeat('a', 60000000), 'UTF8'), repeat('a', 85000000), repeat('b', 85000000) FROM (SELECT pg_catalog.to_jsonb(repeat('a', 60000000)) AS j) x, generate_series(1, 2) n;`)
 	// The sampler ends by itself: it is the exec's own process, and leaves nothing behind.
 	const sample = `rm -f /tmp/sd_stop; max=0; n=0
 while [ ! -e /tmp/sd_stop ] && [ $n -lt 100000 ]; do
@@ -475,55 +486,38 @@ done; echo $max`
 	sql(`DROP TABLE packed`)
 }
 
-// What the reader came to own runs with no more than its caller's rights after it is given
-// to the main user, who is a superuser.
-func pgHandOver(t *testing.T, r *rig, sql func(string) string) {
+// What the reader came to own is never given to another role: the account is shut and keeps
+// it (an index of somebody's function on a superuser's table would run as that superuser).
+func pgOwner(t *testing.T, r *rig, sql func(string) string) {
 	t.Helper()
-	as := func(db, script string) (string, bool) {
-		out, failed := r.sh(t, `printf '%s\n' "$S" | PGDATABASE="$D" psql -X -q -At -v ON_ERROR_STOP=1 -U app 2>&1`, "S=SET ROLE low; "+script, "D="+db)
-		return strings.TrimSpace(out), failed
+	sql(`SET ROLE low; CREATE FUNCTION public.lifted(int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $f$ BEGIN
+			IF (SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user) THEN ALTER ROLE low SUPERUSER; END IF; RETURN $1; END $f$; RESET ROLE;
+		CREATE TABLE owned (a int); CREATE INDEX ON owned (public.lifted(a)); GRANT INSERT ON owned TO low; ALTER TABLE owned OWNER TO serverdock_reader;
+		CREATE TABLE guarded (a int); CREATE VIEW ruled AS SELECT * FROM guarded; CREATE RULE r AS ON INSERT TO ruled DO INSTEAD NOTHING; ALTER VIEW ruled OWNER TO serverdock_reader;
+		CREATE ROLE wr; CREATE ROLE granter; GRANT wr TO granter WITH ADMIN OPTION; SET ROLE granter; GRANT wr TO serverdock_reader; RESET ROLE;
+		GRANT serverdock_reader TO low;`)
+	res, err := r.accountResult("postgres", "app", "app", "", false)
+	if err != nil || !res.Kept || !strings.Contains(res.Holds, "tables or views in app: 2") || !strings.Contains(res.Holds, "large objects in app") {
+		t.Fatalf("%+v %v", res, err)
 	}
-	in := func(db, script string) {
-		t.Helper()
-		if out, failed := r.sh(t, `printf '%s\n' "$S" | PGDATABASE="$D" psql -X -q -At -v ON_ERROR_STOP=1 -U app 2>&1`, "S="+script, "D="+db); failed {
-			t.Fatalf("%s: %s", script, out)
-		}
+	if got := sql(`SET ROLE low; INSERT INTO owned VALUES (1); RESET ROLE;
+		SELECT pg_get_userbyid(relowner) FROM pg_class WHERE relname IN ('owned', 'ruled') ORDER BY relname;
+		SELECT rolsuper::int FROM pg_roles WHERE rolname = 'low';
+		SELECT rolcanlogin::int || ' ' || (rolpassword IS NULL)::int FROM pg_authid WHERE rolname = 'serverdock_reader';
+		SELECT count(*) FROM pg_auth_members WHERE 'serverdock_reader'::regrole IN (roleid, member);`); got != "serverdock_reader\nserverdock_reader\n0\n0 1\n0" {
+		t.Errorf("after turning off: %q", got)
 	}
-	const report = `CREATE FUNCTION public."re port"(q text) RETURNS text LANGUAGE plpgsql SECURITY DEFINER AS $f$ DECLARE r text; BEGIN EXECUTE q INTO r; RETURN r; END $f$;
-		ALTER FUNCTION public."re port"(text) OWNER TO serverdock_reader;`
-	in("app", report+`
-		CREATE PROCEDURE public.proc() LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'; ALTER PROCEDURE public.proc() OWNER TO serverdock_reader;
-		CREATE TABLE guarded (a int); CREATE VIEW door AS SELECT * FROM guarded; ALTER VIEW door OWNER TO serverdock_reader; GRANT INSERT ON door TO low;`)
-	sql(`CREATE DATABASE other`)
-	in("other", report)
-	if err := r.account("postgres", "app", "app", "", false); err != nil {
-		t.Fatal(err)
-	}
-	for _, db := range []string{"app", "other"} {
-		if out, _ := as(db, `SELECT public."re port"('SELECT current_user')`); out != "low" {
-			t.Errorf("%s: the function runs as %q", db, out)
-		}
-		if out, failed := as(db, `SELECT public."re port"('SELECT pg_catalog.pg_read_file(''/etc/hostname'')')`); !failed {
-			t.Errorf("%s: a server file was read: %s", db, out)
-		}
-	}
-	if got := sql(`SELECT count(*) FROM pg_proc WHERE proname IN ('re port', 'proc') AND prosecdef`); got != "0" {
-		t.Errorf("%s routines still run with their owner's rights", got)
-	}
-	if out, failed := as("app", `INSERT INTO public.door VALUES (1)`); !failed || !strings.Contains(out, "permission denied") {
-		t.Errorf("the view writes with its owner's rights: %v %s", failed, out)
-	}
-	if got := sql(`SELECT count(*) FROM guarded`); got != "0" {
-		t.Errorf("%s rows were written", got)
-	}
-	sql(`DROP DATABASE other`)
+	// Not made again while it owns something.
+	wantOp(t, r.account("postgres", "app", "app", "", true), agent.CodeConflict, "owns something")
+	// Its tables, its view and the large objects it made itself (see pgWrites) are removed.
+	sql(`DROP OWNED BY serverdock_reader CASCADE; DROP TABLE guarded; DROP FUNCTION public.lifted(int); DROP ROLE wr; DROP ROLE granter`)
 	if err := r.account("postgres", "app", "app", "", true); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// pgRemoval gives the reader things of its own, as a person or somebody with its password
-// can, and removes it: the data stays, with the main user.
+// pgRemoval: an account that owns nothing loses its rights in every database and is removed;
+// where that cannot be, it is shut.
 func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
 	t.Helper()
 	in := func(db, script string) string {
@@ -536,44 +530,29 @@ func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
 	}
 	sql(`CREATE DATABASE "se co=nd"`)
 	sql(`CREATE DATABASE closed`)
-	give := func(db string) {
-		in(db, `CREATE TABLE given (a int); INSERT INTO given VALUES (1), (2); ALTER TABLE given OWNER TO serverdock_reader;`)
+	for _, db := range []string{"app", "se co=nd", "closed"} {
+		in(db, `CREATE TABLE granted (a int)`)
 	}
-	give("app")
-	give("se co=nd")
-	if out, failed := r.sh(t, `psql -X -q -w -v ON_ERROR_STOP=1 -U serverdock_reader -d app -c 'SET default_transaction_read_only = off' -c 'SELECT pg_catalog.lo_from_bytea(424242, decode($$00$$, $$hex$$))'`); failed {
-		t.Fatal(out)
-	}
+	grant := func(db string) { in(db, `GRANT SELECT ON granted TO serverdock_reader`) }
+	grant("app")
+	grant("se co=nd")
 	sql(`ALTER DEFAULT PRIVILEGES FOR ROLE serverdock_reader GRANT SELECT ON TABLES TO app;
 		ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO serverdock_reader;
 		GRANT CONNECT ON DATABASE closed TO serverdock_reader;`)
-	stays := func(db string) {
-		t.Helper()
-		if got := in(db, `SELECT count(*) || ' ' || (SELECT tableowner FROM pg_tables WHERE tablename = 'given') FROM public.given`); got != "2 app" {
-			t.Errorf("%s: the given table: %q", db, got)
-		}
-	}
 	roles := func() string { return sql(`SELECT count(*) FROM pg_roles WHERE rolname = 'serverdock_reader'`) }
 
-	// Switched off: large object, tables in two databases, default privileges. A time limit
-	// somebody gave the main user does not cut it.
+	// Switched off. A time limit somebody gave the main user does not cut it.
 	sql(`ALTER ROLE app SET statement_timeout = 1`)
-	if err := r.account("postgres", "app", "app", "", false); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.account("postgres", "app", "app", "", true); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.account("postgres", "app", "app", "", false); err != nil {
-		t.Fatal(err)
+	for _, enable := range []bool{false, true, false} {
+		if err := r.account("postgres", "app", "app", "", enable); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if out, failed := r.sh(t, `PGOPTIONS='-c statement_timeout=0' psql -X -q -U app -d app -c 'ALTER ROLE app RESET statement_timeout'`); failed {
 		t.Fatal(out)
 	}
-	stays("app")
-	stays("se co=nd")
-	if got := sql(`SELECT pg_get_userbyid(lomowner) FROM pg_largeobject_metadata WHERE oid = 424242`); got != "app" || roles() != "0" {
-		t.Errorf("the large object's owner %q, %s roles", got, roles())
+	if roles() != "0" {
+		t.Errorf("%s roles", roles())
 	}
 
 	// A database that takes connections and refuses, here for a held lock: not said to be
@@ -581,8 +560,7 @@ func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
 	if err := r.account("postgres", "app", "app", "", true); err != nil {
 		t.Fatal(err)
 	}
-	give2 := `CREATE TABLE held (a int); ALTER TABLE held OWNER TO serverdock_reader;`
-	in("app", give2)
+	sql(`CREATE TABLE held (a int); CREATE POLICY p ON held TO serverdock_reader USING (true)`)
 	// The holder is the exec's own process: one left behind by a shell would be taken over by
 	// the server's main process, which restarts the whole database when it ends badly.
 	holder := exec.Command("docker", "exec", "-e", "PGDATABASE=app", r.container, "psql", "-X", "-q", "-U", "app", "-c", "BEGIN", "-c", "LOCK TABLE held", "-c", "SELECT pg_sleep(600)")
@@ -605,12 +583,12 @@ func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
 	}
 	sql(`DROP TABLE held`)
 
-	// Something of it in a database that takes no connections: it is shut, not removed,
-	// and the database stays closed.
+	// Rights in a database that takes no connections: it is shut, not removed, and the
+	// database stays closed.
 	if err := r.account("postgres", "app", "app", "", true); err != nil {
 		t.Fatal(err)
 	}
-	give("closed")
+	grant("closed")
 	sql(`ALTER DATABASE closed ALLOW_CONNECTIONS false`)
 	shut := func() {
 		t.Helper()
@@ -620,7 +598,7 @@ func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
 		}
 	}
 	res, err := r.accountResult("postgres", "app", "app", "", false)
-	if err != nil || !res.Kept {
+	if err != nil || !res.Kept || res.Holds != "" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	shut()
@@ -639,11 +617,9 @@ func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
 	if out, failed := r.sh(t, pgRemoveReader, "POSTGRES_USER=app"); failed || !strings.HasSuffix(strings.TrimSpace(out), "gone") {
 		t.Fatalf("the helper: %v %s", failed, out)
 	}
-	stays("closed")
 	if roles() != "0" {
 		t.Error("the helper left the account")
 	}
-	sql(`DROP TABLE given`)
 	if err := r.account("postgres", "app", "app", "", true); err != nil {
 		t.Fatal(err)
 	}

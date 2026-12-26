@@ -195,7 +195,7 @@
 	const full = (t: Table) => (view?.engine === 'postgres' || t.schema !== page.params.name ? `${t.schema}.${t.name}` : t.name);
 	const why = (t: Table) =>
 		t.reason === 'owner'
-			? 'not opened: reading it would run code of a database role that is not a superuser, with the right to read everything'
+			? 'not opened: it, or something it reads, belongs to a database role that is not a superuser, and reading it could run that role’s code with the right to read everything'
 			: 'not opened: it reads from another server';
 	const about = (n: number) => (n < 0 ? '' : `about ${n.toLocaleString('en')} rows`);
 </script>
@@ -212,7 +212,7 @@
 	<p class="sr" role="status">{status}</p>
 
 	{#if failed}<p class="banner"><StatusIcon name="warn" /> {failed}</p>{/if}
-	{#if view?.old_account_kept}<p class="banner" data-testid="old-account"><StatusIcon name="warn" /> The old read-only account could not be removed; it cannot sign in. Switch the explorer off and on to try again.</p>{/if}
+	{#if view?.old_account_kept}<p class="banner" data-testid="old-account"><StatusIcon name="warn" /> The old read-only account was not removed, because it owns something or has rights in a database that takes no connections. It cannot sign in. Turning the explorer on names what it owns.</p>{/if}
 
 	{#if !view}
 		{#if !failed}<p>Loading…</p>{:else}<p><button type="button" onclick={() => void load()}>Try again</button></p>{/if}

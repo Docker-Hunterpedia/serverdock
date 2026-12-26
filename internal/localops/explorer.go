@@ -176,7 +176,7 @@ func (h *handlers) explorerAccount(ctx context.Context, raw json.RawMessage, _ *
 	var res agentops.ExplorerAccountResult
 	switch a.Engine {
 	case "postgres":
-		res.Kept, err = h.pgAccount(ctx, a)
+		res, err = h.pgAccount(ctx, a)
 	case "mysql":
 		err = h.myAccount(ctx, a)
 	case "redis":

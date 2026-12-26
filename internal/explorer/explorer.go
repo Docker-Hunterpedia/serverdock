@@ -291,25 +291,31 @@ func own(d database) error {
 
 // disable removes the account from the database and then the row. A database that is down
 // keeps both. kept: it could only be shut.
-func (e *Explorer) disable(ctx context.Context, ref string) (kept bool, err error) {
+func (e *Explorer) disable(ctx context.Context, ref string) (kept bool, holds string, err error) {
 	d, err := e.find(ctx, ref)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	unlock, err := e.c.Lock(ctx, d.service)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer unlock()
 	if err := e.running(ctx, ref, &d); err != nil {
-		return false, err
+		return false, "", err
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), enableWait)
 	defer cancel()
-	if kept, _, err = e.account(ctx, d, ""); err != nil {
-		return false, err
+	args, err := e.accountArgs(ctx, d, "")
+	if err != nil {
+		return false, "", err
 	}
-	return kept, e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	res, err := e.c.Agent.ExplorerAccount(ctx, args)
+	if err != nil {
+		return false, "", said(err)
+	}
+	kept, holds = res.Kept, res.Holds
+	return kept, holds, e.c.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE databases SET reader_kept = ? WHERE service_id = ?`, kept, d.service); err != nil {
 			return err
 		}

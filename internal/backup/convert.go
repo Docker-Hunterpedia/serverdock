@@ -113,7 +113,7 @@ func (d *Deps) BeforeStart(ctx context.Context, dd deploy.DataDeploy) (err error
 		return err
 	}
 	if res.ReaderKept {
-		d.Log.Warn("the data explorer's account serverdock_reader owns something in a database that takes no connections: it was not removed, and can no longer sign in", "service", dd.Service)
+		d.Log.Warn("the data explorer's account serverdock_reader was not removed, because it owns something or has rights in a database that takes no connections; it can no longer sign in", "service", dd.Service)
 	}
 	// Plan 0047: the helper removed the explorer's account from this volume, or shut it, so
 	// its record goes too and the page offers to turn it on again. An account that was only

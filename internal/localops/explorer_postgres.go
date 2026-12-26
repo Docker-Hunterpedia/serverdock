@@ -52,14 +52,12 @@ func scramVerifier(password string) (string, error) {
 // and a database that takes connections refused: to be tried again) or super (a superuser of
 // that name is not ServerDock's and is left alone).
 //
-// What somebody gave the reader is given to the main user, database by database, before DROP
-// OWNED, which then only takes back rights: DROP OWNED alone would delete it. A database that
-// takes no connections is not opened; if the role cannot be dropped for what it has there, it
-// loses its login and its password instead.
-//
-// What is given over must not come with the main user's rights, who is a superuser: the
-// reader's SECURITY DEFINER routines become SECURITY INVOKER, its views check their caller's
-// rights, and its rules, which would act with the new owner's rights, are switched off.
+// The reader's objects are never given to another role: the main user is a superuser, and
+// what the reader owns (a table with an index of somebody's function, say) would run with a
+// superuser's rights, by autovacuum alone. A reader that owns anything stays, shut: no
+// login, no password, no membership either way. One that owns nothing loses its rights in
+// every database that takes connections and is dropped; if that cannot be (a database that
+// takes none), it stays shut too.
 const pgRemoveReader = `u="${SD_USER:-$POSTGRES_USER}"
 export u PGCLIENTENCODING=UTF8 PGOPTIONS='-c statement_timeout=60000 -c lock_timeout=5000'
 db="${SD_DB:-postgres}"
@@ -67,15 +65,39 @@ q() { PGDATABASE="$db" psql -X -q -At -w -v ON_ERROR_STOP=1 -U "$u" "$@"; }
 state=$(q -c "SELECT CASE WHEN rolsuper THEN 'super' ELSE 'there' END FROM pg_catalog.pg_roles WHERE rolname = 'serverdock_reader'") || exit 1
 [ "$state" = super ] && { echo super; exit 0; }
 [ "$state" = there ] || { echo gone; exit 0; }
-q -c "ALTER ROLE serverdock_reader NOLOGIN" || exit 1
+q -c "ALTER ROLE serverdock_reader NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOLOGIN PASSWORD NULL" || exit 1
 q -c "SELECT pg_catalog.pg_terminate_backend(pid) FROM pg_catalog.pg_stat_activity WHERE usename = 'serverdock_reader'" >/dev/null || exit 1
-q -0 -c "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn AND datconnlimit <> -2 ORDER BY 1" | xargs -0 -n1 sh -c 'printf "%s\n" "BEGIN;" "SET LOCAL search_path = pg_catalog;" "SELECT format(\$q\$ALTER ROUTINE %I.%I(%s) SECURITY INVOKER\$q\$, n.nspname, p.proname, pg_get_function_identity_arguments(p.oid)) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_roles r ON r.oid = p.proowner WHERE r.rolname = \$q\$serverdock_reader\$q\$ AND p.prosecdef \\gexec" "SELECT format(\$q\$ALTER VIEW %I.%I SET (security_invoker = true)\$q\$, n.nspname, c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE r.rolname = \$q\$serverdock_reader\$q\$ AND c.relkind = \$q\$v\$q\$ \\gexec" "SELECT format(\$q\$ALTER TABLE %I.%I DISABLE RULE %I\$q\$, n.nspname, c.relname, w.rulename) FROM pg_rewrite w JOIN pg_class c ON c.oid = w.ev_class JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_roles r ON r.oid = c.relowner WHERE r.rolname = \$q\$serverdock_reader\$q\$ AND w.rulename <> \$q\$_RETURN\$q\$ \\gexec" "REASSIGN OWNED BY serverdock_reader TO :\"main\";" "DROP OWNED BY serverdock_reader;" "COMMIT;" |
-	PGDATABASE="$1" psql -X -q -w -v ON_ERROR_STOP=1 -U "$u" -v main="$u"' sh >&2
+q >&2 <<'SDEOF' || exit 1
+SELECT pg_catalog.format('REVOKE %I FROM %I GRANTED BY %I CASCADE', g.rolname, r.rolname, b.rolname) FROM pg_catalog.pg_auth_members m
+JOIN pg_catalog.pg_roles g ON g.oid = m.roleid JOIN pg_catalog.pg_roles r ON r.oid = m.member JOIN pg_catalog.pg_roles b ON b.oid = m.grantor
+WHERE 'serverdock_reader' IN (g.rolname, r.rolname) \gexec
+SDEOF
+owns=$(q <<'SDEOF'
+SELECT pg_catalog.translate(pg_catalog.left(pg_catalog.string_agg(pg_catalog.format('%s in %s: %s', kind, COALESCE(datname, 'the server'), n), '; ' ORDER BY datname, kind), 500), E'\n\r', '  ')
+FROM (SELECT d.datname, CASE s.classid WHEN 'pg_catalog.pg_class'::pg_catalog.regclass THEN 'tables or views' WHEN 'pg_catalog.pg_proc'::pg_catalog.regclass THEN 'functions'
+WHEN 'pg_catalog.pg_largeobject'::pg_catalog.regclass THEN 'large objects' WHEN 'pg_catalog.pg_type'::pg_catalog.regclass THEN 'types' WHEN 'pg_catalog.pg_namespace'::pg_catalog.regclass THEN 'schemas' ELSE 'other objects' END AS kind, pg_catalog.count(*) AS n
+FROM pg_catalog.pg_shdepend s JOIN pg_catalog.pg_roles r ON r.oid = s.refobjid LEFT JOIN pg_catalog.pg_database d ON d.oid = s.dbid
+WHERE s.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass AND s.deptype = 'o' AND s.classid <> 'pg_catalog.pg_default_acl'::pg_catalog.regclass AND r.rolname = 'serverdock_reader' GROUP BY 1, 2) t
+SDEOF
+) || exit 1
+[ -n "$owns" ] && { echo "owns $owns"; echo kept; exit 0; }
+q -0 -c "SELECT datname FROM pg_catalog.pg_database WHERE datallowconn AND datconnlimit <> -2 ORDER BY 1" | xargs -0 -n1 sh -c 'printf "%s\n" "DROP OWNED BY serverdock_reader;" | PGDATABASE="$1" psql -X -q -w -v ON_ERROR_STOP=1 -U "$u"' sh >&2
 failed=$?
-if q -c "DROP ROLE serverdock_reader"; then echo gone; exit 0; fi
-q -c "ALTER ROLE serverdock_reader NOLOGIN PASSWORD NULL" || exit 1
+q -c "DROP ROLE serverdock_reader" && { echo gone; exit 0; }
 [ "$failed" = 0 ] && echo kept || echo part
 `
+
+// removal reads what pgRemoveReader printed: the state, and before it what the reader owns.
+func removal(lines []string) (state, holds string) {
+	for _, l := range lines {
+		if h, ok := strings.CutPrefix(l, "owns "); ok {
+			holds = h
+		} else if l != "" {
+			state = l
+		}
+	}
+	return state, holds
+}
 
 // The account is made, or, where it could not be removed, made new in its place: no
 // membership, setting or password of before stays.
@@ -97,38 +119,41 @@ ALTER ROLE serverdock_reader SET idle_in_transaction_session_timeout = '15s';
 COMMIT;`
 
 // pgAccount reports whether an old account could only be shut and not removed.
-func (h *handlers) pgAccount(ctx context.Context, a agentops.ExplorerAccountArgs) (kept bool, err error) {
+func (h *handlers) pgAccount(ctx context.Context, a agentops.ExplorerAccountArgs) (res agentops.ExplorerAccountResult, err error) {
 	var verifier string
 	if a.Enable {
 		if verifier, err = scramVerifier(a.Password.Get()); err != nil {
-			return false, opErr(agent.CodeInvalid, "the password could not be prepared")
+			return res, opErr(agent.CodeInvalid, "the password could not be prepared")
 		}
 	}
 	// As the admin, a time limit a person set for that role must not cut the work.
 	run, err := h.client(ctx, a.Container, []string{"sh", "-c", postgresNoLimit + pgRemoveReader}, []string{"SD_USER=" + a.Admin, "SD_DB=" + a.Database})
 	if err != nil {
-		return false, err
+		return res, err
 	}
-	state := run.lines()[len(run.lines())-1]
+	state, holds := removal(run.lines())
 	refused := opErr(agent.CodeConflict, "the database did not change the read-only account")
 	switch {
 	case run.code == 0 && state == "part":
-		return false, opErr(agent.CodeConflict, "the read-only account can no longer sign in, but could not be removed from every database: try again")
+		return res, opErr(agent.CodeConflict, "the read-only account can no longer sign in, but could not be removed from every database: try again")
 	case run.code != 0 || state != "gone" && state != "kept" && state != "super":
-		return false, refused
+		return res, refused
 	case !a.Enable:
-		return state == "kept", nil
+		return agentops.ExplorerAccountResult{Kept: state == "kept", Holds: holds}, nil
 	case state == "super":
-		return false, opErr(agent.CodeConflict, "the database has a superuser named serverdock_reader, which ServerDock did not make: remove it first")
+		return res, opErr(agent.CodeConflict, "the database has a superuser named serverdock_reader, which ServerDock did not make: remove it first")
+	case holds != "":
+		// Made again it could read everything, and what it owns would run with that right.
+		return res, opErr(agent.CodeConflict, "the old account serverdock_reader owns something (%s): remove it or give it to another role first, then turn the explorer on", agent.CleanText(holds, 300))
 	}
 	// BEGIN and COMMIT in the script: a failure leaves the account without its login.
 	if run, err = h.psql(ctx, a.Container, a.Admin, a.Database, pgCreate, []string{"SD_VERIFIER=" + verifier, "PGOPTIONS=-c statement_timeout=0"}); err != nil {
-		return false, err
+		return res, err
 	}
 	if run.code != 0 {
-		return false, refused
+		return res, refused
 	}
-	return false, nil
+	return res, nil
 }
 
 // A view is read like a table: it runs its query, and with it whatever code of the app the
@@ -142,9 +167,18 @@ const (
 		UNION SELECT i.inhrelid FROM pg_catalog.pg_inherits i JOIN d ON i.inhparent = d.oid)
 		SELECT 1 FROM d JOIN pg_catalog.pg_class x ON x.oid = d.oid WHERE x.relkind = 'f')`
 	pgOwn = `n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'`
-	// Reading these would run code of a role that is not a superuser with the reader's right
-	// to read everything: its view, its row rules, or a cast it made for a type it owns.
-	pgOthers = `((c.relkind = 'v' OR c.relrowsecurity) AND NOT (SELECT o.rolsuper FROM pg_catalog.pg_roles o WHERE o.oid = c.relowner)
+	// Reading these could run code of a role that is not a superuser with the reader's right
+	// to read everything: the planner runs immutable functions of indexes, statistics and
+	// partition keys, a view and a row rule run what they call, and a cast to text runs for a
+	// type its owner made. So a relation is opened only if it, what is below it, what its
+	// view or row rule reads, and the types of its columns belong to superusers.
+	pgOthers = `(EXISTS (WITH RECURSIVE e(a, b) AS (
+		SELECT i.inhparent, i.inhrelid FROM pg_catalog.pg_inherits i
+		UNION ALL SELECT w.ev_class, d.refobjid FROM pg_catalog.pg_rewrite w JOIN pg_catalog.pg_class v ON v.oid = w.ev_class AND v.relkind = 'v'
+			JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_rewrite'::pg_catalog.regclass AND d.objid = w.oid AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+		UNION ALL SELECT p.polrelid, d.refobjid FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_policy'::pg_catalog.regclass AND d.objid = p.oid AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass),
+		r(oid) AS (SELECT c.oid UNION SELECT e.b FROM r JOIN e ON e.a = r.oid)
+		SELECT 1 FROM r JOIN pg_catalog.pg_class x ON x.oid = r.oid JOIN pg_catalog.pg_roles o ON o.oid = x.relowner WHERE NOT o.rolsuper)
 		OR EXISTS (WITH RECURSIVE y(oid) AS (SELECT a.atttypid FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
 		UNION SELECT b.typbasetype FROM pg_catalog.pg_type b JOIN y ON y.oid = b.oid WHERE b.typbasetype <> 0)
 		SELECT 1 FROM y JOIN pg_catalog.pg_type b ON b.oid = y.oid JOIN pg_catalog.pg_roles o ON o.oid = b.typowner WHERE NOT o.rolsuper))`
@@ -161,8 +195,8 @@ COMMIT;`
 // The head, the columns, and the statement of the rows, which the database writes itself from
 // its catalogue (format's %I quotes every name) and psql runs with \gexec. A value is cut and
 // measured in the database. Over 1 MiB as stored it is not read; nor is a value over 64 KiB
-// that is stored compressed, unless it is plain text: making text of it would unpack all of
-// it, far beyond what it takes as stored.
+// that is stored compressed, plain text too: working with it can unpack all of it, far
+// beyond what it takes as stored.
 const pgRows = `BEGIN READ ONLY;
 SELECT pg_catalog.json_build_object('head', 1, 'n', c.reltuples::bigint,
 	'columns', (SELECT count(*) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped),
@@ -180,9 +214,8 @@ SELECT pg_catalog.format('SELECT pg_catalog.array_to_json(ARRAY[%1$s]::json[]) F
 		CASE WHEN a.atttypid = 'pg_catalog.bytea'::pg_catalog.regtype THEN
 			$q$CASE WHEN pg_catalog.num_nulls(%1$I) = 1 THEN NULL WHEN pg_catalog.pg_column_size(%1$I) > 1048576 THEN pg_catalog.json_build_array('large', '', pg_catalog.pg_column_size(%1$I)) ELSE pg_catalog.json_build_array('binary', pg_catalog.encode(pg_catalog.substring(%1$I, 1, 32), 'hex'), pg_catalog.octet_length(%1$I)) END$q$
 		ELSE
-			$q$CASE WHEN pg_catalog.num_nulls(%1$I) = 1 THEN NULL WHEN pg_catalog.pg_column_size(%1$I) > 1048576 OR pg_catalog.pg_column_size(%1$I) > %2$s AND pg_catalog.pg_column_compression(%1$I) IS NOT NULL THEN pg_catalog.json_build_array('large', '', pg_catalog.pg_column_size(%1$I)) ELSE pg_catalog.json_build_array('text', pg_catalog.left(%1$I::text, 1024), pg_catalog.octet_length(%1$I::text), pg_catalog.length(%1$I::text) > 1024) END$q$
-		END, a.attname,
-		CASE WHEN a.atttypid IN ('pg_catalog.text'::pg_catalog.regtype, 'pg_catalog.varchar'::pg_catalog.regtype, 'pg_catalog.bpchar'::pg_catalog.regtype) THEN '1048576' ELSE '65536' END), ', ' ORDER BY a.attnum)
+			$q$CASE WHEN pg_catalog.num_nulls(%1$I) = 1 THEN NULL WHEN pg_catalog.pg_column_size(%1$I) > 1048576 OR pg_catalog.pg_column_size(%1$I) > 65536 AND pg_catalog.pg_column_compression(%1$I) IS NOT NULL THEN pg_catalog.json_build_array('large', '', pg_catalog.pg_column_size(%1$I)) ELSE pg_catalog.json_build_array('text', pg_catalog.left(%1$I::text, 1024), pg_catalog.octet_length(%1$I::text), pg_catalog.length(pg_catalog.left(%1$I::text, 1025)) > 1024) END$q$
+		END, a.attname), ', ' ORDER BY a.attnum)
 	FROM (SELECT attname, atttypid, attnum FROM pg_catalog.pg_attribute WHERE attrelid = c.oid AND attnum > 0 AND NOT attisdropped ORDER BY attnum LIMIT 100) a),
 	n.nspname, c.relname,
 	COALESCE((SELECT ' ORDER BY ' || pg_catalog.string_agg(pg_catalog.format('%I.%I', c.relname, a.attname), ', ' ORDER BY k.ord)

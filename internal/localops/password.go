@@ -103,10 +103,11 @@ func (h *handlers) setPassword(ctx context.Context, raw json.RawMessage, _ *agen
 			if err != nil {
 				return err
 			}
-			if code != 0 || strings.HasSuffix(strings.TrimSpace(out), "part") {
+			state, _ := removal(strings.Split(out, "\n"))
+			if code != 0 || state == "part" {
 				return opErr(agent.CodeDocker, "the data explorer's account could not be shut: the volume keeps the password it had")
 			}
-			res.ReaderKept = strings.HasSuffix(strings.TrimSpace(out), "kept")
+			res.ReaderKept = state == "kept"
 		}
 		if set != nil {
 			if _, _, code, err := h.run(ctx, id, set, env); err != nil {

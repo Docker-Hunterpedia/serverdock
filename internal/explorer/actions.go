@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 )
 
@@ -137,7 +138,15 @@ type KeyOut struct {
 	AccountMissing bool                    `json:"account_missing,omitempty"`
 }
 
-const keptNote = "the account serverdock_reader owns something in a database that takes no connections: it was not removed, and can no longer sign in"
+const keptNote = "the account serverdock_reader was not removed and can no longer sign in: "
+
+// whyKept is the rest of keptNote. holds names databases and counts, nothing from inside one.
+func whyKept(holds string) string {
+	if holds == "" {
+		return "it has rights in a database that takes no connections"
+	}
+	return "it owns something (" + holds + "), which stays its own; give it to another role or remove it"
+}
 
 var errOff = "the data explorer is off for this database: turn it on first"
 
@@ -157,10 +166,10 @@ func RegisterActions(r *actions.Registry, e *Explorer) {
 		Name: "explorer.disable", Summary: "Turn off the data explorer of a database and remove its read-only account.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: target,
 		Execute: func(ctx context.Context, _ actions.Call, in ServiceIn) (EnabledOut, error) {
-			kept, err := e.disable(ctx, in.Service)
+			kept, holds, err := e.disable(ctx, in.Service)
 			out := EnabledOut{Service: in.Service}
 			if kept {
-				out.Note = keptNote
+				out.Note = keptNote + whyKept(agent.CleanText(holds, 300))
 			}
 			return out, err
 		},

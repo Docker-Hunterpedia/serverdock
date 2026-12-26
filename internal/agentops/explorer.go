@@ -100,6 +100,8 @@ const (
 // ExplorerAccountResult: Kept, the old account could not be removed and can no longer sign in.
 type ExplorerAccountResult struct {
 	Kept bool `json:"kept"`
+	// Holds says what a PostgreSQL account that stays owns, by database.
+	Holds string `json:"holds,omitempty"`
 }
 
 // ExplorerReadArgs is one read as the read-only account.

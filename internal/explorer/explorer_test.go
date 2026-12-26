@@ -133,16 +133,16 @@ func TestEnableSealsAPasswordAndDisableRemovesTheAccount(t *testing.T) {
 	}
 	// A database that does not answer keeps account and record.
 	r.agent.fail = &agent.OpError{Code: agent.CodeDocker, Msg: "no"}
-	if _, err := r.e.disable(ctx, "shop/pg"); err == nil || r.rows() != 1 {
+	if _, _, err := r.e.disable(ctx, "shop/pg"); err == nil || r.rows() != 1 {
 		t.Fatalf("%v, %d rows", err, r.rows())
 	}
 	r.agent.fail = nil
-	if _, err := r.e.disable(ctx, "shop/pg"); err != nil || r.rows() != 0 {
+	if _, _, err := r.e.disable(ctx, "shop/pg"); err != nil || r.rows() != 0 {
 		t.Fatalf("%v, %d rows", err, r.rows())
 	}
 	// Without a record (after a restored backup) the account is still removed.
 	r.agent.accounts = nil
-	if _, err := r.e.disable(ctx, "shop/pg"); err != nil || len(r.agent.accounts) != 1 || r.agent.accounts[0].Enable {
+	if _, _, err := r.e.disable(ctx, "shop/pg"); err != nil || len(r.agent.accounts) != 1 || r.agent.accounts[0].Enable {
 		t.Fatalf("%v %+v", err, r.agent.accounts)
 	}
 }
@@ -271,12 +271,12 @@ func TestAnAccountThatWasOnlyShutIsSaid(t *testing.T) {
 	}
 	state(false)
 	r.agent.kept = true
-	if kept, err := r.e.disable(ctx, "shop/pg"); err != nil || !kept {
+	if kept, _, err := r.e.disable(ctx, "shop/pg"); err != nil || !kept {
 		t.Fatal(kept, err)
 	}
 	state(true)
 	r.agent.kept = false
-	if kept, err := r.e.disable(ctx, "shop/pg"); err != nil || kept {
+	if kept, _, err := r.e.disable(ctx, "shop/pg"); err != nil || kept {
 		t.Fatal(kept, err)
 	}
 	state(false)
