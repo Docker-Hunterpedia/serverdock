@@ -180,6 +180,17 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 	if moveFree(name) {
 		return nil
 	}
+	if name == "services.delete" || name == "projects.delete" {
+		ids, err := d.actionServices(ctx, name, in)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := movedDelete(ctx, d.DB.R, id); err != nil {
+				return err
+			}
+		}
+	}
 	if err := d.swapGuard(ctx, in); err != nil {
 		return err
 	}
@@ -266,7 +277,7 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 	// live one again (K11). A queued one stays and simply runs.
 	if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', step = '',
-				reason = COALESCE((SELECT d.reason FROM deploys d WHERE d.job_id = app_moves.job_id AND d.reason_code IS NOT 'interrupted'), 'Going back was interrupted')
+				reason = 'Going back did not happen: ' || COALESCE((SELECT d.reason FROM deploys d WHERE d.job_id = app_moves.job_id AND d.reason_code IS NOT 'interrupted'), 'it was interrupted')
 			WHERE state = 'returning' AND (?1 = 0 OR job_id = ?1)
 			AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = app_moves.job_id AND j.state IN ('queued', 'running'))`, job)
 		return err
@@ -377,6 +388,17 @@ func SettleLostMoves(ctx context.Context, db *store.Store, del MoveDeleter, log 
 
 // registerMoveActions adds moves.plan, list, get, move, copy, go_back and cancel.
 func registerMoveActions(r *actions.Registry, d *svcDeps) {
+	if d.Hooks != nil {
+		// The records and the old servers' pages: after a job of a move and after a resync.
+		d.Hooks.MoveSettle = d.settleDomains
+		prev := d.Hooks.Resynced
+		d.Hooks.Resynced = func(ctx context.Context) {
+			if prev != nil {
+				prev(ctx)
+			}
+			d.settleDomains(ctx)
+		}
+	}
 	if e := d.Builds; e != nil {
 		if e.FollowUps == nil {
 			e.FollowUps = map[string]FollowUp{}

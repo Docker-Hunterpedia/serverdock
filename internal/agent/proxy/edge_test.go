@@ -2,14 +2,19 @@ package proxy
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/internalca"
 )
 
 // Plan 0031 step 5: the edge mode of a remote server.
@@ -36,18 +41,21 @@ func TestEdgeConfigGolden(t *testing.T) {
 		}
 	}
 	golden(t, "edge_nodomain.golden.json", edgeCfg(TLSPart{}))
+	// A certificate of this server: its name has a policy of its own and is never asked for.
+	golden(t, "edge_uploaded.golden.json", edgeCfg(TLSPart{
+		Domains:  []Domain{{Host: "own.example.com", Upstream: "10.200.0.2:8080"}, {Host: "app.example.com", Upstream: "10.200.0.2:8080"}},
+		Uploaded: []string{"own.example.com"},
+		ACME:     ACME{Email: "ops@example.com"},
+	}))
 }
 
 func TestEdgeConfigValidation(t *testing.T) {
 	bad := map[string]func(*Config){
-		"same listen": func(c *Config) { c.Edge.HTTPSListen = c.Listen },
-		"bad https":   func(c *Config) { c.Edge.HTTPSListen = "nowhere" },
-		"panel":       func(c *Config) { c.Panel = &Panel{Listen: ":8443", CertFile: "/x.pem"} },
-		"app routes":  func(c *Config) { c.Apps = []AppRoute{{Port: 9000, Static: NotRunning()}} },
-		"upstream":    func(c *Config) { c.Upstream = "127.0.0.1:1" },
-		"uploaded": func(c *Config) {
-			c.TLS = TLSPart{Domains: []Domain{{Host: "a.example.com"}}, Uploaded: []string{"a.example.com"}}
-		},
+		"same listen":  func(c *Config) { c.Edge.HTTPSListen = c.Listen },
+		"bad https":    func(c *Config) { c.Edge.HTTPSListen = "nowhere" },
+		"panel":        func(c *Config) { c.Panel = &Panel{Listen: ":8443", CertFile: "/x.pem"} },
+		"app routes":   func(c *Config) { c.Apps = []AppRoute{{Port: 9000, Static: NotRunning()}} },
+		"upstream":     func(c *Config) { c.Upstream = "127.0.0.1:1" },
 		"panel domain": func(c *Config) { c.TLS = TLSPart{PanelDomain: "p.example.com"} },
 		"brace email": func(c *Config) {
 			c.TLS = TLSPart{ACME: ACME{Email: "{env.X}@example.com"}, Domains: []Domain{{Host: "a.example.com"}}}
@@ -165,5 +173,195 @@ func TestEdgeServesItsDomainsAndNothingElse(t *testing.T) {
 	resp, _ := s.plainDo(t, "GET", "app.example.com", "/.well-known/serverdock/probe/"+strings.Repeat("a", 32))
 	if resp.StatusCode != 308 {
 		t.Errorf("the probe path must be an ordinary path of the app: %d", resp.StatusCode)
+	}
+}
+
+// Plan 0046 D: the real edge proxy serves a certificate made on its server, across a
+// renewal and a restart without the panel.
+func TestEdgeServesACertificateOfThisServer(t *testing.T) {
+	data, ca := t.TempDir(), newSiteCA(t)
+	certs := openSites(t, data)
+	const host = "own.example.com"
+	install := func() {
+		t.Helper()
+		csr, err := certs.Request(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := certs.Install(host, ca.sign(t, csr, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install()
+	s := edgeSite(t, TLSPart{})
+	part := s.domains(true, "app.example.com")
+	part.Domains = append(part.Domains, Domain{Host: host, Upstream: part.Domains[0].Upstream})
+	part.Uploaded = []string{host}
+	served := func() string {
+		t.Helper()
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: host, InsecureSkipVerify: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		return conn.ConnectionState().PeerCertificates[0].SerialNumber.String()
+	}
+	s.apply(t, Desired{TLS: part})
+	first := served()
+	// The daily check reads it here: the panel has only its record.
+	if st := CertStatus([]string{host}); len(st) != 1 || st[0].Source != SourceUpload || !st[0].Present || len(st[0].SHA256) != 64 || st[0].NotAfter.IsZero() {
+		t.Fatalf("%+v", st)
+	}
+	if want := servedSerial(host); first != want {
+		t.Fatalf("served %s, installed %s", first, want)
+	}
+	if resp, body := s.tlsDo(t, host, host, "/", nil); resp.StatusCode != 200 || body != "app:"+host {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if resp, _ := s.tlsDo(t, "app.example.com", "app.example.com", "/", nil); resp.StatusCode != 200 {
+		t.Fatalf("the other app: %d", resp.StatusCode)
+	}
+	install() // a renewal needs no apply
+	second := served()
+	if second == first || second != servedSerial(host) {
+		t.Fatal("the renewed certificate is not served")
+	}
+	// The program starts again: the files are read, then the saved routes applied.
+	if err := s.ap.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	siteMap.Store(nil)
+	certs = openSites(t, data)
+	s.ap = NewApplier(s.cfg)
+	if err := s.ap.Start(); err != nil {
+		t.Fatal(err)
+	}
+	s.apply(t, Desired{TLS: part})
+	if served() != second {
+		t.Fatal("after a restart the certificate is not served")
+	}
+}
+
+// A private name (plan 0046 G) is served with the internal CA's certificate, and a device that has the
+// root accepts it; no authority is asked for it, and without a certificate nothing answers.
+func TestEdgeServesAPrivateNameOfTheInternalCA(t *testing.T) {
+	certs := openSites(t, t.TempDir())
+	const host, bare = "wiki.corp.internal", "nas.lan"
+	ca, err := internalca.New("home", []string{"corp.internal", "lan"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := certs.Request(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := pem.Decode([]byte(csr))
+	req, err := x509.ParseCertificateRequest(b.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := internalca.Sign(ca.IssuerPEM, ca.IssuerKey, req.PublicKey, host, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := certs.Install(host, chain); err != nil {
+		t.Fatal(err)
+	}
+	s := edgeSite(t, TLSPart{})
+	part := s.domains(true, "app.example.com")
+	up := part.Domains[0].Upstream
+	part.Domains = append(part.Domains, Domain{Host: host, Upstream: up}, Domain{Host: bare, Block: true, Static: NotRunning()})
+	part.Uploaded = []string{host}
+	if prod, test, left := part.Automated(nil); slices.Contains(append(prod, test...), host) || slices.Contains(append(prod, test...), bare) || len(left) != 0 {
+		t.Fatalf("automated %v %v, left out %v", prod, test, left)
+	}
+	// A list that names a private name without its certificate is refused as a whole.
+	bad := part
+	bad.Uploaded = nil
+	if err := bad.Validate(); err == nil {
+		t.Fatal("a private name without a certificate was accepted")
+	}
+	s.apply(t, Desired{TLS: part})
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM([]byte(ca.RootPEM))
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: host, RootCAs: roots})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if resp, body := s.tlsDo(t, host, host, "/", nil); resp.StatusCode != 200 || body != "app:"+host {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: bare, InsecureSkipVerify: true}); err == nil {
+		conn.Close()
+		t.Error("a private name with no certificate shows one")
+	}
+}
+
+// Which certificate a client of the edge proxy gets once it takes uploaded names: an uploaded one only for
+// the names it covers, and no certificate at all for any other question.
+func TestEdgeUploadedNamesAndNothingElse(t *testing.T) {
+	certs, ca := openSites(t, t.TempDir()), newSiteCA(t)
+	const exact, wild, auto, held = "own.example.com", "*.wild.example.com", "auto.wild.example.com", "held.example.com"
+	for _, host := range []string{exact, wild, held} {
+		csr, err := certs.Request(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := certs.Install(host, ca.sign(t, csr, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := edgeSite(t, TLSPart{})
+	part := s.domains(true, auto)
+	up := part.Domains[0].Upstream
+	part.Domains = append(part.Domains, Domain{Host: exact, Upstream: up}, Domain{Host: wild, Upstream: up},
+		Domain{Host: "blocked.wild.example.com", Block: true, Static: NotRunning()},
+		Domain{Host: "listed.wild.example.com", Block: true, Static: NotRunning()})
+	part.Uploaded = []string{exact, wild, "listed.wild.example.com"}
+	s.apply(t, Desired{TLS: part})
+	if resp, _ := s.tlsDo(t, auto, auto, "/", nil); resp.StatusCode != 200 { // issued when this returns
+		t.Fatalf("the automatic name: %d", resp.StatusCode)
+	}
+
+	// served is the serial of the certificate for sni, "" when the handshake fails.
+	served := func(sni string) string {
+		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: sni, InsecureSkipVerify: true})
+		if err != nil {
+			return ""
+		}
+		defer conn.Close()
+		return conn.ConnectionState().PeerCertificates[0].SerialNumber.String()
+	}
+	for sni, want := range map[string]string{
+		exact:                     servedSerial(exact),
+		"OWN.Example.COM":         servedSerial(exact),
+		"one.wild.example.com":    servedSerial(wild),
+		"listed.wild.example.com": servedSerial(wild),
+	} {
+		if got := served(sni); got != want || want == "" {
+			t.Errorf("%s: certificate %q, want %q", sni, got, want)
+		}
+	}
+	if got := served(auto); got == "" || got == servedSerial(wild) {
+		t.Errorf("the automatic name under the wildcard got certificate %q", got)
+	}
+	// "" is a client that sends no name, as is an address.
+	for _, sni := range []string{"", "127.0.0.1", "other.example.org", "sub." + exact, "two.one.wild.example.com", "wild.example.com", held} {
+		if got := served(sni); got != "" {
+			t.Errorf("%q: the handshake showed certificate %s", sni, got)
+		}
+	}
+	for _, host := range []string{"blocked.wild.example.com", "listed.wild.example.com"} {
+		if resp, body := s.tlsDo(t, host, host, "/", nil); resp.StatusCode != 503 || strings.HasPrefix(body, "app:") {
+			t.Errorf("%s is a block row under an uploaded wildcard: %d %q", host, resp.StatusCode, body)
+		}
+	}
+	// A block row is chosen by the Host header, also behind another name's handshake.
+	if resp, _ := s.tlsDo(t, "one.wild.example.com", "blocked.wild.example.com", "/", nil); resp.StatusCode != 503 {
+		t.Errorf("a blocked Host behind another name: %d", resp.StatusCode)
+	}
+	if resp, _ := s.tlsDo(t, exact, "other.example.org", "/", nil); resp.StatusCode != 421 {
+		t.Errorf("an unknown Host: %d", resp.StatusCode)
 	}
 }

@@ -343,6 +343,7 @@ func TestMoveMakesTheContainerAfterTheCopy(t *testing.T) {
 // which app is in the way. A queued job of another app is no reason at all.
 func TestGoBackWithoutTheNames(t *testing.T) {
 	m := newMoveRig(t)
+	m.domain(t, "shop.example.com", m.old, "")
 	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2","keep_name":true}`)), actions.Options{Confirm: "p/web"})
 	if err != nil {
 		t.Fatal(err)
@@ -372,6 +373,9 @@ func TestGoBackWithoutTheNames(t *testing.T) {
 	if !p.Ready || len(p.Ticks) != 1 || p.Ticks[0] != (MoveTick{tickNamesStay, "p-2 keeps its name, because p/new was added"}) {
 		t.Fatalf("%+v", p)
 	}
+	if len(p.Domains) != 1 || p.Domains[0].Name != "shop.example.com" || len(p.Covered) != 0 {
+		t.Fatalf("the plan of the way back does not show the names: %+v", p)
+	}
 	back := func(accept string) (GoBackOut, error) {
 		res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.go_back", []byte(m.planned("moves.back_plan", `{"service":"p/web"`+accept+`}`)), actions.Options{Confirm: "p/web"})
 		if err != nil {
@@ -394,6 +398,10 @@ func TestGoBackWithoutTheNames(t *testing.T) {
 	if err := m.st.R.QueryRow(`SELECT a.state, p.name, a.reason FROM app_moves a JOIN services s ON s.id = a.from_service_id JOIN projects p ON p.id = s.project_id`).
 		Scan(&state, &old, &reason); err != nil || state != "returned" || old != "p-2" || reason != "p-2 kept its name, as was chosen" {
 		t.Fatal(state, old, reason, err)
+	}
+	var holder int64
+	if err := m.st.R.QueryRow(`SELECT service_id FROM domains WHERE name = 'shop.example.com'`).Scan(&holder); err != nil || holder != m.old {
+		t.Fatal("the domain did not go back:", holder, m.old, err)
 	}
 }
 

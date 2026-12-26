@@ -168,7 +168,7 @@ func Validate(p Params) (*Validated, error) {
 	// NoDomain is a stored certificate (plan 0027): it has no domain yet, so the name check
 	// is replaced by "it names at least one domain". An empty Domain is still refused.
 	if !p.NoDomain {
-		if k, ok := NormaliseHost(p.Domain); !ok || k != p.Domain || checkASCIIName(k) != "" {
+		if k, ok := NormaliseHost(p.Domain); !ok || k != p.Domain || checkASCIIName(k, Private(k)) != "" {
 			return nil, refuse(CodeBadDomain, "The domain name isn't valid.")
 		}
 	}

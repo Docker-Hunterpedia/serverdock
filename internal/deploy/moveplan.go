@@ -57,7 +57,8 @@ type MoveIn struct {
 	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
 	Plan    string   `json:"plan,omitempty" doc:"moves.move: the plan value of the moves.plan answer that was read"`
 	// KeepName swaps the two projects' names in the commit (the last app of its project only).
-	KeepName bool `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
+	AcceptNames []string `json:"accept_names,omitempty" doc:"the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them"`
+	KeepName    bool     `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
 	// Mode is what moves.plan is asked about; moves.move and moves.copy are one each.
 	Mode    string `json:"mode,omitempty" enum:"move,copy" doc:"moves.plan only: move (the default) or copy"`
 	Secrets string `json:"secrets,omitempty" enum:"copy,names" doc:"of a copy: copy (the default) takes the secret variables and files, names leaves them out"`
@@ -163,6 +164,8 @@ type MovePlanOut struct {
 	Volumes     []string         `json:"volumes" doc:"the volumes whose contents are copied"`
 	Sizes       map[string]int64 `json:"volume_bytes,omitempty" doc:"the size of each volume; one that is absent could not be read"`
 	Free        *int64           `json:"free_bytes,omitempty" doc:"free on the new server's Docker disk"`
+	Domains     []MoveDomain     `json:"domains" doc:"each domain: how the new server has its certificate and what happens to its DNS record"`
+	Covered     []string         `json:"covered_names" doc:"names of apps on other servers that the new server could then get certificates for: send them back in accept_names"`
 	Image       string           `json:"image" doc:"how the new server gets the image"`
 	Outage      string           `json:"outage"`
 	Stays       []string         `json:"stays" doc:"what stays behind"`
@@ -223,7 +226,7 @@ type moveQuerier interface {
 // judgeMove reads what a move of in.Service to in.Server would take, and every reason against
 // it that the database knows. own is the move that asks again from its own job (0: none).
 func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own int64) (MovePlanOut, moveSubject, error) {
-	out := MovePlanOut{Service: in.Service, Blocks: []string{}, Ticks: []MoveTick{}, Volumes: []string{}, Stays: []string{
+	out := MovePlanOut{Service: in.Service, Blocks: []string{}, Ticks: []MoveTick{}, Volumes: []string{}, Domains: []MoveDomain{}, Covered: []string{}, Stays: []string{
 		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules", "the token for commit statuses"}}
 	var s moveSubject
 	block := func(format string, a ...any) { out.Blocks = append(out.Blocks, fmt.Sprintf(format, a...)) }
@@ -279,6 +282,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		{`SELECT EXISTS (SELECT 1 FROM databases WHERE service_id = ?1)`, database},
 		{`SELECT EXISTS (SELECT 1 FROM db_poolers WHERE service_id = ?1)`, "a database's connection pooler cannot be moved"},
 		{`SELECT EXISTS (SELECT 1 FROM compose_stacks c JOIN services s ON s.project_id = c.project_id WHERE s.id = ?1)`, "an app of a Compose project cannot be moved"},
+		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?1 AND kind = 'panel')`, "the panel's domain does not move"},
 		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND state = 'found')`, foundVolumeMessage},
 		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key = 'service:' || ?1 AND state IN ('queued', 'running'))`, busyMessage},
 		{`SELECT EXISTS (SELECT 1 FROM previews v JOIN services s ON s.project_id = v.project_id WHERE s.id = ?1)`, "a preview cannot be moved"},
@@ -347,13 +351,23 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			block("%s is kept for the previews of forks", s.to)
 		}
 	}
-	var domains bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, app.id).Scan(&domains); err != nil {
-		return out, s, err
-	}
-	// A copy gets no name: the original keeps its own.
-	if domains && s.mode == modeMove {
-		block("the app has domains, and moving domains is not built yet: remove them first")
+	// A copy takes no name: the original keeps its own, and nothing is trusted for it.
+	if s.mode == modeMove {
+		domains, blocks, err := d.judgeDomains(ctx, q, app.id, s.from, s.to, false)
+		if err != nil {
+			return out, s, err
+		}
+		out.Domains = append(out.Domains, domains...)
+		for _, why := range blocks {
+			block("%s", why)
+		}
+		covered, err := d.coveredByMove(ctx, q, app.id, s.to)
+		if ue := (*actions.UserError)(nil); errors.As(err, &ue) {
+			block("%s", ue.Msg)
+		} else if err != nil {
+			return out, s, err
+		}
+		out.Covered = append(out.Covered, covered...)
 	}
 	// The image.
 	if !live.Valid {
@@ -452,6 +466,9 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	}
 	if s.commit != "" {
 		out.Outage = "First " + out.To + " gets a new build. The app keeps running meanwhile. " + out.Outage
+	}
+	if len(out.Domains) > 0 {
+		out.Outage += " After that, visitors see the maintenance page until DNS has changed."
 	}
 	// The job of the move asks only what speaks against the app: the rest is about making the
 	// new one, which is there.
@@ -814,6 +831,9 @@ func judgeKeepName(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanO
 // judgeServers is what only the servers can say: whether each enrolled side is connected,
 // synced and new enough. Nothing starts with half of what is needed.
 func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubject) {
+	if why := d.siteGate(ctx, s.to, out.Domains); why != "" {
+		out.Blocks = append(out.Blocks, why)
+	}
 	caps := []string{agent.CapDeploy}
 	if s.volumes > 0 {
 		// The size of a volume is asked with the Docker ops (plan 0046 C).
@@ -864,6 +884,19 @@ func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubj
 		}
 	}
 	out.Ready = len(out.Blocks) == 0
+}
+
+// siteGate says why server cannot serve names with the certificates it holds, "" if it can
+// or none needs that. Its agent would otherwise leave them out without a word.
+func (d *svcDeps) siteGate(ctx context.Context, server string, names []MoveDomain) string {
+	if server == "" || d.Gate == nil {
+		return ""
+	}
+	i := slices.IndexFunc(names, func(m MoveDomain) bool { return m.site })
+	if i < 0 || !errors.Is(d.Gate.Check(ctx, RemoteServer(server), agent.CapSiteCerts), ErrAgentTooOld) {
+		return ""
+	}
+	return names[i].Name + " is served with a certificate made on " + agent.CleanText(server, 64) + ", and its agent cannot do that: upgrade its agent"
 }
 
 // planMove is moves.plan.

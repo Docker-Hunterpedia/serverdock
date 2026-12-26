@@ -3,7 +3,9 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -43,19 +45,28 @@ type MoveCancelOut struct {
 }
 
 // appMoveColumns are one move's columns and the tables they come from: the apps are named
-// as they are called now. A WHERE or ORDER BY names the move as m.
+// as they are called now. A WHERE or ORDER BY names the move as m, and ?1 is leavingSince().
 const appMoveColumns = `m.id, m.mode, COALESCE(fp.name || '/' || f.name, ''), COALESCE(tp.name || '/' || t.name, ''),
 		COALESCE(f.id, 0), COALESCE(t.id, 0), CASE WHEN f.active_deploy_id IS NOT NULL AND t.active_deploy_id IS NOT NULL THEN 'both'
 			WHEN f.active_deploy_id IS NOT NULL THEN 'from' WHEN t.active_deploy_id IS NOT NULL THEN 'to' ELSE '' END,
 		m.from_ref, m.to_ref, COALESCE(m.from_server, 'local'), COALESCE(m.to_server, 'local'), m.state, m.step,
-		COALESCE(m.reason_code, ''), COALESCE(m.reason, ''), m.created_at, COALESCE(m.stopped_at, ''), COALESCE(m.up_at, ''), COALESCE(m.raw_bytes, 0)
+		COALESCE(m.reason_code, ''), COALESCE(m.reason, ''), m.created_at, COALESCE(m.stopped_at, ''), COALESCE(m.up_at, ''), COALESCE(m.raw_bytes, 0),
+		(SELECT json_group_array(value) FROM json_each(m.choices_json, '$.domains') WHERE m.state IN ('switched', 'returned')
+			AND value NOT IN (SELECT value FROM json_each(m.choices_json, '$.left'))
+			AND (m.finished_at > ?1 OR value IN (SELECT value FROM json_each(m.choices_json, '$.unpointed'))))
 		FROM app_moves m LEFT JOIN services f ON f.id = m.from_service_id LEFT JOIN projects fp ON fp.id = f.project_id
 		LEFT JOIN services t ON t.id = m.to_service_id LEFT JOIN projects tp ON tp.id = t.project_id`
 
 func (m *AppMove) fields() []any {
 	return []any{&m.ID, &m.Mode, &m.From, &m.To, &m.FromID, &m.ToID, &m.Live, &m.FromWas, &m.ToWas, &m.FromServer, &m.ToServer,
-		&m.State, &m.Step, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes}
+		&m.State, &m.Step, &m.ReasonCode, &m.Reason, &m.CreatedAt, &m.StoppedAt, &m.UpAt, &m.Bytes, &m.waiting}
 }
+
+// leavingSince is when a move must have ended at the latest for its names still to be listed
+// as waiting, pointed or not.
+func leavingSince() string { return jobs.FormatTime(time.Now().Add(-leavingFor)) }
+
+func (m *AppMove) readWaiting() error { return json.Unmarshal([]byte(m.waiting), &m.Waiting) }
 
 func (d *svcDeps) getMove(ctx context.Context, _ actions.Call, in MoveRefIn) (MoveGetOut, error) {
 	var out MoveGetOut
@@ -64,9 +75,12 @@ func (d *svcDeps) getMove(ctx context.Context, _ actions.Call, in MoveRefIn) (Mo
 			COALESCE((SELECT number FROM deploys d WHERE d.id = x.deploy_id), 0),
 			COALESCE((SELECT MIN(number) FROM builds b WHERE b.service_id = x.to_service_id
 				AND (b.job_id = x.job_id OR b.deploy_id = x.deploy_id)), 0), q.*
-		FROM app_moves x, (SELECT `+appMoveColumns+` WHERE m.id = ?1) q WHERE x.id = ?1`, in.Move).Scan(append([]any{&out.MaxDownMin, &out.FinishedAt, &out.Deploy, &out.Build}, out.fields()...)...)
+		FROM app_moves x, (SELECT `+appMoveColumns+` WHERE m.id = ?2) q WHERE x.id = ?2`, leavingSince(), in.Move).Scan(append([]any{&out.MaxDownMin, &out.FinishedAt, &out.Deploy, &out.Build}, out.fields()...)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, actions.NotFound("no move %d", in.Move)
+	}
+	if err == nil {
+		err = out.readWaiting()
 	}
 	if out.Mode == modeCopy {
 		out.MaxDownMin = 0 // nothing is down

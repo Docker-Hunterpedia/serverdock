@@ -71,7 +71,7 @@ func TestStartSettlesMovesInOrder(t *testing.T) {
 	if got := read(`SELECT state FROM app_moves WHERE from_service_id = 1`); got != "failed" {
 		t.Error("the cut move (interrupted jobs are settled first):", got)
 	}
-	if got := read(`SELECT state || ': ' || reason FROM app_moves WHERE from_service_id = 3`); got != "switched: Going back was interrupted" {
+	if got := read(`SELECT state || ': ' || reason FROM app_moves WHERE from_service_id = 3`); got != "switched: Going back did not happen: it was interrupted" {
 		t.Error("the cut way back:", got)
 	}
 	// After a restore the hold comes before the settling: the new app of such a move stays.

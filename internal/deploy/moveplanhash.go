@@ -30,11 +30,11 @@ func shortHash(parts ...any) string {
 }
 
 // movePlanHash is MovePlanOut.Plan: the target, what is made there, the image, both machines,
-// what is copied and left, what is said about the outage, and what else was said.
+// what is copied and left, the names, what is said about the outage, and what else was said.
 func movePlanHash(out MovePlanOut, s moveSubject, keepName bool) string {
 	return shortHash(s.app, out.Service, s.to, s.newName, keepName, out.CanKeepName, s.ref, out.Image,
 		s.fromPin.instance, s.fromPin.serial, s.toPin.instance, s.toPin.serial, out.Blocks, out.Ticks,
-		s.snap.ConfigFileID, out.Volumes, out.Outage, out.Stays, out.Variables, out.Secrets, out.Files)
+		s.snap.ConfigFileID, out.Domains, out.Covered, out.Volumes, out.Outage, out.Stays, out.Variables, out.Secrets, out.Files)
 }
 
 // copyPlanHash is MovePlanOut.Plan of a copy: that of a move, the project the copy goes into,

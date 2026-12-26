@@ -288,6 +288,9 @@ type Edge struct {
 	NewTunnel func(docker *dockerapi.Client, instance, data string, log *slog.Logger) agentops.TunnelRunner
 	// Guard protects the apps (plan 0040). The full binary sets it, for the same reason.
 	Guard agentops.Guard
+	// SiteCerts keeps the certificates made on this server (plan 0046 D). The full binary
+	// sets it; its files are read before the saved routes are applied.
+	SiteCerts agentops.SiteCerts
 }
 
 // beforeDial is what an enrolled agent does for its apps before it reaches the hub. The routes
@@ -325,9 +328,7 @@ func RemoteDeps(docker *dockerapi.Client, instance, data, version string, log *s
 		d.Builder = newBuilder(docker, instance, data, log)
 	}
 	if edge != nil {
-		if data != "" {
-			d.SiteCerts = agentops.NewSiteCerts(data) // plan 0046 D, only beside the proxy
-		}
+		d.SiteCerts = edge.SiteCerts // plan 0046 D
 		d.Proxy = edge.Applier
 		if edge.NewTunnel != nil { // only beside the proxy (plan 0041)
 			d.Tunnel = edge.NewTunnel(docker, instance, data, log)

@@ -110,6 +110,12 @@ func (d *svcDeps) queueRun(ctx context.Context, c actions.Call, in MoveIn) (Move
 				return actions.Conflict("tick %q first: %s", t.Key, t.Text)
 			}
 		}
+		// A copy takes no name along.
+		if s.mode == modeMove {
+			if err := d.moveTrust(ctx, tx, s.app, s.to, in.AcceptNames); err != nil {
+				return err
+			}
+		}
 		return d.queueMove(ctx, tx, c, queue, in, s, &out)
 	})
 	if err != nil {
@@ -585,17 +591,18 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 	}
 	// Still the app that was judged: the same live version, and no domain or volume that is new.
 	var live sql.NullInt64
-	var domains bool
-	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT active_deploy_id, EXISTS (SELECT 1 FROM domains WHERE service_id = services.id) FROM services WHERE id = ?`, m.from).
-		Scan(&live, &domains); err != nil {
+	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT active_deploy_id FROM services WHERE id = ?`, m.from).Scan(&live); err != nil {
 		return release, err
 	}
-	if live != m.fromDeploy || domains {
+	if live != m.fromDeploy {
 		return release, actions.Conflict("%s changed since the move was confirmed", m.fromRef)
 	}
 	if err := r.moveRuns(ctx, m); err != nil {
 		return release, err
 	}
+	// The new server answers the names before anything stops, and can order what is proved
+	// over DNS.
+	d.on.serveArriving(ctx, m.toServer)
 	vols, err := r.moveVolumes(ctx, m.from)
 	if err != nil {
 		return release, err
@@ -1001,6 +1008,9 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 		if err := handOver(ctx, tx, back.to, back.from); err != nil {
 			return err
 		}
+		if err := handDomains(ctx, tx, back.id, back.to, back.from); err != nil {
+			return err
+		}
 		var swapped bool
 		var stay string
 		if err := tx.QueryRowContext(ctx, `SELECT a.swapped, CASE WHEN EXISTS (SELECT 1 FROM json_each(a.choices_json, '$.back') WHERE value = 'names_stay') THEN p.name ELSE '' END
@@ -1047,6 +1057,9 @@ func (r *Runner) moveCommit(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 		return err
 	}
 	if err := handOver(ctx, tx, m.from, m.to); err != nil {
+		return err
+	}
+	if err := handDomains(ctx, tx, m.id, m.from, m.to); err != nil {
 		return err
 	}
 	var keep bool
@@ -1117,6 +1130,9 @@ type AppMove struct {
 	StoppedAt  string `json:"stopped_at,omitempty" doc:"when the old app was stopped for the copy"`
 	UpAt       string `json:"up_at,omitempty" doc:"when the new app was switched to"`
 	Bytes      int64  `json:"bytes,omitempty"`
+	// Waiting are the moved names that nothing has seen at the new server yet.
+	Waiting []string `json:"waiting_names,omitempty" doc:"domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page"`
+	waiting string   // Waiting as read
 }
 
 // AppMovesOut is the output of moves.list.
@@ -1126,7 +1142,7 @@ type AppMovesOut struct {
 
 func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None) (AppMovesOut, error) {
 	out := AppMovesOut{Moves: []AppMove{}}
-	rows, err := d.DB.R.QueryContext(ctx, `SELECT `+appMoveColumns+` ORDER BY m.id DESC LIMIT 50`)
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT `+appMoveColumns+` ORDER BY m.id DESC LIMIT 50`, leavingSince())
 	if err != nil {
 		return out, err
 	}
@@ -1134,6 +1150,9 @@ func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None)
 	for rows.Next() {
 		var m AppMove
 		if err := rows.Scan(m.fields()...); err != nil {
+			return out, err
+		}
+		if err := m.readWaiting(); err != nil {
 			return out, err
 		}
 		out.Moves = append(out.Moves, m)
