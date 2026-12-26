@@ -7,6 +7,7 @@
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import AgentOld from '../../../../lib/AgentOld.svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
@@ -25,6 +26,7 @@
 	let hk: Housekeeping | undefined = $state();
 	let loadError: string | null = $state(null);
 	let previewError: string | null = $state(null);
+	let agentOld = $state(false);
 	let status = $state('');
 	let alert: string | null = $state(null);
 	let alerts: Alerts | undefined = $state();
@@ -42,6 +44,8 @@
 	const on = $derived(server ? { server } : {});
 	const choose = (s: string) => goto(s ? `?server=${encodeURIComponent(s)}` : page.url.pathname, { reset: false });
 	let shownServer: string | undefined;
+	/** Another server was chosen on this page: what is read is then said with its name. */
+	let switched = $state(false);
 	$effect(() => {
 		const s = server;
 		untrack(() => {
@@ -49,9 +53,11 @@
 				// Another server: nothing of the last one stays on screen.
 				preview = undefined;
 				previewError = null;
+				agentOld = false;
 				usedPct = undefined;
 				status = '';
 				alert = null;
+				switched = true;
 				ctrl?.abort();
 				void loadPreview((ctrl = new AbortController()));
 			}
@@ -63,10 +69,12 @@
 		try {
 			preview = await runAction<Cleanup>('cleanup.preview', on, c.signal);
 			previewError = null;
+			agentOld = false;
 		} catch (e) {
 			if (c !== ctrl) return;
 			const msg = await loadErrorMessage(e);
 			if (msg !== undefined) previewError = msg;
+			agentOld = e instanceof ApiError && e.code === 'server_agent_old';
 		}
 	}
 	async function load(announce = false) {
@@ -138,6 +146,8 @@
 		// The server is what the dialog names, whatever the page shows by the time it is sent.
 		const of = server;
 		const input = of ? { server: of } : {};
+		// For an enrolled server the words name it, as the server requires.
+		const words = of ? `images on ${of}` : 'images';
 		const asked = await formDialog?.ask({
 			title: of ? `Clean up the disk of ${of} now?` : 'Clean up the disk now?',
 			lines: [
@@ -145,10 +155,10 @@
 				'Kept: every live version, anything queued or running, the versions each service keeps (its Versions kept setting), and every image ServerDock did not pull. A removed version of a registry image can still be rolled back to: its image is pulled again.',
 				'This needs a fresh two-factor code.'
 			],
-			label: 'Type images to confirm',
+			label: `Type ${words} to confirm`,
 			value: '',
-			match: 'images',
-			invalid: 'Type images exactly.',
+			match: words,
+			invalid: `Type ${words} exactly.`,
 			confirm: 'Clean up',
 			danger: true
 		});
@@ -160,8 +170,9 @@
 		alert = null;
 		status = 'Cleaning up…';
 		try {
-			const out = await withStepUp(() => runAction<Cleanup>('cleanup.run', input, undefined, 'images'), `to clean up the disk${of ? ` of ${of}` : ''}`, 'Clean up');
-			status = `Done${where(of)}: ${out.summary}`;
+			const out = await withStepUp(() => runAction<Cleanup>('cleanup.run', input, undefined, words), `to clean up the disk${of ? ` of ${of}` : ''}`, 'Clean up');
+			// Stopped early is not done; the summary says what was kept and why.
+			status = `${out.skipped ? 'Not finished' : 'Done'}${where(of)}: ${out.summary}`;
 			await readAgain();
 			await tick();
 			alerts?.focusStatus();
@@ -260,7 +271,7 @@
 	<div class="stack">
 		<ServerSelect id="hk-server" value={server} {choose} />
 		{#key server}
-			<DiskUse bind:this={disk} bind:usedPct {server} canClean={!!preview} {busy} oncleanup={cleanUp} onempty={emptyCache} />
+			<DiskUse bind:this={disk} bind:usedPct {server} named={switched} canClean={!!preview} {busy} oncleanup={cleanUp} onempty={emptyCache} />
 		{/key}
 
 		<Card id="cleanup" title={server ? `Disk cleanup on ${server}` : 'Disk cleanup'} testid="cleanup">
@@ -269,6 +280,7 @@
 			{/snippet}
 			{#if previewError}
 				<p class="note"><span aria-hidden="true">◌</span> Unknown: the preview could not be read. {previewError}</p>
+				{#if server && agentOld}<AgentOld {server} />{/if}
 			{:else if !preview}
 				<p class="note">Working out what can be removed…</p>
 			{:else}
@@ -297,7 +309,7 @@
 				<p>
 					<button type="button" class="danger-confirm" onclick={cleanUp} aria-disabled={busy || preview.images.length === 0 ? 'true' : undefined} aria-describedby="cleanup-why">{busy ? 'Cleaning up…' : 'Clean up now'}</button>
 				</p>
-				<p id="cleanup-why" class="hint">You'll confirm with a fresh two-factor code and by typing the word images. Every cleanup is recorded in the audit log.</p>
+				<p id="cleanup-why" class="hint">You'll confirm with a fresh two-factor code and by typing {server ? `images on ${server}` : 'the word images'}. Every cleanup is recorded in the audit log.</p>
 			{/if}
 		</Card>
 

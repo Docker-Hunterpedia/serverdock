@@ -5,6 +5,7 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { setStepUpHandler } from '../../../lib/api';
+	import AgentOld from '../../../lib/AgentOld.svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import { DockerData, provideDocker } from '../../../lib/dockerdata.svelte';
 	import { modeText, utcTime } from '../../../lib/docker';
@@ -74,6 +75,7 @@
 <p class="note"><span aria-hidden="true">◌</span> <span><b>Read-only.</b> ServerDock removes something here only when you review it, tick it, and confirm with a two-factor code. Its daily cleanup never touches what ServerDock did not create.</span></p>
 
 <Alerts error={data.loadError} status={data.status} bind:this={alerts} />
+{#if server && data.agentOld}<AgentOld {server} />{/if}
 
 <nav aria-label="Docker resources" class="tabstrip">
 	<ul role="list">

@@ -30,6 +30,8 @@
 	type Props = {
 		/** The enrolled server whose disk is shown; empty for this one. */
 		server: string;
+		/** Say whose disk was read also for this server: another one was shown before. */
+		named?: boolean;
 		/** Clean up now is offered only when the image preview could be read. */
 		canClean: boolean;
 		busy: boolean;
@@ -38,7 +40,7 @@
 		/** The disk's used percentage (undefined while unknown): the cleanup card points here from 80 %. */
 		usedPct?: number;
 	};
-	let { server, canClean, busy, oncleanup, onempty, usedPct = $bindable() }: Props = $props();
+	let { server, named = false, canClean, busy, oncleanup, onempty, usedPct = $bindable() }: Props = $props();
 
 	let data: DiskUse | undefined = $state();
 	let error: string | null = $state(null);
@@ -59,7 +61,8 @@
 			data = await getDiskUse(server, c.signal);
 			if (c !== ctrl) return false;
 			error = null;
-			said = first ? 'Disk use read.' : 'Disk use read again.';
+			const whose = server || named ? ` of ${server || 'this server'}` : '';
+			said = first ? `Disk use${whose} read.` : `Disk use${whose} read again.`;
 			usedPct = data.disk ? usedPercent(data.disk) : undefined;
 			return true;
 		} catch (e) {

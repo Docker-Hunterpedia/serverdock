@@ -7,6 +7,7 @@
 	import { tick } from 'svelte';
 	import { ApiError, Cancelled, runAction, withStepUp, type ActionInput } from './api';
 	import { bytes, confirmText, on, outcomeWord, readPreview, utcDate, utcTime, type Kind, type Preview, type PreviewItem, type PruneResult } from './docker';
+	import AgentOld from './AgentOld.svelte';
 	import Field from './Field.svelte';
 	import { currentOpener } from './opener';
 
@@ -29,6 +30,8 @@
 	let ack = $state(false);
 	let result: PruneResult | undefined = $state();
 	let failure = $state('');
+	let agentOld = $state(false);
+	const tooOld = (e: unknown) => e instanceof ApiError && e.code === 'server_agent_old';
 	let unsure = $state(false);
 	let status = $state('');
 	let hint = $state('');
@@ -55,7 +58,7 @@
 	const items = $derived(preview?.items ?? []);
 	const chosen = $derived(items.filter((i) => picked[i.ref]));
 	const sendItems = $derived(kind === 'build_cache' ? (preview?.build_cache ? [{ ref: 'build_cache', fingerprint: preview.build_cache.cutoff }] : []) : chosen.map((i) => ({ ref: i.ref, fingerprint: i.fingerprint })));
-	const want = $derived(confirmText(kind, sendItems));
+	const want = $derived(confirmText(kind, sendItems, at));
 	const matches = $derived(typed.trim() === want && sendItems.length > 0 && (kind !== 'volumes' || ack));
 	const total = $derived(chosen.reduce((a, i) => a + (i.bytes ?? 0), 0));
 	const unknownSize = $derived(chosen.some((i) => i.bytes == null));
@@ -73,6 +76,7 @@
 		ack = false;
 		result = undefined;
 		failure = '';
+		agentOld = false;
 		unsure = false;
 		loadError = '';
 		changed = false;
@@ -92,6 +96,7 @@
 		} catch (e) {
 			if (c !== ctrl) return;
 			loadError = e instanceof ApiError ? e.message : 'Docker could not be read.';
+			agentOld = tooOld(e);
 			phase = 'error';
 			status = '';
 		}
@@ -126,6 +131,7 @@
 		}
 		phase = 'running';
 		failure = '';
+		agentOld = false;
 		status = 'Removing…';
 		const input: ActionInput<'docker.prune'> = { kind, items: sendItems, ...on(at) };
 		if (kind === 'build_cache') input.cutoff = preview!.build_cache!.cutoff;
@@ -142,6 +148,7 @@
 				field?.focus();
 				return;
 			}
+			agentOld = tooOld(err);
 			if (err instanceof ApiError && err.code === 'network') {
 				unsure = true;
 				changed = true;
@@ -189,6 +196,7 @@
 			<p>Reading Docker…</p>
 		{:else if phase === 'error'}
 			<p role="alert" class="unknown"><span aria-hidden="true">◌</span> <span><b>Status unknown:</b> {loadError} Close this and use Refresh to try again. Nothing was removed.</span></p>
+			{#if agentOld}<AgentOld server={at} />{/if}
 		{:else if preview && phase !== 'done'}
 			<p class="why">Read at {utcTime(preview.sampled_at)}. {kind === 'containers' ? 'Containers that start before you confirm are kept. ' : ''}{preview.users_checked ? "The container list was too long to read whole, so each item's users were read one by one. " : ''}{preview.note ?? ''}</p>
 			{#if kind === 'build_cache'}
@@ -226,7 +234,7 @@
 			{#if sendItems.length > 0}
 				<Field
 					id="pd-t-{uid}"
-					label={kind === 'volumes' && sendItems.length === 1 ? `Type the volume's name, ${want}, to confirm` : `Type ${want} to confirm`}
+					label={kind === 'volumes' && sendItems.length === 1 && !at ? `Type the volume's name, ${want}, to confirm` : `Type ${want} to confirm`}
 					bind:value={typed}
 					bind:el={field}
 					hint="The number follows what you tick. Then you confirm with a two-factor code. Recorded in the audit log."
@@ -238,6 +246,7 @@
 				<div class="result strong" role={unsure ? 'alert' : 'alert'}>
 					<h3>{#if unsure}<span aria-hidden="true">◌</span>{:else}<StatusIcon name="warn" />{/if} {unsure ? 'The removal may or may not have happened.' : 'Nothing was removed.'}</h3>
 					<p>{failure}</p>
+					{#if agentOld}<AgentOld server={at} />{/if}
 				</div>
 			{:else if result}
 				<div class="result" class:strong={stoppedOrUnsure} role={stoppedOrUnsure ? 'alert' : 'status'}>
