@@ -3,9 +3,11 @@ package backup
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 )
 
@@ -105,6 +107,12 @@ func TestUpgradeCommitAndUndo(t *testing.T) {
 		t.Fatal(got)
 	}
 
+	// The dialog named another version than the one the way back leads to now.
+	_, stale := g.call(admin(), "databases.upgrade_undo", map[string]any{"service": "shop/db", "to": "16"}, "shop/db")
+	var ue *actions.UserError
+	if !errors.As(stale, &ue) || ue.Code != "version_changed" || !errors.Is(stale, actions.ErrConflict) {
+		t.Fatal(stale)
+	}
 	out, err := undo()
 	if err != nil {
 		t.Fatal(err)

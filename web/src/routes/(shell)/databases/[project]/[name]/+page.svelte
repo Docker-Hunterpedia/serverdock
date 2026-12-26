@@ -316,6 +316,7 @@
 			onstatus={(s) => ((alert = null), (links = []), (status = s))}
 			onalert={showAlert}
 			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
+			onchanged={async () => void (await load())}
 		/>
 	{/if}
 

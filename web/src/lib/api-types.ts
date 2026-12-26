@@ -3243,7 +3243,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation. */
+        /** Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation; with dns_only it does only that, for a server revoked before. */
         post: operations["servers.revoke"];
         delete?: never;
         options?: never;
@@ -7492,8 +7492,10 @@ export interface components {
             status: string;
         };
         DatabasesUpgradeUndoInput: {
-            /** @description <project>/<service> of a database */
+            /** @description <project>/<service> */
             service: string;
+            /** @description the version you were told it goes to (databases.get: undo_to); when the way back leads to another, nothing is changed (409 version_changed). Without it, whatever it leads to when the call arrives */
+            to?: string;
         };
         DatabasesUpgradeUndoOutput: {
             /** @description the deploy's number: follow it like any deploy */
@@ -11633,6 +11635,8 @@ export interface components {
         ServersRevokeInput: {
             /** @description also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation */
             delete_dns?: boolean;
+            /** @description with delete_dns: delete the records of a server that is revoked already and revoke nothing; when the server of this name is not revoked (enrolled again, say), nothing is done (409 not_revoked) */
+            dns_only?: boolean;
             name: string;
         };
         ServersRevokeOutput: {
@@ -12490,6 +12494,8 @@ export interface components {
             keep_dns?: boolean;
             /** @description <project>/<service> */
             service: string;
+            /** @description with delete_volumes: the names of the volumes you saw (services.get: volumes and detached_volumes); when the service has others now, nothing is deleted (409 volumes_changed). A signed-in person has to send it; a token that leaves it out deletes whatever volumes the service has when the delete runs */
+            volumes?: string[];
         };
         ServicesDeleteOutput: {
             cancelled?: number;
@@ -13411,6 +13417,8 @@ export interface components {
         ServicesPromoteInput: {
             /** @description needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now */
             ack_other_image?: boolean;
+            /** @description the number of the live deploy of from that you saw; when another version runs there now, nothing is promoted (409 live_changed). A signed-in person has to send it; a token that leaves it out promotes whatever runs there when the call arrives */
+            deploy?: number;
             /** @description <project>/<service> whose live version is copied */
             from: string;
             /** @description <project>/<service> that gets it */
@@ -13428,6 +13436,8 @@ export interface components {
             status: string;
         };
         ServicesRedeployInput: {
+            /** @description the number of the live deploy you saw; when another version runs now, nothing is deployed (409 live_changed). Without it, whatever runs when the call arrives is deployed again */
+            deploy?: number;
             /** @description <project>/<service> */
             service: string;
         };
@@ -13481,9 +13491,9 @@ export interface components {
             };
         };
         ServicesRemoveVersionsInput: {
-            /** @description delete every version that can be deleted now (the live version stays). Give this or image_ids, not both */
+            /** @description delete every version that can be deleted now (the live version stays). With image_ids, those are what you were shown: when others can be deleted now, nothing is removed (409 versions_changed). Without image_ids, whatever can be deleted when the call arrives */
             all_but_live?: boolean;
-            /** @description 1 to 10 image ids (sha256:...) of the service's versions, from services.versions */
+            /** @description 1 to 10 image ids (sha256:...) of the service's versions, from services.versions. With all_but_live: every id you were shown as deletable */
             image_ids?: string[];
             /** @description <project>/<service> */
             service: string;

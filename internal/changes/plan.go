@@ -33,6 +33,8 @@ type Plan struct {
 	// config is every setting that a deploy or a build of the service would use now. An approval is
 	// bound to it too: the lines name a setting that changed, but not that it changed once more.
 	config string
+	// volumes is what a delete with its volumes showed; approve sends it as what was seen.
+	volumes []string
 }
 
 const configSQL = `SELECT json_array(s.env_version_id, s.file_version_id, s.image_ref, s.container_port, s.health_kind, s.health_path, s.health_timeout_s, s.health_passes,
@@ -189,6 +191,9 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 		}
 		for _, v := range sv.DetachedVolumes {
 			vols = append(vols, v.Name)
+		}
+		if in.DeleteVolumes {
+			p.volumes = append([]string{}, vols...)
 		}
 		if len(vols) > 0 {
 			add("Volumes", strings.Join(vols, ", "), then)

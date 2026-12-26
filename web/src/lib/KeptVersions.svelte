@@ -4,7 +4,7 @@
 	// again. A delete is destructive: a confirm dialog (or the typed reference), then a fresh two-factor code. The
 	// result is said only after the server answers, in the page's one status region.
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from './api';
+	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, withStepUp } from './api';
 	import Badge from './Badge.svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -94,6 +94,7 @@
 		const ref = ctx.ref;
 		const end = ctx.begin('Delete request sent, waiting for the answer…');
 		if (!end) return;
+		let changed = '';
 		stepUpFor = `to delete ${what} of ${ref}`;
 		try {
 			// The exact service reference goes in SD-Confirm; a fresh code is asked for if the window has passed.
@@ -112,12 +113,15 @@
 				await ctx.alert('Could not reach the server. The delete may or may not have happened: use Refresh to check.');
 			} else {
 				await ctx.fail(e);
-				if (e instanceof ApiError && e.status !== 401) void load(); // what the refusal was about may have changed
+				changed = changedSince(e);
+				if (changed) await load();
+				else if (e instanceof ApiError && e.status !== 401) void load(); // what the refusal was about may have changed
 			}
 		} finally {
 			stepUpFor = '';
 			end();
 		}
+		if (changed && ctx.ref === ref) await deleteAll(changed);
 	}
 
 	async function deleteOne(v: Version) {
@@ -131,13 +135,14 @@
 		await remove({ image_ids: [v.image_id] }, `version #${versionNumber(v)}`);
 	}
 
-	async function deleteAll() {
+	async function deleteAll(why?: string) {
 		if (deletable.length === 0 || !ctx.idle()) return;
 		const ref = ctx.ref;
 		const n = deletable.length;
+		const ids = deletable.map((v) => v.image_id);
 		const here = deletable.filter((v) => v.if_deleted === 'unavailable');
 		const keptList = versions.filter((v) => v.state !== 'live' && !v.deletable).map((v) => `#${versionNumber(v)}: ${v.why_not ?? 'kept'}`);
-		const lines = [`${n} ${n === 1 ? 'version' : 'versions'}, ${upTo(deletableSize)}.`];
+		const lines = [...(why ? [why] : []), `${n} ${n === 1 ? 'version' : 'versions'}, ${upTo(deletableSize)}.`];
 		if (here.length) lines.push(`${here.length} ${here.length === 1 ? 'was' : 'were'} built here or ${here.length === 1 ? 'has' : 'have'} no recorded digest, so ${here.length === 1 ? 'it' : 'they'} can no longer be rolled back to (${here.map((v) => `#${versionNumber(v)}`).join(', ')}). The others are pulled again from their registry by digest.`);
 		else lines.push('Each is pulled again from its registry by digest when you roll back to it.');
 		lines.push('Recorded in the audit log. Next, a fresh two-factor code.');
@@ -157,7 +162,7 @@
 			ctx.say('Cancelled. Nothing was deleted.');
 			return;
 		}
-		await remove({ all_but_live: true }, 'versions');
+		await remove({ all_but_live: true, image_ids: ids }, 'versions');
 	}
 </script>
 
@@ -209,7 +214,7 @@
 		{#if !may}<p class="hint">Deleting a version needs an administrator.</p>{:else}
 		<div class="foot">
 			<p id="kv-all-d" class="hint">Keeps only the live version. You confirm by typing {ctx.ref} and with a fresh two-factor code.</p>
-			<button type="button" class="danger-confirm" onclick={deleteAll} aria-disabled={deletable.length === 0 || ctx.busy ? 'true' : undefined} aria-describedby={deletable.length === 0 ? (busyWhy ? 'kv-busy kv-all-d' : 'kv-none kv-all-d') : 'kv-all-d'}>Delete all but live{deletableSize !== undefined ? ` (${upTo(deletableSize)})` : ''}</button>
+			<button type="button" class="danger-confirm" onclick={() => deleteAll()} aria-disabled={deletable.length === 0 || ctx.busy ? 'true' : undefined} aria-describedby={deletable.length === 0 ? (busyWhy ? 'kv-busy kv-all-d' : 'kv-none kv-all-d') : 'kv-all-d'}>Delete all but live{deletableSize !== undefined ? ` (${upTo(deletableSize)})` : ''}</button>
 		</div>
 		{#if deletable.length === 0 && !busyWhy && versions.length > 0}<p id="kv-none" class="hint">Nothing else can be deleted now: only the live version and versions that are in use or kept by another service remain.</p>{/if}
 		{/if}

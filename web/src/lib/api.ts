@@ -234,6 +234,9 @@ export async function passkeyLogin(assertion: import('./passkey').PasskeyAsserti
 
 // ---- the signed-in account (Settings > Security) ------------------------------
 
+/** The server's words when what was confirmed is not so any more (a 409 `…_changed`): the page reads again and asks again. */
+export const changedSince = (e: unknown): string => (e instanceof ApiError && e.code.endsWith('_changed') ? e.message : '');
+
 export class Cancelled extends Error {
 	constructor() {
 		super('cancelled');

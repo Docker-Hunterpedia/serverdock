@@ -50,6 +50,9 @@ func (c *cfgRig) promote(a actions.Actor, extra m) (PromoteOut, error) {
 	for k, v := range extra {
 		in[k] = v
 	}
+	if a.Kind() == actions.KindUser {
+		in["deploy"] = c.liveNumber("p/staging")
+	}
 	out, err := c.invoke(a, "services.promote", in)
 	if err != nil {
 		return PromoteOut{}, err

@@ -50,7 +50,7 @@ const usageText = `usage: serverdock app <command>
   rollback APP --to N                              run an earlier version again
   restart APP                                      restart its container (a short outage)
   envs PROJECT                                     its environments, side by side
-  promote APP [--to APP]                           the version it runs, on another app (default: production's)
+  promote APP [--to APP]                           what it runs when this arrives, on another app (default: production's)
   logs APP [--tail N] [--grep PATTERN]             its newest output
   run APP [--timeout 1h] -- COMMAND [ARG...]       run a command once in its live version
   jobs APP                                         its scheduled jobs

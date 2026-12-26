@@ -156,6 +156,26 @@ test.describe('Kept versions card', () => {
 		await expectNoAxeViolations(page, 'kept versions, busy');
 	});
 
+	test('Delete all but live sends the versions that were listed; another set is read and asked about again', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		let reads = 0;
+		await page.route('**/api/v1/actions/services.versions', (r) => r.fulfill(json({ data: reads++ === 0 ? ALL : versions([V14, V12]) })));
+		const sent: unknown[] = [];
+		await page.route('**/api/v1/actions/services.remove_versions', (r) => {
+			sent.push(r.request().postDataJSON());
+			return r.fulfill(refusal(409, 'versions_changed', 'The versions that can be deleted are not the ones you were shown'));
+		});
+		await signIn(page, server, admin);
+		await openService(page, server.baseURL);
+		await card(page).getByRole('button', { name: /^Delete all but live/ }).click();
+		const d = dialog(page, 'Delete every version of shop/api except the live one?');
+		await d.getByLabel('Type shop/api to confirm').fill('shop/api');
+		await d.getByRole('button', { name: 'Delete 4 versions' }).click();
+		await expect(d).toContainText('are not the ones you were shown');
+		await expect(d.getByRole('button', { name: 'Delete 1 version' })).toBeVisible();
+		expect(sent).toEqual([{ service: 'shop/api', all_but_live: true, image_ids: [V12.image_id, V10.image_id, V7.image_id, V5.image_id] }]);
+	});
+
 	test('Delete one: the dialog names the version, a git-built one warns, step-up is asked, confirm is the reference, the result is said after the answer and the card reloads', async ({ page, server, admin }) => {
 		let reads = 0;
 		await page.route('**/api/v1/actions/services.versions', (r) => r.fulfill(json({ data: reads++ === 0 ? ALL : versions([V14, V12, V9, V7, V5]) })));

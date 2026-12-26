@@ -140,7 +140,8 @@ for (const reload of ['slow', 'failing'] as const) {
 		await sound(page, 'delete the records of a revoked server');
 		await dialog.getByRole('button', { name: 'Delete the records' }).click();
 		await expect.poll(() => sent.length).toBe(2);
-		expect(sent[1]).toEqual({ name: 'web-2', delete_dns: true });
+		// Never a revoke: the name may belong to a new server by now.
+		expect(sent[1]).toEqual({ name: 'web-2', delete_dns: true, dns_only: true });
 		await expect(page.getByTestId('revoked-records')).toContainText('A shop.example.com');
 	});
 }

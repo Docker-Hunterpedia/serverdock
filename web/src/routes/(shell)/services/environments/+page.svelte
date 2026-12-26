@@ -189,6 +189,11 @@
 			image: s.image,
 			number: s.deploy,
 			toProduction: true,
+			reread: async () => {
+				await load(false);
+				const now = envs.find((e) => e.project === env.project)?.services?.find((x) => x.name === s.name);
+				return now?.deploy == null ? undefined : { image: now.image, number: now.deploy };
+			},
 			here: () => shown === p,
 			begin,
 			done: (r: Promoted) => {

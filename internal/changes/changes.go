@@ -476,6 +476,16 @@ func (s *Service) approve(ctx context.Context, c actions.Call, in ApproveIn) (De
 	}
 	// The confirmation is what the person typed, never something the server fills in.
 	raw, opts := json.RawMessage(r.input), actions.Options{Confirm: in.Confirm, RequestID: c.RequestID}
+	if p.volumes != nil { // the volumes in the plan the digest covers, not ones the client named
+		var fields map[string]any
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return DecisionOut{}, err
+		}
+		fields["volumes"] = p.volumes
+		if raw, err = json.Marshal(fields); err != nil {
+			return DecisionOut{}, err
+		}
+	}
 	if err := s.Reg.Authorize(ctx, c.Actor, r.action, raw, opts); err != nil {
 		return DecisionOut{}, err
 	}

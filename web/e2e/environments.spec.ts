@@ -457,3 +457,23 @@ test('The environment form says when the environments could not be loaded', asyn
 	await open(page, server, admin, '/services/clone?project=shop&as=environment');
 	await expect(page.locator('main')).toContainText('The environments of shop could not be loaded (the database is busy): production is copied.');
 });
+
+test('A promotion names the version that was confirmed; another live one is asked about again', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	shop(server);
+	const sent: Record<string, unknown>[] = [];
+	await page.route('**/api/v1/actions/services.promote', (r) => {
+		sent.push(r.request().postDataJSON());
+		if (sent.length === 1) return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'live_changed', message: 'Deploy #1 is not the live one any more' } }) });
+		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { service: 'shop/web', deploy: 6 } }) });
+	});
+	await open(page, server, admin);
+	await promoteButton(page, 'shop-staging/web').click();
+	const ask = page.getByRole('dialog', { name: 'Promote to shop/web?' });
+	await ask.getByRole('button', { name: 'Promote' }).click();
+	await expect(ask).toContainText('Deploy #1 is not the live one any more');
+	expect(sent).toHaveLength(1);
+	await ask.getByRole('button', { name: 'Promote' }).click();
+	await expect.poll(() => sent.length).toBe(2);
+	for (const body of sent) expect(body).toMatchObject({ from: 'shop-staging/web', to: 'shop/web', deploy: expect.any(Number) });
+});

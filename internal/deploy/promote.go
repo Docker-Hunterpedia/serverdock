@@ -22,11 +22,15 @@ const CodeOtherImage = "other_image"
 type PromoteIn struct {
 	From          string `json:"from" doc:"<project>/<service> whose live version is copied"`
 	To            string `json:"to" doc:"<project>/<service> that gets it"`
+	Deploy        int    `json:"deploy,omitempty" doc:"the number of the live deploy of from that you saw; when another version runs there now, nothing is promoted (409 live_changed). A signed-in person has to send it; a token that leaves it out promotes whatever runs there when the call arrives"`
 	AckOtherImage bool   `json:"ack_other_image,omitempty" doc:"needed when the image is another program than the one the target runs: a pulled image of another repository, or one built here that is not shown to be the same app built from the repository, Dockerfile and folder the target has now"`
 }
 
 // Validate implements actions.Validator.
 func (in PromoteIn) Validate() error {
+	if in.Deploy < 0 {
+		return errors.New("deploy is a deploy's number")
+	}
 	for _, ref := range []string{in.From, in.To} {
 		if _, _, err := splitRef(ref); err != nil {
 			return err
@@ -72,6 +76,13 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 	}
 	if !from.activeDeploy.Valid {
 		return PromoteOut{}, actions.Conflict("%s has no live version to promote; deploy it first", in.From)
+	}
+	// A person confirms one version in a dialog: no other one is promoted for them.
+	if c.Actor.Kind() == actions.KindUser && in.Deploy == 0 {
+		return PromoteOut{}, actions.ConflictCode(CodeLiveChanged, "say which live deploy of %s you were shown (deploy), or reload the page: nothing was promoted", in.From)
+	}
+	if err := liveAsSeen(in.From, from, in.Deploy); err != nil {
+		return PromoteOut{}, err
 	}
 	src, err := d.sourceByNumber(ctx, d.DB.R, from.id, int(from.activeNumber.Int64))
 	if err != nil {
@@ -140,7 +151,7 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 			return err
 		}
 		if liveID.Int64 != src.id {
-			return actions.Conflict("the live version of %s changed while this request was being queued; try again", in.From)
+			return actions.ConflictCode(CodeLiveChanged, "the live version of %s changed while this request was being queued; try again", in.From)
 		}
 		var image string
 		if err := tx.QueryRowContext(ctx, `SELECT image_ref FROM services WHERE id = ?`, to.id).Scan(&image); err != nil {
@@ -231,6 +242,17 @@ func (d *svcDeps) promoteFile(ctx context.Context, from, to svcRow, live Snapsho
 		return false, err
 	}
 	return false, d.applyFile(ctx, to.id, id, snap, target, false)
+}
+
+// CodeLiveChanged is the 409 code of an action on a live version that is not the live one any more.
+const CodeLiveChanged = "live_changed"
+
+// liveAsSeen refuses when the caller saw another live deploy of ref than the one of r (0: it says none).
+func liveAsSeen(ref string, r svcRow, seen int) error {
+	if seen == 0 || r.activeNumber.Valid && r.activeNumber.Int64 == int64(seen) {
+		return nil
+	}
+	return actions.ConflictCode(CodeLiveChanged, "Deploy #%d of %s is not the live one any more: nothing was changed. Look at it again", seen, ref)
 }
 
 func registerPromoteActions(r *actions.Registry, d *svcDeps) {

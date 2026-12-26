@@ -2,7 +2,7 @@
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
+	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import AutoUpdateSection from '../../../../../../../lib/AutoUpdateSection.svelte';
 	import ConfigFileForm from '../../../../../../../lib/ConfigFileForm.svelte';
@@ -419,7 +419,7 @@
 
 	/** The records are read before the dialog opens: a second press meanwhile does nothing. */
 	let reading = false;
-	async function deleteService() {
+	async function deleteService(why?: string) {
 		if (reading || !ctx.idle()) return;
 		dStatus = '';
 		dSummary = null;
@@ -445,6 +445,7 @@
 		const r = await formDialog?.ask({
 			title: `Delete ${ref}?`,
 			lines: [
+				...(why ? [why] : []),
 				`This stops and removes the containers of ${ref}, so the app goes offline, and deletes its deploy history and logs. Anything stored inside its containers is lost. If it is the last service in project ${project}, the project goes too. This cannot be undone.`,
 				...dns.lines,
 				'Queued and running deploys of this service are cancelled when the delete is queued. Your next step is a fresh authenticator code.'
@@ -479,11 +480,12 @@
 		const deleteVolumes = n > 0 && r.checked;
 		const end = ctx.begin('');
 		if (!end) return;
+		let changed = '';
 		dStatus = 'Delete request sent, waiting for the answer…';
 		stepUpFor = `to delete ${ref}`;
 		try {
 			// The exact target goes in SD-Confirm; a fresh code is asked for if the 5-minute window has passed.
-			const out = await withStepUp(() => runAction<DeleteOutput>('services.delete', { service: ref, ...(deleteVolumes ? { delete_volumes: true } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, ref));
+			const out = await withStepUp(() => runAction<DeleteOutput>('services.delete', { service: ref, ...(deleteVolumes ? { delete_volumes: true, volumes: [...vols, ...detached].map((v) => v.name!) } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, ref));
 			listNotice.message = `Delete of ${ref} queued. It runs in the background and the service leaves this list when it is done${out.flagged ? ' (a running deploy was told to stop first)' : ''}${out.cancelled ? `; ${out.cancelled} queued ${out.cancelled === 1 ? 'job was' : 'jobs were'} cancelled` : ''}. If it is still listed after a few minutes, open it and use Delete again.`;
 			listNotice.job = out.job;
 			listNotice.ref = ref;
@@ -499,7 +501,9 @@
 				await ctx.fail(err);
 				return;
 			}
-			if (err.needsStepUp) {
+			changed = changedSince(err);
+			if (changed) await ctx.load(false);
+			else if (err.needsStepUp) {
 				// The code was accepted and the server still wants a fresh one: the window ended again.
 				again = true;
 				dSummary = 'Confirming again is needed. Nothing was deleted. Choose Delete again.';
@@ -510,6 +514,7 @@
 			stepUpFor = '';
 			end();
 		}
+		if (changed && ctx.ref === ref) await deleteService(changed);
 	}
 </script>
 
@@ -645,7 +650,7 @@
 		{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
 		<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
 		<Alerts error={dSummary} status={dStatus} bind:this={dAlerts} />
-		<div class="actions"><button type="button" class="danger-confirm" onclick={deleteService} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>
+		<div class="actions"><button type="button" class="danger-confirm" onclick={() => deleteService()} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>
 	</section>
 </div>
 
