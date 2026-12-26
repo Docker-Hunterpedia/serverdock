@@ -95,12 +95,11 @@ func TestPreviewRefusals(t *testing.T) {
 		}
 	}
 	// Only a revoked server lets one service of a preview go by itself (plan 0045).
-	mustExec(t, st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, created_at, updated_at) VALUES ('gone', 'revoked', 'g', 'x', 'x', 'x')`)
-	mustExec(t, st, `UPDATE projects SET server_name = 'gone' WHERE name = 'base-pr-7'`)
-	if err := guardErr(t, st, "services.delete", m{"service": "base-pr-7/web", "forget": true}); err != nil {
+	there := guardFixture(t, "edge")
+	mustExec(t, there, `UPDATE servers SET state = 'revoked', cert_serial = NULL, cert_sha256 = NULL WHERE name = 'edge'`)
+	if err := guardErr(t, there, "services.delete", m{"service": "base-pr-7/web", "forget": true}); err != nil {
 		t.Error("on a revoked server: ", err)
 	}
-	mustExec(t, st, `UPDATE projects SET server_name = NULL WHERE name = 'base-pr-7'`)
 	// With a copy of a database the last login stays; a second one may go.
 	mustExec(t, st, `UPDATE previews SET seed_started_at = 'x'`) // begun, whole or not
 	mustExec(t, st, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (1, 'a', 'h', 1, 1)`)
