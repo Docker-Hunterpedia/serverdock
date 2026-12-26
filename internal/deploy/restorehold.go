@@ -2,7 +2,9 @@ package deploy
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"time"
 
@@ -31,9 +33,14 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 			return err
 		}
 		// Volumes are named after service ids, and apps made after the archive may have left
-		// theirs on a server: the restored counter starts far above any of them. The time too,
-		// so that restoring the same archive twice does not give the same ids out twice.
-		if _, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = max(seq + 1000000, ?) WHERE name = 'services'`, now.Unix()); err != nil {
+		// theirs on a server: the restored counter starts far above any of them. The step is
+		// random, so that restoring the same archive twice does not give the same ids out
+		// twice, also one made after an earlier restore. At most 2^32 a restore: far from the
+		// limit of an id and of what JavaScript holds.
+		var random [4]byte
+		_, _ = rand.Read(random[:]) // never fails
+		step := 1_000_000 + int64(binary.BigEndian.Uint32(random[:]))
+		if _, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = max(seq + ?, ?) WHERE name = 'services'`, step, now.Unix()); err != nil {
 			return err
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE services SET restore_hold = 1 WHERE active_deploy_id IS NOT NULL`)
