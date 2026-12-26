@@ -84,27 +84,47 @@ func (a answers) Check(context.Context, domaincheck.Input) (domaincheck.Result, 
 	return res, nil
 }
 
-// A moved name is seen at its new server only once a resolver's old answer has run out,
-// counted from the change of the record, and a tunnel name by Cloudflare's addresses.
-func TestMovedNameIsSeen(t *testing.T) {
+// A tunnel name is seen moved by Cloudflare's addresses, not by the server's own.
+func TestMovedTunnelNameIsSeen(t *testing.T) {
 	m := newMoveRig(t)
-	ctx := context.Background()
 	m.zone(t)
-	m.domain(t, "shop.example.com", m.old, "zone_id = 1")
 	m.domain(t, "tun.example.com", m.old, "via = 'tunnel'")
-	mustExec(t, m.st, `INSERT INTO dns_records(zone_id, domain_id, kind, cf_record_id, type, name, content, state, created_at, updated_at)
-		VALUES (1, 1, 'address', 'r', 'A', 'shop.example.com', '198.51.100.4', 'ok', '2020-01-01T00:00:00Z', ?)`, time.Now().UTC().Format(time.RFC3339))
-	d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st, DNS: &DNS{DB: m.st}, Check: answers{""}}}
-	if d.moveDNS().seen(ctx, "shop.example.com", "web2") {
-		t.Fatal("seen seconds after the record changed")
-	}
-	mustExec(t, m.st, `UPDATE dns_records SET updated_at = '2020-01-01T00:00:00Z'`)
-	if !d.moveDNS().seen(ctx, "shop.example.com", "web2") {
-		t.Fatal("not seen")
-	}
-	d.Check = answers{domaincheck.VerdictCloudflare}
-	if !d.moveDNS().seen(ctx, "tun.example.com", "web2") {
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st, DNS: &DNS{DB: m.st}, Check: answers{domaincheck.VerdictCloudflare}}}
+	if !d.moveDNS().seen(context.Background(), "tun.example.com", "web2") {
 		t.Fatal("the tunnel name is never seen")
+	}
+}
+
+// A user's check of a moved name finishes it once the change of its record is old enough: the
+// check reads the record first, which must not make the change look new.
+func TestUsersCheckFinishesAMovedName(t *testing.T) {
+	v := newViaRig(t)
+	const host = viaName1
+	v.direct(host)
+	mustExec(t, v.st, `INSERT INTO app_moves(mode, from_ref, from_server, from_instance, from_cert_serial, to_service_id, to_ref, state, choices_json, actor_kind, actor_id, created_at, finished_at)
+		SELECT 'move', 'p/old', 'web2', 'x', 'x', service_id, 'p/web', 'switched', ?, 'user', '1', 'x', ? FROM domains WHERE name = ?`,
+		`{"domains":["`+host+`"],"left":[],"unpointed":["`+host+`"]}`, jobs.FormatTime(time.Now().Add(-time.Hour)), host)
+	v.answers("", addr4)
+	left := func() (got string) {
+		t.Helper()
+		if err := v.st.R.QueryRow(`SELECT json_extract(choices_json, '$.left') FROM app_moves`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	// The look at the end of the job: it points the record, which is too new to be seen.
+	if _, err := v.inv.Invoke(context.Background(), "domains.finish_moves", []byte(`{}`), actions.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if left() != "[]" {
+		t.Fatal(left())
+	}
+	// An hour later.
+	mustExec(t, v.st, `UPDATE dns_records SET created_at = '2020-01-01T00:00:00Z'`)
+	mustExec(t, v.st, `UPDATE app_moves SET choices_json = json_set(choices_json, '$.pointed_at', ?)`, jobs.FormatTime(time.Now().Add(-time.Hour)))
+	v.must(v.user(true), "domains.check", DomainCheckIn{Name: host})
+	if left() != `["`+host+`"]` {
+		t.Fatal("not finished by the check:", left())
 	}
 }
 
@@ -115,6 +135,30 @@ func TestPointRefusesTheServerThatWasLeft(t *testing.T) {
 	err := (&DNS{DB: m.st}).point(context.Background(), "shop.example.com", "web2")
 	if err == nil || !strings.Contains(err.Error(), "is on another server by now") {
 		t.Fatal(err)
+	}
+}
+
+// A look that ends after the move turned round leaves the reason as it was.
+func TestMoveALateLookLeavesTheReasonAlone(t *testing.T) {
+	m := newMoveRig(t)
+	m.domain(t, "shop.example.com", m.old, "")
+	m.switched(t)
+	mustExec(t, m.st, `UPDATE app_moves SET finished_at = ?, choices_json = json_set(choices_json, '$.why', 'the newer reason',
+		'$.unpointed', json('["shop.example.com"]'))`, jobs.FormatTime(time.Now()))
+	for _, answer := range []error{actions.Conflict("an old refusal"), nil} {
+		mustExec(t, m.st, `UPDATE app_moves SET state = 'switched'`)
+		_ = pointMoved(context.Background(), m.st, moveDNS{
+			serve: func(context.Context, string) error { return nil },
+			point: func(context.Context, string, string) (bool, error) {
+				mustExec(t, m.st, `UPDATE app_moves SET state = 'returning'`)
+				return true, answer
+			},
+			managed: func(context.Context, string) bool { return true },
+		})
+		var why string
+		if err := m.st.R.QueryRow(`SELECT COALESCE(json_extract(choices_json, '$.why'), '') FROM app_moves`).Scan(&why); err != nil || why != "the newer reason" {
+			t.Fatal(answer, why, err)
+		}
 	}
 }
 

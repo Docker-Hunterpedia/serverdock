@@ -1255,9 +1255,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			settleLostMoves(cpCtx)
 			// The names of a moved app that wait for this server, after a disconnect or a
 			// power cut. Apart: this call holds the sync's slot.
-			if tr.Hooks.MoveSettle != nil {
-				bg.Go(func() { tr.Hooks.MoveSettle(cpCtx) })
-			}
+			startMoveSettle(cpCtx, &bg, tr.Hooks.MoveSettle)
 			if err := deploy.RetryMoveCleanup(cpCtx, st, moveSched, server); err != nil {
 				log.Warn("what a failed move left on a server is not removed yet", "server", server, "err", err.Error())
 			}
@@ -1777,5 +1775,13 @@ func projectRange(pool netip.Prefix) netip.Prefix {
 func sendAdoptionAlerts(ctx context.Context, engine *alerts.Engine, log *slog.Logger) {
 	if err := engine.SendRecorded(ctx, alerts.KindAdoption); err != nil {
 		log.Warn("alerts: a recorded alert could not be sent", "err", err.Error())
+	}
+}
+
+// startMoveSettle runs settle (deploy.DataHooks.MoveSettle, nil: none) apart and returns at
+// once: a sync's callback holds that sync's slot. A stop waits for it through bg.
+func startMoveSettle(ctx context.Context, bg *sync.WaitGroup, settle func(context.Context)) {
+	if settle != nil {
+		bg.Go(func() { settle(ctx) })
 	}
 }

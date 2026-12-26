@@ -139,7 +139,8 @@ func TestMoveDomains(t *testing.T) {
 		}
 	}
 	old := func() { // the switch was long enough ago for a resolver
-		mustExec(t, m.st, `UPDATE app_moves SET finished_at = ?`, jobs.FormatTime(time.Now().Add(-time.Hour)))
+		ago := jobs.FormatTime(time.Now().Add(-time.Hour))
+		mustExec(t, m.st, `UPDATE app_moves SET finished_at = ?1, choices_json = json_set(choices_json, '$.pointed_at', ?1)`, ago)
 	}
 	const both = "web2:app shop.example.com, local:page shop.example.com+order"
 	run("serve web2") // no record changes while the new server does not have the list

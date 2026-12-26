@@ -398,7 +398,8 @@ func TestSupersededCandidateNeverTouchesTheOldContainer(t *testing.T) {
 	_, j1 := g.deploy(g.svc, func(s *Snapshot) { s.Health.TimeoutS = 600 })
 	<-inHealth
 	g.ops.mu.Lock()
-	g.ops.healthFn = nil
+	// The gate goes on failing: were it to pass before the newer deploy is queued, the first one
+	// would switch and rightly remove the old container.
 	// The newer deploy fails at its pull, so only the superseded one is under test.
 	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
 		return agentops.PullResult{}, opErr(agent.CodeDiskFull, "x")
