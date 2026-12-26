@@ -291,7 +291,7 @@ test.describe('Kept versions card', () => {
 		await step.getByRole('button', { name: 'Delete' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Done: 3 versions removed (up to 600 MiB); 1 kept: Docker refused it.' })).toBeVisible();
 		expect(calls.map((c) => c.confirm)).toEqual(['shop/api', 'shop/api']);
-		expect(calls[1].body).toEqual({ service: 'shop/api', all_but_live: true });
+		expect(calls[1].body).toEqual({ service: 'shop/api', all_but_live: true, image_ids: [V12.image_id, V10.image_id, V7.image_id, V5.image_id] });
 		await expect(card(page).getByTestId('kv-summary')).toContainText('3 on this server');
 	});
 
