@@ -304,7 +304,7 @@ func explorerPostgres(t *testing.T, image string) {
 	if out, failed := r.sh(t, `psql -w -X -h "$(hostname -i)" -U serverdock_reader -d app -v ON_ERROR_STOP=1 -c "SET temp_file_limit = -1"`, "PGPASSWORD="+readerPassword); !failed {
 		t.Errorf("the reader lifted its limit: %s", out)
 	}
-	pgBusy(t, r)
+	pgBusy(t, r, sql)
 	pgCancel(t, r, sql)
 	pgOthersCode(t, r, sql, read)
 	pgLargeCompressed(t, r, sql, read)
@@ -338,21 +338,35 @@ func columns(n int) string {
 }
 
 // The reader may hold two connections: the third is told that the database is busy.
-func pgBusy(t *testing.T, r *rig) {
+func pgBusy(t *testing.T, r *rig, sql func(string) string) {
 	t.Helper()
 	var held []*exec.Cmd
 	for range 2 {
-		c := exec.Command("docker", "exec", r.container, "psql", "-X", "-q", "-U", "serverdock_reader", "-d", "app", "-c", "SELECT pg_sleep(8)")
+		c := exec.Command("docker", "exec", r.container, "psql", "-X", "-q", "-U", "serverdock_reader", "-d", "app", "-c", "SET statement_timeout = 0", "-c", "SELECT pg_sleep(600)")
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
 		held = append(held, c)
 	}
-	time.Sleep(2 * time.Second)
+	until(t, "two connections of the reader", func() bool {
+		return sql(`SELECT count(*) FROM pg_stat_activity WHERE usename = 'serverdock_reader' AND query LIKE '%pg_sleep(600)%'`) == "2"
+	})
 	_, err := r.read(map[string]any{"engine": "postgres", "database": "app", "what": "rows", "schema": "public", "table": "t"})
 	wantOp(t, err, agent.CodeConflict, "busy")
+	sql(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(600)%' AND pid <> pg_backend_pid()`)
 	for _, c := range held {
 		_ = c.Wait()
+	}
+}
+
+// until waits for what a test needs before it goes on: on a loaded machine a client of
+// docker exec can take long to connect.
+func until(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(2 * time.Minute); !ok(); time.Sleep(500 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("waited in vain for %s", what)
+		}
 	}
 }
 
@@ -362,7 +376,7 @@ func pgBusy(t *testing.T, r *rig) {
 func pgCancel(t *testing.T, r *rig, sql func(string) string) {
 	t.Helper()
 	started := sql(`SELECT pg_postmaster_start_time()`)
-	for range 8 {
+	for range 10 {
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 		raw, _ := json.Marshal(map[string]any{"container": r.container, "service": 7, "engine": "postgres", "database": "app", "password": readerPassword,
 			"what": "rows", "schema": "public", "table": "slow", "cursor": "0"})
@@ -571,18 +585,20 @@ func pgRemoval(t *testing.T, r *rig, sql func(string) string) {
 	in("app", give2)
 	// The holder is the exec's own process: one left behind by a shell would be taken over by
 	// the server's main process, which restarts the whole database when it ends badly.
-	holder := exec.Command("docker", "exec", "-e", "PGDATABASE=app", r.container, "psql", "-X", "-q", "-U", "app", "-c", "BEGIN", "-c", "LOCK TABLE held", "-c", "SELECT pg_sleep(20)")
+	holder := exec.Command("docker", "exec", "-e", "PGDATABASE=app", r.container, "psql", "-X", "-q", "-U", "app", "-c", "BEGIN", "-c", "LOCK TABLE held", "-c", "SELECT pg_sleep(600)")
 	if err := holder.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = holder.Process.Kill() })
-	time.Sleep(2 * time.Second)
+	until(t, "the lock", func() bool {
+		return in("app", `SELECT count(*) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(600)%' AND wait_event = 'PgSleep'`) == "1"
+	})
 	err := r.account("postgres", "app", "app", "", false)
 	wantOp(t, err, agent.CodeConflict, "try again")
 	if got := sql(`SELECT rolcanlogin::int FROM pg_roles WHERE rolname = 'serverdock_reader'`); got != "0" {
 		t.Errorf("can log in: %q", got)
 	}
-	sql(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(20)%' AND pid <> pg_backend_pid()`)
+	sql(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE '%pg_sleep(600)%' AND pid <> pg_backend_pid()`)
 	_ = holder.Wait()
 	if err := r.account("postgres", "app", "app", "", false); err != nil || roles() != "0" {
 		t.Fatalf("again: %v, %s", err, roles())
@@ -835,15 +851,19 @@ func explorerMySQL(t *testing.T, image string) {
 	// The account may hold two connections.
 	var held []*exec.Cmd
 	for range 2 {
-		c := exec.Command("docker", "exec", "-e", "MYSQL_PWD="+readerPassword, r.container, "mysql", "-userverdock_reader", "-e", "SELECT SLEEP(8)")
+		c := exec.Command("docker", "exec", "-e", "MYSQL_PWD="+readerPassword, r.container, "mysql", "-userverdock_reader", "-e", "SELECT SLEEP(600)")
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
 		held = append(held, c)
 	}
-	time.Sleep(2 * time.Second)
+	const sleepers = "FROM information_schema.processlist WHERE user = 'serverdock_reader' AND info LIKE 'SELECT SLEEP(600)%'"
+	until(t, "two connections of the reader", func() bool { return root("SELECT COUNT(*) "+sleepers) == "2" })
 	_, err = read("rows", "t", 0)
 	wantOp(t, err, agent.CodeConflict, "busy")
+	for _, id := range strings.Fields(root("SELECT id " + sleepers)) {
+		root("KILL " + id)
+	}
 	for _, c := range held {
 		_ = c.Wait()
 	}
