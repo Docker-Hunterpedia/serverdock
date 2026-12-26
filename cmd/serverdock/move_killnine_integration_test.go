@@ -160,6 +160,10 @@ func newMoveRigOn(t *testing.T, route moveRoute, gitURL string) *moveRig {
 // newMoveRigWith is newMoveRigOn; with proxy the server the app goes to serves names.
 func newMoveRigWith(t *testing.T, route moveRoute, gitURL string, proxy bool) *moveRig {
 	t.Helper()
+	if gitURL != "" {
+		// An image left by one rig is one that the next rig's server "did not load".
+		removeNewBuiltImages(t)
+	}
 	m := &moveRig{remoteRig: newRemoteRig(t, rigOpts{armed: true, gitURL: gitURL}), route: route, side: map[string]*rigAgent{},
 		agentCable: map[string]*cable{}, dockerCable: map[string]*cable{}}
 	// A case that did not get where it waits says what became of the move.
@@ -268,6 +272,25 @@ func (m *moveRig) refOf(svc int64) string {
 func (m *moveRig) row() (state, reason string, stopped bool) {
 	m.scan(`SELECT state, COALESCE(reason, ''), stopped_at IS NOT NULL FROM app_moves ORDER BY id DESC LIMIT 1`, nil, &state, &reason, &stopped)
 	return
+}
+
+// waitPaused is the remote rig's, and ends at once when the move has failed: it cannot reach
+// the point then.
+func (m *moveRig) waitPaused(point string, limit time.Duration) {
+	m.t.Helper()
+	p := filepath.Join(m.hookDir, "paused-"+hookName(point))
+	deadline := time.Now().Add(limit)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(p); err == nil {
+			return
+		}
+		var state, reason string
+		if m.scan(`SELECT state, COALESCE(reason, '') FROM app_moves ORDER BY id DESC LIMIT 1`, nil, &state, &reason) && state == "failed" {
+			m.t.Fatalf("the hub did not pause at %s: the move is %q %q", point, state, reason)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	m.t.Fatalf("the hub did not pause at %s within %s", point, limit)
 }
 
 // askMove reads the plan and confirms it with every tick it asks for.
@@ -509,10 +532,23 @@ func TestIntegrationMoveKillNine(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := newMoveRig(t, c.route)
+			// Cut before the old app is stopped, it must never stop: the same container, not
+			// started again.
+			var old, started string
+			if c.point == "pull:before" || c.point == "move_held:after" || c.point == "move_stopped:before" {
+				old = m.only(c.route.from, m.oldSvc)
+				started = m.inspectField(old, "{{.State.StartedAt}}")
+			}
 			m.arm(c.point)
 			m.move()
 			m.waitPaused(c.point, 4*time.Minute)
 			m.killHub()
+			if old != "" {
+				m.settled()
+				if now := m.only(c.route.from, m.oldSvc); now != old || m.inspectField(now, "{{.State.StartedAt}}") != started {
+					m.t.Error("the old app was stopped or made again")
+				}
+			}
 			m.after(c.want)
 		})
 	}
@@ -845,15 +881,6 @@ func (m *moveRig) removeBuildObjects() {
 	}
 	for _, id := range strings.Fields(m.docker("volume", "ls", "-q", "--filter", label)) {
 		_ = exec.Command("docker", "volume", "rm", "-f", id).Run()
-	}
-	// Every app the rig made, a failed one that is deleted by now too: an image left under its
-	// number is one that the next rig's server "did not load", and its copy fails on it.
-	var last int64
-	m.scan(`SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name = 'services'), 0)`, nil, &last)
-	for svc := int64(1); svc <= last; svc++ {
-		for _, ref := range strings.Fields(m.docker("images", "--format", "{{.Repository}}:{{.Tag}}", "serverdock.invalid/s"+i64s(svc))) {
-			_ = exec.Command("docker", "image", "rm", "-f", ref).Run()
-		}
 	}
 }
 
