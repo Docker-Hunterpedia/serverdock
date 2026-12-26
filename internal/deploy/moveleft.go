@@ -22,10 +22,19 @@ type MoveCleaner struct {
 	*jobs.Scheduler
 	// Ready says whether the server ("": this one) can be asked now; nil: every one.
 	Ready func(server string) bool
+	// LogRoot holds the deploy logs, for the apps whose rows go without a job.
+	LogRoot string
 }
+
+// Logs is where the deploy logs are.
+func (c MoveCleaner) Logs() string { return c.LogRoot }
 
 // ServerReady implements the question SettleMoves asks.
 func (c MoveCleaner) ServerReady(server string) bool { return c.Ready == nil || c.Ready(server) }
+
+// machineGone says that the machine the new app was made on will never be asked again: its
+// server was revoked, or is another machine now. A renewed certificate is not that.
+const machineGone = `EXISTS (SELECT 1 FROM servers s WHERE s.name = m.to_server AND (s.state = 'revoked' OR s.instance_id <> m.to_instance))`
 
 // leftCondition picks the rows whose new app is still to be removed: never one that a restore
 // ended, and none with a job queued or running.
@@ -62,12 +71,17 @@ func removeLeft(ctx context.Context, del MoveDeleter, a leftApp) error {
 }
 
 // RetryMoveCleanup queues what waits for server ("": this one), which has just been synced.
+// What was left on a machine that the name does not mean any more is forgotten first.
 func RetryMoveCleanup(ctx context.Context, db *store.Store, del MoveDeleter, server string) error {
-	all, err := leftApps(ctx, db, ` AND COALESCE(m.to_server, '') = ? COLLATE NOCASE`, server)
-	if err != nil {
-		return err
+	var logs string
+	if l, ok := del.(interface{ Logs() string }); ok {
+		logs = l.Logs()
 	}
-	var errs error
+	errs := ForgetRevokedMoves(ctx, db, logs, time.Now())
+	all, err := leftApps(ctx, db, ` AND COALESCE(m.to_server, '') = ? COLLATE NOCASE AND NOT `+machineGone, server)
+	if err != nil {
+		return errors.Join(errs, err)
+	}
 	for _, a := range all {
 		errs = errors.Join(errs, removeLeft(ctx, del, a))
 	}
@@ -75,9 +89,10 @@ func RetryMoveCleanup(ctx context.Context, db *store.Store, del MoveDeleter, ser
 }
 
 // ForgetRevokedMoves removes ServerDock's rows of the apps that failed moves left on a server
-// that was revoked, and says on the move what stays on the machine. Nothing is sent there.
-func ForgetRevokedMoves(ctx context.Context, db *store.Store, now time.Time) error {
-	all, err := leftApps(ctx, db, ` AND EXISTS (SELECT 1 FROM servers s WHERE s.name = m.to_server AND s.state = 'revoked')`)
+// that was revoked or is another machine now, with their deploy logs under logRoot, and says
+// on the move what stays on the machine. Nothing is sent there.
+func ForgetRevokedMoves(ctx context.Context, db *store.Store, logRoot string, now time.Time) error {
+	all, err := leftApps(ctx, db, ` AND `+machineGone)
 	if err != nil {
 		return err
 	}
@@ -93,7 +108,7 @@ func ForgetRevokedMoves(ctx context.Context, db *store.Store, now time.Time) err
 				return err
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET reason = substr(COALESCE(reason || '. ', '') || ?, 1, 500) WHERE id = ?`,
-				agent.CleanText(a.server, 64)+" was revoked: the new app was removed from ServerDock. Its containers and the volumes this move made are still on that machine", a.move); err != nil {
+				agent.CleanText(a.server, 64)+" was revoked or enrolled as another machine: the new app was removed from ServerDock. Its containers and the volumes this move made are still on the machine it was", a.move); err != nil {
 				return err
 			}
 			if err := noteBuiltGone(ctx, tx, a.service, now); err != nil {
@@ -105,6 +120,9 @@ func ForgetRevokedMoves(ctx context.Context, db *store.Store, now time.Time) err
 			_, err = tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ? AND NOT EXISTS (SELECT 1 FROM services WHERE project_id = ?)`, project, project)
 			return err
 		}))
+		if logRoot != "" {
+			errs = errors.Join(errs, removeLogs(logRoot, a.service))
+		}
 	}
 	return errs
 }

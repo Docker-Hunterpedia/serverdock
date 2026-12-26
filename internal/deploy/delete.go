@@ -778,7 +778,7 @@ func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) 
 			if made[shorts[i]] {
 				own = append(own, name)
 			} else {
-				notes = append(notes, "volume "+name+" not touched: the move did not make it")
+				notes = append(notes, "volume "+name+" not touched: the move has no record of making it (when the answer was lost it may be an empty one of its own)")
 			}
 		}
 		names = own

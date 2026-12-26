@@ -126,7 +126,7 @@ The shared token is gone since M10b: this section now covers a compromised remot
 | **Crashing the control plane with a yamux ping flood**: each ping SYN makes yamux start a goroutine that waits up to 10 s to queue its reply. An agent that sends pings and never reads makes these pile up without limit. | none | `hub.go:228` (`yamux.Client` on the raw conn), `internal/agent/session.go:36` | **Gap G1 (High), built in M1**: measured at 640k goroutines / 2 GiB in 1 s over an in-memory pipe (1.88M goroutines with the guard removed in the regression test). **Fix:** `agent.GuardPings` wraps the connection on both ends (`hub.attach`, `ServeSession`), parses yamux headers, and closes the connection past 4 ping SYNs/s (burst 16), which bounds the goroutines yamux starts per ping (`ConnectionWriteTimeout` stays at yamux's 10 s). Regression test: `TestPingFloodEndsTheSessionAndGoroutinesStayBounded`. |
 | Oversized WebSocket messages | `websocket.NetConn` disables the read limit but streams the data; yamux bounds each stream's window and closes the session when a window is exceeded | library | Built (library behaviour) |
 | Hostile log bytes reaching the operator: terminal escape sequences through the debug route; later the browser and MCP | Only raw bytes, to the service uid | `hub.go` `DebugRoutes` | **Gap G13** (M8, M9) |
-| Reading other nodes' data | The hub never forwards data between agents | `hub.go` | Built |
+| Reading other nodes' data | The hub forwards data between two agents only as a volume of an app that an administrator moves (ADR 0050): each stream on its own session, service and volume set by the hub, parsed and written anew, nothing stored | `hub.go`, `deploy/moverun.go` | Built |
 
 ### A4 — Compromised app container / malicious image
 

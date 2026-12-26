@@ -61,6 +61,13 @@ func keepNameRefusal(ctx context.Context, q jobs.RowQuerier, move int64) (string
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", err
 	}
+	var environment bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE id IN (?, ?) AND environment_of IS NOT NULL)`, a, b).Scan(&environment); err != nil {
+		return "", err
+	}
+	if environment {
+		return "one of them is an environment", nil
+	}
 	var previews bool
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM preview_settings WHERE enabled AND project_id IN (?1, ?2))
 		OR EXISTS (SELECT 1 FROM previews WHERE project_id IN (?1, ?2))

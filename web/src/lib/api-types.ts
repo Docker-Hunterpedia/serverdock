@@ -11737,6 +11737,8 @@ export interface components {
             blocks: string[];
             /** @description this takes the last app of the project with it, so keep_name is possible */
             can_keep_name: boolean;
+            /** @description how many config files the new server will hold */
+            files: number;
             /** @description free on the new server's Docker disk */
             free_bytes?: number | null;
             /** @description the server it runs on */
@@ -11750,6 +11752,8 @@ export interface components {
             project: string;
             /** @description nothing blocks it */
             ready: boolean;
+            /** @description how many of them are secret */
+            secrets: number;
             service: string;
             /** @description what stays behind */
             stays: string[];
@@ -11758,6 +11762,8 @@ export interface components {
                 text: string;
             }[];
             to: string;
+            /** @description how many variables the new server will hold */
+            variables: number;
             /** @description the size of each volume; one that is absent could not be read */
             volume_bytes?: {
                 [key: string]: number;

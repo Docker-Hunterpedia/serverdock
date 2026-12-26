@@ -107,6 +107,9 @@ type MovePlanOut struct {
 	Image       string           `json:"image" doc:"how the new server gets the image"`
 	Outage      string           `json:"outage"`
 	Stays       []string         `json:"stays" doc:"what stays behind"`
+	Variables   int              `json:"variables" doc:"how many variables the new server will hold"`
+	Secrets     int              `json:"secrets" doc:"how many of them are secret"`
+	Files       int              `json:"files" doc:"how many config files the new server will hold"`
 	Plan        string           `json:"plan" doc:"give it to moves.move: it is refused with plan_changed when the plan is another one by then"`
 }
 
@@ -357,6 +360,9 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	if own != 0 {
 		return out, s, nil
 	}
+	if err := d.moveHolds(ctx, q, &out, s.app); err != nil {
+		return out, s, err
+	}
 	if err := d.moveSiblings(ctx, q, &out, s); err != nil {
 		return out, s, err
 	}
@@ -375,6 +381,34 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	}
 	out.Ready = len(out.Blocks) == 0
 	return out, s, nil
+}
+
+// moveHolds counts what the new server will be given to hold. The old one keeps it all.
+func (d *svcDeps) moveHolds(ctx context.Context, q moveQuerier, out *MovePlanOut, app int64) error {
+	var env, file sql.NullInt64
+	if err := q.QueryRowContext(ctx, `SELECT env_version_id, file_version_id FROM services WHERE id = ?`, app).Scan(&env, &file); err != nil {
+		return err
+	}
+	if env.Valid {
+		_, doc, err := openEnvVersion(ctx, q, d.Box, app, env.Int64)
+		if err != nil {
+			return errEnvUnreadable()
+		}
+		out.Variables = len(doc.Vars)
+		for _, v := range doc.Vars {
+			if v.Secret {
+				out.Secrets++
+			}
+		}
+	}
+	if file.Valid {
+		_, list, err := openFileVersion(ctx, q, d.Box, app, file.Int64)
+		if err != nil {
+			return errFilesUnreadable()
+		}
+		out.Files = len(list)
+	}
+	return nil
 }
 
 // moveSiblings asks for a tick when variables name another app of the project: apps find each
@@ -445,8 +479,10 @@ func namesHost(value, app string) bool {
 // apps of the same project moved to before.
 func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanOut, s *moveSubject) error {
 	var earlier sql.NullString
-	err := q.QueryRowContext(ctx, `SELECT p.name FROM app_moves m JOIN services t ON t.id = m.to_service_id JOIN projects p ON p.id = t.project_id
-		WHERE m.state = 'switched' AND substr(m.from_ref, 1, instr(m.from_ref, '/') - 1) = ?1 AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.project, s.to).Scan(&earlier)
+	// By the project's id: a name swap gives a name to another project.
+	err := q.QueryRowContext(ctx, `SELECT p.name FROM app_moves m JOIN services f ON f.id = m.from_service_id
+		JOIN services t ON t.id = m.to_service_id JOIN projects p ON p.id = t.project_id
+		WHERE m.state = 'switched' AND f.project_id = ?1 AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.projectID, s.to).Scan(&earlier)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -481,6 +517,14 @@ func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out 
 		return nil
 	}
 	s.newProject = id
+	var environment bool
+	if err := q.QueryRowContext(ctx, `SELECT environment_of IS NOT NULL FROM projects WHERE id = ?`, id).Scan(&environment); err != nil {
+		return err
+	}
+	if environment {
+		out.Blocks = append(out.Blocks, name+" is an environment of another project: choose another name")
+		return nil
+	}
 	var taken bool
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services WHERE project_id = ? AND name = ?)`, id, s.name).Scan(&taken); err != nil {
 		return err
