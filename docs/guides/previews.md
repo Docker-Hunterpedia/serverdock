@@ -68,7 +68,7 @@ Each commit of a preview gets one commit status, named "ServerDock preview": pen
 
 ## Previews from a Compose file
 
-With a Compose path in the preview settings, each preview is made from the file at the pull request's commit. The preview variables are the only values the file is filled with, and they go over what the file sets for the same service. A name that two services give different values has no value in the file. The page names the variables without a value, never a value. On an own branch the file can put any preview variable, secret ones included, into any service it lists, also one it adds with an image of another source: whoever can push a branch can read them.
+With a Compose path in the preview settings, each preview is made from the file at the pull request's commit. The preview variables are the only values the file is filled with, and they go over what the file sets for the same service. A name that two services give different values has no value in the file. The page names the variables without a value, never a value, as it was when the commit was applied: changed variables reach the file with the next commit or with Rebuild. On an own branch the file can put any preview variable, secret ones included, into any service it lists, also one it adds with an image of another source: whoever can push a branch can read them.
 
 - The project's databases stay ServerDock databases, whatever the file says about a service of the same name.
 - `build:` with `context` and `dockerfile` is accepted for a service that the project builds from this repository. Both must be inside the repository.

@@ -384,7 +384,7 @@ func TestPreviewEventRepeatQuotaAndSetUp(t *testing.T) {
 	raw := m{"project": "shop", "provider": "gitea", "repo": "git.example.net/acme/shop", "number": 1, "action": "closed", "head_ref": "feature", "head_sha": shaA,
 		"updated_at": "2026-03-01T10:00:09.000Z", "deliveries": []string{"id:too-many1"}}
 	hook := actions.WebhookActor("hook:x", "shop")
-	if _, err := call[EventOut](g, hook, "previews.event", raw); err == nil || !strings.Contains(err.Error(), "too many") || g.row() != "creating - a -" {
+	if _, err := call[EventOut](g, hook, "previews.event", raw); !errors.Is(err, actions.ErrRateLimited) || g.row() != "creating - a -" {
 		t.Errorf("full: %v %q", err, g.row())
 	}
 	// Expired ones make room.

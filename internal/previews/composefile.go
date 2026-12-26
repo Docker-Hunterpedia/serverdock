@@ -67,27 +67,23 @@ func fileValues(listed map[string][]envVar, databases map[string][]deploy.Previe
 	return slices.Collect(maps.Values(values))
 }
 
-// readApplied reads the applied file again, for what each step needs of it: who depends on whom,
-// and what was left out of it, to be said (names only, never a value).
-func (s *settling) readApplied(file []byte, services []service) (*compose.Stack, []string, error) {
-	listed, err := (Deps{Box: s.p.Box}).openEnv(s.ctx, s.tx, s.baseID)
-	if err != nil {
-		return nil, nil, err
-	}
-	databases := map[string][]deploy.PreviewVar{}
-	for _, x := range services {
-		if x.engine == "" {
-			continue
-		}
-		own, err := s.p.Kit.Env(s.ctx, s.tx, x.id)
-		if err != nil {
-			return nil, nil, err
-		}
-		databases[x.name] = databaseVars(own, x.engine, listed[x.name], s.fork)
-	}
-	stack, err := compose.LoadPreview(file, s.base, fileValues(listed, databases, s.fork))
-	if err != nil {
-		return nil, nil, actions.Conflict("%v", err)
+// appliedFile is what settling needs of the applied file, worked out once, when the project
+// is written: the file is not read again, so variables changed since do not count until the
+// next commit or a Rebuild. Names only, never a value.
+type appliedFile struct {
+	Services []appliedService `json:"services"` // in the reader's order: each after what it depends on
+	Notes    []string         `json:"notes,omitempty"`
+}
+
+type appliedService struct {
+	Name      string   `json:"name"`
+	DependsOn []string `json:"depends_on,omitempty"`
+}
+
+func applied(stack *compose.Stack) appliedFile {
+	var a appliedFile
+	for _, svc := range stack.Services {
+		a.Services = append(a.Services, appliedService{svc.Name, svc.DependsOn})
 	}
 	var unset []string
 	ports := false
@@ -97,28 +93,27 @@ func (s *settling) readApplied(file []byte, services []service) (*compose.Stack,
 		}
 		ports = ports || strings.Contains(n.Path, ".ports[")
 	}
-	var notes []string
 	if len(unset) > 0 {
-		notes = append(notes, "no value for "+strings.Join(unset, ", "))
+		a.Notes = append(a.Notes, "no value for "+strings.Join(unset, ", "))
 	}
 	if ports {
-		notes = append(notes, "no port of the server is published")
+		a.Notes = append(a.Notes, "no port of the server is published")
 	}
-	return stack, notes, nil
+	return a
 }
 
 // fileServices writes the services of the file into the preview's project. base are the
 // project's, listed the preview variables, databases the filled ones of each database.
-func (s *settling) fileServices(file []byte, base []baseService, listed map[string][]envVar, databases map[string][]deploy.PreviewVar) error {
+func (s *settling) fileServices(file []byte, base []baseService, listed map[string][]envVar, databases map[string][]deploy.PreviewVar) (*compose.Stack, error) {
 	stack, err := compose.LoadPreview(file, s.base, fileValues(listed, databases, s.fork))
 	if err != nil {
 		s.fileRefused = true
-		return actions.Conflict("%v", err)
+		return nil, actions.Conflict("%v", err)
 	}
 
 	ids, err := s.services()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	has := map[string]bool{}
 	for _, x := range ids {
@@ -133,9 +128,9 @@ func (s *settling) fileServices(file []byte, base []baseService, listed map[stri
 	}
 	if len(has) > most {
 		if s.fork {
-			return actions.Conflict("the Compose file adds services, which a fork's preview cannot have")
+			return nil, actions.Conflict("the Compose file adds services, which a fork's preview cannot have")
 		}
-		return actions.Conflict("the preview would have %d services, the ones no longer in the file among them: at most %d, %d more than the project: remove the preview, then press Rebuild", len(has), most, extraServices)
+		return nil, actions.Conflict("the preview would have %d services, the ones no longer in the file among them: at most %d, %d more than the project: remove the preview, then press Rebuild", len(has), most, extraServices)
 	}
 
 	for _, svc := range stack.Services {
@@ -144,7 +139,7 @@ func (s *settling) fileServices(file []byte, base []baseService, listed map[stri
 		var baseID int64
 		// By name, not only by number: the project can have got a service since.
 		if i < 0 && s.fork {
-			return actions.Conflict("the Compose file adds services, which a fork's preview cannot have")
+			return nil, actions.Conflict("the Compose file adds services, which a fork's preview cannot have")
 		}
 		if i >= 0 {
 			b = base[i]
@@ -152,7 +147,7 @@ func (s *settling) fileServices(file []byte, base []baseService, listed map[stri
 				continue // it stays the project's kind of database
 			}
 			if err := s.tx.QueryRowContext(s.ctx, `SELECT id FROM services WHERE project_id = ? AND name = ?`, s.baseID, b.name).Scan(&baseID); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		spec := deploy.PreviewService{Name: svc.Name, Image: svc.Image, Command: svc.Command, Port: svc.ContainerPort, StopGraceS: svc.StopGraceS,
@@ -160,10 +155,10 @@ func (s *settling) fileServices(file []byte, base []baseService, listed map[stri
 			Run: deploy.RunOptions{Entrypoint: svc.Entrypoint, User: svc.User, WorkingDir: svc.WorkingDir, Init: svc.Init, ShmMB: svc.ShmMB, Healthcheck: svc.Healthcheck}}
 		if svc.Build != nil {
 			if !s.sameRepo(b) {
-				return actions.Conflict("%s: build is accepted only for a service the project builds from this repository", svc.Name)
+				return nil, actions.Conflict("%s: build is accepted only for a service the project builds from this repository", svc.Name)
 			}
 			if spec.ContextDir, spec.Dockerfile, err = buildPaths(s.compose, svc.Build); err != nil {
-				return actions.Conflict("%s: %v", svc.Name, err)
+				return nil, actions.Conflict("%s: %v", svc.Name, err)
 			}
 			spec.Image = ""
 		}
@@ -172,10 +167,10 @@ func (s *settling) fileServices(file []byte, base []baseService, listed map[stri
 		}
 		id, err := s.p.Kit.Define(s.ctx, s.tx, s.project, baseID, spec)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := s.p.Kit.Confine(s.ctx, s.tx, id, baseID, s.memory, s.cpus); err != nil {
-			return err
+			return nil, err
 		}
 		// The file's variables, and over them the preview's of this service.
 		vars := serviceVars(listed[svc.Name], databases, s.fork)
@@ -185,27 +180,27 @@ func (s *settling) fileServices(file []byte, base []baseService, listed map[stri
 			}
 		}
 		if len(vars) > policy.MaxEnvVars {
-			return actions.Conflict("%s: at most %d variables", svc.Name, policy.MaxEnvVars)
+			return nil, actions.Conflict("%s: at most %d variables", svc.Name, policy.MaxEnvVars)
 		}
 		slices.SortFunc(vars, func(a, b deploy.PreviewVar) int { return strings.Compare(a.Name, b.Name) })
 		if err := s.p.Kit.SetEnv(s.ctx, s.tx, s.p.actor(s.base), id, vars); err != nil {
-			return err
+			return nil, err
 		}
 		if svc.Build != nil {
 			if err := s.source(b, id); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if err := s.protect(b, id, baseID); err != nil {
-			return err
+			return nil, err
 		}
 		if b.address {
 			if err := s.address(b.name, id); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return nil
+	return stack, nil
 }
 
 // buildPaths are the context, from the repository's root, and the Dockerfile in it. A
