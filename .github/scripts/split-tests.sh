@@ -6,8 +6,9 @@
 #
 # The tests of files built only with TAG (the ones with a real Docker) share a daemon and its
 # ports, and some measure dropped connections under load: they run first, alone, one after
-# another. Every other test goes round the parts. A test that is listed and printed no result
-# fails the run, so none is lost.
+# another. Every other test goes round the parts. PARTS 0 runs the tests with TAG only, for a job
+# beside one that runs the others. A test that is listed and printed no result fails the run, so
+# none is lost.
 set -euo pipefail
 
 if [ "$#" -lt 2 ]; then
@@ -28,11 +29,15 @@ if [ -n "$tag" ]; then
 	# shellcheck disable=SC2086 # a list of file names of this repository, none with a space
 	[ -z "$files" ] || sed -nE 's/^func ((Test|Fuzz|Example)[A-Za-z0-9_]*)\(.*/\1/p' $files | sort -u >"$work/tagged"
 fi
+if [ "$parts" = 0 ] && [ ! -s "$work/tagged" ]; then
+	echo "no test with the tag '$tag' in $dir" >&2
+	exit 1
+fi
 first="" # the part that runs alone
 if [ -s "$work/tagged" ]; then
 	first=$work/list0
 	grep -Fxf "$work/tagged" "$work/all" >"$first"
-	grep -vFxf "$work/tagged" "$work/all" | awk -v n="$parts" -v w="$work" '{print > (w "/list" (NR % n + 1))}'
+	[ "$parts" = 0 ] || grep -vFxf "$work/tagged" "$work/all" | awk -v n="$parts" -v w="$work" '{print > (w "/list" (NR % n + 1))}'
 else
 	awk -v n="$parts" -v w="$work" '{print > (w "/list" (NR % n))}' "$work/all"
 fi

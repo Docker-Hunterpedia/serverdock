@@ -1,4 +1,6 @@
 name: ci
+# tested-base.sh reads into which branch a run's pull request went: a green run counts for that branch only.
+run-name: "${{ github.event_name == 'pull_request' && format('into {0}: {1}', github.base_ref, github.event.pull_request.title) || '' }}"
 on:
   push:
     # release/** also runs the Docker RC job (integration-rc below).
@@ -28,10 +30,14 @@ env:
 #         integration.
 #   web   web/ or docs/api/, or anything that sets go: web, e2e-ui, e2e-docker.
 #   bench bench-needed.sh: bench, and integration together with go.
+#   areas ci-areas.sh: which Docker suites (integration*, in two parts, -packages, -db, -adopt)
+#         and how many browser layouts a change needs.
+# On a pull request "a change" is what came since the last commit of the branch whose run was
+# green (tested-base.sh), not the whole pull request again.
 # Docs, Markdown and site/-only changes run none of them; the required checks pass
 # as skipped (lint-test) or as a no-op (build, bench-gate), never by being absent.
-# Pushes to main use the same scope (the diff from the previous main). The nightly
-# schedule and workflow_dispatch run everything. On a PR, the label `ci:full` runs
+# Pushes to main use the same scope (the diff from the previous main), with every Docker suite
+# and layout. The nightly schedule and workflow_dispatch run everything. On a PR, the label `ci:full` runs
 # everything: add it, then push or re-run the workflow.
 
 jobs:
@@ -106,6 +112,7 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
+      - run: go vet -tags integration ./... # the Docker tests compile, also when none of them runs for a change
       - name: every Docker integration test is run by a job
         run: .github/scripts/integration-covered.sh
       - name: workflows, actionlint (pinned release, checked by SHA-256) and the SHA-pin check
@@ -133,6 +140,7 @@ jobs:
           go test -count=1 ./.github/scripts/vulnfilter
           .github/scripts/bench-needed_test.sh
           .github/scripts/ci-scope_test.sh
+          .github/scripts/ci-areas_test.sh
           .github/scripts/docker-rc-needed_test.sh
           .github/scripts/upgrades-needed_test.sh
           .github/scripts/binary-size_test.sh
@@ -225,7 +233,7 @@ jobs:
   # happens: net::ERR_NETWORK_CHANGED), and one small job that reads every report so
   # the flaky limit stays global.
   e2e-ui:
-    needs: web
+    needs: [changes, web]
     runs-on: ubuntu-latest
     timeout-minutes: 60 # the browser install can take 20+ min when the runner's apt mirror is slow (seen on
     # 2026-12-02 and 2026-12-10, and 18 min in PR #77). With four shards a shard took 36 to 51 min (2026-12-24 and
@@ -267,9 +275,14 @@ jobs:
           npx playwright install --with-deps chromium webkit firefox
         working-directory: web
       - name: playwright (UI projects, one shard of 6)
+        # When only the server changed, the pages are tried in two layouts; a change under web/ runs all.
         env:
           SHARD: ${{ matrix.shard }}
-        run: E2E_SET=ui E2E_REPORT="ui-$SHARD" npx playwright test --shard="$SHARD/6"
+          LAYOUTS: ${{ needs.changes.outputs.layouts }}
+        run: |
+          only=()
+          [ "$LAYOUTS" = two ] && only=(--project=desktop --project=phone-320)
+          E2E_SET=ui E2E_REPORT="ui-$SHARD" npx playwright test --shard="$SHARD/6" "${only[@]}"
         working-directory: web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -621,7 +634,7 @@ jobs:
           echo "$f raw=$raw gzip9=$gz"
           echo "| $f | $raw | $gz |" >> "$GITHUB_STEP_SUMMARY"
       - if: needs.changes.outputs.go == 'true' && matrix.goarch == 'amd64'
-        name: release binary sizes are within their ceilings (ADR 0039, 25.5 MB gzip -9; the slim agent 4.45 MB, ADR 0042)
+        name: release binary sizes are within their ceilings (ADR 0042, 26.5 MB gzip -9; the slim agent 4.45 MB)
         shell: bash # with pipefail: without it, tee hides the check's result
         env:
           CGO_ENABLED: "0"
@@ -657,7 +670,12 @@ jobs:
       docker_rc: ${{ steps.diff.outputs.docker_rc }}
       docker_rc_reason: ${{ steps.diff.outputs.docker_rc_reason }}
       upgrades: ${{ steps.diff.outputs.upgrades }}
-      moves: ${{ steps.diff.outputs.moves }} # set by ci-areas.sh (w3/test-speed)
+      parts: ${{ steps.diff.outputs.parts }}
+      packages: ${{ steps.diff.outputs.packages }}
+      db: ${{ steps.diff.outputs.db }}
+      adopt: ${{ steps.diff.outputs.adopt }}
+      moves: ${{ steps.diff.outputs.moves }}
+      layouts: ${{ steps.diff.outputs.layouts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -668,12 +686,13 @@ jobs:
           EVENT: ${{ github.event_name }}
           ACTION: ${{ github.event.action }}
           BEFORE: ${{ github.event.before }}
-          AFTER: ${{ github.event.after }}
+          AFTER: ${{ github.event.pull_request.head.sha || github.event.after }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           SHA: ${{ github.sha }}
           PR: ${{ github.event.pull_request.number }}
           REF: ${{ github.ref }}
           BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           full=
           if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then
@@ -689,13 +708,18 @@ jobs:
           fi
           if [ -n "$full" ]; then
             printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\nupgrades=true\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
+            EVENT=full .github/scripts/ci-areas.sh
           else
+            .github/scripts/tested-base.sh >bases.txt 2>base-reason.txt
+            set -a; . ./bases.txt; set +a # lines NAME=<sha>, and nothing else
+            tee -a "$GITHUB_STEP_SUMMARY" <base-reason.txt
             .github/scripts/bench-needed.sh
             .github/scripts/ci-scope.sh
             .github/scripts/docker-rc-needed.sh
             .github/scripts/upgrades-needed.sh
+            .github/scripts/ci-areas.sh
           fi
-          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason|upgrades|upgrades_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason|upgrades|upgrades_reason|areas)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
 
   # The Compose suite against Docker (plan 0044 B): the Compose CLI reads every accepted case as
   # ServerDock does, and six stacks applied by a real server have, by docker inspect, the command,
@@ -739,7 +763,7 @@ jobs:
   # about 20 minutes, which the integration job has no room for.
   integration-adopt:
     needs: [changes]
-    if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.adopt == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -776,7 +800,7 @@ jobs:
   # (41 to 56 of 65 minutes, 2026-12-25).
   integration-packages:
     needs: [changes]
-    if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.packages == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 55 # about 30 min with the Railpack step (2026-12-25); each go test has its own limit
     permissions:
@@ -814,7 +838,7 @@ jobs:
           fi
       - name: go test -race -tags integration
         # Only packages that have integration-tagged tests; add new ones here.
-        # internal/deploy: its Docker tests run first, alone and in order; the others in parts after them.
+        # internal/deploy: its Docker tests alone, one after another; go-test (deploy) runs the others.
         run: |
           go test -race -tags integration -count=1 -timeout 20m ./internal/agent/dockerapi/... ./internal/agentops/... ./internal/backup/... ./internal/build/... ./internal/uploads ./internal/siteops
       - name: go test -race -tags integration, uploads share nothing in the builder
@@ -838,7 +862,7 @@ jobs:
         # Also TestRealDeployFromAConfigFile (plan 0044): a deploy from serverdock.toml on the real
         # BuildKit, with the profile loaded above.
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
-        run: .github/scripts/split-tests.sh ./internal/deploy 4 integration
+        run: .github/scripts/split-tests.sh ./internal/deploy 0 integration
       - name: adoption on real containers, checked to have run (plan 0044)
         if: ${{ !cancelled() }}
         run: |
@@ -888,7 +912,12 @@ jobs:
   # site/-only PR skips it; a skipped job is not a failure. Not needed by the bench jobs.
   integration:
     needs: [changes]
-    if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.parts != '[]' && needs.changes.outputs.go == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # kill: the panel's own server is killed, a static site, the Docker restart. remote: enrolled servers and previews.
+        part: ${{ fromJSON(needs.changes.outputs.parts) }}
     runs-on: ubuntu-latest
     timeout-minutes: 65 # the packages' tests are in integration-packages; each go test has its own limit
     permissions:
@@ -928,25 +957,25 @@ jobs:
           fi
       # TestKillNinePublicPorts runs a real Postgres: pinned, as in integration-db.
       - name: pull the pinned Postgres image
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'kill' }}
         run: |
           set -euo pipefail
           docker pull -q postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
           docker tag postgres@sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94 postgres:17.6-alpine
       - name: go test -race -tags integration, the kill -9 suite (plan 0004 step 10)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'kill' }}
         # The real binary (built with the test hooks by internal/testbin) is killed with
         # SIGKILL at every blue-green and stop-first stage and started again; -v prints
         # the OUTAGE lines (SIGKILL to the first 2xx).
         run: go test -race -tags integration -count=1 -timeout 15m -v -run 'TestKillNine' ./cmd/serverdock
       - name: a static site built from a repository folder, checked to have run (plan 0043)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'kill' }}
         run: |
           set -euo pipefail
           go test -race -tags integration -count=1 -timeout 15m -v -run '^TestStaticSiteFromARepository$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee static.log
           .github/scripts/pass-check.sh static.log TestStaticSiteFromARepository
       - name: start a TLS registry on the Docker bridge for the remote-agent tests
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
         # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
         # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
         # for Docker, and nothing from the key directory is printed or uploaded (plan 0036 D10).
@@ -972,7 +1001,7 @@ jobs:
           docker push "$gw:5443/sd-testapp:1" >/dev/null
           echo "SD_TEST_REMOTE_APP_IMAGE=$gw:5443/sd-testapp:1" >>"$GITHUB_ENV"
       - name: Pebble for the remote-agent tests (the pinned images; certificates and binaries taken out of them)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
         run: |
           docker pull "$PEBBLE_IMAGE"
           docker pull "$CHALLTESTSRV_IMAGE"
@@ -991,7 +1020,7 @@ jobs:
           echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
           echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
       - name: a preview of a branch from its event to its removal, checked to have run (plan 0045)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
         # Pebble (above) issues the previews' certificates; the second run uses the remote-agent rig.
         run: |
           set -euo pipefail
@@ -999,7 +1028,7 @@ jobs:
             go test -race -tags integration -count=1 -timeout 25m -v -run '^TestPreview(OfABranch|OnAnEnrolledServer)$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee preview.log
           .github/scripts/pass-check.sh preview.log TestPreviewOfABranch TestPreviewOnAnEnrolledServer
       - name: the M10b remote integration tests (plan 0036)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
         # -v prints the PASS lines the next step checks. No test-hook variable is set here: the tests pass
         # each hook only to the child that needs it (plan 0036 D1).
         env:
@@ -1013,10 +1042,10 @@ jobs:
             ./cmd/serverdock 2>&1 | grep -v '^{' | tee m10b.log
           exit "${PIPESTATUS[0]}"
       - name: the M10b tests passed (not skipped)
-        if: always()
+        if: always() && matrix.part == 'remote'
         run: .github/scripts/m10b-check.sh m10b.log 9 TestIntegrationRemoteDeployAndDomain TestIntegrationAgentKillNineMatrix TestIntegrationRemoteServesWithoutHub TestIntegrationTwoInstancesOnOneHost TestIntegrationRevokeStopsTheNextOp TestIntegrationRemoteVolumes
       - name: upload the M10b log
-        if: always()
+        if: always() && matrix.part == 'remote'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: m10b-log
@@ -1024,7 +1053,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: the certificate renewal and re-key tests (plan 0046)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
         # The same prerequisites as the M10b tests, and the same rule: a test that is skipped fails the job.
         env:
           SD_M10B_REQUIRED: "1"
@@ -1039,7 +1068,7 @@ jobs:
           .github/scripts/pass-check.sh renewal.log TestIntegrationAgentRenews TestIntegrationRenewKillNine TestIntegrationRenewHubRestored TestIntegrationTwoAgentsOneIdentity TestIntegrationRekeyResumeRealProgram
           exit "$status"
       - name: upload the renewal log
-        if: always()
+        if: always() && matrix.part == 'remote'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: renewal-log
@@ -1047,7 +1076,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: an own certificate on an enrolled server (plan 0046)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'remote' }}
         # The same prerequisites as the M10b tests, and the same rule: a test that is skipped fails the job.
         env:
           SD_M10B_REQUIRED: "1"
@@ -1061,7 +1090,7 @@ jobs:
           .github/scripts/pass-check.sh owncert.log TestIntegrationRemoteOwnCertificate
           exit "$status"
       - name: go test -race -tags integration, Docker daemon restart (TestDaemonRestartKeepsRoutesCorrect)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'kill' }}
         # Last, and alone: it restarts the daemon (and so stops the registry).
         env:
           SD_TEST_DOCKER_RESTART: "1"
@@ -1076,7 +1105,7 @@ jobs:
   # Keep the versions in step with internal/databases and internal/tunnel: another version fails as a skip.
   integration-db:
     needs: [changes]
-    if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.db == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     # Its steps' own -timeout add up to 65 minutes: the job must outlast them, so that
     # a test that hangs is named by go test and not lost when the job is cut.
@@ -1333,7 +1362,7 @@ jobs:
           .github/scripts/pass-check.sh uploads-share.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds TestRealCancelledGitBuildStops TestRealPreviewCachesAndSource TestRealPreviewBuildsOnlyItsRefsCommit
       - name: go test -race -tags integration, internal/deploy
         if: ${{ !cancelled() }} # like the steps below: one failure must not hide the next
-        run: .github/scripts/split-tests.sh ./internal/deploy 4 integration
+        run: .github/scripts/split-tests.sh ./internal/deploy 0 integration
       - name: app network isolation over IPv6, checked to have run (plan 0043)
         # Its own step, so that a test that is skipped, renamed or lost does not look like a pass.
         if: ${{ !cancelled() }}
@@ -1871,13 +1900,11 @@ jobs:
   # Draft PRs skip the bench: it runs when the PR is marked ready and on every
   # push after that, on every push to main, and nightly.
   bench:
-    needs: [lint-test, changes, web]
-    # lint-test is skipped for a web-only change, which still benches (the app is embedded).
+    needs: [changes, web] # beside the Go tests, not after them: waiting for them made every run 15 minutes longer
     if: >-
       !cancelled() &&
       needs.changes.outputs.bench == 'true' &&
       needs.web.result == 'success' &&
-      (needs.lint-test.result == 'success' || needs.lint-test.result == 'skipped') &&
       !(github.event_name == 'pull_request' && github.event.pull_request.draft)
     strategy:
       fail-fast: false

@@ -138,6 +138,7 @@ func runner(t *testing.T, st *store.Store, sock, data string) (*actions.Registry
 		Box:  box, Jobs: queue, Refresh: sameActor{}, Instance: runInstance, Data: data}
 	Register(reg, deps)
 	x := RegisterStart(reg, deps)
+	x.settle = 2 * time.Second // the shipped ten: TestIntegrationAdoptEndToEnd
 	x.SetInvoker(reg.SystemInvoker())
 	x.SetApps(noDeploys{})
 	return reg, x, queue

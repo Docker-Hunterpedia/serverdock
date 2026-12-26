@@ -49,7 +49,7 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 
 	r.admin.must("services.create", map[string]any{"project": "rv", "name": "web", "server": server, "image_ref": r.remoteImage,
 		"container_port": 8080, "health": map[string]any{"kind": "tcp", "timeout_s": 30, "passes": 1}, "drain_s": 10, "stop_grace_s": 2})
-	r.admin.reauth()
+	r.admin.fresh()
 	r.admin.mustConfirm("services.set_volumes", ref, map[string]any{"service": ref, "volumes": []any{map[string]any{"kind": "volume", "name": "data", "target": "/data"}}})
 	r.admin.must("services.deploy", map[string]any{"service": ref})
 	r.waitSucceeded(ref, 1, 180*time.Second)
@@ -67,7 +67,7 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	// Enough that does not compress for the copy to be under way while a part is uploaded.
 	g.sh(orig, "dd if=/dev/urandom of=/v/big bs=1M count=48 2>/dev/null")
 
-	r.admin.reauth()
+	r.admin.fresh()
 	r.admin.must("backups.target_set", map[string]any{"endpoint": srv.URL, "region": "us-east-1", "bucket": "bkt",
 		"access_key": "AKID", "secret_key": "S3-SECRET-value", "path_style": true, "allow_http": true, "allow_private": true})
 
@@ -93,12 +93,12 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	}
 	copyNow := func(mode string) map[string]any {
 		t.Helper()
-		r.admin.reauth()
+		r.admin.fresh()
 		return r.admin.must("volumes.backup", map[string]any{"service": ref, "volume": "data", "mode": mode})
 	}
 	restore := func(backup int64) map[string]any {
 		t.Helper()
-		r.admin.reauth()
+		r.admin.fresh()
 		return r.admin.mustConfirm("volumes.restore", ref, map[string]any{"service": ref, "backup": backup})
 	}
 	lastBackup := func() (id int64, state, reason string) {
@@ -152,7 +152,7 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	running(orig)
 
 	// 3. Put in use by a data deploy.
-	r.admin.reauth()
+	r.admin.fresh()
 	r.admin.mustConfirm("volumes.switch", ref, map[string]any{"service": ref, "volume": "data", "to": ready})
 	r.waitSucceeded(ref, 2, 180*time.Second)
 	running(restored)
@@ -242,7 +242,7 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	r.waitFor("three volumes", time.Minute, func() bool { return len(volumes()) == 3 })
 
 	// 7. The kept volume goes only when asked, and only it.
-	r.admin.reauth()
+	r.admin.fresh()
 	r.admin.mustConfirm("volumes.remove_kept", ref, map[string]any{"service": ref, "spare": kept})
 	if got := volumes(); len(got) != 2 || strings.Contains(strings.Join(got, " ")+" ", orig+" ") {
 		t.Errorf("volumes after removing the kept one: %v", got)
@@ -284,7 +284,7 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	}
 	r.startAgent(a)
 	r.waitSynced(server, 2*time.Minute)
-	time.Sleep(20 * time.Second) // past the second look, with the lock still held by the job
+	time.Sleep(12 * time.Second) // past the second look, with the lock still held by the job
 	close(release)
 	front.Store(func(*http.Request) {})
 	if st := jobEnds(cutCopy, 3*time.Minute); st != "failed" {
@@ -364,7 +364,7 @@ func TestIntegrationRemoteVolumes(t *testing.T) {
 	// SIGTERM, so the stop takes its whole grace), and starts again at once: it sees the app
 	// running, Docker stops it after that, and ServerDock starts it again.
 	const grace = 20
-	r.admin.reauth()
+	r.admin.fresh()
 	r.admin.must("services.update", map[string]any{"service": ref, "stop_grace_s": grace})
 	// deploy, not redeploy: a redeploy keeps the live version's settings, the old grace too.
 	r.admin.must("services.deploy", map[string]any{"service": ref})
