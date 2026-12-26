@@ -15,13 +15,19 @@
 	const ctrl = new AbortController();
 	onDestroy(() => ctrl.abort());
 
+	/** Counts the reads: an answer to an older one is dropped. */
+	let read = 0;
 	async function load(asked = false) {
+		const mine = ++read;
 		status = asked ? 'Reading…' : '';
 		try {
-			moves = (await listMoves(ctrl.signal)).moves;
+			const out = (await listMoves(ctrl.signal)).moves;
+			if (mine !== read) return;
+			moves = out;
 			loadError = '';
 			if (asked) status = 'Read again.';
 		} catch (e) {
+			if (mine !== read) return;
 			const msg = await loadErrorMessage(e);
 			if (msg === undefined) return;
 			loadError = msg;
@@ -56,6 +62,7 @@
 	<p class="note">No app has been moved yet. A move is started under an app's Settings.</p>
 {:else}
 	<Card id="moves" title="Newest first" testid="moves-list">
+		{#if moves.length >= 50}<p>Only the 50 newest moves are shown.</p>{/if}
 		<ul role="list">
 			{#each moves as m (m.id)}
 				<li>

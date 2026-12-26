@@ -132,7 +132,8 @@
 	}
 
 	/** The way back was queued: the card above says from here how it goes. */
-	async function wentBack(notice: string) {
+	async function wentBack(of: number, notice: string) {
+		if (of !== id) return;
 		status = `Going back was started. ${notice}`;
 		await load();
 		await tick();
@@ -166,7 +167,7 @@
 		<p><strong tabindex="-1" bind:this={heading}>{words.word}.</strong> {words.text}</p>
 		{#if move.step}<p data-testid="move-step">{move.step}.</p>{/if}
 		{#if move.reason}<p data-testid="move-reason">{move.reason}</p>{/if}
-		{#if move.state === 'failed'}
+		{#if move.state === 'failed' && move.reason_code !== 'restored'}
 			<!-- What matters most after a failed move: whether the app comes back, and where. -->
 			<p data-testid="move-after">
 				{move.stopped_at ? `It was stopped for the copy. ServerDock starts it on ${serverWord(move.from_server)} again, once that server is connected.` : 'The move did not stop it.'}
@@ -204,7 +205,7 @@
 		</Card>
 	{/if}
 	{#if move.state === 'switched' && move.mode === 'move' && move.from}
-		{#key move.id}<GoBack service={move.from} started={wentBack} />{/key}
+		{#key move.id}<GoBack move={move.id} service={move.from} started={wentBack} />{/key}
 	{/if}
 {:else if !loadError}
 	<p class="note">Loading…</p>

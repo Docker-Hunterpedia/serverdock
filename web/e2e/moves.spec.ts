@@ -501,3 +501,27 @@ test('an app held after a restore leads to its move', async ({ page, server, adm
 	await expect(page.getByTestId('move-reason')).toContainText('was restored');
 	await expect(page.getByTestId('go-back')).toBeVisible();
 });
+
+test('a move that a restore ended claims nothing about where the app runs', async ({ page, server, admin }) => {
+	const cut = move('failed', { reason_code: 'restored', reason: 'ServerDock was restored while this move was under way', stopped_at: '2026-12-20T10:01:00Z' });
+	await mockAction(page, 'moves.get', cut);
+	await mockAction(page, 'moves.list', { moves: [cut] });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/moves/7`);
+	const card = page.getByTestId('move-state');
+	await expect(card).toContainText('Not known. ServerDock was restored while this move was under way. The app may run on web-2 with newer data: check there first.');
+	await expect(card).not.toContainText('Not moved');
+	await expect(card.getByTestId('move-after')).toHaveCount(0);
+	await page.getByRole('link', { name: 'All moves' }).click();
+	await expect(page.getByTestId('moves-list')).toContainText('Not known. this server to web-2');
+});
+
+test('a plan of the way back that is about another move cannot be confirmed', async ({ page, server, admin }) => {
+	await mockAction(page, 'moves.get', move('switched'));
+	await mockAction(page, 'moves.back_plan', { plan: 'b1', move: 9, service: 'shop/api', ready: true, blocks: [], notes: [], ticks: [] });
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/moves/7`);
+	await page.getByRole('button', { name: 'Show what going back would do' }).click();
+	await expect(alert(page)).toContainText('the answer is about move #9, not this one');
+	await expect(page.getByRole('button', { name: 'Go back…' })).toHaveCount(0);
+});

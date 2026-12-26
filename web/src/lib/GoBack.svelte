@@ -12,7 +12,7 @@
 	import { mutationMessage } from './services';
 	import StepUpDialog from './StepUpDialog.svelte';
 
-	let { service, started }: { service: string; started: (notice: string) => void | Promise<void> } = $props();
+	let { move, service, started }: { move: number; service: string; started: (move: number, notice: string) => void | Promise<void> } = $props();
 
 	let plan: BackPlan | undefined = $state();
 	let accepted: Record<string, boolean> = $state({});
@@ -60,9 +60,20 @@
 		alert = null;
 		status = 'Working out what going back would do…';
 		try {
-			plan = await planBack(service, ctrl.signal);
+			const out = await planBack(service, ctrl.signal);
+			// The server picks the move by the app: an answer about another one is not this page's.
+			if (out.move && out.move !== move) {
+				status = '';
+				alert = `No plan: the answer is about move #${out.move}, not this one.`;
+				await tick();
+				alerts?.focus();
+				return;
+			}
+			plan = out;
 			status = plan.ready ? 'The plan is below. Nothing was changed.' : 'The plan is below: something blocks going back. Nothing was changed.';
 		} catch (e) {
+			// Leaving the page ends the read.
+			if (ctrl.signal.aborted) return;
 			await fail(e, 'No plan: ');
 		} finally {
 			reading = false;
@@ -70,6 +81,7 @@
 	}
 
 	async function ask() {
+		if (busy) return;
 		changed = '';
 		await read();
 	}
@@ -107,7 +119,7 @@
 		status = 'Asking to go back…';
 		try {
 			const out = await goBack(sent, asked.value);
-			await started(out.notice);
+			await started(move, out.notice);
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 409) {
 				await read();
@@ -131,8 +143,8 @@
 <StepUpDialog bind:this={stepUp} />
 
 <Card id="back" title="Go back" testid="go-back">
-	<p>The app can be given back to the server it came from. What was changed on the new server since the move stays there.</p>
-	<p><button type="button" onclick={ask} aria-disabled={reading ? 'true' : undefined}>Show what going back would do</button></p>
+	<p>{plan?.ready ? `The app can be given back to ${serverWord(plan.to ?? '')}.` : 'Going back would give the app to the server it came from.'} What was changed on the new server since the move stays there.</p>
+	<p><button type="button" onclick={ask} aria-disabled={reading || busy ? 'true' : undefined}>Show what going back would do</button></p>
 	{#if changed}<p class="banner" tabindex="-1" bind:this={changedNote} data-testid="back-changed">{changed}</p>{/if}
 	{#if plan}
 		{#if plan.blocks.length}

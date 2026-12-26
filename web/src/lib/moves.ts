@@ -45,9 +45,14 @@ export const serverWord = (server: string) => (server === 'local' ? 'this server
 export const isOpen = (state: Move['state']) => state === 'preparing' || state === 'running' || state === 'returning';
 
 /** Where it stands, in one heading word and one sentence that claims no more than the state says. */
-export function stateWords(m: Pick<Move, 'state' | 'from_server' | 'to_server' | 'stopped_at'>): { word: string; text: string } {
+export function stateWords(m: Pick<Move, 'state' | 'from_server' | 'to_server' | 'stopped_at' | 'reason_code'>): { word: string; text: string } {
 	const from = serverWord(m.from_server);
 	const to = serverWord(m.to_server);
+	// A restore brought back older records: where the app runs now is not recorded in them.
+	if (m.reason_code === 'restored') {
+		const where = m.state === 'failed' ? `The app may run on ${to} with newer data: check there first.` : `The app may run on ${to} or on ${from}: check both first.`;
+		return { word: 'Not known', text: `ServerDock was restored while this move was under way. ${where}` };
+	}
 	switch (m.state) {
 		case 'preparing':
 			return { word: 'Getting ready', text: `The app still runs on ${from}. Nothing was stopped.` };
@@ -56,7 +61,7 @@ export function stateWords(m: Pick<Move, 'state' | 'from_server' | 'to_server' |
 				? { word: 'Moving: the app is down', text: `The app was stopped on ${from} and is being brought up on ${to}.` }
 				: { word: 'Moving', text: `The app still runs on ${from} while ${to} gets it ready.` };
 		case 'switched':
-			return { word: 'Moved', text: `The app was switched to ${to}. ${from} keeps its data, variables and files.` };
+			return { word: 'Moved', text: `The app was switched to ${to}. ${from.charAt(0).toUpperCase() + from.slice(1)} keeps its data, variables and files.` };
 		case 'done':
 			return { word: 'Moved', text: `The app was switched to ${to}.` };
 		case 'returning':

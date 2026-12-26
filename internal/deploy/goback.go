@@ -184,6 +184,7 @@ type backMove struct {
 	fromDeploy     int64
 	upAt           string
 	namesStay      string // why the projects' names cannot be swapped back, "" if they can or need not
+	swapped        bool   // the move gave the new app the old project's name
 }
 
 // judgeBack finds the move and every reason against going back that the database knows.
@@ -262,6 +263,7 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 		JOIN projects p ON p.id = f.project_id WHERE m.id = ?`, m.id).Scan(&swapped, &project); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return m, err
 	}
+	m.swapped = swapped
 	if swapped {
 		why, err := keepNameRefusal(ctx, q, m.id)
 		if err != nil {
