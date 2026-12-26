@@ -67,6 +67,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/settingssum"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sources/github"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
@@ -536,6 +537,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		return err
 	}
 	defer st.Close()
+	// From here on this database is the one that says which server certificates are current.
+	if _, err := st.W.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, statebackup.ServersUncheckedKey); err != nil {
+		return err
+	}
 	// bg holds the short-lived start-up goroutines that use the store or Docker (the
 	// BuildKit sweep, the follow-up of interrupted backups). Every one ends with the
 	// scheduler's context and is joined here, before the store's final close: a query

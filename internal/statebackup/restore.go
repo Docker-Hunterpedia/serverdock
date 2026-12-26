@@ -394,9 +394,10 @@ type Restored struct {
 	// Ended counts what the restore took away from the archive's database.
 	Ended Ended
 	// ServersChecked says that the replaced database told which server certificates are
-	// current; Revoked names the servers of the archive that were revoked for that.
-	ServersChecked bool
-	Revoked        []RevokedServer
+	// current; Revoked names the servers of the archive that were revoked for that, and
+	// Unchecked the enrolled ones when it did not.
+	ServersChecked     bool
+	Revoked, Unchecked []RevokedServer
 
 	// What RaiseNewIDs needs: the times of the first pass and the counters it set.
 	now, created time.Time
@@ -487,10 +488,13 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	now := cfg.Now()
 	// Read before anything is moved.
 	current, checked := currentCerts(ctx, cfg.Data, src)
-	var revoked []RevokedServer
+	var revoked, unchecked []RevokedServer
 	ended, raised, err := prepareRestored(ctx, filepath.Join(src, dbName), now, facts.Created, func(tx *sql.Tx) (err error) {
+		named, err := checkServers(ctx, tx, current, checked, now)
 		if checked {
-			revoked, err = revokeStale(ctx, tx, current, now)
+			revoked = named
+		} else {
+			unchecked = named
 		}
 		return err
 	})
@@ -567,7 +571,7 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if err := store.RestoreSnapshot(cfg.Data, filepath.Join(src, dbName)); err != nil {
 		return Restored{Facts: facts}, err
 	}
-	out := Restored{Facts: facts, Ended: ended, ServersChecked: checked, Revoked: revoked, now: now, created: facts.Created, raised: raised}
+	out := Restored{Facts: facts, Ended: ended, ServersChecked: checked, Revoked: revoked, Unchecked: unchecked, now: now, created: facts.Created, raised: raised}
 	if moved {
 		out.Kept = kept
 		_ = store.SyncDir(filepath.Dir(kept))

@@ -420,6 +420,11 @@ func TestStateRestoreRevokesServersWithOldCertificates(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = back.Close() }()
+	var args string
+	if err := back.R.QueryRow(`SELECT args_json FROM audit_log WHERE action = ? AND phase = 'intent'`, actStateRestored).Scan(&args); err != nil ||
+		!strings.Contains(args, `"server_certs_checked":true`) || !strings.Contains(args, `"servers_revoked":["gone","off","web1"]`) {
+		t.Errorf("audit row: %v %s", err, args)
+	}
 	reg := &servers.Registry{DB: back}
 	for name, c := range map[string]struct {
 		serial string
@@ -448,6 +453,100 @@ func TestStateRestoreOnAnotherMachineSaysTheCertificatesAreNotChecked(t *testing
 		t.Fatalf("restore: %d %s %s", code, out, errs)
 	}
 	if strings.Contains(out, "Revoked by this restore") || !strings.Contains(out, "Enrolled servers:\n  web1\n") || !strings.Contains(out, "accepted with its old certificate") {
+		t.Errorf("%q", out)
+	}
+}
+
+// ServerDock itself asks for a second run when a later step fails. The second one finds the
+// archive's own copy in place, which says nothing about what is current: it must warn too.
+func TestASecondRestoreDoesNotVouchForAnUncheckedOne(t *testing.T) {
+	src := newData(t)
+	ctx := context.Background()
+	st, err := store.Open(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(src, "pki"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "pki", "ca.crt"), []byte("this hub's authority"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.W.Exec(`INSERT INTO servers(name, state, cert_serial, cert_sha256, created_at, updated_at) VALUES ('web1', 'enrolled', '1', 'aa', 'x', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	arch := archiveOf(t, src, st)
+	_ = st.Close()
+	data := newData(t)
+	for run := 1; run <= 2; run++ {
+		code, out, errs := runState(t, testPass+"\n", "restore", "--data", data, "--yes", arch)
+		if code != 0 {
+			t.Fatalf("run %d: %d %s %s", run, code, out, errs)
+		}
+		if !strings.Contains(out, "could not be checked:\n  web1\n") || !strings.Contains(out, "accepted with its old certificate") {
+			t.Errorf("run %d does not warn: %q", run, out)
+		}
+	}
+	marked := func() (n int) {
+		t.Helper()
+		ro, err := store.OpenReadOnly(data, store.ReadOnlyOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = ro.Close() }()
+		if err := ro.DB.QueryRow(`SELECT count(*) FROM meta WHERE key = ?`, statebackup.ServersUncheckedKey).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if marked() != 1 {
+		t.Fatal("the restored database is not marked")
+	}
+	_, stop := startServer(t, serverConfig{Data: data, ControlSocket: shortSock(t)})
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if marked() != 0 {
+		t.Fatal("the first start did not clear the mark")
+	}
+}
+
+// The same authority beside a new, empty database says nothing about the servers: none is
+// revoked, and the restore says that it did not check.
+func TestARestoreOverAnotherInstallsDatabaseRevokesNothing(t *testing.T) {
+	src := newData(t)
+	ctx := context.Background()
+	st, err := store.Open(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := func(dir string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(dir, "pki"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "pki", "ca.crt"), []byte("this hub's authority"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ca(src)
+	if _, err := st.W.Exec(`INSERT INTO servers(name, state, cert_serial, cert_sha256, created_at, updated_at) VALUES ('web1', 'enrolled', '1', 'aa', 'x', 'x')`); err != nil {
+		t.Fatal(err)
+	}
+	arch := archiveOf(t, src, st)
+	_ = st.Close()
+	data := newData(t)
+	ca(data)
+	fresh, err := store.Open(ctx, data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = fresh.Close()
+	code, out, errs := runState(t, testPass+"\n", "restore", "--data", data, "--yes", arch)
+	if code != 0 {
+		t.Fatalf("%d %s %s", code, out, errs)
+	}
+	if strings.Contains(out, "Revoked by this restore") || !strings.Contains(out, "could not be checked") {
 		t.Errorf("%q", out)
 	}
 }
