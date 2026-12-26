@@ -531,7 +531,7 @@
 		<p class="note">Changes are saved now and used by the next deploy.</p>
 		{#if configFailed}<p class="note">Could not check which of these serverdock.toml sets. Reload the page to try again.</p>{/if}
 		<Alerts error={fSummary} links={fLinks} status={fStatus} bind:this={fAlerts} />
-		<form novalidate onsubmit={saveFields} oninput={clearError}>
+		<form novalidate onsubmit={saveFields} data-hold={fBusy} oninput={clearError}>
 			<Field id={idOf('containerPort')} label="Port your app listens on" bind:value={containerPort} inputmode="numeric" error={fErrors.containerPort} hint={`Where the app listens inside its container. A port can be changed here, not removed.${from('app.port')}`} />
 			<fieldset aria-describedby={from('health.path') ? 'st-health-file' : undefined}>
 				<legend>Health check</legend>
@@ -597,7 +597,7 @@
 		<h2 id="h-source">Image repository</h2>
 		<p class="note">Where the image comes from. To deploy another tag or digest of the same repository, use Deploy instead.</p>
 		<Alerts error={iSummary} status={iStatus} bind:this={iAlerts} />
-		<form novalidate onsubmit={saveSource} oninput={() => { iError = ''; iSummary = null; }}>
+		<form novalidate onsubmit={saveSource} data-hold={iBusy} oninput={() => { iError = ''; iSummary = null; }}>
 			<Field id="s-image" label="Image" bind:value={image} error={iError} hint="{builtHere(svc.image_ref) ? 'Empty, because this app is built here. ' : ''}Any repository or registry. It is used by the next deploy; nothing changes until you deploy." />
 			<div class="actions"><button type="submit" aria-disabled={iBusy ? 'true' : undefined}>{iBusy ? 'Saving…' : 'Change image repository'}</button><span class="inline" aria-hidden="true">{iStatus}</span></div>
 		</form>

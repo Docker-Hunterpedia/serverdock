@@ -175,7 +175,7 @@
 		</div>
 		<div class="actions"><button type="button" class="primary" onclick={() => dlg?.close()}>I have copied it</button></div>
 	{:else}
-		<form onsubmit={createToken} aria-busy={busyToken} novalidate>
+		<form onsubmit={createToken} aria-busy={busyToken} novalidate data-hold={busyToken}>
 			<Field id="token-name" label="Name" bind:value={tokenName} autocomplete="off" hint="What it is for, for example “backup script”." error={tokenErrors.name} />
 			<fieldset>
 				<legend>Access</legend>

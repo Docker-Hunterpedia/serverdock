@@ -12,7 +12,7 @@
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
 	import { hostStatus } from '../../../lib/hostupdates';
-	import { ApiError, Cancelled, setStepUpHandler, signedOutReason, withStepUp } from '../../../lib/api';
+	import { ApiError, changedSince, Cancelled, setStepUpHandler, signedOutReason, withStepUp } from '../../../lib/api';
 	import { SEC6_DOCS_URL, DOCKER_N13_URL, getChecks, getDocker, getExposure, mutationMessage, withCommands as serverCommands, type DockerInfo, type Exposure, type SystemChecks } from '../../../lib/services';
 	import { checkState as serverState } from '../../../lib/labels';
 	import {
@@ -160,6 +160,7 @@
 		if (!access?.your_address) return;
 		const line = `${access.your_address} my address`;
 		text = text.trim() ? `${text.trim()}\n${line}` : line;
+		warnings = [];
 		void say(`Added your address, ${access.your_address}.`);
 	}
 
@@ -181,11 +182,13 @@
 		}
 		fieldError = '';
 		busy = true;
+		const checked = text;
 		stepWhy = 'to change who can reach the panel';
 		stepVerb = 'Put on trial';
 		try {
 			if (!warnings.length) {
 				const c = await checkAccess(parsed.entries);
+				if (text !== checked) return await stop('The list changed while it was checked. Nothing was saved: save again.');
 				if (c.warnings.length) return await warn(c.warnings);
 			}
 			const out = await withStepUp(() => setAccess(parsed.entries, warnings.length > 0 && ack));
@@ -215,12 +218,15 @@
 		stepWhy = 'to keep the new allowlist';
 		stepVerb = 'Keep the list';
 		try {
-			const out = await withStepUp(() => confirmAccess());
+			const seen = access.pending.map((e) => e.cidr);
+			const out = await withStepUp(() => confirmAccess(seen));
 			await load(false);
 			await say(`Kept. ${out.active.length} ${out.active.length === 1 ? 'address range' : 'address ranges'} may reach the panel.`);
 			await tick();
 			document.getElementById('access-title')?.focus();
 		} catch (e) {
+			// Another list is on trial now: it is read, and Keep is pressed again for what is shown.
+			if (changedSince(e)) await load(false);
 			await fail(e);
 		} finally {
 			busy = false;

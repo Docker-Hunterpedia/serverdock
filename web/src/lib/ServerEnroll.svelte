@@ -169,7 +169,7 @@
 		</div>
 		<div class="actions"><button type="button" class="primary" onclick={() => dlg?.close()}>I have copied it</button></div>
 	{:else}
-		<form onsubmit={add} aria-busy={busy} novalidate>
+		<form onsubmit={add} aria-busy={busy} novalidate data-hold={busy}>
 			<Field id="server-name" label="Name" bind:value={name} autocomplete="off" hint="Letters, digits, _ . or -, for example web-2." error={errors.name} />
 			<div class="field">
 				<label for="server-expiry">The token works for</label>

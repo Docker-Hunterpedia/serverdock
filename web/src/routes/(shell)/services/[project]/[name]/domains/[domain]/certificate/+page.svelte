@@ -142,7 +142,7 @@
 {#if !loaded && !error}
 	<p class="note">Loading…</p>
 {:else if loaded}
-	<form novalidate onsubmit={save} class="narrow" aria-busy={busy}>
+	<form novalidate onsubmit={save} class="narrow" aria-busy={busy} data-hold={busy}>
 		<Card id="choice" title="Certificate" landmark={false}>
 			<fieldset>
 				<legend class="sr">Where the certificate for {name} comes from</legend>

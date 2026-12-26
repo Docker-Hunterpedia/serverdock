@@ -61,7 +61,7 @@
 		<p class="note">A file in the app's repository can set how it runs. Where it names a setting, it wins over the one saved here; for memory, CPUs, copies and time limits the smaller of the two is used; a variable saved here wins.</p>
 		<Alerts {error} {status} bind:this={alerts} />
 		{#if info.git}
-			<form novalidate onsubmit={save} oninput={() => (pathError = '')}>
+			<form novalidate onsubmit={save} data-hold={busy} oninput={() => (pathError = '')}>
 				<div class="switch">
 					<label class="chk"><input type="checkbox" role="switch" id="cf-on" bind:checked={enabled} /> <span>Read the file at each build<span aria-hidden="true" class="state">: {enabled ? 'On' : 'Off'}</span></span></label>
 				</div>

@@ -352,7 +352,7 @@
 			{#if list.target_warning}<p class="wrap"><StatusIcon name="warn" /> {list.target_warning}</p>{/if}
 		{/if}
 		{#if may && targets.length > 1}
-			<form onsubmit={saveTarget}>
+			<form onsubmit={saveTarget} data-hold={busy}>
 				<TargetSelect id="sch-target" bind:value={targetChoice} {targets} keep={list?.keep} />
 				<div class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Save target</button></div>
 			</form>
@@ -361,7 +361,7 @@
 			{#if list}<p>{list.schedule ? `${scheduleWords(list.schedule)} (${list.timezone || 'UTC'}), keeping ${list.keep}.` : 'No schedule.'}{list.next_run ? ` Next scheduled backup: ${absolute(list.next_run)}.` : ''}</p>{/if}
 			<p class="hint">Changing the schedule, backing up now, testing and restoring need an administrator.</p>
 		{:else}
-		<form onsubmit={saveSchedule} novalidate>
+		<form onsubmit={saveSchedule} novalidate data-hold={busy}>
 			<fieldset class="when">
 				<legend>When to back up</legend>
 				{#each PRESETS as p (p.id)}

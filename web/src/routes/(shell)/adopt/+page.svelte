@@ -123,9 +123,10 @@
 		}
 		busy = true;
 		status = 'Checking. Nothing is changed…';
+		const was = project;
 		try {
 			plan = await runAction<Plan>('adopt.plan', input);
-			project = plan.project;
+			if (project === was) project = plan.project; // what was typed meanwhile stays
 			plannedFor = JSON.stringify({ ...input, project: plan.project });
 			status = plan.ready ? 'It can be adopted. Read what would happen.' : 'It cannot be adopted as it is. Nothing was changed.';
 			await tick();
@@ -251,7 +252,7 @@
 		{:else if !groups.length}
 			<p>There is no container that ServerDock does not manage already.</p>
 		{:else}
-			<form onsubmit={check} novalidate>
+			<form onsubmit={check} novalidate data-hold={busy}>
 				<fieldset class="picks">
 					<legend>Choose an app or a stack</legend>
 					{#each groups as g, i (g.label)}

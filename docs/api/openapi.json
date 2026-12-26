@@ -76,7 +76,15 @@
       },
       "AccessConfirmInput": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "cidrs": {
+            "description": "the ranges of the list on trial that you were shown (access.get: pending); when another list is on trial, nothing is kept (409 pending_changed). Without them, whatever is on trial is kept",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
         "type": "object"
       },
       "AccessConfirmOutput": {

@@ -365,7 +365,7 @@
 					{/snippet}
 				</ResponsiveTable>{/if}
 			{:else}
-			<form novalidate onsubmit={save}>
+			<form novalidate onsubmit={save} data-hold={busy}>
 				{#if rows.length === 0}
 					<div class="unknown-note cardtext" data-testid="env-empty">
 						<h3>No variables yet</h3>

@@ -154,7 +154,7 @@
 {:else if !from}
 	<p>Choose the project first: open <a href="/services">Services</a> and use “Environments” under it.</p>
 {:else}
-	<form novalidate onsubmit={submit} class="narrow" aria-busy={busy}>
+	<form novalidate onsubmit={submit} class="narrow" aria-busy={busy} data-hold={busy}>
 		<Card id="clone" title={asEnv ? 'New environment' : 'New project'} landmark={false}>
 			{#if asEnv}
 				<p>Makes a standing environment of {from}, for example staging: a new project with the same services, settings and variables. Volumes start empty, databases get new passwords, and nothing is deployed until you deploy it.</p>

@@ -349,9 +349,12 @@
 	// ---- send this domain's visitors to another one (plan 0037) ----
 	let target = $state('');
 	let permanent = $state(false);
+	// A poll reads the domain again every few seconds: what is being chosen stays unless the saved value changed.
+	const savedTo = $derived(d?.redirect_to ?? '');
+	const savedPermanent = $derived(d?.redirect_permanent ?? false);
 	$effect(() => {
-		target = d?.redirect_to ?? '';
-		permanent = d?.redirect_permanent ?? false;
+		target = savedTo;
+		permanent = savedPermanent;
 	});
 	/** The domains it can go to: the service's others that show the app themselves. */
 	const others = $derived((svc?.domains ?? []).filter((x) => x.name !== domainName && !x.redirect_to).map((x) => x.name));
@@ -558,7 +561,7 @@
 			<Card id="serves" title="What this server serves" landmark={false}>
 				<div class="cardtext"><p>{d.redirect_to ? `Nothing itself: it sends every visitor to ${d.redirect_to}, with the same path.` : servesText(d, svc?.active_deploy, svcName)}</p></div>
 				{#if may && (d.redirect_to || others.length)}
-					<form novalidate onsubmit={redirect}>
+					<form novalidate onsubmit={redirect} data-hold={busy}>
 						<div class="field">
 							<label for="redirect-to">Visitors of this domain</label>
 							<select id="redirect-to" bind:value={target}>

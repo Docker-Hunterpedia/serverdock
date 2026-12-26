@@ -123,7 +123,7 @@
 {/snippet}
 
 <h2 tabindex="-1" bind:this={heading}>{edit ? `Change ${edit.name}` : 'Add a target'}</h2>
-<form onsubmit={save} novalidate aria-busy={busy}>
+<form onsubmit={save} novalidate aria-busy={busy} data-hold={busy}>
 	{#if fixed}<p class="unknown-note">{edit?.copies === 1 ? '1 copy is' : `${edit?.copies} copies are`} kept here, so the place cannot be changed: only the credentials. A new place is a new target.</p>{/if}
 	{#if !edit}
 		<fieldset>

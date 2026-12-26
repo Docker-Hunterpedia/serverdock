@@ -5027,7 +5027,10 @@ export interface components {
             /** @description saving this list would let in an address the active list does not (the classifier, plan 0018 E1) */
             weakens: boolean;
         };
-        AccessConfirmInput: Record<string, never>;
+        AccessConfirmInput: {
+            /** @description the ranges of the list on trial that you were shown (access.get: pending); when another list is on trial, nothing is kept (409 pending_changed). Without them, whatever is on trial is kept */
+            cidrs?: string[];
+        };
         AccessConfirmOutput: {
             active: {
                 /** @description an IPv4 or IPv6 address or range, for example 203.0.113.7/32 or 2001:db8::/48 */

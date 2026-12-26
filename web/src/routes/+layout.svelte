@@ -2,6 +2,7 @@
 	import '../app.css';
 	import { afterNavigate } from '$app/navigation';
 	import { tick } from 'svelte';
+	import { holdBusyForms } from '../lib/frozen';
 
 	let { children } = $props();
 
@@ -12,6 +13,7 @@
 		await tick();
 		document.querySelector<HTMLElement>('h1[tabindex="-1"]')?.focus();
 	});
+	holdBusyForms(); // the app runs in the browser only
 </script>
 
 {@render children()}
