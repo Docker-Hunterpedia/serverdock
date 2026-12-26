@@ -14,7 +14,7 @@ Nobody has run this checklist. The automated checks do not replace a real screen
 
 **Everywhere.** After you open a page you hear its main heading. Nothing is told by colour or a sign alone. A dialog says its name when it opens and starts on "Cancel" or on its heading; Escape closes it and you are back on the button that opened it.
 
-The pages about servers, moving an app, Docker on another server, previews and the internal certificate authority are in the [server checklist](servers-checklist.md) or are added with those screens.
+The Servers page itself is in the [server checklist](servers-checklist.md). For parts 11 to 16 you also need a second server connected (`web-1`), an app built from git with previews switched on and one open pull request, and a domain ending in a zone such as `corp.internal`.
 
 ## Part 1: people (who may do what)
 
@@ -122,17 +122,75 @@ Turn it on first, at the server itself (see the guide `docs/guides/server-shell.
 |---|---|---|
 | 52 | Settings, Updates, when a newer version is offered: "Update to …", then cancel | What happens during the update, and how many terminals it ends, before the button |
 
+## Part 11: environments menu
+
+| # | Do this | You should hear |
+|---|---|---|
+| 53 | Open the app `shop/api`, then the button "Environment" at the top | The button says the current environment and the app, and that it is collapsed; opened, a list of environments with the current one marked as current |
+| 54 | Tab through the list, then Escape | Each environment by name; where the app does not exist there, that the link opens the list of services. Escape closes it and you are back on the button |
+
+## Part 12: moving an app
+
+| # | Do this | You should hear |
+|---|---|---|
+| 55 | App, Settings: "Move to another server…" | The page "Move shop/api"; the group "What to do" with move and copy, the variables choice, "Server" |
+| 56 | "Show the plan" without a server | That a server is needed; you are on the field |
+| 57 | Choose `web-1`, "Show the plan" | "Blocks the move" if anything does; what goes along, what stays behind and the outage, under headings you can jump between; the boxes to tick |
+| 58 | "Move the app…", type the name | The dialog's name and what happens; a wrong name is said at the field |
+| 59 | On the move's page, press "Refresh" | The state in a word and a sentence, the step, and the outage so far. While the move runs the page reads itself again: your place stays and the page is not read out each time |
+| 60 | "Stop the move…" while it can still be stopped, then cancel | The question before anything is stopped; you are back on the button |
+| 61 | After a finished move, "Show what going back would do" | What blocks it, what to know before, and the boxes to tick, before "Go back…" |
+| 62 | Servers, then the list of moves | For each: move or copy, its number, from and to, the state in a word |
+
+## Part 13: Docker on a connected server, removing a server
+
+| # | Do this | You should hear |
+|---|---|---|
+| 63 | Docker page, choose `web-1` | Which server, which mode it is in and who can change it. Where clean-up is not offered, the sentence that says so |
+| 64 | Settings, Housekeeping, choose `web-1` | The same server choice and mode, in words |
+| 65 | Servers, open a revoked server, remove it, give a wrong name | What stays on the machine; the error at the field; while something still points to the server, what that is |
+
+## Part 14: previews
+
+| # | Do this | You should hear |
+|---|---|---|
+| 66 | Services, "Previews" under a project; fill the settings | The fields "Repository", "Git host", "Server"; the box for forks and bots with what it means |
+| 67 | Save, when a webhook secret is shown | "Save it at your git host now.", the address and the secret's field; "Secret hidden. It cannot be shown again." after you hide it |
+| 68 | The list: "Approve" on a fork's commit, then cancel | The dialog "Approve this commit", what its code can reach, then the code field. You are back on the button |
+| 69 | "Rebuild", "Remove", "Refresh" | Each button says which pull request it is for; what happened after each |
+
+## Part 15: certificates of the internal CA and your own authority
+
+| # | Do this | You should hear |
+|---|---|---|
+| 70 | Settings, Certificates: "Make an internal CA…" | What it means before it is made; the fields for name and zones |
+| 71 | Then read the card of the CA | Its name, the root's fingerprint, "Download the root certificate", "How to trust it on a device" as a section that opens |
+| 72 | "Replace this CA…" or "Remove the old root…", a wrong name | The field "Type … to confirm", that it is invalid, and why. "Cancel" leaves everything as it was |
+| 73 | App, Domains, a domain's "Certificate" page | The group "Where the certificate for … comes from", each choice with its explanation |
+
+## Part 16: adopting and the data explorer
+
+| # | Do this | You should hear |
+|---|---|---|
+| 74 | Docker, "Adopt running containers": check, answer the questions, but do not confirm | Each question with its choices; what blocks, named per container |
+| 75 | Databases, `db`, "Data": read the page while it is off | "The data explorer is off", what turning it on adds, the button |
+| 76 | "Turn on the data explorer", give the code | "The data explorer is on" once, and the list of tables and views; you are not thrown to the top |
+| 77 | Open a table | "Rows of …", the table's caption with which rows are shown; column names with each cell as you move; "empty", "NULL" and cut values in words |
+| 78 | "Next rows", "Previous rows" | Which rows are now shown; you are on the caption |
+| 79 | "Turn off and remove the account", then cancel | What is removed, before the button; you are back on the button |
+| 80 | Redis, if you have one: "Show keys", open a key | How many, or "No key matches."; the key's type and size; its elements as a table |
+
 ## Also
 
 | # | Do this | You should hear |
 |---|---|---|
-| 53 | Zoom to 400%, or use 320 px width, on any page above | Nothing needs scrolling in two directions, except a table's or the terminal's own area |
+| 81 | Zoom to 400%, or use 320 px width, on any page above | Nothing needs scrolling in two directions, except a table's or the terminal's own area |
 
 ## Results
 
 | Combination | Part | Tester | Date | Result | Notes |
 |---|---|---|---|---|---|
-| A | 1 to 10 | | | PENDING | |
-| B | 1 to 10 | | | PENDING | |
-| C | 1 to 10 | | | PENDING | |
-| D | 1 to 10 | | | PENDING | |
+| A | 1 to 16 | | | PENDING | |
+| B | 1 to 16 | | | PENDING | |
+| C | 1 to 16 | | | PENDING | |
+| D | 1 to 16 | | | PENDING | |

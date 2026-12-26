@@ -306,7 +306,7 @@ Rules at save, at the check stage and again in the agent just before the contain
   - **Two versions never run at once**, also after a crash: in a stop-first gap the reconciler removes the candidate before it starts the old version again (the removal's grace is capped at 10 s), and a service whose kept candidate could not be settled is flagged `versions_kept` so a restart or another stop-first deploy is refused until it is.
   - Only **a reload of the proxy** (adding, changing or clearing a public port, deleting an exposed service, the first apply at boot, "Try again" for a failed port, and bind isolation: k taken ports cost k + 1 loads, and one-by-one probing happens only when a load error names no port) can drop a not-yet-processed connection; see Background work and [research 05](research/05-phase0-measurements.md#m3a-release-measurements-step-15).
   - **No persistent volumes in M3a (M3b adds them).** An image's `VOLUME` is anonymous and is removed with its container; only the named volumes and binds of M3b outlive a container. The stop grace of an interrupted stop-first candidate is capped at 10 s, so a stateful candidate is SIGKILLed after that (an M3b note for migrations).
-  - Not built: the release phase, pre/post-deploy commands, and a post-switch monitoring window (alerts are M8).
+  - Not built in M3a: the release phase and pre/post-deploy commands (both built since, plans 0037 and 0043), and a post-switch monitoring window (not built; alerts are M8).
 - **Release phase** (optional): a one-off container on the new image runs migrations before either strategy; failure aborts the deploy.
 - Logs of the last N deploys are kept as compressed files on the agent (disk-capped) so removing an old container never loses its logs.
 
@@ -598,12 +598,12 @@ Full threat model: [security.md](security.md).
 - Secrets encrypted with a key kept outside the DB file; the key/data pair is shown to the user to back up.
 - Auth (built in M2): argon2id passwords behind a one-at-a-time hasher, TOTP with recovery codes, opaque `__Host-` session cookies (12 h idle, 7 d absolute) with a CSRF header and an exact `Origin` check, scoped API tokens that can never run sensitive or destructive actions, fresh 2FA for sensitive and destructive actions, sessions revoked on password or 2FA change, `serverdock admin reset` for recovery. Passkeys come later (M4b, plan 0013).
 - Two roles: an administrator, and a member who may only run what `internal/actions/member.go` names. Tokens have their owner's role (plan 0039).
-- WebSocket/terminal/MCP routes will use the same authz as REST (none exist yet); the route-matrix test (every route, 24 credential cases, also a subset through the real Caddy) runs in CI.
+- The terminal's WebSocket routes and the MCP endpoint use the same authz as REST (built, plans 0038 and 0047); the route-matrix test (every route, 24 credential cases, also a subset through the real Caddy) runs in CI.
 - Signed releases; SBOM; private vulnerability reporting.
 
 ## Repository layout
 
-`*` = existed after Phase 0; `+` = added in Phase 1 M1; `++` = added in Phase 1 M2; `+++` = added or extended in Phase 1 M3a; the rest are planned.
+`*` = existed after Phase 0; `+` = added in Phase 1 M1; `++` = added in Phase 1 M2; `+++` = added or extended in Phase 1 M3a. Entries without a mark were added later or are planned; the list does not name every package.
 
 ```
 cmd/serverdock/           * main: server | agent | version (prints `ui=spa|placeholder`); + audit verify; ++ admin reset; ++ the control and debug sockets (`socket.go`), `server.go` startup order, panel flags
@@ -624,7 +624,7 @@ internal/testbin/         ++ test-only harness: builds and runs the real binary 
 internal/actions/         + action registry (with the JSON Schema reflector, `schema.go`): risk tiers, policy, SystemInvoker, built-in read actions (shared by API, MCP, AI)
 internal/memstat/         * /proc/self/status + Go runtime stats (heap in use, idle and released; read through the debug socket by the idle-memory check)
 internal/mcp/             MCP server
-internal/ai/              assistant loop, redaction, approvals
+internal/ai/              assistant loop, redaction, approvals (planned, not built)
 internal/deploy/          +++ the image-source deploy pipeline: services and deploy actions (`services.go`, `deployactions.go`, `deployreads.go`), the runner (`runner.go`; pull, check, start, health gate in `rundeploy.go`; switch, commit, drain, stop old in `switch.go`; `stopfirst.go`; `restart.go`; `delete.go`), the snapshot and container spec (`snapshot.go`, `spec.go`), the app network, subnet and address allocator (`subnet.go`, `alloc.go`), the route lock and route generation (`routes.go`), deploy logs (`deploylog.go`), M10b: `serverops.go` (the ops resolver and the ops-in-use gate), `serversync.go` (the sync on connect, the `OnAttach`/`OnDetach` hooks' bodies, "Check now"), `serverjob.go` (the per-server runner bundle and the post-job resync), `remote_*_test.go` (remote deploys and domains against an in-process fake enrolled agent), and the reconciler (`reconciler.go`: the events watcher and its state map; `resync.go`: the resync rules; `reconcileactions.go`: its two system-only actions; `interrupted.go`: the boot pass; `locks.go`: the lock order; `boot.go`: the app-side boot, `network_ensure` and the first resync request)
 internal/netpolicy/       M10b: the agent-side subnet and address-range choice (`ChooseSubnet`, `HostNetworks`, first free /25), shared by the hub's local path and the agent, with no control-plane import (`TestAgentSideImportsNoControlPlane`)
 internal/servers/         M10a/M10b: the server registry (`servers.go`), the actions `servers.*` (`actions.go`), what the hub records about a remote server (`remote.go`: instance id, app subnet, `server_info`, last seen) and the list and detail views (`view.go`)
@@ -638,6 +638,11 @@ cmd/serverdock-agent/     M10c: the slim worker agent (no Caddy, SQLite or panel
 internal/agentops/        +++ the `LocalOnly` Docker and proxy ops of op protocol v1 (agent side, `handlers.go`, `proxyapply.go`) and the typed client the control plane calls them through (`client.go`); ownership by label, the exact-bytes create check, address checks (`addr.go`); the wiring of all of it into the server is `cmd/serverdock/deploywiring.go`; M10b: `remote.go` (`Deps.Remote`, the remote-only refusals), `serverinfo.go` (`server_info`), `proxystate.go` (`DATA/proxy-state.json`), `volnet.go`
 internal/policy/          +++ default-deny rulebook (no state, no background work): name, image reference, registry host, port and health-path validators, resource caps, `CheckImage`, `CheckCreate` (run in the control plane and again in the agent on the exact create bytes)
 internal/build/           railpack/buildkit, builder selection
+internal/previews/        plan 0045: previews of pull requests (`previews.settle`)
+internal/internalca/      plan 0046: the internal certificate authority for private names
+internal/terminal/        plan 0047: the terminals in containers and the shell on the server
+internal/explorer/        plan 0047: the read-only data explorer
+internal/push/            plan 0047: Web Push to browsers and phones
 web/                      ++ SvelteKit SPA (Svelte 5, static adapter, SPA fallback). `go build -tags spa` embeds `web/build` (embed_spa.go); without the tag `web/dist/index.html` is the placeholder (embed_placeholder.go). Node is needed only to build it (`make web`, `make dev`, CI). `e2e/` holds the Playwright + axe suite, `src/lib/api-types.ts` is generated from `docs/api/openapi.json`
 bench/                    * Dockerfile (builds with `-tags spa` and asserts `ui=spa`), run.sh, measure.sh, results/; ++ after-login.sh and idle-memory.sh (report-only M2 checks)
 templates/                one-click app catalog + CI tests
