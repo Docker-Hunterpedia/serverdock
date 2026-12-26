@@ -195,6 +195,16 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 		return err
 	}
 	snap := d.snapshotOf(r, s.ref, f)
+	// The version's serverdock.toml wins over the saved settings, as it does in a redeploy.
+	// The new app gets a copy of the file, sealed for it. A built app takes its file from
+	// its new build instead (moveBuilt).
+	if s.snap.ConfigFileID != 0 && f.configOn(true) {
+		snap.ImageID = s.snap.ImageID
+		if err := (&PreviewKit{d: d}).fileOf(ctx, tx, s.app, id, s.snap, &snap); err != nil {
+			return err
+		}
+	}
+	// After serverdock.toml, which can put them back.
 	snap.withoutCommands()
 	snap.Move = out.Move
 	if err := snap.Validate(); err != nil {

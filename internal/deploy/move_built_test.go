@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // The rig of a move of a built app: p/web on this server, live with an image ServerDock
@@ -29,6 +31,7 @@ func newBuiltRig(t *testing.T, set ...func(map[string]agent.Handler)) *builtRig 
 	t.Helper()
 	h := &DataHooks{}
 	WireMoves(h)
+	h.Copies = true
 	h.MoveRoom = func(context.Context, int64, string, string) MoveRoom {
 		return MoveRoom{Sizes: map[string]int64{"data": 100}, Free: 100 << 30, Total: 200 << 30}
 	}
@@ -491,4 +494,88 @@ func TestMoveBuildStopsForADemotedPerson(t *testing.T) {
 	if data != 0 || !strings.Contains(reason, "not an administrator") {
 		t.Fatal(data, reason)
 	}
+}
+
+// A copy of an app whose serverdock.toml sets the port, the health check and the replicas
+// runs with what the file says, not with the saved settings: from its new build, and, when
+// the image goes as it is, from a copy of the live version's file.
+func TestCopyOfAnAppWithAConfigFile(t *testing.T) {
+	const file = "version = 1\n[app]\nport = 9999\nreplicas = 2\n[health]\npath = \"/up\"\n"
+	in := CopyIn{Service: "p/web", Server: "web2", Accept: []string{tickTwice}}
+	check := func(t *testing.T, st *store.Store, move int64) {
+		t.Helper()
+		var raw string
+		var own bool
+		if err := st.R.QueryRow(`SELECT d.snapshot_json, EXISTS (SELECT 1 FROM service_config_files c WHERE c.service_id = a.to_service_id
+				AND c.id = json_extract(d.snapshot_json, '$.config_file_id'))
+			FROM app_moves a JOIN deploys d ON d.id = a.deploy_id WHERE a.id = ?`, move).Scan(&raw, &own); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := ParseSnapshot(raw)
+		if err != nil || snap.ContainerPort != 9999 || snap.Replicas != 2 || snap.Health.Path != "/up" || !own {
+			t.Fatal(err, own, raw)
+		}
+	}
+	t.Run("built", func(t *testing.T) {
+		m := newBuiltRig(t)
+		mustExec(t, m.st, `DELETE FROM service_volumes`)
+		// The file only lowers a count: the saved one is the ceiling.
+		mustExec(t, m.st, `UPDATE services SET replicas = 3`)
+		m.redeployed(t)
+		m.fb.file = []byte(file)
+		read := must[MovePlanOut](m.svcRig, "moves.plan", in.move())
+		copied := in
+		copied.Plan = read.Plan
+		res := must[MoveOut](m.svcRig, "moves.copy", copied)
+		mustExec(t, m.st, `UPDATE jobs SET state = 'running' WHERE id = ?`, res.Job)
+		if err := m.runJob(res.Job); err != nil {
+			t.Fatal(err)
+		}
+		check(t, m.st, res.Move)
+	})
+	t.Run("image", func(t *testing.T) {
+		ctx := context.Background()
+		m := newMoveRig(t)
+		mustExec(t, m.st, `DELETE FROM service_volumes`)
+		// The file only lowers a count: the saved one is the ceiling.
+		mustExec(t, m.st, `UPDATE services SET replicas = 3`)
+		m.deployed(t)
+		d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st, Box: m.runner.cfg.Box}}
+		if d.Box == nil {
+			d.Box = testBox(t, 1)
+		}
+		r, err := d.loadID(ctx, m.old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := loadFrozen(ctx, m.st.R, m.old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snap := d.snapshotOf(r, r.imageRef, f)
+		snap.ImageID = "sha256:" + strings.Repeat("d", 64)
+		if err := m.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+			snap.ConfigFileID, err = storeConfig(ctx, tx, d.Box, m.old, []byte(file), "x")
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.again(ctx, r, &snap, f, false); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := snap.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustExec(t, m.st, `UPDATE services SET active_deploy_id = NULL WHERE id = ?`, m.old)
+		mustExec(t, m.st, `DELETE FROM deploys WHERE id = ?`, m.live)
+		mustExec(t, m.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, repo_digest, image_id, actor_kind, actor_id, created_at)
+			VALUES (?, ?, 1, 'deploy', ?, 'succeeded', ?, ?, 'user', '1', 'x')`, m.live, m.old, string(raw), moveDigest, snap.ImageID)
+		mustExec(t, m.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, m.live, m.old)
+		out, err := m.copyIt(adminActor(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(t, m.st, out.Move)
+	})
 }
