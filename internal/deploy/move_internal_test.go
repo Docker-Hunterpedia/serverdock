@@ -820,3 +820,15 @@ func TestMoveTargetAfterTheOldAppWasDeleted(t *testing.T) {
 		t.Fatal(p.Project, p.Blocks)
 	}
 }
+
+// The plan of a move says that commit statuses go on, and not that the token goes anywhere.
+func TestMovePlanSaysTheStatusTokenStaysInThePanel(t *testing.T) {
+	m := newMoveRig(t)
+	mustExec(t, m.st, `INSERT INTO git_credentials(id, name, host, username, created_at, updated_at) VALUES (7, 'status', 'gitlab.example.com', 'ci', 'x', 'x')`)
+	mustExec(t, m.st, `INSERT OR IGNORE INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, created_at, updated_at) VALUES (?, 'git', 'https://gitlab.example.com/a/b.git', 'main', 'Dockerfile', '.', 'x', 'x')`, m.old)
+	mustExec(t, m.st, `UPDATE git_sources SET status_provider = 'gitlab', status_credential_id = 7 WHERE service_id = ?`, m.old)
+	out := m.plan(t)
+	if len(out.Goes) != 0 || !strings.Contains(strings.Join(out.Stays, "; "), "stays in the panel: commit statuses go on") {
+		t.Fatal(out.Goes, out.Stays)
+	}
+}
