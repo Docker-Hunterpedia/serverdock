@@ -102,3 +102,35 @@ test('alert channels: apps beside projects, and a channel whose list is all dele
 	await expect(dlg).toBeHidden();
 	expect(sets[0]).toEqual({ name: 'old', kind: 'discord', disabled: false, projects: [], apps: ['shop/api'], keep_secret: true });
 });
+
+test('alert channels: an app deleted while the form is open is unticked and named, and the save goes through', async ({ page, server, admin }) => {
+	const sets: Record<string, unknown>[] = [];
+	let gone = false;
+	const ch = { ...CH, name: 'api', projects: undefined, apps: ['shop/api'], limited: true };
+	await mockAction(page, 'notify.list', { channels: [ch] });
+	await mockAction(page, 'alerts.recent', { alerts: [] });
+	await mockAction(page, 'projects.list', { projects: [{ name: 'shop' }] });
+	await page.route('**/api/v1/actions/services.list', (r) =>
+		r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { services: (gone ? ['web'] : ['api', 'web']).map((name) => serviceFixture({ project: 'shop', name })) } }) })
+	);
+	await page.route('**/api/v1/actions/notify.set', (r) => {
+		sets.push(r.request().postDataJSON());
+		if (sets.length === 1) {
+			gone = true;
+			return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'no app shop/api.' } }) });
+		}
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { channel: ch } }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/settings/notifications`);
+	await page.getByTestId('channels').getByRole('button', { name: 'Edit api' }).filter({ visible: true }).first().click();
+	const dlg = page.getByRole('dialog', { name: 'Edit api' });
+	await dlg.getByRole('button', { name: 'Save changes' }).click();
+	await expect(dlg.getByText('Deleted meanwhile, and no longer ticked: shop/api.')).toBeVisible();
+	await expect(dlg.getByText('Saved with nothing ticked, it gets every alert again.')).toBeVisible();
+	await expect(dlg.getByRole('checkbox', { name: 'shop/api' })).toHaveCount(0);
+	await expectNoAxeViolations(page, 'alert channels, an app gone');
+	await dlg.getByRole('button', { name: 'Save changes' }).click();
+	await expect(dlg).toBeHidden();
+	expect(sets[1]).toEqual({ name: 'api', kind: 'discord', disabled: false, projects: [], keep_secret: true });
+});

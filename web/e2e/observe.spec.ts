@@ -102,7 +102,7 @@ test('notifications: the Sent column says what became of each alert, and channel
 	const row = (title: string) => recent.locator('[data-row]:visible').filter({ hasText: title });
 	await expect(row('Deploy failed: shop/api')).toContainText('Sent 2026-12-11 10:53 UTC to tg');
 	await expect(row('Deploy failed: shop/api')).toContainText('Not delivered to ops: the webhook answered HTTP 500');
-	await expect(row('Disk space low')).toContainText('Not sent: no channels');
+	await expect(row('Disk space low')).toContainText('Not sent: no channel covers it');
 	await expect(row('Certificate expiring')).toContainText('Failed: ops: the webhook answered HTTP 500');
 	await expect(row('Certificate expiring')).toContainText('Last sent 2026-12-10 08:00 UTC.');
 	await expect(row('High CPU')).toContainText('Not sent: the limit of 30 alerts an hour was reached');

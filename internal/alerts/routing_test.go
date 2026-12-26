@@ -117,6 +117,11 @@ func TestAlertsGoToTheChannelsOfTheirApp(t *testing.T) {
 	if err := st.R.QueryRow(`SELECT send_state FROM alerts WHERE key = 'gone:9'`).Scan(&state); err != nil || state != SendNoChannels {
 		t.Fatalf("state %q %v", state, err)
 	}
+	// The list of image updates names apps of any project: no limited channel gets it.
+	send(Alert{Key: "update_available", Kind: KindUpdateAvailable, Title: "Image updates available (1)", Detail: "shop/web"})
+	f.chans = append([]notify.Channel{{ID: 4, Name: "all"}}, chans...)
+	send(Alert{Key: "update_available", Kind: KindUpdateAvailable, Title: "Image updates available (2)", Detail: "shop/api, shop/web"}, "all")
+	f.chans = chans
 	// No digest goes to a channel limited to apps, or to an emptied one.
 	f.to = nil
 	if res, err := e.SendDigest(context.Background(), notify.Message{Title: "digest"}); err != nil || res != DigestNoChannels || f.to != nil {

@@ -65,7 +65,7 @@ Choose **Delete this environment…**, type the project's name and confirm with 
 - The delete is queued; services leave the page as each one finishes. Use **Refresh**.
 - If it stops halfway, the message lists what was queued. Delete again for the rest; what is already being deleted is left alone.
 - The environment goes with its last service. A service created in that project name again makes a project that stands alone, with `SD_ENV=production`.
-- An alert channel that lists **only** the deleted project gets every alert afterwards. The dialog names such channels.
+- An alert channel that lists **only** the deleted project or its apps gets only the alerts about the server afterwards. The dialog names such channels.
 
 ### If production was deleted
 

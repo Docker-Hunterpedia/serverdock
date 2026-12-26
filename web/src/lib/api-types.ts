@@ -10605,7 +10605,7 @@ export interface components {
              * @description email: the SMTP password; sealed, never returned
              */
             password?: string;
-            /** @description names of the projects whose alerts go to this channel. With no project and no app: every alert. An alert about no project goes to every channel; the daily digest only to channels for every alert */
+            /** @description names of the projects whose alerts go to this channel. With no project and no app: every alert. An alert about no project goes to every channel; the daily digest and the list of image updates only to channels for every alert */
             projects?: string[];
             /** @description ntfy and gotify: the https:// address of the server, at a public address */
             server?: string;

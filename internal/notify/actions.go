@@ -299,7 +299,7 @@ type SetIn struct {
 	Kind     string `json:"kind" doc:"webhook, telegram, email, discord, slack, ntfy, gotify or pushover"`
 	Disabled bool   `json:"disabled,omitempty" doc:"keep the channel but send nothing to it"`
 	// Projects narrows the channel. It is the whole list: left out, the channel gets every alert.
-	Projects []string `json:"projects,omitempty" doc:"names of the projects whose alerts go to this channel. With no project and no app: every alert. An alert about no project goes to every channel; the daily digest only to channels for every alert"`
+	Projects []string `json:"projects,omitempty" doc:"names of the projects whose alerts go to this channel. With no project and no app: every alert. An alert about no project goes to every channel; the daily digest and the list of image updates only to channels for every alert"`
 	Apps     []string `json:"apps,omitempty" doc:"apps, each <project>/<service>, whose alerts go to this channel, beside those of its projects"`
 	// Webhook, Discord, Slack.
 	URL        string `json:"url,omitempty" sd:"secret" doc:"webhook: the https:// URL to POST to; discord and slack: the webhook URL (on discord.com or hooks.slack.com); it is sealed (it holds a token) and never returned"`

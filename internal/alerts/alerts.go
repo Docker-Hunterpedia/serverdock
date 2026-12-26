@@ -649,6 +649,7 @@ func due(a Alert, now time.Time, sent sql.NullInt64, delivered bool, oldDetail s
 // app it is about or that app's project. An alert about no app goes to every channel. One
 // about an app that was just deleted, or whose project cannot be read (a database error),
 // goes to the channels for every alert only: never to a channel that is limited to others.
+// So does the list of image updates, which names apps of every project.
 // None left: the alert is shown as not sent.
 func (e *Engine) route(ctx context.Context, a Alert, chans []notify.Channel) []notify.Channel {
 	var projects, services []int64
@@ -667,7 +668,7 @@ func (e *Engine) route(ctx context.Context, a Alert, chans []notify.Channel) []n
 	var out []notify.Channel
 	for _, c := range chans {
 		// With nothing known of the apps of an alert that has some, it is not one "about no app".
-		if c.Everything() || (!unknown || len(services) > 0) && c.Gets(projects, services) {
+		if c.Everything() || a.Kind != KindUpdateAvailable && (!unknown || len(services) > 0) && c.Gets(projects, services) {
 			out = append(out, c)
 		}
 	}
