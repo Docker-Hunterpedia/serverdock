@@ -207,7 +207,7 @@ func InternalCARestored(name, fingerprint string) Alert {
 func InternalCAServedDiffers(domain string) Alert {
 	return Alert{Key: KindInternalCAConfirm + ":served/" + domain, Kind: KindInternalCAConfirm,
 		Title:  "Not signed again: " + domain,
-		Detail: "The server of " + domain + " serves another certificate than the one ServerDock has on record, and it is still valid. ServerDock may have been restored to an older state. To replace it, use the internal CA on the domain's Certificate page."}
+		Detail: "The server of " + domain + " serves another certificate than the one ServerDock has on record, and it is still valid. ServerDock may have been restored to an older state, or have stopped between installing a certificate and recording it. To replace it, use the internal CA on the domain's Certificate page."}
 }
 
 // ServerCertsUnchecked is the line for a server whose certificates nobody could ask about
