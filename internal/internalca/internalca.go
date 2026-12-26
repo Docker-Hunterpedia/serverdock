@@ -180,13 +180,15 @@ func authority(cn string, zones []string, notBefore, notAfter time.Time, pathLen
 		IsCA: true, BasicConstraintsValid: true, MaxPathLen: pathLen, MaxPathLenZero: pathLen == 0,
 		KeyUsage:    x509.KeyUsageCertSign,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		// One flag makes the whole name constraints extension critical. An empty exclusion
-		// matches every e-mail address and every URI.
+		// One flag makes the whole name constraints extension critical. E-mail addresses and
+		// URIs are permitted only under "invalid", a name nobody can have, so every real one is
+		// refused. An empty exclusion would say the same, but Java refuses a certificate that
+		// holds one.
 		PermittedDNSDomainsCritical: true,
 		PermittedDNSDomains:         zones,
 		ExcludedIPRanges:            []*net.IPNet{v4, v6},
-		ExcludedEmailAddresses:      []string{""},
-		ExcludedURIDomains:          []string{""},
+		PermittedEmailAddresses:     []string{"invalid"},
+		PermittedURIDomains:         []string{"invalid"},
 	}, nil
 }
 
