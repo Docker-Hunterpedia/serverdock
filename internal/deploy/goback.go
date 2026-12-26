@@ -140,11 +140,11 @@ func (r *Runner) stopMoved(ctx context.Context, m openMove, undo *[]func()) erro
 		return err
 	}
 	*undo = append(*undo, unlock)
-	if err := dst.waitCommands(ctx, m.to); err != nil {
+	if err := samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin); err != nil {
 		return err
 	}
-	if r.cfg.HoldTasks != nil {
-		*undo = append(*undo, r.cfg.HoldTasks(ctx, m.to))
+	if err := dst.holdForMove(ctx, m.to, undo); err != nil {
+		return err
 	}
 	var live sql.NullInt64
 	var grace int
@@ -374,6 +374,7 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		return GoBackOut{}, err
 	}
 	queue.Notify()
+	d.recordMove(ctx, out.Job)
 	out.Notice = fmt.Sprintf("What was changed on %s since %s stays there and is not in the old app.", serverShown(m.toServer), m.upAt)
 	return out, nil
 }

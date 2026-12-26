@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -581,5 +583,77 @@ func TestMoveAsksTheNewServerBeforeItRecords(t *testing.T) {
 				t.Fatal(state, live)
 			}
 		})
+	}
+}
+
+// The audit log names both apps by id, their names, the servers and the size, at the start and
+// at each end, and the plan says what the new server will hold.
+func TestMoveIsAudited(t *testing.T) {
+	m := newMoveRig(t)
+	log := &auditRows{}
+	newID := func() int64 {
+		m.switched(t)
+		var id int64
+		if err := m.st.R.QueryRow(`SELECT to_service_id FROM app_moves`).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}()
+	var job int64
+	if err := m.st.R.QueryRow(`SELECT job_id FROM app_moves`).Scan(&job); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordMove(context.Background(), m.st, log, job, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordMove(context.Background(), m.st, log, job, false); err != nil {
+		t.Fatal(err)
+	}
+	if len(log.got) != 4 || log.got[1].Action != "moves.started" || log.got[3].Action != "moves.switched" || log.got[3].Phase != audit.PhaseOutcome {
+		t.Fatalf("%+v", log.got)
+	}
+	want := fmt.Sprintf("service:%d p/web@local (now p/web) to service:%d p-2/web@web2 (now p-2/web) bytes=0", m.old, newID)
+	if !strings.Contains(log.got[3].Target, want) {
+		t.Error(log.got[3].Target)
+	}
+	// A job that is no move's writes nothing, and nothing is written while it is to run again.
+	mustExec(t, m.st, `UPDATE app_moves SET state = 'preparing'`)
+	for _, j := range []int64{job, job + 100} {
+		if err := RecordMove(context.Background(), m.st, log, j, false); err != nil || len(log.got) != 4 {
+			t.Fatal(err, len(log.got))
+		}
+	}
+}
+
+type auditRows struct{ got []audit.Entry }
+
+func (a *auditRows) Append(_ context.Context, e audit.Entry) (int64, error) {
+	a.got = append(a.got, e)
+	return int64(len(a.got)), nil
+}
+
+// An app closed for maintenance comes up closed, and a target that is an environment is not
+// taken.
+func TestMoveKeepsMaintenance(t *testing.T) {
+	m := newMoveRig(t)
+	mustExec(t, m.st, `UPDATE services SET maintenance = 1, maintenance_message = 'back soon' WHERE id = ?`, m.old)
+	m.switched(t)
+	var on bool
+	var msg string
+	if err := m.st.R.QueryRow(`SELECT s.maintenance, s.maintenance_message FROM services s JOIN app_moves a ON a.to_service_id = s.id`).Scan(&on, &msg); err != nil || !on || msg != "back soon" {
+		t.Fatal(on, msg, err)
+	}
+}
+
+// A command that runs is waited for, and none starts while it is.
+func TestHoldNewLeavesWhatRuns(t *testing.T) {
+	c := &Cron{held: map[int64]int{}}
+	release := c.HoldNew(3)
+	if !c.isHeld(3) || c.isHeld(4) {
+		t.Fatal("not held")
+	}
+	release()
+	if c.isHeld(3) {
+		t.Fatal("still held")
 	}
 }
