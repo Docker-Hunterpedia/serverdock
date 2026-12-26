@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 const pass = "a long enough passphrase 42"
@@ -45,11 +46,7 @@ func macKeyOf(t *testing.T, k PublicKey) []byte {
 func liveData(t *testing.T) (string, *store.Store) {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { st.Close() })
+	st := storetest.OpenIn(t, dir)
 	if _, err := st.W.Exec(`INSERT INTO meta(key, value) VALUES ('marker', 'live')`); err != nil {
 		t.Fatal(err)
 	}

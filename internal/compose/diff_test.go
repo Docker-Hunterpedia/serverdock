@@ -236,7 +236,11 @@ func TestReviewOfAWideFileIsBounded(t *testing.T) {
 	}
 	began := time.Now()
 	v, refused := g.review(b.String())
-	if took := time.Since(began); took > 20*time.Second {
+	limit := 5 * time.Second // under a second on a small server
+	if raceDetector {
+		limit = time.Minute // it slows the pattern search 20 to 40 times, on a machine that runs other packages too
+	}
+	if took := time.Since(began); took > limit {
 		t.Fatalf("%s for a file of %d bytes", took, b.Len())
 	}
 	if v == nil || refused != nil || len(v.Services) < MaxServices {
