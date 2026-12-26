@@ -311,4 +311,6 @@ export const CSS_BASELINE = 12_567;
 // The maintainer approved both and set the CSS allowance to 20 KB in writing (2026-12-12): a ceiling, not the running sum.
 // 34.5 KB in all with Phase 2's screens (2026-12-25; ADR 0042; the maintainer approved higher size ceilings for Phase 2
 // on 2026-12-23): Block 3 merged measured 33.0 KB, the adoption, preview, builder and Compose-change screens.
-export const CSS_ALLOWANCE = 21_933;
+// 36.0 KB in all for the merge of blocks 3 and 4 (2026-12-26; ADR 0042): the environment menu's floating list (0.4 KB) and
+// block 4's terminal and explorer (a trial merge measured 35.2 KB without the menu).
+export const CSS_ALLOWANCE = 23_433;
