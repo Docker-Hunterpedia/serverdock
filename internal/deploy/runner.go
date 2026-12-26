@@ -54,6 +54,7 @@ type RunnerConfig struct {
 	StallTimeout         time.Duration // the pull's stall limit (0: the agent's 120 s)
 	PreSwitchBound       time.Duration // pull + check + start: 10 min
 	Watchdog             time.Duration // overrides jobs.timeout_s (tests only)
+	ServerWait           time.Duration // how long a move waits for its servers: DefaultSyncWait
 	CleanupBound         time.Duration // candidate removal and the end-of-deploy writes: 30 s
 	ShutdownCleanupBound time.Duration // the same at shutdown: 5 s
 

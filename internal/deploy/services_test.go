@@ -961,7 +961,7 @@ func TestServiceActionRiskAndScopeTable(t *testing.T) {
 		// Plan 0046: ending a restore's hold is a signed-in admin's with a fresh code.
 		"services.confirm_restored": {actions.RiskMutate, actions.ScopeAdmin},
 		// Plan 0046, A: a move is a signed-in admin's with the typed name and a fresh code.
-		"moves.plan": {actions.RiskRead, actions.ScopeAdmin}, "moves.list": {actions.RiskRead, actions.ScopeAdmin},
+		"moves.plan": {actions.RiskRead, actions.ScopeAdmin}, "moves.back_plan": {actions.RiskRead, actions.ScopeAdmin}, "moves.list": {actions.RiskRead, actions.ScopeAdmin},
 		"moves.get": {actions.RiskRead, actions.ScopeAdmin}, "moves.cancel": {actions.RiskMutate, actions.ScopeAdmin},
 		"moves.move": {actions.RiskDestructive, actions.ScopeAdmin}, "moves.go_back": {actions.RiskDestructive, actions.ScopeAdmin},
 	}

@@ -73,14 +73,38 @@ func movingRefusal(ctx context.Context, q jobs.RowQuerier, service int64) error 
 
 const movingMessage = "the app is being moved; try again when the move has ended"
 
-// preparingBlocks are the actions that change what moves: refused for the old app while the
-// move prepares. Everything else on it goes on until it is stopped.
-var preparingBlocks = []string{"services.deploy", "services.redeploy", "services.rollback", "services.delete", "services.promote",
-	"services.set_", "builds.start", "volumes.", "databases.", "domains.", "environments.", "projects.clone", "compose.deploy"}
+// preparingMay is what may still be done with the old app while the move prepares: it runs
+// it, or runs something in it. Everything else that changes something is refused, a new action
+// too: the new app was copied when the move was queued, so a change would be lost.
+func preparingMay(name string) bool {
+	switch name {
+	case "services.restart", "services.run_command", "cron.run", "cron.stop":
+		return true
+	}
+	return false
+}
 
 // moveFree are the actions a move never refuses: they end things.
 func moveFree(name string) bool {
 	return name == "deploys.cancel" || name == "builds.cancel" || name == "services.command_stop" || strings.HasPrefix(name, "jobs.")
+}
+
+// switchedOldMay is what may still be done with the old app of a switched move besides
+// reading it: everything else would be lost on the way back, or make it impossible. A new
+// action is refused until it is listed.
+func switchedOldMay(name string) bool {
+	switch name {
+	case "services.delete", "projects.delete", "environments.delete", "moves.go_back",
+		// Removing an address it should not have, so that going back is possible.
+		"webhooks.delete", "image_hooks.delete",
+		// These make something new beside it.
+		"services.create", "databases.create", "templates.install",
+		// Of its project: they add to it or copy from it. What compose.deploy does to an app
+		// that is there runs as that app's own action, which is refused here.
+		"compose.deploy", "environments.create", "projects.clone", "templates.claimed":
+		return true
+	}
+	return false
 }
 
 // moveGuard refuses what an open move does not allow of its two apps.
@@ -96,6 +120,16 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 		return err
 	}
 	for _, id := range services {
+		var ref, to string
+		err := d.DB.R.QueryRowContext(ctx, `SELECT p.name || '/' || s.name, COALESCE(m.to_server, '') FROM app_moves m
+			JOIN services s ON s.id = m.from_service_id JOIN projects p ON p.id = s.project_id
+			WHERE m.mode = 'move' AND m.state = 'switched' AND m.from_service_id = ?`, id).Scan(&ref, &to)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && !switchedOldMay(name) {
+			return actions.Conflict("%s was moved to %s and is kept for going back: delete it or go back first", ref, serverShown(to))
+		}
 		// A Compose file is applied step by step: judged as a whole, so that no step saves a
 		// part of it for an app that must not start.
 		if name == "compose.deploy" {
@@ -105,7 +139,7 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 		}
 		var state string
 		var old bool
-		err := d.DB.R.QueryRowContext(ctx, `SELECT state, from_service_id IS ?1 FROM app_moves WHERE mode = 'move' AND state IN ('preparing', 'running', 'returning')
+		err = d.DB.R.QueryRowContext(ctx, `SELECT state, from_service_id IS ?1 FROM app_moves WHERE mode = 'move' AND state IN ('preparing', 'running', 'returning')
 			AND (from_service_id = ?1 OR to_service_id = ?1) LIMIT 1`, id).Scan(&state, &old)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
@@ -113,14 +147,8 @@ func (d *svcDeps) moveGuard(ctx context.Context, name string, in any) error {
 		if err != nil {
 			return err
 		}
-		if state == "preparing" && old {
-			blocked := false
-			for _, p := range preparingBlocks {
-				blocked = blocked || strings.HasPrefix(name, p)
-			}
-			if !blocked {
-				continue
-			}
+		if state == "preparing" && old && preparingMay(name) {
+			continue
 		}
 		return actions.Conflict("%s", movingMessage)
 	}
@@ -173,7 +201,7 @@ func SettleMoves(ctx context.Context, db *store.Store, del MoveDeleter, job int6
 	// live one again (K11). A queued one stays and simply runs.
 	if err := db.WriteTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', step = '',
-				reason = COALESCE((SELECT d.reason FROM deploys d WHERE d.job_id = app_moves.job_id AND d.reason IS NOT NULL), 'Going back was interrupted')
+				reason = COALESCE((SELECT d.reason FROM deploys d WHERE d.job_id = app_moves.job_id AND d.reason_code IS NOT 'interrupted'), 'Going back was interrupted')
 			WHERE state = 'returning' AND (?1 = 0 OR job_id = ?1)
 			AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.id = app_moves.job_id AND j.state IN ('queued', 'running'))`, job)
 		return err
@@ -282,6 +310,11 @@ func registerMoveActions(r *actions.Registry, d *svcDeps) {
 		Name: "moves.move", Summary: "Move an app to another server: a new app is made there, the old one is stopped, its volumes are copied, and the new one takes over. The old volumes are kept.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in MoveIn) string { return in.Service },
 		Execute: d.startMove,
+	})
+	actions.Register(r, actions.Def[GoBackPlanIn, GoBackPlanOut]{
+		Name: "moves.back_plan", Summary: "What going back would leave behind and what blocks it. It changes nothing.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Target: func(in GoBackPlanIn) string { return in.Service },
+		Execute: d.planBack,
 	})
 	actions.Register(r, actions.Def[GoBackIn, GoBackOut]{
 		Name: "moves.go_back", Summary: "Give a moved app back to the server it came from: the old version is deployed there on its kept data. What was changed on the new server since the move stays there.",

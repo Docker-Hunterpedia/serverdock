@@ -2826,6 +2826,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/moves.back_plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** What going back would leave behind and what blocks it. It changes nothing. */
+        post: operations["moves.back_plan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/moves.cancel": {
         parameters: {
             query?: never;
@@ -11553,6 +11570,31 @@ export interface components {
             }[];
             note?: string;
         };
+        MovesBackPlanInput: {
+            /** @description <project>/<service>: the moved app, or the one it was moved from */
+            service: string;
+        };
+        MovesBackPlanOutput: {
+            blocks: string[];
+            /** @description the server that is left */
+            from?: string;
+            move?: number;
+            /** @description the app that is left */
+            moved?: string;
+            /** @description to be shown before the confirmation */
+            notes: string[];
+            /** @description nothing blocks it */
+            ready: boolean;
+            /** @description the app that gets the traffic back */
+            service?: string;
+            /** @description what moves.go_back needs in accept, by key */
+            ticks: {
+                key: string;
+                text: string;
+            }[];
+            /** @description the server it goes back to */
+            to?: string;
+        };
         MovesCancelInput: {
             /** @description the move's id, as moves.list shows it */
             move: number;
@@ -11573,25 +11615,35 @@ export interface components {
             /** @description the number of the move's deploy, of the app named by to; of the way back, of from */
             deploy?: number;
             finished_at?: string;
-            /** @description <project>/<service> at the start */
+            /** @description <project>/<service> of the app it was moved from, as it is called now; empty when it is deleted */
             from: string;
             from_server: string;
+            from_service_id?: number;
+            /** @description history: the name when the move started. Never name an app by it */
+            from_was: string;
             id: number;
+            /** @description which of the two apps has a live version now */
+            live?: string;
             max_down_min: number;
             mode: string;
             reason?: string;
-            /** @description restored: a restore of ServerDock ended the move */
+            /** @description restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone */
             reason_code?: string;
             state: string;
+            /** @description what a move or way back that runs is waiting for, such as a server */
+            step?: string;
             /** @description when the old app was stopped for the copy */
             stopped_at?: string;
+            /** @description the same for the app it was moved to */
             to: string;
             to_server: string;
+            to_service_id?: number;
+            to_was: string;
             /** @description when the new app was switched to */
             up_at?: string;
         };
         MovesGoBackInput: {
-            /** @description server_away: go back although the new server cannot be asked to stop the app */
+            /** @description the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now */
             accept?: string[];
             /** @description <project>/<service>: the moved app, or the one it was moved from */
             service: string;
@@ -11609,19 +11661,29 @@ export interface components {
             moves: {
                 bytes?: number;
                 created_at: string;
-                /** @description <project>/<service> at the start */
+                /** @description <project>/<service> of the app it was moved from, as it is called now; empty when it is deleted */
                 from: string;
                 from_server: string;
+                from_service_id?: number;
+                /** @description history: the name when the move started. Never name an app by it */
+                from_was: string;
                 id: number;
+                /** @description which of the two apps has a live version now */
+                live?: string;
                 mode: string;
                 reason?: string;
-                /** @description restored: a restore of ServerDock ended the move */
+                /** @description restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone */
                 reason_code?: string;
                 state: string;
+                /** @description what a move or way back that runs is waiting for, such as a server */
+                step?: string;
                 /** @description when the old app was stopped for the copy */
                 stopped_at?: string;
+                /** @description the same for the app it was moved to */
                 to: string;
                 to_server: string;
+                to_service_id?: number;
+                to_was: string;
                 /** @description when the new app was switched to */
                 up_at?: string;
             }[];
@@ -41349,6 +41411,123 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["MetricsTopOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "moves.back_plan": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MovesBackPlanInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["MovesBackPlanOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

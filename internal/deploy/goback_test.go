@@ -3,11 +3,14 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -102,11 +105,12 @@ func TestGoBackThatFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE id = ?`, out.Job)
+	mustExec(t, m.st, `UPDATE deploys SET status = 'failed', reason_code = 'interrupted', reason = 'interrupted by restart' WHERE job_id = ?`, out.Job)
 	if err := SettleMoves(context.Background(), m.st, m.sched, out.Job, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	var state, reason string
-	if err := m.st.R.QueryRow(`SELECT state, reason FROM app_moves`).Scan(&state, &reason); err != nil || state != "switched" || reason == "" {
+	if err := m.st.R.QueryRow(`SELECT state, reason FROM app_moves`).Scan(&state, &reason); err != nil || state != "switched" || reason != "Going back was interrupted" {
 		t.Fatal(state, reason, err)
 	}
 	if mayRunMove(context.Background(), m.st.R, newID, 0) != nil || mayRunMove(context.Background(), m.st.R, m.old, 0) == nil {
@@ -114,6 +118,136 @@ func TestGoBackThatFails(t *testing.T) {
 	}
 	// And it can be tried again.
 	if _, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The tick is honoured for a server that answers, and the job still stops the app there if it
+// can. Without the tick an app that cannot be stopped ends the way back, and the list then says
+// that the server can be left alone.
+func TestGoBackAsksTheNewServerAgain(t *testing.T) {
+	for _, c := range []struct {
+		name, accept string
+		refuses      bool
+		job          string
+	}{
+		{"ticked, it stops", `,"accept":["server_away"]`, false, jobs.StateSucceeded},
+		{"ticked, it does not", `,"accept":["server_away"]`, true, jobs.StateSucceeded},
+		{"not ticked, it does not", ``, true, jobs.StateFailed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := newMoveRig(t)
+			newID := m.switched(t)
+			var dep string
+			if err := m.st.R.QueryRow(`SELECT active_deploy_id FROM services WHERE id = ?`, newID).Scan(&dep); err != nil {
+				t.Fatal(err)
+			}
+			id := strings.Repeat("b", 64)
+			m.ops.mu.Lock()
+			m.ops.cs[id] = &fcont{id: id, name: "sd-moved", ip: "10.0.0.9", image: testImageID, running: true, labels: map[string]string{
+				agentops.LabelProject: "2", agentops.LabelService: strconv.FormatInt(newID, 10), agentops.LabelDeploy: dep, agentops.LabelAttempt: "1"}}
+			m.ops.mu.Unlock()
+			if c.refuses {
+				m.ops.stopErrFn = func(got string) error {
+					if got == id {
+						return errors.New("no")
+					}
+					return nil
+				}
+			}
+			out, err := m.back(adminActor(), `{"service":"p-2/web"`+c.accept+`}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.sched.OpenGate()
+			if state := m.wait(out.Job); state != c.job {
+				t.Fatal(state)
+			}
+			if indexOf(m.ops.names(), "stop:"+id[:8]) < 0 {
+				t.Fatal(m.ops.names())
+			}
+			if c.job == jobs.StateSucceeded {
+				return
+			}
+			if err := SettleMoves(context.Background(), m.st, m.sched, out.Job, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			res, err := m.invoke(adminActor(), "moves.list", struct{}{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			list := res.(AppMovesOut).Moves[0]
+			if list.State != "switched" || list.ReasonCode != CodeServerAway || !strings.Contains(list.Reason, "accept server_away") {
+				t.Fatalf("%+v", list)
+			}
+		})
+	}
+}
+
+// What was changed on the new app is named before the way back, never a value, and needs a
+// tick; the list and the plan call both apps by the names they have now.
+func TestGoBackPlanNamesWhatDiffers(t *testing.T) {
+	m := newMoveRig(t)
+	RegisterEnvActions(m.reg, EnvDeps{DB: m.st, Box: testBox(t, 1)})
+	m.runner.cfg.Box = testBox(t, 1)
+	newID := m.switched(t)
+	plan := func() GoBackPlanOut {
+		t.Helper()
+		res, err := m.invoke(adminActor(), "moves.back_plan", map[string]any{"service": "p-2/web"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.(GoBackPlanOut)
+	}
+	if out := plan(); !out.Ready || len(out.Ticks) != 0 || len(out.Notes) != 1 || out.Service != "p/web" || out.Moved != "p-2/web" {
+		t.Fatalf("right after the move: %+v", out)
+	}
+	for _, c := range []struct {
+		name string
+		in   map[string]any
+	}{
+		{"services.env_set", map[string]any{"service": "p-2/web", "base_version": 0, "vars": []map[string]any{{"name": "API_KEY", "value": "hunter2hunter2", "secret": true}}}},
+		{"services.files_set", map[string]any{"service": "p-2/web", "base_version": 0, "files": []map[string]any{{"path": "/etc/app.conf", "content": "s3cret-content"}}}},
+	} {
+		if _, err := m.invoke(adminActor(), c.name, c.in); err != nil {
+			t.Fatal(c.name, err)
+		}
+	}
+	mustExec(t, m.st, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (?, 'guest', 'hash-of-it', 1, 1)`, newID)
+	mustExec(t, m.st, `UPDATE services SET image_ref = 'nginx:2' WHERE id = ?`, newID)
+	out := plan()
+	if len(out.Ticks) != 1 || out.Ticks[0].Key != tickChanged {
+		t.Fatalf("%+v", out)
+	}
+	for _, want := range []string{"variables added: API_KEY", "config files added: /etc/app.conf", "logins added: guest", "the image"} {
+		if !strings.Contains(out.Ticks[0].Text, want) {
+			t.Error(want, "is not named:", out.Ticks[0].Text)
+		}
+	}
+	for _, never := range []string{"hunter2", "s3cret", "hash-of-it"} {
+		if strings.Contains(out.Ticks[0].Text, never) {
+			t.Error("a value is shown:", out.Ticks[0].Text)
+		}
+	}
+	mustExec(t, m.st, `UPDATE servers SET cert_serial = '09'`)
+	if out := plan(); len(out.Ticks) != 2 || out.Ticks[0].Key != tickServerAway || len(out.Notes) != 2 || !strings.Contains(out.Notes[1], "change the secrets") {
+		t.Fatalf("%+v", out)
+	}
+	if _, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`); err == nil || !strings.Contains(err.Error(), `tick "changed" first`) {
+		t.Fatal(err)
+	}
+	mustExec(t, m.st, `UPDATE projects SET name = 'renamed' WHERE name = 'p'`)
+	res, err := m.invoke(adminActor(), "moves.list", struct{}{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := res.(AppMovesOut).Moves[0]; l.From != "renamed/web" || l.To != "p-2/web" || l.FromID != m.old || l.ToID != newID || l.Live != "to" || l.FromWas != "p/web" {
+		t.Fatalf("%+v", l)
+	}
+	if out := plan(); out.Service != "renamed/web" {
+		t.Fatal(out.Service)
+	}
+	if _, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away","changed"]}`); err != nil {
 		t.Fatal(err)
 	}
 }

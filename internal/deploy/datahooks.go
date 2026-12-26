@@ -86,6 +86,10 @@ type DataHooks struct {
 	// MoveRoom asks the two servers of a move for the size of the app's volumes and the free
 	// space on the target. moves.plan says it cannot be read without it.
 	MoveRoom func(ctx context.Context, service int64, from, to string) MoveRoom
+	// MoveCheck is the first thing such a deploy does, before anything is sent to a server:
+	// each server it will be given to is still the machine that was confirmed. back says
+	// the deploy is the way back.
+	MoveCheck func(ctx context.Context, d DataDeploy) (back bool, err error)
 	// MoveCommit records the switch of a move, or the way back, in the deploy's commit transaction.
 	MoveCommit func(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 }
@@ -223,8 +227,10 @@ func (rn *run) checkData(ctx context.Context, img RunImage) *failure {
 	if err := mayRun(ctx, rn.r.cfg.DB.R, h, rn.svc.id, rn.job.ID, nil); err != nil {
 		return &failure{code: CodePolicy, msg: refusal(err)}
 	}
-	if rn.snap.Move != 0 && (h == nil || h.MoveTransfer == nil || h.MoveCommit == nil) {
-		return &failure{code: CodePolicy, msg: "this ServerDock cannot move an app"}
+	if rn.snap.Move != 0 {
+		if h == nil || h.MoveTransfer == nil || h.MoveCommit == nil {
+			return &failure{code: CodePolicy, msg: "this ServerDock cannot move an app"}
+		}
 	}
 	if sw := rn.snap.Switch; sw != nil {
 		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.HelpersGone == nil)) || (sw.ToVersion != "" && h.CommitUpgrade == nil) {
