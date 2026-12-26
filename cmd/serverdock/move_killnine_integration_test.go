@@ -175,7 +175,11 @@ func newMoveRigOn(t *testing.T, route moveRoute, gitURL string) *moveRig {
 	m.admin.must("services.create", in)
 	m.admin.reauth()
 	m.admin.mustConfirm("services.set_volumes", "mv/app", map[string]any{"service": "mv/app", "volumes": []any{map[string]any{"kind": "volume", "name": "data", "target": "/data"}}})
-	m.admin.must("services.deploy", map[string]any{"service": "mv/app"})
+	start := "services.deploy"
+	if gitURL != "" {
+		start = "builds.start"
+	}
+	m.admin.must(start, map[string]any{"service": "mv/app"})
 	m.waitSucceeded("mv/app", 1, 4*time.Minute)
 	m.oldSvc = m.serviceID("mv/app")
 	// Enough that does not compress for the copy to be more than one write.
