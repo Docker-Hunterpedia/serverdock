@@ -39,6 +39,7 @@ type MoveIn struct {
 	Project string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
 	MaxMin  int      `json:"max_down_min,omitempty" doc:"give up and go on as before after this many minutes of outage (1 to 360, default 30)"`
 	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
+	Plan    string   `json:"plan,omitempty" doc:"moves.move: the plan value of the moves.plan answer that was read"`
 	// KeepName swaps the two projects' names in the commit (the last app of its project only).
 	KeepName bool `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
 }
@@ -58,6 +59,9 @@ func (in MoveIn) Validate() error {
 	}
 	if in.MaxMin < 0 || in.MaxMin > 360 {
 		return errors.New("max_down_min must be 1 to 360")
+	}
+	if len(in.Plan) > 64 {
+		return errors.New("plan is the value that moves.plan answered")
 	}
 	if len(in.Accept) > 8 {
 		return errors.New("too many ticks")
@@ -103,6 +107,7 @@ type MovePlanOut struct {
 	Image       string           `json:"image" doc:"how the new server gets the image"`
 	Outage      string           `json:"outage"`
 	Stays       []string         `json:"stays" doc:"what stays behind"`
+	Plan        string           `json:"plan" doc:"give it to moves.move: it is refused with plan_changed when the plan is another one by then"`
 }
 
 // moveSubject is what a plan found, for moves.move.
@@ -562,5 +567,6 @@ func (d *svcDeps) planMove(ctx context.Context, _ actions.Call, in MoveIn) (Move
 		return out, err
 	}
 	d.judgeServers(ctx, &out, s)
+	out.Plan = movePlanHash(out, s, in.KeepName)
 	return out, nil
 }

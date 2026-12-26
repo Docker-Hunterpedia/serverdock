@@ -43,6 +43,7 @@ type GoBackPlanOut struct {
 	Blocks  []string   `json:"blocks"`
 	Ticks   []MoveTick `json:"ticks" doc:"what moves.go_back needs in accept, by key"`
 	Notes   []string   `json:"notes" doc:"to be shown before the confirmation"`
+	Plan    string     `json:"plan,omitempty" doc:"give it to moves.go_back: it is refused with plan_changed when the plan is another one by then"`
 }
 
 // planBack is moves.back_plan.
@@ -61,22 +62,29 @@ func (d *svcDeps) planBack(ctx context.Context, _ actions.Call, in GoBackPlanIn)
 	if err != nil {
 		return out, err
 	}
-	server := serverShown(m.toServer)
-	out.Move, out.Service, out.Moved, out.From, out.To = m.id, m.fromRef, m.toRef, server, serverShown(m.fromServer)
+	var gate []string
 	if err := d.serverGate(ctx, m.from); err != nil {
 		if !errors.As(err, &blocked) {
 			return out, err
 		}
-		out.Blocks = append(out.Blocks, blocked.Msg)
+		gate = []string{blocked.Msg}
 	}
-	away := d.serverAway(ctx, m)
+	return d.backPlan(ctx, d.DB.R, m, d.serverAway(ctx, m), gate)
+}
+
+// backPlan is the plan of the way back that m is. moves.go_back makes it again in its own
+// transaction and compares the hash.
+func (d *svcDeps) backPlan(ctx context.Context, q moveQuerier, m backMove, away bool, blocks []string) (GoBackPlanOut, error) {
+	out := GoBackPlanOut{Blocks: append([]string{}, blocks...), Ticks: []MoveTick{}, Notes: []string{}}
+	server := serverShown(m.toServer)
+	out.Move, out.Service, out.Moved, out.From, out.To = m.id, m.fromRef, m.toRef, server, serverShown(m.fromServer)
 	if away {
 		out.Ticks = append(out.Ticks, MoveTick{tickServerAway, agent.CleanText(server, 64) + " cannot be asked to stop the app. It may still run there until that server is back."})
 	}
 	if m.namesStay != "" {
 		out.Ticks = append(out.Ticks, MoveTick{tickNamesStay, m.namesStay})
 	}
-	changed, err := d.backChanges(ctx, d.DB.R, m)
+	changed, err := d.backChanges(ctx, q, m)
 	if err != nil {
 		return out, err
 	}
@@ -87,7 +95,13 @@ func (d *svcDeps) planBack(ctx context.Context, _ actions.Call, in GoBackPlanIn)
 	if away {
 		out.Notes = append(out.Notes, agent.CleanText(server, 64)+" still holds the app's variables and files: change the secrets in them.")
 	}
+	var digest string
+	if err := q.QueryRowContext(ctx, `SELECT COALESCE(repo_digest, '') FROM deploys WHERE id = ?`, m.fromDeploy).Scan(&digest); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return out, err
+	}
 	out.Ready = len(out.Blocks) == 0
+	out.Plan = shortHash(m.id, out.Service, out.Moved, m.fromServer, m.toServer, digest,
+		m.fromPin.instance, m.fromPin.serial, m.toPin.instance, m.toPin.serial, out.Blocks, out.Ticks)
 	return out, nil
 }
 

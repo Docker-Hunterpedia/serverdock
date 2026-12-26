@@ -62,7 +62,7 @@ func (m *builtRig) plan(t *testing.T) MovePlanOut {
 // move is moves.move; it answers the move's build job.
 func (m *builtRig) move(t *testing.T) (MoveOut, int64) {
 	t.Helper()
-	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"})
+	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(plannedOn(t, m.reg, "moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,7 +211,7 @@ func TestMovePlanOfABuiltAppRefusals(t *testing.T) {
 			if p.Ready || !strings.Contains(strings.Join(p.Blocks, "; "), c.want) {
 				t.Fatalf("%q", p.Blocks)
 			}
-			if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"}); err == nil {
+			if _, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(plannedOn(t, m.reg, "moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"}); err == nil {
 				t.Error("moved all the same")
 			}
 			var n int
