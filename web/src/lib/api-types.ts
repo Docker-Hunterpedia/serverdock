@@ -12251,7 +12251,7 @@ export interface components {
             free_bytes?: number | null;
             /** @description the server it runs on */
             from: string;
-            /** @description for a copy: the names of the secrets and what else holds some that go to the other server */
+            /** @description what goes to the other server that a person should know: for a copy the names of the secrets and what else holds some; for a move the token for commit statuses */
             goes?: string[];
             /** @description how the new server gets the image */
             image: string;

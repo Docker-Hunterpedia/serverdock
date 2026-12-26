@@ -246,7 +246,7 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 			m.fromRef + " and " + m.toRef + " each have an address for CI: remove the one of " + m.fromRef + " first"},
 		// The job would fail on each of these.
 		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND state = 'found')`, []any{m.from},
-			"ServerDock found newer data of " + m.fromRef + " that its records do not know: choose which to use first"},
+			"ServerDock found newer data of " + m.fromRef + " that its records do not know: keep its current data first (volumes.keep_current); the newer data can be switched to after going back"},
 		{`SELECT env_lost FROM services WHERE id = ?`, []any{m.from}, "the variables of " + m.fromRef + " were lost with the master key: save them again first"},
 		{`SELECT files_lost FROM services WHERE id = ?`, []any{m.from}, "the config files of " + m.fromRef + " were lost with the master key: save them again first"},
 		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key IN ('service:' || ?, 'service:' || ?) AND state IN ('queued', 'running'))`, []any{m.from, m.to}, "a job of one of the two apps is queued or running"},

@@ -689,10 +689,16 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 const lessFloor = 10 << 20
 
 // enoughArrived refuses a volume of which less than half arrived. Docker logs a file it
-// cannot read and goes on, so what arrived as it was read can still be a part.
+// cannot read and goes on, so what arrived as it was read can still be a part. Of a small
+// volume that is only noted on the move.
 func (r *Runner) enoughArrived(ctx context.Context, m openMove, volume string, n, measured int64) error {
-	if measured < lessFloor || n >= measured/2 {
+	if n >= measured/2 {
 		return nil
+	}
+	if measured < lessFloor {
+		return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+			return addReason(ctx, tx, m.id, fmt.Sprintf("volume %s: %d bytes arrived of the %d it was measured at", volume, n, measured))
+		})
 	}
 	accepted, err := r.moveAccepted(ctx, m.id, tickLess)
 	if err != nil || accepted {

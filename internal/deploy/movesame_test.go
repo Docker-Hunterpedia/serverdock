@@ -503,7 +503,7 @@ func TestSwitchedOldAppTakesARepair(t *testing.T) {
 		repairs        []string
 	}{
 		{`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (1, 'data', 'abc', 'found', 'found', '/data', 'x', 'x')`,
-			`DELETE FROM spare_volumes WHERE state = 'found'`, "choose which to use", []string{"volumes.keep_current", "volumes.switch"}},
+			`DELETE FROM spare_volumes WHERE state = 'found'`, "keep its current data first (volumes.keep_current)", []string{"volumes.keep_current"}},
 		{`UPDATE services SET env_lost = 1 WHERE id = 1`, `UPDATE services SET env_lost = 0`, "variables of p/web were lost", []string{"services.env_set"}},
 		{`UPDATE services SET files_lost = 1 WHERE id = 1`, `UPDATE services SET files_lost = 0`, "config files of p/web were lost", []string{"services.files_set"}},
 	} {

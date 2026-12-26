@@ -456,6 +456,14 @@ func TestCopyTargetAndLimit(t *testing.T) {
 	if got := planned("p/api"); got == "p-2" {
 		t.Fatal("offered the other project's copy")
 	}
+	// Its own original gone, the copy's project is still the one of the project it came from.
+	mustExec(t, m.st, `INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at)
+		SELECT 62, 1, 'later', image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at FROM services WHERE id = 1`)
+	mustExec(t, m.st, `UPDATE app_moves SET from_service_id = NULL`)
+	if got := planned("old/later"); got != "p-2" {
+		t.Fatal("after the original was deleted:", got)
+	}
+	mustExec(t, m.st, `UPDATE app_moves SET from_service_id = 1 WHERE from_service_id IS NULL`)
 	mustExec(t, m.st, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100 - (SELECT count(*) FROM services))
 		INSERT INTO services(project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at)
 		SELECT 60, 'x' || i, image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at FROM n, services WHERE services.id = 61`)
@@ -705,5 +713,78 @@ func TestCopyOfAnAppWithASwitchedVolume(t *testing.T) {
 	release()
 	if err != nil || len(src.asked) != 1 || src.asked[0].Volume != from {
 		t.Fatal(err, src.asked)
+	}
+}
+
+// With names only, the file that goes along must neither hold a database's password nor
+// require a variable that stays; the plan says both, and always that the file goes.
+func TestCopyWithAConfigFileAndNames(t *testing.T) {
+	ctx := context.Background()
+	const pw = "s3cretPassw0rdOfTheDatabase"
+	for name, c := range map[string]struct{ file, want string }{
+		"password": {"version = 1\n[env]\nDB_DSN = \"host=db user=app password=" + pw + "\"\n", "sets DB_DSN with a database password"},
+		"required": {"version = 1\n[require]\nenv = [\"API_KEY\"]\n", "requires API_KEY, which stays behind"},
+		"neither":  {"version = 1\n[env]\nMODE = \"prod\"\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMoveRig(t)
+			box := m.runner.cfg.Box
+			if box == nil {
+				box = testBox(t, 1)
+			}
+			mustExec(t, m.st, `INSERT INTO services(id, project_id, name, image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at)
+				SELECT 50, 1, 'db', image_ref, container_port, health_kind, health_timeout_s, health_passes, drain_s, stop_grace_s, strategy, created_at, updated_at FROM services WHERE id = 1`)
+			mustExec(t, m.st, `INSERT INTO databases(service_id, engine, db_name, db_user, keep, created_at) VALUES (50, 'postgres', 'app', 'app', 7, 'x')`)
+			setEnv := func(service int64, v envDocVar) {
+				g := &cfgRig{rrig: &rrig{t: t, st: m.st}, box: box}
+				g.svc = service
+				g.pointAt(g.envVersion(1, v))
+			}
+			setEnv(50, envDocVar{Name: "POSTGRES_PASSWORD", Value: pw, Secret: true})
+			setEnv(m.old, envDocVar{Name: "API_KEY", Value: "k", Secret: true})
+			var file int64
+			if err := m.st.WriteTx(ctx, func(tx *sql.Tx) (err error) {
+				file, err = storeConfig(ctx, tx, box, m.old, []byte(c.file), "x")
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			m.deployed(t)
+			var raw string
+			if err := m.st.R.QueryRow(`SELECT snapshot_json FROM deploys WHERE id = ?`, m.live).Scan(&raw); err != nil {
+				t.Fatal(err)
+			}
+			snap, err := ParseSnapshot(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap.ConfigFileID = file
+			d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st, Box: box}}
+			judged := moveSubject{app: m.old, projectID: 1, project: "p", mode: modeCopy, secrets: CloneSecretNames, snap: snap}
+			for _, secrets := range []string{CloneSecretNames, CloneCopySecrets} {
+				judged.secrets = secrets
+				out := MovePlanOut{}
+				tx, err := m.st.R.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = d.copyContents(ctx, tx, &out, judged)
+				_ = tx.Rollback()
+				if err != nil {
+					t.Fatal(err)
+				}
+				goes, blocks := strings.Join(out.Goes, "; "), strings.Join(out.Blocks, "; ")
+				if !strings.Contains(goes, "serverdock.toml") || strings.Contains(goes+blocks, pw) {
+					t.Fatal(secrets, goes, blocks)
+				}
+				want := c.want
+				if secrets == CloneCopySecrets {
+					want = ""
+				}
+				if (blocks == "") != (want == "") || !strings.Contains(blocks, want) {
+					t.Fatal(secrets, blocks)
+				}
+			}
+		})
 	}
 }

@@ -125,7 +125,7 @@ func (d *svcDeps) keptGuard(ctx context.Context, name string, id int64) error {
 func (d *svcDeps) repairs(ctx context.Context, name string, id int64) (bool, error) {
 	var query string
 	switch name {
-	case "volumes.keep_current", "volumes.switch":
+	case "volumes.keep_current": // a switch needs a live version: it waits until the app is back
 		query = `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND state = 'found')`
 	case "services.env_set":
 		query = `SELECT env_lost FROM services WHERE id = ?`

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/appconfig"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -156,7 +157,7 @@ type MovePlanOut struct {
 	Project string `json:"project" doc:"the project the app will be in"`
 	// CanKeepName: the form offers the tick.
 	CanKeepName bool             `json:"can_keep_name" doc:"this takes the last app of the project with it, so keep_name is possible"`
-	Goes        []string         `json:"goes,omitempty" doc:"for a copy: the names of the secrets and what else holds some that go to the other server"`
+	Goes        []string         `json:"goes,omitempty" doc:"what goes to the other server that a person should know: for a copy the names of the secrets and what else holds some; for a move the token for commit statuses"`
 	CanCopy     bool             `json:"can_copy" doc:"whether this ServerDock can copy an app (moves.copy), in either mode"`
 	Ready       bool             `json:"ready" doc:"nothing blocks it"`
 	Blocks      []string         `json:"blocks"`
@@ -227,7 +228,7 @@ type moveQuerier interface {
 // it that the database knows. own is the move that asks again from its own job (0: none).
 func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own int64) (MovePlanOut, moveSubject, error) {
 	out := MovePlanOut{Service: in.Service, Blocks: []string{}, Ticks: []MoveTick{}, Volumes: []string{}, Domains: []MoveDomain{}, Covered: []string{}, Stays: []string{
-		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules", "the token for commit statuses"}}
+		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules"}}
 	var s moveSubject
 	block := func(format string, a ...any) { out.Blocks = append(out.Blocks, fmt.Sprintf(format, a...)) }
 	s.mode, s.secrets = in.mode(), cmp.Or(in.Secrets, CloneCopySecrets)
@@ -368,6 +369,13 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 			return out, s, err
 		}
 		out.Covered = append(out.Covered, covered...)
+		var token bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM git_sources WHERE service_id = ? AND status_credential_id IS NOT NULL)`, s.app).Scan(&token); err != nil {
+			return out, s, err
+		}
+		if token {
+			out.Goes = append(out.Goes, "the token for commit statuses (it comes back when you go back)")
+		}
 	}
 	// The image.
 	if !live.Valid {
@@ -545,6 +553,11 @@ func (d *svcDeps) copyContents(ctx context.Context, tx *sql.Tx, out *MovePlanOut
 	if err != nil {
 		return err
 	}
+	if s.snap.ConfigFileID != 0 {
+		if err := d.copyFile(ctx, tx, out, s, vars, swaps); err != nil {
+			return err
+		}
+	}
 	out.Variables, out.Secrets, out.Files = len(vars), 0, len(files)
 	for _, v := range vars {
 		if v.Secret {
@@ -570,6 +583,51 @@ func (d *svcDeps) copyContents(ctx context.Context, tx *sql.Tx, out *MovePlanOut
 	}
 	if git {
 		out.Goes = append(out.Goes, "the same saved Git access")
+	}
+	return nil
+}
+
+// copyFile says what the serverdock.toml of the version that runs means for a copy: it goes
+// along as it is. With names only (swaps are the passwords to keep back), it must hold none
+// of them, and must not require a variable that stays.
+func (d *svcDeps) copyFile(ctx context.Context, tx *sql.Tx, out *MovePlanOut, s moveSubject, vars []envDocVar, swaps []swap) error {
+	out.Goes = append(out.Goes, "serverdock.toml of the version that runs, with the values it sets")
+	if s.secrets != CloneSecretNames {
+		return nil
+	}
+	data, err := openConfig(ctx, tx, d.Box, s.app, s.snap.ConfigFileID)
+	if err != nil {
+		return err
+	}
+	file, err := appconfig.Read(data, appconfig.Options{Stored: true})
+	if err != nil {
+		return actions.Conflict("%v", err)
+	}
+	var holding []string
+	for name, value := range file.Env {
+		if len(holders(value, swaps)) > 0 {
+			holding = append(holding, name)
+		}
+	}
+	slices.Sort(holding)
+	switch {
+	case len(holding) > 0:
+		out.Blocks = append(out.Blocks, fmt.Sprintf("serverdock.toml sets %s with a database password, and the file goes along: copy with the secrets, or take the password out of the file", strings.Join(holding, ", ")))
+	case len(holders(string(data), swaps)) > 0:
+		out.Blocks = append(out.Blocks, "serverdock.toml holds a database password, and the file goes along: copy with the secrets, or take the password out of the file")
+	}
+	have := map[string]bool{}
+	for _, v := range vars {
+		have[v.Name] = true
+	}
+	var missing []string
+	for _, name := range file.Require {
+		if _, set := file.Env[name]; !set && !have[name] {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		out.Blocks = append(out.Blocks, fmt.Sprintf("serverdock.toml requires %s, which stays behind: copy with the secrets", strings.Join(missing, ", ")))
 	}
 	return nil
 }
@@ -710,12 +768,11 @@ func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out 
 	var earlier sql.NullString
 	// Apps that went the same way share a project, so that they find each other: moved ones
 	// with moved ones, copies with copies. By the project's id: a name swap gives a name to
-	// another project. A moved app's project is found also when that old app was deleted
-	// since; an earlier copy's only while its original is still an app of this project.
+	// another project, and ids are never given again. So the project is found also when the
+	// app that was moved or copied from here was deleted since.
 	err := q.QueryRowContext(ctx, `SELECT p.name FROM app_moves m JOIN services t ON t.id = m.to_service_id JOIN projects p ON p.id = t.project_id
 		WHERE m.mode = ?3 AND m.state IN ('switched', 'done') AND json_extract(m.choices_json, '$.from_project') = ?1
 		AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE
-		AND (m.mode = 'move' OR EXISTS (SELECT 1 FROM services o WHERE o.id = m.from_service_id AND o.project_id = ?1))
 		ORDER BY m.id DESC LIMIT 1`, s.projectID, s.to, s.mode).Scan(&earlier)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err

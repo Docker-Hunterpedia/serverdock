@@ -375,7 +375,13 @@ func TestMoveWaitingNamesEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return out.(AppMovesOut).Moves[0].Waiting
+		listed := out.(AppMovesOut).Moves[0]
+		// One move says the same as the list: the pages ask for it too.
+		one, err := m.invoke(adminActor(), "moves.get", MoveRefIn{Move: listed.ID})
+		if err != nil || !slices.Equal(one.(MoveGetOut).Waiting, listed.Waiting) {
+			t.Fatal(one, err)
+		}
+		return listed.Waiting
 	}
 	mustExec(t, m.st, `UPDATE app_moves SET finished_at = ?`, jobs.FormatTime(time.Now()))
 	if w := waiting(); !slices.Equal(w, []string{"shop.example.com"}) {
