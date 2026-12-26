@@ -106,16 +106,16 @@ func TestRealDockerARPNeedsNetRaw(t *testing.T) {
 	if got := neighbor(); got != mac {
 		t.Skipf("this machine does not reach the containers itself (entry %q, want %q)", got, mac)
 	}
-	attack := func(drop ...string) (string, error) {
+	create := func(drop ...string) {
 		_, _ = sh("rm", "-f", attacker)
 		args := append([]string{"create", "--name", attacker, "--network", network}, drop...)
 		must(t, append(args, "busybox:1", "/arpspoof", ip, gateway)...)
 		must(t, "cp", bin, attacker+":/arpspoof")
-		return sh("start", "-a", attacker)
 	}
 
 	// After the drop: no raw socket, and the entry stays.
-	out, err := attack("--cap-drop", "NET_RAW")
+	create("--cap-drop", "NET_RAW")
+	out, err := sh("start", "-a", attacker)
 	if err == nil || !strings.Contains(out, "operation not permitted") {
 		t.Fatalf("a raw socket was opened without NET_RAW: %v %s", err, out)
 	}
@@ -130,11 +130,39 @@ func TestRealDockerARPNeedsNetRaw(t *testing.T) {
 	if got := neighbor(); got != mac {
 		t.Fatalf("the entry moved to %s", got)
 	}
-	// Before the drop, as Docker makes containers: the address is taken over.
-	if out, err := attack(); err != nil {
-		t.Fatalf("attacker: %v %s", err, out)
-	}
-	if got := neighbor(); got == mac || got == "" {
-		t.Fatalf("the entry is still the victim's (%s): the attack this guards against did not work", got)
+	// Before the drop, as Docker makes containers: the address is taken over. The entry is
+	// read while the attacker sends, because a later ARP message of the victim takes it back.
+	// A spoof is a race that an attacker repeats, so this one has three tries.
+	for try := 1; ; try++ {
+		create()
+		var runErr error
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			out, runErr = sh("start", "-a", attacker)
+		}()
+		var seen []string // every address the entry showed
+		for running := true; running; {
+			select {
+			case <-done:
+				running = false
+			case <-time.After(20 * time.Millisecond):
+			}
+			if got := neighbor(); !slices.Contains(seen, got) {
+				seen = append(seen, got)
+			}
+		}
+		_, forged, sent := strings.Cut(out, "sent ")
+		if runErr != nil || !sent {
+			t.Fatalf("attacker: %v %s", runErr, out)
+		}
+		if slices.Contains(seen, forged) {
+			return
+		}
+		table, _ := os.ReadFile("/proc/net/arp")
+		t.Logf("try %d: the entry showed %v, never the attacker's %s\n%s", try, seen, forged, table)
+		if try == 3 {
+			t.Fatalf("the entry never became the attacker's (victim %s): the attack this guards against did not work", mac)
+		}
 	}
 }

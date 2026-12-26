@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -28,8 +29,9 @@ type zeros struct{}
 func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
 // The disk running low while Docker loads ends the load. Docker keeps what it had unpacked
-// (a lease of 8 hours), and the command the message names frees it. Only with the containerd image store: the older one goes on with a load it
-// has in full (seen on 25.0.5; NameMayAppear).
+// under a lease, and from Docker 29.9 the command the message names frees it. Only with the
+// containerd image store: the older one goes on with a load it has in full (seen on 25.0.5;
+// NameMayAppear).
 // It measures the free space of the whole machine, so CI runs it alone.
 func TestRealCancelledLoadStopsAndFreesSpace(t *testing.T) {
 	if out, err := exec.Command("docker", "info").CombinedOutput(); err != nil {
@@ -105,6 +107,20 @@ func TestRealCancelledLoadStopsAndFreesSpace(t *testing.T) {
 	}
 	if w := written(); w > 1000 {
 		t.Errorf("the load went on: %d MB written", w)
+	}
+	// Before 29.9 an image load has no lease that prune drops (moby's LoadImage takes one
+	// only since then), so there is nothing to free by any Docker command.
+	engine, _, err := c.Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var major, minor int
+	if _, err := fmt.Sscanf(engine, "%d.%d", &major, &minor); err != nil {
+		t.Fatalf("engine version %q: %v", engine, err)
+	}
+	if major < 29 || major == 29 && minor < 9 {
+		t.Logf("stopped after %d MB of %d; Docker %s keeps it for up to a day", written(), size>>20, engine)
+		return
 	}
 	// The filter matches no image, so only what no image holds goes.
 	if out, err := exec.Command("docker", "image", "prune", "-f", "--filter", "label=serverdock.invalid.none").CombinedOutput(); err != nil {

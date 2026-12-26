@@ -97,7 +97,9 @@ func TestIntegrationRemoteServesWithoutHub(t *testing.T) {
 func (r *remoteRig) countDeploys(ref string) int {
 	project, service := splitRef(ref)
 	var n int
-	r.scan(`SELECT count(*) FROM deploys d JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`,
-		[]any{project, service}, &n)
+	if !r.scan(`SELECT count(*) FROM deploys d JOIN services s ON s.id = d.service_id JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`,
+		[]any{project, service}, &n) {
+		r.t.Fatalf("the deploys of %s could not be counted", ref)
+	}
 	return n
 }

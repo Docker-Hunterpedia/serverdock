@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -280,13 +281,27 @@ func (r *remoteRig) hubInstanceID() string {
 }
 
 // scan reads the hub's database read-only while it runs.
+// The hub writes while this reads, and a read-only connection does not wait for a lock: a
+// read that fails is tried again, so that it is never taken for an empty answer.
 func (r *remoteRig) scan(q string, args []any, dst ...any) bool {
-	ro, err := store.OpenReadOnly(r.hubData, store.ReadOnlyOptions{})
-	if err != nil {
-		return false
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		ro, err := store.OpenReadOnly(r.hubData, store.ReadOnlyOptions{})
+		if err == nil {
+			err = ro.DB.QueryRow(q, args...).Scan(dst...)
+			ro.Close()
+		}
+		switch {
+		case err == nil:
+			return true
+		case errors.Is(err, sql.ErrNoRows):
+			return false
+		case time.Now().After(deadline):
+			r.t.Logf("reading the hub's database: %v", err)
+			return false
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	defer ro.Close()
-	return ro.DB.QueryRow(q, args...).Scan(dst...) == nil
 }
 
 // ---- the agents ----

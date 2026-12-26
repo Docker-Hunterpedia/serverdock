@@ -32,7 +32,7 @@ func main() {
 		check(syscall.Sendto(fd, f, 0, &syscall.SockaddrLinklayer{Ifindex: ifi.Index, Halen: 6}))
 		time.Sleep(400 * time.Millisecond)
 	}
-	fmt.Println("sent")
+	fmt.Println("sent", ifi.HardwareAddr) // the test looks for this address
 }
 
 func check(err error) {
