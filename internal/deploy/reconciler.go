@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -150,9 +151,11 @@ type Reconciler struct {
 	cfg ReconcilerConfig
 
 	// Read and written only by the session, which runs on Run's goroutine (plan 0023 D6).
-	connected   bool  // a connection has reached the end of its resync before (OnConnected's first)
-	dockerEnded bool  // sticky: a session ended on the events call returning, until the next OnConnected
-	applyErr    error // why serverSync could not apply an enrolled server's routes
+	connected   bool                  // a connection has reached the end of its resync before (OnConnected's first)
+	dockerEnded bool                  // sticky: a session ended on the events call returning, until the next OnConnected
+	applyErr    error                 // why serverSync could not apply an enrolled server's routes
+	ended       func() map[int64]bool // an enrolled server's sync: services settled by a job since it began
+	undone      string                // the first change on an enrolled server that was not made (its reconciler is used once)
 
 	retryMu sync.Mutex
 	retries map[int64]*helperRetry // services whose helper is stuck (retryLater)
@@ -655,6 +658,13 @@ func (rc *Reconciler) tellContainer(ctx context.Context, c Container) {
 		live.Down = append(live.Down, i.Name)
 	}
 	rc.cfg.OnContainer(c.Service, c.Deploy, c.State, live)
+}
+
+// leftOpen notes a change that was not made.
+func (rc *Reconciler) leftOpen(what string) {
+	rc.retryMu.Lock() // containers are removed several at a time
+	defer rc.retryMu.Unlock()
+	rc.undone = cmp.Or(rc.undone, what)
 }
 
 // routeErr logs a route apply error that is not "not yet": Routes marks itself stale
