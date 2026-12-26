@@ -63,7 +63,7 @@ Self-hosting is meant to save you money and give you control. A panel that needs
 
 | | Measured |
 |---|---|
-| Idle memory and CPU | About **54 MB and 0.00 %** in CI on every change; 56–64 MiB on a real server with one app running. Popular panels idle at 0.7–1.2 GB ([research](docs/research/01-coolify-dokploy.md)). |
+| Idle memory and CPU | **54 MB and 0.00 %** in CI on 2026-11-28; **74 MB and 0.01 %** in CI on 2026-12-25, with more of Phase 2 built. 56–64 MiB on a real server with one app running (2026-12-11). Popular panels idle at 0.7–1.2 GB ([research](docs/research/01-coolify-dokploy.md)). |
 | Zero-downtime deploys | Blue-green switches without reloading the proxy: 0 failed requests and 0 reloads across repeated switches under load. |
 | Crash safety | Killed at each of 20 deploy stages, it comes back finished, rolled back or cleaned up. |
 | Accessibility | Zero axe violations in 8 browser setups (phone, 200 % zoom, dark mode, forced colours, keyboard only). |
