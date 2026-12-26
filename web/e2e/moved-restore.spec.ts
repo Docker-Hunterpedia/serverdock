@@ -116,16 +116,16 @@ test('a held app: a member is told that an administrator has to confirm it, and 
 const tabs = (page: import('@playwright/test').Page) => page.getByRole('navigation', { name: 'Service sections' }).getByRole('link');
 
 test('a moved app has its history and Delete; the address of another page leads to General, which says why', async ({ page, server, admin }) => {
-	const svc = serviceFixture({ project: 'shop', name: 'old', state: 'moved', active_deploy: null, server: 'web-1', volumes: [{ kind: 'volume', name: 'data', target: '/data' }], detached_volumes: [{ name: 'my-data', target: '/srv' }] });
+	const svc = serviceFixture({ project: 'shop', name: 'old', state: 'moved', active_deploy: null, server: 'web-1', server_status: 'connected', move_id: 7, volumes: [{ kind: 'volume', name: 'data', target: '/data' }], detached_volumes: [{ name: 'my-data', target: '/srv' }] });
 	await mockServiceDetail(page, svc, []);
-	await mockAction(page, 'moves.list', { moves: [{ id: 7, from: 'shop/old', to: 'shop-2/api', from_server: 'web-1', to_server: 'local', state: 'switched' }] });
+	await mockAction(page, 'moves.get', { id: 7, mode: 'move', from: 'shop/old', to: 'shop-2/api', from_server: 'web-1', to_server: 'local', state: 'switched', created_at: '2026-12-20T10:00:00Z', max_down_min: 30 });
 	await mockAction(page, 'docker.inventory', { volumes: [{ name: 'sd-ab12-s3-data', managed: { class: 'serverdock', links: [{ project: 'shop', service: 'old' }] } }, { name: 'sd-ab12-s9-data', managed: { class: 'serverdock', links: [{ project: 'shop-2', service: 'api' }] } }] });
 	await mockAction(page, 'docker.volume_sizes', { sampled_at: '2026-01-01T00:00:00Z', volumes: [{ name: 'sd-ab12-s3-data', size: 5_000_000, size_known: true }, { name: 'sd-ab12-s9-data', size: 9_000_000_000, size_known: true }] });
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/services/shop/old`);
 	const card = page.getByTestId('card-kept');
 	await expect(tabs(page)).toHaveText(['General', 'Deploys', 'Settings']);
-	await expect(page.getByTestId('kept-where')).toContainText('Move #7 moved it to this server, where it was called shop-2/api then.');
+	await expect(page.getByTestId('kept-where')).toContainText('Move #7 moved it to this server, where it is shop-2/api.');
 	await expect(card).toContainText('web-1 still holds its variables, files and data.');
 	await expect(card.getByRole('listitem')).toHaveCount(2);
 	await expect(page.getByTestId('kept-gone')).toHaveCount(0);
@@ -148,6 +148,18 @@ test('a moved app has its history and Delete; the address of another page leads 
 	await tabs(page).filter({ hasText: 'Settings' }).click();
 	await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Danger zone']);
 	await expect(page.getByRole('button', { name: 'Delete service' })).toBeVisible();
+	await noSideways(page);
+});
+
+test('a moved app on a server that is not connected: what still runs there is not known', async ({ page, server, admin }) => {
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'old', state: 'moved', active_deploy: null, server: 'web-1', server_status: 'offline' }), []);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/old`);
+	const card = page.getByTestId('card-kept');
+	await expect(card).toContainText('web-1 is not connected or not checked yet: a container may still run there until it is back.');
+	await expect(card).not.toContainText('Nothing of it runs');
+	await expect(card).not.toContainText('No container uses the data');
+	await expect(page.getByTestId('moved')).toContainText('web-1 keeps its data, variables and files.');
 	await noSideways(page);
 });
 

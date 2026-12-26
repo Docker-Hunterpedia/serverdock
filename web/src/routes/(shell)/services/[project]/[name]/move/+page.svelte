@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Move an app to another server (plan 0046 A): choose where, read the plan, answer its ticks,
 	// confirm. The plan changes nothing; a change of the form throws it away.
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
@@ -29,6 +29,15 @@
 	let minutes = $state('30');
 	let keep = $state(false);
 	let plan: MovePlan | undefined = $state();
+	/** What the plan on screen was read for, and what is sent: never the form as it is now. */
+	let planned: MoveInput | undefined = $state();
+	/** Counts the reads: an answer to an older one is dropped. */
+	let read = 0;
+	let reading = $state(false);
+	let changed = $state('');
+	let changedNote: HTMLElement | undefined = $state();
+	let gone = false;
+	beforeNavigate(() => dialog?.close());
 	let accepted: Record<string, boolean> = $state({});
 	let busy = $state(false);
 	let status = $state('');
@@ -57,6 +66,7 @@
 		listMoves(ctrl.signal).then((out) => (open = out.moves.find((m) => isOpen(m.state) && (m.from === ref || m.to === ref))?.id), () => {});
 	});
 	onDestroy(() => {
+		gone = true;
 		ctrl.abort();
 		setStepUpHandler(undefined);
 		dialog?.close();
@@ -69,13 +79,17 @@
 		...(Number(minutes) !== 30 ? { max_down_min: Number(minutes) } : {}),
 		...(keep ? { keep_name: true } : {})
 	});
-	/** The form changed: the plan was of something else. */
+	/** The form changed: the plan was of something else, and so is one still being read. */
 	function stale() {
+		read++;
+		reading = false;
 		plan = undefined;
+		planned = undefined;
 		accepted = {};
 		keep = false;
 		tickError = '';
 		status = '';
+		changed = '';
 	}
 
 	async function fail(e: unknown, prefix: string) {
@@ -92,31 +106,49 @@
 		alerts?.focus();
 	}
 
-	async function check(e?: SubmitEvent) {
-		e?.preventDefault();
-		if (busy) return;
+	function check(e: SubmitEvent) {
+		e.preventDefault();
+		if (busy || reading) return;
+		changed = '';
+		void readPlan();
+	}
+
+	/** Reads the plan for the form as it is. Until it is here the plan on screen cannot be used. */
+	async function readPlan() {
 		serverError = server ? undefined : 'Choose a server.';
 		const n = Number(minutes);
 		minutesError = Number.isInteger(n) && n >= 1 && n <= 360 ? undefined : 'A whole number from 1 to 360.';
 		if (serverError || minutesError) return;
-		busy = true;
+		const mine = ++read;
+		const asked = input();
+		planned = undefined;
+		accepted = {};
+		tickError = '';
+		reading = true;
 		alert = null;
 		status = 'Working out what a move would do…';
 		try {
-			plan = await planMove(input(), ctrl.signal);
-			accepted = {};
-			tickError = '';
-			status = plan.ready ? 'The plan is below. Nothing was changed.' : `The plan is below: something blocks the move. Nothing was changed.`;
+			const out = await planMove(asked, ctrl.signal);
+			if (mine !== read) return;
+			plan = out;
+			planned = asked;
+			status = changed ? '' : out.ready ? 'The plan is below. Nothing was changed.' : `The plan is below: something blocks the move. Nothing was changed.`;
 		} catch (err) {
+			if (mine !== read) return;
 			plan = undefined;
 			await fail(err, 'No plan: ');
 		} finally {
-			busy = false;
+			if (mine === read) reading = false;
 		}
 	}
 
+	const capital = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
+	/** With the name kept the two projects swap: the new app has the old name, and the old one the new. */
+	const namesAfter = (kept: boolean, p: MovePlan) =>
+		kept ? `The new app takes the name ${ref}; the old one is then called ${p.project}/${name}.` : `The new app is ${p.project}/${name}.`;
+
 	async function move() {
-		if (busy || !plan) return;
+		if (busy || !plan || !planned) return;
 		const ticks = plan.ticks;
 		if (ticks.some((t) => !accepted[t.key])) {
 			tickError = '';
@@ -126,10 +158,10 @@
 			return;
 		}
 		tickError = '';
-		const sent = { ...input(), accept: ticks.map((t) => t.key) };
+		const sent = { ...planned, plan: plan.plan, accept: ticks.map((t) => t.key) };
 		const asked = await dialog?.ask({
 			title: `Move ${sent.service} to ${serverWord(plan.to)}?`,
-			lines: [plan.outage, `The new app is ${plan.project}/${name}. ${serverWord(plan.from)} keeps its stopped copy and its data.`, 'This needs a fresh two-factor code.'],
+			lines: [plan.outage, `${namesAfter(!!sent.keep_name, plan)} ${capital(serverWord(plan.from))} keeps its data, variables and files.`, 'This needs a fresh two-factor code.'],
 			label: `Type ${sent.service} to confirm`,
 			value: '',
 			match: sent.service,
@@ -146,8 +178,18 @@
 		status = 'Asking for the move…';
 		try {
 			const out = await startMove(sent, asked.value);
-			await goto(movePath(out.move));
+			// Somebody who left the page is not taken back to it.
+			if (!gone) await goto(movePath(out.move));
 		} catch (err) {
+			// The server judged something else than what was read and agreed to.
+			if (err instanceof ApiError && (err.code === 'plan_changed' || err.code === 'names_covered')) {
+				status = '';
+				changed = `Nothing was moved: ${err.message}. The plan below was read again; read it and say yes again.`;
+				await readPlan();
+				await tick();
+				changedNote?.focus();
+				return;
+			}
 			await fail(err, 'Not moved: ');
 		} finally {
 			busy = false;
@@ -198,6 +240,7 @@
 			</form>
 		</Card>
 
+		{#if changed}<p class="banner" tabindex="-1" bind:this={changedNote} data-testid="plan-changed">{changed}</p>{/if}
 		{#if plan}
 			<Card id="plan" title="Plan: {serverWord(plan.from)} to {serverWord(plan.to)}" testid="move-plan">
 				{#if plan.blocks.length}
@@ -205,7 +248,7 @@
 					<ul data-testid="move-blocks">{#each plan.blocks as b, i (i)}<li>{b}</li>{/each}</ul>
 				{/if}
 				<h3>What goes along</h3>
-				<p>The new app is <code>{plan.project}/{name}</code>.</p>
+				<p>{namesAfter(!!planned?.keep_name, plan)}</p>
 				{#if plan.image}<p>{plan.image}</p>{/if}
 				{#if plan.volumes.length}
 					<p>The contents of these volumes are copied:</p>
@@ -221,9 +264,9 @@
 				<h3>Outage</h3>
 				<p>{plan.outage}</p>
 				{#if plan.can_keep_name}
-					<label class="chk"><input type="checkbox" bind:checked={keep} onchange={() => void check()} /> Keep the name <code>{project}</code> for the new project</label>
+					<label class="chk"><input type="checkbox" bind:checked={keep} onchange={() => void readPlan()} /> <span>Keep the name <code>{project}</code> for the new project</span></label>
 				{/if}
-				{#if plan.ready && plan.ticks.length}
+				{#if planned && plan.ready && plan.ticks.length}
 					<fieldset aria-describedby={tickError ? 'tick-error' : undefined}>
 						<legend>Say yes to these</legend>
 						{#each plan.ticks as t (t.key)}
@@ -232,7 +275,9 @@
 					</fieldset>
 				{/if}
 				{#if tickError}<p class="error" id="tick-error" role="alert">{tickError}</p>{/if}
-				{#if plan.ready}
+				{#if !planned}
+					<p class="hint">Reading the plan again…</p>
+				{:else if plan.ready}
 					<p><button type="button" class="danger-confirm" onclick={move} aria-disabled={busy ? 'true' : undefined}>Move the app…</button></p>
 				{:else}
 					<p class="hint">Remove what blocks it, then show the plan again.</p>

@@ -7,7 +7,8 @@
 	import Card from './Card.svelte';
 	import { bytes, readInventory, readVolumeSizes } from './docker';
 	import { isAdmin } from './me.svelte';
-	import { listMoves, movePath, serverWord } from './moves';
+	import { getMove, movePath, serverWord, type Move } from './moves';
+	import { sureOfServer } from './services';
 	import type { Service } from './services';
 
 	let { svc }: { svc: Service } = $props();
@@ -21,9 +22,10 @@
 		return [...used, ...(svc.detached_volumes ?? []).filter((d) => !used.some((v) => v.name === d.name)).map((d) => ({ name: d.name, at: d.target, detached: true }))];
 	});
 
-	type Found = Awaited<ReturnType<typeof listMoves>>['moves'][number];
-	/** The move that made this app what it is: undefined while read, null when none is listed. */
-	let move: Found | null | undefined = $state();
+	// What is not on a server that is not connected and checked is not known.
+	const sure = $derived(sureOfServer(svc));
+	/** The move that made this app what it is: undefined while read, null when there is none to read. */
+	let move: Move | null | undefined = $state();
 	let moveFailed = $state(false);
 
 	let sizes: Record<string, number> | undefined = $state();
@@ -34,9 +36,9 @@
 
 	onMount(() => {
 		if (!isAdmin()) return;
-		const ref = svc.service;
-		listMoves(ctrl.signal).then(
-			(out) => (move = out.moves.find((m) => (svc.move_left ? m.to === ref && m.state === 'failed' : m.from === ref && (m.state === 'switched' || m.state === 'done'))) ?? null),
+		if (!svc.move_id) return void (move = null);
+		getMove(svc.move_id, ctrl.signal).then(
+			(m) => (move = m),
 			() => (moveFailed = true)
 		);
 	});
@@ -68,24 +70,30 @@
 
 <Card landmark={false} subpage id="c-kept" title={moved ? 'This app was moved' : 'Left by a move that failed'} testid="card-kept">
 	<div class="cardtext">
-		<p data-testid="moved-card">{moved ? 'Nothing of it runs here: the app was moved to another server.' : 'The move that made this app did not finish, so it starts nothing.'}</p>
+		<p data-testid="moved-card">
+			{#if !moved}The move that made this app did not finish, so it starts nothing.
+			{:else if sure}Nothing of it runs on {where}: the app was moved to another server.
+			{:else}The app was moved to another server. {Where} is not connected or not checked yet: a container may still run there until it is back.{/if}
+		</p>
 		<h3>Where the app lives now</h3>
 		<p data-testid="kept-where">
 			{#if !isAdmin()}An administrator can see where the move went.
 			{:else if move}
-				{#if moved}
-					Move #{move.id} moved it to {serverWord(move.to_server)}, where it was called <code>{move.to}</code> then.
+				{#if !moved}
+					Move #{move.id} did not switch: the app stayed {#if move.from}<a href="/services/{move.from}">{move.from}</a>{:else}an app that was deleted since{/if} on {serverWord(move.from_server)}.
+				{:else if move.to}
+					Move #{move.id} moved it to {serverWord(move.to_server)}, where it is <a href="/services/{move.to}">{move.to}</a>.
 				{:else}
-					Move #{move.id} did not switch: the app stayed <code>{move.from}</code> on {serverWord(move.from_server)}, its name then.
+					Move #{move.id} moved it to {serverWord(move.to_server)}. The app there was deleted since.
 				{/if}
 				<a class="line" href={movePath(move.id)}>See move #{move.id}</a>
-			{:else if move === null}The move of it is not listed, so that is not known here.
-			{:else if moveFailed}The moves could not be read just now. Use Refresh to try again.
-			{:else}Reading the moves…{/if}
+			{:else if move === null}No move of it is recorded, so that is not known here.
+			{:else if moveFailed}The move could not be read just now. Use Refresh to try again.
+			{:else}Reading the move…{/if}
 		</p>
 		<h3>What {where} still holds</h3>
 		{#if moved}
-			<p>{Where} still holds its variables, files and data. Copies can survive a delete: change the secrets if you do not trust that server. No container uses the data now, so <code>docker volume prune -a</code> there would delete it.</p>
+			<p>{Where} still holds its variables, files and data. Copies can survive a delete: change the secrets if you do not trust that server.{#if sure}{' '}No container uses the data now, so <code>docker volume prune -a</code> there would delete it.{/if}</p>
 		{:else}
 			<p>{Where} may still hold what was copied for this app. ServerDock removes it when {server || 'that server'} is connected, or delete it under Settings.</p>
 		{/if}

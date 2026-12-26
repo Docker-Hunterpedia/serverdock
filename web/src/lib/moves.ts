@@ -37,7 +37,7 @@ export function stateWords(m: Pick<Move, 'state' | 'from_server' | 'to_server' |
 				? { word: 'Moving: the app is down', text: `The app was stopped on ${from} and is being brought up on ${to}.` }
 				: { word: 'Moving', text: `The app still runs on ${from} while ${to} gets it ready.` };
 		case 'switched':
-			return { word: 'Moved', text: `The app was switched to ${to}. ${from} keeps its stopped copy and its data.` };
+			return { word: 'Moved', text: `The app was switched to ${to}. ${from} keeps its data, variables and files.` };
 		case 'done':
 			return { word: 'Moved', text: `The app was switched to ${to}.` };
 		case 'returning':

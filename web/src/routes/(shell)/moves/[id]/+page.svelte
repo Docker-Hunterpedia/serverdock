@@ -33,19 +33,37 @@
 		clearTimeout(timer);
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
-		const before = move?.state;
+		const before = move;
 		try {
 			const out = await getMove(id, c.signal);
 			if (c !== ctrl) return;
+			// Focus is in the card or on the page itself: a button that goes must not drop it.
+			const here = !document.activeElement || document.activeElement === document.body || !!document.activeElement.closest('[data-testid="move-state"]');
 			move = out;
+			const again = loadError ? 'Read again. ' : '';
 			loadError = '';
-			// Said once, when it changes.
-			if (before && before !== out.state) status = `${stateWords(out).word}. ${stateWords(out).text}`;
-			if (!isOpen(out.state)) cancelling = false;
+			// Said once, when what it says changes: the word, what it waits for.
+			if (before && (stateWords(before).word !== stateWords(out).word || (out.step && before.step !== out.step)))
+				status = `${again}${stateWords(out).word}. ${stateWords(out).text}${out.reason ? ` ${out.reason}` : ''}${out.step ? ` ${out.step}.` : ''}`;
+			else if (again) status = again.trim();
+			// A question about what has moved on is not asked any more.
+			if (before && before.state !== out.state) dialog?.close();
+			if (!isOpen(out.state)) {
+				cancelling = false;
+				if (before && isOpen(before.state) && here) {
+					await tick();
+					heading?.focus();
+				}
+			}
 		} catch (e) {
 			if (c !== ctrl) return;
 			const msg = await loadErrorMessage(e);
-			if (msg !== undefined) loadError = msg;
+			if (msg !== undefined) {
+				if (!loadError) status = `Status unknown: ${msg}`;
+				loadError = msg;
+			}
+			// Refused or gone: asking again changes nothing.
+			if (e instanceof ApiError && (e.status === 403 || e.status === 404)) return;
 		}
 		// Read again only while there is something to wait for and someone looking.
 		if (!gone && document.visibilityState !== 'hidden' && move && isOpen(move.state)) timer = setTimeout(load, POLL_MS);
@@ -113,9 +131,7 @@
 	}
 
 	const words = $derived(move ? stateWords(move) : undefined);
-	// The names are those from the start of the move. They link somewhere only while nothing has
-	// switched, so they still mean these apps.
-	const follow = $derived(move && (move.state === 'preparing' || move.state === 'running') ? move.to.split('/') : undefined);
+	const follow = $derived(move && (move.state === 'preparing' || move.state === 'running') && move.to ? move.to.split('/') : undefined);
 </script>
 
 <svelte:head>
@@ -125,7 +141,7 @@
 <div class="head">
 	<div>
 		<PageHeading>Move of an app</PageHeading>
-		{#if move}<p class="sub">Started {absolute(move.created_at)}: <code>{move.from}</code> on {serverWord(move.from_server)} to <code>{move.to}</code> on {serverWord(move.to_server)} (the names at that time)</p>{/if}
+		{#if move}<p class="sub">Started {absolute(move.created_at)}: <code>{move.from || `${move.from_was} (deleted)`}</code> on {serverWord(move.from_server)} to <code>{move.to || `${move.to_was} (deleted)`}</code> on {serverWord(move.to_server)}</p>{/if}
 	</div>
 	<div class="actions"><button type="button" onclick={() => load()}>Refresh</button></div>
 </div>
@@ -139,7 +155,15 @@
 {#if move && words}
 	<Card id="state" title="Where it stands" testid="move-state">
 		<p><strong tabindex="-1" bind:this={heading}>{words.word}.</strong> {words.text}</p>
+		{#if move.step}<p data-testid="move-step">{move.step}.</p>{/if}
 		{#if move.reason}<p data-testid="move-reason">{move.reason}</p>{/if}
+		{#if move.state === 'failed'}
+			<!-- What matters most after a failed move: whether the app comes back, and where. -->
+			<p data-testid="move-after">
+				{move.stopped_at ? `It was stopped for the copy. ServerDock starts it on ${serverWord(move.from_server)} again, once that server is connected.` : 'The move did not stop it.'}
+				{#if move.from}<a href="/services/{move.from}">See how {move.from} is now</a>{/if}
+			</p>
+		{/if}
 		<dl class="kv">
 			{#if move.stopped_at}<dt>Stopped</dt><dd>{absolute(move.stopped_at)}</dd>{/if}
 			{#if downFor(move)}<dt>Was down for</dt><dd>{downFor(move)}</dd>{/if}

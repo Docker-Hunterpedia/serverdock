@@ -10,6 +10,7 @@ const alert = (page: Page) => page.getByRole('alert').filter({ hasText: /\S/ });
 const status = (page: Page) => page.getByRole('status').filter({ hasText: /\S/ });
 const SERVERS = { enabled: true, servers: [{ name: 'local', kind: 'local', status: 'connected' }, { name: 'web-2', kind: 'agent', status: 'connected' }] };
 const plan = (over: object = {}) => ({
+	plan: 'p1',
 	service: 'shop/api',
 	from: 'local',
 	to: 'web-2',
@@ -40,7 +41,7 @@ test('from Settings: the plan as the server gives it, every tick, the typed name
 	await page.route('**/api/v1/actions/moves.plan', (r) => {
 		const input = r.request().postDataJSON() as Record<string, unknown>;
 		planned.push(input);
-		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: plan(input.keep_name ? { project: 'shop', ticks: [] , blocks: ['a job of one of the two projects is running'], ready: false } : {}) }) });
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: plan(input.keep_name ? { ticks: [] , blocks: ['a job of one of the two projects is running'], ready: false } : {}) }) });
 	});
 	const moved: { body: unknown; confirm: string | undefined }[] = [];
 	await page.route('**/api/v1/actions/moves.move', (r) => {
@@ -68,6 +69,7 @@ test('from Settings: the plan as the server gives it, every tick, the typed name
 	// The name goes along only if asked, and the plan is read again with it.
 	await card.getByRole('checkbox', { name: 'Keep the name shop for the new project' }).check();
 	await expect(card.getByTestId('move-blocks')).toContainText('a job of one of the two projects is running');
+	await expect(card).toContainText('The new app takes the name shop/api; the old one is then called shop-2/api.');
 	await expect(card.getByRole('button', { name: 'Move the app…' })).toHaveCount(0);
 	// A change of the form throws the plan away.
 	await page.getByLabel('New project name (optional)').fill('shop-web');
@@ -86,7 +88,7 @@ test('from Settings: the plan as the server gives it, every tick, the typed name
 	await expect(page.getByTestId('move-state')).toContainText('Getting ready. The app still runs on this server.');
 	await expect(page.getByRole('link', { name: 'Follow deploy #1 of the new app' })).toHaveAttribute('href', '/services/shop-2/api/deploys/1');
 	expect(planned.at(-1)).toEqual({ service: 'shop/api', server: 'web-2', project: 'shop-web' });
-	expect(moved).toEqual([{ body: { service: 'shop/api', server: 'web-2', project: 'shop-web', accept: ['a_key_of_tomorrow'] }, confirm: 'shop/api' }]);
+	expect(moved).toEqual([{ body: { service: 'shop/api', server: 'web-2', project: 'shop-web', plan: 'p1', accept: ['a_key_of_tomorrow'] }, confirm: 'shop/api' }]);
 });
 
 test('a plan that cannot be made is said; a move that is not over is followed, not started again', async ({ page, server, admin, allow5xx }) => {
@@ -132,13 +134,16 @@ test('progress is read while the move is open, said once when it changes, and it
 	await dialog.getByRole('button', { name: 'Stop the move' }).click();
 	await expect(status(page)).toContainText('Stopping: it ends at its next safe point.');
 	expect(stopped).toEqual([{ move: 7 }]);
-	state = move('failed', { reason: 'cancelled', finished_at: '2026-12-20T10:03:00Z' });
+	state = move('failed', { reason: 'cancelled', stopped_at: '2026-12-20T10:01:00Z', finished_at: '2026-12-20T10:03:00Z' });
 	await expect(card).toContainText('Not moved. The move ended without switching the app to web-2.', { timeout: 15_000 });
 	await expect(status(page)).toContainText('Not moved.');
 	await expect(card.getByTestId('move-reason')).toHaveText('cancelled');
 	await expect(card.getByRole('button')).toHaveCount(0);
-	// The names are history then: nothing links to them.
-	await expect(card.getByRole('link')).toHaveCount(0);
+	// What matters most then: whether the app comes back, and where.
+	await expect(card.getByTestId('move-after')).toContainText('It was stopped for the copy. ServerDock starts it on this server again, once that server is connected.', { ignoreCase: true });
+	await expect(card.getByRole('link', { name: 'See how shop/api is now' })).toHaveAttribute('href', '/services/shop/api');
+	// The button that was there is gone: the state's heading has the focus.
+	await expect(card.getByText('Not moved.', { exact: true })).toBeFocused();
 	const after = reads;
 	await page.waitForTimeout(3500);
 	expect(reads).toBe(after);
@@ -149,7 +154,7 @@ test('a switched move says how long the app was down and what the old server kee
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/moves/7`);
 	const card = page.getByTestId('move-state');
-	await expect(card).toContainText('Moved. The app was switched to web-2. this server keeps its stopped copy and its data.', { ignoreCase: true });
+	await expect(card).toContainText('Moved. The app was switched to web-2. this server keeps its data, variables and files.', { ignoreCase: true });
 	await expect(card).toContainText('5 min 2 s');
 	await expect(card).toContainText('3.2 GB');
 	await expect(card.getByRole('link')).toHaveCount(0);
@@ -205,4 +210,118 @@ test('a question about one move goes when the address shows another, and nothing
 	await expect(card).toContainText('Moved.');
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	expect(stopped).toEqual([]);
+});
+
+/** moves.plan that answers only when told to. */
+async function heldPlans(page: Page) {
+	const asked: Record<string, unknown>[] = [];
+	const answer: (() => Promise<void>)[] = [];
+	await page.route('**/api/v1/actions/moves.plan', (r) => {
+		const input = r.request().postDataJSON() as Record<string, unknown>;
+		asked.push(input);
+		answer.push(() => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: plan({ to: input.server, ticks: [], plan: `p-${input.server}-${!!input.keep_name}` }) }) }).catch(() => undefined));
+	});
+	return { asked, answer };
+}
+const SERVERS3 = { enabled: true, servers: [...SERVERS.servers, { name: 'web-3', kind: 'agent', status: 'connected' }] };
+async function sentMoves(page: Page) {
+	const sent: unknown[] = [];
+	await page.route('**/api/v1/actions/moves.move', (r) => {
+		sent.push(r.request().postDataJSON());
+		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { move: 7, service: 'shop-2/api', deploy: 1, job: 3 } }) });
+	});
+	await mockAction(page, 'moves.get', move('preparing'));
+	return sent;
+}
+async function confirmMove(page: Page, to: string) {
+	await page.getByRole('button', { name: 'Move the app…' }).click();
+	const dialog = page.getByRole('dialog', { name: `Move shop/api to ${to}?` });
+	await dialog.getByLabel('Type shop/api to confirm').fill('shop/api');
+	await dialog.getByRole('button', { name: 'Move', exact: true }).click();
+}
+
+test('an answer for a form that has changed since is dropped, and what is sent is what was planned', async ({ page, server, admin }) => {
+	await mockMoveForm(page);
+	await mockAction(page, 'servers.list', SERVERS3);
+	const { answer } = await heldPlans(page);
+	const sent = await sentMoves(page);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/move`);
+	const select = page.getByLabel('Server', { exact: true });
+	const show = page.getByRole('button', { name: 'Show the plan' });
+	await select.selectOption('web-2');
+	await show.click();
+	await expect.poll(() => answer.length).toBe(1);
+	await select.selectOption('web-3');
+	await answer[0]();
+	await expect(page.getByTestId('move-plan')).toHaveCount(0);
+	await show.click();
+	await expect.poll(() => answer.length).toBe(2);
+	await answer[1]();
+	await confirmMove(page, 'web-3');
+	await expect.poll(() => sent).toEqual([{ service: 'shop/api', server: 'web-3', plan: 'p-web-3-false', accept: [] }]);
+});
+
+test('“Keep the name” changed while the plan is read: the old plan cannot be used', async ({ page, server, admin }) => {
+	await mockMoveForm(page);
+	const { answer } = await heldPlans(page);
+	const sent = await sentMoves(page);
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/move`);
+	await page.getByLabel('Server', { exact: true }).selectOption('web-2');
+	await page.getByRole('button', { name: 'Show the plan' }).click();
+	await expect.poll(() => answer.length).toBe(1);
+	await answer[0]();
+	const keep = page.getByRole('checkbox', { name: 'Keep the name shop for the new project' });
+	await keep.check();
+	await expect.poll(() => answer.length).toBe(2);
+	await expect(page.getByRole('button', { name: 'Move the app…' })).toHaveCount(0);
+	await keep.uncheck();
+	await expect.poll(() => answer.length).toBe(3);
+	await answer[2]();
+	await answer[1](); // late: of the kept name
+	await confirmMove(page, 'web-2');
+	await expect.poll(() => sent).toEqual([{ service: 'shop/api', server: 'web-2', plan: 'p-web-2-false', accept: [] }]);
+});
+
+test('a plan that changed is read again, the ticks are empty, and the sentence that says so has the focus', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await mockMoveForm(page);
+	let n = 0;
+	await page.route('**/api/v1/actions/moves.plan', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: plan({ plan: `p${++n}` }) }) }));
+	await page.route('**/api/v1/actions/moves.move', (r) => r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'plan_changed', message: 'The plan has changed: read it again' } }) }));
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/services/shop/api/move`);
+	await page.getByLabel('Server', { exact: true }).selectOption('web-2');
+	await page.getByRole('button', { name: 'Show the plan' }).click();
+	const tick = page.getByRole('checkbox', { name: 'DATABASE_URL names db, which stays.' });
+	await tick.check();
+	await confirmMove(page, 'web-2');
+	const why = page.getByTestId('plan-changed');
+	await expect(why).toContainText('Nothing was moved: The plan has changed');
+	await expect(why).toBeFocused();
+	await expect(tick).not.toBeChecked();
+	expect(n).toBe(2);
+});
+
+test('going down is said, and reading stops when the move cannot be read any more', async ({ page, server, admin }) => {
+	let state: object = move('running', { step: 'Waiting for web-2' });
+	let gone = false;
+	let reads = 0;
+	await page.route('**/api/v1/actions/moves.get', (r) => {
+		reads++;
+		return gone
+			? r.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: { code: 'not_found', message: 'no move 7' } }) })
+			: r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: state }) });
+	});
+	await signIn(page, server, admin);
+	await page.goto(`${server.baseURL}/moves/7`);
+	await expect(page.getByTestId('move-step')).toHaveText('Waiting for web-2.');
+	state = move('running', { stopped_at: '2026-12-20T10:01:00Z' });
+	await expect(status(page)).toContainText('Moving: the app is down.', { timeout: 15_000 });
+	gone = true;
+	await expect(status(page)).toContainText('Status unknown: no move 7', { timeout: 15_000 });
+	const after = reads;
+	await page.waitForTimeout(3500);
+	expect(reads).toBe(after);
 });
