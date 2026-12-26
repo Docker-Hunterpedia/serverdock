@@ -20849,7 +20849,7 @@
             "type": "string"
           },
           "goes": {
-            "description": "for a copy: the names of the secrets and what else holds some that go to the other server",
+            "description": "what goes to the other server that a person should know: for a copy the names of the secrets and what else holds some; for a move the token for commit statuses",
             "items": {
               "type": "string"
             },

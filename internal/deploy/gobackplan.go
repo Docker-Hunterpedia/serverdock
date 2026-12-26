@@ -249,7 +249,8 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 		{"logins", "site_logins", "username", []string{"id", "created_at", "updated_at"}},
 		{"protection rules", "guard_rules", "name", []string{"id", "created_at", "updated_at"}},
 		{"protection settings", "app_guard", "", []string{"version", "created_at", "updated_at"}},
-		{"source", "git_sources", "", []string{"auto_deploy", "created_at", "updated_at"}},
+		// The status token goes with the app at the switch and back again: it is no change.
+		{"source", "git_sources", "", []string{"auto_deploy", "status_provider", "status_credential_id", "created_at", "updated_at"}},
 	} {
 		var rows [2]map[string]string
 		for i, id := range []int64{m.from, m.to} {

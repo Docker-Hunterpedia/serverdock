@@ -465,10 +465,15 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		held := func() bool {
 			return p.DeleteVolumes && slices.ContainsFunc(notes, func(n string) bool { return strings.HasSuffix(n, volumeInUse) })
 		}
+		// ctx no longer ends with the process (above), and a stop must not wait these minutes.
+		var stopping <-chan struct{}
+		if r.cfg.Stopping != nil {
+			stopping = r.cfg.Stopping()
+		}
 		for try := 1; left && ferr == nil && held() && try < leftTries; try++ {
 			select {
-			case <-ctx.Done():
-				return fail("the delete was interrupted")
+			case <-stopping:
+				return fail("ServerDock is stopping, and a volume that the move made is still in use")
 			case <-time.After(leftWait):
 			}
 			notes, ferr = r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)

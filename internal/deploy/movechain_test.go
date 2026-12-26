@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -45,6 +46,8 @@ func newChain(t *testing.T) *chain {
 		mustExec(t, m.st, `UPDATE deploys SET status = 'succeeded', image_id = ?, repo_digest = ? WHERE service_id = ?`,
 			"sha256:"+strings.Repeat("d", 64), moveDigest, to)
 		mustExec(t, m.st, `UPDATE jobs SET state = 'succeeded' WHERE id = ?`, out.Job)
+		// The new app's volume has a size too: the next move asks for it.
+		m.ops.volSizes = append(m.ops.volSizes, dockerapi.VolumeSize{Name: volumeName(instance, to, "data", ""), Size: 100, SizeKnown: true})
 		return to, out.Move
 	}
 	c.b, c.first = move(c.a, "web2")
