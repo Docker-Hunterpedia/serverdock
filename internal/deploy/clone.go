@@ -34,6 +34,9 @@ type CloneIn struct {
 	From    string `json:"from" doc:"the project to copy"`
 	To      string `json:"to" doc:"the name of the new project"`
 	Secrets string `json:"secrets" doc:"copy: the secret variables and files too; names: leave them out and list them"`
+	// server, set by previews only, is where the copy is made ("" this server) instead of
+	// where its source is. A project never changes its server after that.
+	server *string
 }
 
 // Validate implements actions.Validator.
@@ -314,6 +317,9 @@ func (d *svcDeps) cloneProject(ctx context.Context, tx *sql.Tx, c actions.Call, 
 		}
 	}
 	now := d.stamp()
+	if in.server != nil {
+		server = sql.NullString{String: *in.server, Valid: *in.server != ""}
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO projects(name, created_at, server_name) VALUES (?, ?, ?)`, in.To, now, server)
 	if err != nil {
 		return out, err
@@ -495,8 +501,8 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 		args []any
 	}{
 		// Automatic deploys off, no token for commit statuses; the webhook is another table.
-		{`INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, static_folder, config_path, created_at, updated_at)
-			SELECT ?, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, 0, static_folder, config_path, ?, ? FROM git_sources WHERE service_id = ?`, []any{id, now, now, s.id}},
+		{`INSERT INTO git_sources(service_id, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, auto_deploy, static_folder, config_path, method, created_at, updated_at)
+			SELECT ?, kind, repo_url, branch, dockerfile, context_dir, credential_id, github_installation, github_repo, 0, static_folder, config_path, method, ?, ? FROM git_sources WHERE service_id = ?`, []any{id, now, now, s.id}},
 		{`INSERT INTO service_volumes(service_id, kind, name, target, read_only, created_at)
 			SELECT ?, kind, name, target, read_only, ? FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NULL ORDER BY id`, []any{id, now, s.id}},
 		{`INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at)
@@ -608,6 +614,7 @@ func (d *svcDeps) cloneNotes(ctx context.Context, tx *sql.Tx, s cloneSource, clo
 	for _, q := range []struct{ sql, text string }{
 		{`SELECT host_path || ' at ' || target FROM service_volumes WHERE service_id = ?1 AND kind = 'bind' AND detached_at IS NULL ORDER BY id`, "host folder %s is not mounted: it would write to the original's files"},
 		{`SELECT name FROM domains WHERE service_id = ?1 ORDER BY name`, "domain %s is not copied"},
+		{`SELECT s.name FROM image_hooks h JOIN services s ON s.id = h.service_id WHERE h.service_id = ?1`, "the CI deploy hook of %s is not copied: make one for the copy"},
 		{`SELECT name FROM service_volumes WHERE service_id = ?1 AND kind = 'volume' AND detached_at IS NULL ORDER BY id`, "volume %s starts empty"},
 		{`SELECT volume FROM volume_schedules WHERE service_id = ?1 AND schedule_cron IS NOT NULL ORDER BY volume`, "the copy schedule of volume %s is not copied"},
 		{`SELECT volume FROM spare_volumes WHERE service_id = ?1 AND state IN ('ready', 'kept', 'found') ORDER BY id`, "the kept data of volume %s is not copied"},

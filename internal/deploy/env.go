@@ -468,7 +468,7 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		if err := pruneEnvVersions(ctx, tx, st.id, id); err != nil {
 			return err
 		}
-		out.Version, out.Applied, out.Notice = version, false, "Saved. Deploy to apply."
+		out.Version, out.Applied, out.Notice = version, false, savedText(ctx, tx, st.id, "Saved. Deploy to apply.")
 		return nil
 	})
 	if err != nil {
@@ -562,7 +562,7 @@ func pruneEnvVersions(ctx context.Context, tx *sql.Tx, service, current int64) e
 		AND id NOT IN (
 			SELECT CAST(json_extract(d.snapshot_json, '$.env_version_id') AS INTEGER) FROM deploys d
 			WHERE d.service_id = ?1 AND json_extract(d.snapshot_json, '$.env_version_id') IS NOT NULL
-			AND (d.status IN ('queued', 'running') OR d.id = (SELECT active_deploy_id FROM services WHERE id = ?1)))`,
+			AND (d.status IN ('queued', 'running') OR d.id = (SELECT active_deploy_id FROM services WHERE id = ?1) OR d.id = `+keptVersion("?1")+`))`,
 		service, current, KeepEnvVersions)
 	return err
 }

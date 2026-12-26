@@ -78,6 +78,18 @@ func TestDiskUsageDecodesAggregatesAndKeepsNoForeignNames(t *testing.T) {
 	}
 }
 
+// The caches of previews count with the build cache.
+func TestDiskUsageCountsEveryBuildCache(t *testing.T) {
+	vol := func(n string) string {
+		return `{"Name":"` + n + `","Labels":{"serverdock.builder":"` + dfInst + `"},"UsageData":{"Size":5,"RefCount":0}}`
+	}
+	body := `{"Volumes":[` + vol(dfCache()) + "," + vol(dfCache()+"-p7") + "," + vol(dfCache()+"-fabc") + `]}`
+	u, err := decodeDiskUsage(strings.NewReader(body), dfInst, dfCache(), "serverdock.builder")
+	if err != nil || u.BuildCacheVolume.Count != 3 || u.BuildCacheVolume.Size != 15 || u.OtherVolumes.Count != 0 {
+		t.Fatalf("%+v %v", u, err)
+	}
+}
+
 // A same-name volume without the label is not ServerDock's cache.
 func TestDiskUsageSameNameWithoutLabelIsOther(t *testing.T) {
 	body := `{"Volumes":[{"Name":"` + dfCache() + `","Labels":{"x":"y"},"UsageData":{"Size":5,"RefCount":0}}]}`

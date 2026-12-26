@@ -366,6 +366,7 @@ type versionFacts struct{ Version, APIVersion string }
 
 // infoFacts is what /info gives that ServerDock keeps.
 type infoFacts struct {
+	ID                string
 	MemTotal          int64
 	NCPU              int
 	Containers        int // all containers, running or not
@@ -373,7 +374,10 @@ type infoFacts struct {
 	DockerRootDir     string // cleaned, for display (HostFacts)
 	// FirewallBackend is in /info from API 1.49.
 	FirewallBackend struct{ Driver string }
-	rawRoot         string // as Docker sent it: the path itself, for the bind rules
+	// DriverStatus and Containerd say whether images are in containerd's store, and where.
+	DriverStatus [][]string
+	Containerd   struct{ Address string }
+	rawRoot      string // as Docker sent it: the path itself, for the bind rules
 }
 
 // readInfo reads /info: memory, CPUs and the data root.
@@ -582,6 +586,29 @@ func (c *Client) DataRoot(ctx context.Context) (string, error) {
 	return i.rawRoot, nil
 }
 
+// ImageStore is where Docker keeps what it loads.
+type ImageStore struct {
+	Root string // the data root, as Docker sent it
+	// Containerd is set with the containerd image store; Socket is then containerd's.
+	Containerd bool
+	Socket     string
+}
+
+// ImageStore reads the data root and the image store from /info.
+func (c *Client) ImageStore(ctx context.Context) (ImageStore, error) {
+	i, err := c.readInfo(ctx)
+	if err != nil {
+		return ImageStore{}, err
+	}
+	s := ImageStore{Root: i.rawRoot, Socket: i.Containerd.Address}
+	for _, kv := range i.DriverStatus {
+		if len(kv) == 2 && kv[0] == "driver-type" && strings.HasPrefix(kv[1], "io.containerd.snapshotter.") {
+			s.Containerd = true
+		}
+	}
+	return s, nil
+}
+
 // HostFacts is what the control plane keeps about the Docker host (in memory):
 // the engine, its API, memory, CPUs and data root.
 type HostFacts struct {
@@ -594,6 +621,8 @@ type HostFacts struct {
 	MemTotal         int64 // bytes
 	NCPU             int
 	DockerRootDir    string
+	// ID is Docker's own id of this daemon ("" when it reports none).
+	ID string
 }
 
 // Facts reads /version and /info. Info and DataRoot are each one half of it.
@@ -611,7 +640,7 @@ func (c *Client) Facts(ctx context.Context) (HostFacts, error) {
 	if i.MemTotal <= 0 || i.NCPU <= 0 {
 		return HostFacts{}, errors.New("dockerapi: info: the daemon reported no memory or no CPUs")
 	}
-	return HostFacts{Version: v.Version, DaemonAPIVersion: v.APIVersion, MemTotal: i.MemTotal, NCPU: i.NCPU, DockerRootDir: i.DockerRootDir, FirewallBackend: agent.CleanText(i.FirewallBackend.Driver, 32)}, nil
+	return HostFacts{Version: v.Version, DaemonAPIVersion: v.APIVersion, MemTotal: i.MemTotal, NCPU: i.NCPU, DockerRootDir: i.DockerRootDir, FirewallBackend: agent.CleanText(i.FirewallBackend.Driver, 32), ID: agent.CleanText(i.ID, 64)}, nil
 }
 
 // ParseEngineVersion reads the major and minor number from the start of an

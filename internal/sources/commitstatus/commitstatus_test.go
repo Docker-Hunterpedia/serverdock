@@ -1,6 +1,7 @@
 package commitstatus
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"io"
@@ -73,6 +74,21 @@ func TestSendToEachHost(t *testing.T) {
 		link := r.body["target_url"] + r.body["url"]
 		if link != c.s.URL {
 			t.Errorf("%s: link %q", c.s.Provider, link)
+		}
+	}
+}
+
+// A status has ServerDock's name unless it says another: a preview's is one of its own.
+func TestStatusName(t *testing.T) {
+	for _, provider := range []string{"gitlab", "gitea"} {
+		key := map[string]string{"gitlab": "name", "gitea": "context"}[provider]
+		for _, name := range []string{"", "ServerDock preview"} {
+			s := status(provider, "git.example.com", "acme/app")
+			s.Context = name
+			_, _, _, body, err := request(s)
+			if want := cmp.Or(name, "ServerDock"); err != nil || body[key] != want {
+				t.Errorf("%s: %q, want %q (%v)", provider, body[key], want, err)
+			}
 		}
 	}
 }

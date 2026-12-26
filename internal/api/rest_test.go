@@ -40,6 +40,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/notify"
+	"github.com/Docker-Hunterpedia/serverdock/internal/previews"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
@@ -91,10 +92,10 @@ func (r *recordingRunner) assertClean(t *testing.T) {
 		default:
 			t.Errorf("an HTTP request produced a %q actor for %s", c.kind, c.info.Name)
 		}
-		if c.kind == actions.KindToken && c.err == nil && (c.info.Sensitive || c.info.Risk == actions.RiskDestructive || c.info.SessionOnly || c.info.ConsoleOnly || c.info.JobOnly) {
+		if c.kind == actions.KindToken && c.err == nil && (c.info.Sensitive || c.info.Risk == actions.RiskDestructive || c.info.SessionOnly || c.info.ConsoleOnly || c.info.JobOnly || c.info.WebhookOnly) {
 			t.Errorf("a token ran %s (sensitive=%v destructive=%v session-only=%v console-only=%v)", c.info.Name, c.info.Sensitive, c.info.Risk == actions.RiskDestructive, c.info.SessionOnly, c.info.ConsoleOnly)
 		}
-		if (c.info.ConsoleOnly || c.info.JobOnly) && c.err == nil {
+		if (c.info.ConsoleOnly || c.info.JobOnly || c.info.WebhookOnly) && c.err == nil {
 			t.Errorf("a console-only or job-only action ran over HTTP: %s", c.info.Name)
 		}
 	}
@@ -200,7 +201,9 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{DB: st, Routes: deploy.NewRoutes(st, stubApplier{}, nil), ReservedPorts: []int{8443},
 		Exposure: stubPorts{}, Now: now, Box: box, Builds: builds})
 	builds.RegisterUploads(reg, nil)
+	builds.RegisterImageHooks(reg, nil)
 	github.RegisterActions(reg, &github.App{DB: st, Box: box, Now: now})
+	previews.Register(reg, previews.Deps{DB: st, Box: box, Now: now})
 	deploy.RegisterSystemChecks(reg, deploy.SystemChecksDeps{FS: checks.OSFS{}, Data: os.TempDir(), Supervised: true, Now: now})
 	deploy.RegisterSystemHost(reg, deploy.SystemHostDeps{FS: checks.OSFS{}, Data: os.TempDir(), Now: now})
 	deploy.RegisterActivityRecent(reg, deploy.ActivityDeps{DB: st, Now: now})
@@ -366,6 +369,10 @@ func validInput(name string) string {
 		return `{"service":"p/x","backup":1}`
 	case "volumes.accept_copy":
 		return `{"service":"p/x","backup":1}`
+	case "moves.plan", "moves.move":
+		return `{"service":"p/x","server":"web9"}`
+	case "moves.go_back", "moves.back_plan":
+		return `{"service":"p/x"}`
 	case "adopt.go_back", "adopt.close":
 		return `{"project":"p"}`
 	case "adopt.plan":
@@ -452,6 +459,20 @@ func validInput(name string) string {
 		return `{"name":"wild","chain_pem":"x","key_pem":"y"}`
 	case "certificates.get", "certificates.delete":
 		return `{"name":"wild"}`
+	case "internal_ca.create", "internal_ca.replace":
+		return `{"name":"home","zones":["corp.internal"]}`
+	case "internal_ca.remove":
+		return `{"name":"home","fingerprint":"0000000000000000000000000000000000000000000000000000000000000000","removed_everywhere":true}`
+	case "internal_ca.confirm":
+		return `{"name":"home","fingerprint":"0000000000000000000000000000000000000000000000000000000000000000"}`
+	case "internal_ca.confirm_server":
+		return `{"server":"web1","enrolled_at":"2026-01-01T00:00:00Z"}`
+	case "domains.use_internal_ca":
+		return `{"name":"app.example.org"}`
+	case "certificates.site_request", "certificates.renew_internal":
+		return `{"name":"app.example.org"}`
+	case "certificates.site_install":
+		return `{"name":"app.example.org","remove":true}`
 	case "certificates.inspect":
 		return `{"chain_pem":"x"}`
 	case "domains.use_certificate":
@@ -466,6 +487,8 @@ func validInput(name string) string {
 		return `{"service":"p/x"}`
 	case "services.set_resources":
 		return `{"service":"p/x","no_new_privileges":false}`
+	case "services.confirm_restored":
+		return `{"services":["p/x"]}`
 	case "services.set_processes":
 		return `{"service":"p/x","replicas":2}`
 	case "services.set_command":
@@ -544,11 +567,29 @@ func validInput(name string) string {
 		return `{"project":"p","digest":"` + strings.Repeat("a", 64) + `"}`
 	case "system.docker_ack":
 		return `{"version":"29.9.3"}`
+	// Previews (plan 0045).
+	case "previews.settings_get", "previews.hook_reset":
+		return `{"project":"p"}`
+	case "previews.list":
+		return `{}`
+	case "previews.rebuild", "previews.remove", "previews.compose_diff":
+		return `{"project":"p","number":1}`
+	case "previews.approve":
+		return `{"project":"p","number":1,"sha":"` + strings.Repeat("a", 40) + `"}`
+	case "previews.settings_set":
+		return `{"project":"p","enabled":false}`
+	case "previews.event":
+		return `{"project":"p","provider":"gitea","repo":"h/o/r","number":1,"action":"opened","head_ref":"x","head_sha":"` + strings.Repeat("a", 40) +
+			`","updated_at":"2026-01-01T00:00:00.000Z","deliveries":["id:11111111"]}`
 	// Builds (plan 0007).
 	case "services.set_git_source":
 		return `{"service":"p/x","git":{"repo_url":"https://github.com/o/r","branch":"main"}}`
-	case "builds.start", "builds.list", "webhooks.get", "webhooks.create", "webhooks.delete":
+	case "builds.start", "builds.list", "webhooks.get", "webhooks.create", "webhooks.delete", "image_hooks.get", "image_hooks.create", "image_hooks.delete":
 		return `{"service":"p/x"}`
+	case "ci.workflow":
+		return `{"service":"p/x","branch":"main"}`
+	case "services.deploy_image":
+		return `{"service":"p/x","image":"nginx@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}`
 	case "builds.get", "builds.cancel", "builds.log":
 		return `{"service":"p/x","number":1}`
 	case "builds.settings_set":
@@ -581,7 +622,7 @@ func expectedStatus(info actions.Info, cred string) int {
 	if cred == "none" {
 		return 401
 	}
-	if info.ConsoleOnly || info.JobOnly {
+	if info.ConsoleOnly || info.JobOnly || info.WebhookOnly {
 		return 404
 	}
 	switch cred {
@@ -608,7 +649,7 @@ func expectedStatus(info actions.Info, cred string) int {
 // memberStatus: a name outside member.go is refused; inside it the admin's rules apply, a write
 // token's for the token. For an own-account action the list replaces a session's scope check.
 func memberStatus(info actions.Info, cred string, ownAccount bool) int {
-	if info.ConsoleOnly || info.JobOnly {
+	if info.ConsoleOnly || info.JobOnly || info.WebhookOnly {
 		return 404
 	}
 	if !actions.MemberMay(info.Name) {
@@ -669,8 +710,10 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 403
 					case "t.limited":
 						want = 429
-					case "domains.check", "certificates.get", "databases.access_ca", "adopt.plan":
+					case "domains.check", "certificates.get", "databases.access_ca", "adopt.plan", "internal_ca.get":
 						want = 503 // the fixture has no checker or domain store: an authorised call says "unavailable"
+					case "previews.compose_diff":
+						want = 404 // the fixture has no preview
 					case "ports.activity":
 						want = 404 // the fixture has no forwarded port
 					case "certificates.inspect":
@@ -681,6 +724,8 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 409 // the fixture's database has no known version
 					case "builds.upload_info":
 						want = 409 // the fixture's service is a database: it takes no upload
+					case "ci.workflow":
+						want = 409 // the fixture's service is a database: no CI job deploys it
 					}
 				}
 				if info.Name == "builds.upload_info" && cred == "token write" {
@@ -997,7 +1042,7 @@ func TestOpenAPIServedAndOmitsConsoleOnly(t *testing.T) {
 	paths := doc["paths"].(map[string]any)
 	for _, info := range f.reg.List() {
 		p, ok := paths["/api/v1/actions/"+info.Name]
-		if info.ConsoleOnly || info.JobOnly {
+		if info.ConsoleOnly || info.JobOnly || info.WebhookOnly {
 			if ok {
 				t.Errorf("%s is console-only or job-only and documented", info.Name)
 			}

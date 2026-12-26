@@ -51,6 +51,10 @@ const (
 	// (plan 0044, D). Both lock AdoptLockKey.
 	KindAdopt       = "adopt"
 	KindAdoptReturn = "adopt_return"
+	// Plan 0045: reading a preview's Compose file and copying its database data. Both are
+	// queued by ServerDock only (preview.go), under the preview's lock key.
+	KindPreviewRead = "preview_read"
+	KindPreviewSeed = "preview_seed"
 )
 
 // LongKinds are the kinds that share one running slot (Store.Pick): a build, a backup
@@ -58,7 +62,8 @@ const (
 // always stays free for deploys, restarts and deletes. This replaces the build
 // concurrency setting of plan 0007 D13 (builds now run one at a time).
 var LongKinds = []string{KindBuild, KindBackup, KindBackupScheduled, KindRestore, KindRestoreTest, KindRestoreTestScheduled, KindHousekeeping, KindAutoUpdate, KindNetdataRefresh,
-	KindVolumeBackup, KindVolumeBackupScheduled, KindVolumeRestore, KindDataDeploy, KindAdopt}
+	KindVolumeBackup, KindVolumeBackupScheduled, KindVolumeRestore, KindDataDeploy, KindAdopt,
+	KindPreviewRead, KindPreviewSeed}
 
 // Job states. There is deliberately no "unknown": a job interrupted by a restart
 // is always resolved by the boot pass (failed or succeeded).

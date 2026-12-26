@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
@@ -52,6 +54,10 @@ type PortLister interface {
 
 // ServiceDeps are what the service actions need.
 type ServiceDeps struct {
+	// Audit takes the rows about a move itself (RecordMove). Nil: none.
+	Audit audit.Appender
+	// PreviewKit, when set, is filled for previews (plan 0045).
+	PreviewKit *PreviewKit
 	// TemplateResets says which variables a copy of a template's project starts over with,
 	// by service (plan 0044): what a claim of the first account had written. May be nil.
 	TemplateResets func(template string) map[string]map[string]string
@@ -103,6 +109,9 @@ type ServiceDeps struct {
 	Host HostFactsSource
 	// Hooks are plan 0042's data hooks (nil: none).
 	Hooks *DataHooks
+	// ResyncApp asks for the resync of one app on its server ("" : this one), so that what
+	// should run is started and what should not is removed (plan 0046). Nil in tests.
+	ResyncApp func(server string, service int64)
 	// Jobs queues deploys (services.deploy, services.create with deploy:true) and
 	// cancels them (deploys.cancel): *jobs.Scheduler. Nil means deploys are not
 	// available: those actions answer 503.
@@ -220,10 +229,10 @@ type ServiceOut struct {
 	DrainS        int       `json:"drain_s"`
 	StopGraceS    int       `json:"stop_grace_s"`
 	KeepVersions  int       `json:"keep_versions" doc:"how many older versions (images) cleanup keeps for rollback besides the live one (1 to 10)"`
-	// State is what the control plane sees now: not_deployed, running, restarting,
+	// State is what the control plane sees now: not_deployed, moved, running, restarting,
 	// exited, missing, or unknown (the events stream is down, or the first resync
 	// has not finished).
-	State string `json:"state" doc:"not_deployed, running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone"`
+	State string `json:"state" doc:"not_deployed, moved (the app runs on another server now and its old version is kept for going back), running, restarting, exited, missing or unknown (the events stream is down or the first resync has not finished); a static site shows published, or missing while its files are gone"`
 	// Static is set for a static site: it has no container.
 	Static         *StaticSpec    `json:"static,omitempty" doc:"set for a static site: the folder it publishes and whether unknown paths get index.html"`
 	ActiveDeploy   *int           `json:"active_deploy" doc:"the number of the live deploy, if any"`
@@ -231,7 +240,11 @@ type ServiceOut struct {
 	NeedsAttention string         `json:"needs_attention,omitempty"`
 	// EnvLost: the variables were deleted with a lost master key (admin reset
 	// --forget-app-secrets); deploying is refused until they are saved again.
-	EnvLost bool `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
+	EnvLost     bool            `json:"env_lost,omitempty" doc:"the service's environment variables were lost with the master key; save them again before deploying"`
+	RestoreHeld bool            `json:"restore_held,omitempty" doc:"ServerDock was restored and this app was not seen running since: what would start by itself waits until services.confirm_restored or a deploy by hand"`
+	MoveID      int64           `json:"move_id,omitempty" doc:"set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list"`
+	MoveLeft    string          `json:"move_left,omitempty" doc:"set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again"`
+	RefusedPush *RefusedPushOut `json:"refused_push,omitempty" doc:"a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live"`
 	// DatabaseOpen stands beside NeedsAttention, not in it.
 	DatabaseOpen bool `json:"database_open,omitempty" doc:"the database accepted a wrong password over the network: its own access rules let anyone in"`
 	// DatabaseUnchecked is set until a recorded database answered the check.
@@ -417,7 +430,7 @@ type ServiceCreateIn struct {
 	StopGraceS    *int      `json:"stop_grace_s,omitempty" doc:"0 to 300, default 10"`
 	KeepVersions  *int      `json:"keep_versions,omitempty" doc:"1 to 10, default 10: how many older versions (images) cleanup keeps for rollback besides the live one"`
 	Deploy        bool      `json:"deploy,omitempty" doc:"true queues the service's first deploy right after it is created"`
-	Server        string    `json:"server,omitempty" doc:"the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. Only image services can run on another server"`
+	Server        string    `json:"server,omitempty" doc:"the enrolled server a new project runs on (default: this server). A project's server is fixed when it is created: naming another one for an existing project is refused. A static site and a public port are for this server only; an image built here is sent to that server, whose agent has to be new enough"`
 	Domain        string    `json:"domain,omitempty" doc:"a domain to add with the service (automatic certificate); needs a container port. One transaction and one proxy configuration load"`
 	// Env are the service's first variables, saved with the service as env version 1
 	// in one transaction (no half-created service). The values are secrets as far as
@@ -740,7 +753,7 @@ func (in PublicPortIn) Validate() error {
 
 // RegisterServiceActions registers the step 7 actions. It panics on a missing
 // database or Routes (a wiring bug fails at start).
-func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
+func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnvironment {
 	if deps.DB == nil || deps.Routes == nil {
 		panic("deploy: RegisterServiceActions needs a database and Routes")
 	}
@@ -751,7 +764,13 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		deps.Log = slog.New(slog.DiscardHandler)
 	}
 	d := &svcDeps{ServiceDeps: deps, exp: exposureCache{sem: make(chan struct{}, 1)}}
+	if deps.PreviewKit != nil {
+		deps.PreviewKit.d = d
+	}
 	r.SetGuard(d.heldGuard) // an adoption's services (plan 0044)
+	registerConfirmRestored(r, d)
+	r.SetGuard(d.moveGuard) // plan 0046 A
+	registerMoveActions(r, d)
 	refTarget := func(in ServiceRefIn) string { return in.Service }
 
 	actions.Register(r, actions.Def[actions.None, ProjectsOut]{
@@ -860,6 +879,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) {
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ExposureOut, error) { return d.exposure(ctx) },
 	})
+	return d.createEnvironment
 }
 
 // ---- reading ----
@@ -873,7 +893,12 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.last_oom_deploy_id, od.number, od.snapshot_json, s.command_json, s.keep_versions, p.server_name,
 	s.maintenance, s.maintenance_message, s.before_deploy_json, s.after_deploy_json, (SELECT COUNT(*) FROM site_logins sl WHERE sl.service_id = s.id),
 	s.file_version_id, s.files_lost, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id),
-	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, s.database_open, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id AND db.open_unchecked), s.run_json, ` + instancesColumn
+	p.environment, COALESCE(p.environment_of, ''), s.replicas, s.processes_json, s.static_json, s.database_open, EXISTS(SELECT 1 FROM databases db WHERE db.service_id = s.id AND db.open_unchecked), s.run_json, ` + instancesColumn + `,
+	EXISTS(SELECT 1 FROM app_moves m WHERE m.from_service_id = s.id AND m.state IN ` + appWaits + `), s.restore_hold,
+	(SELECT COALESCE(m.to_server, '') FROM app_moves m WHERE m.to_service_id = s.id AND m.state = 'failed' AND m.reason_code IS NOT 'restored' LIMIT 1),
+	s.refused_push_at, s.refused_push_commit, s.refused_push_reason,
+	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state = 'switched' AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
+		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1)`
 
 const serviceFrom = ` FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 	LEFT JOIN service_env_versions ev ON ev.id = s.env_version_id AND ev.service_id = s.id
@@ -933,6 +958,14 @@ type svcRow struct {
 	unchecked    bool // databases.open_unchecked (plan 0044)
 	// Plan 0039: the project's environment.
 	environment, environmentOf string
+	// Plan 0046: the app was moved and is kept for the way back; a restore holds it.
+	moved, restoreHeld bool
+	// leftOn is set for the new app of a failed move: its server, "" is this one.
+	leftOn sql.NullString
+	// A push that started nothing (refusedpush.go).
+	refusedAt, refusedCommit, refusedReason sql.NullString
+	// moveID is the move that says why the app is moved, left behind or restored.
+	moveID sql.NullInt64
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -952,7 +985,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.last.number, &r.last.kind, &r.last.status, &r.last.reasonCode, &r.last.appSafe, &r.last.imageRef, &r.last.created, &r.last.finished,
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.database,
-		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances)
+		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.refusedAt, &r.refusedCommit, &r.refusedReason, &r.moveID)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	if r.database { // plan 0042: the older ones too
 		r.timeoutS = max(r.timeoutS, databaseHealthTimeoutS)
@@ -1082,6 +1115,17 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 		o.ServerStatus = d.serverStatus(r.server.String)
 	}
 	o.EnvLost, o.FilesLost, o.Database = r.envLost, r.filesLost, r.database
+	o.RestoreHeld = r.restoreHeld
+	if r.refusedAt.Valid {
+		o.RefusedPush = &RefusedPushOut{At: r.refusedAt.String, Commit: r.refusedCommit.String, Reason: r.refusedReason.String}
+	}
+	o.MoveID = r.moveID.Int64
+	if r.leftOn.Valid {
+		o.MoveLeft = "from a move that failed, will be removed"
+		if r.leftOn.String != "" {
+			o.MoveLeft += " when " + agent.CleanText(r.leftOn.String, 64) + " is back"
+		}
+	}
 	// Before the first deploy there is nothing to check.
 	o.DatabaseOpen, o.DatabaseUnchecked = r.databaseOpen, r.unchecked && r.activeDeploy.Valid
 	o.Volumes = volumesOf(mounts)
@@ -1207,7 +1251,7 @@ func SharesPanelAddressMessage(port int) string {
 // that run. It needs a state that was read now: for unknown there is nothing to count.
 func (d *svcDeps) fillInstances(ctx context.Context, o *ServiceOut, r svcRow) {
 	wanted := parseInstances(r.instances.String)
-	if len(wanted) < 2 || o.State == ServiceUnknown || o.State == "not_deployed" {
+	if len(wanted) < 2 || o.State == ServiceUnknown || !r.activeDeploy.Valid {
 		return
 	}
 	routes := d.Routes
@@ -1230,11 +1274,19 @@ func (d *svcDeps) fillInstances(ctx context.Context, o *ServiceOut, r svcRow) {
 	o.RestartEstimateS = restartEstimate(ctx, d.DB.R, r.id, wanted, o.DrainS)
 }
 
+// notRunning is the state of a service without a live version.
+func notRunning(r svcRow) string {
+	if r.moved {
+		return "moved"
+	}
+	return "not_deployed"
+}
+
 // state is the service's state as the control plane sees it: from the state map
 // (a container of this service and its live deploy at the deploy's address).
 func (d *svcDeps) state(r svcRow) string {
 	if !r.activeDeploy.Valid {
-		return "not_deployed"
+		return notRunning(r)
 	}
 	if d.StreamUp != nil && !d.StreamUp() {
 		return ServiceUnknown
@@ -1248,7 +1300,7 @@ func (d *svcDeps) state(r svcRow) string {
 // sync; none when the server has not synced since the start). It never shows this server's map.
 func (d *svcDeps) remoteState(ctx context.Context, r svcRow) (state, last string, ageS *int64) {
 	if !r.activeDeploy.Valid {
-		return "not_deployed", "", nil
+		return notRunning(r), "", nil
 	}
 	if d.Servers == nil {
 		return ServiceUnknown, "", nil
@@ -1468,6 +1520,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			return ServiceChangeOut{}, err
 		}
 	}
+	if in.Git != nil || in.Upload {
+		if err := d.builtImageGate(ctx, in.Project, in.Server); err != nil {
+			return ServiceChangeOut{}, err
+		}
+	}
 	routeInvolved := in.PublicPort != nil || in.Domain != ""
 	var id int64
 	insert := func() error {
@@ -1515,13 +1572,11 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 				return actions.Conflict("project %s is on %s; choose %s or another project name", in.Project, where, where)
 			}
 			if have.Valid {
-				// A project on another server runs image services only, with no public port:
+				// A project on another server has no static sites and no public ports:
 				// the checks hold whether the server was named or came from the project.
 				switch {
 				case in.staticSpec() != nil:
 					return actions.Conflict("%s cannot publish static sites: they run on this server", have.String)
-				case in.Git != nil || in.Upload:
-					return actions.Conflict("%s runs image services only: a service that builds from git can run on this server", have.String)
 				case in.PublicPort != nil:
 					return actions.Conflict("public ports are not available on %s: its apps are served on their own domains", have.String)
 				case in.Domain != "":
@@ -1562,8 +1617,9 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 					return err
 				}
 			}
+			var toRailpack bool
 			if in.Git != nil {
-				if err := d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
+				if toRailpack, err = d.Builds.saveGit(ctx, tx, id, *in.Git, inst, now); err != nil {
 					return err
 				}
 			}
@@ -1573,8 +1629,16 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 					return mapDomainErr(err)
 				}
 			}
+			// After the variables of the request, so that a PORT of theirs is kept.
+			port := func() error {
+				if !toRailpack {
+					return nil
+				}
+				_, err := addPort(ctx, tx, d.Box, id, c.Actor, now)
+				return err
+			}
 			if len(in.Env) == 0 {
-				return nil
+				return port()
 			}
 			// The variables, in the same transaction: the service row first (the version
 			// belongs to it), then version 1, then the pointer (a trigger refuses a
@@ -1587,8 +1651,10 @@ func (d *svcDeps) create(ctx context.Context, c actions.Call, in ServiceCreateIn
 			if err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE services SET env_version_id = ? WHERE id = ?`, vid, id)
-			return err
+			if _, err = tx.ExecContext(ctx, `UPDATE services SET env_version_id = ? WHERE id = ?`, vid, id); err != nil {
+				return err
+			}
+			return port()
 		})
 	}
 	var routeErr error
@@ -1805,7 +1871,11 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 	if oerr != nil {
 		return ServiceChangeOut{}, oerr
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")}, nil
+	notice := d.savedNotice(ctx, id, before, "Saved. Deploy to apply.")
+	if drift := portDrift(ctx, d.DB.R, d.Box, id, 0); drift != "" {
+		notice += " " + drift + "."
+	}
+	return ServiceChangeOut{Service: so, Applied: true, Notice: notice}, nil
 }
 
 func (d *svcDeps) setSource(ctx context.Context, c actions.Call, in ServiceSourceIn) (ServiceChangeOut, error) {

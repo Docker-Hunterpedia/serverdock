@@ -23,7 +23,7 @@
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
-			const out = await readVolumeSizes(c.signal);
+			const out = await readVolumeSizes(data.server, c.signal);
 			sizes = Object.fromEntries(out.volumes.map((v) => [v.name, { size: v.size ?? 0, known: v.size_known }]));
 			sizesNote = out.truncated ? 'Sizes shown for the first volumes Docker reported; the rest are not known.' : 'Sizes read.';
 		} catch (e) {

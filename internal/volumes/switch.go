@@ -112,6 +112,9 @@ func (d *Deps) queueSwitch(ctx context.Context, c actions.Call, in SwitchIn) (Sw
 	}
 	q, err := d.Jobs.EnqueueDataDeploy(ctx, jobs.NewDataDeploy{ServiceID: id, Snapshot: raw, Actor: jobs.ActorOf(c.Actor), Confirm: in.Service,
 		InTx: func(ctx context.Context, tx *sql.Tx) error {
+			if err := deploy.RestoreRefusal(ctx, tx, id, c.Actor); err != nil {
+				return err
+			}
 			var still int
 			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM services s, spare_volumes x WHERE s.id = ? AND s.active_deploy_id = ? AND x.id = ? AND x.state = ? AND x.error IS NOT ?`, id, live, in.To, state, beingRemoved).Scan(&still); err != nil {
 				return err

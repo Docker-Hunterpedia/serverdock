@@ -278,7 +278,7 @@
 	<Alerts error={summary} {links} {status} bind:this={alerts} />
 	{#if dirty}<p class="note unsaved" data-testid="storage-unsaved"><span aria-hidden="true">○</span> You have unsaved storage changes. Leaving this page asks first.</p>{/if}
 	{#if offer}
-		<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>
+		{#if !ctx.noStart}<p class="deploy-now"><button type="button" class="primary" onclick={deployNow} aria-disabled={ctx.busy ? 'true' : undefined}>Deploy now</button></p>{/if}
 	{/if}
 
 	{#if shown.length === 0}

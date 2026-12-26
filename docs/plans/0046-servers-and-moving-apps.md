@@ -3,7 +3,7 @@
 **Status:** **APPROVED**, revision 3, after two review rounds (reviewer, security, systems). The reviews of each diff are still to come. **46-E has started**, in a worktree of its own. **Author:** AI (planner) · **Date:** 2026-12-23
 
 **Builds on:** [plan 0031](0031-m10b-remote-operations.md) and [ADR 0030](../decisions/0030-remote-servers-run-their-own-apps.md) (enrolled servers), [0033](0033-m10d-certificate-renewal.md) (renewal), [0039](0039-environments-and-members.md) (clone code, environments), [0040](0040-request-logs-and-app-protection.md) (protection), [0041](0041-dns-provider-wildcards-and-tunnel.md) (DNS, DNS-01, tunnel), [0042](0042-volume-backups-and-databases.md) step **B7** (volume streams), [0043](0043-app-shapes.md), [0044](0044-config-file-adopt-up-and-templates.md), and **[0045](0045-builds-and-previews.md) track C**, which owns all builds, also the one a move needs, and the op that loads an image on an enrolled server.
-**Migration:** `0030_servers_and_moves.sql`, after 0029 of plan 0045.
+**Migration:** `0031_servers_and_moves.sql`, after 0030 of plan 0045.
 
 ## Goal
 
@@ -56,12 +56,12 @@ There is no track B: Git apps on enrolled servers are 0045-C.
 - **The SQL:** revision 2 ran on the real schema, together with the SQL of the plans before it (coordinator and two reviewers). **Revision 3 takes out one table and one CHECK and adds one column; it was not run again.**
 - **0042 to 0045** are not built. S1 compares every name taken from them.
 
-## Data model (`0030_servers_and_moves.sql`)
+## Data model (`0031_servers_and_moves.sql`)
 
 Additive: no table is rebuilt.
 
 ```sql
--- 0030: moving apps between servers, certificates whose key is made on the server that uses
+-- 0031: moving apps between servers, certificates whose key is made on the server that uses
 -- them, and an internal CA (docs/plans/0046). Never edited once merged: later changes get the
 -- next number.
 
@@ -166,7 +166,7 @@ CREATE INDEX site_certificates_ca ON site_certificates(ca_id) WHERE ca_id IS NOT
 
 - **`domains.cert_source` keeps its two values.** A name with a site certificate has `upload` and no `certificate_id`. So the page looks at `site_certificates` before it says "the key was lost".
 - **Sealed column:** `internal_ca.issuer_key` joins `secretbox.AppColumns()`. `admin reset --forget-app-secrets` sets it to NULL and the state to `lost`.
-- **Re-enrolling a server** deletes its `site_certificates` rows in the enrollment transaction: a new machine does not have those keys.
+- **Re-enrolling a server** keeps its `site_certificates` rows: the same machine still has the keys and certificates. A new machine reports the names it holds no certificate for, and those rows become `failed` with a reason.
 - **Meta key `restored_at`:** see "After a restore of an older state".
 - **0039's copy test:** the new tables are "noted" for a clone and `restore_hold` is reset; nothing is copied.
 - **If the internal CA is dropped before S1 is merged,** its table and `ca_id` go too. Afterwards an empty table stays.
@@ -189,6 +189,7 @@ CREATE INDEX site_certificates_ca ON site_certificates(ca_id) WHERE ca_id IS NOT
 | `internal_ca.get` (names, dates, the root to download) | read, admin | yes | no | no |
 | `internal_ca.create`, `internal_ca.replace`, `domains.use_internal_ca` | mutate, admin, Sensitive, session only | no | no | no |
 | `internal_ca.remove` | destructive, admin, typed name; refused while a name uses it | no | no | no |
+| `internal_ca.confirm_server` | mutate, admin, Sensitive, session only | no | no | no |
 | `certificates.renew_internal` | system only | no | no | no |
 
 ## 46-A. Move or copy an app
@@ -208,6 +209,7 @@ new app's rows → build or pull → check → [hold jobs, stop old] → transfe
 **After the commit the old container is removed. Its volumes, variables, files and image stay.** That is the way back, and it has a second use: a ServerDock whose database was restored from before the move finds no old container that it could start on old data.
 
 - The commit sets the old app's `active_deploy_id` to NULL and keeps the version in `from_deploy_id`. The resync's present rule, "a container of another version than the live one is removed" (`resync.go:504-553`), then does the rest. No new unattended action is needed.
+- **Directly before the commit the new server is asked once more** (within 5 seconds: it answers, and the new containers run). If not, the move has failed and the old app starts: its data is untouched and nobody has used the new one. What that server does between the answer and the written commit cannot be known. Then the move ends `switched` and the app comes back with its server; this window cannot be closed.
 - **When the job ends, by commit or failure, it releases both locks and then runs the per-service resync for both apps, each on its own server.** The reconnect is only the backstop. The locks go first, because `serviceResync` skips a locked service (`resync.go:288`). Today a job resyncs only its own service (`server.go:765-784`), so the old app would wait for a full sync, perhaps for weeks. Going back does the same.
 - **While a row is `switched` or `returning`, `from_deploy_id` counts as live** in `versions.go` (`WhyNot`), `prune.go:23`, `env.go:553` and `files.go:556`, as `Live` in `keepSet`, and in the `keep` list of 0045's `built_images_remove`. Otherwise its image, its row or its variables could be cleaned up, and the way back with them.
 - **Lists, CLI and API show the old app with the state `moved`,** not "not deployed", and offer no Rollback (`services.go:1103,1117`, `deployreads.go:219`).
@@ -279,7 +281,7 @@ A name is not a machine: web1 can be rebuilt and enrolled again. Its volumes wou
 - The confirmation stores the instance id and the certificate serial of each enrolled side.
 - They are compared before each step that talks to that server and inside the commit. A difference stops it: "web1 is not the machine you confirmed. It was enrolled again on 3 January."
 - **Going back needs only the old server's pin,** before it starts and in its commit. Otherwise a taken-over new server could block the way back by reporting another instance id.
-- **The same machine enrolled again** (same instance id, new serial) can be confirmed anew for Go back: the dialog says when it was enrolled again, and the fresh code stores the new serial. Another instance id stays refused.
+- **A server enrolled again is refused for Go back, also when it is the same machine** (same instance id, new serial). Confirming it anew is not in this version. The old app's volumes, variables, files and image stay on that server, untouched, for the admin to use by hand.
 - A certificate renewal updates the stored serial in the transaction that promotes the new certificate (`servers/renewal.go`). Nothing else does, except that confirmation.
 
 ### An honest outage
@@ -379,7 +381,7 @@ One function, `mayRun(service)`. The resync, the boot pass, deploys, builds, res
   - `state restore` writes the meta key `restored_at` into the extracted copy, beside 0039's track F, so a crash cannot lose it. The next start, **before the boot pass and the first resync**, sets `restore_hold` for every app with a live version and removes the key, in one transaction.
   - At the first sync of an app's server the hold ends by itself if the live version's container **runs**. That is the normal case after a restore on the same machine.
   - Otherwise it stays, also when the container is stopped: a move had stopped it, and its server was away since. The resync does not start such a container.
-  - Held are scheduled jobs, webhooks, `image_hooks`, automatic updates and that start; `mayRun` answers for all of them. The page says: "ServerDock was restored to 14 December, and this app was not running. It may have been moved since." **`services.confirm_restored`** or a deploy by hand ends the hold, for one app or for all that are listed.
+  - Held are scheduled jobs, webhooks, `image_hooks`, automatic updates and that start; `mayRun` answers for all of them. The page says: "ServerDock was restored to 14 December, and this app was not running. It may have been moved since." **`services.confirm_restored`** or a deploy by hand by a signed-in administrator ends the hold, for one app or for all that are listed. While it lasts, only such a session may queue anything that starts the app; every token, member and MCP client is refused when it asks.
 - **A move that is open in the restored database** may have been finished after the archive was made. It ends as `failed` in that same transaction, but its new app is **not** deleted, and `filling` volumes become `found` (0042). Otherwise the clean-up could delete the only current data.
 - An older release put back by hand has none of this; 0039's text on going back applies. The automatic rollback of an update returns to a moment before the new version was ready, so no move is lost.
 - **The server page lists volumes with our label whose app is unknown**, on every server: name, size, when made. Nothing deletes them. The guide says how to get the data out.
@@ -427,9 +429,9 @@ ServerDock is killed with SIGKILL and started again. **In every row exactly one 
 
 ### Ops
 
-- Seven ops become EnrolledOK with `server_ops/1`: `docker_inventory`, `docker_volume_sizes`, `docker_prune_preview`, `docker_remove_foreign`, `disk_usage`, `image_list`, `image_remove`. The answer of `docker_inventory` gains `mode`, only when the request has `want_mode`.
+- Six ops become EnrolledOK with `server_ops/1`: `docker_inventory`, `docker_volume_sizes`, `docker_prune_preview`, `docker_remove_foreign`, `disk_usage`, `image_remove`. `image_list` is not served (nothing asks an enrolled server for it), and `docker_prune_preview` is refused in `own`, where the panel offers no removal. The answer of `docker_inventory` gains `mode`, only when the request has `want_mode`.
 - **The agent applies the mode in one place**, before it reads anything. In `own` it filters by its instance label, and images by its own list; `disk_usage` leaves out its list of images, which has every image's id. `docker_remove_foreign` is refused unless `clean`, and always refuses an image of the own list, because `managed_images` has no rows for enrolled servers.
-- **`server_ops/1` is announced only once all seven ops work** (end of C1), not with the stubs.
+- **`server_ops/1` is announced only once all six ops work** (end of C1), not with the stubs.
 - **`image_remove` there** accepts only images this agent brought. An image that was there before a pull is not ServerDock's. The ids of images it pulled itself are in a second file, `own-images.json`. **Built images count as its own by their name:** since 0045 `pulled.go` also holds the names that `image_in` loaded, `serverdock.invalid/s<n>:b<n>`. The own list is both together, so nothing in `imagein.go` changes. 0045's `built_images_remove` stays as it is; this clean-up uses `image_remove`.
 
 ### The page and the clean-up
@@ -466,6 +468,7 @@ For names no public CA can certify, such as `wiki.corp.internal`.
   - purpose `serverAuth` only; path length 0, so it cannot make another CA.
 - **Refused as a zone:** a public suffix (`com`, `co.uk`), the panel's domain and everything above it. The reverse is refused too: `panel.set_domain` for a name inside a zone.
 - **Lifetimes:** root and issuer 5 years, a certificate 90 days, renewed at 30 days left by the existing daily run. A server that is away is tried each day, with an alert at 14 days. Another alert comes 90 days before the CA ends.
+- **After a new enrollment of a server** its rows of the internal CA stay, but nothing is signed by itself for a certificate installed before that enrollment: an administrator confirms once per server (`internal_ca.confirm_server`). A stolen enrollment token must yield no certificate without a person.
 - **`domains.use_internal_ca`** uses D's two ops. Private endings (`.internal`, `.home.arpa`, `.lan`, `.local`) are accepted only inside a zone and never enter `automate`. `domains.check` answers "private name: not checked from here".
 
 **What the page says, in these words:**
@@ -620,8 +623,8 @@ The file starts with: "**Result: PENDING (maintainer). A row is done only with a
 | A scheduled job will not end | the move fails before the app was stopped, and names the job |
 | Cloudflare does not answer | `switched`; the record is marked open; Fix it (0041) |
 | The certificate is not issued after the switch | the app runs; the domain shows its error; Go back beside it |
-| The server that keeps the old app is revoked | Go back is refused until it is enrolled again; "Forget" ends the row |
-| It is enrolled again | the same machine: confirm it anew, then Go back. Another machine: refused with the reason |
+| The server that keeps the old app is revoked | Go back is refused; "Forget" ends the row |
+| It is enrolled again | Go back is refused with the reason, also for the same machine. The old data stays there |
 | The new server is taken over, revoked or enrolled again | Go back works with the tick; nothing is sent there |
 | A volume was removed by hand on the old server | Go back fails with its name and changes nothing |
 | ServerDock is rolled back to an older release | the update's rollback restores the older database; see "After a restore of an older state" |
@@ -636,7 +639,7 @@ The file starts with: "**Result: PENDING (maintainer). A row is done only with a
 | | Estimate, gzip | Reason |
 |---|---|---|
 | Release binary | +110 KB | moves 50, site certificates 15, internal CA 20, Docker per server 15, actions 10 |
-| Slim agent | +6 KB | the mode check, the own list |
+| Slim agent | +21 KB (measured; the estimate was 6) | the mode gate on each op, the own list and its upkeep, filtering before the list cap, the checks on the agent's answers. No new dependency |
 | Panel JS | +14 KB, lazy | moves 7, certificates and CA 5, Docker select 2. First load 0 |
 
 The coordinator reports that the maintainer approved higher size ceilings for Phase 2. With 0039 to 0045 the panel's JS comes close to 500 KB (0047 counts about 463 without 0045 and 0046). M1 replaces the estimates.
@@ -657,7 +660,7 @@ Every file has one owner. **46-S writes all lines in shared files once, with stu
 | Track | Owns | Waits for | Lines without tests (estimate) |
 |---|---|---|---|
 | **46-E** renewal, checklist (**started**) | `cmd/serverdock/{renew,rekeyresume}_integration_test.go`, `remote_rig_integration_test.go`, `m10b_matrix_test.go`, `rekeyhook_on.go`; `deploy/renewhook_{on,off}.go`, two lines in `deploy/serverrenew.go`; one step and one comment in `ci.yml`, `.github/scripts/pass-check.sh`; `docs/accessibility/{servers,m10b-servers}-checklist.md`; the M10d part of `docs/security-evidence.md` | **nothing** | 60, and 700 of tests |
-| **46-S** shared | `0030_*.sql`; `secretbox/registry.go`; `auth/adminreset.go`; `agent/{protocol,serverinfo}.go`; `agentops/{types,handlers,client,serverinfo,proxyapply,domainspec,remote}.go`; `agentcmd/agentcmd.go`; `deploy/{clone,datahooks,resync,delete,domainroutes,serversync,dns01,services,runtimeaction,prune,env,files,deployreads,cron}.go`; `servers/{servers,renewal}.go`; `datadir/datadir.go`; `statebackup/restore.go`; `cmd/serverdock/{server,deploywiring}.go`; the lines for `from_deploy_id` in `deploy/{keepset,versions}.go`, before C starts | 0039 to 0044 merged; 0042 B7 with its security review; **45-S, 45-B and 45-C merged** | 850 |
+| **46-S** shared | `0031_*.sql`; `secretbox/registry.go`; `auth/adminreset.go`; `agent/{protocol,serverinfo}.go`; `agentops/{types,handlers,client,serverinfo,proxyapply,domainspec,remote}.go`; `agentcmd/agentcmd.go`; `deploy/{clone,datahooks,resync,delete,domainroutes,serversync,dns01,services,runtimeaction,prune,env,files,deployreads,cron}.go`; `servers/{servers,renewal}.go`; `datadir/datadir.go`; `statebackup/restore.go`; `cmd/serverdock/{server,deploywiring}.go`; the lines for `from_deploy_id` in `deploy/{keepset,versions}.go`, before C starts | 0039 to 0044 merged; 0042 B7 with its security review; **45-S, 45-B and 45-C merged** | 850 |
 | **46-A** moves | `deploy/{moves,moveplan,moverun,moveback,movedomains,movenames}.go`, all new | S; C1 for the size of volumes on enrolled servers; D1 for one row of the domain table | 1,400 |
 | **46-C** Docker | `internal/dockerview/`; `agentops/{dockerinv,dockerremove,dockerprune,housekeeping}.go`, `agentops/ownimages.go` (new); `deploy/{housekeeping,keepset,diskuse,versions}.go` | S | 700 |
 | **46-D** own certificates | `agentops/sitecerts.go`, `deploy/sitecerts.go`, `domainstore/sitecerts.go` (new); `deploy/certactions.go`; `agent/proxy/uploads.go` | S | 600 |
@@ -681,7 +684,7 @@ Each is one session, ends with its tests green and can be merged alone. E1 to E9
 
 | Step | Work | Test |
 |---|---|---|
-| **S1** | The migration; every name taken from 0039 to 0045 compared with the code | on an empty and on a filled 0029 database; each CHECK with a bad row; each unique index; the trigger by delete of either app and by cascade; `foreign_key_check`; reset and re-key with a CA |
+| **S1** | The migration; every name taken from 0039 to 0045 compared with the code | on an empty and on a filled 0030 database; each CHECK with a bad row; each unique index; the trigger by delete of either app and by cascade; `foreign_key_check`; reset and re-key with a CA |
 | **S2** | Ops, two capabilities, stubs, hooks, policy rows, the pinned serial in the renewal, `runtimeNameOK` | goldens unchanged; an agent with stubs announces nothing new; a renewal updates a `switched` row, a new enrollment does not; `services.runtime` after a swap |
 | **S3** | `from_deploy_id` as live in `keepSet`, `versions`, `prune`, `env`, `files`; the state `moved`; `restore_hold` with its key and `services.confirm_restored` | with a `switched` row, many failed deploys, many variable versions and the clean-up leave the version whole; a restored archive holds jobs, hooks and updates until the container is seen running or a person confirms; a crash between restore and start; an open move in the archive loses no volume |
 | **A1** | `moves.plan` and all refusals | one test per refusal, environments, open previews, `forkServer` and `found` volumes included; no value in the output |

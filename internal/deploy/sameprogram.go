@@ -19,7 +19,7 @@ const (
 // sameProgram reports whether image may run on the service target without an administrator's
 // word (plan 0039, "The same program"): it is a pulled image of the repository of targetImage,
 // or an image built here by the same app in one of the target's environments, from the
-// repository, Dockerfile and folder the target has now. Anything else, and anything that can no
+// repository, Dockerfile, folder and build method the target has now. Anything else, and anything that can no
 // longer be proved, is another program, and why says so for an image built here. Callers ask
 // again inside their transaction.
 func (d *svcDeps) sameProgram(ctx context.Context, q queryer, target int64, targetImage, image, imageID string) (same bool, why string, err error) {
@@ -29,8 +29,8 @@ func (d *svcDeps) sameProgram(ctx context.Context, q queryer, target int64, targ
 	// The build is found by its tag, not by builds.deploy_id: that holds one deploy, and a
 	// redeploy makes another.
 	var built, buildFile, buildDir sql.NullString
-	var ours, ourFile, ourDir string
-	err = q.QueryRowContext(ctx, `SELECT b.source_repo, b.source_dockerfile, b.source_dir, tg.repo_url, tg.dockerfile, tg.context_dir
+	var method, ours, ourFile, ourDir, ourMethod string
+	err = q.QueryRowContext(ctx, `SELECT b.source_repo, b.source_dockerfile, b.source_dir, b.method, tg.repo_url, tg.dockerfile, tg.context_dir, tg.method
 		FROM builds b
 		JOIN services bs ON bs.id = b.service_id
 		JOIN projects bp ON bp.id = bs.project_id
@@ -39,7 +39,7 @@ func (d *svcDeps) sameProgram(ctx context.Context, q queryer, target int64, targ
 		JOIN git_sources tg ON tg.service_id = ts.id
 		WHERE b.image_tag = ?2 AND b.image_id = ?3 AND b.status = 'succeeded' AND bs.name = ts.name
 			AND ifnull(bp.environment_of, bp.name) = ifnull(tp.environment_of, tp.name)`, target, image, imageID).
-		Scan(&built, &buildFile, &buildDir, &ours, &ourFile, &ourDir)
+		Scan(&built, &buildFile, &buildDir, &method, &ours, &ourFile, &ourDir, &ourMethod)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return false, notShown, nil
@@ -47,7 +47,7 @@ func (d *svcDeps) sameProgram(ctx context.Context, q queryer, target int64, targ
 		return false, "", err
 	case !built.Valid:
 		return false, notRecorded, nil
-	case !sameRepoURL(built.String, ours) || buildFile.String != ourFile || buildDir.String != ourDir:
+	case !sameRepoURL(built.String, ours) || buildFile.String != ourFile || buildDir.String != ourDir || method != ourMethod:
 		return false, notShown, nil
 	}
 	return true, "", nil

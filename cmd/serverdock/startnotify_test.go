@@ -266,7 +266,7 @@ func TestOneMoreExtendAfterRunnerAndUntilReady(t *testing.T) {
 		// READY is sent (one last beat may fall between the two).
 		select {
 		case <-r.up:
-		case <-time.After(10 * time.Second):
+		case <-time.After(startWait):
 			t.Fatal("the start did not finish after READY")
 		}
 		sock.Sync(t)

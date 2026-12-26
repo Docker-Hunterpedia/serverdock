@@ -321,7 +321,7 @@ func Rehearse(ctx context.Context, cfg RehearseConfig) (Report, error) {
 	if err := copyFile(filepath.Join(copyDir, dbName), filepath.Join(scratch, dbName)); err != nil {
 		return rep, err
 	}
-	if _, _, err := prepareRestored(ctx, filepath.Join(scratch, dbName), time.Now(), facts.Created); err != nil {
+	if _, _, err := prepareRestored(ctx, filepath.Join(scratch, dbName), time.Now(), facts.Created, func(*sql.Tx) error { return nil }); err != nil {
 		rep.PrepareError = err.Error()
 		return rep, nil
 	}
@@ -393,6 +393,11 @@ type Restored struct {
 	Kept string
 	// Ended counts what the restore took away from the archive's database.
 	Ended Ended
+	// ServersChecked says that the replaced database told which server certificates are
+	// current; Revoked names the servers of the archive that were revoked for that, and
+	// Unchecked the enrolled ones when it did not.
+	ServersChecked     bool
+	Revoked, Unchecked []RevokedServer
 
 	// What RaiseNewIDs needs: the times of the first pass and the counters it set.
 	now, created time.Time
@@ -413,6 +418,8 @@ type Ended struct {
 	Maintenance int64 `json:"template_apps_in_maintenance,omitempty"`
 	// Unclaimed is how many apps from templates count as not claimed again.
 	Unclaimed int64 `json:"template_apps_unclaimed,omitempty"`
+	// Previews is how many open previews are removed.
+	Previews int64 `json:"previews_removed,omitempty"`
 }
 
 // RaiseNewIDs raises the counters of the tables that the migrations after the
@@ -479,7 +486,18 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	// On the extracted copy, so a stop or a failure never leaves an unprepared
 	// database in service.
 	now := cfg.Now()
-	ended, raised, err := prepareRestored(ctx, filepath.Join(src, dbName), now, facts.Created)
+	// Read before anything is moved.
+	current, checked := currentCerts(ctx, cfg.Data, src)
+	var revoked, unchecked []RevokedServer
+	ended, raised, err := prepareRestored(ctx, filepath.Join(src, dbName), now, facts.Created, func(tx *sql.Tx) (err error) {
+		named, err := checkServers(ctx, tx, current, checked, now)
+		if checked {
+			revoked = named
+		} else {
+			unchecked = named
+		}
+		return err
+	})
 	if err != nil {
 		return Restored{Facts: facts}, fmt.Errorf("statebackup: preparing the archived database: %w; nothing was changed", err)
 	}
@@ -553,7 +571,7 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if err := store.RestoreSnapshot(cfg.Data, filepath.Join(src, dbName)); err != nil {
 		return Restored{Facts: facts}, err
 	}
-	out := Restored{Facts: facts, Ended: ended, now: now, created: facts.Created, raised: raised}
+	out := Restored{Facts: facts, Ended: ended, ServersChecked: checked, Revoked: revoked, Unchecked: unchecked, now: now, created: facts.Created, raised: raised}
 	if moved {
 		out.Kept = kept
 		_ = store.SyncDir(filepath.Dir(kept))
@@ -571,7 +589,7 @@ const restoreCancelReason = "cancelled by a state restore"
 // into service (plan 0039 F). The archive's schema may be older than this binary's,
 // so what it does not have is skipped. The copy is closed with no -wal left, because
 // store.RestoreSnapshot moves only the main file.
-func prepareRestored(ctx context.Context, path string, now, created time.Time) (ended Ended, raised map[string]int64, err error) {
+func prepareRestored(ctx context.Context, path string, now, created time.Time, more func(*sql.Tx) error) (ended Ended, raised map[string]int64, err error) {
 	// journal_mode(DELETE): everything ends up in the one file. secure_delete as the
 	// store does: the deleted session and token rows must not stay readable.
 	q := url.Values{"_pragma": {"journal_mode(DELETE)", "synchronous(FULL)", "foreign_keys(1)", "secure_delete(ON)"}}
@@ -592,6 +610,12 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 	if ended, err = endOldAccess(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("ending old sessions, tokens and jobs: %w", err)
 	}
+	if err := more(tx); err != nil {
+		return ended, nil, fmt.Errorf("revoking servers with old certificates: %w", err)
+	}
+	if ended.Previews, err = removePreviews(ctx, tx, now); err != nil {
+		return ended, nil, fmt.Errorf("ending the previews: %w", err)
+	}
 	held, err := holdCloudflare(ctx, tx, now)
 	if err != nil {
 		return ended, nil, fmt.Errorf("holding the Cloudflare changes: %w", err)
@@ -599,6 +623,9 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 	ended.CloudflareHold = held
 	if err := KeepVolumesTx(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("keeping the volumes: %w", err)
+	}
+	if err := markRestored(ctx, tx, now); err != nil {
+		return ended, nil, fmt.Errorf("marking the copy as restored: %w", err)
 	}
 	if err := holdRestoredPorts(ctx, tx, now); err != nil {
 		return ended, nil, fmt.Errorf("holding the public ports: %w", err)
@@ -621,6 +648,21 @@ func prepareRestored(ctx context.Context, path string, now, created time.Time) (
 func hasTable(ctx context.Context, tx *sql.Tx, table string) (there bool, err error) {
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`, table).Scan(&there)
 	return there, err
+}
+
+// removePreviews sets every open preview to be removed (plan 0045): they are made to be
+// thrown away, and the archive does not say what their volumes hold by now. A push or
+// Create preview makes one again. The removal takes only what carries its services' labels.
+func removePreviews(ctx context.Context, tx *sql.Tx, now time.Time) (int64, error) {
+	if ok, err := hasTable(ctx, tx, "previews"); err != nil || !ok {
+		return 0, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE previews SET state = 'removing', reason_code = 'restored', reason = NULL, updated_at = ?
+		WHERE state NOT IN ('closed', 'removing')`, now.UTC().Format("2006-01-02T15:04:05.000Z"))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // holdTemplateApps makes every claimed first account of an app from a template unclaimed
@@ -672,6 +714,19 @@ func KeepVolumesTx(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	// One that was being filled, or whose filling failed, may hold half the data: marked.
 	_, err := tx.ExecContext(ctx, `UPDATE spare_volumes SET error = CASE WHEN state IN ('filling', 'failed') OR error = ? THEN ? END,
 		state = 'found', reason = 'found', job_id = NULL, since = ? WHERE state IN ('filling', 'ready', 'failed')`, store.VolumeWasFilling, store.VolumeWasFilling, at)
+	return err
+}
+
+// RestoredAtKey is the meta row that a state restore writes into the copy (plan 0046). The next
+// start holds every app with a live version and ends the open moves, then removes the row, in
+// one transaction (deploy.HoldRestored), so a stop in between loses nothing.
+const RestoredAtKey = "restored_at"
+
+func markRestored(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	if ok, err := hasTable(ctx, tx, "meta"); err != nil || !ok {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, RestoredAtKey, jobs.FormatTime(now))
 	return err
 }
 

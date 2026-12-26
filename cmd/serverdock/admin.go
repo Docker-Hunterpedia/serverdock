@@ -166,6 +166,15 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 		for _, t := range rep.Tunnels {
 			fmt.Fprintf(stdout, "  secret of the tunnel %s (create the tunnel again; the old one stays listed at Cloudflare)\n", t)
 		}
+		for _, n := range rep.Previews {
+			fmt.Fprintf(stdout, "  preview variables, webhook secret and read Compose file of %s (previews are switched off until saved again)\n", n)
+		}
+		for _, n := range rep.ImageHooks {
+			fmt.Fprintf(stdout, "  CI deploy hook of %s (make it again and store its new secret)\n", n)
+		}
+		for _, n := range rep.InternalCAs {
+			fmt.Fprintf(stdout, "  key of the internal CA %s (it signs nothing any more; make a new one and remove the old root from every device)\n", n)
+		}
 		for _, z := range rep.Lookups {
 			fmt.Fprintf(stdout, "  Cloudflare analytics token of the zone %s (add it again)\n", z)
 		}
@@ -257,6 +266,15 @@ func adminReset(args []string, stdin io.Reader, tty bool, euid int, stdout, stde
 	}
 	if out.LookupTokensCleared > 0 {
 		fmt.Fprintf(stdout, ", %d Cloudflare analytics token(s) cleared", out.LookupTokensCleared)
+	}
+	if out.PreviewsCleared > 0 {
+		fmt.Fprintf(stdout, ", previews of %d project(s) switched off and their sealed values deleted", out.PreviewsCleared)
+	}
+	if out.ImageHooksDeleted > 0 {
+		fmt.Fprintf(stdout, ", %d CI deploy hook(s) deleted", out.ImageHooksDeleted)
+	}
+	if out.InternalCAsLost > 0 {
+		fmt.Fprintf(stdout, ", the key of %d internal CA(s) deleted", out.InternalCAsLost)
 	}
 	if out.KeyCreated {
 		fmt.Fprint(stdout, ", a new master key created")

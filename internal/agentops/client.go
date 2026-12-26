@@ -30,7 +30,12 @@ var ErrBadReply = errors.New("agentops: malformed reply from the agent")
 // Client is the typed control-plane side of the local agent ops. Every reply is
 // decoded with agent.DecodeArgs (unknown and duplicate keys refused) and its
 // text cleaned before it is returned.
-type Client struct{ c Caller }
+type Client struct {
+	c Caller
+	// buildIdle is how long a build_run may go on after its image was delivered; 0: the
+	// default.
+	buildIdle time.Duration
+}
 
 // NewClient returns a Client over c.
 func NewClient(c Caller) *Client { return &Client{c: c} }
@@ -163,6 +168,7 @@ func (c *Client) ImageInspect(ctx context.Context, refOrID string, byID bool) (I
 	r.Volumes = cleanAll(r.Volumes, 256)
 	r.ReservedLabelKeys = cleanAll(r.ReservedLabelKeys, 256)
 	r.Version = agent.CleanText(r.Version, 64)
+	r.Arch = agent.CleanText(r.Arch, 16)
 	if len(r.Engines) > 8 {
 		return ImageInfo{}, bad(agent.OpImageInspect, "image info")
 	}
@@ -713,9 +719,9 @@ func (c *Client) ServerInfo(ctx context.Context) (info agent.ServerInfoResult, r
 		return agent.ServerInfoResult{}, nil, err
 	}
 	info, err = agent.DecodeServerInfo(raw)
-	if err == nil && info.HasCap(agent.CapIPv6) {
+	if args := (agent.ServerInfoArgs{IPv6: info.HasCap(agent.CapIPv6), DockerID: info.HasCap(agent.CapDockerID), DiskSize: info.HasCap(agent.CapImage), Builder: info.HasCap(agent.CapBuild)}); err == nil && args != (agent.ServerInfoArgs{}) {
 		// Asked again: only an agent that listed the capability knows the argument.
-		if raw, err = c.c.Call(ctx, agent.OpServerInfo, agent.ServerInfoArgs{IPv6: true}, nil); err != nil {
+		if raw, err = c.c.Call(ctx, agent.OpServerInfo, args, nil); err != nil {
 			return agent.ServerInfoResult{}, nil, err
 		}
 		info, err = agent.DecodeServerInfo(raw)

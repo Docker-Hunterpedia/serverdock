@@ -329,7 +329,7 @@ func TestFoundVolumeRefusesDeploys(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	err := s.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
-		return queueCheck(context.Background(), tx, nil, s.svc, baseSnap())
+		return queueCheck(context.Background(), tx, nil, s.svc, baseSnap(), actions.Actor{})
 	})
 	if err == nil || !strings.Contains(err.Error(), "newer data") {
 		t.Fatal(err)

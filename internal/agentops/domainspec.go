@@ -29,8 +29,9 @@ func DomainFromSpec(d DomainSpec, rules *proxyspec.SiteRules) (proxyspec.Domain,
 // needsNewNames reports whether a holds a name that an older agent must not serve from its
 // saved state: DNS-01, a wildcard, the tunnel or a blocked name. The version of proxy-state.json asks it
 // (plan 0040, step 40-A).
+// A certificate of the server's own (plan 0046 D) is one too: an older agent cannot serve it.
 func (a ApplyArgs) needsNewNames() bool {
-	if a.Tunnel {
+	if a.Tunnel || len(a.Uploaded) > 0 {
 		return true
 	}
 	for _, d := range a.Domains {

@@ -85,7 +85,7 @@ func TestAddNormalisesValidatesAndStamps(t *testing.T) {
 func TestAddRefusesBadNamesAndPanelHosts(t *testing.T) {
 	s := newStore(t, 1)
 	ctx := context.Background()
-	for _, in := range []string{"", "localhost", "1.2.3.4", "a.*.example.com", "*.com", "a.local", "exa mple.com", "{env.X}.com"} {
+	for _, in := range []string{"", "localhost", "1.2.3.4", "a.*.example.com", "*.com", "exa mple.com", "{env.X}.com"} {
 		_, err := s.Add(ctx, AddIn{Raw: in, ServiceID: 1})
 		if !domains.IsNameError(err) {
 			t.Errorf("%q: %v", in, err)
@@ -93,6 +93,10 @@ func TestAddRefusesBadNamesAndPanelHosts(t *testing.T) {
 	}
 	if _, err := s.Add(ctx, AddIn{Raw: "Panel.example.com", ServiceID: 1, PanelHosts: []string{"panel.example.com:8443"}}); !domains.IsNameError(err) {
 		t.Errorf("a --panel-host name: %v", err)
+	}
+	// A private name is no bad name (plan 0046 G): it is refused while no internal CA holds it.
+	if _, err := s.Add(ctx, AddIn{Raw: "a.local", ServiceID: 1, Source: SourceUpload}); !errors.Is(err, ErrPrivateName) {
+		t.Errorf("a private name with no authority: %v", err)
 	}
 	if l, _ := s.List(ctx); len(l) != 0 {
 		t.Errorf("%d rows after refusals", len(l))

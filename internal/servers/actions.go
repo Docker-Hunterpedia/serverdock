@@ -8,6 +8,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 )
 
 // The servers actions (plan 0028 D7): servers.list, servers.add (Sensitive,
@@ -45,6 +46,8 @@ type Deps struct {
 	// unknown name, ErrSyncOffline when the server has no live session and ErrSyncRunning when
 	// a sync of it is running. Nil means servers.sync answers that remote servers are off.
 	Sync func(ctx context.Context, name string) (SyncResult, error)
+	// Resolve closes an alert by its key.
+	Resolve func(key string)
 	// Forget drops the in-memory state kept for a server (its bundle, status and gate) when it is
 	// revoked. Nil: nothing to drop.
 	Forget func(name string)
@@ -133,6 +136,9 @@ type ServerOut struct {
 	DockerVersion       string   `json:"docker_version,omitempty" doc:"text from the remote server"`
 	ClockOffsetS        *float64 `json:"clock_offset_s,omitempty" doc:"the agent's clock minus the hub's, in seconds, as of the last sync"`
 	DockerRootFreeBytes int64    `json:"docker_root_free_bytes,omitempty"`
+	Arch                string   `json:"arch,omitempty" doc:"the server's processor, as it reported (text from the remote server)"`
+	// Builder is set while the server is a builder (its console said so).
+	Builder *agent.BuilderFacts `json:"builder,omitempty" doc:"the limits of this builder server, set on it with serverdock-agent builder on; absent: it is not a builder"`
 	// AppIPv6 is the app network's IPv6 (plan 0043, E).
 	AppIPv6    *AppIPv6Out `json:"app_ipv6,omitempty" doc:"IPv6 for apps on this server; absent: off, because --app-ipv6 is not on there (or its agent is older, or it was not checked yet)"`
 	LastSeenAt string      `json:"last_seen_at,omitempty"`
@@ -283,6 +289,13 @@ type RevokeIn struct {
 // Validate implements actions.Validator.
 func (in RevokeIn) Validate() error { return NameIn{Name: in.Name}.Validate() }
 
+// RemoveOut is the output of servers.remove.
+type RemoveOut struct {
+	Name string `json:"name"`
+	// LostTunnels were on record as lost; they may still exist at Cloudflare.
+	LostTunnels []string `json:"lost_tunnels,omitempty" doc:"tunnels whose secret was lost, removed with the row: name and id. They may still exist at Cloudflare"`
+}
+
 // Register adds the servers actions.
 func Register(r *actions.Registry, d Deps) {
 	registerUpgrade(r, d)
@@ -375,6 +388,41 @@ func Register(r *actions.Registry, d Deps) {
 			}
 		},
 	})
+	actions.Register(r, actions.Def[NameIn, RemoveOut]{
+		Name: "servers.remove", Summary: "Remove a revoked server from the list. Refused while a project, a DNS record, a tunnel, preview settings, an open move or the default builder setting points to it. Its keys, containers and volumes stay on that server: nothing is sent there. History keeps the name.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true,
+		Target: func(in NameIn) string { return in.Name },
+		Execute: func(ctx context.Context, _ actions.Call, in NameIn) (RemoveOut, error) {
+			got, err := d.Registry.Remove(ctx, in.Name)
+			var used *InUseError
+			switch {
+			case errors.Is(err, ErrNotFound):
+				return RemoveOut{}, actions.NotFound("no server named %q", in.Name)
+			case errors.Is(err, ErrNotRevoked):
+				return RemoveOut{}, actions.Conflict("%s is not revoked: revoke it first", in.Name)
+			case errors.As(err, &used):
+				return RemoveOut{}, actions.Conflict("%s", used.Error())
+			case err != nil:
+				return RemoveOut{}, err
+			}
+			if d.Forget != nil {
+				d.Forget(got.Name)
+			}
+			// Its alerts would stand for a server that is nowhere listed.
+			if d.Resolve != nil {
+				for _, k := range []string{"server_offline", "server_instance_changed", "server_cert_expiring", "server_session_takeover", "server_old_cert_in_use", "server_certs_unchecked", alerts.KindInternalCAConfirm} {
+					d.Resolve(k + ":" + strings.ToLower(got.Name))
+				}
+				d.Resolve(alerts.TunnelRevokedKey(got.Name))
+				d.Resolve(alerts.TunnelDownKey(got.Name))
+				d.Resolve(alerts.KindDNSRevokedServer + ":" + got.Name) // the name as stored
+				for _, why := range []string{"", ":panel"} {
+					d.Resolve(alerts.DNS01Refused(got.Name, why, "").Key)
+				}
+			}
+			return RemoveOut(got), nil
+		},
+	})
 	actions.Register(r, actions.Def[RevokeIn, RevokeOut]{
 		Name: "servers.revoke", Summary: "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, RemovesAccess: true,
@@ -397,6 +445,9 @@ func Register(r *actions.Registry, d Deps) {
 				return RevokeOut{}, err
 			}
 			out := RevokeOut{Name: name}
+			if d.Resolve != nil {
+				d.Resolve(alerts.KindInternalCAConfirm + ":" + strings.ToLower(name))
+			}
 			if d.Disconnect != nil {
 				out.Disconnected = d.Disconnect(name)
 			}

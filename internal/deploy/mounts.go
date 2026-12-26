@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -115,7 +117,35 @@ func unlabelledVolumeHelp(short, docker string) string {
 // is a transient failure.
 func (rn *run) ensureVolume(ctx context.Context, short, part, docker string) *failure {
 	var err error
-	if part == "" && rn.snap.Switch == nil {
+	back := false
+	if rn.snap.Move != 0 {
+		if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE id = ? AND from_service_id = ? AND state = 'returning')`,
+			rn.snap.Move, rn.svc.id).Scan(&back); err != nil {
+			return rn.dbFailure(ctx, err)
+		}
+	}
+	if back {
+		// The way back (plan 0046): a volume that is gone is an error, never a new empty one.
+		err = rn.r.cfg.Ops.VolumeMustExist(ctx, docker, rn.svc.id)
+	} else if rn.snap.Move != 0 {
+		// A move's new app: what is there under its volume's name already is not ours to fill.
+		// What this move makes is recorded, and only that is ever deleted if it fails.
+		var made bool
+		if err := rn.r.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND volume = ? AND reason = 'move' AND state = 'ready')`,
+			rn.svc.id, short).Scan(&made); err != nil {
+			return rn.dbFailure(ctx, err)
+		}
+		if made {
+			err = rn.r.cfg.Ops.VolumeMustExist(ctx, docker, rn.svc.id)
+		} else if err = rn.r.cfg.Ops.VolumeCreateNew(ctx, docker, rn.svc.id); err == nil {
+			if _, err := rn.r.cfg.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE spare_volumes SET state = 'ready', since = ? WHERE service_id = ? AND volume = ? AND reason = 'move' AND state = 'filling'`,
+				jobs.FormatTime(time.Now()), rn.svc.id, short); err != nil {
+				return rn.dbFailure(ctx, err)
+			}
+		} else if oe := (*agent.OpError)(nil); errors.As(err, &oe) && oe.Code == agent.CodeConflict {
+			return &failure{code: CodePolicy, msg: "a volume named " + docker + " is already on that server. It holds data of an app that this ServerDock does not know, for example one made after the backup it was restored from. It was not touched. Copy what you need out of it and remove it by hand (docker volume rm " + docker + "), then move again"}
+		}
+	} else if part == "" && rn.snap.Switch == nil {
 		_, err = rn.r.cfg.Ops.VolumeEnsure(ctx, docker, rn.svc.id)
 	} else {
 		// A volume with a part holds the data a restore or an upgrade put there, and a switch

@@ -10,6 +10,7 @@ package webhook
 import (
 	"context"
 	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -218,7 +219,16 @@ type Resolver struct {
 	Box   *secretbox.Box
 	Cache Replay
 	Now   func() time.Time
+	// Pulls and ImageHook answer the hooks of plan 0045: pull requests of a project with
+	// previews (track 45-A) and a CI job's image (track 45-E). Nil: no such hook exists.
+	Pulls     Lookup
+	ImageHook Lookup
 }
+
+// Lookup verifies a delivery to an id that is no service's push webhook. found is false
+// for an id that is not one of its hooks; calls and err then say nothing. So an error of
+// its own (a database that cannot be read) comes with found true, or it reads as 401.
+type Lookup func(ctx context.Context, publicID string, h http.Header, body []byte) (calls []Call, found bool, err error)
 
 // SecretAAD is the AAD of a webhook's sealed secret.
 func SecretAAD(publicID string) string { return "webhooks/" + publicID + "/secret" }
@@ -251,6 +261,15 @@ func (r *Resolver) Generic(ctx context.Context, publicID string, h http.Header, 
 			}
 		case !errors.Is(err, sql.ErrNoRows):
 			return nil, err
+		default:
+			for _, look := range []Lookup{r.Pulls, r.ImageHook} {
+				if look == nil {
+					continue
+				}
+				if calls, found, err := look(ctx, publicID, h, body); found {
+					return calls, err
+				}
+			}
 		}
 	}
 	if provider != ProviderGeneric {
@@ -275,6 +294,23 @@ func (r *Resolver) Generic(ctx context.Context, publicID string, h http.Header, 
 	}
 	r.used(ctx, publicID, now)
 	return []Call{buildCall(publicID, project, service, strings.ToLower(in.Commit))}, nil
+}
+
+// refusalQuota is how often an hour a hook's refused deliveries are given back.
+const refusalQuota = 20
+
+// refusedDelivery is the Forget of a delivery whose call did not run: it may be sent again,
+// refusalQuota times an hour, counted apart from the deliveries that take places in the
+// source's quota. Over that it stays remembered. Without a bound, one captured delivery sent
+// over and over would write audit rows without end.
+func refusedDelivery(cache Replay, source string, ids []string, now time.Time) func(context.Context) error {
+	return func(ctx context.Context) error {
+		// Counted before it is forgotten: a crash between the two leaves it remembered.
+		if err := cache.Add(ctx, "refused:"+source, rand.Text(), time.Hour, refusalQuota, now); err != nil {
+			return err
+		}
+		return cache.Forget(ctx, source, ids)
+	}
 }
 
 // buildCall is the build a verified delivery to a service's webhook asks for.

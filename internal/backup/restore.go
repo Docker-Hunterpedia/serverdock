@@ -52,6 +52,9 @@ func (d *Deps) queueRestore(ctx context.Context, c actions.Call, in RestoreIn) (
 		return QueuedOut{}, err
 	}
 	payload, _ := json.Marshal(jobPayload{Service: info.ServiceID, Backup: in.Backup})
+	if err := deploy.RestoreRefusal(ctx, d.DB.R, info.ServiceID, c.Actor); err != nil {
+		return QueuedOut{}, err
+	}
 	id, err := d.Jobs.Enqueue(ctx, jobs.NewJob{Kind: jobs.KindRestore, LockKey: jobs.LockKey(info.ServiceID), Actor: jobs.ActorOf(c.Actor),
 		Confirm: in.Service, Payload: payload, TimeoutS: jobs.BackupJobTimeoutS})
 	if err != nil {
@@ -286,4 +289,176 @@ func major(v string) int {
 	v, _, _ = strings.Cut(v, ".")
 	n, _ := strconv.Atoi(v)
 	return n
+}
+
+// ErrNoBackup: a database has no backup that was read back, so there is nothing to copy.
+var ErrNoBackup = errors.New("there is no backup of it that was read back")
+
+// copyRoom is how many times a backup's size must be free before it is copied into another
+// database (plan 0045, "Database copy").
+const copyRoom = 3
+
+// NewestReadBack is the backup of a database that a copy of it loads.
+func (r *Runner) NewestReadBack(ctx context.Context, source int64) (id int64, err error) {
+	err = r.d.DB.R.QueryRowContext(ctx, `SELECT id FROM backups WHERE service_id = ? AND `+copyable+` ORDER BY started_at DESC, id DESC LIMIT 1`, source).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNoBackup
+	}
+	if err != nil {
+		return 0, errors.New("its backups could not be read")
+	}
+	return id, nil
+}
+
+const copyable = `state = 'verified' AND missing_at IS NULL AND dump_sha256 IS NOT NULL AND dump_bytes > 0 AND raw_bytes > 0`
+
+// ErrBackupGone: the backup a copy began with cannot be loaded any more. Another one is
+// never loaded over what the first left.
+var ErrBackupGone = errors.New("the backup the copy began with is no longer there: remove the preview and rebuild it")
+
+// CopyInto loads the read-back backup id of database source into the running database
+// target, which is another one: a preview's (plan 0045, B7). The source and its backup are
+// only read. What it writes replaces what was there, so a copy that was cut is run again.
+// begin is called once everything else has passed, right before the first byte is loaded;
+// its error ends the copy. The errors are fixed sentences: what the database said can quote
+// rows.
+func (r *Runner) CopyInto(ctx context.Context, source, target, backup int64, begin func() error) error {
+	d := r.d
+	if source == target {
+		return errors.New("a database is not copied into itself")
+	}
+	if d.Ops == nil {
+		return errors.New("the local agent is not available")
+	}
+	unlock, err := r.lock(ctx, target)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	var b struct {
+		id, dump, raw int64
+		key, sha      string
+	}
+	err = d.DB.R.QueryRowContext(ctx, `SELECT id, object_key, dump_sha256, dump_bytes, raw_bytes FROM backups
+		WHERE id = ? AND service_id = ? AND `+copyable, backup, source).Scan(&b.id, &b.key, &b.sha, &b.dump, &b.raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrBackupGone
+	}
+	if err != nil {
+		return errors.New("its backups could not be read")
+	}
+	if _, err := d.checkRestoreVersion(ctx, source, b.id); err != nil {
+		return errors.New("the newest backup is of a newer version than the database: take a new backup")
+	}
+	info, err := databases.Lookup(ctx, d.DB.R, target)
+	if err != nil {
+		return errors.New("the preview's database no longer exists")
+	}
+	if from, err := databases.Lookup(ctx, d.DB.R, source); err != nil || from.Engine != info.Engine {
+		return errors.New("the preview's database is of another kind than the backup")
+	}
+	live, err := deploy.Live(ctx, d.DB, d.Box, target)
+	if err != nil {
+		return errors.New("the preview's database is not running")
+	}
+	p := prepared{info: info, env: live.Env}
+	if p.container, err = r.liveContainer(ctx, target, live.Deploy); err != nil && info.Engine == databases.Redis {
+		// A load that failed leaves Redis stopped so the half file is not read. The load
+		// stops it anyway and starts it after the whole file.
+		p.container, err = r.stoppedContainer(ctx, target, live.Deploy)
+	}
+	if err != nil {
+		return err
+	}
+	spec, err := dumpSpec(p, true)
+	if err != nil {
+		return errors.New("the preview's database has no password to restore with")
+	}
+	if info.Engine == databases.Postgres {
+		// The preview's server has only its own user: a GRANT to another role would fail.
+		spec.Cmd = agentops.PostgresEmptyLoadCmd(info.User, info.DBName)
+	}
+	// The preview's database keeps the version it was made with, whatever the original runs now.
+	var version string
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT ifnull(engine_version, '') FROM backups WHERE id = ?`, b.id).Scan(&version); err != nil {
+		return errors.New("its backups could not be read")
+	}
+	if current, err := d.engineVersion(ctx, target); err != nil {
+		return errors.New("the preview's database version could not be read")
+	} else if version != "" && current != "" && major(version) > major(current) {
+		return errors.New("the newest backup is of a newer version than the preview's database: remove the preview and open it again")
+	}
+	size := uint64(max(b.raw, b.dump))
+	if d.FreeDisk != nil {
+		if free, err := d.FreeDisk(); err == nil && free/copyRoom < size {
+			return fmt.Errorf("not enough free disk space: the copy needs %d MB free", (copyRoom*size+1<<20-1)>>20)
+		}
+	}
+	at, err := d.targetOf(ctx, b.id)
+	if err != nil {
+		return errors.New("the backup's target could not be read")
+	}
+	open := r.openKey
+	if r.openKeyFn != nil {
+		open = r.openKeyFn
+	}
+	dataKey, err := open(ctx, at, b.key)
+	if err != nil {
+		d.logCopy(source, target, "the backup could not be opened: "+agent.CleanText(err.Error(), 200))
+		return errors.New("the backup could not be opened")
+	}
+	if err := begin(); err != nil {
+		return err
+	}
+	_, err = d.Ops.BackupRestore(ctx, agentops.BackupArgs{Container: p.container, Service: target, Target: at.Args, Key: b.key,
+		DataKey: base64.StdEncoding.EncodeToString(dataKey), Dump: spec, DumpBytes: b.dump, DumpSHA256: b.sha, RawBytes: b.raw})
+	switch {
+	case agentops.IsCode(err, agent.CodeDiskFull):
+		return errors.New("not enough free disk space for the copy")
+	case storageFailed(err):
+		d.logCopy(source, target, "the backup could not be downloaded: "+agent.CleanText(err.Error(), 200))
+		return errors.New("the backup could not be read from its storage: try again")
+	case err != nil:
+		d.logCopy(source, target, "the restore failed") // the agent's words can quote rows
+		// A database that ran out of memory looks like this too: previews cap each container.
+		return errors.New("the backup could not be loaded into the preview's database (it may need more than the memory limit of previews)")
+	}
+	return nil
+}
+
+// storageFailed: the load ended on the way from the backup's storage, not in the database.
+func storageFailed(err error) bool {
+	var oe *agent.OpError
+	if !errors.As(err, &oe) {
+		return false
+	}
+	switch oe.Code {
+	case agent.CodeUnavailable, agent.CodeNotFound, agent.CodeStalled:
+		return true
+	}
+	return oe.Code == agent.CodeDocker && strings.HasPrefix(oe.Msg, "the backup could not be read")
+}
+
+// stoppedContainer is the live deploy's container whether it runs or not.
+func (r *Runner) stoppedContainer(ctx context.Context, service, deployID int64) (string, error) {
+	list, err := r.d.Ops.ContainerList(ctx)
+	if err != nil {
+		return "", errors.New("Docker could not list the containers")
+	}
+	svc, dep := strconv.FormatInt(service, 10), strconv.FormatInt(deployID, 10)
+	for _, c := range list.Containers {
+		if c.Unowned || c.Labels.Service != svc || c.Labels.Deploy != dep {
+			continue
+		}
+		if st, err := r.d.Ops.ContainerInspect(ctx, c.ID); err == nil && st.Owned && st.ID == c.ID {
+			return c.ID, nil
+		}
+	}
+	return "", errors.New("the database's live container is not there")
+}
+
+func (d *Deps) logCopy(source, target int64, what string) {
+	if d.Log != nil {
+		d.Log.Warn("a preview's copy of a database failed", "source", source, "target", target, "what", what)
+	}
 }

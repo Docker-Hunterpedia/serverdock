@@ -57,6 +57,8 @@ var remoteTextActions = map[string]bool{
 	// A remote service's deploys and output are read through its server's agent.
 	"deploys.get": true, "deploys.list": true, "deploys.log": true, "logs.search": true,
 	"cron.list": true, "cron.runs": true, "services.command_output": true,
+	// A branch name is written by whoever opened the pull request (plan 0045).
+	"previews.list":        true,
 	"investigate.overview": true, "investigate.deploy": true, "investigate.changes": true,
 	toolPropose: true, toolDescribe: true,
 }
@@ -112,7 +114,7 @@ func New(cfg Config) *Server {
 
 // Exposed reports whether an action is an MCP tool (plan 0012 scope).
 func Exposed(a actions.Info) bool {
-	return a.Risk == actions.RiskRead && a.Scope == actions.ScopeRead && !a.Sensitive && !a.SessionOnly && !a.AuditRead && !a.ConsoleOnly && !a.JobOnly
+	return a.Risk == actions.RiskRead && a.Scope == actions.ScopeRead && !a.Sensitive && !a.SessionOnly && !a.AuditRead && !a.ConsoleOnly && !a.JobOnly && !a.WebhookOnly
 }
 
 // offered reports whether a token of this role is shown an exposed action: a member's only what

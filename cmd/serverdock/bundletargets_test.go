@@ -133,11 +133,26 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 	exec(`INSERT INTO compose_stacks(project_id, applied, source, applied_at) VALUES (?, ?, 'file', 'x')`, project,
 		seal(fmt.Sprintf("compose_stacks/%d/applied", project), "{\"v\":1,\"services\":{\"web\":{\"vals\":{\"env.PW\":\"s\\u0000stack-value-sentinel\",\"command\":\"[\\\"run\\\",\\\"--key=stack-command-sentinel\\\"]\"}}}}"))
 
+	exec(`INSERT INTO preview_settings(project_id, provider, repo_url, base_domain, env, hook_public_id, hook_secret, created_at, updated_at)
+		VALUES (?, 'gitea', 'r', 'p.example.com', ?, 'abcdefghijklmnopqrstuvwx', ?, 'x', 'x')`, project,
+		seal(fmt.Sprintf("preview_settings/%d/env", project), `{"web":[{"name":"K","value":"preview-env-sentinel","secret":true},{"name":"P","value":"preview-plain-value"}]}`),
+		seal("preview_settings/abcdefghijklmnopqrstuvwx/hook_secret", "preview-hook-sentinel"))
+	exec(`INSERT INTO previews(id, base_project, number, state, fork, head_ref, head_sha, event_at, read_sha, compose_file, provider, status_host, status_repo, expires_at, created_at, updated_at)
+		VALUES (9, 'demo', 1, 'creating', 0, 'b', ?1, 'x', ?1, ?2, 'gitea', 'h', 'a/b', 'x', 'x', 'x')`, strings.Repeat("b", 40),
+		seal("previews/9/compose_file", "services:\n  web:\n    environment:\n      TOKEN: compose-file-sentinel\n"))
+	exec(`INSERT INTO image_hooks(public_id, service_id, secret, created_at) VALUES ('abcdefghijklmnopqrstuvwx', ?, ?, 'x')`, service,
+		seal("image_hooks/abcdefghijklmnopqrstuvwx/secret", "image-hook-sentinel"))
+	exec(`INSERT INTO internal_ca(id, name, zones_json, root_pem, issuer_pem, issuer_key, state, not_after, created_at) VALUES (7, 'corp', '["corp.internal"]', 'r', 'i', ?, 'active', 'x', 'x')`,
+		seal("internal_ca/7/issuer_key", "-----BEGIN KEY-----\nissuerkeysentinel0123456789\n-----END KEY-----\n"))
+
 	vals, err := appSecretValues(a.data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`context = "config-file-sentinel"`, "config-file-sentinel", "literal-item-sentinel", "table-item-sentinel", "stack-value-sentinel", "--key=stack-command-sentinel", "git-token-sentinel", "webhook-sentinel", "appkeysentinel0123456789", "app-hook-sentinel", "app-client-sentinel",
+	if slices.Contains(vals, "preview-plain-value") {
+		t.Error("a preview variable that is not secret is looked for")
+	}
+	for _, want := range []string{"preview-env-sentinel", "preview-hook-sentinel", "compose-file-sentinel", "TOKEN: compose-file-sentinel", "image-hook-sentinel", "issuerkeysentinel0123456789", `context = "config-file-sentinel"`, "config-file-sentinel", "literal-item-sentinel", "table-item-sentinel", "stack-value-sentinel", "--key=stack-command-sentinel", "git-token-sentinel", "webhook-sentinel", "appkeysentinel0123456789", "app-hook-sentinel", "app-client-sentinel",
 		"old-s3-sentinel", "https://h.example/notify-url-sentinel", "notify-key-sentinel",
 		base64.StdEncoding.EncodeToString([]byte("mac-key-sentinel")), auth.TOTPSecret([]byte("totp-seed-sentinel"))} {
 		if !slices.Contains(vals, want) {
@@ -150,4 +165,14 @@ func TestBundleLooksForEverySealedValue(t *testing.T) {
 		t.Fatalf("a value that cannot be opened: %v", err)
 	}
 	st.Close()
+}
+
+// Security: a Compose file that repeats a long text by aliases costs what its bytes cost, and
+// the text is still looked for.
+func TestBundleComposeFileWithAliases(t *testing.T) {
+	doc := "a: &a \"" + strings.Repeat("alias-sentinel\\n", 100) + "\"\nb: &b [" + strings.Repeat("*a,", 60) + "*a]\nc: [" + strings.Repeat("*b,", 60) + "*b]\n"
+	got, err := composeFileSecrets([]byte(doc))
+	if err != nil || len(got) > 1000 || !slices.Contains(got, "alias-sentinel") {
+		t.Fatal(err, len(got))
+	}
 }

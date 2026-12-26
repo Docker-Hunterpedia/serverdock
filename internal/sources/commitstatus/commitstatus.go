@@ -8,6 +8,7 @@ package commitstatus
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -38,6 +39,7 @@ type Status struct {
 	Provider, Host, Repo, SHA, Ref, Token string
 	State, Description                    string
 	URL                                   string // a link for the status; Bitbucket requires one
+	Context                               string // the status's name; "" is ServerDock's for a build
 }
 
 // Client sends statuses.
@@ -76,7 +78,7 @@ func request(s Status) (address, header, value string, body map[string]string, e
 	desc := agent.CleanText(s.Description, 140)
 	switch s.Provider {
 	case "gitlab":
-		body = map[string]string{"state": word, "name": "ServerDock", "description": desc, "ref": s.Ref}
+		body = map[string]string{"state": word, "name": cmp.Or(s.Context, "ServerDock"), "description": desc, "ref": s.Ref}
 		if s.URL != "" && len(s.URL) <= 255 {
 			body["target_url"] = s.URL
 		}
@@ -85,7 +87,7 @@ func request(s Status) (address, header, value string, body map[string]string, e
 		if len(segments) != 2 {
 			return "", "", "", nil, errors.New("commit status: bad repository")
 		}
-		body = map[string]string{"state": word, "context": "ServerDock", "description": desc}
+		body = map[string]string{"state": word, "context": cmp.Or(s.Context, "ServerDock"), "description": desc}
 		if s.URL != "" {
 			body["target_url"] = s.URL
 		}

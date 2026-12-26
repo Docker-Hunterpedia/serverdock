@@ -450,7 +450,7 @@ func (s *Service) look(ctx context.Context, actor actions.Actor, r request) (Pla
 	case err != nil:
 		return Plan{}, "", err
 	case service != r.service:
-		return p, "the service was deleted and another one has its name now", nil
+		return p, "that name means another app now than when this was asked", nil
 	}
 	return p, why, nil
 }

@@ -530,6 +530,19 @@ func TestRefreshJobActorWebhook(t *testing.T) {
 	if _, err := a.s.RefreshJobActor(ctx, actions.WebhookActor("github:77", "p/b"), a.clk.Now()); !errors.Is(err, actions.ErrDenied) {
 		t.Fatal("a GitHub actor ran for a service that does not build from GitHub")
 	}
+	// A CI deploy hook (plan 0045) is bound to its one service.
+	exec(`INSERT INTO image_hooks(public_id, service_id, secret, created_at) VALUES ('abcdefabcdefabcdefabcdef', 1, x'00', 'x')`)
+	ci := actions.WebhookActor("imagehook:abcdefabcdefabcdefabcdef", "p/a")
+	if got, err := a.s.RefreshJobActor(ctx, ci, a.clk.Now()); err != nil || got.ID() != ci.ID() || got.BoundTarget() != "p/a" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := a.s.RefreshJobActor(ctx, actions.WebhookActor(ci.ID(), "p/b"), a.clk.Now()); !errors.Is(err, actions.ErrDenied) {
+		t.Fatal("a deploy hook ran for another service")
+	}
+	exec(`DELETE FROM image_hooks`)
+	if _, err := a.s.RefreshJobActor(ctx, ci, a.clk.Now()); !errors.Is(err, actions.ErrDenied) {
+		t.Fatal("a deleted deploy hook still owns its job")
+	}
 	// The webhook is replaced: work it queued stops.
 	exec(`DELETE FROM webhooks`)
 	if _, err := a.s.RefreshJobActor(ctx, hook, a.clk.Now()); !errors.Is(err, actions.ErrDenied) {

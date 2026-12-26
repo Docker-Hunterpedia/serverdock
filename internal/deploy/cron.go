@@ -150,6 +150,7 @@ type cronJob struct {
 	command        []string
 	timeout        time.Duration
 	next           time.Time
+	byHand         bool // a person asked for this run: a restore's hold does not stop it (plan 0046)
 }
 
 // oneOff reports whether j is a one-off command: those are active under minus their task's id
@@ -310,6 +311,21 @@ func (c *Cron) Stop(job int64) bool {
 	return ok
 }
 
+// HoldNew lets no run of a service start until release is called, and leaves the ones that
+// run to end.
+func (c *Cron) HoldNew(service int64) (release func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.held[service]++
+	return func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.held[service]--; c.held[service] <= 0 {
+			delete(c.held, service)
+		}
+	}
+}
+
 // Hold stops the runs of a service and lets none start until release is called.
 func (c *Cron) Hold(ctx context.Context, service int64) (release func()) {
 	c.mu.Lock()
@@ -366,6 +382,7 @@ func (c *Cron) run(ctx context.Context, j cronJob, manual bool) {
 		return
 	}
 	r := c.cfg.Runner
+	j.byHand = manual
 	spec, srv, skip, err := c.spec(ctx, j)
 	if skip != "" {
 		c.note(j, TaskSkipped, skip, scheduled)
@@ -435,6 +452,15 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 		return s, srv, err.Error(), nil
 	} else if err != nil {
 		return s, srv, "", errors.New("the app could not be read")
+	}
+	// Who asked was judged when a run by hand was asked for.
+	if j.byHand {
+		err = mayRun(ctx, r.cfg.DB.R, r.cfg.Hooks, j.service, 0, nil)
+	} else {
+		err = mayRunUnattended(ctx, r.cfg.DB.R, r.cfg.Hooks, j.service, 0)
+	}
+	if err != nil {
+		return s, srv, refusal(err), nil
 	}
 	var raw, image, server, attention sql.NullString
 	var environment string

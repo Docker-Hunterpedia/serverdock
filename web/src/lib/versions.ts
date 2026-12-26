@@ -36,7 +36,8 @@ export const STATE_WORDS: Record<string, Mark & { tone: 'normal' | 'strong' | 'd
 	kept: { symbol: '○', word: 'Kept', tone: 'dashed' },
 	kept_elsewhere: { symbol: '○', word: 'Kept', tone: 'dashed' },
 	over_limit: { icon: 'high', word: 'Removed at the next cleanup', tone: 'strong' },
-	missing: { symbol: '◌', word: 'Missing', tone: 'dashed' }
+	missing: { symbol: '◌', word: 'Missing', tone: 'dashed' },
+	kept_for_going_back: { symbol: '○', word: 'Kept for going back', tone: 'dashed' }
 };
 
 /** The State badge's words ("Kept by shop/web" for a version another service keeps). */

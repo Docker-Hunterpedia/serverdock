@@ -67,6 +67,9 @@ func (d *svcDeps) restart(ctx context.Context, c actions.Call, in ServiceRefIn) 
 	if err := refuseStatic(ctx, d.DB.R, r.id); err != nil {
 		return RestartOut{}, err
 	}
+	if err := mayRun(ctx, d.DB.R, d.Hooks, r.id, 0, &c.Actor); err != nil {
+		return RestartOut{}, err
+	}
 	if !r.activeDeploy.Valid {
 		return RestartOut{}, actions.Conflict("%s has no live version to restart; deploy it first", in.Service)
 	}
@@ -169,6 +172,9 @@ func (r *Runner) runRestart(ctx context.Context, c actions.Call, jobID int64) (R
 		return RunRestartOut{}, context.Cause(ctx)
 	}
 	defer unlock()
+	if err := mayRun(ctx, r.cfg.DB.R, r.cfg.Hooks, p.Service, j.ID, nil); err != nil {
+		return RunRestartOut{}, errors.New(refusal(err) + ", so nothing was restarted")
+	}
 	kept, err := serviceVersionsKept(ctx, r.cfg.DB.R, p.Service)
 	if err != nil {
 		// Fail closed: the flag cannot be ruled out, so nothing is touched.

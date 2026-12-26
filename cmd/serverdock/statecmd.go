@@ -55,6 +55,9 @@ type restoreIn struct {
 	Kept      string    `json:"kept,omitempty"`
 
 	Ended statebackup.Ended `json:"ended"`
+	// Why servers are revoked afterwards, or why none was.
+	ServersChecked bool     `json:"server_certs_checked"`
+	ServersRevoked []string `json:"servers_revoked,omitempty"`
 }
 
 func (restoreIn) Validate() error { return nil }
@@ -170,8 +173,12 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	fmt.Fprintln(stdout, "Everyone was signed out, queued jobs were cancelled and open invitations deleted. Every API token was revoked: make new ones. Unused server enrolment tokens were cleared.")
 	fmt.Fprintf(stdout, "Everyone has the password, authenticator, passkeys and recovery codes of %s. Changes and removals since then are undone: make them again. Do the same for webhook secrets, site logins, and git and registry credentials.\n",
 		res.Facts.Created.UTC().Format("2006-01-02 15:04 UTC"))
+	printCertCheck(res, stdout)
 	if res.Ended.CloudflareHold {
 		fmt.Fprintln(stdout, "Cloudflare changes are on hold: if the old machine still runs, both would change the same DNS records. ServerDock changes nothing at Cloudflare until an administrator confirms in Settings > DNS that this machine replaces the old one.")
+	}
+	if res.Ended.Previews > 0 {
+		fmt.Fprintf(stdout, "Previews of pull requests: %d are removed when ServerDock starts, with their volumes. The next push, or Create preview, makes one again. A volume of a preview made after this backup is not in it and stays: see the previews guide.\n", res.Ended.Previews)
 	}
 	if res.Ended.Unclaimed > 0 {
 		fmt.Fprintf(stdout, "Apps from templates whose first account was claimed: %d. All count as not claimed again: the archive has no volumes, so such an app can start empty, with its first account open to whoever comes first. In maintenance now, because they stood in public: %d. For each: add a site login, deploy, end maintenance, make or check your account, claim it on the project's page, and only then remove the login.\n", res.Ended.Unclaimed, res.Ended.Maintenance)
@@ -215,8 +222,13 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	if i := strings.LastIndex(name, "/"); i >= 0 {
 		name = name[i+1:]
 	}
+	var revokedNames []string
+	for _, s := range res.Revoked {
+		revokedNames = append(revokedNames, s.Name)
+	}
 	raw, _ := json.Marshal(restoreIn{Archive: name, Created: res.Facts.Created, Version: res.Facts.Version, Schema: res.Facts.Schema,
-		AuditHead: res.Facts.AuditHead, AuditRows: res.Facts.AuditRows, Kept: res.Kept, Ended: res.Ended})
+		AuditHead: res.Facts.AuditHead, AuditRows: res.Facts.AuditRows, Kept: res.Kept, Ended: res.Ended,
+		ServersChecked: res.ServersChecked, ServersRevoked: revokedNames})
 	out, err := reg.SystemInvoker().Invoke(ctx, actStateRestored, raw, actions.Options{})
 	if err != nil {
 		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the audit row could not be written:", err)
@@ -266,7 +278,7 @@ func printPeople(ctx context.Context, db *sql.DB, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var people []string
 	for rows.Next() {
 		var name, scope string
@@ -299,22 +311,54 @@ func printRestoreWarning(data string, w io.Writer) {
 	fmt.Fprint(w, "Type restore to continue: ")
 }
 
-// printEnrolled names the enrolled servers of the restored database: one that was
-// revoked after the archive was made is enrolled again, and its agent is accepted as
-// soon as ServerDock starts. The revoke command works while it is stopped.
+// serverLine is a server with when and from where it enrolled.
+func serverLine(name, enrolled, address string) string {
+	var at []string
+	if len(enrolled) >= 10 {
+		at = append(at, "enrolled "+enrolled[:10])
+	}
+	if address != "" {
+		at = append(at, "from "+address)
+	}
+	if len(at) == 0 {
+		return "  " + name
+	}
+	return "  " + name + " (" + strings.Join(at, " ") + ")"
+}
+
+// printCertCheck says what became of the server certificates of the archive. It is said
+// right after the restore: a later step can fail.
+func printCertCheck(res statebackup.Restored, w io.Writer) {
+	lines := func(servers []statebackup.RevokedServer) string {
+		var out []string
+		for _, s := range servers {
+			out = append(out, serverLine(s.Name, s.Enrolled, s.Address))
+		}
+		return strings.Join(out, "\n")
+	}
+	if len(res.Revoked) > 0 {
+		_, _ = fmt.Fprintf(w, "Revoked by this restore:\n%s\nThe database that was replaced did not have the certificate the archive has for them: they were revoked, removed, enrolled again or renewed since. Their old certificates are refused. A machine that is still yours has to be enrolled again (Settings > Servers); its apps keep running meanwhile.\n", lines(res.Revoked))
+	}
+	if len(res.Unchecked) > 0 {
+		_, _ = fmt.Fprintf(w, "Which server certificates are current could not be checked:\n%s\nA server removed, revoked or enrolled again since this archive is accepted with its old certificate.\n", lines(res.Unchecked))
+	}
+}
+
+// printEnrolled names the enrolled servers of the restored database. The revoke command
+// works while ServerDock is stopped.
 func printEnrolled(ctx context.Context, db *sql.DB, data string, w io.Writer) error {
-	rows, err := db.QueryContext(ctx, `SELECT name FROM servers WHERE state = 'enrolled' ORDER BY name`)
+	rows, err := db.QueryContext(ctx, `SELECT name, COALESCE(enrolled_at, ''), COALESCE(enrolled_from, '') FROM servers WHERE state = 'enrolled' ORDER BY name`)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var names []string
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
+		var n, at, from string
+		if err := rows.Scan(&n, &at, &from); err != nil {
 			return err
 		}
-		names = append(names, "  "+n)
+		names = append(names, serverLine(n, at, from))
 	}
 	if err := rows.Err(); err != nil || len(names) == 0 {
 		return err

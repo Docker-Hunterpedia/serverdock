@@ -3,6 +3,7 @@ package statebackup
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -90,5 +91,30 @@ func TestRestoreClosesClaimedTemplateApps(t *testing.T) {
 	}
 	if got != "public:unclaimed,behind:unclaimed,generated:-,ported:unclaimed" {
 		t.Errorf("accounts: %q", got)
+	}
+}
+
+// Plan 0045: previews are thrown away by a restore; one that already ended stays as it was.
+func TestRestoreRemovesOpenPreviews(t *testing.T) {
+	dir, st := liveData(t)
+	addApp(t, st.W, "shop")
+	for i, state := range []string{"active", "waiting", "closed"} {
+		if _, err := st.W.Exec(`INSERT INTO previews(base_project, number, state, fork, head_ref, head_sha, event_at, provider, status_host, status_repo, expires_at, created_at, updated_at, closed_at)
+			VALUES ('shop', ?1, ?2, 0, 'topic', ?3, 'x', 'gitea', 'git.example', 'a/b', 'x', 'x', 'x', CASE ?2 WHEN 'closed' THEN 'x' END)`, i+1, state, strings.Repeat("a", 40)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c, err := create(t, dir, st, testKey(t), time.Now(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	restoreInto(t, dir, filepath.Join(dir, StateDir, c.Name), time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC))
+	var got string
+	if err := reopen(t, dir).R.QueryRow(`SELECT group_concat(state || ':' || ifnull(reason_code, '-')) FROM (SELECT * FROM previews ORDER BY number)`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "removing:restored,removing:restored,closed:-" {
+		t.Errorf("previews: %q", got)
 	}
 }

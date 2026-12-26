@@ -223,6 +223,9 @@ func (c *Checker) Check(ctx context.Context, in Input) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if domains.Private(n.ASCII) { // nothing outside the private network resolves it (plan 0046 G)
+		return Result{}, &domains.NameError{Msg: "private name: not checked from here"}
+	}
 	name := n.ASCII
 	ask := domains.LookupName(name) // what is looked up and probed; results name the domain
 	dl := c.Deadline

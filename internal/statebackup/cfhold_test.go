@@ -75,6 +75,11 @@ func TestARestoreThatStopsAnywhereNeverLeavesARestoredDatabaseWithoutItsHolds(t 
 			if restored := marker == "live"; kept != restored || (spare == "found") != restored {
 				t.Errorf("restored %v: spare volume %s, mark %v", restored, spare, kept)
 			}
+			// Plan 0046: the next start holds the apps of a restored database only.
+			var marked bool
+			if err := after.R.QueryRow(`SELECT EXISTS (SELECT 1 FROM meta WHERE key = ?)`, RestoredAtKey).Scan(&marked); err != nil || marked != (marker == "live") {
+				t.Errorf("restored %v: marked %v (%v)", marker == "live", marked, err)
+			}
 			switch restored := marker == "live"; {
 			case restored != (stop == stepDone || stop == ""):
 				t.Errorf("restored: %v", restored)

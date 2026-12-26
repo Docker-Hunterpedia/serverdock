@@ -32,6 +32,7 @@ type Docker interface {
 	ImageRemove(ctx context.Context, id string) error
 	// ImageUntag removes this build's own name after a load that failed.
 	ImageUntag(ctx context.Context, ref string) error
+	ImageStore(ctx context.Context) (dockerapi.ImageStore, error)
 	ImagePullAuth(ctx context.Context, ref, auth string, onProgress func(dockerapi.PullProgress)) error
 	ExecCreate(ctx context.Context, container string, argv, env []string) (string, error)
 	ExecStart(ctx context.Context, id string, stdout, stderr io.Writer) (int, error)
@@ -43,6 +44,7 @@ type Docker interface {
 	LogsSince(ctx context.Context, id string, tail int, since time.Time, w io.Writer) error
 	VolumeInspect(ctx context.Context, name string) (dockerapi.VolumeInfo, error)
 	VolumeRemove(ctx context.Context, name string) error
+	VolumeListAll(ctx context.Context) (dockerapi.InvList[dockerapi.InvVolume], error)
 }
 
 // Labels of the BuildKit container. It deliberately carries NO serverdock.managed or
@@ -70,9 +72,23 @@ type Config struct {
 	Policy func(ctx context.Context) (p netpolicy.Policy, complete bool, err error)
 	Log    *slog.Logger
 
+	// Unpack is UnpackLayer on the panel, which checks the layers of what it loads. An agent
+	// leaves it nil and never loads a build: its zstd decoder stays out of the slim agent
+	// (ADR 0044).
+	Unpack unpacker
+
+	// InContainer says that ServerDock itself runs in a container.
+	InContainer bool
+
+	// Free reads the free space watched during a load; nil for the real one.
+	Free DiskFree
+
 	// Test hooks.
-	idleStop  time.Duration
-	readyWait time.Duration
+	idleStop   time.Duration
+	readyWait  time.Duration
+	diskEach   time.Duration
+	freeDisk   func(path string) (free, total uint64, err error)
+	freeInodes func(path string) (uint64, bool)
 	// userNSRestricted replaces the kernel sysctl read (tests).
 	userNSRestricted func() bool
 }
@@ -93,6 +109,15 @@ type Builder struct {
 
 // New returns a Builder. It starts nothing.
 func New(cfg Config) *Builder {
+	if cfg.diskEach == 0 {
+		cfg.diskEach = diskEach
+	}
+	if cfg.freeDisk == nil {
+		cfg.freeDisk = diskFree
+	}
+	if cfg.freeInodes == nil {
+		cfg.freeInodes = freeInodes
+	}
 	if cfg.Log == nil {
 		cfg.Log = slog.New(slog.DiscardHandler)
 	}
@@ -135,26 +160,65 @@ func (f *Failure) Error() string { return f.Msg }
 
 // Failure codes.
 const (
-	CodePrecheck   = "precheck"     // the repository host resolves to a refused address, or the check could not run
-	CodeBuilder    = "builder"      // the BuildKit container could not be started
-	CodeBuild      = "build_failed" // buildctl failed (the Dockerfile, the fetch...)
-	CodeOOM        = "build_oom"    // the build ran out of memory under the cap
-	CodeLoad       = "load_failed"  // the image could not be loaded into Docker
-	CodeTimeout    = "timeout"      // the build ran past its time budget
-	CodeCancelled  = "cancelled"
-	CodeTokenLost  = "token_lost" // the git token was lost with the master key
-	CodeSourceGone = "source_gone"
+	CodePrecheck = "precheck"        // the repository host resolves to a refused address, or the check could not run
+	CodeBuilder  = "builder"         // the BuildKit container could not be started
+	CodeBuild    = "build_failed"    // buildctl failed (the Dockerfile, the fetch...)
+	CodeOOM      = "build_oom"       // the build ran out of memory under the cap
+	CodeLoad     = "load_failed"     // the image could not be loaded into Docker
+	CodeTransfer = "transfer_failed" // the image could not be sent to the app's server
+	CodeDiskFull = "disk_full"       // no room for the image on the app's server, or the build filled the disk
+	// CodeBuilderOffline is a builder server that cannot be reached, or was lost in a build.
+	CodeBuilderOffline = "builder_offline"
+	CodeTimeout        = "timeout" // the build ran past its time budget
+	CodeCancelled      = "cancelled"
+	CodeTokenLost      = "token_lost" // the git token was lost with the master key
+	CodeSourceGone     = "source_gone"
 )
 
-// Sweep stops and removes a BuildKit container left by an earlier process (its idle
-// timer died with it, or an older version only stopped it). Called once at start; one
-// inspect when there is none.
-func (b *Builder) Sweep(ctx context.Context) {
-	info, err := b.cfg.Docker.ContainerInspect(ctx, b.name())
-	if err != nil || info.Labels[LabelBuilder] != b.cfg.Instance {
-		return
+// Untag removes a name a build of this server left in Docker, by name and unforced; a name
+// Docker does not have is fine.
+func (b *Builder) Untag(ctx context.Context, ref string) error {
+	err := b.cfg.Docker.ImageUntag(ctx, ref)
+	if errors.Is(err, dockerapi.ErrNotFound) {
+		return nil
 	}
-	if err := b.retire(ctx, info); err != nil {
+	return err
+}
+
+// Sweep stops and removes a BuildKit container left by an earlier process (its idle
+// timer died with it, or an older version only stopped it), and with it an exported
+// source, and removes the cache of a fork's build that was cut off. Called at start and by
+// the daily job; one inspect and one list of volumes when there is nothing. When Docker
+// cannot be asked or the container stays, the next build starts it anew.
+func (b *Builder) Sweep(ctx context.Context) {
+	forks := func() []string {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if b.active > 0 {
+			return nil
+		}
+		sctx, cancel := context.WithTimeout(ctx, sweepBound)
+		defer cancel()
+		info, err := b.cfg.Docker.ContainerInspect(sctx, b.name())
+		switch {
+		case err == nil && info.Labels[LabelBuilder] == b.cfg.Instance:
+			if err = b.retire(sctx, info); err == nil {
+				b.id = ""
+			}
+		case errors.Is(err, dockerapi.ErrNotFound):
+			err = nil
+		}
+		if err != nil {
+			b.leftover = true
+			b.cfg.Log.Warn("the builder an earlier run may have left could not be removed", "err", agent.CleanText(err.Error(), 200))
+		}
+		forks, err := b.staleForksLocked(sctx)
+		if err != nil {
+			b.cfg.Log.Warn(err.Error())
+		}
+		return forks
+	}()
+	if err := b.removeForks(ctx, forks); err != nil {
 		b.cfg.Log.Warn(err.Error())
 	}
 }
@@ -173,7 +237,7 @@ func (b *Builder) retire(ctx context.Context, info dockerapi.ContainerInfo) erro
 		}
 	}
 	if err := b.cfg.Docker.BuilderRemove(ctx, info.ID); err != nil {
-		return errors.New("the stopped BuildKit container could not be removed (the next build reuses it): " + agent.CleanText(err.Error(), 200))
+		return errors.New("the stopped BuildKit container could not be removed: " + agent.CleanText(err.Error(), 200))
 	}
 	return nil
 }
@@ -202,7 +266,14 @@ const endBound = 30 * time.Second
 // gets a new container. left reports that it could not be stopped. fresh starts the
 // container anew beforehand, for an upload, whatever an earlier process left in it.
 func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer, fresh bool) (id string, release func(stopped bool) (left bool), err error) {
-	b.mu.Lock()
+	return b.acquireCache(ctx, set, b.volume(), log, fresh)
+}
+
+// acquireCache is acquire with the cache volume the container must have.
+func (b *Builder) acquireCache(ctx context.Context, set Settings, volume string, log *LogBuffer, fresh bool) (id string, release func(stopped bool) (left bool), err error) {
+	if err := b.lockCtx(ctx); err != nil {
+		return "", nil, err
+	}
 	defer b.mu.Unlock()
 	if b.idle != nil {
 		b.idle.Stop()
@@ -215,7 +286,7 @@ func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer, fre
 		}
 		b.leftover = false
 	}
-	id, err = b.ensureLocked(ctx, set, log)
+	id, err = b.ensureLocked(ctx, set, volume, log)
 	if err != nil {
 		b.armLocked()
 		return "", nil, err
@@ -235,6 +306,20 @@ func (b *Builder) acquire(ctx context.Context, set Settings, log *LogBuffer, fre
 		})
 		return left
 	}, nil
+}
+
+// lockCtx takes b.mu, or gives up when ctx ends: caches are removed under it, which can
+// take minutes, and a build that waits can still be cancelled. It looks again only while
+// it waits.
+func (b *Builder) lockCtx(ctx context.Context) error {
+	for !b.mu.TryLock() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return nil
 }
 
 // endStoppedLocked ends the builder after a stopped build and reports whether nothing of
@@ -324,21 +409,25 @@ func (b *Builder) IdleArmed() bool {
 	return b.idle != nil
 }
 
-func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer) (string, error) {
+func (b *Builder) ensureLocked(ctx context.Context, set Settings, volume string, log *LogBuffer) (string, error) {
 	d := b.cfg.Docker
 	restricted := b.cfg.userNSRestricted()
 	armor := apparmorOpt(restricted)
 	// The AppArmor option is part of the container: a host whose restriction changed
-	// gets a new builder (the cache volume stays).
-	configKey := set.configKey() + ";" + armor
+	// gets a new builder (the cache volume stays). So does another cache.
+	configKey := set.configKey() + ";" + armor + ";" + volume
 	info, err := d.ContainerInspect(ctx, b.name())
 	switch {
 	case err == nil && info.Labels[LabelBuilder] != b.cfg.Instance:
 		return "", &Failure{Code: CodeBuilder, Msg: "a container named " + b.name() + " exists but is not ServerDock's builder; remove it"}
 	case err == nil && (info.Labels[LabelBuilderConfig] != configKey || !imageMatches(ctx, d, info.ImageID)):
-		// Settings or the pinned image changed: recreate (the cache volume stays).
-		log.Line("== builder settings changed: recreating the BuildKit container")
-		if err := d.BuilderRemove(ctx, info.ID); err != nil {
+		// Settings, the cache or the pinned image changed: recreate (the volumes stay).
+		if b.active > 0 {
+			return "", &Failure{Code: CodeBuilder, Msg: "another build is running; try again when it has ended"}
+		}
+		log.Line("== another cache or other settings: recreating the BuildKit container")
+		// A clean stop, also of one that still runs: it costs little when nothing runs.
+		if err := b.retire(ctx, info); err != nil {
 			return "", &Failure{Code: CodeBuilder, Msg: "the old BuildKit container could not be removed: " + agent.CleanText(err.Error(), 200)}
 		}
 	case err == nil && info.State.Running:
@@ -357,7 +446,8 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer
 	if err := d.BuildNetworkEnsure(ctx, b.network(), labels); err != nil {
 		return "", &Failure{Code: CodeBuilder, Msg: "the build network could not be created: " + agent.CleanText(err.Error(), 200)}
 	}
-	if _, err := d.VolumeCreate(ctx, b.volume(), labels); err != nil {
+	b.trimPreviewCaches(ctx, volume)
+	if _, err := d.VolumeCreate(ctx, volume, labels); err != nil {
 		return "", &Failure{Code: CodeBuilder, Msg: "the build cache volume could not be created: " + agent.CleanText(err.Error(), 200)}
 	}
 	if _, err := d.ImageInspect(ctx, BuildKitImage); err != nil {
@@ -380,7 +470,8 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer
 		SecurityOpt: []string{"seccomp=unconfined", armor},
 		// The API form of the CLI's --security-opt systempaths=unconfined.
 		UnmaskSystemPaths: true,
-		VolumeName:        b.volume(), VolumeTarget: cacheTarget,
+		VolumeName:        volume, VolumeTarget: cacheTarget,
+		OomScoreAdj: OOMScoreAdj,
 	})
 	if err != nil {
 		if restricted && strings.Contains(strings.ToLower(err.Error()), "apparmor") {
@@ -388,6 +479,16 @@ func (b *Builder) ensureLocked(ctx context.Context, set Settings, log *LogBuffer
 				" AppArmor profile, and Docker could not use it. Load it with: sudo serverdock upgrade --reinstall (or: sudo apparmor_parser -r " + AppArmorProfilePath + "). Docker said: " + agent.CleanText(err.Error(), 200)}
 		}
 		return "", &Failure{Code: CodeBuilder, Msg: "the BuildKit container could not be created: " + agent.CleanText(err.Error(), 200)}
+	}
+	// `builder off` runs in a process of its own and may have run meanwhile: what was just
+	// made goes again.
+	if _, err := b.settings(ctx); err != nil {
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sweepBound)
+		defer cancel()
+		if rerr := errors.Join(d.BuilderRemove(rctx, id), d.VolumeRemove(rctx, volume)); rerr != nil {
+			b.cfg.Log.Warn("the builder that is off now could not be removed", "err", agent.CleanText(rerr.Error(), 200))
+		}
+		return "", err
 	}
 	log.Line("== starting the BuildKit container")
 	if err := d.ContainerStart(ctx, id); err != nil {
@@ -641,18 +742,63 @@ type CacheError struct {
 
 func (e *CacheError) Error() string { return e.Msg }
 
-// ClearCache empties ServerDock's BuildKit cache (plan 0019 D10): it retires the BuildKit
-// container, then removes the cache volume, never forced and only after the volume's
-// builder label is checked. It is refused while a build runs. removed is false when there
-// was no cache volume (nothing to empty: not an error). A volume that is still in use is
-// a conflict, never reported as success. A build that comes after takes b.mu when this
-// returns and creates the volume again.
+// ClearCache empties ServerDock's BuildKit caches (plan 0019 D10): it retires the BuildKit
+// container, then removes the cache volumes (production's and the previews'), never forced
+// and only after each volume's builder label is checked. It is refused while a build runs.
+// removed is false when there was no cache volume (nothing to empty: not an error). A volume
+// that is still in use is a conflict, never reported as success. A build that comes after
+// takes b.mu when this returns and creates its volume again.
 func (b *Builder) ClearCache(ctx context.Context) (removed bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.active > 0 {
 		return false, ErrBuildActive
 	}
+	if err := b.stopForClearLocked(ctx); err != nil {
+		return false, err
+	}
+	others, lerr := b.cacheVolumes(ctx, b.volume()+"-")
+	// Every cache is tried: one that stays does not keep the others.
+	var failed *CacheError
+	var stayed []string
+	allConflicts := true // only then is it known that what stayed is still there
+	for _, vol := range append([]string{b.volume()}, others...) {
+		did, err := b.removeCacheVolumeLocked(ctx, vol)
+		removed = removed || did
+		var ce *CacheError
+		if errors.As(err, &ce) {
+			stayed = append(stayed, ce.Msg)
+			allConflicts = allConflicts && ce.Conflict
+			if failed == nil {
+				failed = ce
+			}
+		}
+	}
+	if lerr != nil {
+		b.cfg.Log.Warn("clear cache: the volumes could not be listed", "err", agent.CleanText(lerr.Error(), 200))
+		stayed = append(stayed, "Docker could not list the volumes, so the caches of previews were not removed")
+		allConflicts = false
+		if failed == nil {
+			failed = &CacheError{}
+		}
+	}
+	if failed == nil {
+		return removed, nil
+	}
+	msg := strings.Join(stayed, "; ")
+	switch {
+	case removed:
+		msg += ". The other build caches were removed."
+	case allConflicts:
+		msg += ". Nothing was removed."
+	default:
+		msg += "."
+	}
+	return removed, &CacheError{Conflict: failed.Conflict, Msg: agent.CleanText(msg, 480)}
+}
+
+// stopForClearLocked retires the builder before a cache volume is removed.
+func (b *Builder) stopForClearLocked(ctx context.Context) error {
 	if b.idle != nil {
 		b.idle.Stop()
 		b.idle = nil
@@ -665,15 +811,20 @@ func (b *Builder) ClearCache(ctx context.Context) (removed bool, err error) {
 	case ierr == nil && info.Labels[LabelBuilder] == b.cfg.Instance:
 		if rerr := b.retire(ctx, info); rerr != nil {
 			b.cfg.Log.Warn("clear cache: " + rerr.Error())
-			return false, &CacheError{Msg: "the BuildKit container could not be stopped or removed, so the cache was not touched"}
+			return &CacheError{Msg: "the BuildKit container could not be stopped or removed, so the cache was not touched"}
 		}
 	case ierr == nil:
 		// A container with that name that is not ServerDock's builder: left alone.
 	case !errors.Is(ierr, dockerapi.ErrNotFound):
 		b.cfg.Log.Warn("clear cache: the BuildKit container could not be inspected", "err", agent.CleanText(ierr.Error(), 200))
-		return false, &CacheError{Msg: "Docker could not be asked about the BuildKit container, so the cache was not touched"}
+		return &CacheError{Msg: "Docker could not be asked about the BuildKit container, so the cache was not touched"}
 	}
-	vol := b.volume()
+	return nil
+}
+
+// removeCacheVolumeLocked removes one cache volume that carries our label.
+func (b *Builder) removeCacheVolumeLocked(ctx context.Context, vol string) (bool, error) {
+	d := b.cfg.Docker
 	vi, verr := d.VolumeInspect(ctx, vol)
 	switch {
 	case errors.Is(verr, dockerapi.ErrNotFound):
@@ -693,9 +844,33 @@ func (b *Builder) ClearCache(ctx context.Context) (removed bool, err error) {
 	case errors.Is(rerr, dockerapi.ErrNotFound):
 		return false, nil
 	case errors.Is(rerr, dockerapi.ErrConflict):
-		return false, &CacheError{Conflict: true, Msg: "Docker kept the build cache volume: a container still uses it. Nothing was removed."}
+		return false, &CacheError{Conflict: true, Msg: "Docker kept the build cache volume " + vol + ": a container still uses it"}
 	default:
 		b.cfg.Log.Warn("clear cache: the volume could not be removed", "err", agent.CleanText(rerr.Error(), 200))
 		return false, &CacheError{Msg: "Docker could not remove the build cache volume, or did not answer in time: the cache may or may not be gone"}
 	}
+}
+
+// Remove takes away everything this builder made: the container, the caches and the build
+// network (`builder off`). The network goes only when it carries this builder's label.
+func (b *Builder) Remove(ctx context.Context) error {
+	if _, err := b.ClearCache(ctx); err != nil {
+		return err
+	}
+	n, ok := b.cfg.Docker.(interface {
+		NetworkRemoveIf(ctx context.Context, name string, check func(dockerapi.NetworkInfo) error) error
+	})
+	if !ok {
+		return nil
+	}
+	err := n.NetworkRemoveIf(ctx, b.network(), func(i dockerapi.NetworkInfo) error {
+		if i.Labels[LabelBuilder] != b.cfg.Instance {
+			return errors.New("the network is not this builder's")
+		}
+		return nil
+	})
+	if errors.Is(err, dockerapi.ErrNotFound) {
+		return nil
+	}
+	return err
 }

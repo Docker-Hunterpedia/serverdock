@@ -71,6 +71,7 @@ type rsvc struct {
 	activeCommitted bool
 	snap            Snapshot
 	snapOK          bool
+	restoreHold     bool // services.restore_hold (plan 0046)
 }
 
 // pass is one resync: the list as it was seen and the services' rows.
@@ -157,14 +158,14 @@ func (rc *Reconciler) collect(ctx context.Context, only int64) ([]*rcItem, error
 
 func (rc *Reconciler) loadServices(ctx context.Context, only int64) (map[int64]*rsvc, error) {
 	q := `SELECT s.id, COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, ''), ` + liveGrace + `,
-		COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, '')
+		COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, ''), s.restore_hold
 		FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 		WHERE p.server_name IS NULL` // this server's services only (plan 0031 D6): a remote service is settled by its server's sync
 	args := []any{}
 	if rc.cfg.Server != "" {
 		// The reconciler of a remote server's sync reads that server's services only.
 		q = `SELECT s.id, COALESCE(s.active_deploy_id, 0), COALESCE(s.needs_attention, ''), ` + liveGrace + `,
-			COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, '')
+			COALESCE(d.ip, ''), COALESCE(d.status, ''), COALESCE(d.committed_at IS NOT NULL, 0), COALESCE(d.snapshot_json, ''), s.restore_hold
 			FROM services s JOIN projects p ON p.id = s.project_id LEFT JOIN deploys d ON d.id = s.active_deploy_id
 			WHERE p.server_name = ?`
 		args = append(args, rc.cfg.Server)
@@ -182,7 +183,7 @@ func (rc *Reconciler) loadServices(ctx context.Context, only int64) (map[int64]*
 	for rs.Next() {
 		var s rsvc
 		var raw string
-		if err := rs.Scan(&s.id, &s.active, &s.attention, &s.graceS, &s.activeIP, &s.activeStatus, &s.activeCommitted, &raw); err != nil {
+		if err := rs.Scan(&s.id, &s.active, &s.attention, &s.graceS, &s.activeIP, &s.activeStatus, &s.activeCommitted, &raw, &s.restoreHold); err != nil {
 			return nil, err
 		}
 		s.exists = true
@@ -739,6 +740,18 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 	if len(running()) > 0 {
 		p.rc.cfg.Routes.State().ClearUnknown(sv.id)
 	}
+	if sv.restoreHold {
+		// Plan 0046: the live version runs, so the restored database is right about this app.
+		// Stopped, it stays so: a move may have stopped it after the archive was made.
+		if !up() {
+			return
+		}
+		if err := endRestoreHold(p.ctx, p.rc.cfg.DB.W, sv.id); err != nil {
+			p.rc.cfg.Log.Warn("the hold of a restored app could not be ended; it is tried again", "service", sv.id, "err", err.Error())
+			return
+		}
+		sv.restoreHold = false
+	}
 	if !down { // nothing to start, so no action and no audit row
 		switch {
 		case flagged && all():
@@ -746,6 +759,10 @@ func (p *pass) startStopped(sv *rsvc, mine []*rcItem) {
 		case !up() && sv.attention == AttentionVersionsKept:
 			p.setAttention(sv, AttentionPreviousDown)
 		}
+		return
+	}
+	if err := mayRun(p.ctx, p.rc.cfg.DB.R, p.rc.cfg.Hooks, sv.id, 0, nil); err != nil {
+		p.rc.cfg.Log.Debug("a stopped app is not started", "service", sv.id, "why", refusal(err))
 		return
 	}
 	// A failed start may still have started some (one that cannot does not stop the others),

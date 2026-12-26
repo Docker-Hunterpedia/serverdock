@@ -36,7 +36,7 @@ func realBuilder(t *testing.T, set Settings) (*Builder, *dockerapi.Client) {
 	c := dockerapi.New(sock)
 	t.Cleanup(c.Close)
 	inst := "itest" + strings.Repeat("0", 27)
-	b := New(Config{Docker: c, Instance: inst,
+	b := New(Config{Docker: c, Instance: inst, Free: oneGBKept, Unpack: UnpackLayer,
 		Settings: func(context.Context) (Settings, error) { return set, nil },
 		Policy:   func(context.Context) (netpolicy.Policy, bool, error) { return netpolicy.Policy{}, true, nil },
 		idleStop: 3 * time.Second})

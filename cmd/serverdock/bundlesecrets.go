@@ -20,6 +20,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 // bundleDecoder turns one opened value into the texts to look for. An error never holds a value.
@@ -60,6 +61,12 @@ func bundleDecoders() map[string]bundleDecoder {
 		// The text of a serverdock.toml: it should hold no secret, and nothing says it does not.
 		"service_config_files.body": configFileSecrets,
 		"compose_stacks.applied":    stackSecrets,
+		// Plan 0045.
+		"preview_settings.env":         previewEnvSecrets,
+		"preview_settings.hook_secret": text,
+		"previews.compose_file":        composeFileSecrets,
+		"image_hooks.secret":           text,
+		"internal_ca.issuer_key":       pem, // plan 0046
 		"meta.value": func(pt []byte) ([]string, error) { // the state archives' MAC key
 			return []string{base64.StdEncoding.EncodeToString(pt), base64.RawURLEncoding.EncodeToString(pt), hex.EncodeToString(pt)}, nil
 		},
@@ -126,6 +133,48 @@ func configFileSecrets(pt []byte) ([]string, error) {
 		return nil, errors.New("a sealed serverdock.toml was not understood")
 	}
 	return append(redact.FileLines(string(pt)), stringsIn(doc)...), nil
+}
+
+// previewEnvSecrets are the secret values of the preview variables, by service.
+func previewEnvSecrets(pt []byte) ([]string, error) {
+	var doc map[string][]struct {
+		Value  string `json:"value"`
+		Secret bool   `json:"secret"`
+	}
+	if json.Unmarshal(pt, &doc) != nil {
+		return nil, errors.New("a sealed preview variable document was not understood")
+	}
+	var out []string
+	for _, vars := range doc {
+		for _, v := range vars {
+			if v.Secret && v.Value != "" {
+				out = append(out, v.Value)
+			}
+		}
+	}
+	return out, nil
+}
+
+// composeFileSecrets are the lines and every string of a Compose file as read from a
+// repository. A file that is not YAML is still looked for line by line.
+func composeFileSecrets(pt []byte) ([]string, error) {
+	out := redact.FileLines(string(pt))
+	// The nodes, not the decoded document: an alias stays an alias, so a file that repeats a
+	// long text a million times costs what its own bytes cost.
+	var doc yaml.Node
+	if yaml.Unmarshal(pt, &doc) == nil {
+		var walk func(n *yaml.Node)
+		walk = func(n *yaml.Node) {
+			if n.Kind == yaml.ScalarNode {
+				out = append(out, redact.FileLines(n.Value)...)
+			}
+			for _, c := range n.Content {
+				walk(c)
+			}
+		}
+		walk(&doc)
+	}
+	return out, nil
 }
 
 // stringsIn are the texts to look for in every string of a decoded document.

@@ -218,6 +218,11 @@ test.describe('Compose stack', () => {
 		await expect(page.getByRole('heading', { name: 'Ports that are not opened' })).toBeVisible();
 		await expect(page.getByText('services.web.labels')).toBeVisible();
 		await expect(page.getByLabel('Web port of shop/web')).toHaveValue('80');
+		// What the file changes, before compose.deploy.
+		await page.getByText('What changes in the Compose file', { exact: true }).click();
+		await expect(page.getByTestId('compose-diff')).toContainText('web: changed.');
+		await expect(page.getByTestId('compose-diff')).toContainText('Command');
+		await expect(page.getByTestId('compose-diff')).toContainText('Variable MODE');
 		await expectNoAxeViolations(page, 'compose, changes and a conflict');
 		await noHorizontalScroll(page);
 

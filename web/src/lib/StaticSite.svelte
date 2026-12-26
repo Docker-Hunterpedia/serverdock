@@ -15,7 +15,7 @@
 </script>
 
 <Card landmark={false} subpage id="c-site" title="Static site" testid="card-site">
-	<p>{#if svc.state === 'published' && live}Published: version #{live.number}, live since {absolute(live.finished_at || live.created_at)}.{:else if svc.state === 'not_deployed'}Nothing is published yet.{:else if svc.state === 'missing'}The files of the live version are gone.{:else}Whether the files are served is not known. Use Refresh to ask again.{/if}</p>
+	<p>{#if svc.state === 'published' && live}Published: version #{live.number}, live since {absolute(live.finished_at || live.created_at)}.{:else if svc.state === 'not_deployed'}Nothing is published yet.{:else if svc.state === 'missing'}The files of the live version are gone.{:else if svc.state === 'moved'}This app was moved to another server, so nothing is published here.{:else}Whether the files are served is not known. Use Refresh to ask again.{/if}</p>
 	<dl class="kv">
 		<dt>Folder</dt>
 		<dd><code>{site.dir}</code> {site.dir.startsWith('/') ? 'of the image' : 'of the repository'}</dd>

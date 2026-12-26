@@ -26,7 +26,8 @@ func TestEveryRuleOfFilesSetIsOneAnAdoptionRuns(t *testing.T) {
 		"Validate": {"Errorf", "Errorf", "Errorf", "New", "ValidateFileSet", "parseFileMode", "splitRef"},
 	}
 	ignore := []string{"WriteTx", "len", "insertFileVersion", "pruneFileVersions", "point", "filesFail", "Scan", "QueryRowContext", "ExecContext",
-		"stamp", "int", "Equal", "Is", "Now", "configFiles", "make", "Errorf", "shownPath", "New", "Err"}
+		"stamp", "int", "Equal", "Is", "Now", "configFiles", "make", "Errorf", "shownPath", "New", "Err",
+		"savedText"} // the words of the answer (a preview has its own); it refuses nothing
 	seen := 0
 	for _, decl := range f.Decls {
 		fn, ok := decl.(*ast.FuncDecl)

@@ -23,6 +23,7 @@ type fakeApps struct {
 	clear   error
 	left    []string
 	stopped map[int64]bool // services whose new app does not run
+	started bool           // Clear finds a new container that had started
 }
 
 func (f *fakeApps) QueueStep(_ context.Context, _ actions.Actor, _ int64, service, image, digest string) (int64, error) {
@@ -43,7 +44,12 @@ func (f *fakeApps) QueueStep(_ context.Context, _ actions.Actor, _ int64, servic
 	return res.LastInsertId()
 }
 
-func (f *fakeApps) Clear(_ context.Context, services []int64, _ func(string, string, error)) ([]string, error) {
+func (f *fakeApps) Clear(_ context.Context, services []int64, _ func(string, string, error), ran func() error) ([]string, error) {
+	if f.started {
+		if err := ran(); err != nil {
+			return nil, err
+		}
+	}
 	f.g.w.calls = append(f.g.w.calls, "clear")
 	f.calls = append(f.calls, fmt.Sprintf("clear %d", len(services)))
 	return f.left, f.clear
@@ -231,6 +237,23 @@ func TestAdoptReturnRules(t *testing.T) {
 	}
 	if g.count("adoption_containers WHERE gone = 1") != 1 {
 		t.Error("the gone one is not noted")
+	}
+}
+
+// A new container that had started keeps the volumes, also without a deploy row that says so
+// (lost in a power cut), and also when the way back is run again and the container is gone.
+func TestAdoptReturnKeepsVolumesOfAStartedContainer(t *testing.T) {
+	g, j := returned(t)
+	g.apps.started = true
+	for range 2 {
+		if err := g.run.Run(context.Background(), j); err != nil {
+			t.Fatal(err)
+		}
+		g.apps.started = false
+		g.exec(`UPDATE adoptions SET state = 'returning'`)
+	}
+	if slices.ContainsFunc(g.w.calls, func(c string) bool { return strings.HasPrefix(c, "remove ") }) {
+		t.Errorf("%q", g.w.calls)
 	}
 }
 

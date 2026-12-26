@@ -281,10 +281,12 @@ func isLayerStatus(s string) bool {
 // values are never returned; ReservedLabelKeys lists the label keys that start
 // with "serverdock." so the policy can refuse a spoofing image.
 type ImageInfo struct {
-	ID           string
-	RepoDigests  []string // at most maxImageList, each cleaned and capped
-	ExposedPorts []string // "8080/tcp", sorted, same bounds
-	Volumes      []string // sorted, same bounds
+	ID string
+	// OS and Architecture are Docker's words for what the image runs on (cleaned).
+	OS, Architecture string
+	RepoDigests      []string // at most maxImageList, each cleaned and capped
+	ExposedPorts     []string // "8080/tcp", sorted, same bounds
+	Volumes          []string // sorted, same bounds
 	// VolumesAltered is true when Volumes is not exactly what the image declares (the list or
 	// an entry was cut or cleaned).
 	VolumesAltered    bool
@@ -297,6 +299,9 @@ type ImageInfo struct {
 	// at most 64 bytes), for the auto-update major-version check (plan 0021 D10). No
 	// other label value is returned.
 	Version string
+	// Railpack: the image was built by Railpack, whose entrypoint is a shell that takes one
+	// string (plan 0045): a command for it has to replace the entrypoint.
+	Railpack bool
 	// Engines is the version an image of a database engine says it carries, by engine: the
 	// variable or label the official image sets (engineEnv), cleaned, at most 32 bytes (plan
 	// 0042, D). Nothing else of the image's environment is returned.
@@ -327,13 +332,16 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 		return ImageInfo{}, err
 	}
 	var r struct {
-		ID          string
-		RepoDigests []string
-		Config      *struct {
+		ID           string
+		RepoDigests  []string
+		Os           string
+		Architecture string
+		Config       *struct {
 			ExposedPorts map[string]json.RawMessage
 			Volumes      map[string]json.RawMessage
 			Labels       map[string]json.RawMessage
 			Env          []string
+			Entrypoint   []string
 		}
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
@@ -342,7 +350,7 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 	if !isImageID(r.ID) {
 		return ImageInfo{}, errors.New("dockerapi: image inspect: bad image id")
 	}
-	info := ImageInfo{ID: r.ID, RepoDigests: capList(r.RepoDigests)}
+	info := ImageInfo{ID: r.ID, RepoDigests: capList(r.RepoDigests), OS: agent.CleanText(r.Os, 32), Architecture: agent.CleanText(r.Architecture, 32)}
 	if r.Config != nil {
 		info.ExposedPorts = capList(sortedKeys(r.Config.ExposedPorts))
 		volumes := sortedKeys(r.Config.Volumes)
@@ -377,6 +385,8 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 		if len(engines) > 0 {
 			info.Engines = engines
 		}
+		info.Railpack = slices.Equal(r.Config.Entrypoint, []string{"/bin/bash", "-c"}) &&
+			slices.ContainsFunc(r.Config.Env, func(e string) bool { return strings.HasPrefix(e, "RAILPACK_") })
 		info.HasReservedLabel = len(reserved) > 0
 		info.ReservedLabelKeys = capList(reserved)
 	}

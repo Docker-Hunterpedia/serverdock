@@ -16,6 +16,8 @@
 
 	type Props = {
 		service: string;
+		/** A preview's volume is not backed up. */
+		preview?: boolean;
 		/** The enrolled server the app runs on, '' for this server. */
 		server?: string;
 		v: Volume;
@@ -26,7 +28,7 @@
 		say: (s: string) => void;
 		fail: (e: unknown) => Promise<void>;
 	};
-	let { service, server = '', v, targets, hasTarget, busy, act: run, say, fail }: Props = $props();
+	let { service, preview = false, server = '', v, targets, hasTarget, busy, act: run, say, fail }: Props = $props();
 	const stopSays = $derived(server ? `${STOP_SAYS} From ${server} it passes through ServerDock: that can be long.` : STOP_SAYS);
 	/** An action of this volume: the notes of an earlier one no longer belong to what is shown. */
 	const act: Props['act'] = (why, label, work) => {
@@ -234,13 +236,19 @@
 		{v.schedule ? `Schedule ${v.schedule} (${v.timezone || 'UTC'}), ${MODE_WORDS[v.mode ?? ''] ?? 'mode not set'}, keeping ${v.keep}.` : 'No schedule.'}{v.next_run ? ` Next: ${absolute(v.next_run)}.` : ''}
 	</p>
 
-	<div class="actions">
-		<button type="button" onclick={() => backUp('stop')} aria-disabled={busy || !hasTarget ? 'true' : undefined}>Back up now, stopping the app<span class="sr"> ({v.name})</span></button>
-		{#if !v.database}<button type="button" onclick={() => backUp('live')} aria-disabled={busy || !hasTarget ? 'true' : undefined}>Back up now, keeping it running<span class="sr"> ({v.name})</span></button>{/if}
-		<button type="button" aria-expanded={panel === 'schedule'} onclick={() => show('schedule')}>Schedule<span class="sr"> of {v.name}</span></button>
-		<button type="button" aria-expanded={panel === 'copies'} onclick={() => show('copies')}>Copies<span class="sr"> of {v.name}</span></button>
-	</div>
-	{#if !v.database}<p class="hint">Keeping it running: {LIVE_SAYS}</p>{/if}
+	{#if preview}
+		<p class="hint">A preview is not backed up.</p>
+	{:else}
+		<div class="actions">
+			<button type="button" onclick={() => backUp('stop')} aria-disabled={busy || !hasTarget ? 'true' : undefined}>Back up now, stopping the app<span class="sr"> ({v.name})</span></button>
+			{#if !v.database}<button type="button" onclick={() => backUp('live')} aria-disabled={busy || !hasTarget ? 'true' : undefined}>Back up now, keeping it running<span class="sr"> ({v.name})</span></button>{/if}
+			<button type="button" aria-expanded={panel === 'schedule'} onclick={() => show('schedule')}>Schedule<span class="sr"> of {v.name}</span></button>
+			<button type="button" aria-expanded={panel === 'copies'} onclick={() => show('copies')}>Copies<span class="sr"> of {v.name}</span></button>
+		</div>
+		{#if !v.database}<p class="hint">Keeping it running: {LIVE_SAYS}</p>{/if}
+
+		
+	{/if}
 
 	{#if panel === 'schedule'}
 		<form onsubmit={saveSchedule} novalidate>

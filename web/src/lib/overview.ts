@@ -256,7 +256,9 @@ export function factsOf(i: FactInput): Fact[] {
 	const list = i.services ?? [];
 	const running = list.filter((s) => s.state === 'running').length;
 	// A static site runs nothing: it is counted as published, not as running or stopped.
-	const apps = list.filter((s) => s.state !== 'published').length;
+	// A moved app does not run here by design (plan 0046).
+	const apps = list.filter((s) => s.state !== 'published' && s.state !== 'moved').length;
+	const published = list.filter((s) => s.state === 'published').length;
 	const others = new Map<string, number>();
 	for (const s of list) {
 		if (s.state === 'running') continue;
@@ -264,7 +266,7 @@ export function factsOf(i: FactInput): Fact[] {
 		const word = several && several.word !== 'Stopped' ? 'partly running' : stateInfo(s.state).word.toLowerCase();
 		others.set(word, (others.get(word) ?? 0) + 1);
 	}
-	out.push({ key: 'services', label: 'Services', href: '/services', text: apps ? `${running} of ${apps} running` : list.length ? `${list.length} published` : 'None yet', sub: [[...others].map(([w, n]) => `${n} ${w}`).join(', ')].filter(Boolean) });
+	out.push({ key: 'services', label: 'Services', href: '/services', text: apps ? `${running} of ${apps} running` : published ? `${published} published` : list.length ? `${list.length} moved` : 'None yet', sub: [[...others].map(([w, n]) => `${n} ${w}`).join(', ')].filter(Boolean) });
 
 	if (!i.databases) out.push(unknown('databases', 'Databases', '/databases'));
 	else {
@@ -377,7 +379,7 @@ export function activityLine(it: ActivityItem, i: number, domains: Domain[] | un
 		}
 	}
 	if (ref && it.kind !== 'service_deleted' && (it.kind === 'deploy' || it.kind.startsWith('service_') || /^(environment|resources|volumes|source|processes|public_port)_changed$/.test(it.kind) || it.kind.startsWith('port_'))) subjectHref = servicePath(ref);
-	if (it.kind.startsWith('domain_') || it.kind === 'certificate_uploaded' || it.kind === 'certificate_event') {
+	if (it.kind.startsWith('domain_') || it.kind === 'certificate_uploaded' || it.kind === 'certificate_event' || it.kind === 'internal_ca_used') {
 		const d = it.kind === 'domain_removed' ? undefined : domains?.find((x) => x.name === it.subject);
 		if (d) subjectHref = domainPath(d.service, d.name);
 	}

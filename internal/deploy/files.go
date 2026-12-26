@@ -457,7 +457,7 @@ func (d *svcDeps) filesSet(ctx context.Context, c actions.Call, in FilesSetIn) (
 		if err := point(id); err != nil {
 			return err
 		}
-		out.Version, out.Notice = version, "Saved. Deploy to apply."
+		out.Version, out.Notice = version, savedText(ctx, tx, st.id, "Saved. Deploy to apply.")
 		return pruneFileVersions(ctx, tx, st.id, id)
 	})
 	if err != nil {
@@ -586,7 +586,7 @@ func pruneFileVersions(ctx context.Context, tx *sql.Tx, service, current int64) 
 		AND id NOT IN (
 			SELECT CAST(json_extract(d.snapshot_json, '$.file_version_id') AS INTEGER) FROM deploys d
 			WHERE d.service_id = ?1 AND json_extract(d.snapshot_json, '$.file_version_id') IS NOT NULL
-			AND (d.status IN ('queued', 'running') OR d.id = (SELECT active_deploy_id FROM services WHERE id = ?1)))`,
+			AND (d.status IN ('queued', 'running') OR d.id = (SELECT active_deploy_id FROM services WHERE id = ?1) OR d.id = `+keptVersion("?1")+`))`,
 		service, current, KeepFileVersions)
 	return err
 }

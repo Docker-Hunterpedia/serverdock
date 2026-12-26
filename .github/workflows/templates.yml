@@ -1,6 +1,6 @@
 # Plan 0044, E: the templates of the catalog with their real images, with docker compose and
 # through ServerDock. A pull request runs on amd64; every night and each release branch on
-# arm64 too.
+# arm64 too. The build and preview tests run on arm64 beside them (plan 0045, G2).
 name: templates
 
 on:
@@ -68,3 +68,125 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/serverdock" ./cmd/serverdock
       - name: install, claim and update each template
         run: python3 -I .github/scripts/templates-serverdock.py "$RUNNER_TEMP/serverdock-older" "$RUNNER_TEMP/serverdock"
+
+  # Plan 0045, G2: the build and preview tests on arm64 (ci.yml runs them on amd64). Not for pull
+  # requests. The steps that set up the registries and Pebble are those of ci.yml's integration jobs.
+  builds-arm64:
+    name: builds and previews (arm64)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 75
+    env:
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
+      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: start a local registry on 127.0.0.1:5000
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && exit 0
+            sleep 1
+          done
+          echo "registry did not start"; docker logs sd-registry; exit 1
+      - name: build and push the test app image
+        run: |
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: load the BuildKit AppArmor profile (what serverdock install does on Ubuntu 23.10 and later)
+        # The runners restrict unprivileged user namespaces; rootless BuildKit needs this profile (ADR 0021).
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo install -m 0644 internal/build/apparmor/serverdock-buildkit /etc/apparmor.d/serverdock-buildkit
+            sudo apparmor_parser -r /etc/apparmor.d/serverdock-buildkit
+          fi
+      - name: go test -race -tags integration, internal/build, checked to have run
+        run: |
+          set -euo pipefail
+          # Some of the package's tests skip without their own setup, so the whole run is not checked; the named ones are, alone.
+          go test -race -tags integration -count=1 -timeout 20m ./internal/build
+          go test -race -tags integration,testhooks -count=1 -timeout 15m -v -run '^TestReal(BuildsOfTwoAppsShareNothing|UploadsNeverShareTheirFiles|UploadsShareNoCacheWithGitBuilds|CancelledGitBuildStops|PreviewCachesAndSource|PreviewBuildsOnlyItsRefsCommit)$' ./internal/build 2>&1 | grep -v '^{' | tee build.log
+          .github/scripts/pass-check.sh build.log TestRealBuildsOfTwoAppsShareNothing TestRealUploadsNeverShareTheirFiles TestRealUploadsShareNoCacheWithGitBuilds TestRealCancelledGitBuildStops TestRealPreviewCachesAndSource TestRealPreviewBuildsOnlyItsRefsCommit
+      - name: start a TLS registry on the Docker bridge for the remote-agent tests
+        if: ${{ !cancelled() }}
+        # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
+        # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
+        # for Docker, and nothing from the key directory is printed or uploaded (plan 0036 D10).
+        run: |
+          set -euo pipefail
+          gw=$(docker network inspect bridge --format '{{ (index .IPAM.Config 0).Gateway }}')
+          d=$(mktemp -d "$RUNNER_TEMP/m10b-ca.XXXXXX")
+          chmod 0700 "$d"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/ca.key" -out "$d/ca.crt" -days 2 -subj "/CN=m10b test CA" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -keyout "$d/reg.key" -out "$d/reg.csr" -subj "/CN=m10b test registry" >/dev/null 2>&1
+          printf 'subjectAltName=IP:%s\nbasicConstraints=CA:FALSE\n' "$gw" >"$d/ext.cnf"
+          openssl x509 -req -in "$d/reg.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -out "$d/reg.crt" -days 2 -extfile "$d/ext.cnf" >/dev/null 2>&1
+          rm -f "$d/ca.key"
+          sudo install -D -m 0644 "$d/ca.crt" "/etc/docker/certs.d/$gw:5443/ca.crt"
+          docker run -d --name sd-registry-tls -p "$gw:5443:5000" -v "$d:/certs:ro" \
+            -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/reg.crt -e REGISTRY_HTTP_TLS_KEY=/certs/reg.key "$REGISTRY_IMAGE" >/dev/null
+          for i in $(seq 1 30); do
+            curl -fsS --cacert "$d/ca.crt" "https://$gw:5443/v2/" >/dev/null 2>&1 && break
+            [ "$i" = 30 ] && { echo "the TLS registry did not start"; docker logs sd-registry-tls; exit 1; }
+            sleep 1
+          done
+          docker tag "$SD_TEST_APP_IMAGE" "$gw:5443/sd-testapp:1"
+          docker push "$gw:5443/sd-testapp:1" >/dev/null
+          echo "SD_TEST_REMOTE_APP_IMAGE=$gw:5443/sd-testapp:1" >>"$GITHUB_ENV"
+      - name: Pebble for the remote-agent tests (the pinned images; certificates and binaries taken out of them)
+        if: ${{ !cancelled() }}
+        run: |
+          docker pull "$PEBBLE_IMAGE"
+          docker pull "$CHALLTESTSRV_IMAGE"
+          certs="$RUNNER_TEMP/pebble-certs"; bins="$RUNNER_TEMP/pebble-bin"
+          mkdir -p "$certs" "$bins"
+          id=$(docker create "$PEBBLE_IMAGE")
+          docker cp "$id:/test/certs/localhost/cert.pem" "$certs/cert.pem"
+          docker cp "$id:/test/certs/localhost/key.pem" "$certs/key.pem"
+          docker cp "$id:/test/certs/pebble.minica.pem" "$certs/pebble.minica.pem"
+          docker cp "$id:/app" "$bins/pebble"
+          docker rm "$id"
+          id=$(docker create "$CHALLTESTSRV_IMAGE")
+          docker cp "$id:/app" "$bins/challtestsrv"
+          docker rm "$id"
+          echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
+          echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
+          echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
+      - name: a preview of a branch from its event to its removal, checked to have run (plan 0045)
+        if: ${{ !cancelled() }}
+        # Pebble (above) issues the previews' certificates; the second run uses the remote-agent rig.
+        run: |
+          set -euo pipefail
+          SD_PEBBLE_REQUIRED=1 PEBBLE_VA_NOSLEEP=1 PEBBLE_WFE_NONCEREJECT=0 \
+            go test -race -tags integration -count=1 -timeout 25m -v -run '^TestPreview(OfABranch|OnAnEnrolledServer)$' ./cmd/serverdock 2>&1 | grep -v '^{' | tee preview.log
+          .github/scripts/pass-check.sh preview.log TestPreviewOfABranch TestPreviewOnAnEnrolledServer
+      - name: pull the pinned images
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          while read -r image digest; do
+            docker pull -q "${image%:*}@$digest"
+            docker tag "${image%:*}@$digest" "$image"
+          done <<'IMAGES'
+          postgres:17.6-alpine sha256:ef257d85f76e48da1c64832459b59fcaba1a4dac97bf5d7450c77753542eee94
+          mysql:8.4.6 sha256:869218921e61d6c3c89820955d63cca42971f0e3e6c1e2792247bbd944ebc6e9
+          redis:7.4.5-alpine sha256:bb186d083732f669da90be8b0f975a37812b15e913465bb14d845db72a4e3e08
+          mongo:8.0.40 sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+          postgres:18.7-alpine sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+          mysql:9.7 sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
+          mysql:9.7.4 sha256:5f4a2cb7e07ec00c119d129fea05b4f6013017ff1967eec9754c33dbb076be96
+          redis:8.8.6-alpine sha256:4b830f6ad71812b89ad3b7763b41db50258020b466deed3be33cfd60b40a0180
+          IMAGES
+      - name: a preview's copy of data, with the real databases
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          go test -race -tags integration -count=1 -timeout 20m -v -run '^TestIntegrationPreview(Database|Redis|Mongo)Copy$' ./cmd/serverdock 2>&1 | grep -v '^\s*{' | tee copy.log
+          .github/scripts/pass-check.sh copy.log TestIntegrationPreviewDatabaseCopy TestIntegrationPreviewRedisCopy TestIntegrationPreviewMongoCopy

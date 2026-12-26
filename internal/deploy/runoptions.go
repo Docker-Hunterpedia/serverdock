@@ -211,7 +211,7 @@ func (d *svcDeps) setRunOptions(ctx context.Context, c actions.Call, in SetRunOp
 	if err != nil {
 		return ServiceChangeOut{}, err
 	}
-	return ServiceChangeOut{Service: so, Applied: true, Notice: "Saved. Deploy to apply."}, nil
+	return ServiceChangeOut{Service: so, Applied: true, Notice: savedText(ctx, d.DB.R, id, "Saved. Deploy to apply.")}, nil
 }
 
 // needsRunCap: a deploy of s asks for something only an agent with run/1 does.

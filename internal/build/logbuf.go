@@ -34,6 +34,10 @@ const (
 // LogBuffer is an io.Writer that keeps the redacted tail of a build's output. It is
 // safe for one writer and any number of readers.
 type LogBuffer struct {
+	// Tap, set before the first write, is given each line as it is kept (a builder sends
+	// them on to the panel). It is called with the buffer locked.
+	Tap func(line string)
+
 	rd *bundle.Redactor
 	// keep is how many bytes of a long unterminated line stay buffered when it is cut,
 	// so a secret straddling the cut is still matched whole (its longest encoded form).
@@ -142,6 +146,14 @@ func (b *LogBuffer) AddSecrets(secrets []string) (kept bool) {
 	return !b.withheld
 }
 
+// Withheld reports that the build's own output is not kept (a secret cannot be blanked), so
+// nothing another machine says of the build may be kept either.
+func (b *LogBuffer) Withheld() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.withheld
+}
+
 // Write implements io.Writer. It never fails.
 func (b *LogBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
@@ -218,6 +230,9 @@ func (b *LogBuffer) addLocked(line string) {
 		b.truncated = true
 	}
 	if line != "" {
+		if b.Tap != nil {
+			b.Tap(line)
+		}
 		b.lines = append(b.lines, line)
 		if len(b.lines) > 20 {
 			b.lines = b.lines[len(b.lines)-20:]

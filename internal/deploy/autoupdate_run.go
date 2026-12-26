@@ -358,6 +358,11 @@ func (h *Housekeeping) attempt(ctx context.Context, p *autoupdate.Policy) (a Aut
 	if err := h.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running')`, jobs.LockKey(svc.id)).Scan(&busy); err != nil || busy > 0 {
 		return skipped(detailManual)
 	}
+	// An app that may not run is not backed up for an update that cannot be queued: a stopped
+	// database's backup fails loudly. The queueing transaction asks again.
+	if err := mayRunUnattended(ctx, h.DB.R, h.Hooks, svc.id, 0); err != nil {
+		return skipped(refusal(err))
+	}
 	// D9 step 5: the base must be unchanged.
 	if svc.activeDeploy != p.CandidateBaseDeploy || (p.CandidateBaseDigest != "" && svc.activeDigest != p.CandidateBaseDigest) {
 		return skipped(detailBaseMoved)
@@ -573,7 +578,10 @@ func (h *Housekeeping) queueAutoUpdateDeploy(ctx context.Context, p *autoupdate.
 	out, err := h.Queue.EnqueueAutoUpdateDeploy(ctx, jobs.NewAutoUpdateDeploy{
 		ServiceID: cur.id, Snapshot: raw, Settings: snap.Settings(),
 		InTx: func(ctx context.Context, tx *sql.Tx) error {
-			if err := queueCheck(ctx, tx, h.Hooks, cur.id, snap); err != nil {
+			if err := mayRunUnattended(ctx, tx, h.Hooks, cur.id, 0); err != nil {
+				return err
+			}
+			if err := queueCheck(ctx, tx, h.Hooks, cur.id, snap, actions.Actor{}); err != nil {
 				return err
 			}
 			if _, err := checkFrozen(ctx, tx, cur.id, f, true); err != nil {
@@ -655,14 +663,52 @@ func (h *Housekeeping) settingsMatchLive(ctx context.Context, next Snapshot, svc
 	if err != nil {
 		return fmt.Errorf("%w: the live deploy's settings could not be read", errAutoUpdateSkip)
 	}
-	for _, s := range []*Snapshot{&live, &next} {
-		s.V, s.ImageRef, s.ImageID, s.RepoDigest, s.Commit, s.PinDigest, s.FromRef = 0, "", "", "", "", "", ""
-		s.MajorOK = false // a template's update must not stop automatic updates for good
-	}
-	a, _ := json.Marshal(live)
-	b, _ := json.Marshal(next)
-	if !bytes.Equal(a, b) {
+	if !sameSettings(live, next) {
 		return fmt.Errorf("%w: %s", errAutoUpdateSkip, detailSettings)
 	}
 	return nil
+}
+
+// sameSettings says whether two snapshots differ in nothing but the image and in what a move
+// sets on a deploy by itself (its own id, and no commands).
+func sameSettings(a, b Snapshot) bool {
+	for _, s := range []*Snapshot{&a, &b} {
+		s.V, s.ImageRef, s.ImageID, s.RepoDigest, s.Commit, s.PinDigest, s.FromRef = 0, "", "", "", "", "", ""
+		s.MajorOK = false         // a template's update must not stop automatic updates for good
+		s.Move, s.Switch = 0, nil // Switch: the volume was switched by that deploy
+		s.withoutCommands()
+	}
+	x, _ := json.Marshal(a)
+	y, _ := json.Marshal(b)
+	return bytes.Equal(x, y)
+}
+
+// notDeployed says whether the service has saved settings that its live version does not run
+// with. An app without a live version has none.
+func notDeployed(ctx context.Context, d *svcDeps, q moveQuerier, r svcRow) (bool, error) {
+	var raw string
+	err := q.QueryRowContext(ctx, `SELECT d.snapshot_json FROM services s JOIN deploys d ON d.id = s.active_deploy_id WHERE s.id = ?`, r.id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	live, err := ParseSnapshot(raw)
+	if err != nil {
+		return false, err
+	}
+	f, err := loadFrozen(ctx, q, r.id)
+	if err != nil {
+		return false, err
+	}
+	want := d.snapshotOf(r, r.imageRef, f)
+	if live.ConfigFileID != 0 {
+		// The version's serverdock.toml is laid over the settings, as a redeploy does it.
+		want.ImageID, want.ConfigFileID = live.ImageID, live.ConfigFileID
+		if err := d.again(ctx, r, &want, f, false); err != nil {
+			return false, err
+		}
+	}
+	return !sameSettings(live, want), nil
 }

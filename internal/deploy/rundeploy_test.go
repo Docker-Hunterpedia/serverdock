@@ -90,6 +90,9 @@ type fakeOps struct {
 	startErrFn    func(id string) error // an error for a start of this container id
 	imagesGone    atomic.Bool           // the local image store has no image (inspect by id says not found)
 	imageLabels   []string              // reserved label keys the image reports
+	arch          string                // the processor the image reports
+	archs         map[string]string     // by reference, where it differs
+	railpack      atomic.Bool           // the image says Railpack built it
 	netMissing    atomic.Bool           // the app network is "pruned": create and network_inspect say so
 	labelsSeen    []map[string]string
 	specs         []dockerapi.CreateSpec // every create the runner sent
@@ -108,6 +111,7 @@ type fakeOps struct {
 	volInUse     map[string]bool
 	volEnsureFn  func(name string) error
 	gone         map[string]bool // volumes that do not exist
+	newFails     map[string]bool // volumes whose name is taken
 	dbOpen       bool            // the database takes any password
 	dbChecked    []agentops.DBCheckArgs
 	dbErr        error
@@ -188,7 +192,12 @@ func (f *fakeOps) ImagePullAuth(ctx context.Context, ref, auth string, allowPriv
 		return f.pullFn(ctx, ref, on)
 	}
 	on(agentops.PullProgress{Layers: 2, LayersDone: 2, Bytes: 100, BytesTotal: 100, Status: "done"})
-	return agentops.PullResult{ImageID: testImageID, RepoDigest: "x@sha256:" + strings.Repeat("b", 64)}, nil
+	// As the agent does: a digest of the repository that was pulled.
+	repo := "x"
+	if r, err := policy.ParseRef(ref); err == nil {
+		repo = r.Repository()
+	}
+	return agentops.PullResult{ImageID: testImageID, RepoDigest: repo + "@sha256:" + strings.Repeat("b", 64)}, nil
 }
 
 func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agentops.ImageInfo, error) {
@@ -200,7 +209,7 @@ func (f *fakeOps) ImageInspect(ctx context.Context, ref string, byID bool) (agen
 	if f.noEngines {
 		engines = nil
 	}
-	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: engines, Version: cmp.Or(f.version, f.imageVersions[ref])}, nil
+	return agentops.ImageInfo{ID: testImageID, ExposedPorts: []string{"8080/tcp"}, ReservedLabelKeys: f.imageLabels, Engines: engines, Arch: cmp.Or(f.archs[ref], f.arch), Railpack: f.railpack.Load(), Version: cmp.Or(f.version, f.imageVersions[ref])}, nil
 }
 
 func (f *fakeOps) ContainerCreate(ctx context.Context, name string, spec dockerapi.CreateSpec, ip, _ string) (agentops.CreateResult, error) {
@@ -462,6 +471,15 @@ func (f *fakeOps) VolumeMustExist(ctx context.Context, name string, _ int64) err
 		return &agent.OpError{Code: agent.CodeNotFound, Msg: "the volume does not exist"}
 	}
 	return nil
+}
+
+// VolumeCreateNew is volume_ensure with must_be_new (a move's volume).
+func (f *fakeOps) VolumeCreateNew(ctx context.Context, name string, _ int64) error {
+	f.rec(ctx, "volume_create_new", name)
+	if f.newFails[name] {
+		return &agent.OpError{Code: agent.CodeConflict, Msg: "the volume already exists"}
+	}
+	return dead(ctx)
 }
 
 // VolumeEnsure is volume_ensure: the volume comes into being (owned by service) unless a hook says no.

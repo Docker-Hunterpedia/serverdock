@@ -48,12 +48,15 @@ type RunnerConfig struct {
 	Policy   policy.Options
 
 	// Tunables (zero means the default; tests shorten them).
-	Now                  func() time.Time
-	HealthInterval       time.Duration // 1 s between health checks
-	OOMEventWait         time.Duration // how long a restart waits for its oom event: 3 s
-	StallTimeout         time.Duration // the pull's stall limit (0: the agent's 120 s)
-	PreSwitchBound       time.Duration // pull + check + start: 10 min
-	Watchdog             time.Duration // overrides jobs.timeout_s (tests only)
+	Now            func() time.Time
+	HealthInterval time.Duration // 1 s between health checks
+	OOMEventWait   time.Duration // how long a restart waits for its oom event: 3 s
+	StallTimeout   time.Duration // the pull's stall limit (0: the agent's 120 s)
+	PreSwitchBound time.Duration // pull + check + start: 10 min
+	Watchdog       time.Duration // overrides jobs.timeout_s (tests only)
+	ServerWait     time.Duration // how long a move waits for its servers: DefaultSyncWait
+	// HoldNewTasks is Cron.HoldNew: a move holds before it waits for what runs. Nil: no hold.
+	HoldNewTasks         func(service int64) (release func())
 	CleanupBound         time.Duration // candidate removal and the end-of-deploy writes: 30 s
 	ShutdownCleanupBound time.Duration // the same at shutdown: 5 s
 
@@ -129,6 +132,8 @@ type RunnerConfig struct {
 	// update is reported to, and a hook that queues the next one when an update ends.
 	AutoUpdate      *autoupdate.Hub
 	AfterAutoUpdate func(ctx context.Context)
+	// Preview are the steps of preview work that the runner does not do itself (plan 0045).
+	Preview *PreviewHooks
 	// Servers gives a job on an enrolled server its bundle (plan 0031 D6 item 2): its ops
 	// bound to one session, routes, allocator, networks and credential gate. Nil: every job
 	// runs on this server.
@@ -383,6 +388,15 @@ type RunDeployOut struct {
 // Run is the jobs.RunFunc. The action it invokes is registered by
 // RegisterJobActions; its policy is the queuing actor's, now.
 func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
+	if j.Actor.Kind == string(actions.KindSystem) {
+		if isPreviewJob(j) {
+			return r.runSystemPreview(ctx, j)
+		}
+		if moveCleanupOf(j) != 0 {
+			return r.runSystemCleanup(ctx, j)
+		}
+		return r.runSystemDeploy(ctx, j)
+	}
 	var action string
 	switch j.Kind {
 	case jobs.KindDeploy:
@@ -395,9 +409,6 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 		action = "jobs.run_service_delete"
 	default:
 		return fmt.Errorf("deploy: jobs of kind %q are not supported", j.Kind)
-	}
-	if j.Actor.Kind == string(actions.KindSystem) {
-		return r.runSystemDeploy(ctx, j)
 	}
 	in, _ := json.Marshal(RunDeployIn{Job: j.ID})
 	var deleteService int64
@@ -477,6 +488,30 @@ func RegisterJobActions(reg *actions.Registry, r *Runner) {
 		Target: func(in RunDeployIn) string { return fmt.Sprintf("job:%d", in.Job) },
 		Execute: func(ctx context.Context, c actions.Call, in RunDeployIn) (RunDeployOut, error) {
 			return r.runAutoUpdate(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunPreviewIn, RunPreviewOut]{
+		Name: "jobs.run_preview_step", Summary: "Run a queued step of a preview (only the job runner can invoke this, as the system). The preview, the commit and the person who switched previews on are checked again first.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: PreviewRunReason,
+		Target: func(in RunPreviewIn) string { return fmt.Sprintf("job:%d", in.Job) },
+		Execute: func(ctx context.Context, c actions.Call, in RunPreviewIn) (RunPreviewOut, error) {
+			return r.runPreviewStep(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunDeleteIn, RunDeleteOut]{
+		Name: "previews.remove_closed", Summary: "Delete a service of a preview that is being removed, with its volumes (only the job runner can invoke this, as the system). Only a project made for that pull request is touched.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: PreviewRunReason,
+		Target: func(in RunDeleteIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in RunDeleteIn) (RunDeleteOut, error) {
+			return r.removeClosed(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunDeleteIn, RunDeleteOut]{
+		Name: "jobs.run_move_cleanup", Summary: "Delete the new app that a failed move left behind, with the volumes that move made (only the job runner can invoke this, as the system).",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: MoveCleanupReason,
+		Target: func(in RunDeleteIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in RunDeleteIn) (RunDeleteOut, error) {
+			return r.moveCleanup(ctx, c, in.Job)
 		},
 	})
 	// The data deploy of plan 0042 has an action of its own: it is not one a member or a

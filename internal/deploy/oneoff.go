@@ -94,7 +94,7 @@ type CommandRunsOut struct {
 // oneOffJob is a one-off as the engine sees it. Its key is minus its task's id, so it never
 // meets a scheduled job's.
 func oneOffJob(id, service int64, command []string, timeout time.Duration) cronJob {
-	return cronJob{id: -id, service: service, name: "one-off command", command: command, timeout: timeout}
+	return cronJob{id: -id, service: service, name: "one-off command", command: command, timeout: timeout, byHand: true}
 }
 
 // startOneOff runs the command of an open row; false when nothing may start now.
@@ -280,6 +280,9 @@ func (d *svcDeps) runCommand(ctx context.Context, c actions.Call, in RunCommandI
 			return err
 		}
 		if err := refuseStatic(ctx, tx, r.id); err != nil {
+			return err
+		}
+		if err := mayRun(ctx, tx, d.Hooks, r.id, 0, &c.Actor); err != nil {
 			return err
 		}
 		if err := jobs.RefuseSwitching(ctx, tx, r.id); errors.Is(err, jobs.ErrDataSwitching) {

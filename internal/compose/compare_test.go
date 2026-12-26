@@ -59,7 +59,9 @@ func TestEveryServiceFieldIsCompared(t *testing.T) {
 	// only suggested.
 	// NotPasted, Needed and Written say what an unpasted env_file leaves open; the variables
 	// themselves are in Env.
-	skip := map[string]bool{"NotPasted": true, "Needed": true, "Written": true, "Unset": true, "Name": true, "DependsOn": true, "Ports": true}
+	// AsWritten, Build and EnvFiles are of the view of what a file changes (diff.go): no apply
+	// takes a setting from them.
+	skip := map[string]bool{"AsWritten": true, "WrittenHash": true, "OpenNames": true, "Build": true, "EnvFiles": true, "NotPasted": true, "Needed": true, "Written": true, "Unset": true, "Name": true, "DependsOn": true, "Ports": true}
 	base := Service{StopGraceS: -1}
 	typ := reflect.TypeOf(base)
 	for i := range typ.NumField() {

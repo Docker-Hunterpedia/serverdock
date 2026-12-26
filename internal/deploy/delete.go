@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,6 +52,11 @@ type deletePayload struct {
 	Service       int64  `json:"service"`
 	Target        string `json:"target"`
 	DeleteVolumes bool   `json:"delete_volumes,omitempty"`
+	// The step of a preview's job (jobs.PreviewStep; the strict decoder reads no embedded struct).
+	Preview int64  `json:"preview,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	// Move is the failed move of a system clean-up (jobs.CheckMoveCleanup).
+	Move int64 `json:"move,omitempty"`
 }
 
 // ConfirmAgainMessage is why a delete job fails when its fresh-2FA window passed
@@ -120,7 +126,7 @@ type ServiceDeleteIn struct {
 	// DeleteVolumes also removes the service's named volumes (the detached ones too) and
 	// their data. It is asked for each delete and never remembered: a "delete again" after
 	// a refusal asks again. A volume that a container still uses is kept.
-	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept). A volume still in use by a container is kept. Bind mounts are never deleted"`
+	DeleteVolumes bool `json:"delete_volumes,omitempty" doc:"also delete the service's named volumes, detached ones included, and their data (default false: they are kept; a preview's service has its volumes deleted whatever this says). A volume still in use by a container is kept. Bind mounts are never deleted"`
 	// Forget removes the service's rows of a REVOKED server without touching that server: its
 	// containers and volumes there are left as they are. Refused in any other state.
 	Forget bool `json:"forget,omitempty" doc:"for a service on a revoked server only: remove it from ServerDock without touching the server (its containers and volumes there stay)"`
@@ -158,7 +164,13 @@ func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDel
 	if err := d.DB.R.QueryRowContext(ctx, stopGraceSQL, r.id).Scan(&grace); err != nil {
 		return DeleteOut{}, err
 	}
-	n := jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: grace, DeleteVolumes: in.DeleteVolumes}
+	// A preview's volumes always go with their service: they can hold a copy of data, and
+	// nothing would name them once the service is gone.
+	preview, err := previewService(ctx, d.DB.R, r.id)
+	if err != nil {
+		return DeleteOut{}, err
+	}
+	n := jobs.NewDelete{ServiceID: r.id, Target: target, Actor: jobs.ActorOf(c.Actor), StopGraceS: grace, DeleteVolumes: in.DeleteVolumes || preview}
 	n.InTx = func(ctx context.Context, tx *sql.Tx) error {
 		if inTx != nil {
 			if err := inTx(ctx, tx, r.id); err != nil {
@@ -185,6 +197,18 @@ func (d *svcDeps) queueDelete(ctx context.Context, c actions.Call, in ServiceDel
 		return DeleteOut{}, err
 	}
 	return DeleteOut{Service: target, Job: out.JobID, Status: jobs.StateQueued, Cancelled: len(out.Cancelled), Flagged: len(out.CancelRunning)}, nil
+}
+
+// auditDelete records that a preview's volumes go, though the request did not ask.
+func (d *svcDeps) auditDelete(in ServiceDeleteIn) map[string]any {
+	r, err := d.load(context.Background(), d.DB.R, in.Service)
+	if err != nil {
+		return nil
+	}
+	if preview, err := previewService(context.Background(), d.DB.R, r.id); err != nil || !preview {
+		return nil
+	}
+	return map[string]any{"preview_volumes_deleted": true}
 }
 
 // deletingError is the refusal of a second delete; it keeps the reason apart for
@@ -266,6 +290,9 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 			rr, release := r.pick(ctx, srv)
 			defer release()
 			out, err := rr.runDelete(rr.leaseCtx(ctx), c, jobID)
+			if err == nil {
+				rr.removeGoneBuilt(ctx, p.Service)
+			}
 			// The service's rows are gone after a delete: nothing is left to settle.
 			return out, err
 		}
@@ -291,6 +318,18 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 		return out, context.Cause(ctx)
 	}
 	defer unlock()
+	// A preview's delete asks its three facts again after the wait for the lock, before
+	// anything of the service is touched (plan 0045).
+	if step, ok := ctx.Value(previewDeleteKey{}).(jobs.PreviewStep); ok {
+		if err := jobs.CheckPreviewStep(ctx, r.cfg.DB.R, jobs.KindServiceDelete, p.Service, step); err != nil {
+			return out, err
+		}
+	}
+	if move, ok := ctx.Value(cleanupKey{}).(int64); ok {
+		if err := jobs.CheckMoveCleanup(ctx, r.cfg.DB.R, p.Service, move); err != nil {
+			return out, err
+		}
+	}
 	// One last look at a cancel (a session revoke, a supersede-like flag) before anything
 	// is touched: a cancelled delete that has not started changes nothing. From here on
 	// the delete runs to its end on a context cut off from the job's: every step has its
@@ -409,11 +448,23 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	// 1b. The named volumes, AFTER the containers (a volume is not in use once its
 	// container is gone) and BEFORE the rows (a failure leaves the rows, so the delete
 	// can be run again). Under the service's lock like every volume operation.
+	// A volume does not come back: a preview's three facts are read once more right here.
+	if step, ok := ctx.Value(previewDeleteKey{}).(jobs.PreviewStep); ok && exists {
+		if err := jobs.CheckPreviewStep(ctx, r.cfg.DB.R, jobs.KindServiceDelete, p.Service, step); err != nil {
+			return fail(agent.CleanText(err.Error(), 160))
+		}
+	}
 	if exists {
 		notes, ferr := r.deleteVolumes(ctx, p.Service, p.DeleteVolumes)
 		out.Volumes = notes
 		if ferr != nil {
 			return fail(ferr.Error())
+		}
+		// A preview does not leave data behind: the delete fails and is tried again.
+		if preview, err := previewService(ctx, r.cfg.DB.R, p.Service); err != nil {
+			return fail("the service could not be read")
+		} else if preview && slices.ContainsFunc(notes, func(n string) bool { return strings.HasSuffix(n, volumeInUse) }) {
+			return fail("a volume of the preview is in use by another container, so its data is still there")
 		}
 	}
 
@@ -421,6 +472,15 @@ func (r *Runner) runDelete(ctx context.Context, c actions.Call, jobID int64) (Ru
 	if err := removeLogs(r.cfg.LogRoot, p.Service); err != nil {
 		r.cfg.Log.Warn("the deploy logs of a deleted service could not be removed", "service", p.Service, "err", err.Error())
 		return fail("the deploy logs could not be removed: " + agent.CleanText(err.Error(), 160))
+	}
+
+	if h := r.cfg.Preview; exists && h != nil && h.BeforeRemove != nil {
+		hctx, hcancel := step(RemoveBound)
+		err := h.BeforeRemove(hctx, p.Service)
+		hcancel()
+		if err != nil {
+			return fail("the service's built images could not be removed: " + agent.CleanText(err.Error(), 160))
+		}
 	}
 
 	// 3. The rows, as the mutate of ApplyRoutes: the route entry goes with them. Not a
@@ -557,6 +617,14 @@ func (r *Runner) removeFirst(ctx context.Context, held, service int64) error {
 	if err := removeLogs(r.cfg.LogRoot, service); err != nil {
 		return errors.New("its deploy logs could not be removed")
 	}
+	if h := r.cfg.Preview; h != nil && h.BeforeRemove != nil {
+		hctx, hcancel := step(RemoveBound)
+		err := h.BeforeRemove(hctx, service)
+		hcancel()
+		if err != nil {
+			return errors.New("its built images could not be removed")
+		}
+	}
 	dctx, dcancel := step(SwitchBound + ApplyBound)
 	defer dcancel()
 	err = r.cfg.Routes.DeleteRoutes(dctx, service, func() error {
@@ -589,7 +657,15 @@ func (r *Runner) deleteRows(ctx context.Context, service int64) (projectGone boo
 			}
 			return err
 		}
+		if step, ok := ctx.Value(previewDeleteKey{}).(jobs.PreviewStep); ok {
+			if err := jobs.CheckPreviewStep(ctx, tx, jobs.KindServiceDelete, service, step); err != nil {
+				return err
+			}
+		}
 		if err := dropKeptRecords(ctx, tx, service); err != nil {
+			return err
+		}
+		if err := noteBuiltGone(ctx, tx, service, time.Now()); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, service); err != nil {
@@ -677,18 +753,37 @@ func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) 
 	}
 	defer rows.Close()
 	var names []string
+	var shorts []string
 	for rows.Next() {
 		var short, part string
 		if err := rows.Scan(&short, &part); err != nil {
 			return nil, errors.New("the service's volumes could not be read")
 		}
 		names = append(names, volumeName(r.cfg.Instance, service, short, part))
+		shorts = append(shorts, short)
 	}
 	if rows.Err() != nil || rows.Close() != nil {
 		return nil, errors.New("the service's volumes could not be read")
 	}
-	cancel()
 	var notes []string
+	// What a failed move left behind gives up only the volumes that move made (plan 0046):
+	// one of the same name that was there before is another app's data.
+	made, left, err := madeByMove(qctx, r.cfg.DB.R, service)
+	if err != nil {
+		return nil, errors.New("the service's volumes could not be read")
+	}
+	if left {
+		var own []string
+		for i, name := range names {
+			if made[shorts[i]] {
+				own = append(own, name)
+			} else {
+				notes = append(notes, "volume "+name+" not touched: the move has no record of making it (when the answer was lost it may be an empty one of its own)")
+			}
+		}
+		names = own
+	}
+	cancel()
 	for _, name := range names {
 		if !remove {
 			notes = append(notes, "volume "+name+" kept: delete_volumes off")
@@ -702,6 +797,14 @@ func (r *Runner) deleteVolumes(ctx context.Context, service int64, remove bool) 
 		notes = append(notes, note)
 	}
 	return notes, nil
+}
+
+const volumeInUse = " kept: in use by another container"
+
+// previewService reports whether the service is in a preview's project.
+func previewService(ctx context.Context, q rowQuerier, service int64) (yes bool, err error) {
+	err = q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM previews v JOIN services s ON s.project_id = v.project_id WHERE s.id = ?)`, service).Scan(&yes)
+	return yes, err
 }
 
 func (r *Runner) removeVolume(ctx context.Context, service int64, name string) (string, error) {
@@ -719,7 +822,7 @@ func (r *Runner) removeVolume(ctx context.Context, service int64, name string) (
 			}
 			return "volume " + name + " removed", nil // the first answer was a timeout: it is gone now
 		case agentops.IsCode(err, agent.CodeConflict):
-			return "volume " + name + " kept: in use by another container", nil
+			return "volume " + name + volumeInUse, nil
 		case agentops.IsCode(err, agent.CodeRefusedUnowned):
 			return "volume " + name + " kept: not ServerDock's (no ServerDock labels, another driver, options or owner)", nil
 		case isDockerTrouble(err):
@@ -840,6 +943,9 @@ func (d *svcDeps) forget(ctx context.Context, r svcRow, target string, gate erro
 			}
 		}
 		if err := dropKeptRecords(ctx, tx, r.id); err != nil {
+			return err
+		}
+		if err := noteBuiltGone(ctx, tx, r.id, time.Now()); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, r.id); err != nil {
@@ -963,4 +1069,28 @@ func (r *Runner) stopAndRemove(step func(time.Duration) (context.Context, contex
 		return "removed", err
 	}
 	return "", nil
+}
+
+// madeByMove says whether service is the new app a failed move left behind (not one that a
+// restore ended: that one is a person's to judge), and if so which of its volumes the move
+// made.
+func madeByMove(ctx context.Context, db *sql.DB, service int64) (made map[string]bool, left bool, err error) {
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE mode IN ('move', 'copy') AND to_service_id = ? AND state = 'failed'
+		AND reason_code IS NOT 'restored')`, service).Scan(&left); err != nil || !left {
+		return nil, left, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT volume FROM spare_volumes WHERE service_id = ? AND reason = 'move' AND state = 'ready'`, service)
+	if err != nil {
+		return nil, true, err
+	}
+	defer rows.Close()
+	made = map[string]bool{}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, true, err
+		}
+		made[v] = true
+	}
+	return made, true, rows.Err()
 }

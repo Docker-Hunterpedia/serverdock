@@ -22,15 +22,26 @@ import (
 )
 
 // serveRepo serves a repository holding files on addr's host and returns its URL.
-func serveRepo(t *testing.T, host string, files map[string][]byte) string {
+// after, if given, is called with the bare repository that is served.
+func serveRepo(t *testing.T, host string, files map[string][]byte, after ...func(bare string)) string {
 	t.Helper()
+	var err error
 	root := t.TempDir()
 	work := filepath.Join(root, "work")
 	if err := os.Mkdir(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(work, name), body, 0o755); err != nil {
+		file := filepath.Join(work, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if to, ok := strings.CutPrefix(string(body), "-> "); ok {
+			err = os.Symlink(to, file)
+		} else {
+			err = os.WriteFile(file, body, 0o755)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -40,6 +51,9 @@ func serveRepo(t *testing.T, host string, files map[string][]byte) string {
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
+	}
+	for _, f := range after {
+		f(filepath.Join(root, "repo.git"))
 	}
 	execPath, err := exec.Command("git", "--exec-path").Output()
 	if err != nil {

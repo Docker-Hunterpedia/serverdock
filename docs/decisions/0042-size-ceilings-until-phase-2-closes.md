@@ -17,11 +17,12 @@ Together that ends near 25.6 MB, which is above the ceiling of ADR 0039. It is w
 
 **Decision.**
 
-1. The panel's JavaScript ceiling follows the measurement: with each merged block it is set to the measured total plus at most 5 KB, and never above **620 KB**. It is 519 KB now. Each track has its own line and its own limit in `web/scripts/size-check.mjs`.
+1. The panel's JavaScript ceiling follows the measurement: with each merged block it is set to the measured total plus at most 5 KB, and never above **620 KB**. It is 519 KB now. Each track has its own line and its own limit in `web/scripts/size-check.mjs`. With the screens of plan 0045 ("Build in GitHub Actions", the previews page and its settings, loaded with their routes) it is 540 KB, and with what a Compose file changes (the previews and the Compose page) 543.5 KB (2026-12-25). With the builder servers screens of 45-C4 in the same build it is 549.5 KB (measured 544.9 KB). With the Docker page of a connected server, the own-authority certificate and the lines for a restored or moved app (46-C, 46-F) it is 572.5 KB (measured 567.7 KB, 2026-12-26), and with the internal certificate authority (46-G) 581 KB (measured 576.3 KB).
 2. The first load keeps its own limit. A screen's code loads with that screen.
 3. The binary ceiling stays at **25.5 MB** until a merged block needs more. It may then be raised once, to at most **26.5 MB**, with the measured number added here.
-4. The slim agent's ceiling (4.25 MB) and the idle RAM and CPU budgets do not change.
-5. When Phase 2 closes, both ceilings are set again: the measured size plus at most 0.5 MB for the binary and 5 KB for the JavaScript.
+4. The slim agent's ceiling is raised once, from 4,250,000 to **4,450,000 bytes** gzip -9. Measured with plan 0045's builder on the slim agent (`builder on/off` and `build_run`): 4,345,910 bytes; the ceiling is that plus 100 KB. The reason: an enrolled server that is a builder runs the same BuildKit driver, checks and log redaction as the panel, and a second, smaller implementation of them would be a second thing to keep safe. No zstd decoder is linked (ADR 0044; a test holds it). The idle RAM and CPU budgets do not change.
+   The CSS ceiling is raised from 32.6 to **34.5 KB** gzip in total (2026-12-25): with Block 3 merged it measured 33.0 KB; what grew are the styles of the adoption, preview, builder and Compose-change screens, which load with their routes.
+5. When Phase 2 closes, the ceilings are set again: the measured size plus at most 0.5 MB for the binary and 5 KB for the JavaScript. The slim agent's ceiling is reset then too, to its measured size plus at most 100 KB.
 
 **Consequences.**
 

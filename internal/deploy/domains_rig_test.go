@@ -347,7 +347,7 @@ func newDomRigCfg(t *testing.T, mod func(*DomainConfig)) *domRig {
 		t.Fatal(err)
 	}
 	g.chk = &switchableCheck{}
-	RegisterServiceActions(g.reg, ServiceDeps{DB: st, Routes: g.routes, DomainStore: g.ds, Now: g.clock, Log: log, Check: g.chk,
+	RegisterServiceActions(g.reg, ServiceDeps{DB: st, Box: box, Routes: g.routes, DomainStore: g.ds, Now: g.clock, Log: log, Check: g.chk,
 		ResolveAlert: func(k string) { g.resMu.Lock(); g.resolved = append(g.resolved, k); g.resMu.Unlock() }})
 	g.svc = addServiceTo(t, st, ensureProject(t, st), "web")
 	g.svc2 = addServiceTo(t, st, ensureProject(t, st), "api")

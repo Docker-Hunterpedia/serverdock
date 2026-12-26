@@ -65,6 +65,11 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			if has {
 				t.Errorf("the local agent has a %s handler", sp.Name)
 			}
+		case sp.Name == agent.OpSiteCertRequest || sp.Name == agent.OpSiteCertInstall:
+			// In the protocol for plan 0046; track D serves them.
+			if has {
+				t.Errorf("%s has a handler before its track", sp.Name)
+			}
 		case sp.Name == agent.OpDNS01Next || sp.Name == agent.OpTunnelApply || sp.Name == agent.OpTunnelStatus:
 			// Only with the DNS-01 queue or the tunnel runner that answers them (plan 0041).
 			if has {
@@ -72,6 +77,11 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			}
 		case sp.Name != agent.OpVolumeOut && sp.Name != agent.OpVolumeIn && slices.Contains(dataOps, sp.Name):
 			// Served by volumecopy.go and internal/localops (plan 0042), not by Handlers yet.
+			if has {
+				t.Errorf("%s has a handler before its track", sp.Name)
+			}
+		case sp.Name == agent.OpBuildRun || sp.Name == agent.OpImageIn || sp.Name == agent.OpBuiltImagesRemove:
+			// In the protocol for plan 0045; track 45-C serves them.
 			if has {
 				t.Errorf("%s has a handler before its track", sp.Name)
 			}
@@ -706,11 +716,13 @@ func TestImageInspectIsBoundedAndNeverReturnsLabelValues(t *testing.T) {
 		"ExposedPorts": map[string]any{"8080/tcp": map[string]any{}},
 		"Volumes":      map[string]any{"/data": map[string]any{}},
 		"Labels":       map[string]any{"serverdock.managed": "secret-value", "serverdock.a": "1", "com.example": "x"},
+		"Entrypoint":   []string{"/bin/bash", "-c"},
+		"Env":          []string{"RAILPACK_PACKAGES=node"},
 	}})
 	r.fd.images["x:1"] = string(b)
 	info, err := r.cl.ImageInspect(ctx5(t), "x:1", false)
 	if err != nil || info.ID != imgID || len(info.RepoDigests) != 8 || len(info.ReservedLabelKeys) != 2 ||
-		len(info.ExposedPorts) != 1 || len(info.Volumes) != 1 {
+		len(info.ExposedPorts) != 1 || len(info.Volumes) != 1 || !info.Railpack {
 		t.Fatalf("%+v %v", info, err)
 	}
 	r.fd.images[imgID] = string(b)

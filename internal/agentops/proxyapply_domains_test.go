@@ -110,6 +110,10 @@ func TestProxyApplyRefusesBraces(t *testing.T) {
 	if len(f.want) != 0 {
 		t.Fatalf("%d refused lists reached the proxy", len(f.want))
 	}
+	// A private name is taken with its uploaded certificate (plan 0046 G), never to be automated.
+	if _, err := rg.cl.ProxyApplyArgs(ctx5(t), ApplyArgs{Domains: []DomainSpec{{Host: "nas.lan", Page: PageNotRunning}}, Uploaded: []string{"nas.lan"}}); err != nil {
+		t.Errorf("a private name with a certificate: %v", err)
+	}
 }
 
 func TestProxyApplyDomainRules(t *testing.T) {
@@ -143,6 +147,10 @@ func TestProxyApplyDomainRules(t *testing.T) {
 	}
 	if len(f.want) != 0 {
 		t.Fatalf("%d refused lists reached the proxy", len(f.want))
+	}
+	// A private name is taken with its uploaded certificate (plan 0046 G), never to be automated.
+	if _, err := rg.cl.ProxyApplyArgs(ctx5(t), ApplyArgs{Domains: []DomainSpec{{Host: "nas.lan", Page: PageNotRunning}}, Uploaded: []string{"nas.lan"}}); err != nil {
+		t.Errorf("a private name with a certificate: %v", err)
 	}
 	// The agent's error text never leaves: a refusal from the applier is a fixed sentence.
 	f.err = errors.Join(proxy.ErrBadDesired, errors.New("/secret/path"))
