@@ -262,12 +262,15 @@ export function setStepUpFallback(fn: AskStepUp | undefined) {
  * `why` and `verb` name what the code is for, on a page whose handler takes them.
  */
 export async function withStepUp<T>(fn: () => Promise<T>, why?: string, verb?: string): Promise<T> {
+	// No code is asked for on a page that was left while the request ran.
+	const here = () => location.pathname + new URLSearchParams(location.search).get('project');
+	const at = here();
 	try {
 		return await fn();
 	} catch (e) {
 		const ask = askStepUp ?? askFallback;
 		if (!(e instanceof ApiError) || !e.needsStepUp || !ask) throw e;
-		if (!(await ask(why, verb))) throw new Cancelled();
+		if (here() !== at || !(await ask(why, verb))) throw new Cancelled();
 		return fn();
 	}
 }

@@ -19137,6 +19137,8 @@ export interface components {
             job_id: number;
         };
         TemplatesClaimedInput: {
+            /** @description the app's address you were shown when you confirmed (templates.status); when it has another now, nothing is changed (409 address_changed) */
+            address?: string;
             project: string;
         };
         TemplatesClaimedOutput: {

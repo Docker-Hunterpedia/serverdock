@@ -11,6 +11,7 @@
 	import RecoveryCodes from '../../../../../lib/RecoveryCodes.svelte';
 	import { ApiError, runAction, withStepUp, type Enrollment } from '../../../../../lib/api';
 	import { copyText } from '../../../../../lib/copy';
+	import { holdWhile } from '../../../../../lib/leave';
 	import type { SecView } from '../../../../../lib/secview.svelte';
 
 	const view = getContext<SecView>('sec');
@@ -141,6 +142,11 @@
 	// ---- recovery codes -------------------------------------------------------------------
 	let codesDlg: Dialog | undefined = $state();
 	let newCodes: string[] = $state([]);
+	let making = false;
+	holdWhile(
+		() => making,
+		() => (view.status = 'Wait for the new recovery codes: they are shown once.')
+	);
 	async function regenerate() {
 		view.begin();
 		const left = info?.recovery_codes_left ?? 0;
@@ -150,13 +156,16 @@
 			confirm: 'Make new codes'
 		});
 		if (!ok) return;
+		making = true;
 		try {
 			const r = await withStepUp(() => runAction<{ codes: string[] }>('auth.recovery_regenerate'));
+			making = false;
 			newCodes = r.codes;
 			if (view.info) view.info.recovery_codes_left = r.codes.length;
 			clearDlg();
 			codesDlg?.open();
 		} catch (e) {
+			making = false;
 			await view.handle(e);
 		}
 	}

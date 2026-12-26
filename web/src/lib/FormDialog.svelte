@@ -39,6 +39,7 @@
 	// keeps the dialog open with the typed text. `{ note }` keeps it open too, for what is not a fault of the field (a
 	// code that was not entered): it is said, and the field is not marked.
 	import Field from './Field.svelte';
+	import { closeOnLeave } from './leave';
 	import { currentOpener, trackOpener } from './opener';
 	import { onMount, tick } from 'svelte';
 
@@ -57,6 +58,7 @@
 	const uid = Math.random().toString(36).slice(2, 8);
 	let opener: HTMLElement | null = null;
 	onMount(trackOpener);
+	closeOnLeave(() => close());
 	let checked = $state(false);
 	let option = $state(false);
 	let resolve: ((r: { ok: boolean; value: string; checked: boolean; option: boolean }) => void) | undefined;

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"slices"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -102,7 +103,7 @@ func (d Deps) settle(ctx context.Context, project, template, mark string) (strin
 // lookFirst is why an app in maintenance cannot be claimed (security, after a state restore).
 const lookFirst = "so nobody can have looked at its account: put a site login on it, end maintenance and check first"
 
-func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (ClaimedOut, error) {
+func (d Deps) claimed(ctx context.Context, c actions.Call, in ClaimIn) (ClaimedOut, error) {
 	out := ClaimedOut{Project: in.Project, Account: "claimed", Changed: []string{}}
 	id, account, err := d.installed(ctx, in.Project)
 	if err != nil {
@@ -155,6 +156,17 @@ func (d Deps) claimed(ctx context.Context, c actions.Call, in ProjectIn) (Claime
 		return out, actions.Conflict("%s/%s has never run, so no account can have been made: deploy it first", in.Project, t.Web.Service)
 	case !addressed:
 		return out, actions.Conflict("%s/%s has no address, so no account can have been made: add a domain first", in.Project, t.Web.Service)
+	}
+	if in.Address != "" {
+		var domain string
+		err = d.DB.R.QueryRowContext(ctx, `SELECT x.name FROM domains x JOIN services s ON s.id = x.service_id JOIN projects p ON p.id = s.project_id
+			WHERE p.name = ? AND s.name = ? ORDER BY x.id LIMIT 1`, in.Project, t.Web.Service).Scan(&domain)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return out, err
+		}
+		if !strings.EqualFold(domain, in.Address) {
+			return out, actions.ConflictCode("address_changed", "The address of %s/%s is not the one you confirmed: nothing was changed", in.Project, t.Web.Service)
+		}
 	}
 	// Every effect is checked before anything is written.
 	type change struct {

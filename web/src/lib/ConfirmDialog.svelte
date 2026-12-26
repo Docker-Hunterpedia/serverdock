@@ -4,6 +4,7 @@
 	// verb-specific buttons, puts default focus on Cancel, closes on Escape, and is a
 	// native modal <dialog>, so focus is trapped only inside it and returns to the
 	// button that opened it.
+	import { closeOnLeave } from './leave';
 	import { currentOpener, trackOpener } from './opener';
 	import { onMount, tick } from 'svelte';
 	// `warnings` are lines that need an icon as well as words (the warning icon); `danger` styles the confirm button as the
@@ -21,6 +22,7 @@
 	const uid = Math.random().toString(36).slice(2, 8);
 	let opener: HTMLElement | null = null;
 	onMount(trackOpener);
+	closeOnLeave(() => finish(false));
 	let resolve: ((ok: boolean) => void) | undefined;
 
 	export async function ask(s: Spec): Promise<boolean> {

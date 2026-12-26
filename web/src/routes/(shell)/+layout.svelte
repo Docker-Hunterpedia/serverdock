@@ -287,7 +287,10 @@
 	{/if}
 
 	<main id="main" tabindex="-1" bind:this={mainEl}>
-		{#if closed(path)}<NeedsAdmin />{:else}{@render children()}{/if}
+		{#if closed(path)}<NeedsAdmin />{:else}
+			<!-- Another service, database or project is another page: nothing read or typed for one is shown or sent for the next. -->
+			{#key `${JSON.stringify(page.params)}${page.url.searchParams.get('project')}`}{@render children()}{/key}
+		{/if}
 	</main>
 </div>
 

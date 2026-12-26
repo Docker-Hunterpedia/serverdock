@@ -43469,6 +43469,10 @@
       "TemplatesClaimedInput": {
         "additionalProperties": false,
         "properties": {
+          "address": {
+            "description": "the app's address you were shown when you confirmed (templates.status); when it has another now, nothing is changed (409 address_changed)",
+            "type": "string"
+          },
           "project": {
             "type": "string"
           }
