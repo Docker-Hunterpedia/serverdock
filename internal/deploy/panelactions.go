@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
@@ -189,6 +190,14 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 		Execute: func(ctx context.Context, c actions.Call, in PanelDomainIn) (PanelDomainOut, error) {
 			if err := d.needDomains(); err != nil {
 				return PanelDomainOut{}, err
+			}
+			if in.Domain != "" {
+				// The internal CA may sign every name inside its zones, the panel's never.
+				if ca, err := d.DomainStore.ZoneOverName(ctx, in.Domain); err != nil {
+					return PanelDomainOut{}, err
+				} else if ca != "" {
+					return PanelDomainOut{}, actions.Conflict("that name is inside a zone of the internal CA %s: remove the authority first, or use another name", agent.CleanText(ca, 64))
+				}
 			}
 			hosts := d.Routes.dom.cfg.PanelHosts()
 			changed, signedOut, keep, old := false, false, "", ""

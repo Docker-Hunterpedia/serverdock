@@ -16,6 +16,7 @@
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import HostShell from '../../../../lib/terminal/HostShell.svelte';
+	import FormDialog from '../../../../lib/FormDialog.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import ServerEnroll from '../../../../lib/ServerEnroll.svelte';
@@ -38,6 +39,9 @@
 	let busy = $state(false);
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
+	let formDialog: FormDialog | undefined = $state();
+	/** The server this page removed, with the lost tunnels that went with it. */
+	let removed: { name: string; lost: string[] } | undefined = $state();
 	let enroll: ServerEnroll | undefined = $state();
 	let ctrl: AbortController | undefined;
 	let loadedName = '';
@@ -88,6 +92,7 @@
 		status = 'Loading the server…';
 		alert = null;
 		revoked = undefined;
+		removed = undefined;
 		void load();
 	});
 	// A confirmation that is open names this server: it goes when the page moves on.
@@ -269,6 +274,52 @@
 		}
 	}
 
+	/** A revoked server's row goes; nothing is sent to the machine. */
+	async function removeServer() {
+		if (!s || busy || reading) return;
+		const n = s.name;
+		const at = name;
+		const r = await formDialog?.ask({
+			title: `Remove ${n}?`,
+			lines: [
+				`${n} is taken off the list of servers. Nothing is sent to that machine.`,
+				'Its containers, volumes and certificate keys stay on it. Remove them there.',
+				'ServerDock forgets its address, its registry permissions and its certificates. The history keeps its name.',
+				'Next, a fresh two-factor code.'
+			],
+			label: `Type ${n} to confirm`,
+			value: '',
+			match: n,
+			invalid: `Type ${n} exactly as shown, then choose Remove ${n}.`,
+			confirm: `Remove ${n}`,
+			confirmHint: `Remove ${n} works once the name above matches exactly.`,
+			danger: true
+		});
+		if (!r?.ok || s?.name !== n) {
+			status = `Cancelled. ${n} was not removed.`;
+			return;
+		}
+		busy = true;
+		alert = null;
+		status = `Removing ${n}…`;
+		try {
+			const out = await withStepUp(() => runAction<Schemas['ServersRemoveOutput']>('servers.remove', { name: n }, undefined, n), `to remove ${n}`, `Remove ${n}`);
+			// Another server's page by now: the late answer is not about it.
+			if (name !== at) return;
+			ctrl?.abort();
+			removed = { name: out.name, lost: out.lost_tunnels ?? [] };
+			revoked = undefined;
+			status = `Removed ${out.name}.`;
+			await tick();
+			alerts?.focusStatus();
+		} catch (err) {
+			status = '';
+			await fail(err, `${n} was not removed`);
+		} finally {
+			busy = false;
+		}
+	}
+
 	/** A revoked server's records are still at Cloudflare until somebody deletes them: the same revoke, asked again. */
 	async function deleteRecords() {
 		if (!s || busy || reading) return;
@@ -332,6 +383,7 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={confirmDialog} />
+<FormDialog bind:this={formDialog} />
 <StepUpDialog bind:this={stepUp} />
 
 <nav aria-label="Breadcrumb">
@@ -341,7 +393,15 @@
 	</ol>
 </nav>
 
-{#if notFound}
+{#if removed}
+	<PageHeading>{removed.name} was removed</PageHeading>
+	<Alerts error={shownError} {status} bind:this={alerts} />
+	{#if removed.lost.length}
+		<p>These tunnels were recorded as lost and went with it. They may still exist at Cloudflare: delete them there.</p>
+		<ul>{#each removed.lost as t (t)}<li>{t}</li>{/each}</ul>
+	{/if}
+	<p><a class="button" href="/servers">Back to Servers</a></p>
+{:else if notFound}
 	<PageHeading>Server not found</PageHeading>
 	<p>There is no server called <code>{name}</code>. It may have been removed.</p>
 	<p><a class="button" href="/servers">Back to Servers</a></p>
@@ -360,7 +420,8 @@
 				{#if s.state === 'enrolled'}<button type="button" onclick={() => enroll?.open(s?.name, true)}>Re-enroll<span class="sr"> {s.name}</span></button>
 				{:else}<button type="button" onclick={() => enroll?.open(s?.name, false)}>New token<span class="sr"> for {s.name}</span></button>{/if}
 				{#if s.state !== 'revoked'}<button type="button" onclick={revoke}>Revoke<span class="sr"> {s.name}</span></button>
-				{:else}<button type="button" onclick={deleteRecords}>Delete its DNS records<span class="sr"> of {s.name}</span></button>{/if}
+				{:else}<button type="button" onclick={deleteRecords}>Delete its DNS records<span class="sr"> of {s.name}</span></button>
+				<button type="button" onclick={removeServer} aria-disabled={busy ? 'true' : undefined}>Remove<span class="sr"> {s.name}</span></button>{/if}
 			{/if}
 		</div>
 	</div>

@@ -48,8 +48,12 @@ test('what cannot be read is not guessed', () => {
 
 test('no more is looked at than a chain holds, or shown than a page can', () => {
 	assert.equal(pastedCerts(CERT + ' '.repeat(64 * 1024)), undefined);
+	const one = pastedCerts(CERT).certs[0].length;
 	const { certs } = pastedCerts(CERT.repeat(40));
-	assert.equal(certs.flat().length, 100);
+	assert.equal(certs.flat().filter((n) => !n.endsWith(' more')).length, 100);
+	// What is left out is counted, certificate by certificate.
+	const left = certs.flat().filter((n) => n.endsWith(' more')).reduce((sum, n) => sum + Number(n.split(' ')[1]), 0);
+	assert.equal(left, 40 * one - 100);
 	assert.ok(certs.flat().every((n) => n.length <= 253));
 });
 

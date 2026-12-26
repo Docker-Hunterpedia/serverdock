@@ -30,6 +30,8 @@ type DataDeploy struct {
 	// Input is what the new container is made from (its environment holds secrets). It is set
 	// for Convert and later.
 	Input CreateInput
+	// on is the runner of the deploy's own server, for a move's transfer.
+	on *Runner
 }
 
 // DataHooks are the calls the deploy side makes for plan 0042's tracks. One value is shared by
@@ -81,6 +83,10 @@ type DataHooks struct {
 	// failure that is before the candidate is removed (mayrun.go still holds the old app back). A deploy of a move is
 	// refused without MoveTransfer and MoveCommit.
 	MoveTransfer func(ctx context.Context, d DataDeploy) (release func(), err error)
+	// MoveCheck is the first thing such a deploy does, before anything is sent to a server:
+	// each server it will be given to is still the machine that was confirmed. back says
+	// the deploy is the way back.
+	MoveCheck func(ctx context.Context, d DataDeploy) (back bool, err error)
 	// MoveCommit records the switch of a move, or the way back, in the deploy's commit transaction.
 	MoveCommit func(ctx context.Context, tx *sql.Tx, d DataDeploy) error
 }
@@ -131,15 +137,15 @@ func foundVolume(ctx context.Context, q rowReader, service int64) (bool, error) 
 	return found, err
 }
 
-func (d *svcDeps) queueCheck(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot) error {
+func (d *svcDeps) queueCheck(ctx context.Context, tx *sql.Tx, service int64, snap Snapshot, by actions.Actor) error {
 	if err := checkDatabaseDeploy(ctx, tx, d.Box, service, snap); err != nil {
 		return err
 	}
-	return queueCheck(ctx, tx, d.Hooks, service, snap)
+	return queueCheck(ctx, tx, d.Hooks, service, snap, by)
 }
 
 // queueCheck is what every enqueue of a deploy checks in its transaction.
-func queueCheck(ctx context.Context, tx *sql.Tx, h *DataHooks, service int64, snap Snapshot) error {
+func queueCheck(ctx context.Context, tx *sql.Tx, h *DataHooks, service int64, snap Snapshot, by actions.Actor) error {
 	if err := keptCheck(ctx, tx, service, snap.Strategy); err != nil {
 		return err
 	}
@@ -153,7 +159,13 @@ func queueCheck(ctx context.Context, tx *sql.Tx, h *DataHooks, service int64, sn
 	if found {
 		return actions.Conflict("%s", foundVolumeMessage)
 	}
-	if err := mayRun(ctx, tx, h, service, 0); err != nil {
+	if err := swapRefusal(ctx, tx, service); err != nil {
+		return err
+	}
+	if err := movingRefusal(ctx, tx, service); err != nil {
+		return err
+	}
+	if err := mayRun(ctx, tx, h, service, 0, &by); err != nil {
 		return err
 	}
 	if h != nil && h.CheckQueue != nil {
@@ -209,11 +221,13 @@ func (rn *run) checkData(ctx context.Context, img RunImage) *failure {
 		return rn.dbFailure(ctx, err)
 	}
 	h := rn.r.cfg.Hooks
-	if err := mayRun(ctx, rn.r.cfg.DB.R, h, rn.svc.id, rn.job.ID); err != nil {
+	if err := mayRun(ctx, rn.r.cfg.DB.R, h, rn.svc.id, rn.job.ID, nil); err != nil {
 		return &failure{code: CodePolicy, msg: refusal(err)}
 	}
-	if rn.snap.Move != 0 && (h == nil || h.MoveTransfer == nil || h.MoveCommit == nil) {
-		return &failure{code: CodePolicy, msg: "this ServerDock cannot move an app"}
+	if rn.snap.Move != 0 {
+		if h == nil || h.MoveTransfer == nil || h.MoveCommit == nil {
+			return &failure{code: CodePolicy, msg: "this ServerDock cannot move an app"}
+		}
 	}
 	if sw := rn.snap.Switch; sw != nil {
 		if h == nil || h.CommitSwitch == nil || (sw.Reason == SwitchUpgrade && (h.Convert == nil || h.HelpersGone == nil)) || (sw.ToVersion != "" && h.CommitUpgrade == nil) {
@@ -249,7 +263,7 @@ func (rn *run) checkData(ctx context.Context, img RunImage) *failure {
 }
 
 func (rn *run) dataDeploy() DataDeploy {
-	return DataDeploy{Deploy: rn.deploy, Job: rn.job.ID, Service: rn.svc.id, Snapshot: rn.snap, ImageID: rn.imageID, Input: rn.input}
+	return DataDeploy{Deploy: rn.deploy, Job: rn.job.ID, Service: rn.svc.id, Snapshot: rn.snap, ImageID: rn.imageID, Input: rn.input, on: rn.r}
 }
 
 // helpersFailure stops the deploy while a database helper may still have the data open, and
@@ -480,7 +494,7 @@ func CleanSpares(ctx context.Context, db *store.Store, ops interface {
 			short, part string
 		}
 		var failed []spare
-		rows, err := db.R.QueryContext(ctx, `SELECT x.id, x.volume, x.part FROM spare_volumes x WHERE x.service_id = ? AND x.state = 'failed' AND x.created_at > ?
+		rows, err := db.R.QueryContext(ctx, `SELECT x.id, x.volume, x.part FROM spare_volumes x WHERE x.service_id = ? AND x.state = 'failed' AND x.created_at > ? AND x.reason <> 'move' -- those go only with the app (plan 0046)
 			AND NOT EXISTS (SELECT 1 FROM service_volumes v WHERE v.service_id = x.service_id AND v.kind = 'volume' AND v.name = x.volume AND v.part = x.part)`, service, restored)
 		if err != nil {
 			return err

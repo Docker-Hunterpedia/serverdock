@@ -3,9 +3,10 @@
 	// names cover it. Let's Encrypt certificates are made on each domain and are not listed. The private key is write-only: no
 	// page here can show or download it.
 	import { goto } from '$app/navigation';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import CertDialog from '../../../../lib/CertDialog.svelte';
+	import InternalCA from '../../../../lib/InternalCA.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
@@ -53,10 +54,26 @@
 		await load();
 	}
 	const shown = (c: Cert) => c.covers.slice(0, 3);
+
+	// What the internal CA's section says goes to the page's own two regions, and takes focus:
+	// the button that asked may be gone.
+	let problem: string | null = $state(null);
+	async function say(text: string) {
+		problem = null;
+		status = text;
+		await tick();
+		alerts?.focusStatus();
+	}
+	async function fail(text: string) {
+		status = '';
+		problem = text;
+		await tick();
+		alerts?.focus();
+	}
 </script>
 
 <SettingsSection section="Certificates" description="Certificates you upload yourself. A domain can use any certificate whose names cover it. Let's Encrypt certificates are made and renewed on each domain, so they aren't listed here." />
-<Alerts {error} {status} bind:this={alerts} />
+<Alerts error={error ?? problem} {status} bind:this={alerts} />
 <StepUpDialog bind:this={stepUp} />
 <CertDialog bind:this={add} onsaved={saved} onsignedout={signedOut} />
 
@@ -106,6 +123,7 @@
 		</ResponsiveTable>
 	{/if}
 {/if}
+<InternalCA {say} {fail} {signedOut} />
 
 <style>
 	.toolbar {

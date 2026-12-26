@@ -82,8 +82,8 @@ func TestAOneAppTokenCanDoNothingElse(t *testing.T) {
 var moreInputs = map[string]string{
 	`{"job":1}`: "backups.run_scheduled backups.run_scheduled_test jobs.run_auto_update jobs.run_backup jobs.run_data_deploy jobs.run_deploy " +
 		"jobs.run_preview_step jobs.run_restart jobs.run_restore_test jobs.run_volume_backup jobs.run_volume_restore volumes.run_scheduled",
-	`{"job":1,"service":"p/x"}`:             "jobs.run_build jobs.run_restore jobs.run_service_delete previews.remove_closed",
-	`{"service":"p/x"}`:                     "logs.live metrics.service services.versions requests.search builds.upload_info",
+	`{"job":1,"service":"p/x"}`:             "jobs.run_build jobs.run_move_cleanup jobs.run_restore jobs.run_service_delete previews.remove_closed",
+	`{"service":"p/x"}`:                     "logs.live metrics.service services.versions requests.search builds.upload_info moves.back_plan",
 	`{"service":"p/x","all_but_live":true}`: "services.remove_versions",
 	`{"query":"q"}`:                         "logs.search",
 	`{"kind":"build_cache","cutoff":"2026-01-01T00:00:00Z","items":[{"ref":"build_cache","fingerprint":"2026-01-01T00:00:00Z"}]}`: "docker.prune",
@@ -95,7 +95,7 @@ var moreInputs = map[string]string{
 	`{"id":"abcdefghijklmnopqrstuvwx"}`: "terminal.end",
 	`{"code":"123456"}`:                 "terminal.open_host",
 	`{"name":"n","kind":"ntfy","server":"https://ntfy.sh","topic":"t"}`: "notify.set",
-	`{"name":"web1"}`: "servers.add servers.get servers.renew servers.revoke servers.sync servers.upgrade_agent",
+	`{"name":"web1"}`: "servers.add servers.get servers.remove servers.renew servers.revoke servers.sync servers.upgrade_agent",
 	`{"id":"0123456789abcdef0123456789abcdef"}`:    "requests.trace",
 	`{"kind":"check","state":"failed"}`:            "host.update_recorded",
 	`{"unban":"203.0.113.1"}`:                      "shield.console_apply",

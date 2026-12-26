@@ -133,7 +133,7 @@ func TestConfirmRestored(t *testing.T) {
 	if err := mayRunUnattended(context.Background(), c.st.R, nil, c.svc, 0); !errors.As(err, &ue) || ue.Msg != RestoreHeldMessage {
 		t.Fatal(err)
 	}
-	if err := mayRun(context.Background(), c.st.R, nil, c.svc, 0); err != nil {
+	if err := mayRun(context.Background(), c.st.R, nil, c.svc, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	out, err := c.invoke(adminActor(), "services.get", m{"service": "p/web"})
@@ -220,5 +220,26 @@ func TestAMoveSnapshot(t *testing.T) {
 	}
 	if !(Snapshot{Move: 3}).hasV2Fields() {
 		t.Error("a move is not a version 1 snapshot")
+	}
+}
+
+// The same archive restored twice, one that was itself made after an earlier restore: the two
+// do not give out the same ids, which name volumes on the servers.
+func TestTheSameArchiveRestoredTwiceGivesOtherIDs(t *testing.T) {
+	now := time.Now()
+	const archived = 1 << 32 // far above the clock, as after an earlier restore
+	next := func() int64 {
+		st := openStore(t)
+		addService(t, st, "a")
+		mustExec(t, st, `UPDATE sqlite_sequence SET seq = ? WHERE name = 'services'`, int64(archived))
+		mustExec(t, st, `INSERT INTO meta(key, value) VALUES (?, 'x')`, statebackup.RestoredAtKey)
+		if _, err := HoldRestored(context.Background(), st, now); err != nil {
+			t.Fatal(err)
+		}
+		return addService(t, st, "b")
+	}
+	first, second := next(), next()
+	if first == second || min(first, second) <= archived+1_000_000 || max(first, second) >= 1<<53 {
+		t.Fatalf("%d and %d", first, second)
 	}
 }

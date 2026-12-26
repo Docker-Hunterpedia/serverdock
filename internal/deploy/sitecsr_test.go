@@ -109,6 +109,7 @@ func TestSiteRequestHidesNothing(t *testing.T) {
 	}
 	hidden := der(asn1.Marshal(extensions))
 	cases := map[string]string{
+		"a request for another name":     forgeCSR(t, "other.example.org", nil, nil),
 		"a logon name in the names list": forgeCSR(t, host, func(tpl *x509.CertificateRequest) { tpl.ExtraExtensions = extensions }, nil),
 		"a second names list under Microsoft's attribute": forgeCSR(t, host, nil, func(a []asn1.RawValue) []asn1.RawValue {
 			return append(a, attr(asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 311, 2, 1, 14}, hidden))

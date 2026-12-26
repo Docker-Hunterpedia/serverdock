@@ -71,6 +71,8 @@
 // Block 3 merged: 557.9 KB measured, so 562.5 KB (the measured total plus at most 5 KB, ADR 0042 point 1).
 // Raised to 572.5 KB with 46-C and 46-F (2026-12-26; JS_TRACKS.connectedServers): measured 567.7 KB in all, 9.2 KB over
 // the build before them. The ceiling is that plus 4.8 KB (ADR 0042 point 1).
+// Raised to 581 KB with 46-G (2026-12-26; JS_TRACKS.internalCA): measured 576.3 KB in all, 8.6 KB over the build before it.
+// The ceiling is that plus 4.7 KB (ADR 0042 point 1).
 // Block 4, measured apart from the two entries above:
 // Raised to 524.5 KB for plan 0047 A, the terminal's page (measured 524.2 KB), as ADR 0042 sets it with each merged block.
 // Raised to 527 KB for plan 0047 B, the shell on the server (measured 526.9 KB), the same way.
@@ -83,7 +85,8 @@
 // inside the maintainer's approval of up to 620 KB for everything loaded in normal use.
 // Blocks 3 and 4 in one build (2026-12-26): measured 589.4 KB in all, first load 45.8 KB, the terminal chunk 82.5 KB
 // apart, CSS 34.9 KB. The ceiling is the measured total plus 4.6 KB (ADR 0042 point 1).
-export const BUDGET = 594_000;
+// With 46-G and the later tips of both blocks in one build: measured 598.5 KB, CSS 35.2 KB; the ceiling is that plus 4.5 KB.
+export const BUDGET = 603_000;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
@@ -318,7 +321,10 @@ export const JS_TRACKS = {
 	// A lazily loaded route but for the check after a sign-in.
 	pushDevices: 4_200,
 	// Blocks 3 and 4 in one build take 0.8 KB more than their tracks, measured 589.4 KB in all.
-	mergedBlocks34: 900
+	mergedBlocks34: 1_400,
+	// Plan 0046 G (the internal certificate authority's page and the confirmations on a domain and a server): measured
+	// 576.3 KB in all, 8.6 KB more; lazy route chunks, first load 45.6 KB.
+	internalCA: 8_600
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
@@ -333,4 +339,5 @@ export const CSS_BASELINE = 12_567;
 // 34.5 KB in all with Phase 2's screens (2026-12-25; ADR 0042; the maintainer approved higher size ceilings for Phase 2
 // on 2026-12-23): Block 3 merged measured 33.0 KB, the adoption, preview, builder and Compose-change screens.
 // Blocks 3 and 4 in one build: measured 34.9 KB in all, so 35.1 KB.
-export const CSS_ALLOWANCE = 22_533;
+// With 46-G and the later tips: measured 35.2 KB, so 35.3 KB.
+export const CSS_ALLOWANCE = 22_733;

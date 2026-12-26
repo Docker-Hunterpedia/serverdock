@@ -21,7 +21,7 @@ type Apps interface {
 	QueueStep(ctx context.Context, actor actions.Actor, adoption int64, service, imageID, digest string) (int64, error)
 	// Clear stops and removes every container of the services and closes their ports. An
 	// error means that one may still run.
-	Clear(ctx context.Context, services []int64, done func(action, container string, err error)) (left []string, err error)
+	Clear(ctx context.Context, services []int64, done func(action, container string, err error), ran func() error) (left []string, err error)
 	// Runs says whether the service has containers and all of them run.
 	Runs(ctx context.Context, service int64) (bool, error)
 	Resync(service int64)
@@ -40,8 +40,8 @@ func (d Deploys) QueueStep(ctx context.Context, actor actions.Actor, adoption in
 }
 
 // Clear implements Apps.
-func (d Deploys) Clear(ctx context.Context, services []int64, done func(action, container string, err error)) ([]string, error) {
-	return d.Runner.ClearAdopted(ctx, services, done)
+func (d Deploys) Clear(ctx context.Context, services []int64, done func(action, container string, err error), ran func() error) ([]string, error) {
+	return d.Runner.ClearAdopted(ctx, services, done, ran)
 }
 
 // Runs implements Apps.

@@ -16,6 +16,7 @@
 	import { checkDomain, checkFailure, dnsAnnouncement, domainPath, DNS_NOT_READY, domainsPath, listDomains, recordsHint, rememberAddrs, splitHeading, type DnsCheck, type Domain, type DomainChange } from '../../../../../../../lib/domains';
 	import { acceptingNames, DEEP_NAME, deepName, listZones, namesQuestion, proxyWarnings, enrolled, wildcardBase, zoneFor, type Schemas, type Zone } from '../../../../../../../lib/dns';
 	import { domainNotice } from '../../../../../../../lib/domainflow.svelte';
+	import { DEVICES_ONLY, privateName } from '../../../../../../../lib/internalca';
 	import { getService, notDone, servicePath } from '../../../../../../../lib/services';
 	import { absolute } from '../../../../../../../lib/time';
 
@@ -82,6 +83,8 @@
 	const typed = $derived(name.trim().toLowerCase());
 	const base = $derived(wildcardBase(typed));
 	const wildcard = $derived(!!base);
+	/** A private name (plan 0046 G): no public authority is asked and nothing goes into public DNS. */
+	const priv = $derived(privateName(typed));
 	const zone = $derived(zoneFor(base || typed, zones));
 	const behindCloudflare = $derived(result?.name === typed && result.code === 'dns_cloudflare');
 	// A wildcard gets no proxy choice here, as its page has none.
@@ -92,7 +95,7 @@
 	const create = $derived(!tunnel && createRecord && !!zone);
 	const mark = $derived(!tunnel && proxied && canProxy);
 	const deep = $derived((mark || tunnel) && !!zone && deepName(typed, zone.zone));
-	const byDns = $derived(!!zone && !server && source === 'automatic');
+	const byDns = $derived(!!zone && !server && source === 'automatic' && !priv);
 
 	const hint = $derived(`For example shop.example.com. At your DNS provider, point it at this server: ${recordsHint()}.`);
 
@@ -137,7 +140,7 @@
 	/** The notes the confirmation adds when they apply: DNS not ready, and another name still failing. */
 	function notes(): string[] {
 		const out: string[] = [];
-		if (source === 'automatic' && !create && result && result.name === typed && DNS_NOT_READY.includes(result.code)) {
+		if (!priv && source === 'automatic' && !create && result && result.name === typed && DNS_NOT_READY.includes(result.code)) {
 			out.push(`DNS isn't ready: ${splitHeading(result.message.heading).word}. ${result.message.happened.trim()} The certificate request will fail until it does; ServerDock keeps retrying automatically.`);
 		}
 		const failing = others.find((d) => d.source === 'automatic' && (d.state === 'needs_action' || d.state === 'paused') && d.code !== 'proxy_config_failed');
@@ -159,7 +162,7 @@
 		nameError = '';
 		summary = null;
 		links = [];
-		const upload = source === 'upload';
+		const upload = priv || source === 'upload';
 		if (deep && !acceptDeep) {
 			await fail('The domain was not added. Accept the certificate warning, or leave the proxy off.', [{ id: 'f-deep', text: 'Accept the certificate warning' }]);
 			return;
@@ -174,6 +177,8 @@
 			title: `Add ${typed} to ${svcName}?`,
 			lines: tunnel
 				? [`ServerDock will add ${typed} to the service ${svcName}, reached through the Cloudflare tunnel of ${server || 'this server'}, and make its DNS record in the zone ${zone?.zone}.`, 'You will be asked for a fresh code from your authenticator app.']
+				: priv
+				? [`ServerDock will add ${typed} to the service ${svcName}. No public authority certifies a private name.`, 'On the next screen the internal CA signs its certificate. Until then visitors see a certificate warning.']
 				: upload
 				? [
 						`ServerDock will add ${typed} to the service ${svcName} and wait for a certificate you upload. Until you upload one, visitors see a certificate warning, or Cloudflare error 526.`,
@@ -193,7 +198,7 @@
 		busy = true;
 		status = `Adding ${typed}…`;
 		try {
-			const input = { service: ref, name: typed, source, ...(source === 'automatic' && test ? { test_certs: true } : {}), ...(tunnel ? { via: 'tunnel' } : {}), ...dns };
+			const input = { service: ref, name: typed, source: upload ? 'upload' : source, ...(!upload && test ? { test_certs: true } : {}), ...(tunnel ? { via: 'tunnel' } : {}), ...dns };
 			const slow = tunnel || 'dns' in dns;
 			const why = mark ? `to add ${typed} behind Cloudflare's proxy` : `to add ${typed}`;
 			const out = await acceptingNames(
@@ -207,7 +212,8 @@
 			const rr = out.record_result;
 			if (rr && (!rr.done || rr.left?.length || rr.kept?.length)) domainNotice.records = rr;
 			if (upload) {
-				domainNotice.message = out.applied ? `${added} was added. Upload its certificate and key now.` : `${added} was added. ${out.notice ?? ''} Upload its certificate and key now.`.replace(/\s+/g, ' ');
+				const next = priv ? 'Choose the internal CA for its certificate now.' : 'Upload its certificate and key now.';
+				domainNotice.message = out.applied ? `${added} was added. ${next}` : `${added} was added. ${out.notice ?? ''} ${next}`.replace(/\s+/g, ' ');
 				if (extra) domainNotice.message += ` ${extra}`;
 				await goto(`${domainPath(ref, added)}/certificate`);
 			} else {
@@ -276,6 +282,13 @@
 		</div>
 	{/if}
 
+	{#if priv}
+		<div class="wild" data-testid="private-note">
+			<p>{typed} is a private name: it gets a certificate of the internal CA, which you choose on the next screen.</p>
+			<p>{DEVICES_ONLY}</p>
+			<p>ServerDock makes no DNS record for it: your own network must resolve it to {server || 'this server'}.</p>
+		</div>
+	{:else}
 	<fieldset aria-describedby="cert-hint">
 		<legend>Certificate</legend>
 		<p class="hint" id="cert-hint">How this domain gets its HTTPS certificate. You can change it later.</p>
@@ -292,6 +305,7 @@
 			</div>
 		</div>
 	</fieldset>
+	{/if}
 
 	{#if tunnelChoice}
 		<fieldset>
@@ -332,7 +346,7 @@
 		</div>
 	{/if}
 
-	{#if source === 'automatic'}
+	{#if source === 'automatic' && !priv}
 		<div class="field">
 			<label class="chk"><input type="checkbox" id="f-test" bind:checked={test} aria-describedby="test-h" /><span>Use test certificates while I set this up (browsers will warn)</span></label>
 			<p class="hint indent" id="test-h">Let's Encrypt's staging service has much higher limits, so you can try things safely. Switch to real certificates when you are done.</p>

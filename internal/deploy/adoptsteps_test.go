@@ -67,18 +67,25 @@ func TestClearAdopted(t *testing.T) {
 	var rows []string
 	done := func(action, _ string, err error) { rows = append(rows, fmt.Sprintf("%s %t", action, err == nil)) }
 
+	// A container that had started is recorded before it is touched; if it cannot be, it stays.
+	asked := 0
+	no := func() error { asked++; return errors.New("disk full") }
+	if _, err := g.runner.ClearAdopted(ctx, []int64{g.svc}, done, no); err == nil || asked != 1 || len(rows) != 0 || g.noContainers() {
+		t.Fatalf("%v, asked %d, %q", err, asked, rows)
+	}
+
 	g.ops.stopErrFn = func(string) error { return errors.New("no") }
-	if _, err := g.runner.ClearAdopted(ctx, []int64{g.svc}, done); err == nil || !strings.Contains(err.Error(), "could not be stopped") {
+	if _, err := g.runner.ClearAdopted(ctx, []int64{g.svc}, done, nil); err == nil || !strings.Contains(err.Error(), "could not be stopped") {
 		t.Fatalf("err = %v", err)
 	}
 	g.ops.stopErrFn = nil
 	g.ops.removeFn = func(string) error { return errors.New("no") }
-	left, err := g.runner.ClearAdopted(ctx, []int64{g.svc}, done)
+	left, err := g.runner.ClearAdopted(ctx, []int64{g.svc}, done, nil)
 	if err != nil || len(left) != 1 {
 		t.Fatalf("%q %v", left, err)
 	}
 	g.ops.removeFn = nil
-	if left, err := g.runner.ClearAdopted(ctx, []int64{g.svc}, done); err != nil || len(left) != 0 || !g.noContainers() {
+	if left, err := g.runner.ClearAdopted(ctx, []int64{g.svc}, done, nil); err != nil || len(left) != 0 || !g.noContainers() {
 		t.Fatalf("%q %v", left, err)
 	}
 	var ports int
@@ -129,7 +136,7 @@ func TestClearAdoptedClosesWhatRunsBesideTheOldApp(t *testing.T) {
 	fw.mu.Lock()
 	fw.fail = errors.New("the proxy does not answer")
 	fw.mu.Unlock()
-	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil); err == nil || !strings.Contains(err.Error(), "public port") || !strings.HasPrefix(err.Error(), "web: ") {
+	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil, nil); err == nil || !strings.Contains(err.Error(), "public port") || !strings.HasPrefix(err.Error(), "web: ") {
 		t.Fatalf("a port that was not confirmed closed: %v", err)
 	}
 	if g.noContainers() {
@@ -138,7 +145,7 @@ func TestClearAdoptedClosesWhatRunsBesideTheOldApp(t *testing.T) {
 	fw.mu.Lock()
 	fw.fail = nil
 	fw.mu.Unlock()
-	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil); err != nil {
+	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if n := count(`SELECT count(*) FROM port_forwards`); n != 0 {
@@ -220,13 +227,13 @@ func TestClearAdoptedOnADatabaseThatRefusesWrites(t *testing.T) {
 	g := newRRig(t)
 	g.live(g.svc, 1, "10.250.0.2")
 	mustExec(t, g.st, `PRAGMA query_only = 1`)
-	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil); err != nil {
+	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	mustExec(t, g.st, `PRAGMA query_only = 0`)
 	mustExec(t, g.st, `UPDATE services SET public_port = 8081 WHERE id = ?`, g.svc)
 	mustExec(t, g.st, `PRAGMA query_only = 1`)
-	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil); err == nil || !strings.Contains(err.Error(), "could not be switched off") {
+	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil, nil); err == nil || !strings.Contains(err.Error(), "could not be switched off") {
 		t.Fatalf("%v", err)
 	}
 }
@@ -236,7 +243,7 @@ func TestClearAdoptedSwitchesOffAScheduledJobAlone(t *testing.T) {
 	g := newRRig(t)
 	mustExec(t, g.st, `INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at)
 		VALUES (?, 'nightly', '0 3 * * *', 'UTC', '["true"]', 60, 1, 1, 1, 1)`, g.svc)
-	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil); err != nil {
+	if _, err := g.runner.ClearAdopted(t.Context(), []int64{g.svc}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var on int

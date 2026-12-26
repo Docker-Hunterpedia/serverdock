@@ -83,8 +83,11 @@ export function pastedCerts(pem: string): Pasted | undefined {
 				continue;
 			}
 			const alt = extension(cert, isAltNames, 0);
-			const names = alt?.tag === 4 ? nodes(nodes(alt.body)[0].body).slice(0, room).map((n) => nameOf(n).slice(0, MAX_NAME)) : [];
+			const all = alt?.tag === 4 ? nodes(nodes(alt.body)[0].body) : [];
+			const names = all.slice(0, room).map((n) => nameOf(n).slice(0, MAX_NAME));
 			room -= names.length;
+			// A cut list says so: a name that is not shown is in the certificate all the same.
+			if (all.length > names.length) names.push(`and ${all.length - names.length} more`);
 			out.certs.push(names);
 		}
 	} catch {

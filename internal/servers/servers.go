@@ -316,6 +316,11 @@ func (r *Registry) Revoke(ctx context.Context, name string) (string, error) {
 				next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_base_serial = NULL, next_issued_at = NULL, renewed_at = NULL,
 				replaced_serial = NULL, replaced_at = NULL, takeover_at = NULL, old_cert_seen_at = NULL, addr_changed_at = NULL
 				WHERE name = ?`, stamp(r.now()), stored)
+		if err != nil {
+			return err
+		}
+		// Plan 0046 G: what an admin confirmed for the internal CA ends with the access.
+		_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key = 'internal_ca_confirmed:' || lower(?)`, stored)
 		return err
 	})
 	return stored, err

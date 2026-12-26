@@ -38,6 +38,9 @@ const (
 	siteDir      = "site-certs"
 	// waitingKeyAge is how long a key waits for its certificate.
 	waitingKeyAge = 90 * 24 * time.Hour
+	// expiredCertAge is how long an expired certificate stays: nothing removes the one of a
+	// removed domain, and it would count towards MaxSiteCerts for good.
+	expiredCertAge = 90 * 24 * time.Hour
 )
 
 // siteMap is the installed certificates by exact name. Uploads (certMap) come first.
@@ -102,7 +105,8 @@ type SiteCerts struct {
 }
 
 // sweep removes what no certificate will come for: a temporary file a kill left, which may
-// hold a key (only at open, when no write runs), and a waiting key older than waitingKeyAge.
+// hold a key (only at open, when no write runs), a waiting key older than waitingKeyAge, and
+// a certificate that ended expiredCertAge ago.
 // It runs at open and at a request, never on a timer.
 func (s *SiteCerts) sweep(temporary bool) {
 	entries, err := os.ReadDir(s.dir)
@@ -114,6 +118,12 @@ func (s *SiteCerts) sweep(temporary bool) {
 		if strings.HasSuffix(e.Name(), ".next") {
 			info, err := e.Info()
 			old = err == nil && s.now().Sub(info.ModTime()) > waitingKeyAge
+		}
+		if hash, ok := strings.CutSuffix(e.Name(), ".pem"); ok {
+			if host, pair, err := s.load(hash); err == nil && s.now().Sub(pair.Leaf.NotAfter) > expiredCertAge {
+				setSite(host, nil)
+				old = true
+			}
 		}
 		if old || temporary && strings.HasPrefix(e.Name(), ".tmp-") {
 			_ = os.Remove(filepath.Join(s.dir, e.Name())) // tried again at the next open
@@ -272,20 +282,14 @@ func (s *SiteCerts) Install(host, chain string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := domains.CheckStructure(c.PEM, key); err != nil {
-		return fmt.Errorf("%w: the certificate was not made from this server's signing request", ErrCertRefused)
-	}
-	pair, err := tls.X509KeyPair(c.PEM, key)
+	_, pair, err := loadPair(c.PEM, key)
 	if err != nil {
 		return fmt.Errorf("%w: the certificate was not made from this server's signing request", ErrCertRefused)
-	}
-	if pair.Leaf, err = x509.ParseCertificate(pair.Certificate[0]); err != nil {
-		return fmt.Errorf("%w: the certificate could not be read", ErrCertRefused)
 	}
 	if err := s.write(hash+".pem", bytes.Join([][]byte{c.PEM, key}, nil)); err != nil {
 		return err
 	}
-	setSite(host, &pair)
+	setSite(host, pair)
 	DropCertificate(host) // a stored certificate the name had before would come first
 	// The certificate is stored and served: a key file that stays behind is not a failed install.
 	if err := os.Remove(next); err != nil {

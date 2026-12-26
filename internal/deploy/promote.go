@@ -142,6 +142,10 @@ func (d *svcDeps) promote(ctx context.Context, c actions.Call, in PromoteIn) (Pr
 		if liveID.Int64 != src.id {
 			return actions.Conflict("the live version of %s changed while this request was being queued; try again", in.From)
 		}
+		// The source is only read, but a moved app's version is not the one to hand on.
+		if err := mayRun(ctx, tx, d.Hooks, from.id, 0, nil); err != nil {
+			return err
+		}
 		var image string
 		if err := tx.QueryRowContext(ctx, `SELECT image_ref FROM services WHERE id = ?`, to.id).Scan(&image); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {

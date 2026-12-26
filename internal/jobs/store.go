@@ -406,6 +406,8 @@ type NewDelete struct {
 	InTx func(ctx context.Context, tx *sql.Tx) error
 	// preview marks a delete of the preview path (preview.go).
 	preview *PreviewStep
+	// cleanup is the failed move whose new app is deleted (movecleanup.go).
+	cleanup int64
 }
 
 // Deleted is the result of EnqueueDelete.
@@ -426,7 +428,7 @@ func (n NewDelete) check() error {
 	if n.StopGraceS < 0 || n.StopGraceS > 300 {
 		return invalid("stop_grace_s must be 0..300")
 	}
-	if n.preview == nil {
+	if n.preview == nil && n.cleanup == 0 {
 		if err := n.Actor.validate(); err != nil {
 			return err
 		}
@@ -467,6 +469,11 @@ func (s *Store) enqueueDeleteTx(ctx context.Context, tx *sql.Tx, n NewDelete) (D
 			return out, err
 		}
 	}
+	if n.cleanup != 0 {
+		if err := CheckMoveCleanup(ctx, tx, n.ServiceID, n.cleanup); err != nil {
+			return out, err
+		}
+	}
 	if n.InTx != nil {
 		if err := n.InTx(ctx, tx); err != nil {
 			return out, err
@@ -487,8 +494,9 @@ func (s *Store) enqueueDeleteTx(ctx context.Context, tx *sql.Tx, n NewDelete) (D
 		Service       int64  `json:"service"`
 		Target        string `json:"target"`
 		DeleteVolumes bool   `json:"delete_volumes,omitempty"`
+		Move          int64  `json:"move,omitempty"`
 		*PreviewStep
-	}{n.ServiceID, n.Target, n.DeleteVolumes, n.preview})
+	}{n.ServiceID, n.Target, n.DeleteVolumes, n.cleanup, n.preview})
 	out.JobID, err = insertJob(ctx, tx, NewJob{Kind: KindServiceDelete, LockKey: lock, Actor: n.Actor, Confirm: n.Target, Payload: payload,
 		MaxAttempts: 1, TimeoutS: DeleteTimeoutSeconds(n.StopGraceS, containers), low: n.preview != nil}, now)
 	return out, err
@@ -974,25 +982,25 @@ func (s *Store) cancelDeploy(ctx context.Context, id int64, reason string, forbi
 // never be gone with its jobs still live. It returns the ids of the running jobs,
 // whose in-memory cancel must be closed after the transaction commits
 // (Scheduler.CancelSessionJobsTx does both).
-func (s *Store) CancelSessionJobsTx(ctx context.Context, tx *sql.Tx, sessions []string, reason string) (running []int64, n int, err error) {
+func (s *Store) CancelSessionJobsTx(ctx context.Context, tx *sql.Tx, sessions []string, reason string) (running, queued []int64, err error) {
 	reason = clip(reason, 128)
 	for _, sess := range sessions {
 		rows, err := tx.QueryContext(ctx, `SELECT id FROM jobs WHERE actor_session = ? AND state IN ('queued', 'running') ORDER BY id`, sess)
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		var ids []int64
 		for rows.Next() {
 			var id int64
 			if err := rows.Scan(&id); err != nil {
 				rows.Close()
-				return nil, 0, err
+				return nil, nil, err
 			}
 			ids = append(ids, id)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
-			return nil, 0, err
+			return nil, nil, err
 		}
 		rows.Close()
 		for _, id := range ids {
@@ -1001,21 +1009,22 @@ func (s *Store) CancelSessionJobsTx(ctx context.Context, tx *sql.Tx, sessions []
 				continue
 			}
 			if err != nil {
-				return nil, 0, err
+				return nil, nil, err
 			}
-			n++
 			if state == StateRunning {
 				running = append(running, id)
+			} else {
+				queued = append(queued, id)
 			}
 		}
 	}
-	return running, n, nil
+	return running, queued, nil
 }
 
 // CancelPersonJobsTx cancels, in the caller's transaction, the jobs one person queued: from their
 // sessions (the actor is the user) and through their API tokens (plan 0039). running also flags
 // the ones that are running.
-func (s *Store) CancelPersonJobsTx(ctx context.Context, tx *sql.Tx, user int64, running bool, reason string) (flagged []int64, n int, err error) {
+func (s *Store) CancelPersonJobsTx(ctx context.Context, tx *sql.Tx, user int64, running bool, reason string) (flagged, queued []int64, err error) {
 	reason = clip(reason, 128)
 	also := StateQueued
 	if running {
@@ -1025,19 +1034,19 @@ func (s *Store) CancelPersonJobsTx(ctx context.Context, tx *sql.Tx, user int64, 
 		(actor_kind = 'user' AND actor_id = CAST(? AS TEXT)) OR
 		(actor_kind = 'token' AND actor_id IN (SELECT CAST(id AS TEXT) FROM api_tokens WHERE user_id = ?))) ORDER BY id`, also, user, user)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	var ids []int64
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, err
+		return nil, nil, err
 	}
 	rows.Close()
 	for _, id := range ids {
@@ -1046,14 +1055,15 @@ func (s *Store) CancelPersonJobsTx(ctx context.Context, tx *sql.Tx, user int64, 
 			continue
 		}
 		if err != nil {
-			return nil, 0, err
+			return nil, nil, err
 		}
-		n++
 		if state == StateRunning {
 			flagged = append(flagged, id)
+		} else {
+			queued = append(queued, id)
 		}
 	}
-	return flagged, n, nil
+	return flagged, queued, nil
 }
 
 // clip cuts s to at most n bytes without splitting a rune.

@@ -139,6 +139,12 @@ func (d *svcDeps) runCheck(ctx context.Context, raw string) (*DomainCheckOut, er
 	if err != nil {
 		return nil, actions.InvalidInput("the domain name isn't valid")
 	}
+	// A private name is not in public DNS and no public authority asks for it (plan 0046 G).
+	if domains.Private(key.ASCII) {
+		m := domains.Message{Code: "private_name", Heading: "private name: not checked from here",
+			Happened: "Only your own network resolves this name.", ToDo: "Check it on a device where you installed the root of the internal CA."}
+		return &DomainCheckOut{Result: domaincheck.Result{Name: key.ASCII, CheckedAt: d.Now().UTC().Format(time.RFC3339), Code: m.Code, Message: m, Findings: []domains.Message{m}}}, nil
+	}
 	server, err := d.serverOfDomain(ctx, key.ASCII)
 	if err != nil {
 		return nil, err

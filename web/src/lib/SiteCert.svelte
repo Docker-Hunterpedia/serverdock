@@ -50,6 +50,7 @@
 		const names = cert.names?.length ? ` It holds: ${cert.names.join(', ')}.` : '';
 		const days = cert.not_after ? Math.floor((Date.parse(cert.not_after) - Date.now()) / 86_400_000) : undefined;
 		const expired = days !== undefined && days < 0;
+		if (cert.internal_ca) return { icon: undefined, symbol: '◌', word: 'From the internal CA', text: `The certificate on ${where} now is signed by the internal CA of this panel, not by an authority of yours. Installing one of yours replaces it.` };
 		if (!chosen) return { icon: undefined, symbol: '◌', word: 'Not in use', text: `${where} keeps the certificate installed before (${expired ? 'it ended' : 'it ends'} on ${until}). ${domain.name} is not served with it.${names}` };
 		if (cert.state === 'waiting') return { icon: 'warn' as const, symbol: undefined, word: 'Installed on the server, but not in use yet', text: `${cert.reason ?? ''} It ${expired ? 'ended' : 'ends'} on ${until}.${names}` };
 		if (cert.state === 'not_served') return { icon: 'error' as const, symbol: undefined, word: 'Not in use: ServerDock there is too old', text: `${cert.reason ?? ''}${names}` };

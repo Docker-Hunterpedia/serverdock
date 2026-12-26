@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -63,7 +65,7 @@ func QueueAdopted(ctx context.Context, a AdoptDeploys, s AdoptStep) (int64, erro
 	out, err := a.Queue.EnqueueDeploy(ctx, jobs.NewDeploy{ServiceID: r.id, Kind: "deploy", Snapshot: raw, Settings: snap.Settings(),
 		Actor: jobs.ActorOf(s.Actor), Adoption: s.Adoption,
 		InTx: func(ctx context.Context, tx *sql.Tx) error {
-			if err := d.queueCheck(ctx, tx, r.id, snap); err != nil {
+			if err := d.queueCheck(ctx, tx, r.id, snap, s.Actor); err != nil {
 				return err
 			}
 			_, err := checkFrozen(ctx, tx, r.id, f, true)
@@ -86,9 +88,12 @@ func stepDeploy(ctx context.Context, q rowQuerier, job int64) (bool, error) {
 // still run, or a port may still be taken, so the old app must not be started; left names
 // what is stopped and could not be removed.
 // done is called for each stop and each removal of a container, with what became of it.
-func (r *Runner) ClearAdopted(ctx context.Context, services []int64, done func(action, container string, err error)) (left []string, err error) {
+// ran, if set, is called before anything of a service is removed when one of its containers
+// had ever started (it may have written, whatever the deploy's rows say after a power loss); its
+// error keeps everything of that service.
+func (r *Runner) ClearAdopted(ctx context.Context, services []int64, done func(action, container string, err error), ran func() error) (left []string, err error) {
 	for _, service := range services {
-		notes, cerr := r.clearAdopted(ctx, service, done)
+		notes, cerr := r.clearAdopted(ctx, service, done, ran)
 		left = append(left, notes...)
 		if cerr != nil {
 			err = errors.Join(err, fmt.Errorf("%s: %w", r.appName(ctx, service), cerr))
@@ -106,7 +111,7 @@ func (r *Runner) appName(ctx context.Context, service int64) string {
 	return shownName(name)
 }
 
-func (r *Runner) clearAdopted(ctx context.Context, service int64, done func(action, container string, err error)) (left []string, err error) {
+func (r *Runner) clearAdopted(ctx context.Context, service int64, done func(action, container string, err error), ran func() error) (left []string, err error) {
 	unlock, err := r.cfg.Locks.Lock(ctx, service)
 	if err != nil {
 		return nil, err
@@ -166,7 +171,13 @@ func (r *Runner) clearAdopted(ctx context.Context, service int64, done func(acti
 	if err != nil {
 		return nil, errors.New("Docker could not list the containers")
 	}
-	for _, id := range containersOfService(list, strconv.FormatInt(service, 10)) {
+	ids := containersOfService(list, strconv.FormatInt(service, 10))
+	if ran != nil && slices.ContainsFunc(list.Containers, func(c agentops.ListedContainer) bool { return c.State != "created" && slices.Contains(ids, c.ID) }) {
+		if err := ran(); err != nil {
+			return nil, errors.New("it could not be recorded that the new app had started")
+		}
+	}
+	for _, id := range ids {
 		name := id[:12]
 		for _, c := range list.Containers {
 			if c.ID == id && c.Name != "" {

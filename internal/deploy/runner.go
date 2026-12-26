@@ -48,12 +48,15 @@ type RunnerConfig struct {
 	Policy   policy.Options
 
 	// Tunables (zero means the default; tests shorten them).
-	Now                  func() time.Time
-	HealthInterval       time.Duration // 1 s between health checks
-	OOMEventWait         time.Duration // how long a restart waits for its oom event: 3 s
-	StallTimeout         time.Duration // the pull's stall limit (0: the agent's 120 s)
-	PreSwitchBound       time.Duration // pull + check + start: 10 min
-	Watchdog             time.Duration // overrides jobs.timeout_s (tests only)
+	Now            func() time.Time
+	HealthInterval time.Duration // 1 s between health checks
+	OOMEventWait   time.Duration // how long a restart waits for its oom event: 3 s
+	StallTimeout   time.Duration // the pull's stall limit (0: the agent's 120 s)
+	PreSwitchBound time.Duration // pull + check + start: 10 min
+	Watchdog       time.Duration // overrides jobs.timeout_s (tests only)
+	ServerWait     time.Duration // how long a move waits for its servers: DefaultSyncWait
+	// HoldNewTasks is Cron.HoldNew: a move holds before it waits for what runs. Nil: no hold.
+	HoldNewTasks         func(service int64) (release func())
 	CleanupBound         time.Duration // candidate removal and the end-of-deploy writes: 30 s
 	ShutdownCleanupBound time.Duration // the same at shutdown: 5 s
 
@@ -392,6 +395,9 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 		if isPreviewJob(j) {
 			return r.runSystemPreview(ctx, j)
 		}
+		if moveCleanupOf(j) != 0 {
+			return r.runSystemCleanup(ctx, j)
+		}
 		return r.runSystemDeploy(ctx, j)
 	}
 	var action string
@@ -501,6 +507,14 @@ func RegisterJobActions(reg *actions.Registry, r *Runner) {
 		Target: func(in RunDeleteIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in RunDeleteIn) (RunDeleteOut, error) {
 			return r.removeClosed(ctx, c, in.Job)
+		},
+	})
+	actions.Register(reg, actions.Def[RunDeleteIn, RunDeleteOut]{
+		Name: "jobs.run_move_cleanup", Summary: "Delete the new app that a failed move left behind, with the volumes that move made (only the job runner can invoke this, as the system).",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, ConsoleOnly: true, System: MoveCleanupReason,
+		Target: func(in RunDeleteIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in RunDeleteIn) (RunDeleteOut, error) {
+			return r.moveCleanup(ctx, c, in.Job)
 		},
 	})
 	// The data deploy of plan 0042 has an action of its own: it is not one a member or a

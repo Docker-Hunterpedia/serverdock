@@ -2,10 +2,13 @@ package deploy
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -32,12 +35,37 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 		if err != nil {
 			return err
 		}
+		// Volumes are named after service ids, and apps made after the archive may have left
+		// theirs on a server: the restored counter starts far above any of them. The step is
+		// random, so that restoring the same archive twice does not give the same ids out
+		// twice, also one made after an earlier restore. At most 2^32 a restore: far from the
+		// limit of an id and of what JavaScript holds.
+		var random [4]byte
+		_, _ = rand.Read(random[:]) // never fails
+		step := 1_000_000 + int64(binary.BigEndian.Uint32(random[:]))
+		if _, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = max(seq + ?, ?) WHERE name = 'services'`, step, now.Unix()); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE services SET restore_hold = 1 WHERE active_deploy_id IS NOT NULL AND static_json IS NULL`)
 		if err != nil {
 			return err
 		}
 		held, _ = res.RowsAffected()
-		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', reason_code = 'restored',
+		// The restored state may call an authority active that was replaced since (plan 0046 G).
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) SELECT ?, id FROM internal_ca WHERE state = 'active'
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, domainstore.CAUnconfirmedKey); err != nil {
+			return err
+		}
+		// And a server it knows as enrolled may have been removed or replaced since: each one
+		// that ever got a certificate waits for its own confirmation too. An empty time of the
+		// last signing counts as before any enrollment (HeldServers).
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key GLOB 'internal_ca_confirmed:*'`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = '' WHERE key GLOB 'internal_ca_signed:*'`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', step = '', reason_code = 'restored',
 			reason = 'ServerDock was restored while this app was going back to ' || coalesce(from_server, 'this server') ||
 				'. The newer data may be there: check it before you start this one.' WHERE state = 'returning'`); err != nil {
 			return err

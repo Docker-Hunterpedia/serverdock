@@ -376,7 +376,8 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		switch {
 		case func() bool { _, err := domains.CheckAppDomainName(x.name, panelHosts); return err != nil }():
 			reason = routeErrPanelHost
-		case proxyspec.ValidDomainName(x.name) != nil:
+		// A private name is served with an uploaded certificate only (plan 0046 G).
+		case proxyspec.ValidDomainName(x.name) != nil, domains.Private(x.name) && x.source != domainstore.SourceUpload:
 			reason = routeErrName
 		case x.containerPort <= 0 && !x.static:
 			reason = routeErrNoPort
@@ -433,11 +434,6 @@ func (d *domainRoutes) build(ctx context.Context, r *Routes, boot bool) (domainP
 		acme = a
 	}
 	p.acme = &acme
-	if r.server != "" {
-		// The panel domain is always this server's: an enrolled server's route list never has it,
-		// nor an uploaded certificate (an upload is refused for its domains).
-		p.uploaded = slices.DeleteFunc(p.uploaded, func(name string) bool { return !own[name] })
-	}
 	if err := r.moveNames(ctx, &p); err != nil { // plan 0046 A
 		return domainPart{}, fmt.Errorf("reading the names of the moves: %w", err)
 	}

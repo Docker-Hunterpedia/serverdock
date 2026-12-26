@@ -85,6 +85,8 @@ type Housekeeping struct {
 	// Daily, if set, is called by each daily run before the cleanup and the update check
 	// (the certificate check and the alert pruning, wired by the server).
 	Daily func(ctx context.Context)
+	// SignBudget is internalCADaily's time per server; zero means signBudget.
+	SignBudget time.Duration
 	// ServerCerts, if set, is the servers' certificate part of the daily run (plan 0033): it clears
 	// unused renewals, warns, and renews what is due, and returns one sentence for the summary.
 	ServerCerts func(ctx context.Context) string
@@ -1238,7 +1240,7 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 		})
 	}
 	actions.Register(r, actions.Def[ServiceRefIn, VersionsOut]{
-		Name: "services.versions", Summary: "A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit or missing), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call.",
+		Name: "services.versions", Summary: "A service's kept versions for rollback: each image with its deploy numbers, size (an upper bound: shared layers count), state (live, in_use, kept, kept_elsewhere, over_limit, missing or kept_for_going_back), whether it can be deleted and why not, and what a rollback to it relies on. Versions removed from the server are not listed (deploys.list shows them). One Docker call.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Execute: func(ctx context.Context, _ actions.Call, in ServiceRefIn) (VersionsOut, error) {
 			return h.versionsAction(ctx, in)
@@ -1320,6 +1322,10 @@ type CertExpiry struct {
 	StoredName string
 	// Differs: the server serves another certificate of its own than the recorded one.
 	Differs bool
+	// Site: its key was made on its server; Internal: and the internal CA signed it, under
+	// the name Replaced if that authority signs no more.
+	Site, Internal bool
+	Replaced       string
 }
 
 // UploadLister is the uploaded certificates' summary: *domainstore.Store.
@@ -1408,6 +1414,7 @@ func (r *Routes) CertExpiries(ctx context.Context, db *store.Store, ds UploadLis
 			if u, ok := ups[c.Domain]; ok {
 				c.NotAfter = u.NotAfter
 				c.StoredID, c.StoredName = u.CertID, u.CertName
+				c.Site, c.Internal, c.Replaced = u.Site, u.Internal, u.Replaced
 				if s, ok := st[c.Domain]; u.Site && ok && s.Present && s.Source == proxyspec.SourceUpload {
 					if t, err := time.Parse(time.RFC3339, s.NotAfter); err == nil {
 						c.NotAfter = t
@@ -1445,6 +1452,8 @@ func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
 	if h.DB == nil {
 		return "", housekeeping.ErrSkipped
 	}
+	// Plan 0046 G. A certificate that could not be signed again fails the task, after the rest.
+	signed, renewErr := h.internalCADaily(ctx)
 	names, err := h.serverCertNames(ctx)
 	if err != nil {
 		return "", err
@@ -1497,6 +1506,12 @@ func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
 		return "", err
 	}
 	if len(names) == 0 {
+		if renewErr != nil {
+			return "", renewErr
+		}
+		if signed > 0 {
+			return fmt.Sprintf("Signed %d certificates of the internal CA again.", signed), nil
+		}
 		return "", housekeeping.ErrSkipped
 	}
 	summary := fmt.Sprintf("Asked %d other servers about their certificates.", len(names))
@@ -1504,7 +1519,7 @@ func (h *Housekeeping) SiteCertsTask(ctx context.Context) (string, error) {
 		sort.Strings(silent)
 		summary += " No answer from " + agent.CleanText(strings.Join(silent, ", "), 200) + "."
 	}
-	return summary, nil
+	return summary, renewErr
 }
 
 // serverCertNames are the names with certificates that each other server holds: the automatic

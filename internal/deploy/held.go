@@ -50,6 +50,14 @@ var heldRules = map[string]heldRef{
 	// Plan 0046 D: they change which certificate the app's name is served with.
 	"certificates.site_request": heldDomain,
 	"certificates.site_install": heldDomain,
+	// Plan 0046 G.
+	"domains.use_internal_ca":     heldDomain,
+	"certificates.renew_internal": heldDomain,
+	"internal_ca.create":          heldNone,
+	"internal_ca.replace":         heldNone,
+	"internal_ca.remove":          heldNone,
+	"internal_ca.confirm_server":  heldNone,
+	"internal_ca.confirm":         heldNone,
 
 	"services.promote": heldNone, // "from" and "to" are services
 
@@ -94,7 +102,7 @@ var heldRules = map[string]heldRef{
 	"push.confirm": heldNone, "push.remove": heldNone, "push.subscribe": heldNone, "push.test": heldNone, "push.update": heldNone,
 	"panel.dns_set": heldNone, "panel.record_keep_ip_flag": heldNone, "panel.set_domain": heldNone, "panel.set_keep_ip": heldNone,
 	"registries.delete": heldNone, "registries.set": heldNone, "registries.set_servers": heldNone,
-	"servers.add": heldNone, "servers.renew": heldNone, "servers.revoke": heldNone, "servers.sync": heldNone, "servers.upgrade_agent": heldNone,
+	"servers.add": heldNone, "servers.remove": heldNone, "servers.renew": heldNone, "servers.revoke": heldNone, "servers.sync": heldNone, "servers.upgrade_agent": heldNone,
 	"system.docker_ack": heldNone, "system.lifecycle_recorded": heldNone, "system.record_update_rollback": heldNone,
 	"system.restart_check": heldNone, "system.restart_recorded": heldNone, "system.update": heldNone, "system.update_check": heldNone,
 	"tokens.create": heldNone, "tokens.revoke": heldNone,
@@ -115,17 +123,16 @@ func HeldDecided(action string) bool { return heldRules[action] != 0 }
 // whatever queues work for it. One place for all of them, so that a new action is held too
 // (heldRules). A service is held from the transaction that makes it, so nothing can slip in
 // before. Deleting a returned app and stopping a command stay possible.
-func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
-	if name == "services.command_stop" {
-		return nil
-	}
+// actionServices are the apps an action names, as its input and heldRules say it: for the
+// guards of an adoption and of a move.
+func (d *svcDeps) actionServices(ctx context.Context, name string, in any) ([]int64, error) {
 	raw, err := json.Marshal(in)
 	if err != nil {
-		return actions.Unavailable("the request could not be checked")
+		return nil, actions.Unavailable("the request could not be checked")
 	}
 	var refs map[string]any
 	if json.Unmarshal(raw, &refs) != nil {
-		return nil // not an object: it names nothing
+		return nil, nil // not an object: it names nothing
 	}
 	var services []int64
 	add := func(query string, args ...any) error {
@@ -151,7 +158,7 @@ func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
 		ref, _ := refs[key].(string)
 		if project, service, ok := strings.Cut(ref, "/"); ok {
 			if err := add(`SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, service); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
@@ -159,7 +166,7 @@ func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
 	case heldProject:
 		project, _ := refs["project"].(string)
 		if err := ofProject(project); err != nil {
-			return err
+			return nil, err
 		}
 		if name == "environments.create" {
 			from, _ := refs["from"].(string)
@@ -167,25 +174,36 @@ func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
 			switch {
 			case errors.Is(err, actions.ErrNotFound):
 			case err != nil:
-				return err
+				return nil, err
 			default:
 				if err := ofProject(source); err != nil {
-					return err
+					return nil, err
 				}
 			}
 		}
 	case heldFrom:
 		from, _ := refs["from"].(string)
 		if err := ofProject(from); err != nil {
-			return err
+			return nil, err
 		}
 	case heldDomain:
 		raw, _ := refs["name"].(string)
 		if n, err := domains.ParseDomainName(raw); err == nil {
 			if err := add(`SELECT service_id FROM domains WHERE name = ? AND service_id IS NOT NULL`, n.ASCII); err != nil {
-				return err
+				return nil, err
 			}
 		}
+	}
+	return services, nil
+}
+
+func (d *svcDeps) heldGuard(ctx context.Context, name string, in any) error {
+	if name == "services.command_stop" {
+		return nil
+	}
+	services, err := d.actionServices(ctx, name, in)
+	if err != nil {
+		return err
 	}
 	for _, id := range services {
 		err := jobs.Held(ctx, d.DB.R, id, 0)
