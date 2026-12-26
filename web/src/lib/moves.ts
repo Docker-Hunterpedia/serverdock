@@ -7,13 +7,19 @@ import { howLong } from './volumes';
 
 type S = components['schemas'];
 
-export type MovePlan = S['MovesPlanOutput'];
+/** One domain in a plan: the server's words for its certificate and its DNS record. */
+export type MoveDomain = { name: string; certificate: string; record: string };
+/** Written out until the generated types have them (w3/0046-a6). */
+type Names = { domains?: MoveDomain[]; covered_names?: string[] };
+export type MovePlan = S['MovesPlanOutput'] & Names;
 export type MoveStarted = S['MovesMoveOutput'];
-export type Move = S['MovesGetOutput'];
-export type MoveInput = S['MovesPlanInput'];
+/** waiting_names: the domains whose DNS has not been seen at the server the app went to. */
+export type Move = S['MovesGetOutput'] & { waiting_names?: string[] };
+export type MoveInput = S['MovesPlanInput'] & { accept_names?: string[] };
+export type BackInput = S['MovesGoBackInput'] & { accept_names?: string[] };
 /** A move as the list has it: less than one move read by itself. */
 export type ListedMove = NonNullable<S['MovesListOutput']['moves']>[number];
-export type BackPlan = S['MovesBackPlanOutput'];
+export type BackPlan = S['MovesBackPlanOutput'] & Names;
 
 export const planMove = (input: MoveInput, signal?: AbortSignal) => runAction<MovePlan>('moves.plan', input, signal);
 /** `typed`: the <project>/<service> the person typed. */
@@ -24,7 +30,13 @@ export const cancelMove = (move: number) => runAction<S['MovesCancelOutput']>('m
 
 export const planBack = (service: string, signal?: AbortSignal) => runAction<BackPlan>('moves.back_plan', { service }, signal);
 /** `service` is the one the plan named, and what the person typed. */
-export const goBack = (input: S['MovesGoBackInput'], typed: string) => withStepUp(() => runAction<S['MovesGoBackOutput']>('moves.go_back', input, undefined, typed), `to give ${input.service} back`, 'Go back');
+export const goBack = (input: BackInput, typed: string) => withStepUp(() => runAction<S['MovesGoBackOutput']>('moves.go_back', input, undefined, typed), `to give ${input.service} back`, 'Go back');
+
+/** The tick for the covered names; no key of the server has this form. */
+export const COVERED = 'covered names';
+/** The list runs both ways: what the target's check covers, and checks of others over these domains. */
+export const coveredText = (names: string[], what: 'move' | 'way back') =>
+	`A DNS check lets a server get certificates for every name below the checked one. After this ${what} that reaches between the app's domains and these names on other servers: ${names.join(', ')}. A server keeps such a certificate even if the ${what} fails.`;
 
 export const movePath = (move: number) => `/moves/${move}`;
 export const serverWord = (server: string) => (server === 'local' ? 'this server' : server);

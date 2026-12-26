@@ -10,7 +10,8 @@
 	import { bytes } from '../../../../../../lib/docker';
 	import Field from '../../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
-	import { isOpen, listMoves, movePath, planMove, serverWord, startMove, type MoveInput, type MovePlan } from '../../../../../../lib/moves';
+	import { COVERED, coveredText, isOpen, listMoves, movePath, planMove, serverWord, startMove, type MoveInput, type MovePlan } from '../../../../../../lib/moves';
+	import MoveDomains from '../../../../../../lib/MoveDomains.svelte';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import { listServers } from '../../../../../../lib/servers';
 	import { getService, loadErrorMessage, mutationMessage, servicePath } from '../../../../../../lib/services';
@@ -150,7 +151,8 @@
 	async function move() {
 		if (busy || !plan || !planned) return;
 		const ticks = plan.ticks;
-		if (ticks.some((t) => !accepted[t.key])) {
+		const covered = plan.covered_names ?? [];
+		if (ticks.some((t) => !accepted[t.key]) || (covered.length && !accepted[COVERED])) {
 			tickError = '';
 			await tick();
 			tickError = 'Tick each point under "Say yes to these" first.';
@@ -158,7 +160,7 @@
 			return;
 		}
 		tickError = '';
-		const sent = { ...planned, plan: plan.plan, accept: ticks.map((t) => t.key) };
+		const sent = { ...planned, plan: plan.plan, accept: ticks.map((t) => t.key), ...(covered.length ? { accept_names: covered } : {}) };
 		const asked = await dialog?.ask({
 			title: `Move ${sent.service} to ${serverWord(plan.to)}?`,
 			lines: [plan.outage, `${namesAfter(!!sent.keep_name, plan)} ${capital(serverWord(plan.from))} keeps its data, variables and files.`, 'This needs a fresh two-factor code.'],
@@ -265,6 +267,7 @@
 				{:else}
 					<p>No volume is copied: the app has none.</p>
 				{/if}
+				{#if plan.domains}<MoveDomains domains={plan.domains} from={serverWord(plan.from)} to={serverWord(plan.to)} />{/if}
 				<h3>Stays behind</h3>
 				<ul>{#each plan.stays as s, i (i)}<li>{s}</li>{/each}</ul>
 				<h3>Outage</h3>
@@ -272,12 +275,15 @@
 				{#if plan.can_keep_name || keep}
 					<label class="chk"><input type="checkbox" bind:checked={keep} onchange={() => void readPlan()} /> <span>Keep the name <code>{project}</code> for the new project</span></label>
 				{/if}
-				{#if planned && plan.ready && plan.ticks.length}
+				{#if planned && plan.ready && (plan.ticks.length || plan.covered_names?.length)}
 					<fieldset aria-describedby={tickError ? 'tick-error' : undefined}>
 						<legend>Say yes to these</legend>
 						{#each plan.ticks as t (t.key)}
 							<label class="chk"><input type="checkbox" data-tick bind:checked={accepted[t.key]} /> <span>{t.text}</span></label>
 						{/each}
+						{#if plan.covered_names?.length}
+							<label class="chk"><input type="checkbox" data-tick bind:checked={accepted[COVERED]} /> <span>{coveredText(plan.covered_names, 'move')}</span></label>
+						{/if}
 					</fieldset>
 				{/if}
 				{#if tickError}<p class="error" id="tick-error" role="alert">{tickError}</p>{/if}

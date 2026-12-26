@@ -7,7 +7,8 @@
 	import { ApiError, Cancelled, setStepUpHandler } from './api';
 	import Card from './Card.svelte';
 	import FormDialog from './FormDialog.svelte';
-	import { goBack, planBack, serverWord, type BackPlan } from './moves';
+	import { COVERED, coveredText, goBack, planBack, serverWord, type BackPlan } from './moves';
+	import MoveDomains from './MoveDomains.svelte';
 	import { mutationMessage } from './services';
 	import StepUpDialog from './StepUpDialog.svelte';
 
@@ -77,7 +78,8 @@
 		if (busy || !plan?.service) return;
 		// What the question is about and what is sent, fixed here.
 		const shown = plan;
-		if (shown.ticks.some((t) => !accepted[t.key])) {
+		const covered = shown.covered_names ?? [];
+		if (shown.ticks.some((t) => !accepted[t.key]) || (covered.length && !accepted[COVERED])) {
 			tickError = '';
 			await tick();
 			tickError = 'Tick each point under "Say yes to these" first.';
@@ -85,7 +87,7 @@
 			return;
 		}
 		tickError = '';
-		const sent = { service: shown.service!, plan: shown.plan, accept: shown.ticks.map((t) => t.key) };
+		const sent = { service: shown.service!, plan: shown.plan, accept: shown.ticks.map((t) => t.key), ...(covered.length ? { accept_names: covered } : {}) };
 		const asked = await dialog?.ask({
 			title: `Give ${sent.service} back to ${serverWord(shown.to ?? '')}?`,
 			lines: [`The old version is started on ${serverWord(shown.to ?? '')} on the data it kept, and takes the traffic back when it is healthy.`, ...shown.notes, 'This needs a fresh two-factor code.'],
@@ -141,12 +143,16 @@
 			<h3>Before you go back</h3>
 			<ul data-testid="back-notes">{#each plan.notes as n, i (i)}<li>{n}</li>{/each}</ul>
 		{/if}
-		{#if plan.ready && plan.ticks.length}
+		{#if plan.domains?.length}<MoveDomains domains={plan.domains} from={serverWord(plan.from ?? '')} to={serverWord(plan.to ?? '')} />{/if}
+		{#if plan.ready && (plan.ticks.length || plan.covered_names?.length)}
 			<fieldset aria-describedby={tickError ? 'back-tick-error' : undefined}>
 				<legend>Say yes to these</legend>
 				{#each plan.ticks as t (t.key)}
 					<label class="chk"><input type="checkbox" data-back-tick bind:checked={accepted[t.key]} /> <span>{t.text}</span></label>
 				{/each}
+				{#if plan.covered_names?.length}
+					<label class="chk"><input type="checkbox" data-back-tick bind:checked={accepted[COVERED]} /> <span>{coveredText(plan.covered_names, 'way back')}</span></label>
+				{/if}
 			</fieldset>
 		{/if}
 		{#if tickError}<p class="error" id="back-tick-error" role="alert">{tickError}</p>{/if}
