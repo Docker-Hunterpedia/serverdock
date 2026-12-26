@@ -134,7 +134,6 @@ jobs:
           .github/scripts/bench-needed_test.sh
           .github/scripts/ci-scope_test.sh
           .github/scripts/docker-rc-needed_test.sh
-          .github/scripts/moves-needed_test.sh
           .github/scripts/upgrades-needed_test.sh
           .github/scripts/binary-size_test.sh
           .github/scripts/agent-legs_test.sh
@@ -660,7 +659,7 @@ jobs:
       docker_rc: ${{ steps.diff.outputs.docker_rc }}
       docker_rc_reason: ${{ steps.diff.outputs.docker_rc_reason }}
       upgrades: ${{ steps.diff.outputs.upgrades }}
-      moves: ${{ steps.diff.outputs.moves }}
+      moves: ${{ steps.diff.outputs.moves }} # set by ci-areas.sh (w3/test-speed)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -691,15 +690,14 @@ jobs:
             fi
           fi
           if [ -n "$full" ]; then
-            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\nupgrades=true\nmoves=true\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
+            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\nupgrades=true\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
           else
             .github/scripts/bench-needed.sh
             .github/scripts/ci-scope.sh
             .github/scripts/docker-rc-needed.sh
             .github/scripts/upgrades-needed.sh
-            .github/scripts/moves-needed.sh
           fi
-          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason|upgrades|upgrades_reason|moves|moves_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason|upgrades|upgrades_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
 
   # The Compose suite against Docker (plan 0044 B): the Compose CLI reads every accepted case as
   # ServerDock does, and six stacks applied by a real server have, by docker inspect, the command,
@@ -1377,11 +1375,11 @@ jobs:
 
   # Plan 0046 A: the kill tests of moving an app between servers, in two jobs side by side: each
   # case has its own ServerDock and agents and takes a minute or two. On a pull request they run
-  # only when something they pass through changed (.github/scripts/moves-needed.sh). One Docker
+  # only when something they pass through changed (.github/scripts/ci-areas.sh). One Docker
   # daemon, as the other remote-agent suites.
   integration-moves-kill:
     needs: [changes]
-    if: needs.changes.outputs.moves == 'true'
+    if: needs.changes.outputs.moves == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 55
     permissions:
@@ -1473,7 +1471,7 @@ jobs:
 
   integration-moves-servers:
     needs: [changes]
-    if: needs.changes.outputs.moves == 'true'
+    if: needs.changes.outputs.moves == 'true' && needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
