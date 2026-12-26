@@ -215,6 +215,14 @@ func TestRunningMoveAsksAgain(t *testing.T) {
 			t.Fatal(state, swap, reason)
 		}
 	})
+	t.Run("it ended meanwhile", func(t *testing.T) {
+		m, open := start(t)
+		mustExec(t, m.st, newApp, m.old)
+		mustExec(t, m.st, `UPDATE app_moves SET state = 'failed'`)
+		if err := m.runner.moveRuns(context.Background(), open); err == nil {
+			t.Fatal("it goes on")
+		}
+	})
 	t.Run("a public port came", func(t *testing.T) {
 		m, open := start(t)
 		mustExec(t, m.st, `UPDATE services SET public_port = 5000 WHERE id = ?`, m.old)
@@ -445,5 +453,88 @@ func TestServiceSaysItsMove(t *testing.T) {
 		if get("p/web") != c.old || get("p-2/web") != c.new {
 			t.Fatal(c.set, get("p/web"), get("p-2/web"))
 		}
+	}
+}
+
+// The old app takes a repair only while there is something to repair, and the way back says
+// what it is instead of queueing a job that fails.
+func TestSwitchedOldAppTakesARepair(t *testing.T) {
+	m := newMoveRig(t)
+	m.switched(t)
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st}}
+	may := func(name string) bool {
+		return d.moveGuard(context.Background(), name, map[string]any{"service": "p/web"}) == nil
+	}
+	back := func() string {
+		_, err := judgeBack(context.Background(), m.st.R, m.old)
+		if err == nil {
+			return ""
+		}
+		return err.Error()
+	}
+	for _, c := range []struct {
+		set, undo, why string
+		repairs        []string
+	}{
+		{`INSERT INTO spare_volumes(service_id, volume, part, state, reason, target, created_at, since) VALUES (1, 'data', 'abc', 'found', 'found', '/data', 'x', 'x')`,
+			`DELETE FROM spare_volumes WHERE state = 'found'`, "choose which to use", []string{"volumes.keep_current", "volumes.switch"}},
+		{`UPDATE services SET env_lost = 1 WHERE id = 1`, `UPDATE services SET env_lost = 0`, "variables of p/web were lost", []string{"services.env_set"}},
+		{`UPDATE services SET files_lost = 1 WHERE id = 1`, `UPDATE services SET files_lost = 0`, "config files of p/web were lost", []string{"services.files_set"}},
+	} {
+		for _, name := range c.repairs {
+			if may(name) {
+				t.Error(name, "with nothing to repair")
+			}
+		}
+		mustExec(t, m.st, c.set)
+		for _, name := range c.repairs {
+			if !may(name) {
+				t.Error(name, "refused")
+			}
+		}
+		if got := back(); !strings.Contains(got, c.why) {
+			t.Error(got)
+		}
+		mustExec(t, m.st, c.undo)
+	}
+	if got := back(); got != "" {
+		t.Fatal(got)
+	}
+	// The version names variables that are gone: what was saved again is used.
+	mustExec(t, m.st, `INSERT INTO service_env_versions(id, service_id, version, ciphertext, names_json, actor_kind, actor_id, created_at) VALUES (77, 1, 9, x'00', '[]', 'user', '1', 'x')`)
+	mustExec(t, m.st, `UPDATE services SET env_version_id = 77 WHERE id = 1`)
+	snap := Snapshot{EnvVersion: 3, EnvVersionID: 55, FileVersion: 2, FileVersionID: 56}
+	if err := savedAgain(context.Background(), m.st.R, m.old, &snap); err != nil || snap.EnvVersion != 9 || snap.EnvVersionID != 77 || snap.FileVersionID != 0 || snap.FileVersion != 0 {
+		t.Fatal(err, snap.EnvVersion, snap.EnvVersionID, snap.FileVersionID)
+	}
+}
+
+// What a failed move left is deleted and nothing else; an environment is not made of the
+// project that a swap gave up.
+func TestKeptAppsTakeNothingNew(t *testing.T) {
+	m := newMoveRig(t)
+	if _, err := m.move(); err != nil {
+		t.Fatal(err)
+	}
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st}}
+	guard := func(name string, in map[string]any) error { return d.moveGuard(context.Background(), name, in) }
+	mustExec(t, m.st, `UPDATE app_moves SET state = 'failed'`)
+	for _, name := range []string{"services.env_set", "cron.create", "webhooks.create", "volumes.switch", "a.new_action"} {
+		if err := guard(name, map[string]any{"service": "p-2/web"}); err == nil || !strings.Contains(err.Error(), "left behind") {
+			t.Error(name, err)
+		}
+	}
+	for name, in := range map[string]map[string]any{"services.delete": {"service": "p-2/web"}, "projects.delete": {"project": "p-2"}, "services.create": {"project": "p-2"}} {
+		if err := guard(name, in); err != nil {
+			t.Error(name, err)
+		}
+	}
+	mustExec(t, m.st, `UPDATE app_moves SET state = 'switched'`)
+	if err := guard("environments.create", map[string]any{"project": "p", "name": "staging"}); err != nil {
+		t.Error(err)
+	}
+	mustExec(t, m.st, `UPDATE app_moves SET swapped = 1`)
+	if err := guard("environments.create", map[string]any{"project": "p", "name": "staging"}); err == nil || !strings.Contains(err.Error(), "swapped") {
+		t.Error(err)
 	}
 }

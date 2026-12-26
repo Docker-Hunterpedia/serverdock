@@ -869,7 +869,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err != nil {
 		return err
 	}
-	moveSched = deploy.MoveCleaner{Scheduler: sched, Ready: func(server string) bool {
+	moveSched = deploy.MoveCleaner{Scheduler: sched, LogRoot: filepath.Join(cfg.Data, "deploy-logs"), Ready: func(server string) bool {
 		return server == "" || resolver.Check(cpCtx, deploy.RemoteServer(server)) == nil
 	}}
 	// The domain part of the routes (plan 0006): on only with the embedded proxy.
@@ -1323,7 +1323,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	}, Forget: func(name string) {
 		ss.Forget(name)
 		resolver.Forget(name)
-		if err := deploy.ForgetRevokedMoves(cpCtx, st, time.Now()); err != nil {
+		if err := deploy.ForgetRevokedMoves(cpCtx, st, moveSched.LogRoot, time.Now()); err != nil {
 			log.Warn("what a failed move left on a revoked server is still listed", "server", name, "err", err.Error())
 		}
 	}, Sync: func(ctx context.Context, name string) (servers.SyncResult, error) {

@@ -470,8 +470,14 @@ func (r *Runner) moveRuns(ctx context.Context, m openMove) error {
 		return r.moveState(ctx, m.id, `state = 'running'`)
 	}
 	return r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'running', swap_names = 0, reason = ? WHERE id = ? AND state = 'preparing'`, notSwapped+why, m.id)
-		return err
+		res, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'running', swap_names = 0, reason = ? WHERE id = ? AND state = 'preparing'`, notSwapped+why, m.id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			return errors.New("the move is not open any more")
+		}
+		return nil
 	})
 }
 

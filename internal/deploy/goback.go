@@ -229,6 +229,11 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 			m.fromRef + " and " + m.toRef + " each have a webhook: remove the one of " + m.fromRef + " first"},
 		{`SELECT EXISTS (SELECT 1 FROM image_hooks a, image_hooks b WHERE a.service_id = ? AND b.service_id = ?)`, []any{m.from, m.to},
 			m.fromRef + " and " + m.toRef + " each have an address for CI: remove the one of " + m.fromRef + " first"},
+		// The job would fail on each of these.
+		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND state = 'found')`, []any{m.from},
+			"ServerDock found newer data of " + m.fromRef + " that its records do not know: choose which to use first"},
+		{`SELECT env_lost FROM services WHERE id = ?`, []any{m.from}, "the variables of " + m.fromRef + " were lost with the master key: save them again first"},
+		{`SELECT files_lost FROM services WHERE id = ?`, []any{m.from}, "the config files of " + m.fromRef + " were lost with the master key: save them again first"},
 		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key IN ('service:' || ?, 'service:' || ?) AND state IN ('queued', 'running'))`, []any{m.from, m.to}, "a job of one of the two apps is queued or running"},
 		// Domains do not change hands yet (plan 0046 A6): a name added since would be left without an app.
 		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, []any{m.to}, "remove the domains of the moved app first: going back does not take them along yet"},
@@ -298,6 +303,9 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 	}
 	snap.Move = m.id
 	snap.withoutCommands()
+	if err := savedAgain(ctx, d.DB.R, m.from, &snap); err != nil {
+		return out, err
+	}
 	if err := snap.Validate(); err != nil {
 		return out, actions.InvalidInput("%v", err)
 	}
@@ -368,4 +376,35 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 	queue.Notify()
 	out.Notice = fmt.Sprintf("What was changed on %s since %s stays there and is not in the old app.", serverShown(m.toServer), m.upAt)
 	return out, nil
+}
+
+// savedAgain points the old version at the app's present variables and config files where the
+// ones it ran with are gone: they were lost with the master key and have been saved again.
+func savedAgain(ctx context.Context, q jobs.RowQuerier, service int64, snap *Snapshot) error {
+	for _, v := range []struct {
+		table, column string
+		number        *int
+		id            *int64
+	}{
+		{"service_env_versions", "env_version_id", &snap.EnvVersion, &snap.EnvVersionID},
+		{"service_file_versions", "file_version_id", &snap.FileVersion, &snap.FileVersionID},
+	} {
+		if *v.id == 0 {
+			continue
+		}
+		var there bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+v.table+` WHERE id = ? AND service_id = ?)`, *v.id, service).Scan(&there); err != nil {
+			return err
+		}
+		if there {
+			continue
+		}
+		var number, id sql.NullInt64
+		err := q.QueryRowContext(ctx, `SELECT v.version, v.id FROM services s JOIN `+v.table+` v ON v.id = s.`+v.column+` WHERE s.id = ?`, service).Scan(&number, &id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		*v.number, *v.id = int(number.Int64), id.Int64
+	}
+	return nil
 }
