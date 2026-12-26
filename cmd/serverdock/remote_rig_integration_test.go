@@ -120,6 +120,7 @@ type remoteRig struct {
 type rigOpts struct {
 	armed       bool          // the hub runs with the armed pause (the agent kill matrix)
 	renewStable time.Duration // the hub's SERVERDOCK_TESTHOOK_RENEW_STABLE (0: the shipped 10 minutes)
+	gitURL      string        // every build fetches this instead of the saved repository URL
 }
 
 func newRemoteRig(t *testing.T, o rigOpts) *remoteRig {
@@ -160,6 +161,9 @@ func newRemoteRig(t *testing.T, o rigOpts) *remoteRig {
 		r.hubEnv = []string{"SERVERDOCK_TESTHOOK_ARMED=1", "SERVERDOCK_TESTHOOK_DIR=" + r.hookDir}
 	}
 
+	if o.gitURL != "" {
+		r.hubEnv = append(r.hubEnv, "SERVERDOCK_TESTHOOK_GIT_URL="+o.gitURL)
+	}
 	if o.renewStable > 0 {
 		r.hubEnv = append(r.hubEnv, "SERVERDOCK_TESTHOOK_RENEW_STABLE="+o.renewStable.String())
 	}

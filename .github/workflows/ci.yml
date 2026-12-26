@@ -1408,6 +1408,12 @@ jobs:
         run: |
           docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
           docker push "$SD_TEST_APP_IMAGE"
+      - name: load the BuildKit AppArmor profile (a move builds a built app again)
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo install -m 0644 internal/build/apparmor/serverdock-buildkit /etc/apparmor.d/serverdock-buildkit
+            sudo apparmor_parser -r /etc/apparmor.d/serverdock-buildkit
+          fi
       - name: start a TLS registry on the Docker bridge for the remote-agent tests
         # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
         # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
@@ -1460,10 +1466,10 @@ jobs:
           PEBBLE_WFE_NONCEREJECT: "0"
         run: |
           go test -race -tags integration -count=1 -timeout 40m -v \
-            -run '^TestIntegrationMoveKillNine$' \
+            -run '^TestIntegrationMoveKillNine(InTheBuild)?$' \
             ./cmd/serverdock 2>&1 | grep -v '^{' | tee moves.log
           status="${PIPESTATUS[0]}"
-          .github/scripts/pass-check.sh moves.log TestIntegrationMoveKillNine
+          .github/scripts/pass-check.sh moves.log TestIntegrationMoveKillNine TestIntegrationMoveKillNineInTheBuild
           exit "$status"
       - name: registry log on failure
         if: failure()

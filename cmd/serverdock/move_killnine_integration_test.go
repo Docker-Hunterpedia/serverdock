@@ -16,6 +16,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/testbin"
 )
 
@@ -141,7 +142,13 @@ type moveRig struct {
 
 func newMoveRig(t *testing.T, route moveRoute) *moveRig {
 	t.Helper()
-	m := &moveRig{remoteRig: newRemoteRig(t, rigOpts{armed: true}), route: route, side: map[string]*rigAgent{},
+	return newMoveRigOn(t, route, "")
+}
+
+// newMoveRigOn is newMoveRig; with a repository's URL the app is built from it, not pulled.
+func newMoveRigOn(t *testing.T, route moveRoute, gitURL string) *moveRig {
+	t.Helper()
+	m := &moveRig{remoteRig: newRemoteRig(t, rigOpts{armed: true, gitURL: gitURL}), route: route, side: map[string]*rigAgent{},
 		agentCable: map[string]*cable{}, dockerCable: map[string]*cable{}}
 	for _, name := range []string{route.from, route.to} {
 		if name == "" {
@@ -157,6 +164,11 @@ func newMoveRig(t *testing.T, route moveRoute) *moveRig {
 	}
 	in := map[string]any{"project": "mv", "name": "app", "image_ref": m.remoteImage, "container_port": 8080,
 		"health": map[string]any{"kind": "tcp", "timeout_s": 60, "passes": 1}, "drain_s": 10, "stop_grace_s": 2}
+	if gitURL != "" {
+		delete(in, "image_ref")
+		in["git"] = map[string]any{"repo_url": "https://github.com/acme/app.git", "branch": "main"}
+		t.Cleanup(func() { m.removeBuildObjects() })
+	}
 	if route.from != "" {
 		in["server"] = route.from
 	}
@@ -798,4 +810,87 @@ func TestIntegrationMoveEnrolledAgain(t *testing.T) {
 		}
 		m.holds("sd-"+first[:8]+"-s"+i64s(m.newSvc)+"-data", newMarker, "on the machine that was replaced")
 	})
+}
+
+func (m *moveRig) removeBuildObjects() {
+	label := "label=" + build.LabelBuilder + "=" + m.hubInstance
+	for _, id := range strings.Fields(m.docker("ps", "-aq", "--filter", label)) {
+		_ = exec.Command("docker", "rm", "-f", "-v", id).Run()
+	}
+	for _, id := range strings.Fields(m.docker("network", "ls", "-q", "--filter", label)) {
+		_ = exec.Command("docker", "network", "rm", id).Run()
+	}
+	for _, id := range strings.Fields(m.docker("volume", "ls", "-q", "--filter", label)) {
+		_ = exec.Command("docker", "volume", "rm", "-f", id).Run()
+	}
+	for _, svc := range []int64{m.oldSvc, m.newSvc} {
+		for _, ref := range strings.Fields(m.docker("images", "--format", "{{.Repository}}:{{.Tag}}", "serverdock.invalid/s"+i64s(svc))) {
+			_ = exec.Command("docker", "image", "rm", "-f", ref).Run()
+		}
+	}
+}
+
+// muslBusybox is busybox:musl by digest: one static program, so an image can be built from
+// nothing, without a registry that the builder would have to trust.
+const muslBusybox = "busybox@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c"
+
+// builtRepo is a repository whose Dockerfile takes 20 s to build: long enough to cut.
+func builtRepo(t *testing.T) *e2eRepo {
+	t.Helper()
+	repo := newE2ERepo(t)
+	id, err := exec.Command("docker", "create", muslBusybox).Output()
+	if err != nil {
+		t.Fatalf("docker create busybox: %v", err)
+	}
+	c := strings.TrimSpace(string(id))
+	defer func() { _ = exec.Command("docker", "rm", c).Run() }()
+	file := filepath.Join(t.TempDir(), "busybox")
+	if out, err := exec.Command("docker", "cp", c+":/bin/busybox", file).CombinedOutput(); err != nil {
+		t.Fatalf("docker cp: %v: %s", err, out)
+	}
+	bin, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerfile := "FROM scratch\n"
+	for _, name := range []string{"busybox", "sh", "cat", "dd"} {
+		dockerfile += "COPY --chmod=0755 busybox /bin/" + name + "\n"
+	}
+	dockerfile += "COPY index.html /www/index.html\n" +
+		"RUN [\"/bin/busybox\", \"sleep\", \"20\"]\n" +
+		"CMD [\"/bin/busybox\", \"httpd\", \"-f\", \"-p\", \"8080\", \"-h\", \"/www\"]\n"
+	repo.publish(map[string]string{"Dockerfile": dockerfile, "busybox": string(bin), "index.html": "ok\n"})
+	return repo
+}
+
+// TestIntegrationMoveKillNineInTheBuild is K1: ServerDock is killed while the move builds the
+// recorded commit again. The build is interrupted, so the move failed; the old app never
+// stopped; the new app is deleted; and a new try moves it.
+func TestIntegrationMoveKillNineInTheBuild(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		m10bSkipOrFail(t, "no docker CLI")
+	}
+	m := newMoveRigOn(t, outward, builtRepo(t).url)
+	old := m.only(outward.from, m.oldSvc)
+	started := m.inspectField(old, "{{.State.StartedAt}}")
+	m.move()
+	m.waitFor("the move's build to run", 3*time.Minute, func() bool {
+		var status string
+		m.scan(`SELECT status FROM builds WHERE service_id = ? ORDER BY id DESC LIMIT 1`, []any{m.newSvc}, &status)
+		if status == "succeeded" || status == "failed" {
+			t.Fatalf("the build ended %q before it could be cut: the case tests nothing", status)
+		}
+		return status != "" && status != "queued" && m.docker("ps", "-q", "--filter", "label="+build.LabelBuilder+"="+m.hubInstance) != ""
+	})
+	m.killHub()
+	if st := m.settled(); st != "failed" {
+		t.Errorf("the move is %q, want failed", st)
+	}
+	if now := m.only(outward.from, m.oldSvc); now != old || m.inspectField(now, "{{.State.StartedAt}}") != started {
+		t.Error("the old app was stopped or made again, although only the build was cut")
+	}
+	if _, _, stopped := m.row(); stopped {
+		t.Error("the row says the old app was stopped")
+	}
+	m.after("failed")
 }
