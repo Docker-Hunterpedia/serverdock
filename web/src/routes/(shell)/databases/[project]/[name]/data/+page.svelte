@@ -108,7 +108,7 @@
 		}
 	}
 
-	/** Brings a failure into view and leaves the focus where it is. */
+	/** Brings a failure, or what is waited for, into view and leaves the focus where it is. */
 	const inSight = (node: HTMLElement) => node.scrollIntoView({ block: 'nearest' });
 
 	async function load() {
@@ -230,7 +230,7 @@
 </svelte:head>
 
 {#snippet told(at: Place)}
-	{#if waiting?.at === at}<p class="word">{waiting.text}</p>{/if}
+	{#if waiting?.at === at}<p class="word" use:inSight>{waiting.text}</p>{/if}
 	{#if problem?.at === at}<p class="banner" use:inSight><StatusIcon name="warn" /> {problem.text}</p>{/if}
 {/snippet}
 
