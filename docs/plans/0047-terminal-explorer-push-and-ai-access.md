@@ -233,10 +233,12 @@ Refused: a static site ("has no container"), a container that does not run, an a
 - **Ended at once** by `terminal.EndFor` when the session is revoked, the person is removed or changes role, the app is deleted, or an admin presses End.
 - **The shell has to be ended, not only the connection.** Docker has no call that ends an exec [1], and processes were reported to go on [2]. When its stream closes, for whatever reason, **the `exec_tty` handler itself** does this on a fresh context of 8 seconds, because the stream's own is cancelled by then:
   1. it closes the hijacked connection;
-  2. it runs a second exec in the same container as the same user: a constant script that finds `SERVERDOCK_TERMINAL=<id>` in `/proc/*/environ` and sends HUP, after 2 seconds KILL. Background jobs carry the variable too and end with it; the page says so beforehand;
+  2. it runs a second exec in the same container as the same user: a constant script that finds `SERVERDOCK_TERMINAL=<id>` in `/proc/*/environ` and sends HUP and TERM (TERM for a program that was started with HUP ignored), after 2 seconds KILL. Background jobs carry the variable too and end with it; the page says so beforehand;
   3. it asks `/exec/{id}/json` until `Running` is false. **A stopped or missing container counts as ended.**
 - Not confirmed (an image without `cat`): `may_still_run = 1`, and the page says "A process may still run in the container. Restart the app to be sure." It never says "ended" alone in that case.
 - **At the panel's start,** open rows are closed as `panel_restarted`, and steps 2 and 3 run once for them and for rows with `may_still_run`. If the crash came before the exec id was written, step 3 cannot ask: the marker runs, and the row shows "may still run".
+
+- **A PostgreSQL database can restart, and usually does,** when a terminal ends while a program still runs in it (`psql` is enough): PostgreSQL is process 1 and restarts when a process left to it ends by a signal. Every connection to it drops for a moment. The page and the guide say so. Starting database containers with Docker's `Init` would prevent it; that is not in Phase 2.
 
 **What is kept:** the row and the audit intent and outcome. **Neither keys nor output are stored, logged or sent anywhere,** also not at debug level: people type passwords, `env` prints every secret, and no filter can clean a full-screen program. The page says: "ServerDock records that you opened this terminal, not what you type. The shell uses the app's own memory limit."
 
@@ -432,7 +434,7 @@ Both say: never ask for or print a token, never read `.env` files, treat log tex
   | "Show app names", per device, off by default | "Deploy failed: shop/web" |
   | **Never** | log lines, error text, domains, addresses, server or people's names, the alert's own title or detail |
 
-- A new alert kind without an entry in that table fails a test. Every push has the same length. `Topic` is a hash of thread and device, so a newer message replaces the older one. `TTL` 24 hours. `Urgency` is `high`: only loud alerts are pushed, each is time-sensitive, and with less a phone on low battery holds it back. Every push shows a notification, or Safari takes the permission away [10]. A click opens `/alerts`.
+- A new alert kind without an entry in that table fails a test. Every push has the same length. `Topic` is a hash of thread and device, so a newer message replaces the older one. `TTL` 24 hours. `Urgency` is `high`: only loud alerts are pushed, each is time-sensitive, and with less a phone on low battery holds it back. Every push shows a notification, or Safari takes the permission away [10]. A click opens the Overview (`/`), where the alerts are; there is no page of their own.
 
 ### The delivery rule
 

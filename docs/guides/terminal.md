@@ -27,14 +27,9 @@ more into a file.
 
 ## In a database's terminal
 
-Ending a terminal while a program still runs in it can restart a PostgreSQL database for a moment, and every connection to it drops. PostgreSQL is the first process of its container: when a process that was left to it ends by a signal, it restarts itself. **End terminal**, leaving the page and a lost connection end what runs. These can restart it:
+Ending a terminal while a program still runs in it usually restarts a PostgreSQL database for a moment, and every connection to it drops. PostgreSQL is the first process of its container: when a process that was left to it ends by a signal, it restarts itself. **End terminal**, leaving the page and a lost connection end what runs. One ordinary program is enough: an open `psql`, a `sleep`, a script or a loop, and also a program left in the background.
 
-- a loop typed at the prompt, or a script with a loop;
-- a script that runs several programs one after another;
-- a program started to run on its own (`setsid`);
-- `exit` while a program is still running in the background (`sleep 100 &`, `psql ... &`).
-
-Stop what you started before you leave. This is also so for a `postgres` image run as an ordinary app. Nothing of your line or script runs after the program that was running when the terminal ended.
+Quit what you started before you leave (`\q` in `psql`). This is also so for a `postgres` image run as an ordinary app. Nothing of your line or script runs after the program that was running when the terminal ended.
 
 ## How it ends
 
@@ -49,6 +44,10 @@ When a terminal ends, the shell and what you started from it end too, also progr
 background. If ServerDock cannot confirm that, it says that a process **may still run**: restart
 the app to be sure. A program started as another user (with `su`, for example), or one that
 cleared its environment and left the session, may go on.
+
+When you remove an account because the person is no longer trusted, restart or redeploy the apps
+whose terminal they could open. That ends processes somebody hid, whatever the page said. Files and
+database changes they left are not undone.
 
 At most two terminals per person and four in all are open at once.
 

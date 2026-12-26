@@ -11,7 +11,7 @@
 	// What can make PostgreSQL restart: said before opening, for as long as the terminal is open and where its end is
 	// asked about. Other engines do not restart for it.
 	const postgres = $derived(ctx.service?.database_engine === 'postgres');
-	const stopFirst = 'Stop what you started before you leave: PostgreSQL restarts if a script, a loop or a background program is still running.';
+	const stopFirst = 'Quit what you started before you leave: PostgreSQL usually restarts if a program, psql included, still runs here when the terminal ends.';
 
 	// The page is reused for another app: the chosen container was the one's before.
 	$effect(() => {

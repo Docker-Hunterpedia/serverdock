@@ -3,6 +3,7 @@
 package localops
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -138,5 +139,66 @@ func TestEndMarkedNamesakeOfAnotherApp(t *testing.T) {
 	time.Sleep(2 * time.Second)
 	if EndMarked(ctx, r.docker, r.container, testMarker, gone, 10*time.Second) {
 		t.Error("confirmed although a program of another user runs")
+	}
+}
+
+// A second database server started by hand in the terminal daemonizes: parent 1, the server's
+// name, a session of its own and the server's user. It runs on, so the end is not confirmed.
+func TestEndMarkedSecondServer(t *testing.T) {
+	for _, c := range []struct {
+		image, start, runs string
+		env, ready         []string
+	}{
+		{"postgres:18.7-alpine",
+			`gosu postgres initdb -D /tmp/second >/dev/null && gosu postgres pg_ctl -D /tmp/second -o "-p 5499 -k /tmp" -l /tmp/second.log -w start >/dev/null`,
+			`gosu postgres pg_ctl -D /tmp/second status`,
+			[]string{"POSTGRES_PASSWORD=throwaway-test-only"}, []string{"pg_isready", "-h", "127.0.0.1"}},
+		// Without children of its own, only its title tells it from the server's processes.
+		{"postgres:18.7-alpine",
+			`gosu postgres initdb -D /tmp/single >/dev/null && mkfifo /tmp/hold && chown postgres /tmp/hold && (setsid gosu postgres sh -c "exec postgres --single -D /tmp/single postgres <>/tmp/hold >/tmp/single.log 2>&1" &)`,
+			`sleep 1; pgrep -f -- "[p]ostgres --single"`,
+			[]string{"POSTGRES_PASSWORD=throwaway-test-only"}, []string{"pg_isready", "-h", "127.0.0.1"}},
+		{"redis:8.8.6-alpine",
+			`setpriv --reuid redis --regid redis --clear-groups redis-server --port 6399 --daemonize yes --dir /tmp --save ""`,
+			`sleep 1; redis-cli -p 6399 ping`, nil, []string{"redis-cli", "ping"}},
+		{"mysql:9.7.4",
+			`mkdir /tmp/second && chown mysql /tmp/second && mysqld --initialize-insecure --user=mysql --datadir=/tmp/second/d >/dev/null 2>&1 && mysqld --user=mysql --datadir=/tmp/second/d --port=3399 --socket=/tmp/second/s --mysqlx=OFF --daemonize >/dev/null 2>&1`,
+			`mysqladmin -S /tmp/second/s ping`,
+			[]string{"MYSQL_ROOT_PASSWORD=throwaway-test-only"}, []string{"mysqladmin", "ping", "-h", "127.0.0.1"}},
+	} {
+		t.Run(c.image, func(t *testing.T) {
+			r := start(t, c.image, c.env, nil, c.ready...)
+			ctx := context.Background()
+			run := func(script string, env []string) (string, int) {
+				id, err := r.docker.ExecCreate(ctx, r.container, []string{"/bin/sh", "-c", script}, env)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out bytes.Buffer
+				code, err := r.docker.ExecStart(ctx, id, &out, &out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return out.String(), code
+			}
+			// The server itself must be older than the terminal, or its own processes count too.
+			time.Sleep(5 * time.Second)
+			began := time.Now()
+			gone, err := r.docker.ExecCreate(ctx, r.container, []string{"/bin/sh", "-c", c.start}, []string{MarkerEnv + "=" + testMarker})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code, err := r.docker.ExecStart(ctx, gone, io.Discard, io.Discard); err != nil || code != 0 {
+				t.Fatalf("the second server did not start: %d, %v", code, err)
+			}
+			confirmed := EndMarked(ctx, r.docker, r.container, testMarker, gone, time.Since(began)+time.Second)
+			out, code := run(c.runs, nil)
+			if code != 0 {
+				t.Fatalf("the second server does not run after the end, so nothing is shown: %q", out)
+			}
+			if confirmed {
+				t.Errorf("confirmed although the second server runs: %q", out)
+			}
+		})
 	}
 }
