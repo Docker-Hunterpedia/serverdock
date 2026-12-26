@@ -2,6 +2,8 @@
 # through ServerDock. A pull request runs on amd64; every night and each release branch on
 # arm64 too. The build and preview tests run on arm64 beside them (plan 0045, G2).
 name: templates
+# tested-base.sh reads into which branch a run's pull request went.
+run-name: "${{ github.event_name == 'pull_request' && format('into {0}: {1}', github.base_ref, github.event.pull_request.title) || '' }}"
 
 on:
   pull_request:
@@ -29,7 +31,56 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # `paths` looks at the whole pull request. This looks at what changed since the last green run of
+  # this workflow, so a later push that leaves the templates alone does not install them all again.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # the earlier runs
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW: templates.yml
+          EVENT: ${{ github.event_name }}
+          AFTER: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [ "$EVENT" != pull_request ]; then
+            echo run=true >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BASE=$(.github/scripts/tested-base.sh | sed -n 's/^BASE=//p')
+          # the paths above
+          if git diff --quiet "$BASE" HEAD -- \
+            templates/ \
+            internal/templates/ \
+            internal/compose/ \
+            internal/databases/register.go \
+            internal/deploy/pin.go \
+            internal/agentops/apppassword.go \
+            cmd/serverdock/server.go \
+            ':(glob).github/scripts/templates-*.py' \
+            .github/workflows/templates.yml; then
+            echo run=false >>"$GITHUB_OUTPUT"
+            echo "Nothing about the templates changed since $BASE, where they were green." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo run=true >>"$GITHUB_OUTPUT"
+          fi
+
   compose:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     name: docker compose (${{ matrix.runner }})
     strategy:
       fail-fast: false
@@ -45,6 +96,8 @@ jobs:
         run: python3 -I .github/scripts/templates-check.py run
 
   serverdock:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     name: through ServerDock (${{ matrix.runner }})
     strategy:
       fail-fast: false

@@ -223,6 +223,17 @@ D=$(commit .github/CODEOWNERS '* @x')
 echo "ci.yml success" >"$GATE_DIR/$W"
 sync ".github/CODEOWNERS only -> reuse" false "reused" "$W" "$D"
 
+# test code that no program holds is not benched; the bench's own tests and other Go code are
+git reset -q --hard "$C"
+T=$(commit cmd/serverdock/a_test.go 'package main')
+T=$(commit internal/x/a_test.go 'package x')
+T=$(commit web/e2e/a.spec.ts '1')
+run "tests only -> skip" false "docs-only against" EVENT=pull_request ACTION=opened BASE="$C" SHA="$T"
+T2=$(commit bench/drive/a_test.go 'package main')
+run "the bench's own test -> bench" true "bench-relevant" EVENT=pull_request ACTION=opened BASE="$T" SHA="$T2"
+T3=$(commit internal/x/a.go 'package x')
+run "a test and its code -> bench" true "bench-relevant" EVENT=pull_request ACTION=opened BASE="$T2" SHA="$T3"
+
 # values are data, not code: a hostile ACTION must not execute
 run "hostile env is inert" true "bench-relevant" EVENT=pull_request ACTION="\$(touch $tmp/pwned)" BASE="$BASE" SHA="$C"
 [ ! -e "$tmp/pwned" ] || { echo "FAIL command injection"; fails=$((fails + 1)); }
