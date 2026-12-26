@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/Docker-Hunterpedia/serverdock/internal/templates"
 )
 
@@ -174,5 +176,91 @@ func TestWordsAboutAnApp(t *testing.T) {
 	}
 	if got := category([]string{"no-such-tag"}); got != "Other" {
 		t.Errorf("category %q", got)
+	}
+}
+
+func TestAnAppWaitsForItsDatabase(t *testing.T) {
+	const file = `services:
+  web:
+    image: example/web
+    depends_on: [cache]
+    environment:
+      DB_HOST: maria
+      PG_URL: postgres://app@pg:5432/app
+      MONGO: mongodb://docs:27017
+  maria:
+    image: mariadb:11
+  pg:
+    image: postgres:17-alpine
+    healthcheck:
+      test: ["CMD", "pg_isready"]
+  docs:
+    image: percona/percona-server-mongodb:4.4
+  cache:
+    image: redis:7
+  admin:
+    image: example/admin
+    depends_on:
+      pg:
+        condition: service_started
+  alone:
+    image: example/maria-tools
+`
+	var tree yaml.Node
+	if err := yaml.Unmarshal([]byte(file), &tree); err != nil {
+		t.Fatal(err)
+	}
+	waitForDatabases(mapGet(tree.Content[0], "services"))
+	out, err := yaml.Marshal(&tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Services map[string]struct {
+			DependsOn any `yaml:"depends_on"`
+			Check     *struct {
+				Test    []string
+				Retries int
+			} `yaml:"healthcheck"`
+		}
+	}
+	if err := yaml.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	on := func(service string) string {
+		b, _ := json.Marshal(got.Services[service].DependsOn)
+		return string(b)
+	}
+	const healthy = `{"condition":"service_healthy"}`
+	if want := `{"cache":{"condition":"service_started"},"docs":` + healthy + `,"maria":` + healthy + `,"pg":` + healthy + `}`; on("web") != want {
+		t.Errorf("web waits for %s", on("web"))
+	}
+	if on("admin") != `{"pg":`+healthy+`}` || on("alone") != "null" || on("maria") != "null" {
+		t.Errorf("admin %s, alone %s, maria %s", on("admin"), on("alone"), on("maria"))
+	}
+	for name, want := range map[string]string{"maria": "mariadb-admin", "docs": `--host "$$(hostname)"`} {
+		c := got.Services[name].Check
+		if c == nil || c.Retries != 10 || c.Test[0] != "CMD-SHELL" || !strings.Contains(c.Test[1], want) {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	if c := got.Services["pg"].Check; len(c.Test) != 2 || c.Test[0] != "CMD" {
+		t.Errorf("a check that was there: %+v", c)
+	}
+	if got.Services["cache"].Check != nil || got.Services["alone"].Check != nil {
+		t.Error("a check where there is no database")
+	}
+}
+
+// No two services wait for each other.
+func TestWaitingMakesNoCircle(t *testing.T) {
+	var tree yaml.Node
+	if err := yaml.Unmarshal([]byte("a:\n  image: mysql:8\n  environment: {PEER: b}\nb:\n  image: mysql:8\n  environment: {PEER: a}\n"), &tree); err != nil {
+		t.Fatal(err)
+	}
+	waitForDatabases(tree.Content[0])
+	out, _ := yaml.Marshal(&tree)
+	if n := strings.Count(string(out), "service_healthy"); n != 1 {
+		t.Errorf("%d waits:\n%s", n, out)
 	}
 }

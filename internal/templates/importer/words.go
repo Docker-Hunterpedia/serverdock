@@ -3,6 +3,7 @@ package main
 import (
 	"regexp"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -92,15 +93,17 @@ func oneLine(s string) string {
 }
 
 var (
-	sentenceEnd = regexp.MustCompile(`[.!?]["')]?\s+`)
+	sentenceEnd = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[.!?]["')]?\s+`) })
 	// A clause that only says where else the app can run.
-	aside = regexp.MustCompile(`(?i)[,;]?\s+(that |which )?((you |one )?can |is )?(be )?(easily |quickly )?(self-hosted|hosted|deployed|installed|run)? ?(on|with|in|using|via|through) Dokploy[^.,;]*`)
+	aside = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)[,;]?\s+(that |which )?((you |one )?can |is )?(be )?(easily |quickly )?(self-hosted|hosted|deployed|installed|run)? ?(on|with|in|using|via|through) Dokploy[^.,;]*`)
+	})
 )
 
 func sentences(s string) []string {
 	var out []string
 	for {
-		at := sentenceEnd.FindStringIndex(s)
+		at := sentenceEnd().FindStringIndex(s)
 		if at == nil {
 			break
 		}
@@ -126,7 +129,7 @@ func words(name, text string, list []string) (summary, description string) {
 	}
 	full := strings.Join(kept, " ")
 	if len(full) < shortest {
-		full = strings.TrimSpace(aside.ReplaceAllString(oneLine(text), ""))
+		full = strings.TrimSpace(aside().ReplaceAllString(oneLine(text), ""))
 		if strings.Contains(strings.ToLower(full), "dokploy") {
 			full = ""
 		}

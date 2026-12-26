@@ -5,7 +5,7 @@ A template installs an app from a catalog that is inside ServerDock. Nothing is 
 ## Two kinds
 
 - **ServerDock templates.** Written by us from each app's documentation. CI installs, checks and updates each with its real images.
-- **Community templates.** Imported from the [Dokploy templates](https://github.com/Dokploy/templates) (MIT, see `NOTICE`; [ADR 0051](../decisions/0051-community-templates.md)). ServerDock does not test them. Their images are not pinned, many use `latest`, and nobody has checked their first accounts or default passwords. Each starts behind a site login and takes no domain or port until you press **The account is claimed**. An app that signs in with the `Authorization` request header cannot be used while the site login is there.
+- **Community templates.** Imported from the [Dokploy templates](https://github.com/Dokploy/templates) (MIT, see `NOTICE`; [ADR 0051](../decisions/0051-community-templates.md)). ServerDock does not test them. Their images are not pinned, many use `latest`, and nobody has checked their first accounts or default passwords. Each starts behind a site login and takes no domain or port until you press **The account is claimed**. An app that signs in with the `Authorization` request header cannot be used while the site login is there. The import adds a health check to a database that has none, so that the app waits for it.
 
 What follows about digests, tested updates and the first account is about ServerDock templates.
 

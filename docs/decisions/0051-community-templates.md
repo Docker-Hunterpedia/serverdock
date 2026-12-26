@@ -7,7 +7,7 @@
 **Decision.**
 
 1. The maintainer decided to import that catalogue, with its logos. This replaces what plan 0044 left for Phase 3.
-2. The import is a tool (`internal/templates/importer`), not part of the server. It writes one file, `templates/community.zip`, which is embedded in the binary. There is still no remote catalogue. A template can do nothing a pasted Compose file cannot: the same reader checks it.
+2. The import is a tool (`internal/templates/importer`), not part of the server. It writes one file, `templates/community.zip`, which is embedded in the binary. There is still no remote catalogue. A template can do nothing a pasted Compose file cannot: the same reader checks it. The tool also adds what an install through ServerDock needs: a PostgreSQL, MySQL, MariaDB or MongoDB service without a health check gets one, and the services that use a database wait until it is healthy.
 3. What cannot be translated faithfully is left out, never approximated. From commit `9e71cec`, 433 of 852 are taken. The tool prints every one it leaves out, with the reason.
 4. The API and the panel tell the two kinds apart (`origin`: `serverdock` or `community`). Our own template wins over a community one of the same app.
 5. No community app is reachable without a login until a person says the first account is theirs: every one is of the kind `setup`. Its ports are published on the server's own address only, or not at all.

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 	"go.yaml.in/yaml/v3"
@@ -94,7 +95,7 @@ type values struct {
 	made      []variable
 }
 
-var envKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+var envKey = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`) })
 
 // environment reads config.env: a list of "KEY=value", a table, or a list of tables.
 func environment(in any) (map[string]string, error) {
@@ -130,7 +131,7 @@ func environment(in any) (map[string]string, error) {
 				return nil
 			}
 			k, val, ok := strings.Cut(line, "=")
-			if !ok || !envKey.MatchString(strings.TrimSpace(k)) {
+			if !ok || !envKey().MatchString(strings.TrimSpace(k)) {
 				return skip("an env line that is not KEY=value", "%.40s", line)
 			}
 			val = strings.TrimSpace(val)
@@ -161,7 +162,7 @@ func closing(s string) int {
 	return -1
 }
 
-var interpolation = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)(:?[-?+])?`)
+var interpolation = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)(:?[-?+])?`) })
 
 // expand replaces every placeholder of text. name is what a value made here is called;
 // inFile is true for the text of the Compose file, where only the env values are known.
@@ -188,7 +189,7 @@ func (v *values) expand(text, name string, inFile bool) (string, error) {
 			}
 			expr, text = text[1:1+end], text[end+2:]
 		default:
-			m := envKey.FindString(leading(text))
+			m := envKey().FindString(leading(text))
 			if m == "" {
 				out.WriteString("$$")
 				continue
@@ -222,7 +223,7 @@ func leading(s string) string {
 
 // inFile is ${…} of the Compose file: the .env file is config.env, as upstream deploys it.
 func (v *values) inFile(expr string) (string, error) {
-	m := interpolation.FindStringSubmatch(expr)
+	m := interpolation().FindStringSubmatch(expr)
 	if m == nil {
 		return "", skip("an interpolation that is not understood", "${%s}", expr)
 	}
@@ -349,7 +350,7 @@ func (v *values) inValue(expr, name string) (string, error) {
 	}
 	// A name of the template, then of its env; or ${NAME:-word} of the .env file.
 	key := expr
-	if m := interpolation.FindStringSubmatch(expr); m != nil && m[2] != "" {
+	if m := interpolation().FindStringSubmatch(expr); m != nil && m[2] != "" {
 		key = m[1]
 	}
 	if raw, ok := v.variables[key]; ok {
@@ -366,7 +367,7 @@ func (v *values) inValue(expr, name string) (string, error) {
 	if _, ok := v.env[key]; ok && key != name {
 		return v.envValue(key)
 	}
-	if m := interpolation.FindStringSubmatch(expr); m != nil && strings.HasSuffix(m[2], "-") {
+	if m := interpolation().FindStringSubmatch(expr); m != nil && strings.HasSuffix(m[2], "-") {
 		return v.expand(expr[len(m[0]):], name, false)
 	}
 	return "", skip("a helper or name that cannot be translated", "${%s}", kind)
@@ -513,6 +514,7 @@ func convert(dir, id string, m meta) (*converted, error) {
 		return nil, err
 	}
 	v.healthSecrets(services)
+	waitForDatabases(services)
 	databasesOf := findDatabases(services)
 	if err := v.readable(&tree, services, databasesOf); err != nil {
 		return nil, err
@@ -759,11 +761,19 @@ func dropDokployNetwork(n *yaml.Node) {
 }
 
 var (
-	secretKey   = regexp.MustCompile(`(?i)(PASSWORD|PASSWD|PASSPHRASE|(^|_)PASS($|_)|_PWD$|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY|ENCRYPTION_KEY|APP_KEY|MASTER_KEY|(^|_)SALT($|_)|REQUIREPASS)`)
-	passwordKey = regexp.MustCompile(`(?i)(PASSWORD|PASSWD|(^|_)PASS($|_)|_PWD$|REQUIREPASS)`)
+	secretKey = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(PASSWORD|PASSWD|PASSPHRASE|(^|_)PASS($|_)|_PWD$|SECRET|TOKEN|API_?KEY|ACCESS_KEY|PRIVATE_KEY|ENCRYPTION_KEY|APP_KEY|MASTER_KEY|(^|_)SALT($|_)|REQUIREPASS)`)
+	})
+	passwordKey = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(PASSWORD|PASSWD|(^|_)PASS($|_)|_PWD$|REQUIREPASS)`)
+	})
 	// Names that say something about a secret and do not hold one.
-	notSecret = regexp.MustCompile(`(?i)(_FILE|_PATH|_DIR|_URL|_URI|_ENDPOINT|_ENABLED?|_DISABLED?|_EXPIR[A-Z_]*|_TTL|_LENGTH|_NAME|_ID|_HOURS|_DAYS|_MINUTES|_SECONDS|_TYPE|_ALGORITHM|_LIFETIME|_REQUIRED|_POLICY|_MODE|_ISSUER|_AGE|_SIZE|_PREFIX|_HEADER)$|^(ALLOW|ENABLE|DISABLE|REQUIRE|USE)_`)
-	harmless  = regexp.MustCompile(`(?i)^(|true|false|yes|no|on|off|none|null|[0-9]{1,6}|/.*)$`)
+	notSecret = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)(_FILE|_PATH|_DIR|_URL|_URI|_ENDPOINT|_ENABLED?|_DISABLED?|_EXPIR[A-Z_]*|_TTL|_LENGTH|_NAME|_ID|_HOURS|_DAYS|_MINUTES|_SECONDS|_TYPE|_ALGORITHM|_LIFETIME|_REQUIRED|_POLICY|_MODE|_ISSUER|_AGE|_SIZE|_PREFIX|_HEADER)$|^(ALLOW|ENABLE|DISABLE|REQUIRE|USE)_`)
+	})
+	harmless = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)^(|true|false|yes|no|on|off|none|null|[0-9]{1,6}|/.*)$`)
+	})
 )
 
 // fixedSecrets turns the passwords the file has written down into generated ones, each
@@ -812,13 +822,13 @@ func (v *values) fixedSecrets(services *yaml.Node) (int, error) {
 	count := 0
 	for _, e := range env {
 		val := e.value.Value
-		if !secretKey.MatchString(e.key) || notSecret.MatchString(e.key) || strings.Contains(val, "${") || e.value.Tag != "!!null" && harmless.MatchString(val) {
+		if !secretKey().MatchString(e.key) || notSecret().MatchString(e.key) || strings.Contains(val, "${") || e.value.Tag != "!!null" && harmless().MatchString(val) {
 			continue
 		}
 		if e.value.Tag == "!!null" || val == "" {
 			continue
 		}
-		if !passwordKey.MatchString(e.key) {
+		if !passwordKey().MatchString(e.key) {
 			return 0, skip("a secret that is written down", "%s", e.key)
 		}
 		if made[val] == "" {
@@ -832,7 +842,7 @@ func (v *values) fixedSecrets(services *yaml.Node) (int, error) {
 	for written, ref := range made {
 		for _, e := range env {
 			switch {
-			case e.value.Value == written && passwordKey.MatchString(e.key):
+			case e.value.Value == written && passwordKey().MatchString(e.key):
 				e.value.Value, e.value.Tag, e.value.Style = ref, "!!str", yaml.DoubleQuotedStyle
 				count++
 			case strings.Contains(e.value.Value, ":"+written+"@"):
