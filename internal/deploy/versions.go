@@ -39,6 +39,9 @@ const versionsNote = "Sizes include layers shared with other images, so deleting
 // versionsTruncatedNote is added when Docker's image list was cut.
 const versionsTruncatedNote = "Docker has more than 2,000 images; sizes may be missing for some versions."
 
+// CodeVersionsChanged is the 409 code of a removal of all versions that would take others than the caller saw.
+const CodeVersionsChanged = "versions_changed"
+
 // VersionOut is one version (one image) of a service.
 type VersionOut struct {
 	ImageID     string   `json:"image_id"`
@@ -68,8 +71,8 @@ type VersionsOut struct {
 // RemoveVersionsIn is the input of services.remove_versions.
 type RemoveVersionsIn struct {
 	Service    string   `json:"service" doc:"<project>/<service>"`
-	ImageIDs   []string `json:"image_ids,omitempty" doc:"1 to 10 image ids (sha256:...) of the service's versions, from services.versions"`
-	AllButLive bool     `json:"all_but_live,omitempty" doc:"delete every version that can be deleted now (the live version stays). Give this or image_ids, not both"`
+	ImageIDs   []string `json:"image_ids,omitempty" doc:"1 to 10 image ids (sha256:...) of the service's versions, from services.versions. With all_but_live: every id you were shown as deletable"`
+	AllButLive bool     `json:"all_but_live,omitempty" doc:"delete every version that can be deleted now (the live version stays). With image_ids, those are what you were shown: when others can be deleted now, nothing is removed (409 versions_changed). Without image_ids, whatever can be deleted when the call arrives"`
 }
 
 // Validate implements actions.Validator.
@@ -77,8 +80,8 @@ func (in RemoveVersionsIn) Validate() error {
 	if _, _, err := splitRef(in.Service); err != nil {
 		return err
 	}
-	if (len(in.ImageIDs) == 0) == !in.AllButLive {
-		return errors.New("give either image_ids or all_but_live:true")
+	if len(in.ImageIDs) == 0 && !in.AllButLive {
+		return errors.New("give image_ids or all_but_live:true")
 	}
 	seen := map[string]bool{}
 	for _, id := range in.ImageIDs {
@@ -87,7 +90,7 @@ func (in RemoveVersionsIn) Validate() error {
 		}
 		seen[id] = true
 	}
-	if len(seen) > MaxRemoveVersions {
+	if in.AllButLive && len(seen) > maxSeenNames || !in.AllButLive && len(seen) > MaxRemoveVersions {
 		return fmt.Errorf("at most %d image ids", MaxRemoveVersions)
 	}
 	return nil
@@ -365,6 +368,15 @@ func (sv svcVersions) chosen(in RemoveVersionsIn) ([]VersionOut, error) {
 		for _, v := range sv.out.Versions {
 			if v.Deletable {
 				out = append(out, v)
+			}
+		}
+		if len(in.ImageIDs) > 0 {
+			ids := make([]string, len(out))
+			for i, v := range out {
+				ids[i] = v.ImageID
+			}
+			if !sameSet(ids, in.ImageIDs) {
+				return nil, actions.ConflictCode(CodeVersionsChanged, "The versions that can be deleted are not the ones you were shown: nothing was removed. Look at them again")
 			}
 		}
 		return out, nil

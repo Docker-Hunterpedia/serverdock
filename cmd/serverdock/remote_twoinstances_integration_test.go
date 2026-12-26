@@ -142,7 +142,7 @@ func TestIntegrationTwoInstancesOnOneHost(t *testing.T) {
 		}
 	}
 	r.admin.reauth()
-	r.admin.mustConfirm("services.delete", "rem/web", map[string]any{"service": "rem/web", "delete_volumes": true})
+	r.admin.mustConfirm("services.delete", "rem/web", r.admin.deleteWithData("rem/web"))
 	r.waitFor("rem/web to be deleted", 120*time.Second, func() bool { return r.serviceID("rem/web") == 0 })
 	r.waitFor("the agent's container, volume and project network to go", 60*time.Second, func() bool {
 		if len(r.containers(a.instance, 0)) != 0 || r.docker("volume", "ls", "-q", "--filter", "label=serverdock.instance="+a.instance) != "" {
@@ -495,11 +495,25 @@ func (r *remoteRig) hostileHub(t *testing.T, local, remote ctr, locID, remID int
 	}
 
 	// The local-only ops never reach the agent: the hub refuses them (ErrLocalOnly) before any byte is sent.
-	for _, op := range []string{agent.OpBackupRun, agent.OpBackupVerify, agent.OpBackupRestore, agent.OpContainerPorts, agent.OpEvents, agent.OpDockerRemove} {
+	for _, op := range []string{agent.OpBackupRun, agent.OpBackupVerify, agent.OpBackupRestore, agent.OpContainerPorts, agent.OpEvents} {
 		_, err := s.Call(ctx, op, map[string]any{"instance": hInst}, nil)
 		if !errors.Is(err, hub.ErrLocalOnly) {
 			t.Errorf("%s: %v, want the hub's own refusal (ErrLocalOnly)", op, err)
 		}
+	}
+	// Removing what ServerDock does not manage does reach an enrolled agent, which refuses it
+	// unless its root set --docker-page=clean; this one did not. The volume it names stays.
+	foreign := "sd-foreign-" + hInst[:8]
+	r.docker("volume", "create", foreign)
+	t.Cleanup(func() { r.docker("volume", "rm", "-f", foreign) })
+	_, err = s.Call(ctx, agent.OpDockerRemove, agentops.RemoveForeignArgs{Kind: "volume", Ref: foreign, InstanceID: hInst}, nil)
+	const notClean = "this server does not let the panel remove what ServerDock does not manage: its root decides that with --docker-page=clean"
+	var refused *agent.OpError
+	if !errors.As(err, &refused) || refused.Code != agent.CodeConflict || refused.Msg != notClean {
+		t.Errorf("%s: %v, want the agent's refusal of its mode", agent.OpDockerRemove, err)
+	}
+	if got := r.docker("volume", "ls", "-q", "--filter", "name="+foreign); strings.TrimSpace(got) != foreign {
+		t.Errorf("the foreign volume is gone: %q", got)
 	}
 	if n := r.inspectField(local.ID, "{{len .ExecIDs}}"); n != "0" {
 		t.Errorf("the local container has %s exec ids", n)

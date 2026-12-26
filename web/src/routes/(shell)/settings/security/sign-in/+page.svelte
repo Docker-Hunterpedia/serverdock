@@ -11,6 +11,7 @@
 	import RecoveryCodes from '../../../../../lib/RecoveryCodes.svelte';
 	import { ApiError, runAction, withStepUp, type Enrollment } from '../../../../../lib/api';
 	import { copyText } from '../../../../../lib/copy';
+	import { holdWhile } from '../../../../../lib/leave';
 	import type { SecView } from '../../../../../lib/secview.svelte';
 
 	const view = getContext<SecView>('sec');
@@ -32,6 +33,9 @@
 		dlgLinks = [];
 		dlgStatus = '';
 	}
+
+	/** A change is on its way: its form takes nothing more. */
+	let sending = $state(false);
 
 	// ---- password ------------------------------------------------------------------
 	let pwDlg: Dialog | undefined = $state();
@@ -61,6 +65,7 @@
 			confirm: 'Change password and sign out'
 		});
 		if (!ok) return;
+		sending = true;
 		try {
 			await withStepUp(() => runAction('auth.password_change', { current_password: currentPassword, new_password: newPassword, keep_tokens: keepTokensPw }));
 			currentPassword = newPassword = '';
@@ -73,6 +78,8 @@
 			}
 			pwDlg?.close();
 			await view.handle(err);
+		} finally {
+			sending = false;
 		}
 	}
 
@@ -119,6 +126,7 @@
 			confirm: 'Replace authenticator and sign out'
 		});
 		if (!ok) return;
+		sending = true;
 		try {
 			await withStepUp(() => runAction('auth.totp_reenroll_confirm', { enrollment_id: enrolling!.enrollment_id, code: c, keep_tokens: keepTokensTotp }));
 			enrolling = undefined;
@@ -135,12 +143,19 @@
 			}
 			totpDlg?.close();
 			await view.handle(err);
+		} finally {
+			sending = false;
 		}
 	}
 
 	// ---- recovery codes -------------------------------------------------------------------
 	let codesDlg: Dialog | undefined = $state();
 	let newCodes: string[] = $state([]);
+	let making = false;
+	holdWhile(
+		() => making,
+		() => (view.status = 'Wait for the new recovery codes: they are shown once.')
+	);
 	async function regenerate() {
 		view.begin();
 		const left = info?.recovery_codes_left ?? 0;
@@ -150,13 +165,16 @@
 			confirm: 'Make new codes'
 		});
 		if (!ok) return;
+		making = true;
 		try {
 			const r = await withStepUp(() => runAction<{ codes: string[] }>('auth.recovery_regenerate'));
+			making = false;
 			newCodes = r.codes;
 			if (view.info) view.info.recovery_codes_left = r.codes.length;
 			clearDlg();
 			codesDlg?.open();
 		} catch (e) {
+			making = false;
 			await view.handle(e);
 		}
 	}
@@ -188,7 +206,7 @@
 
 <Dialog bind:this={pwDlg} title="Change the password" onclose={() => ((currentPassword = newPassword = ''), (keepTokensPw = false), (pwErrors = {}), clearDlg())}>
 	<Alerts error={dlgError} links={dlgLinks} bind:this={dlgAlerts} />
-	<form onsubmit={changePassword} novalidate>
+	<form onsubmit={changePassword} novalidate data-hold={sending}>
 		<!-- For password managers: which account this password belongs to. -->
 		<input class="sr" type="text" name="username" autocomplete="username" value={info?.username ?? ''} readonly tabindex="-1" aria-hidden="true" />
 		<Field id="current-password" label="Current password" bind:value={currentPassword} type="password" autocomplete="current-password" error={pwErrors.current} />
@@ -207,7 +225,7 @@
 <Dialog bind:this={totpDlg} title="Replace the authenticator" onclose={() => ((enrolling = undefined), (reCode = ''), (keepTokensTotp = false), (reErrors = {}), clearDlg())}>
 	<Alerts error={dlgError} links={dlgLinks} status={dlgStatus} bind:this={dlgAlerts} />
 	{#if enrolling}
-		<form onsubmit={confirmReenroll} novalidate>
+		<form onsubmit={confirmReenroll} novalidate data-hold={sending}>
 			<h3 id="reenroll-heading">Add the new key</h3>
 			<p id="re-key-label" class="hint">New setup key</p>
 			<div class="codeblock" role="group" aria-labelledby="re-key-label">

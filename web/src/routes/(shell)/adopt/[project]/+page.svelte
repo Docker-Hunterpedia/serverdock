@@ -71,7 +71,7 @@
 	});
 
 	/** The typed name, then a fresh code, then the action. It answers the refusal, for a second question. */
-	async function act(spec: Omit<FormSpec, 'label' | 'value' | 'match' | 'invalid' | 'confirmHint' | 'danger'>, action: 'adopt.go_back' | 'adopt.close', extra: { accept_gone?: boolean }, done: string): Promise<ApiError | undefined> {
+	async function act(spec: Omit<FormSpec, 'label' | 'value' | 'match' | 'invalid' | 'confirmHint' | 'danger'>, action: 'adopt.go_back' | 'adopt.close', extra: { accept_gone?: boolean; state?: string }, done: string): Promise<ApiError | undefined> {
 		const r = await dialog!.ask({ ...spec, label: `Type ${project} to confirm`, value: '', match: project, invalid: `Type ${project} exactly as shown.`, confirmHint: 'The button works once the name above matches exactly.', danger: true });
 		if (!r.ok) {
 			status = 'Cancelled. Nothing was changed.';
@@ -120,13 +120,14 @@
 	}
 	async function finish() {
 		if (busy || !a) return;
+		const shown = a.state; // the question asked, whatever the page reads meanwhile
 		const spec =
 			a.state === 'returned'
 				? { title: `Close the case of ${project}?`, lines: ['The warning ends. Nothing is changed or deleted, and the new services stay held.'], confirm: 'I have dealt with it' }
 				: a.state === 'attention'
 					? { title: `Keep the new apps of ${project}?`, lines: ['The new apps become ordinary apps, and one may then start beside the old one. Delete what should not run.'], confirm: 'Keep the new apps' }
 					: { title: `Finish the adoption of ${project}?`, lines: ['The record ends and nothing is deleted. You cannot go back from here afterwards. The old containers stay stopped and are yours to remove.'], confirm: 'Finish' };
-		const refused = await act(spec, 'adopt.close', {}, 'Done.');
+		const refused = await act(spec, 'adopt.close', { state: shown }, 'Done.');
 		if (refused) actionError = refused.message;
 	}
 	const can = (x: string) => a?.actions.includes(x);

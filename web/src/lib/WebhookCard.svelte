@@ -9,6 +9,7 @@
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import { copyText } from './copy';
+	import { holdWhile } from './leave';
 	import { loadErrorMessage } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
 	import { absolute } from './time';
@@ -28,6 +29,11 @@
 		bitbucket: 'In the repository, Repository settings, Webhooks: add the URL with the secret and the Repository push trigger.'
 	};
 	let busy = $state(false);
+	let making = false;
+	holdWhile(
+		() => making,
+		() => ctx.say('Wait for the webhook: its secret is shown once.')
+	);
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
 
@@ -69,10 +75,11 @@
 			if (!ok) return;
 		}
 		step(`to ${replacing ? 'replace' : 'create'} the webhook of ${ref}`, 'Create webhook');
-		busy = true;
+		busy = making = true;
 		ctx.say(replacing ? 'Replacing the webhook…' : 'Creating the webhook…');
 		try {
 			const out = await withStepUp(() => runAction<WebhookCreated>('webhooks.create', { service: ref, provider }));
+			making = false;
 			if (ctx.ref !== ref) return;
 			secret = out.secret;
 			info = { service: out.service, exists: out.exists, provider: out.provider, path: out.path, created_at: out.created_at, last_used_at: out.last_used_at };
@@ -83,7 +90,7 @@
 			if (e instanceof Cancelled) ctx.say('Cancelled. The webhook was not changed.');
 			else if (ctx.ref === ref) await ctx.fail(e);
 		} finally {
-			busy = false;
+			busy = making = false;
 		}
 	}
 

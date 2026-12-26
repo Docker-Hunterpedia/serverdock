@@ -238,3 +238,22 @@ test('the deploy shows the copy of the data with its time so far, and no percent
 	await expect(line).toContainText(/Copying the data into the new version: \d+ (min|s).* so far at the last check\. The database is down/);
 	await expect(line).not.toContainText('%');
 });
+
+test('the way back names the version that was confirmed; another one is asked about again', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
+	await open(page, server, admin, after);
+	const sent: unknown[] = [];
+	await page.route('**/api/v1/actions/databases.upgrade_undo', async (r) => {
+		// The database has changed by the time the page reads it again.
+		await mockAction(page, 'databases.list', { databases: [{ ...after, undo_to: '16' }], engines: [] });
+		sent.push(r.request().postDataJSON());
+		return r.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'version_changed', message: 'The way back now leads to version 16' } }) });
+	});
+	await page.getByRole('button', { name: 'Go to version 17' }).click();
+	const ask = page.getByRole('dialog', { name: 'Go to version 17 of shop/db?' });
+	await ask.getByRole('textbox').fill('shop/db');
+	await ask.getByRole('button', { name: 'Go to version 17' }).click();
+	const again = page.getByRole('dialog', { name: 'Go to version 16 of shop/db?' });
+	await expect(again).toContainText('The way back now leads to version 16');
+	expect(sent).toEqual([{ service: 'shop/db', to: '17' }]);
+});

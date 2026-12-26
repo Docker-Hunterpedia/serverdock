@@ -63,6 +63,24 @@ func (r *dbRig) call(name, confirm string, in any) (int, map[string]any) {
 	return code, out
 }
 
+// deleteWithData is what a person's delete of ref and its data sends: the volumes services.get
+// names, the detached ones too.
+func (a *adminSession) deleteWithData(ref string) map[string]any {
+	a.t.Helper()
+	s := a.must("services.get", map[string]any{"service": ref})
+	names := []string{}
+	for _, list := range []string{"volumes", "detached_volumes"} {
+		volumes, _ := s[list].([]any)
+		for _, v := range volumes {
+			m := v.(map[string]any)
+			if kind, _ := m["kind"].(string); list == "detached_volumes" || kind == "volume" {
+				names = append(names, m["name"].(string))
+			}
+		}
+	}
+	return map[string]any{"service": ref, "delete_volumes": true, "volumes": names}
+}
+
 func (r *dbRig) stepUp() {
 	r.t.Helper()
 	r.admin.reauth()
@@ -401,7 +419,7 @@ func TestIntegrationDocumentAndColumnDatabases(t *testing.T) {
 			t.Errorf("%s: its command was changed: %d %v", ref, code, out)
 		}
 
-		r.must("services.delete", ref, map[string]any{"service": ref, "delete_volumes": true})
+		r.must("services.delete", ref, r.admin.deleteWithData(ref))
 		r.settled()
 		var left int
 		r.scan(`SELECT COUNT(*) FROM services WHERE name = ?`, &left, e.name)

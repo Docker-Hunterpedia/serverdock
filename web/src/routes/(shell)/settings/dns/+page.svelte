@@ -324,7 +324,7 @@
 {/if}
 
 <Dialog bind:this={tokenDialog} title={replacing ? `Replace the token of ${replacing}` : 'Add a zone'} dismissable={!busy} onclose={() => (token = '')} wide>
-	<form novalidate onsubmit={saveToken} aria-busy={busy}>
+	<form novalidate onsubmit={saveToken} aria-busy={busy} data-hold={busy}>
 		<p>Make a token for this one zone on <a href={TOKEN_PAGE} target="_blank" rel="noreferrer">Cloudflare's token page (opens in a new tab)</a>, with these permissions:</p>
 		<table class="perms">
 			<thead><tr><th scope="col">Permission</th><th scope="col">For</th></tr></thead>

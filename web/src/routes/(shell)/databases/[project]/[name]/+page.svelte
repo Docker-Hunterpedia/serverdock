@@ -10,6 +10,7 @@
 	import Alerts from '../../../../../lib/Alerts.svelte';
 	import Badge from '../../../../../lib/Badge.svelte';
 	import Card from '../../../../../lib/Card.svelte';
+	import EnvironmentSwitcher from '../../../../../lib/EnvironmentSwitcher.svelte';
 	import Field from '../../../../../lib/Field.svelte';
 	import FormDialog from '../../../../../lib/FormDialog.svelte';
 	import { focusStatus } from '../../../../../lib/focus';
@@ -31,6 +32,7 @@
 	// A member reads the backups; the schedule and the buttons are an administrator's.
 	const may = isAdmin();
 	let preview = $state(false);
+	let environment = $state('');
 	const ref = $derived(`${page.params.project ?? ''}/${page.params.name ?? ''}`);
 	let db: Database | undefined = $state();
 	let open = $state(false);
@@ -77,6 +79,7 @@
 			const own = services?.find((s) => s.service === ref);
 			if (services) [open, unchecked] = [!!own?.database_open, !!own?.database_unchecked];
 			if (own) preview = previewNumber(own.environment) > 0;
+			if (own) environment = own.environment ?? '';
 			const before = db?.upgrade;
 			db = all.find((d) => d.service === ref);
 			list = l;
@@ -272,7 +275,10 @@
 <div class="head">
 	<div>
 		<PageHeading>{ref}</PageHeading>
-		{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a> · times are UTC</p>{/if}
+		<div class="subline">
+			{#if db}<p class="sub">{engineLabel(db.engine)} · <a href="/services/{ref}">service page</a> · times are UTC</p>{/if}
+			{#if db && environment && !preview}<EnvironmentSwitcher project={page.params.project ?? ''} app={page.params.name ?? ''} current={environment} database />{/if}
+		</div>
 	</div>
 	<div class="actions">
 		<button type="button" onclick={() => (void pooler?.load(), void access?.load(), void load(true))}>Refresh</button>
@@ -319,6 +325,7 @@
 			onstatus={(s) => ((alert = null), (links = []), (status = s))}
 			onalert={showAlert}
 			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
+			onchanged={async () => void (await load())}
 		/>
 	{/if}
 
@@ -354,7 +361,7 @@
 			{#if list.target_warning}<p class="wrap"><StatusIcon name="warn" /> {list.target_warning}</p>{/if}
 		{/if}
 		{#if may && targets.length > 1}
-			<form onsubmit={saveTarget}>
+			<form onsubmit={saveTarget} data-hold={busy}>
 				<TargetSelect id="sch-target" bind:value={targetChoice} {targets} keep={list?.keep} />
 				<div class="actions"><button type="submit" aria-disabled={busy ? 'true' : undefined}>Save target</button></div>
 			</form>
@@ -365,7 +372,7 @@
 		{:else if preview}
 			<p class="hint">A preview's database is not backed up.</p>
 		{:else}
-		<form onsubmit={saveSchedule} novalidate>
+		<form onsubmit={saveSchedule} novalidate data-hold={busy}>
 			<fieldset class="when">
 				<legend>When to back up</legend>
 				{#each PRESETS as p (p.id)}

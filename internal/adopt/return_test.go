@@ -283,7 +283,7 @@ func TestAdoptReturnTriesEveryContainer(t *testing.T) {
 	if got := g.text(`SELECT kind, title, instr(detail, 'could not be started') > 0 FROM alerts`); got != "adoption_attention|Adoption needs attention: shop|1" {
 		t.Errorf("alert %s", got)
 	}
-	if _, err := g.invoke1(fresh(), "adopt.close", `{"project":"shop"}`, "shop"); err != nil {
+	if _, err := g.invoke1(fresh(), "adopt.close", `{"project":"shop","state":"attention"}`, "shop"); err != nil {
 		t.Fatal(err)
 	}
 	if len(resolved) != 1 || resolved[0] != g.text(`SELECT key FROM alerts`) {
@@ -323,7 +323,14 @@ func TestAdoptGoBackAndClose(t *testing.T) {
 		t.Error("closed while going back")
 	}
 	g.exec(`UPDATE adoptions SET state = 'attention'`)
-	if err := call("adopt.close", fresh(), `{"project":"shop"}`, "shop"); err != nil || g.state() != jobs.AdoptionClosed {
+	// What was shown is what is closed: an answer to another question, or to none, closes nothing.
+	for _, raw := range []string{`{"project":"shop"}`, `{"project":"shop","state":"adopted"}`} {
+		var ue *actions.UserError
+		if err := call("adopt.close", fresh(), raw, "shop"); !errors.As(err, &ue) || ue.Code != "state_changed" || g.state() != jobs.AdoptionAttention {
+			t.Errorf("%s: %v, %s", raw, err, g.state())
+		}
+	}
+	if err := call("adopt.close", fresh(), `{"project":"shop","state":"attention"}`, "shop"); err != nil || g.state() != jobs.AdoptionClosed {
 		t.Errorf("%v, %s", err, g.state())
 	}
 }

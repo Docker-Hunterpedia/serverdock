@@ -71,7 +71,7 @@ func (c *cli) promote(ctx context.Context, args []string) error {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.Code == deploy.CodeOtherImage {
 			said := *ae // the message is what is printed
-			said.Message += fmt.Sprintf(". This command does not acknowledge that; an administrator can with: app call services.promote '{\"from\":%q,\"to\":%q,\"ack_other_image\":true}'", from, to)
+			said.Message += fmt.Sprintf(". This command does not acknowledge that; an administrator can with: app call services.promote '{\"from\":%q,\"to\":%q,\"deploy\":%d,\"ack_other_image\":true}'", from, to, namedDeploy(ae.Message))
 			return &said
 		}
 		return unsure(err)
@@ -87,6 +87,15 @@ func (c *cli) promote(ctx context.Context, args []string) error {
 	}
 	c.say("Deploy #%d of %s is queued.", d.Deploy, d.Service)
 	return nil
+}
+
+// namedDeploy is the number of the version the other_image refusal named, so that the command
+// printed acknowledges that one and no later one. 0 (which the server refuses) when it names none.
+func namedDeploy(message string) int {
+	_, rest, _ := strings.Cut(message, "It would be deploy #")
+	digits, _, _ := strings.Cut(rest, " ")
+	n, _ := strconv.Atoi(digits)
+	return n
 }
 
 // productionApp is the app of the same name in the production of from's environment.

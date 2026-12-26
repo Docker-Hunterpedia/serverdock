@@ -63,7 +63,8 @@
 	async function reveal(f: File) {
 		try {
 			const out = await withStepUp(() => runAction<{ content: string }>('services.file_reveal', { service: ctx.ref, path: f.path }), `to show ${f.path}`);
-			if (!ctrl.signal.aborted) open(f, out.content);
+			// Another file was opened meanwhile: what is being edited stays.
+			if (!ctrl.signal.aborted && !dialog?.opened()) open(f, out.content);
 		} catch (e) {
 			if (e instanceof Cancelled) ctx.say('Cancelled. Nothing was shown.');
 			else await ctx.fail(e);

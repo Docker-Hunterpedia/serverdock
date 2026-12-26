@@ -7,6 +7,7 @@
 	import { bar } from '../../../../../../lib/bar.svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
+	import EnvironmentSwitcher from '../../../../../../lib/EnvironmentSwitcher.svelte';
 	import FormDialog from '../../../../../../lib/FormDialog.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
 	import PreviewLine from '../../../../../../lib/PreviewLine.svelte';
@@ -15,7 +16,7 @@
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import RestoreHold from '../../../../../../lib/RestoreHold.svelte';
 	import { partlyBack, summary } from '../../../../../../lib/processes';
-	import { ApiError, Cancelled, runAction, withStepUp } from '../../../../../../lib/api';
+	import { ApiError, Cancelled, changedSince, runAction, withStepUp } from '../../../../../../lib/api';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
 		DATABASE_OPEN,
@@ -301,7 +302,7 @@
 		void asked?.then(() => (closed = true));
 	}
 
-	async function redeploy() {
+	async function redeploy(why?: string) {
 		if (!svc || !live || !ctx.idle()) return;
 		const ref = ctx.ref;
 		const cur = svc;
@@ -309,12 +310,23 @@
 		const ok = await confirmDialog?.ask({
 			title: `Redeploy ${ref}?`,
 			lines: [
+				...(why ? [why] : []),
 				`Starts a new deploy that reuses the exact image of live deploy #${l.number} (${l.image_ref}) with its settings${cur.static ? '' : ', in a fresh container'}. Nothing is pulled again.`,
 				consequence(cur)
 			],
 			confirm: 'Redeploy'
 		});
-		if (ok && ctx.ref === ref) await act(ref, 'Redeploying…', () => runAction<QueuedDeploy>('services.redeploy', { service: ref }), (q) => queuedMessage('Redeploy', q));
+		if (!ok || ctx.ref !== ref) return;
+		let stale = '';
+		const send = () =>
+			runAction<QueuedDeploy>('services.redeploy', { service: ref, deploy: l.number }).catch((e) => {
+				stale = changedSince(e);
+				throw e;
+			});
+		await act(ref, 'Redeploying…', send, (q) => queuedMessage('Redeploy', q));
+		if (!stale || ctx.ref !== ref) return;
+		await ctx.load(false);
+		if (ctx.ref === ref) await redeploy(stale);
 	}
 
 	async function restart() {
@@ -369,7 +381,10 @@
 	<div class="head">
 		<div>
 			<PageHeading>{ctx.name} {#if svc}<StateBadge state={svc.state} instances={svc.instances} />{/if}</PageHeading>
-			{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.effective_strategy ?? svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
+			<div class="subline">
+				{#if svc}<p class="sub">{svc.git ? 'Git build' : builtHere(svc.image_ref) ? 'Built from an upload' : 'Docker image'} · {svc.static ? 'Static site' : strategyWord(svc.effective_strategy ?? svc.strategy)}{#if remote}{' · '}<span data-testid="on-server">on {#if isAdmin()}<a href={serverPath(svc.server)}>{svc.server}</a>{:else}{svc.server}{/if}</span>{/if}</p>{/if}
+				{#if svc && !previewNo}<EnvironmentSwitcher project={ctx.project} app={ctx.name} current={svc.environment ?? ''} />{/if}
+			</div>
 		</div>
 		<div class="actions">
 			<button type="button" onclick={() => {

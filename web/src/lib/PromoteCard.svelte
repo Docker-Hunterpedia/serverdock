@@ -3,6 +3,7 @@
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
+	import { isPreview } from './environments';
 	import { isAdmin, usesServerFolder } from './me.svelte';
 	import { promoteFlow } from './promote';
 	import { useService } from './servicectx.svelte';
@@ -36,7 +37,7 @@
 	});
 
 	const me = $derived(others?.find((s) => s.service === ctx.ref));
-	const able = $derived((others ?? []).filter((s) => s.service !== ctx.ref && !s.database && (s.server || 'local') === (me?.server || 'local')));
+	const able = $derived((others ?? []).filter((s) => s.service !== ctx.ref && !s.database && !isPreview(s.environment ?? '') && (s.server || 'local') === (me?.server || 'local')));
 	// A new image beside a folder of the server needs an administrator: a member is not offered those.
 	const targets = $derived(able.filter((s) => isAdmin() || !usesServerFolder(s)));
 
@@ -58,6 +59,10 @@
 			to: target.service,
 			image: live.image_ref ?? '',
 			number: live.number,
+			reread: async () => {
+				await ctx.load(false);
+				return ctx.live && { image: ctx.live.image_ref ?? '', number: ctx.live.number };
+			},
 			toProduction: me?.environment_of === target.project,
 			here: () => ctx.ref === from,
 			begin: (label) => ctx.begin(label),

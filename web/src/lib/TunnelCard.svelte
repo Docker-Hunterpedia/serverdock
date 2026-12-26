@@ -211,7 +211,7 @@
 {/if}
 
 <Dialog bind:this={createDialog} title="Create a tunnel for {where}" dismissable={!busy} onclose={() => (token = '')} wide>
-	<form novalidate onsubmit={create} aria-busy={busy}>
+	<form novalidate onsubmit={create} aria-busy={busy} data-hold={busy}>
 		<p><StatusIcon name="warn" /> <strong>{tunnel?.warning}</strong></p>
 		<p><a href={TUNNEL_GUIDE} target="_blank" rel="noreferrer">The firewall rules that limit this (opens in a new tab)</a></p>
 		<Field id="tun-token" label="Cloudflare account token" type="password" noManager bind:value={token} bind:el={tokenEl} error={tokenErr} hint="A second token with Account: Cloudflare Tunnel Edit. Used once and not stored." />
@@ -230,7 +230,7 @@
 </Dialog>
 
 <Dialog bind:this={removeDialog} title="Remove the tunnel of {where}?" dismissable={!busy} onclose={() => (token = '')} wide>
-	<form novalidate onsubmit={remove} aria-busy={busy}>
+	<form novalidate onsubmit={remove} aria-busy={busy} data-hold={busy}>
 		<p>The server stops cloudflared and ServerDock forgets the tunnel. It is refused while domains go through it.</p>
 		<p><StatusIcon name="warn" /> <strong>{tunnel?.remove_warning}</strong></p>
 		<Field id="tun-rm-token" label="Cloudflare account token (optional)" type="password" noManager bind:value={token} hint="Given again, the tunnel is also deleted at Cloudflare. Used once and not stored. Left empty, it stays listed in your account." />
