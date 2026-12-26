@@ -875,7 +875,11 @@ func (h *Housekeeping) run(ctx context.Context, server string) (CleanupOut, erro
 		s += fmt.Sprintf(", %d kept: %s", notRemoved, strings.Join(kept, "; "))
 	}
 	if rep.marked > 0 {
-		s += fmt.Sprintf("; %s no longer on this server recorded", plural(rep.marked, "image", "images"))
+		where := "this server"
+		if server != "" {
+			where = server
+		}
+		s += fmt.Sprintf("; %s no longer on %s recorded", plural(rep.marked, "image", "images"), where)
 	}
 	if rep.incomplete {
 		s += "; " + repairIncompleteNote

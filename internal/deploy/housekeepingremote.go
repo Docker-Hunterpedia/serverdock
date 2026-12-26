@@ -312,6 +312,15 @@ func enrolledServers(ctx context.Context, q queryer) ([]string, error) {
 	return stringsOf(ctx, q, `SELECT name FROM servers WHERE state = 'enrolled' ORDER BY name`)
 }
 
+// DropServerDisk drops the kept disk use of an enrolled server, after something was removed
+// there. A read that is under way is not kept either.
+func (h *Housekeeping) DropServerDisk(server string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.disks, strings.ToLower(server))
+	h.diskGen++
+}
+
 // serverDisk is housekeeping.disk of an enrolled server: what its Docker says. The disk
 // itself, ServerDock's files and the journal are read only on this server.
 func (h *Housekeeping) serverDisk(ctx context.Context, server string) (DiskUseOut, error) {

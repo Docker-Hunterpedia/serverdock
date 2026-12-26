@@ -10,6 +10,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
 // Plan 0046 C: the Docker page of an enrolled server. What the page may see and remove there
@@ -103,10 +104,29 @@ func (v *View) On(ctx context.Context, server string) (*View, error) {
 		d.Install = instance
 		d.Servers, d.Ops, d.Full = nil, e, e
 		d.Gate = v.Gate.For(server)
-		// managed_images names this server's images only: there, loadFacts takes the deploys'.
-		d.Managed = func(context.Context) (map[string]string, error) { return map[string]string{}, nil }
+		// managed_images names this server's images only: there, what a deploy ran is
+		// ServerDock's. It is read again before each removal.
+		d.Managed = func(ctx context.Context) (map[string]string, error) { return ranOn(ctx, v.DB, server) }
 		v.other = New(d)
 		v.other.server = server
 	}
 	return v.other, nil
+}
+
+// ranOn are the images that deploys on an enrolled server ran.
+func ranOn(ctx context.Context, db *store.Store, server string) (map[string]string, error) {
+	rows, err := db.R.QueryContext(ctx, `SELECT DISTINCT image_id FROM deploys WHERE image_id IS NOT NULL AND server_name = ? COLLATE NOCASE`, server)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = ""
+	}
+	return out, rows.Err()
 }

@@ -503,6 +503,9 @@ func (v *View) dropAfterPrune() {
 	v.invalidatePreviews()
 	if v.HK != nil {
 		v.HK.Disk.Invalidate()
+		if v.server != "" {
+			v.HK.DropServerDisk(v.server)
+		}
 	}
 }
 
