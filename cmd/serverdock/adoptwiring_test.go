@@ -3,6 +3,7 @@ package main
 import (
 	"log/slog"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
@@ -21,6 +22,16 @@ func TestThisServersAgentReadsForAnAdoption(t *testing.T) {
 		for _, op := range []string{agent.OpAdoptRead, agent.OpAdoptPolicy, agent.OpAdoptStop, agent.OpAdoptStart, agent.OpAdoptCopy, agent.OpAdoptFile} {
 			if _, has := ops[op]; has != (folder != nil) {
 				t.Errorf("%s served: %v with a folder rule %v", op, has, folder != nil)
+			}
+		}
+		// The full table: every op that no enrolled server serves (agentops.PanelOps and
+		// the server's own packages).
+		for _, sp := range agent.Specs() {
+			if sp.RemoteOK || sp.EnrolledOK || sp.Name == agent.OpLogs || (folder == nil && strings.HasPrefix(sp.Name, "adopt_")) {
+				continue
+			}
+			if ops[sp.Name] == nil {
+				t.Errorf("this server's agent has no handler for %s", sp.Name)
 			}
 		}
 	}

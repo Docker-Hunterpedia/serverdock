@@ -160,6 +160,11 @@ type Deps struct {
 	// DockerPageView or DockerPageClean.
 	DockerPage string
 
+	// PanelOps adds the ops only the panel's own agent serves: the server passes the function
+	// PanelOps, the agent nothing. A function, not a flag, so that the slim agent's linker
+	// drops their code. Never used with Remote.
+	PanelOps func(*handlers, map[string]agent.Handler)
+
 	// Test hooks (zero in production).
 	freeBytes  func(path string) (uint64, error)
 	freeInodes func(path string) (uint64, bool)
@@ -232,7 +237,7 @@ type handlers struct {
 }
 
 // Handlers builds the agent-side handlers of the local-only ops (everything in
-// the op table that is not RemoteOK),
+// the op table that is not RemoteOK; those no enrolled server serves come with Deps.PanelOps),
 // keyed by op name, for agent.Config.Ops.
 func Handlers(d Deps) (map[string]agent.Handler, error) {
 	switch {
@@ -304,13 +309,6 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		}
 	}
 	table := map[string]agent.Handler{
-		agent.OpBackupRun:        h.backupRun,
-		agent.OpBackupVerify:     h.backupVerify,
-		agent.OpBackupRestore:    h.backupRestore,
-		agent.OpRestoreTestStart: h.restoreTestStart,
-		agent.OpRestoreTestLoad:  h.restoreTestLoad,
-		agent.OpRestoreTestCheck: h.restoreTestCheck,
-		agent.OpRestoreTestEnd:   h.restoreTestEnd,
 		agent.OpImagePull:        h.pull,
 		agent.OpImageInspect:     h.imageInspect,
 		agent.OpContainerCreate:  h.create,
@@ -320,12 +318,9 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpContainerStop:    h.stop,
 		agent.OpContainerRemove:  h.remove,
 		agent.OpContainerList:    h.list,
-		agent.OpContainerPorts:   h.ports,
 		agent.OpNetworkEnsure:    h.networkEnsure,
 		agent.OpNetworkInspect:   h.networkInspect,
-		agent.OpEvents:           h.events,
 		agent.OpHealthCheck:      h.health,
-		agent.OpAppPassword:      h.appPassword,
 		agent.OpProxyApply:       h.proxyApply,
 		agent.OpServerInfo:       h.serverInfo,
 
@@ -345,21 +340,15 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 		agent.OpProjectNetworkEnsure: h.projectNetworkEnsure,
 		agent.OpNetworkRemove:        h.networkRemove,
 
-		agent.OpTLSCertPut:  h.certPut,
-		agent.OpTLSCertDrop: h.certDrop,
-		agent.OpTLSCertList: h.certList,
-		agent.OpCertStatus:  h.certStatus,
+		agent.OpCertStatus: h.certStatus,
 
-		agent.OpImageList:          h.imageList,
 		agent.OpImageRemove:        h.imageRemove,
-		agent.OpImageDistribution:  h.imageDistribution,
 		agent.OpDiskUsage:          h.diskUsage,
 		agent.OpDockerInventory:    h.dockerInventory,
 		agent.OpDockerVolumeSizes:  h.dockerVolumeSizes,
 		agent.OpDockerPrunePreview: h.dockerPrunePreview,
 		agent.OpDockerRemove:       h.dockerRemoveForeign,
 	}
-	maps.Copy(table, h.portOps()) // plan 0043, local-only
 	h.initIPv6()
 	maps.Copy(table, h.siteCertOps()) // plan 0046 D, before the redaction below
 	h.enrolledDockerOps(table)        // plan 0046 C
@@ -400,8 +389,8 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 			table[op] = h.redacting(op, fn)
 		}
 	}
-	if d.AdoptFolder != nil && !d.Remote { // plan 0044, D; the same handlers: one recovery of helpers
-		maps.Copy(table, h.adoptOps())
+	if d.PanelOps != nil && !d.Remote {
+		d.PanelOps(h, table)
 	}
 	return table, nil
 }

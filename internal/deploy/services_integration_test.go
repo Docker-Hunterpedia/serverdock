@@ -90,7 +90,7 @@ func TestIntegrationServiceActionsAgainstDockerAndCaddy(t *testing.T) {
 
 	reserved := []int{httpsPort, listenPort}
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent,
+	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, PanelOps: agentops.PanelOps,
 		DatabaseAccess:        func(context.Context) (bool, error) { return false, nil }, // as wired on this server
 		AllowLoopbackRegistry: true, Proxy: applier, ReservedPorts: reserved, Log: quiet,
 		AppSubnet: func(context.Context) (string, error) { return subnet, nil }})

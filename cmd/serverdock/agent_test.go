@@ -145,6 +145,9 @@ func TestRemoteDepsAreLeastPrivilege(t *testing.T) {
 	if d.AllowLoopbackRegistry {
 		t.Error("the loopback registry is allowed")
 	}
+	if d.PanelOps != nil {
+		t.Error("the panel's own ops are wired: they are local-only")
+	}
 	if d.CheckCreate == nil {
 		t.Error("no create policy")
 	}

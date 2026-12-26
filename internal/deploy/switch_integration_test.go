@@ -146,7 +146,7 @@ func newSwitchRigWith(t *testing.T, mod func(*agentops.Deps)) (*switchRig, strin
 	t.Cleanup(func() { _ = g.applier.Stop() })
 
 	quiet := slog.New(slog.NewTextHandler(io.Discard, nil))
-	deps := agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent,
+	deps := agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, PanelOps: agentops.PanelOps,
 		DatabaseAccess:        func(context.Context) (bool, error) { return false, nil }, // as wired on this server
 		AllowLoopbackRegistry: true, Proxy: g.applier, Log: quiet,
 		AppSubnet: func(context.Context) (string, error) { return g.subnet, nil }}

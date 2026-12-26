@@ -82,7 +82,7 @@ func TestIntegrationAgentOpsLifecycle(t *testing.T) {
 		}
 		_ = exec.Command("docker", "network", "rm", netName).Run()
 	})
-	sess := attachAgent(t, docker, Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, AllowLoopbackRegistry: true, Log: quiet,
+	sess := attachAgent(t, docker, Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, PanelOps: PanelOps, AllowLoopbackRegistry: true, Log: quiet,
 		DatabaseAccess: func(context.Context) (bool, error) { return false, nil }}) // as wired on this server
 	cl := NewClient(sess)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
@@ -289,7 +289,7 @@ func TestIntegrationVolumeAndProjectNetworkOps(t *testing.T) {
 		_ = exec.Command("docker", "volume", "rm", "-f", vol, foreign).Run()
 		_ = exec.Command("docker", "network", "rm", pnet).Run()
 	})
-	sess := attachAgent(t, docker, Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, Log: quiet})
+	sess := attachAgent(t, docker, Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, PanelOps: PanelOps, Log: quiet})
 	cl := NewClient(sess)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

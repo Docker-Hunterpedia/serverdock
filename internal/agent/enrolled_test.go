@@ -378,6 +378,24 @@ func TestEnrolledAgentRefusesLocalOnlyFrames(t *testing.T) {
 			t.Errorf("%s: the handler ran %d times", op, n)
 		}
 	}
+	// The slim agent registers no handler for these ops (agentops.Deps.PanelOps): the answer is
+	// the same, byte for byte, with a handler or without one.
+	bare := map[string]Handler{}
+	for _, s := range Specs() {
+		if s.RemoteOK || s.EnrolledOK {
+			bare[s.Name] = ops[s.Name]
+		}
+	}
+	without := pipeAgent(t, Config{Mode: ModeEnrolled, Ops: bare})
+	for _, s := range Specs() {
+		if s.RemoteOK || s.EnrolledOK || s.Name == OpLogs {
+			continue
+		}
+		line := []byte(`{"v":1,"op":"` + s.Name + `"}` + "\n")
+		if a, b := roundTrip(t, ys, line), roundTrip(t, without, line); a != b || !strings.Contains(b, "unknown") {
+			t.Errorf("%s: %q with a handler, %q without", s.Name, a, b)
+		}
+	}
 	got := roundTrip(t, ys, []byte(`{"v":1,"op":"container_list"}`+"\n"))
 	if !strings.Contains(got, `"ok":true`) || counts[OpContainerList].Load() != 1 {
 		t.Errorf("container_list was not served: %q (count %d)", got, counts[OpContainerList].Load())

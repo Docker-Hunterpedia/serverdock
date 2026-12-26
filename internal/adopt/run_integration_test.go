@@ -107,7 +107,7 @@ func realAgent(t *testing.T, sock string) *agentops.Client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	table, err := agentops.Handlers(agentops.Deps{Docker: d, Instance: runInstance, CheckCreate: policy.CheckCreateAgent,
+	table, err := agentops.Handlers(agentops.Deps{Docker: d, Instance: runInstance, CheckCreate: policy.CheckCreateAgent, PanelOps: agentops.PanelOps,
 		AllowLoopbackRegistry: true, AdoptFolder: rules.Copyable, Log: slog.New(slog.DiscardHandler)})
 	if err != nil {
 		t.Fatal(err)

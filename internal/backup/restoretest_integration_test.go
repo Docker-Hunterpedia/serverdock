@@ -144,7 +144,7 @@ func itAgent(t *testing.T, inst string, dial func(bool) stream.DialFunc) *agento
 	docker := dockerapi.New(sock)
 	t.Cleanup(docker.Close)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, Log: log,
+	ops, err := agentops.Handlers(agentops.Deps{Docker: docker, Instance: inst, CheckCreate: policy.CheckCreateAgent, PanelOps: agentops.PanelOps, Log: log,
 		S3Dial: dial})
 	if err != nil {
 		t.Fatal(err)
