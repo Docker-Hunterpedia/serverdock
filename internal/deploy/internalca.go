@@ -147,7 +147,7 @@ type RenewInternalIn struct {
 }
 
 // Validate implements actions.Validator.
-func (in RenewInternalIn) Validate() error { return (DomainRefIn{Name: in.Name}).Validate() }
+func (in RenewInternalIn) Validate() error { return DomainRefIn(in).Validate() }
 
 func registerInternalCAActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[actions.None, InternalCAsOut]{
