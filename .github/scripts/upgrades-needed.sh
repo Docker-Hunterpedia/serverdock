@@ -48,7 +48,7 @@ base=${BASE:-}
 head=${SHA:-HEAD}
 has_commit "$base" || emit true "unknown base: running the upgrades"
 
-if git diff --quiet "$base" "$head" -- internal/databases internal/backup internal/localops internal/volumes \
+if git diff --quiet "$base" "$head" -- internal/databases internal/backup internal/localops internal/volumes internal/explorer \
 	internal/statebackup internal/deploy internal/agentops internal/agent/dockerapi internal/policy \
 	':(glob)cmd/serverdock/dbupgrade*' ':(glob)cmd/serverdock/wire_*' \
 	.github/workflows/ci.yml .github/scripts/upgrades-needed.sh .github/scripts/upgrades-needed_test.sh; then

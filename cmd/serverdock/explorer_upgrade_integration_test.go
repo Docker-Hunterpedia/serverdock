@@ -14,7 +14,7 @@ import (
 // has it; turning the explorer on works on each.
 //
 // Needs Docker and SD_TEST_UPGRADES=1, as the upgrade tests do.
-func TestIntegrationExplorerThroughUpgradeUndoAndVolumeSwitch(t *testing.T) {
+func TestIntegrationUpgradeUndoAndVolumeSwitchWithTheExplorer(t *testing.T) {
 	g := newUpRig(t, 209)
 	for _, u := range upData {
 		t.Run(u.engine, func(t *testing.T) {

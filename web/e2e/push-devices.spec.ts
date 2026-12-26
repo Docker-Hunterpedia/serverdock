@@ -216,9 +216,27 @@ test('a refused change of "Show app names" puts the box back; this device can be
 	await expect(page.getByRole('alert')).toContainText('not now');
 	await expect(box).not.toBeChecked();
 	await page.getByRole('button', { name: 'Switch off on this device' }).click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Remove device' }).click();
+	await page.getByRole('dialog').getByRole('button', { name: 'Switch off' }).click();
 	await expect(page.getByTestId('card-devices')).toContainText('No device gets your alerts yet.');
 	expect(await held(page)).toBe(false);
+});
+
+test('what was sent stays in the form while its request runs', async ({ page, server, admin }) => {
+	await standIn(page);
+	await open(page, server, admin);
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	await page.route('**/api/v1/actions/push.subscribe', async (route) => (await held, await route.continue()));
+	const here = page.getByTestId('card-this-device');
+	await here.getByLabel('Name of this device').fill('My phone');
+	const sent = page.waitForRequest('**/api/v1/actions/push.subscribe');
+	await here.getByRole('button', { name: 'Switch on' }).click();
+	await sent;
+	await here.getByLabel('Name of this device').press('x');
+	await expect(here.getByLabel('Name of this device')).toHaveValue('My phone');
+	release();
+	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
+	await expect(here.getByText('This device gets your alerts.').or(step)).toBeVisible();
 });
 
 test('a refused name puts the focus on the name field', async ({ page, server, admin }) => {

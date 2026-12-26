@@ -128,7 +128,9 @@
 	/** After a removal the focus goes to the heading nearest the button that was used. */
 	async function remove(d: Device, back = 'c-devices-title') {
 		const mine = d.id === here?.id;
-		if (!(await confirmDialog?.ask({ title: `Remove ${d.label}?`, lines: [`No more alerts are sent to it.${mine ? ' This is the device you are using.' : ''}`], confirm: 'Remove device' }))) return;
+		// From "This device" the question says what its button said.
+		const [title, confirm] = back === 'c-this-title' ? [`Switch off alerts on ${d.label}?`, 'Switch off'] : [`Remove ${d.label}?`, 'Remove device'];
+		if (!(await confirmDialog?.ask({ title, lines: [`No more alerts are sent to it.${mine ? ' This is the device you are using.' : ''}`], confirm }))) return;
 		await change('Removing…', () => `${d.label} was removed.`, async () => {
 			await runAction('push.remove', { id: d.id });
 			if (mine) await forgetThisBrowser();
@@ -174,7 +176,7 @@
 				{:else if here}
 					<p class="warn"><StatusIcon name="warn" /> ServerDock no longer sends to this browser: it was removed, after a sign-out, a reset or 60 days of errors. Switch it on again.</p>
 				{/if}
-				<form onsubmit={turnOn} novalidate>
+				<form onsubmit={turnOn} novalidate data-hold={busy}>
 					<Field id="push-label" label="Name of this device" bind:value={label} error={labelError} autocomplete="off" />
 					<label class="chk"><input type="checkbox" bind:checked={showNames} /> Show app names in the messages</label>
 					<p class="hint">A message is read on a locked screen. Without names it says, for example, "A deploy failed".</p>

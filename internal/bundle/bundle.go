@@ -513,11 +513,13 @@ func closesText(rest string) bool {
 }
 
 // reKeyLabel is a key that names a secret and nothing more, as "password:" asked twice.
-var reKeyLabel = regexp.MustCompile(`^(?i:[A-Za-z0-9_.-]*(?:pass|pwd|` + secretKeys + `)):$`)
+var reKeyLabel = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(?i:[A-Za-z0-9_.-]*(?:pass|pwd|` + secretKeys + `)):$`)
+})
 
 func keyValue(s string, i int, m []int) (int, int) {
 	from, to := valueAt(s, i+m[3])
-	if reKeyLabel.MatchString(s[from:to]) {
+	if reKeyLabel().MatchString(s[from:to]) {
 		return from, from // the value follows the second label, which is tried next
 	}
 	return from, to
