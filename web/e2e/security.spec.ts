@@ -244,6 +244,28 @@ test.describe('API tokens', () => {
 		expect(await tokenStatus(server, token)).toBe(403); // it can do nothing else
 	});
 
+	test('a token whose dialog was closed while it was made is not what the next dialog opens with', async ({ page, server, admin }) => {
+		await signIn(page, server, admin);
+		await openSecurity(page, server, 'tokens');
+		let answer = () => {};
+		const go = new Promise<void>((r) => (answer = r));
+		await page.route('**/api/v1/actions/tokens.create', async (route) => {
+			await go;
+			await route.fallback();
+		});
+		await page.getByRole('button', { name: 'Create a token…' }).click();
+		const d = dialog(page, 'Create a token');
+		await d.getByLabel('Name', { exact: true }).fill('left behind');
+		await d.getByRole('button', { name: 'Create token…' }).click();
+		await page.keyboard.press('Escape');
+		await expect(d).toBeHidden();
+		answer();
+		await expect(page.getByText('left behind').locator('visible=true').first()).toBeVisible();
+		await page.getByRole('button', { name: 'Create a token…' }).click();
+		await expect(dialog(page, 'Create a token').getByLabel('Name', { exact: true })).toHaveValue('');
+		await expect(page.locator('#new-token')).toHaveCount(0);
+	});
+
 	test('the token table box gets its scroll cue when the first row appears, and again after the rows went to zero and back', async ({ page, server, admin }, testInfo) => {
 		test.skip(!['desktop', 'webkit'].includes(testInfo.project.name), 'one wide layout is enough');
 		await signIn(page, server, admin);

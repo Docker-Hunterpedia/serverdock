@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -353,13 +354,17 @@ func TestIntegrationTerminalEndRunsNothingMore(t *testing.T) {
 	const loop = `for i in 1 2 3; do sleep 300; echo NEXT >> /tmp/next; done`
 	// A program that catches Ctrl-C and ends normally.
 	const catches = `perl -e '$SIG{INT}=sub{exit 0}; sleep 300'; echo NEXT > /tmp/next`
+	// One that catches the hang-up and ends normally: what a script started may have HUP ignored,
+	// and then only TERM ends the script's shell. About one time in ten, so many rounds.
+	const hangup = `perl -e '$SIG{HUP}=sub{exit 0}; sleep 300'; echo NEXT > /tmp/next`
 	script := func(path, body string) {
 		docker(t, "exec", r.container, "sh", "-c", `printf '%s\n' "$1" > `+path, "sh", body)
 	}
 	script("/tmp/line.sh", line)
 	script("/tmp/loop.sh", loop)
 	script("/tmp/catches.sh", catches)
-	for name, lines := range map[string][]string{
+	script("/tmp/hangup.sh", hangup)
+	rows := map[string][]string{
 		"typed in bash":                  {line},
 		"typed in sh":                    {"sh", line},
 		"sh -c":                          {"sh -c '" + line + "'"},
@@ -373,7 +378,13 @@ func TestIntegrationTerminalEndRunsNothingMore(t *testing.T) {
 		"catches Ctrl-C, typed in sh":    {"sh", catches},
 		"catches Ctrl-C, a script, sh":   {"sh /tmp/catches.sh"},
 		"catches Ctrl-C, a script, bash": {"bash /tmp/catches.sh"},
-	} {
+		"catches HUP, typed":             {hangup},
+	}
+	for i := range 10 {
+		rows[fmt.Sprintf("catches HUP, a script, sh %d", i)] = []string{"sh /tmp/hangup.sh"}
+		rows[fmt.Sprintf("catches HUP, a script, bash %d", i)] = []string{"bash /tmp/hangup.sh"}
+	}
+	for name, lines := range rows {
 		if _, err := r.open(t, s, func(x *term) error {
 			for _, l := range lines {
 				x.send(agentops.TTYData, []byte(l+"\r"))

@@ -1,5 +1,5 @@
 import type { Page, WebSocketRoute } from '@playwright/test';
-import { expect, expectNoAxeViolations, QUIET_MAINTENANCE, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, QUIET_MAINTENANCE, signIn, tab, test } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockServiceDetail, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
@@ -163,6 +163,37 @@ test('By keyboard: open, type, leave with Shift+F6 and come back, the screen rea
 	await expect(page.getByRole('button', { name: 'Easier for screen readers' })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('By keyboard: the buttons before the terminal in their order, the link past it, and the paste question', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	const f = await running(page, server);
+	await page.keyboard.press('Shift+F6');
+	for (const name of ['Easier for screen readers', 'Esc', 'Tab', 'Ctrl-C', 'Left arrow', 'Up arrow', 'Down arrow', 'Right arrow', 'End terminal']) {
+		await expect(page.getByRole('button', { name, exact: true })).toBeFocused();
+		if (name !== 'End terminal') await tab(page);
+	}
+	await tab(page);
+	const skip = page.getByRole('link', { name: 'Skip the terminal' });
+	await expect(skip).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(page.locator('#after-terminal')).toBeFocused();
+	expect(typed(f)).toBe('');
+
+	// The toolbar's keys by keyboard: each gives the focus back to the shell.
+	await page.getByRole('button', { name: 'Ctrl-C', exact: true }).focus();
+	await page.keyboard.press('Enter');
+	await expect(textarea(page)).toBeFocused();
+	await expect.poll(() => typed(f)).toBe('\x03');
+
+	// The paste question by keyboard: no with Escape, and the shell has the focus again.
+	await page.keyboard.insertText('rm a\nrm b');
+	const ask = page.getByRole('dialog', { name: 'Paste 2 lines into shop/api?' });
+	await expect(ask).toBeVisible();
+	await page.keyboard.press('Escape');
+	await expect(ask).toBeHidden();
+	await expect(textarea(page)).toBeFocused();
+	expect(typed(f)).toBe('\x03');
+});
+
 test('Every warning is announced and written; a lost connection never says only that it ended', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	const f = await running(page, server);
@@ -194,11 +225,15 @@ test('Every warning is announced and written; a lost connection never says only 
 test('A database says what can make it restart, before and while the terminal is open, and after it', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	const f = await fake(page);
-	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', database: true }), live);
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', database: true, database_engine: 'postgres' }), live);
 	await open(page, server);
 	await openButton(page).click();
 	await expect.poll(() => f.sent.some((s) => s.type === RESIZE)).toBe(true);
 	await expect(page.getByTestId('terminal-keep')).toHaveText('Stop what you started before you leave: PostgreSQL restarts if a script, a loop or a background program is still running.');
+	await page.getByRole('button', { name: 'End terminal' }).click();
+	const confirm = page.getByRole('dialog', { name: 'End the terminal in shop/api?' });
+	await expect(confirm).toContainText('PostgreSQL restarts if a script');
+	await confirm.getByRole('button', { name: 'Cancel' }).click();
 	f.say(END, JSON.stringify({ reason: 'exited', may_still_run: false }));
 	await expect(page.getByTestId('terminal-end')).toHaveText('The shell exited. If a program was still running, the database may have restarted.');
 });
@@ -208,6 +243,15 @@ test('The page acknowledges the output it has taken, or the terminal would stop'
 	const f = await running(page, server);
 	f.say(DATA, 'y'.repeat(40 * 1024));
 	await expect.poll(() => f.sent.some((s) => s.type === 4)).toBe(true);
+});
+
+test('Another database than PostgreSQL says nothing of a restart', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await fake(page);
+	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', database: true, database_engine: 'mysql' }), live);
+	await open(page, server);
+	await expect(openButton(page)).toBeVisible();
+	await expect(page.getByTestId('terminal')).not.toContainText('restarts');
 });
 
 test('A connection that went silent is said to be lost, also before the browser notices', async ({ page, server, admin }) => {
@@ -393,4 +437,39 @@ test('The update dialog says how many terminals the update ends', async ({ page,
 	await page.getByRole('button', { name: 'Update to v9.9.9' }).click();
 	await expect(page.getByRole('dialog')).toContainText('2 terminals are open: the update ends them.');
 	await expect(page.getByRole('dialog')).toContainText('The shell on the server is open: what runs in it is cut off.');
+});
+
+test('The update dialog says when the open terminals could not be counted', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockAction(page, 'system.maintenance', { ...QUIET_MAINTENANCE, update: { ...QUIET_MAINTENANCE.update, newer: true, latest: 'v9.9.9', self_update: true } });
+	await mockActionError(page, 'terminal.list', 409, 'conflict', 'not now');
+	await page.goto(`${server.baseURL}/settings/updates`);
+	await page.getByRole('button', { name: 'Update to v9.9.9' }).click();
+	await expect(page.getByRole('dialog')).toContainText('The open terminals could not be counted: the update ends any there are.');
+});
+
+test('Leaving while a terminal is being opened ends it on the server', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await fake(page);
+	let asked = () => {};
+	const waiting = new Promise<void>((r) => (asked = r));
+	let answer = () => {};
+	const go = new Promise<void>((r) => (answer = r));
+	await page.route('**/api/v1/actions/terminal.open', async (route) => {
+		asked();
+		await go;
+		await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { id: ID, attach_key: KEY, max_seconds: 3600, idle_seconds: 900 } }) });
+	});
+	let ended = '';
+	await page.route('**/api/v1/actions/terminal.end', (route) => {
+		ended = route.request().postData() ?? '';
+		return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: {} }) });
+	});
+	await open(page, server);
+	await openButton(page).click();
+	await waiting;
+	await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Deploys' }).click();
+	await expect(page).toHaveURL(/\/deploys$/);
+	answer();
+	await expect.poll(() => ended).toContain(ID);
 });

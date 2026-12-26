@@ -6,7 +6,7 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
 	import StatusIcon from '../StatusIcon.svelte';
-	import { ApiError, Cancelled, signedOutReason } from '../api';
+	import { ApiError, Cancelled, runAction, signedOutReason } from '../api';
 	import * as proto from '../terminalproto';
 	import type { Terminal } from './xterm';
 
@@ -187,7 +187,8 @@
 			// xterm.js first: a terminal that cannot be shown is not opened.
 			const xterm = await import('./xterm');
 			const out = await wanted.open();
-			if (gone || ident !== was) return;
+			// Left while it was being opened: nobody will attach, so it does not wait on the server.
+			if (gone || ident !== was) return void runAction('terminal.end', { id: out.id }).catch(() => {});
 			phase = 'open';
 			await tick();
 			attach(xterm, out.id, out.attach_key, out.max_seconds);
@@ -386,7 +387,7 @@
 		if (ending) return;
 		const ok = await confirmDialog?.ask({
 			title: `End the terminal in ${target}?`,
-			lines: ['The shell stops, and so do the programs you started from it, also those in the background.'],
+			lines: ['The shell stops, and so do the programs you started from it, also those in the background.', ...(keep ? [keep] : [])],
 			confirm: 'End terminal',
 			danger: true
 		});
@@ -400,7 +401,7 @@
 		nav.cancel();
 		if (nav.willUnload || !to) return;
 		void confirmDialog
-			?.ask({ title: `Leave and end the terminal in ${target}?`, lines: ['The terminal ends when you leave this page.'], confirm: 'Leave', danger: true })
+			?.ask({ title: `Leave and end the terminal in ${target}?`, lines: ['The terminal ends when you leave this page.', ...(keep ? [keep] : [])], confirm: 'Leave', danger: true })
 			.then(async (ok) => {
 				if (!ok) return;
 				leaving = true;

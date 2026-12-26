@@ -54,6 +54,8 @@
 
 	function openCreate() {
 		view.begin();
+		// An answer that arrived after the dialog was closed must not be what it opens with.
+		wipe();
 		dlg?.open();
 	}
 	async function loadProjects() {

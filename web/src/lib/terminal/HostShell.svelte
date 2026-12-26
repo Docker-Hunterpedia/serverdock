@@ -126,11 +126,11 @@
 						<p class="field name">
 							<label for="host-shell-name">Type {shell.server_name} to confirm</label>
 							<input id="host-shell-name" bind:value={name} autocomplete="off" autocapitalize="none" spellcheck="false" data-refocus={wrong?.field === 'name' ? true : undefined} aria-invalid={wrong?.field === 'name' ? 'true' : undefined} aria-describedby={wrong?.field === 'name' ? 'host-shell-name-error' : undefined} />
-							{#if wrong?.field === 'name'}<span class="error" id="host-shell-name-error"><StatusIcon name="error" /> {wrong.text}</span>{/if}
+							{#if wrong?.field === 'name'}<span class="error" id="host-shell-name-error" role="alert"><StatusIcon name="error" /> {wrong.text}</span>{/if}
 						</p>
 						<div class="code" data-refocus={wrong?.field === 'name' ? undefined : true}>
 							<OtpInput id="host-shell-code" label="Code from your authenticator" bind:value={code} invalid={wrong?.field === 'code'} describedby={wrong?.field === 'code' ? 'host-shell-code-error' : undefined} />
-							{#if wrong?.field === 'code'}<p class="error" id="host-shell-code-error"><StatusIcon name="error" /> {wrong.text}</p>{/if}
+							{#if wrong?.field === 'code'}<p class="error" id="host-shell-code-error" role="alert"><StatusIcon name="error" /> {wrong.text}</p>{/if}
 						</div>
 						<div class="acts"><button type="submit" class="primary" aria-disabled={opening ? 'true' : undefined}>{opening ? 'Opening…' : 'Open shell'}</button></div>
 					</form>

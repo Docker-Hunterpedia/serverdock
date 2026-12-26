@@ -81,13 +81,13 @@ test('every push shows a notification, also an unreadable one', async () => {
 	for (const s of w.seen.shown.slice(1)) assert.equal(s.body, 'Something needs a look. Open ServerDock.');
 });
 
-test('a click opens the alerts, and moves no window that is elsewhere', async () => {
+test('a click opens the Overview, where what needs attention is, and moves no window that is elsewhere', async () => {
 	const click = { notification: { close() {} } };
 	const none = worker({ windows: [{ url: `${ORIGIN}/services/new`, focus: () => assert.fail('a half-filled form was taken') }] });
 	await none.fire('notificationclick', click);
-	assert.deepEqual(none.seen.opened, ['/alerts']);
+	assert.deepEqual(none.seen.opened, ['/']);
 	let focused = 0;
-	const open = worker({ windows: [{ url: `${ORIGIN}/alerts`, focus: async () => focused++ }] });
+	const open = worker({ windows: [{ url: `${ORIGIN}/`, focus: async () => focused++ }] });
 	await open.fire('notificationclick', click);
 	assert.deepEqual([focused, open.seen.opened], [1, []]);
 });

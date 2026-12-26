@@ -325,6 +325,10 @@ func refusal(e *agent.OpError) string {
 // ended is why a claimed terminal's row is no longer open; "" while it is. No shell was
 // started for it, so none may still run.
 func (t *Terminals) ended(ctx context.Context, id string) Reason {
+	// An end that could not be written still counts: the row may say otherwise (security).
+	if u, ok := t.unwritten.Load(id); ok {
+		return u.(unwritten).why
+	}
 	var state, why string
 	if err := t.c.DB.R.QueryRowContext(ctx, `SELECT state, ifnull(end_reason, '') FROM terminal_sessions WHERE public_id = ?`, id).Scan(&state, &why); err != nil {
 		return Failed

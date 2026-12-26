@@ -27,11 +27,13 @@ const EndMarkedWait = 8 * time.Second
 
 // markerScript is constant; the id and the terminal's age in seconds are its arguments. It
 // ends what carries the marker and, while that names them, everything else in the same
-// sessions (a program started with su or gosu keeps its session): HUP and, after 2 seconds,
-// KILL. It runs as the container's own user, who cannot read the environment of another
+// sessions (a program started with su or gosu keeps its session): HUP and TERM and, after 2
+// seconds, KILL. TERM because a program may have been started with HUP ignored, which a shell
+// cannot undo: its script would then see the program end well and go on. HUP comes first,
+// since an interactive bash ignores TERM and would go on with a typed line. It runs as the container's own user, who cannot read the environment of another
 // user's process, so one that cannot be read and is younger than the terminal may be the
-// terminal's. Not those that are children of process 1, have its name and its user and lead a
-// session of their own: a database server's process for each client is one (review S2). Exit 0: none is left; 3: the image has no grep; 4: one is left; 5: none is
+// terminal's. Not, where process 1 is postgres, those that are its children, have its name and its
+// user and lead a session of their own: its process for each client is one (review S2). Exit 0: none is left; 3: the image has no grep; 4: one is left; 5: none is
 // left that can be seen, but such a process runs.
 const markerScript = `command -v grep >/dev/null 2>&1 || exit 3
 id=$1 age=$2 sids=" "
@@ -72,7 +74,7 @@ look() {
     fi
     case $sids in *" $sid "*) list="$list ${p#/proc/}"; continue ;; esac
     if [ $rc -gt 1 ] && [ $((up - start / 100)) -le "$age" ]; then
-      [ "$ppid" = 1 ] && [ "$name" = "$init" ] && [ "$sid" = "${p#/proc/}" ] && uid_of && [ "$uid" = "$inituid" ] || unseen=1
+      [ "$init" = postgres ] && [ "$ppid" = 1 ] && [ "$name" = "$init" ] && [ "$sid" = "${p#/proc/}" ] && uid_of && [ "$uid" = "$inituid" ] || unseen=1
     fi
   done
 }
@@ -83,6 +85,7 @@ sessions
 look
 [ -z "$list" ] && done_
 kill -HUP $list 2>/dev/null
+kill -TERM $list 2>/dev/null
 sleep 2
 sessions
 look

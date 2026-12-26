@@ -22947,6 +22947,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
+              },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
@@ -24600,6 +24604,10 @@
             "description": "the service is a database that ServerDock manages (databases.list)",
             "type": "boolean"
           },
+          "database_engine": {
+            "description": "the engine of such a database, as databases.list names it",
+            "type": "string"
+          },
           "database_open": {
             "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
             "type": "boolean"
@@ -25708,6 +25716,10 @@
                 "database": {
                   "description": "the service is a database that ServerDock manages (databases.list)",
                   "type": "boolean"
+                },
+                "database_engine": {
+                  "description": "the engine of such a database, as databases.list names it",
+                  "type": "string"
                 },
                 "database_open": {
                   "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
@@ -27245,6 +27257,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
+              },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
@@ -28720,6 +28736,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
+              },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
@@ -30109,6 +30129,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
+              },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
@@ -31363,6 +31387,10 @@
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
+              },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
@@ -32859,6 +32887,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
+              },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
@@ -34071,6 +34103,10 @@
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
+              },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
@@ -35425,6 +35461,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
+              },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
@@ -36695,6 +36735,10 @@
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
               },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
+              },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
                 "type": "boolean"
@@ -37901,6 +37945,10 @@
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
+              },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
@@ -39117,6 +39165,10 @@
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
+              },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
@@ -40353,6 +40405,10 @@
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
+              },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",
@@ -41713,6 +41769,10 @@
               "database": {
                 "description": "the service is a database that ServerDock manages (databases.list)",
                 "type": "boolean"
+              },
+              "database_engine": {
+                "description": "the engine of such a database, as databases.list names it",
+                "type": "string"
               },
               "database_open": {
                 "description": "the database accepted a wrong password over the network: its own access rules let anyone in",

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
+import { expect, expectDialogStart, expectNoAxeViolations, expireStepUp, nextCode, signIn, tab, test } from './fixtures';
 import type { Admin, TestServer } from './server';
 
 // Plan 0047 47-E4: Settings > Devices against the real server. The browser's push interfaces are stood in for, and no
@@ -229,4 +229,46 @@ test('a refused name puts the focus on the name field', async ({ page, server, a
 	await page.getByTestId('card-this-device').getByRole('button', { name: 'Switch on' }).click();
 	await expect(field).toBeFocused();
 	await expect(field).toHaveAttribute('aria-invalid', 'true');
+});
+
+test('By keyboard: the name, the box, switch on, a test, and remove with its question', async ({ page, server, admin }) => {
+	await standIn(page);
+	await open(page, server, admin);
+	const here = page.getByTestId('card-this-device');
+	const list = page.getByTestId('card-devices');
+	const name = here.getByLabel('Name of this device');
+	await name.focus();
+	await page.keyboard.press('ControlOrMeta+a');
+	await page.keyboard.type('My phone');
+	await tab(page);
+	const box = here.getByRole('checkbox', { name: 'Show app names in the messages' });
+	await expect(box).toBeFocused();
+	await page.keyboard.press('Space');
+	await expect(box).toBeChecked();
+	await tab(page);
+	await expect(here.getByRole('button', { name: 'Switch on' })).toBeFocused();
+	await page.keyboard.press('Enter');
+	// The sign-in is fresh, so no code is asked. The focus stays on the page.
+	await expect(here).toContainText('This device gets your alerts.');
+	await expect(page.locator('#c-this-title')).toBeFocused();
+
+	await page.route('**/api/v1/actions/push.test', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { outcome: 'accepted' } }) }));
+	const send = list.getByRole('button', { name: 'Send a test to My phone' });
+	await send.focus();
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('status').filter({ hasText: 'was accepted by Google' })).toBeVisible();
+
+	const remove = list.getByRole('button', { name: 'Remove My phone' });
+	await remove.focus();
+	await page.keyboard.press('Enter');
+	const ask = page.getByRole('dialog', { name: 'Remove My phone?' });
+	await expectDialogStart(ask);
+	await page.keyboard.press('Escape');
+	await expect(ask).toBeHidden();
+	await expect(remove).toBeFocused();
+	await page.keyboard.press('Enter');
+	await ask.getByRole('button', { name: 'Remove device' }).focus();
+	await page.keyboard.press('Enter');
+	await expect(list).toContainText('No device gets your alerts yet.');
+	await expect(page.locator('#c-devices-title')).toBeFocused();
 });

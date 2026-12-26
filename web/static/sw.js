@@ -47,8 +47,8 @@ self.addEventListener('notificationclick', (event) => {
 	event.notification.close();
 	event.waitUntil(
 		self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((windows) => {
-			const there = windows.find((w) => new URL(w.url).pathname === '/alerts');
-			return there ? there.focus() : self.clients.openWindow('/alerts');
+			const there = windows.find((w) => new URL(w.url).pathname === '/');
+			return there ? there.focus() : self.clients.openWindow('/');
 		})
 	);
 });

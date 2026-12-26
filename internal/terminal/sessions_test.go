@@ -1383,3 +1383,36 @@ func TestABrowserThatStalls(t *testing.T) {
 		t.Errorf("row %q", got)
 	}
 }
+
+// A waiting terminal whose end could not be written is not opened after all (security).
+func TestAnEndThatCouldNotBeWrittenStillCounts(t *testing.T) {
+	r := newRig(t)
+	id, _ := r.open("1", "sess-1")
+	if _, err := r.st.W.Exec(`CREATE TRIGGER full BEFORE UPDATE ON terminal_sessions WHEN NEW.state = 'ended' BEGIN SELECT RAISE(ABORT, 'full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.invoke(admin("2", "other"), "terminal.end", `{"id":"`+id+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.W.Exec(`DROP TRIGGER full`); err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.claim(id, session(1, "sess-1"))
+	if err != nil {
+		return // not even claimed
+	}
+	b := newBrowser()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.Run(context.Background(), b)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the terminal is open")
+	}
+	if r.docker.shell != nil {
+		t.Error("a shell was started")
+	}
+}

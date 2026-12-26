@@ -34,7 +34,7 @@ Ending a terminal while a program still runs in it can restart a PostgreSQL data
 - a program started to run on its own (`setsid`);
 - `exit` while a program is still running in the background (`sleep 100 &`, `psql ... &`).
 
-Stop what you started before you leave. This is also so for a `postgres` image run as an ordinary app. Nothing of your line or script runs after the program that was running when the terminal ended, with one exception: a program that catches the hang-up signal itself and then ends as if all were well.
+Stop what you started before you leave. This is also so for a `postgres` image run as an ordinary app. Nothing of your line or script runs after the program that was running when the terminal ended.
 
 ## How it ends
 

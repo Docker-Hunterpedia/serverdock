@@ -60,7 +60,10 @@
 // Raised to 540 KB for block 4 on top of block 2 (measured 539.1 KB).
 // 547 KB with 47-D (skills, log access) and 47-E (Settings > Devices, the service worker) merged too: measured 546.7 KB,
 // and 546.9 KB with the code review's warning on a database's terminal.
-export const BUDGET = 547_000;
+// 548.5 KB: the 547.1 KB measured after the reviews' last lines (the update dialog, the terminal's questions) plus 1 KB,
+// up to the next 500 bytes,
+// inside the maintainer's approval of up to 620 KB for everything loaded in normal use.
+export const BUDGET = 548_500;
 
 // ADR 0042 (amended): BUDGET and the allowance below are about everything loaded in normal use, and BUDGET is never above
 // JS_CEILING. The terminal chunk (xterm.js and its fit add-on, loaded only on "Open terminal") counts apart, with a hard limit
@@ -262,8 +265,9 @@ export const JS_TRACKS = {
 	terminalHost: 3_200,
 	// Block 4 merged with block 2 and with 47-D and 47-E: what they take together beyond their own lines, measured 2.5 KB
 	// (the Devices page was measured on a base that the other tracks have changed; the token page's log access).
-	// The review's S3 then: what a database says while its terminal is open and after it, +0.2 KB (546.7 -> 546.9 KB).
-	mergeBlock4: 2_700,
+	// The review's S3 then: what a database says while its terminal is open and after it, +0.2 KB (546.7 -> 546.9 KB),
+	// and the update dialog's lines and the same sentence in the terminal's two questions, +0.2 KB (547.1 KB).
+	mergeBlock4: 2_900,
 	// Plan 0044 D6 (adopting running containers: finding them, the dry run with its questions, the progress page): measured
 	// +9.8 KB (515.0 -> 524.8 KB), and 0.4 KB for what the review asked (525.2 KB), and 0.9 KB for the accessibility review (526.1 KB). Two route chunks, opened rarely; the first load grows by 0.1 KB.
 	adoptScreens: 11_100,

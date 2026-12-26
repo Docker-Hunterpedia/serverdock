@@ -121,3 +121,22 @@ func TestEndMarkedAnotherUser(t *testing.T) {
 		})
 	}
 }
+
+// The exception for a database's processes is for PostgreSQL alone: in another image a
+// second program of the app's own name and user, left behind, may still run (security).
+func TestEndMarkedNamesakeOfAnotherApp(t *testing.T) {
+	const as = "setpriv --reuid 1000 --regid 1000 --clear-groups sleep "
+	r := start(t, "debian:stable-slim", nil, []string{"sh", "-c", "exec " + as + "600"}, "true")
+	ctx := context.Background()
+	gone, err := r.docker.ExecCreate(ctx, r.container, []string{"/bin/sh", "-c", "setsid " + as + "313 >/dev/null 2>&1 &"}, []string{MarkerEnv + "=" + testMarker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.docker.ExecStart(ctx, gone, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	if EndMarked(ctx, r.docker, r.container, testMarker, gone, 10*time.Second) {
+		t.Error("confirmed although a program of another user runs")
+	}
+}

@@ -12431,6 +12431,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -12981,6 +12983,8 @@ export interface components {
             created_at: string;
             /** @description the service is a database that ServerDock manages (databases.list) */
             database?: boolean;
+            /** @description the engine of such a database, as databases.list names it */
+            database_engine?: string;
             /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
             database_open?: boolean;
             /** @description whether the database refuses a wrong password could not be checked yet */
@@ -13358,6 +13362,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -13869,6 +13875,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -14370,6 +14378,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -14836,6 +14846,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -15263,6 +15275,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -15759,6 +15773,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -16170,6 +16186,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -16624,6 +16642,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -17059,6 +17079,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -17468,6 +17490,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -17879,6 +17903,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -18298,6 +18324,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
@@ -18750,6 +18778,8 @@ export interface components {
                 created_at: string;
                 /** @description the service is a database that ServerDock manages (databases.list) */
                 database?: boolean;
+                /** @description the engine of such a database, as databases.list names it */
+                database_engine?: string;
                 /** @description the database accepted a wrong password over the network: its own access rules let anyone in */
                 database_open?: boolean;
                 /** @description whether the database refuses a wrong password could not be checked yet */
