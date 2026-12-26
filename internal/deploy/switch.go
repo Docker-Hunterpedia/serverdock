@@ -422,6 +422,7 @@ func (rn *run) commitTx(ctx context.Context) error {
 			if err := rn.r.cfg.Hooks.MoveCommit(ctx, tx, rn.dataDeploy()); err != nil {
 				return err
 			}
+			pausePoint("move_commit:inside") // nothing of it is written yet
 		}
 		if rn.snap.Switch != nil { // checkData refused a data deploy without this hook
 			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`,

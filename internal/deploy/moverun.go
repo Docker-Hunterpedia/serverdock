@@ -623,6 +623,7 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 	if !ok1 || !ok2 {
 		return release, errors.New("volumes cannot be copied here")
 	}
+	pausePoint("move_held:after")
 	// From here the old app is down. The row says so before anything is stopped.
 	running, err := src.liveVersion(src.leaseCtx(bounded), m.from, live.Int64)
 	if err != nil {
@@ -631,6 +632,7 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 	if err := r.moveState(ctx, m.id, `stopped_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`); err != nil {
 		return release, err
 	}
+	pausePoint("move_stopped:before")
 	if err := src.cfg.Routes.SetOverride(src.leaseCtx(bounded), m.from, Override{Kind: OverrideMaintenance}); err != nil && !errors.Is(err, ErrRoutesNotReady) {
 		r.cfg.Log.Warn("the maintenance page of a move could not be put up", "service", m.from, "err", err.Error())
 	}
@@ -653,6 +655,7 @@ func (r *Runner) moveTransfer(ctx context.Context, d DataDeploy, measured map[st
 			return release, fmt.Errorf("the old app could not be stopped: %w", err)
 		}
 	}
+	pausePoint("move_stopped:after")
 	var image sql.NullString
 	if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT image_id FROM deploys WHERE id = ?`, live.Int64).Scan(&image); err != nil {
 		return release, err
@@ -859,7 +862,7 @@ func copyVolume(ctx context.Context, source, target moveOps, out agentops.Volume
 	var sent agentops.TreeSum
 	res, err := target.VolumeIn(ctx, in, func(w io.Writer) error {
 		from, err := source.VolumeOut(ctx, out, func(r io.Reader) error {
-			sum, err := agentops.RewriteTar(r, w)
+			sum, err := agentops.RewriteTar(&midway{r: r}, w)
 			if err != nil {
 				return err
 			}
@@ -879,6 +882,24 @@ func copyVolume(ctx context.Context, source, target moveOps, out agentops.Volume
 		return 0, 0, 0, errors.New("what arrived is not what was read")
 	}
 	return sent.Bytes, skipped, changed, nil
+}
+
+// midway marks the pause point "move_copy:during" after the first MiB of a volume's stream:
+// part of it has gone on to the target and the rest is still to come.
+type midway struct {
+	r      io.Reader
+	n      int
+	marked bool
+}
+
+func (m *midway) Read(p []byte) (int, error) {
+	if !m.marked && m.n >= 1<<20 {
+		m.marked = true
+		pausePoint("move_copy:during")
+	}
+	n, err := m.r.Read(p)
+	m.n += n
+	return n, err
 }
 
 // moveRuns asks every refusal of the plan again, before anything stops, and marks the move
