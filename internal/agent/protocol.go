@@ -260,7 +260,7 @@ var opSpecs = []OpSpec{
 	{Name: OpRestoreTestCheck, Timeout: BackupOpTimeout},
 	{Name: OpRestoreTestEnd, Timeout: 5 * time.Minute},
 	// Plan 0011 (M8): removal changes Docker state, and the list and the digest check read it
-	// widely. The seven ops of plan 0046 C are EnrolledOK: the enrolled agent itself limits
+	// widely. The removal and inventory ops of plan 0046 C are EnrolledOK: the enrolled agent itself limits
 	// them by the mode its root set (agentops/dockermode.go). The digest check stays local.
 	{Name: OpImageList, MaxResult: 1 << 20, Timeout: shortOpTimeout},
 	{Name: OpImageRemove, EnrolledOK: true, Timeout: shortOpTimeout},

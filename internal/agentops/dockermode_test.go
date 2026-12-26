@@ -426,3 +426,19 @@ func emptyLists(v InventoryResult) InventoryResult {
 	v.Volumes.Items, v.Networks.Items = []dockerapi.InvVolume{}, []dockerapi.InvNetwork{}
 	return v
 }
+
+// Names can be guessed, ids cannot: in the mode own a server answers for an image by its id
+// only, so the panel cannot ask what else the machine holds (security review of 46-C, A3).
+func TestAnImageIsInspectedByNameOnlyWhereTheModeShowsIt(t *testing.T) {
+	for _, mode := range []string{"", DockerPageView, DockerPageClean} {
+		g := newModeRig(t, mode)
+		g.fd.addImage("private.example.com/payroll:7", imgID)
+		_, err := g.cl.ImageInspect(t.Context(), "private.example.com/payroll:7", false)
+		if mode == "" && !IsCode(err, agent.CodeInvalid) || mode != "" && err != nil {
+			t.Errorf("%q by name: %v", mode, err)
+		}
+		if _, err := g.cl.ImageInspect(t.Context(), imgID, true); err != nil {
+			t.Errorf("%q by id: %v", mode, err)
+		}
+	}
+}

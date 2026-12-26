@@ -525,3 +525,24 @@ func TestAJobThatStartsBetweenTheInspectAndTheMarkStopsTheRepair(t *testing.T) {
 		t.Fatalf("%v %v", at, err)
 	}
 }
+
+// A name that is no connected server leaves nothing behind: each gate is kept until a
+// restart, and a write token can ask for any name (security review of 46-C, A1).
+func TestMadeUpServerNamesKeepNoGate(t *testing.T) {
+	f := newFarHK(t)
+	f.hk.Gate = &DFGate{}
+	for i := range 200 {
+		if _, err := f.hk.serverDisk(context.Background(), "made-up-"+strconv.Itoa(i)); err == nil {
+			t.Fatal("a name that is no server was answered")
+		}
+	}
+	if n := len(f.hk.Gate.servers); n != 0 {
+		t.Errorf("%d gates kept", n)
+	}
+	if _, err := f.hk.serverDisk(context.Background(), "box"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.hk.Gate.servers); n != 1 {
+		t.Errorf("%d gates for one server", n)
+	}
+}
