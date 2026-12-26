@@ -1,4 +1,6 @@
 name: ci
+# tested-base.sh reads into which branch a run's pull request went: a green run counts for that branch only.
+run-name: "${{ github.event_name == 'pull_request' && format('into {0}: {1}', github.base_ref, github.event.pull_request.title) || '' }}"
 on:
   push:
     # release/** also runs the Docker RC job (integration-rc below).
@@ -110,6 +112,7 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
+      - run: go vet -tags integration ./... # the Docker tests compile, also when none of them runs for a change
       - name: every Docker integration test is run by a job
         run: .github/scripts/integration-covered.sh
       - name: workflows, actionlint (pinned release, checked by SHA-256) and the SHA-pin check
@@ -707,7 +710,8 @@ jobs:
             printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\nupgrades=true\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
             EVENT=full .github/scripts/ci-areas.sh
           else
-            BASE=$(.github/scripts/tested-base.sh 2>base-reason.txt); export BASE
+            .github/scripts/tested-base.sh >bases.txt 2>base-reason.txt
+            set -a; . ./bases.txt; set +a # lines NAME=<sha>, and nothing else
             tee -a "$GITHUB_STEP_SUMMARY" <base-reason.txt
             .github/scripts/bench-needed.sh
             .github/scripts/ci-scope.sh

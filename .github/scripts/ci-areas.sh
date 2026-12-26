@@ -8,7 +8,8 @@
 #
 # Inputs (environment only, never interpolated into shell by the workflow):
 #   EVENT  github.event_name
-#   BASE   the commit to compare with (tested-base.sh)
+#   BASE   the commit to compare with, and BASE_KILL, BASE_REMOTE, BASE_PACKAGES, BASE_DB, BASE_ADOPT,
+#          BASE_MOVES, BASE_LAYOUTS: the same for one suite, else BASE (tested-base.sh)
 #   SHA    github.sha (the commit that is checked out)
 # Output, appended to $GITHUB_OUTPUT:
 #   parts=["kill","remote"]  the parts of the job `integration`, [] for none
@@ -37,14 +38,15 @@ all() { emit true true true true true true all "$1"; }
 
 # No Docker suite: packages whose own tests are the check.
 NONE='changes c1proof e2e hostupdate installscript installsteps mcp templates'
-# Used by internal/deploy, so they count for `packages` only: no other suite is about them.
-SIDE='alerts cfanalytics cfranges ciworkflow notify release'
+# Used by internal/deploy, so they count for `packages` only: no other suite is about them
+# (alerts are read in two of them).
+SIDE='cfanalytics cfranges ciworkflow notify release'
 # What each suite does not need besides. `packages` is checked against the import graph by ci-areas_test.sh.
-KILL="$SIDE adopt agentcmd agentupgrade compose dockerview edgepolicy hub pki portca previews shield tunnel"
+KILL="$SIDE alerts adopt agentcmd agentupgrade compose dockerview edgepolicy hub pki previews shield tunnel"
 REMOTE="$SIDE adopt compose dockerview shield siteops tunnel uparchive uploads"
 PACKAGES='agentcmd agentupgrade api appcli dockerview sdnotify settingssum testpebble tunnel update volumes'
-DB="$SIDE adopt agentcmd agentupgrade compose dockerview hub pki shield siteops uparchive uploads"
-MOVES="$SIDE adopt compose databases dockerview previews shield siteops tunnel uparchive uploads"
+DB="$SIDE alerts adopt agentcmd agentupgrade compose dockerview hub pki shield siteops uparchive uploads"
+MOVES="$SIDE alerts adopt compose databases dockerview previews shield siteops tunnel uparchive uploads"
 ADOPT="$SIDE agentcmd agentupgrade dockerview hub pki previews shield siteops tunnel uparchive uploads"
 case ${1:-} in
 list) # for the test: the packages a suite leaves out
@@ -57,47 +59,72 @@ base=${BASE:-}
 head=${SHA:-HEAD}
 [ "${EVENT:-}" = pull_request ] || all "every push to a branch of its own, scheduled and manual run is a full one"
 [ -n "$base" ] && [ "$base" != "$ZERO" ] && git cat-file -e "$base^{commit}" 2>/dev/null || all "unknown base"
+top=$(git rev-parse --show-toplevel) && cd "$top" || all "no repository"
 
-# The workflow, the scripts it runs and the modules: everything.
-git diff --quiet "$base" "$head" -- .github/workflows/ci.yml .github/scripts go.mod go.sum \
-	':(exclude,glob).github/scripts/*_test.sh' ':(exclude,glob).github/scripts/templates-*' ':(exclude).github/scripts/vulnfilter' || all "the workflow, its scripts or the modules changed"
+# from <suite>: the commit to compare with for it.
+from() { eval "printf '%s\n' \"\${BASE_$1:-\$base}\""; }
 
-# A changed test counts for the suites that may run it, and only when it is a Docker test (its first
-# lines name the build tag integration): cmdtest for the suites of the real program, dbtest for the
-# database packages, pkgtest for the others. The unit tests run in go-test.
-cmdtest=false dbtest=false pkgtest=false
-while IFS= read -r f; do
-	git show "$head:$f" 2>/dev/null | head -40 | grep -qE '^//go:build .*integration' || continue
-	case $f in
-	cmd/*) cmdtest=true ;;
-	internal/localops/* | internal/tunnel/* | internal/databases/*) dbtest=true ;;
-	internal/backup/*) dbtest=true pkgtest=true ;;
-	*) pkgtest=true ;;
-	esac
-done <<LIST
-$(git -c core.quotePath=false diff --name-only --diff-filter=d "$base" "$head" -- ':(glob)**/*_test.go')
-LIST
+# everything <base>: the workflow, the scripts it runs or the modules changed since, or git failed.
+everything() {
+	! git diff --quiet "$1" "$head" -- .github/workflows/ci.yml .github/scripts go.mod go.sum \
+		':(exclude,glob).github/scripts/*_test.sh' ':(exclude,glob).github/scripts/templates-*' \
+		':(exclude).github/scripts/vulnfilter' 2>/dev/null
+}
 
-# needs <packages it does not need>...: true when anything else changed, tests aside.
+# test_for <base> <suite>: "true" when a changed test file is one the suite may run or use: it has
+# the build tag integration, or a tagged test of its folder uses a name that it declares. The unit
+# tests run in go-test.
+test_for() {
+	git -c core.quotePath=false diff --name-only --diff-filter=d "$1" "$head" -- ':(glob)**/*_test.go' | while IFS= read -r f; do
+		case $f:$2 in
+		internal/deploy/reconciler_integration_test.go:KILL) ;; # the restart of Docker is a step of that part
+		cmd/*:PACKAGES | internal/*:KILL | internal/*:REMOTE | internal/*:ADOPT | internal/*:MOVES) continue ;;
+		cmd/* | internal/localops/*:DB | internal/tunnel/*:DB | internal/databases/*:DB | internal/backup/*) ;;
+		internal/localops/* | internal/tunnel/* | internal/databases/* | *:DB) continue ;;
+		esac
+		text=$(git show "$head:$f" 2>/dev/null) || { echo true && break; }
+		if printf '%s\n' "$text" | head -40 | grep -qE '^//go:build .*integration'; then
+			echo true && break
+		fi
+		printf '%s\n' "$text" | sed -nE 's/^func (\([^)]*\) )?([A-Za-z_][A-Za-z0-9_]*).*/\2/p
+			s/^(type|var|const) ([A-Za-z_][A-Za-z0-9_]*).*/\2/p
+			s/^	([A-Za-z_][A-Za-z0-9_]*)( [^:=]*)? = .*/\1/p' | grep -vE '^((Test|Fuzz|Benchmark).*|_)$' | sort -u >"$names"
+		[ -s "$names" ] || continue
+		# shellcheck disable=SC2046 # the names of Go files in one folder
+		set -- "$1" "$2" $(git grep -lE '^//go:build .*integration' "$head" -- ":(glob)${f%/*}/*_test.go" | sed "s/^$head://")
+		[ $# -gt 2 ] || continue
+		b=$1 suite=$2
+		shift 2
+		if git grep -qwF -f "$names" "$head" -- "$@"; then
+			echo true && break
+		fi
+		set -- "$b" "$suite"
+	done
+}
+names=$(mktemp) || all "no temporary file"
+trap 'rm -f "$names"' EXIT
+
+# needs <suite> <packages it does not need>...: true when it has to run.
 needs() {
+	suite=$1 b=$(from "$1")
+	shift
 	skip=$*
 	set -- ':(exclude)docs' ':(exclude,glob)**/*.md' ':(exclude)site' ':(exclude)web' ':(exclude).github' ':(exclude)build' ':(exclude,glob)**/*_test.go'
 	for p in $NONE $skip; do set -- "$@" ":(exclude)internal/$p"; done
-	if git diff --quiet "$base" "$head" -- "$@"; then echo false; else echo true; fi
+	if everything "$b" || ! git diff --quiet "$b" "$head" -- "$@" || [ -n "$(test_for "$b" "$suite")" ]; then echo true; else echo false; fi
 }
 # shellcheck disable=SC2086 # the lists are fixed words, split on purpose
 {
-	kill=$cmdtest remote=$cmdtest moves=$cmdtest adopt=$cmdtest db=$dbtest packages=$pkgtest
-	[ "$cmdtest" = false ] || db=true
-	[ "$kill" = true ] || kill=$(needs $KILL)
-	[ "$remote" = true ] || remote=$(needs $REMOTE)
-	[ "$moves" = true ] || moves=$(needs $MOVES)
-	[ "$packages" = true ] || packages=$(needs $PACKAGES)
-	[ "$db" = true ] || db=$(needs $DB)
-	[ "$adopt" = true ] || adopt=$(needs $ADOPT)
+	kill=$(needs KILL $KILL)
+	remote=$(needs REMOTE $REMOTE)
+	packages=$(needs PACKAGES $PACKAGES)
+	db=$(needs DB $DB)
+	adopt=$(needs ADOPT $ADOPT)
+	moves=$(needs MOVES $MOVES)
 }
 
 # The app, its tests and the texts it embeds in every layout; for a change of the server alone, two.
 layouts=two
-git diff --quiet "$base" "$head" -- web ':(exclude,glob)**/*.md' || layouts=all
+b=$(from LAYOUTS)
+if everything "$b" || ! git diff --quiet "$b" "$head" -- web ':(exclude,glob)**/*.md'; then layouts=all; fi
 emit "$kill" "$remote" "$packages" "$db" "$adopt" "$moves" "$layouts" "compared with $(git rev-parse --short "$base")"

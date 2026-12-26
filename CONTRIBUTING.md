@@ -43,7 +43,7 @@ CI runs only the jobs your change needs (`.github/scripts/ci-scope.sh` and `benc
 | Go, module, workflow, CI-script or bench files, `docs/security.md`, `docs/security-unattended.md`, `docs/api/` or `web/dist/` | The Go tests, the build, the bench (not for tests alone), the web app's end-to-end tests in two layouts (in all of them after a change under `web/`), and the Docker suites that the change can affect |
 | The CI workflow, its scripts, `go.mod` or `go.sum` | Everything |
 
-On a pull request, "you changed" means since the last commit of your branch whose CI run was green (`.github/scripts/tested-base.sh`), so a small fix does not test the whole pull request again. A commit that comes after a red run is compared with the last green one, never with the red one.
+On a pull request, "you changed" means since the last commit of your branch whose CI run was green (`.github/scripts/tested-base.sh`), so a small fix does not test the whole pull request again. After a red run, the required checks go by the last green commit; only a long Docker suite that passed whole in the red run (or the browser layouts) is not run again until something it needs changes. Runs of pull requests into another branch do not count. The first run of a pull request tests all of it.
 
 Which Docker suites a change needs is decided by `.github/scripts/ci-areas.sh`. Each suite lists the packages it does **not** need, so a new package counts for all of them until someone adds it there; `ci-areas_test.sh` checks what it can against the import graph. A line that is wrong is found by the next full run: every push to `main` and to a release branch runs all Docker suites, and the nightly run everything.
 

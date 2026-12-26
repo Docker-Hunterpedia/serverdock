@@ -47,7 +47,8 @@ check "$ALL" $PR go.sum
 check "$ALL" $PR .github/workflows/ci.yml
 check "$ALL" $PR .github/scripts/pass-check.sh
 check "$NOTHING" $PR internal/changes/a.go internal/mcp/b.go docs/a.md site/x.css
-check '[]|true|false|false|false|two' $PR internal/alerts/a.go
+check '["remote"]|true|false|true|false|two' $PR internal/alerts/a.go
+check '[]|true|false|false|false|two' $PR internal/notify/a.go
 check '[]|false|false|false|false|all' $PR web/src/a.ts
 check "$NOTHING" $PR web/README.md .github/workflows/site.yml
 check '["kill"]|true|false|false|false|two' $PR internal/uploads/a.go
@@ -59,6 +60,21 @@ check '["kill","remote"]|false|true|true|true|two' $PR cmd/serverdock/b_integrat
 check '[]|true|false|false|false|two' $PR internal/deploy/b_integration_test.go
 check '[]|false|true|false|false|two' $PR internal/localops/b_integration_test.go
 check "$CODE" $PR internal/deploy/b_integration_test.go internal/deploy/a.go
+TEXT=x
+# a helper without the tag counts when a Docker test of its folder uses it
+printf '//go:build integration\npackage main\nfunc TestIntegrationX() { helperOne() }\n'   >"$tmp/h.txt"
+helper() { # want name-of-the-function
+	git checkout -q "$BASE" && mkdir -p cmd/serverdock && cp "$tmp/h.txt" cmd/serverdock/x_integration_test.go
+	git add -A && git commit -qm tagged && b=$(git rev-parse HEAD)
+	printf 'package main\nfunc %s() {}\nfunc TestUnit() {}\n' "$2" >cmd/serverdock/helpers_test.go
+	git add -A && git commit -qm helper && : >"$tmp/out"
+	GITHUB_OUTPUT=$tmp/out EVENT=$PR BASE=$b SHA=$(git rev-parse HEAD) sh "$here/ci-areas.sh"
+	grep -qxF "parts=$1" "$tmp/out" && echo "ok   a test helper $2" || bad "a test helper $2: $(cat "$tmp/out")"
+}
+helper '["kill","remote"]' helperOne
+helper '[]' helperTwo
+TEXT='//go:build integration'
+check '["kill"]|true|false|false|false|two' $PR internal/deploy/reconciler_integration_test.go
 TEXT=x
 check "$ALL" push docs/a.md
 check "$ALL" schedule docs/a.md
@@ -77,7 +93,8 @@ for p in $(sh "$here/ci-areas.sh" list PACKAGES); do
 	[ -d "internal/$p" ] || bad "ci-areas.sh names internal/$p, which does not exist"
 done
 
-# tested-base.sh: a stubbed gh lists the green commits, newest first.
+# tested-base.sh: a stubbed gh answers with the runs of $RUNS ("id sha conclusion into", newest
+# first) and, for run N, with the passed jobs in the file jobs.N.
 cd "$tmp/repo"
 git checkout -q "$BASE"
 for n in 1 2 3; do git commit -q --allow-empty -m "$n"; eval "C$n=$(git rev-parse HEAD)"; done
@@ -86,26 +103,62 @@ mkdir "$tmp/bin"
 cat >"$tmp/bin/gh" <<'STUB'
 #!/bin/sh
 [ "${GH_FAILS:-}" = 1 ] && exit 1
-printf '%s\n' "$*" >"$GH_ARGS"
-printf '%s\n' $GREEN
+case "$*" in
+*/jobs*) # api repos/o/r/actions/runs/N/jobs?per_page=100 --jq F
+	n=${2#*/runs/}
+	cat "$GH_DIR/jobs.${n%%/*}" 2>/dev/null | jq -Rr '{jobs: [{name: ., conclusion: "success"}]} | .jobs[].name' ;;
+*)
+	printf '%s\n' "$*" >"$GH_DIR/args"
+	for a; do filter=$a; done
+	printf '%s\n' "$RUNS" | tr '|' '\n' | while read -r id sha c into; do
+		[ -z "$id" ] || printf '{"id":%s,"head_sha":"%s","conclusion":"%s","display_title":"into %s: a title into main: x"}\n' "$id" "$sha" "$c" "$into"
+	done | jq -s '{workflow_runs: .}' | jq -r "$filter" ;;
+esac
 STUB
 chmod +x "$tmp/bin/gh"
-export GH_ARGS="$tmp/args" GITHUB_REPOSITORY=o/r
-base() { # name want event green [HEAD_REF]
-	got=$(PATH=$tmp/bin:$PATH EVENT=$3 GREEN=$4 BASE=$BASE AFTER=$C3 HEAD_REF=${5-topic} sh "$here/tested-base.sh" 2>/dev/null)
+export GH_DIR="$tmp" GITHUB_REPOSITORY=o/r
+# base <name> <want> <event> <runs> [HEAD_REF] [name of the value]
+base() {
+	got=$(PATH=$tmp/bin:$PATH EVENT=$3 RUNS=$4 BASE=$BASE AFTER=$C3 HEAD_REF=${5-topic} BASE_REF=main sh "$here/tested-base.sh" 2>/dev/null | sed -n "s/^${6:-BASE}=//p")
 	[ "$got" = "$2" ] && echo "ok   $1" || bad "$1: $got, want $2"
 }
-base "the newest green commit of the branch" "$C2" $PR "$C2 $C1"
-base "a green commit that is not in this branch is passed over" "$C1" $PR "$OTHER $C1"
-base "the commit under test is not its own base" "$C1" $PR "$C3 $C1"
-base "an unknown or malformed answer is passed over" "$C1" $PR "1111111111111111111111111111111111111111 HEAD $C1"
+base "the newest green commit of the branch" "$C2" $PR "3 $C2 success main|2 $C1 success main"
+base "a green commit that is not in this branch is passed over" "$C1" $PR "3 $OTHER success main|2 $C1 success main"
+base "a green run of a pull request into another branch is passed over" "$C1" $PR "3 $C2 success feature|2 $C1 success main"
+base "the commit under test is not its own base" "$C1" $PR "3 $C3 success main|2 $C1 success main"
+base "an unknown commit is passed over" "$C1" $PR "3 1111111111111111111111111111111111111111 success main|2 $C1 success main"
+base "a red and a cancelled run are no base" "$C1" $PR "4 $C2 failure main|3 $C2 cancelled main|2 $C1 success main"
 base "no green run" "$BASE" $PR ""
-base "a push" "$BASE" push "$C2"
-base "no branch name" "$BASE" $PR "$C2" ""
-base "a branch name is one argument" "$C2" $PR "$C2" 'x; touch pwned $(touch pwned)'
+base "a push" "$BASE" push "3 $C2 success main"
+base "no branch name" "$BASE" $PR "3 $C2 success main" ""
+base "a branch name is one argument" "$C2" $PR "3 $C2 success main" 'x; touch pwned $(touch pwned)'
 [ ! -e pwned ] || bad "the branch name was run"
 grep -qF 'branch=x; touch pwned $(touch pwned)' "$tmp/args" || bad "the branch name did not reach gh as it is"
-GH_FAILS=1 base "the runs cannot be read" "$BASE" $PR "$C2"
+GH_FAILS=1 base "the runs cannot be read" "$BASE" $PR "3 $C2 success main"
+unset GH_FAILS
+# A red run proves the suites that passed in it, and only those that passed whole.
+printf '%s\n' 'integration (kill)' integration-db integration-db-upgrades 'integration-moves-kill' >"$tmp/jobs.7"
+printf 'e2e-ui (%s)\n' 1 2 3 4 5 6 >>"$tmp/jobs.7"
+RED="7 $C2 failure main|2 $C1 success main"
+base "red run: the suite that passed" "$C2" $PR "$RED" topic BASE_KILL
+base "red run: its own name only" "$C2" $PR "$RED" topic BASE_DB
+base "red run: every shard passed" "$C2" $PR "$RED" topic BASE_LAYOUTS
+base "red run: the suite that did not pass" "$C1" $PR "$RED" topic BASE_REMOTE
+base "red run: half of a suite" "$C1" $PR "$RED" topic BASE_MOVES
+base "red run: the required checks go by the green one" "$C1" $PR "$RED"
+base "red run into another branch" "$C1" $PR "7 $C2 failure feature|2 $C1 success main" topic BASE_KILL
+# The names it looks for are jobs of ci.yml, and the numbers are right.
+wf=$root/.github/workflows/ci.yml
+for j in integration integration-packages integration-db integration-adopt e2e-ui; do grep -qx "  $j:" "$wf" || bad "ci.yml has no job $j"; done
+grep -qF 'shard: [1, 2, 3, 4, 5, 6]' "$wf" || bad "tested-base.sh counts six shards of e2e-ui"
+grep -q '^run-name: .*into {0}: {1}.*github.base_ref' "$wf" || bad "ci.yml's run-name does not say into which branch"
+
+# A suite's own commit is used for it: the kill suite passed on the commit that changed deploy.
+git checkout -q "$BASE" && mkdir -p internal/deploy && echo y >internal/deploy/z.go && git add -A && git commit -qm z && Z=$(git rev-parse HEAD)
+echo y >notes.md && git add -A && git commit -qm n
+: >"$tmp/out"
+GITHUB_OUTPUT=$tmp/out EVENT=$PR BASE=$BASE BASE_KILL=$Z BASE_DB=$Z SHA=$(git rev-parse HEAD) sh "$here/ci-areas.sh"
+grep -qx 'parts=\["remote"\]' "$tmp/out" && grep -qx 'db=false' "$tmp/out" && grep -qx 'packages=true' "$tmp/out" || bad "the base of one suite: $(cat "$tmp/out")"
 
 [ "$fails" = 0 ] || exit 1
 echo "ci-areas and tested-base: ok"
