@@ -20358,6 +20358,39 @@
             },
             "type": "array"
           },
+          "covered_names": {
+            "description": "names of apps on other servers that the old server could then get certificates for: send them back in accept_names",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "domains": {
+            "description": "each domain that goes back: how the old server has its certificate and what happens to its DNS record",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "certificate": {
+                  "description": "how the new server comes to have one",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "record": {
+                  "description": "what happens to its DNS record",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "certificate",
+                "record"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "from": {
             "description": "the server that is left",
             "type": "string"
@@ -20417,7 +20450,225 @@
           "ready",
           "blocks",
           "ticks",
-          "notes"
+          "notes",
+          "domains",
+          "covered_names"
+        ],
+        "type": "object"
+      },
+      "MovesCancelInput": {
+        "additionalProperties": false,
+        "properties": {
+          "move": {
+            "description": "the move's id, as moves.list shows it",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "move"
+        ],
+        "type": "object"
+      },
+      "MovesCancelOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "move": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "move",
+          "status"
+        ],
+        "type": "object"
+      },
+      "MovesCopyInput": {
+        "additionalProperties": false,
+        "properties": {
+          "accept": {
+            "description": "the keys of the ticks that the plan asks for",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "plan": {
+            "description": "the plan value of the moves.plan answer (mode copy) that was read",
+            "type": "string"
+          },
+          "project": {
+            "description": "the new project's name; one is chosen when absent",
+            "type": "string"
+          },
+          "secrets": {
+            "description": "copy (the default) takes the secret variables and files, names leaves them out",
+            "type": "string"
+          },
+          "server": {
+            "description": "the server to copy to; \"local\" is this one",
+            "type": "string"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "server"
+        ],
+        "type": "object"
+      },
+      "MovesCopyOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "build": {
+            "description": "an app that is built again: the new app's build, whose end queues the deploy",
+            "type": "integer"
+          },
+          "deploy": {
+            "type": "integer"
+          },
+          "job": {
+            "type": "integer"
+          },
+          "move": {
+            "type": "integer"
+          },
+          "service": {
+            "description": "the new app: follow its deploy like any other",
+            "type": "string"
+          }
+        },
+        "required": [
+          "move",
+          "service",
+          "job"
+        ],
+        "type": "object"
+      },
+      "MovesGetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "move": {
+            "description": "the move's id, as moves.list shows it",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "move"
+        ],
+        "type": "object"
+      },
+      "MovesGetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "build": {
+            "description": "the number of the new app's build, of an app that is built again",
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "deploy": {
+            "description": "the number of the move's deploy, of the app named by to; of the way back, of from",
+            "type": "integer"
+          },
+          "finished_at": {
+            "type": "string"
+          },
+          "from": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e of the app it was moved from, as it is called now; empty when it is deleted",
+            "type": "string"
+          },
+          "from_server": {
+            "type": "string"
+          },
+          "from_service_id": {
+            "type": "integer"
+          },
+          "from_was": {
+            "description": "history: the name when the move started. Never name an app by it",
+            "type": "string"
+          },
+          "id": {
+            "type": "integer"
+          },
+          "live": {
+            "description": "which of the two apps has a live version now",
+            "type": "string"
+          },
+          "max_down_min": {
+            "description": "of a move: how long the app may be down",
+            "type": "integer"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "reason_code": {
+            "description": "restored: a restore of ServerDock ended the move. server_away: the way back failed on the new server, which can be left alone",
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "step": {
+            "description": "what a move or way back that runs is waiting for, such as a server",
+            "type": "string"
+          },
+          "stopped_at": {
+            "description": "when the old app was stopped for the copy",
+            "type": "string"
+          },
+          "to": {
+            "description": "the same for the app it was moved to",
+            "type": "string"
+          },
+          "to_server": {
+            "type": "string"
+          },
+          "to_service_id": {
+            "type": "integer"
+          },
+          "to_was": {
+            "type": "string"
+          },
+          "up_at": {
+            "description": "when the new app was switched to",
+            "type": "string"
+          },
+          "waiting_names": {
+            "description": "domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "waiting_reason": {
+            "description": "why a waiting name could not be finished at the last look: name: reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "from",
+          "to",
+          "from_was",
+          "to_was",
+          "from_server",
+          "to_server",
+          "state",
+          "created_at"
         ],
         "type": "object"
       },
@@ -20426,6 +20677,13 @@
         "properties": {
           "accept": {
             "description": "the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "accept_names": {
+            "description": "the names on other servers that a DNS check on the old server covers again, as moves.back_plan listed them in covered_names",
             "items": {
               "type": "string"
             },
@@ -20550,6 +20808,17 @@
                 "up_at": {
                   "description": "when the new app was switched to",
                   "type": "string"
+                },
+                "waiting_names": {
+                  "description": "domains not yet seen at the server the app went to; the server it left still answers them with the maintenance page",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "waiting_reason": {
+                  "description": "why a waiting name could not be finished at the last look: name: reason",
+                  "type": "string"
                 }
               },
               "required": [
@@ -20584,6 +20853,13 @@
             },
             "type": "array"
           },
+          "accept_names": {
+            "description": "the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "keep_name": {
             "description": "the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move",
             "type": "boolean"
@@ -20592,12 +20868,20 @@
             "description": "give up and go on as before after this many minutes of outage (1 to 360, default 30)",
             "type": "integer"
           },
+          "mode": {
+            "description": "moves.plan only: move (the default) or copy",
+            "type": "string"
+          },
           "plan": {
             "description": "moves.move: the plan value of the moves.plan answer that was read",
             "type": "string"
           },
           "project": {
             "description": "the new project's name; one is chosen when absent",
+            "type": "string"
+          },
+          "secrets": {
+            "description": "of a copy: copy (the default) takes the secret variables and files, names leaves them out",
             "type": "string"
           },
           "server": {
@@ -20618,6 +20902,10 @@
       "MovesMoveOutput": {
         "additionalProperties": false,
         "properties": {
+          "build": {
+            "description": "an app that is built again: the new app's build, whose end queues the deploy",
+            "type": "integer"
+          },
           "deploy": {
             "type": "integer"
           },
@@ -20635,7 +20923,6 @@
         "required": [
           "move",
           "service",
-          "deploy",
           "job"
         ],
         "type": "object"
@@ -20650,6 +20937,13 @@
             },
             "type": "array"
           },
+          "accept_names": {
+            "description": "the names on other servers that a DNS check on the new server covers, as the refusal names_covered listed them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "keep_name": {
             "description": "the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move",
             "type": "boolean"
@@ -20658,12 +20952,20 @@
             "description": "give up and go on as before after this many minutes of outage (1 to 360, default 30)",
             "type": "integer"
           },
+          "mode": {
+            "description": "moves.plan only: move (the default) or copy",
+            "type": "string"
+          },
           "plan": {
             "description": "moves.move: the plan value of the moves.plan answer that was read",
             "type": "string"
           },
           "project": {
             "description": "the new project's name; one is chosen when absent",
+            "type": "string"
+          },
+          "secrets": {
+            "description": "of a copy: copy (the default) takes the secret variables and files, names leaves them out",
             "type": "string"
           },
           "server": {
@@ -20690,17 +20992,68 @@
             },
             "type": "array"
           },
+          "can_copy": {
+            "description": "whether this ServerDock can copy an app (moves.copy), in either mode",
+            "type": "boolean"
+          },
           "can_keep_name": {
             "description": "this takes the last app of the project with it, so keep_name is possible",
             "type": "boolean"
+          },
+          "covered_names": {
+            "description": "names of apps on other servers that the new server could then get certificates for: send them back in accept_names",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "domains": {
+            "description": "each domain: how the new server has its certificate and what happens to its DNS record",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "certificate": {
+                  "description": "how the new server comes to have one",
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "record": {
+                  "description": "what happens to its DNS record",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "certificate",
+                "record"
+              ],
+              "type": "object"
+            },
+            "type": "array"
           },
           "files": {
             "description": "how many config files the new server will hold",
             "type": "integer"
           },
+          "free_bytes": {
+            "description": "free on the new server's Docker disk",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "from": {
             "description": "the server it runs on",
             "type": "string"
+          },
+          "goes": {
+            "description": "what goes to the other server that a person should know: for a copy the names of the secrets and what else holds some; for a move the token for commit statuses",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "image": {
             "description": "how the new server gets the image",
@@ -20710,7 +21063,7 @@
             "type": "string"
           },
           "plan": {
-            "description": "give it to moves.move: it is refused with plan_changed when the plan is another one by then",
+            "description": "give it to moves.move or moves.copy: it is refused with plan_changed when the plan is another one by then",
             "type": "string"
           },
           "project": {
@@ -20761,6 +21114,13 @@
             "description": "how many variables the new server will hold",
             "type": "integer"
           },
+          "volume_bytes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "the size of each volume; one that is absent could not be read",
+            "type": "object"
+          },
           "volumes": {
             "description": "the volumes whose contents are copied",
             "items": {
@@ -20775,10 +21135,13 @@
           "to",
           "project",
           "can_keep_name",
+          "can_copy",
           "ready",
           "blocks",
           "ticks",
           "volumes",
+          "domains",
+          "covered_names",
           "image",
           "outage",
           "stays",
@@ -83951,6 +84314,549 @@
           }
         ],
         "summary": "What going back would leave behind and what blocks it. It changes nothing.",
+        "tags": [
+          "moves"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/moves.cancel": {
+      "post": {
+        "operationId": "moves.cancel",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MovesCancelInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MovesCancelOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Cancel a move, or a way back, before it has switched. The app that ran before goes on.",
+        "tags": [
+          "moves"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/moves.copy": {
+      "post": {
+        "operationId": "moves.copy",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MovesCopyInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MovesCopyOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Copy an app to another server: a new app with its settings, variables and volumes, without domains, webhooks or switched-on jobs. The original keeps running.",
+        "tags": [
+          "moves"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/moves.get": {
+      "post": {
+        "operationId": "moves.get",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MovesGetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/MovesGetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "One move of an app between servers, and the numbers of its deploy and build.",
         "tags": [
           "moves"
         ],

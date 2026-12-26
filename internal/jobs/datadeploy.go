@@ -68,6 +68,9 @@ type NewDataDeploy struct {
 	// Bind, if set, runs in the same transaction after the job exists: a move records which
 	// job is its own (plan 0046), so that no moment has the job without the record.
 	Bind func(ctx context.Context, tx *sql.Tx, q Enqueued) error
+	// AfterBuild is the running build job of the same service that queues this deploy as it
+	// ends (plan 0046): it does not make the service busy, so the lock has no gap.
+	AfterBuild int64
 }
 
 // EnqueueDataDeployTx is EnqueueDataDeploy in the caller's write transaction: what follows a
@@ -86,7 +89,8 @@ func (s *Store) EnqueueDataDeployTx(ctx context.Context, tx *sql.Tx, n NewDataDe
 		}
 		var busy int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM jobs WHERE lock_key = ? AND state IN ('queued', 'running')
-			AND kind IN ('deploy', 'restart', 'build', 'restore', 'volume_restore', 'data_deploy')`, lock).Scan(&busy); err != nil {
+			AND kind IN ('deploy', 'restart', 'build', 'restore', 'volume_restore', 'data_deploy')
+			AND NOT (id = ? AND kind = 'build' AND state = 'running')`, lock, n.AfterBuild).Scan(&busy); err != nil {
 			return err
 		}
 		if busy > 0 {

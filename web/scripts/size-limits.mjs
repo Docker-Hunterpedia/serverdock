@@ -283,7 +283,10 @@ export const JS_TRACKS = {
 	connectedServers: 9_300,
 	// Plan 0046 G (the internal certificate authority's page and the confirmations on a domain and a server): measured
 	// 576.3 KB in all, 8.6 KB more; lazy route chunks, first load 45.6 KB.
-	internalCA: 8_600
+	internalCA: 8_600,
+	// Plan 0046 A (copying an app, domains that move along), merged: what the shared code of the pages takes for them,
+	// measured 576.8 KB in all, 0.4 KB over the allowance without it.
+	movesCopy: 500
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

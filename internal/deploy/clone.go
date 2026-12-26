@@ -519,7 +519,7 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 			return err
 		}
 	}
-	if err := dropPasswords(ctx, tx, id, swaps, note); err != nil {
+	if err := dropPasswords(ctx, tx, id, swaps, note, true); err != nil {
 		return err
 	}
 	if err := d.cloneNotes(ctx, tx, s, id, note); err != nil {
@@ -561,7 +561,8 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 
 // dropPasswords leaves out a copied setting that holds a database password of the original: commands, redirects
 // and the health path are settings that every reader sees, so the new password is not written into them either.
-func dropPasswords(ctx context.Context, tx *sql.Tx, id int64, swaps []swap, note func(string, ...any)) error {
+// Without apply it only says what it would leave out, and changes nothing.
+func dropPasswords(ctx context.Context, tx *sql.Tx, id int64, swaps []swap, note func(string, ...any), apply bool) error {
 	const (
 		why      = "%s is left out: it holds the password of %s. "
 		expanded = "Use a variable instead, as $(NAME)"
@@ -598,6 +599,9 @@ func dropPasswords(ctx context.Context, tx *sql.Tx, id int64, swaps []swap, note
 			return err
 		}
 		for _, row := range drop {
+			if !apply {
+				break
+			}
 			if _, err := tx.ExecContext(ctx, q.drop, row); err != nil {
 				return err
 			}

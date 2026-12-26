@@ -32,6 +32,8 @@ type fakeBuilder struct {
 	clearErr error
 	// during runs while the build runs, after it has read its source.
 	during func()
+	// send takes an image through the request's sink, as a real build for another server does.
+	send bool
 	// file is the serverdock.toml of the repository (nil: none).
 	file []byte
 }
@@ -49,6 +51,11 @@ func (f *fakeBuilder) Run(ctx context.Context, req build.Request, log *build.Log
 	onStage(build.StageBuild)
 	if f.during != nil {
 		f.during()
+	}
+	if f.send && req.Sink != nil {
+		if _, err := req.Sink(ctx, bytes.NewReader(sendArchive(req.Tag, req.Tag, "", layerTar(10)))); err != nil {
+			return build.Result{}, err
+		}
 	}
 	if req.Commit == "" {
 		log.WatchBranch(req.Ref) // as the real builder does
@@ -72,7 +79,7 @@ type buildRig struct {
 	box *secretbox.Box
 }
 
-func newBuildRig(t *testing.T) *buildRig {
+func newBuildRig(t *testing.T, more ...func(*ServiceDeps)) *buildRig {
 	t.Helper()
 	box, err := secretbox.New(bytes.Repeat([]byte{9}, 32))
 	if err != nil {
@@ -85,6 +92,9 @@ func newBuildRig(t *testing.T) *buildRig {
 		e = &BuildEngine{DB: d.DB, Box: box, Jobs: sched, Builder: fb, Refresh: &fakeRefresh{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 		d.Builds = e
 		d.Box = box
+		for _, f := range more {
+			f(d)
+		}
 	})
 	b := &buildRig{svcRig: g, e: e, fb: fb, box: box}
 	b.inv = g.reg.SystemInvoker()

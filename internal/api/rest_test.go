@@ -369,8 +369,10 @@ func validInput(name string) string {
 		return `{"service":"p/x","backup":1}`
 	case "volumes.accept_copy":
 		return `{"service":"p/x","backup":1}`
-	case "moves.plan", "moves.move":
+	case "moves.plan", "moves.move", "moves.copy":
 		return `{"service":"p/x","server":"web9"}`
+	case "moves.get", "moves.cancel":
+		return `{"move":1}`
 	case "moves.go_back", "moves.back_plan":
 		return `{"service":"p/x"}`
 	case "adopt.go_back", "adopt.close":
@@ -726,6 +728,8 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 409 // the fixture's service is a database: it takes no upload
 					case "ci.workflow":
 						want = 409 // the fixture's service is a database: no CI job deploys it
+					case "moves.get":
+						want = 404 // the fixture has no move
 					}
 				}
 				if info.Name == "builds.upload_info" && cred == "token write" {

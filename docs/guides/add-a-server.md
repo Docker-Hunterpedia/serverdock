@@ -67,6 +67,8 @@ serverdock agent --server 'wss://hub.example.com:7443/agent/connect' --ca-finger
 
 Settings › Servers shows it as **Connected**.
 
+To move an app between servers, see [Move an app to another server](moving-apps.md).
+
 ## Upgrade the agent
 
 **Upgrade the hub first, then the agents.** An older agent keeps working for what it can do.
