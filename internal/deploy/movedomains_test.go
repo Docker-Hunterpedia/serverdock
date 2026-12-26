@@ -390,3 +390,25 @@ func TestMoveWaitingNamesEnd(t *testing.T) {
 		t.Fatal(w)
 	}
 }
+
+// A private name goes where a certificate for it is already held, as on a way back that was
+// left before. Its pages are given with that certificate, never for an authority to order.
+func TestMovePrivateNameWithItsCertificate(t *testing.T) {
+	m := newMoveRig(t)
+	const host = "wiki.corp.internal"
+	m.domain(t, host, m.old, "cert_source = 'upload'")
+	now := time.Now().UTC()
+	at := func(d time.Duration) string { return now.Add(d).Format(domainstore.TimeLayout) }
+	mustExec(t, m.st, `UPDATE servers SET enrolled_at = ?`, at(-2*time.Hour))
+	for _, server := range []any{nil, "web2"} {
+		mustExec(t, m.st, `INSERT INTO site_certificates(domain_id, server_name, source, state, chain_pem, sha256, not_after, requested_at, installed_at)
+			SELECT id, ?, 'own', 'installed', 'c', 's', ?, 'x', ? FROM domains`, server, at(time.Hour), at(-time.Hour))
+	}
+	m.switched(t)
+	mustExec(t, m.st, `UPDATE app_moves SET finished_at = ?`, jobs.FormatTime(time.Now()))
+	m.want(t, "switched", "web2:app "+host+", local:page "+host+"+order")
+	p := domainPart{source: map[string]string{}}
+	if err := (&Routes{db: m.st}).moveNames(context.Background(), &p); err != nil || !slices.Equal(p.uploaded, []string{host}) {
+		t.Fatal(err, p.uploaded)
+	}
+}
