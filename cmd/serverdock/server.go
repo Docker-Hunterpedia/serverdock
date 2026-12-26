@@ -869,6 +869,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				log.Warn("a finished job's server could not be read; its service is not settled now", "job", j.ID, "err", agent.CleanText(err.Error(), 120))
 			case srv.Local:
 				rec.ResyncService(svc)
+				if j.Kind == jobs.KindServiceDelete {
+					// Plan 0046: what a failed move left here is queued again, also while the
+					// events stream stays up and so no full resync asks.
+					cleanupLaterHere(context.Background(), jobStore, rec, j.ID, svc, func() (bool, error) {
+						if cpCtx.Err() != nil {
+							return false, nil
+						}
+						return deploy.RetryMoveCleanup(cpCtx, st, moveSched, "")
+					}, log)
+				}
 			case j.Kind == jobs.KindServiceDelete:
 				// Plan 0046: what a failed move left is queued again after the server's next good
 				// sync (OnSynced), which nothing else would ask for while its agent stays connected.

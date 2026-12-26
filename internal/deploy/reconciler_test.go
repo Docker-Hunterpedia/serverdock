@@ -1811,3 +1811,43 @@ func TestHelperRetryWait(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// On this server the events stream may stay up over a failure, and then nothing else asks: a
+// removal or a start that failed once is tried again (plan 0046).
+func TestAFailedRemovalOrStartHereIsTriedAgain(t *testing.T) {
+	for _, what := range []string{"removal", "start"} {
+		t.Run(what, func(t *testing.T) {
+			old := helperRetryAfter
+			helperRetryAfter = 50 * time.Millisecond
+			t.Cleanup(func() { helperRetryAfter = old })
+			g := newRecRig(t, nil)
+			_, live := g.activeDeploy(g.svc, 1, "10.250.0.2", false)
+			var failed string
+			if what == "removal" {
+				orphan := g.put(g.svc, addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3"), 1, "10.250.0.3", true)
+				g.ops.stopErrFn = func(id string) error {
+					if id == orphan && failed == "" {
+						failed = id
+						return errors.New("Docker did not answer")
+					}
+					return nil
+				}
+			} else {
+				g.ops.startErrFn = func(id string) error {
+					if failed == "" {
+						failed = id
+						return errors.New("Docker did not answer")
+					}
+					return nil
+				}
+			}
+			g.run()
+			g.waitUp()
+			for deadline := time.Now().Add(5 * time.Second); !g.runningC(live); time.Sleep(5 * time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("not tried again")
+				}
+			}
+		})
+	}
+}

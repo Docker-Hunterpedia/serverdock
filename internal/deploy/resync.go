@@ -685,6 +685,7 @@ func (p *pass) remove(it *rcItem, grace int) bool {
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionRemoveContainer, raw, actions.Options{}); err != nil {
 		p.noteErr(it.svc, err)
 		p.rc.leftOpen("removing an old container")
+		p.rc.retryLater(it.svc)
 		p.rc.cfg.Log.Warn("an orphan container could not be removed; the next resync tries again", "service", it.svc, "deploy", it.deploy, "err", agent.CleanText(err.Error(), 200))
 		return false
 	}
@@ -810,10 +811,20 @@ type helperRetry struct {
 	armed bool // a timer is running
 }
 
-// retryLater asks for another resync of a service whose helper is stuck: deploys and restarts
-// are refused meanwhile, so often no job would ask. One timer per service, only while it is
-// stuck.
+// retryLater asks for another resync of a service of this server with something that did not
+// work: a helper that is stuck (deploys and restarts are refused meanwhile, so often no job
+// would ask), a container that could not be removed or started. Nothing else asks while the
+// events stream stays up. One timer per service, only while it is stuck. An enrolled server is
+// synced again instead (ServerSync.Unsettled).
 func (rc *Reconciler) retryLater(service int64) {
+	if rc.cfg.Server == "" {
+		rc.Later(service, func() { rc.ResyncService(service) })
+	}
+}
+
+// Later runs do after the service's next wait (1 min, doubling to 10 min). While one wait
+// runs, a second do is dropped.
+func (rc *Reconciler) Later(service int64, do func()) {
 	rc.retryMu.Lock()
 	defer rc.retryMu.Unlock()
 	r := rc.retries[service]
@@ -832,7 +843,7 @@ func (rc *Reconciler) retryLater(service int64) {
 		rc.retryMu.Lock()
 		r.armed = false
 		rc.retryMu.Unlock()
-		rc.ResyncService(service)
+		do()
 	})
 }
 
@@ -869,14 +880,15 @@ func (p *pass) start(sv *rsvc) (ok, blocked bool) {
 		sv.attention = "" // the caller must not replace the flag just written
 		return false, true
 	}
-	p.rc.helperWent(sv.id)
 	raw, _ := json.Marshal(FinishDeployIn{Service: sv.id, Deploy: sv.active})
 	if _, err := p.rc.cfg.Act.Invoke(p.ctx, ActionFinishDeploy, raw, actions.Options{}); err != nil {
 		p.noteErr(sv.id, err)
 		p.rc.leftOpen("starting a stopped app")
+		p.rc.retryLater(sv.id)
 		p.rc.cfg.Log.Warn("a stopped container could not be started; the next resync tries again", "service", sv.id, "err", agent.CleanText(err.Error(), 200))
 		return false, false
 	}
+	p.rc.helperWent(sv.id)
 	return true, false
 }
 

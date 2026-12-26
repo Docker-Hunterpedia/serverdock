@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
@@ -18,4 +19,25 @@ func askAfterDelete(ctx context.Context, store interface {
 	if end, err := store.Get(ctx, job); err == nil && end.State != jobs.StateSucceeded {
 		ss.LeftOpen(server, cleanupLeftOpen)
 	}
+}
+
+// cleanupLaterHere is askAfterDelete for this server: after a wait the clean-up of failed
+// moves is queued again, and while one is held back it is asked for again.
+func cleanupLaterHere(ctx context.Context, store interface {
+	Get(context.Context, int64) (jobs.Job, error)
+}, rec interface{ Later(int64, func()) }, job, service int64, retry func() (bool, error), log *slog.Logger) {
+	if end, err := store.Get(ctx, job); err != nil || end.State == jobs.StateSucceeded {
+		return
+	}
+	var again func()
+	again = func() {
+		held, err := retry()
+		if err != nil {
+			log.Warn("what a failed move left on this server is not removed yet", "err", err.Error())
+		}
+		if held {
+			rec.Later(service, again)
+		}
+	}
+	rec.Later(service, again)
 }

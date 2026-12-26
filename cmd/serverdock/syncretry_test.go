@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -24,5 +25,27 @@ func TestADeleteThatDidNotSucceedAsksForASync(t *testing.T) {
 		if len(got) != want {
 			t.Errorf("%s: asked %d times", state, len(got))
 		}
+	}
+}
+
+type later []func()
+
+func (l *later) Later(_ int64, do func()) { *l = append(*l, do) }
+
+func TestAFailedDeleteHereIsTriedAgainWhileItIsHeld(t *testing.T) {
+	log := slog.New(slog.DiscardHandler)
+	held := []bool{true, false}
+	retry := func() (bool, error) { h := held[0]; held = held[1:]; return h, nil }
+	var waits later
+	cleanupLaterHere(context.Background(), endedJob(jobs.StateSucceeded), &waits, 1, 2, retry, log)
+	if len(waits) != 0 {
+		t.Fatal("a delete that worked is tried again")
+	}
+	cleanupLaterHere(context.Background(), endedJob(jobs.StateFailed), &waits, 1, 2, retry, log)
+	for i := 0; i < len(waits); i++ {
+		waits[i]()
+	}
+	if len(waits) != 2 || len(held) != 0 {
+		t.Fatalf("%d waits, %d answers left", len(waits), len(held))
 	}
 }
