@@ -537,3 +537,64 @@ func TestComposeRefusedFileIsNotReadAgain(t *testing.T) {
 		t.Error("the read job: ", err)
 	}
 }
+
+// A database waits for nothing, whatever the file says: every app waits for it.
+func TestComposeDatabaseWithDependsOn(t *testing.T) {
+	s := composeRig(t, "services:\n  web: {build: .}\n  db: {image: postgres:17, depends_on: [web]}\n")
+	if got := s.pending(); got != "deploy shop-pr-1/db" {
+		t.Error(got, " ", s.state())
+	}
+}
+
+// A database the project got after the preview was made is not one it can wait for; the way
+// out that the reason names gives the preview that database.
+func TestComposeDependsOnALaterDatabase(t *testing.T) {
+	s := composeRig(t, composeWebOnly)
+	s.end("deploy", ok)
+	s.settle()
+	s.built(shaA)
+	s.settle()
+	s.exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
+		VALUES (8, 1, 'cache', 'postgres:17', 'running', 60, 3, 'stop_first', 10, 10, 'x', 'x')`)
+	s.exec(`INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (8, 'postgres', 'app', 'app', 'x')`)
+	s.setEnv(8, deploy.PreviewVar{Name: "POSTGRES_PASSWORD", Value: "ORIGINALCACHE", Secret: true})
+	s.live(8, `{"v":2,"image_ref":"postgres:17","health":{"kind":"running","timeout_s":60,"passes":3},"strategy":"stop_first","drain_s":10,"stop_grace_s":10}`)
+	s.serve("services:\n  web: {build: ., depends_on: [cache]}\n  cache: {image: postgres:17}\n")
+	s.event(ev{"updated", shaB, 2, false})
+	s.settle()
+	s.apply(shaB)
+	want := "failed: web depends on cache, which the project got after this preview was made: remove the preview, then press Rebuild"
+	if got := s.state(); got != want || s.pending() != "" {
+		t.Fatal(got, " ", s.pending())
+	}
+
+	if _, err := s.removeButton(); err != nil {
+		t.Fatal(err)
+	}
+	s.settle()
+	for range 3 {
+		if strings.Contains(s.pending(), "service_delete") {
+			s.end("service_delete", ok)
+			s.settle()
+		}
+	}
+	if got := s.state(); got != "closed" {
+		t.Fatal(got, " ", s.pending())
+	}
+	if _, err := call[PreviewOut](s.rig, admin(), "previews.rebuild", m{"project": "shop", "number": 1}); err != nil {
+		t.Fatal(err)
+	}
+	s.settle()
+	if strings.Contains(s.pending(), "preview_read") {
+		s.apply(shaB)
+	}
+	for range 3 {
+		if strings.Contains(s.pending(), "deploy") {
+			s.end("deploy", ok)
+			s.settle()
+		}
+	}
+	if got := s.pending() + "|" + s.state() + "|" + s.services(); got != "build shop-pr-1/web|creating|cache db web" {
+		t.Error(got)
+	}
+}

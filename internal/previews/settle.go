@@ -936,7 +936,11 @@ func (s *settling) deploy(want string) error {
 		deps = map[string][]string{}
 		at := map[string]int{}
 		for i, svc := range stack.Services {
-			deps[svc.Name], at[svc.Name] = svc.DependsOn, i
+			at[svc.Name] = i
+			// A database waits for nothing: every app waits for it.
+			if slices.ContainsFunc(services, func(x service) bool { return x.name == svc.Name && x.engine == "" }) {
+				deps[svc.Name] = svc.DependsOn
+			}
 		}
 		slices.SortStableFunc(services, func(a, b service) int {
 			if a.engine != "" || b.engine != "" {
@@ -1006,6 +1010,9 @@ func (s *settling) deploy(want string) error {
 		// the reason shown is that one's.
 		if i := slices.IndexFunc(deps[x.name], func(d string) bool { return !up[d] }); i >= 0 {
 			if d := deps[x.name][i]; broken[d] {
+				broken[x.name] = true
+			} else if !slices.ContainsFunc(services, func(y service) bool { return y.name == d }) {
+				fail(x.name+" depends on "+d+", which the project got after this preview was made: remove the preview, then press Rebuild", "")
 				broken[x.name] = true
 			} else {
 				waiting = true
