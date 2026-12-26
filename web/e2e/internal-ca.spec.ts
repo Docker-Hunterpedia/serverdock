@@ -151,8 +151,8 @@ test('a lost key and a server that was enrolled again', async ({ page, server, a
 	await expect(card).toContainText('Make a new internal CA');
 	await expect(card.getByRole('button', { name: 'Remove the old root…' })).toBeVisible();
 	const held = page.getByTestId('unconfirmed');
-	await expect(held).toContainText('web-2 was enrolled again.');
-	await expect(held).toContainText('on 24 December 2026, 09:30 UTC from 192.0.2.7.');
+	await expect(held).toContainText('Confirm web-2.');
+	await expect(held).toContainText('It was enrolled on 24 December 2026, 09:30 UTC from 192.0.2.7.');
 	const opener = held.getByRole('button', { name: 'Confirm web-2…' });
 	await opener.click();
 	const dialog = page.getByRole('dialog', { name: 'Confirm web-2 for the internal CA?' });

@@ -67,6 +67,6 @@ A name that stays on the old root is not renewed, and stops working when its cer
 
 ## When ServerDock waits for you
 
-- **A server was enrolled again.** Nothing is signed for it until you confirm it under Settings > Certificates. Confirm only if the machine that enrolled is yours: whoever holds it gets certificates your devices accept.
-- **ServerDock was restored from a backup.** Nothing is signed until you confirm that the CA is still the one your devices trust: compare the fingerprint with the root on a device. A backup from before a replacement brings back the old CA. If the fingerprints differ, replace the CA and install the new root.
+- **A server was enrolled again,** or ServerDock was restored from a backup (then every server that had a certificate waits). Nothing is signed for it until you confirm it under Settings > Certificates, where you see when and from where it was enrolled. Confirm only if the machine that enrolled is yours: whoever holds it gets certificates your devices accept.
+- **ServerDock was restored from a backup.** Nothing is signed until you confirm that the CA is still the one your devices trust: compare the fingerprint with the root on a device. A backup from before a replacement brings back the old CA. If the fingerprints differ, replace the CA and install the new root. Each server is confirmed on its own, after this.
 - **A server serves a certificate ServerDock does not know of**, and it is still valid for more than 30 days. It is not signed over, and you get an alert. To replace it, use the internal CA on the domain's Certificate page.

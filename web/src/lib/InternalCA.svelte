@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Settings > Certificates, the internal CA (plan 0046 G): make it, install its root on devices,
-	// confirm a server that was enrolled again, replace it and remove an old root. The panel cannot
+	// confirm a server, replace it and remove an old root. The panel cannot
 	// see any device, so nothing here says "trusted". The key never leaves the panel and no answer
 	// holds it.
 	import { onMount, tick } from 'svelte';
@@ -212,7 +212,7 @@
 		}
 	}
 
-	// ---- the confirmations: a server enrolled again, and the CA after a restore ----
+	// ---- the confirmations: a server, and the CA after a restore ----
 	type Held = NonNullable<CAs['unconfirmed_servers']>[number];
 
 	/** Asks, confirms and says what was signed at once. */
@@ -240,7 +240,7 @@
 		}
 	}
 
-	const enrolled = (h: Held) => `It was enrolled again on ${longDateTime(h.enrolled_at)}${h.enrolled_from ? ` from ${h.enrolled_from}` : ', from an address that was not recorded'}.`;
+	const enrolled = (h: Held) => `It was enrolled on ${longDateTime(h.enrolled_at)}${h.enrolled_from ? ` from ${h.enrolled_from}` : ', from an address that was not recorded'}.`;
 
 	const confirmServer = (h: Held) =>
 		confirmFor(
@@ -289,7 +289,7 @@
 
 		{#each data.unconfirmed_servers ?? [] as h (h.server)}
 			<div class="held" data-testid="unconfirmed">
-				<p><strong>{h.server} was enrolled again.</strong> Nothing is signed for it until you confirm it.</p>
+				<p><strong>Confirm {h.server}.</strong> Nothing is signed for it until you do.</p>
 				<p>{enrolled(h)}</p>
 				<p><button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => confirmServer(h)}>Confirm {h.server}…</button></p>
 			</div>
