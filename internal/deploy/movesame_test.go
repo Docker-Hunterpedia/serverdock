@@ -6,8 +6,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 )
 
@@ -536,5 +538,48 @@ func TestKeptAppsTakeNothingNew(t *testing.T) {
 	mustExec(t, m.st, `UPDATE app_moves SET swapped = 1`)
 	if err := guard("environments.create", map[string]any{"project": "p", "name": "staging"}); err == nil || !strings.Contains(err.Error(), "swapped") {
 		t.Error(err)
+	}
+}
+
+// The new server is asked once more just before the switch is recorded: when it is gone, or
+// the app is, the move fails and the old app is the one that runs.
+func TestMoveAsksTheNewServerBeforeItRecords(t *testing.T) {
+	for name, gone := range map[string]func() (agentops.ContainerState, error){
+		"the server does not answer": func() (agentops.ContainerState, error) { return agentops.ContainerState{}, ErrServerDisconnected },
+		"the app stopped":            func() (agentops.ContainerState, error) { return agentops.ContainerState{Owned: true}, nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMoveRig(t)
+			from := volumeName(instance, m.old, "data", "")
+			m.runner.cfg.Ops = &moveOpsFake{fakeOps: m.ops, vols: map[string][]byte{from: volumeTar()}}
+			m.runner.trace = func(event string) {
+				if event == "commit:lock" {
+					m.ops.inspectFn = func(context.Context, string) (agentops.ContainerState, error, bool) {
+						st, err := gone()
+						return st, err, true
+					}
+				}
+			}
+			res, err := m.move()
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := res.(MoveOut).Job
+			m.sched.OpenGate()
+			if state := m.wait(job); state != jobs.StateFailed {
+				t.Fatal(state)
+			}
+			if err := SettleMoves(context.Background(), m.st, m.sched, job, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			var state string
+			var live int64
+			if err := m.st.R.QueryRow(`SELECT a.state, s.active_deploy_id FROM app_moves a JOIN services s ON s.id = a.from_service_id`).Scan(&state, &live); err != nil {
+				t.Fatal(err)
+			}
+			if state != "failed" || live != m.live || mayRunMove(context.Background(), m.st.R, m.old, 0) != nil {
+				t.Fatal(state, live)
+			}
+		})
 	}
 }
