@@ -1916,6 +1916,62 @@ func TestAFailedRouteApplyHereIsTriedAgain(t *testing.T) {
 	eventually(t, "the live version stays stopped", func() bool { return g.runningC(live) })
 }
 
+// The apply that goes through, of the settling itself, and the one that follows it and fails:
+// the confirmation before an old container is removed, and the route of an app just started.
+// Each asks for another look by itself.
+func TestAFailedLaterRouteApplyHereIsTriedAgain(t *testing.T) {
+	for _, c := range []string{"confirming before a removal", "after a start"} {
+		t.Run(c, func(t *testing.T) {
+			shortRetry(t, time.Hour) // the wait is looked at, not waited out
+			g := newRecRig(t, nil)
+			g.expose(g.svc, 8000)
+			_, live := g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+			g.run()
+			g.waitUp()
+			var old string
+			var change func()
+			if c == "after a start" {
+				g.ops.mu.Lock()
+				g.ops.cs[live].running = false
+				g.ops.mu.Unlock()
+			} else {
+				old = g.put(g.svc, addDeploy(t, g.st, g.svc, 2, "failed", "10.250.0.3"), 1, "10.250.0.3", true)
+				// Another port now, so that the settling has something to send, and another one
+				// while it is sent, so that the confirmation has too.
+				mustExec(t, g.st, `UPDATE services SET public_port = 8001 WHERE id = ?`, g.svc)
+				var once sync.Once
+				change = func() {
+					once.Do(func() {
+						if _, err := g.st.W.Exec(`UPDATE services SET public_port = 8002 WHERE id = ?`, g.svc); err != nil {
+							t.Error(err)
+						}
+					})
+				}
+			}
+			var applies atomic.Int32
+			g.px.mu.Lock()
+			g.px.failIf = func([]agentops.Route) error {
+				if applies.Add(1) > 1 {
+					return errors.New("timed out")
+				}
+				return nil
+			}
+			if change != nil {
+				g.px.onApply = func([]agentops.Route) { change() }
+			}
+			g.px.mu.Unlock()
+			g.rec.ResyncService(g.svc)
+			eventually(t, "nothing is due", func() bool { return g.retryOf(g.svc) != nil })
+			if old != "" && !g.exists(old) {
+				t.Fatal("the old container was removed although the proxy did not confirm")
+			}
+			if old == "" && !g.runningC(live) {
+				t.Fatal("the app was not started")
+			}
+		})
+	}
+}
+
 // A due retry starts nothing that a job or a restore's hold keeps down.
 func TestADueRetryLeavesAHeldOrBusyAppDown(t *testing.T) {
 	shortRetry(t, 20*time.Millisecond)
