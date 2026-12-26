@@ -696,7 +696,7 @@ func mapDomainErr(err error) error {
 	case errors.Is(err, domainstore.ErrNoZone):
 		return actions.Conflict("%s", err.Error())
 	case errors.Is(err, domainstore.ErrPrivateName):
-		return actions.Conflict("a private name is served only with a certificate of the internal CA: it needs an active authority whose zones hold the name")
+		return actions.Conflict("a private name gets no automatic HTTPS: add it while an active internal CA has a zone that holds it")
 	case errors.Is(err, domainstore.ErrNotUploadDomain):
 		return actions.Conflict("this domain doesn't use an uploaded certificate")
 	}

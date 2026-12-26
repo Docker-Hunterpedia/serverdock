@@ -88,8 +88,19 @@ func (s *Store) FailSiteCert(ctx context.Context, domainID int64, server, reason
 	})
 }
 
-// UseSiteCertTx records an installed certificate and makes the domain use it.
+// UseSiteCertTx records an installed certificate and makes the domain use it. d is the
+// domain as it was before its server was asked, outside any transaction: what an admin chose
+// meanwhile stands (ErrDomainChanged).
 func (s *Store) UseSiteCertTx(ctx context.Context, tx *sql.Tx, d Domain, server string, c *domains.SiteChain) error {
+	now, err := s.GetTx(ctx, tx, d.Name)
+	if errors.Is(err, ErrNotFound) {
+		return ErrDomainChanged
+	} else if err != nil {
+		return err
+	}
+	if now.ID != d.ID || now.ServiceID != d.ServiceID || now.CertSource != d.CertSource || now.CertificateID != d.CertificateID {
+		return ErrDomainChanged
+	}
 	res, err := tx.ExecContext(ctx, `UPDATE site_certificates SET source = 'own', ca_id = NULL, state = 'installed', reason = NULL, chain_pem = ?, sha256 = ?, not_after = ?, installed_at = ?
 		WHERE domain_id = ? AND ifnull(server_name, '') = ? COLLATE NOCASE`, string(c.PEM), c.SHA256, fmtT(c.NotAfter), fmtT(s.Now()), d.ID, server)
 	if err != nil {
@@ -209,7 +220,8 @@ func (s *Store) loseSiteCerts(ctx context.Context, ids []int64) error {
 	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		for _, id := range ids {
 			if _, err := tx.ExecContext(ctx, `UPDATE site_certificates SET state = 'failed', chain_pem = NULL, sha256 = NULL, not_after = NULL,
-				reason = 'the server does not hold this certificate. Install the same certificate again; if it is refused, make a new signing request' WHERE id = ?`, id); err != nil {
+				reason = CASE source WHEN 'internal' THEN 'the server does not hold this certificate: it has to be signed again'
+					ELSE 'the server does not hold this certificate. Install the same certificate again; if it is refused, make a new signing request' END WHERE id = ?`, id); err != nil {
 				return err
 			}
 		}
