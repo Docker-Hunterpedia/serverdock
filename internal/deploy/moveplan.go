@@ -512,6 +512,9 @@ func judgeKeepName(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanO
 // judgeServers is what only the servers can say: whether each enrolled side is connected,
 // synced and new enough. Nothing starts with half of what is needed.
 func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubject) {
+	if why := d.siteGate(ctx, s.to, out.Domains); why != "" {
+		out.Blocks = append(out.Blocks, why)
+	}
 	caps := []string{agent.CapDeploy}
 	if s.volumes > 0 {
 		caps = append(caps, agent.CapVolumeStream)
@@ -529,6 +532,19 @@ func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubj
 		}
 	}
 	out.Ready = len(out.Blocks) == 0
+}
+
+// siteGate says why server cannot serve names with the certificates it holds, "" if it can
+// or none needs that. Its agent would otherwise leave them out without a word.
+func (d *svcDeps) siteGate(ctx context.Context, server string, names []MoveDomain) string {
+	if server == "" || d.Gate == nil {
+		return ""
+	}
+	i := slices.IndexFunc(names, func(m MoveDomain) bool { return m.site })
+	if i < 0 || !errors.Is(d.Gate.Check(ctx, RemoteServer(server), agent.CapSiteCerts), ErrAgentTooOld) {
+		return ""
+	}
+	return names[i].Name + " is served with a certificate made on " + agent.CleanText(server, 64) + ", and its agent cannot do that: upgrade its agent"
 }
 
 // planMove is moves.plan.

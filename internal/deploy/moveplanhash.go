@@ -29,9 +29,9 @@ func shortHash(parts ...any) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// movePlanHash is MovePlanOut.Plan: the target, what is made there, the image, both machines
-// and what was said.
+// movePlanHash is MovePlanOut.Plan: the target, what is made there, the image, both machines,
+// the names and what was said.
 func movePlanHash(out MovePlanOut, s moveSubject, keepName bool) string {
 	return shortHash(s.app, out.Service, s.to, s.newName, keepName, out.CanKeepName, s.ref, out.Image,
-		s.fromPin.instance, s.fromPin.serial, s.toPin.instance, s.toPin.serial, out.Blocks, out.Ticks)
+		s.fromPin.instance, s.fromPin.serial, s.toPin.instance, s.toPin.serial, out.Blocks, out.Ticks, out.Domains, out.Covered)
 }

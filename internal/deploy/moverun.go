@@ -676,9 +676,10 @@ func (d *svcDeps) listMoves(ctx context.Context, _ actions.Call, _ actions.None)
 		m.from_ref, m.to_ref, COALESCE(m.from_server, 'local'), COALESCE(m.to_server, 'local'), m.state, m.step,
 		COALESCE(m.reason_code, ''), COALESCE(m.reason, ''), m.created_at, COALESCE(m.stopped_at, ''), COALESCE(m.up_at, ''), COALESCE(m.raw_bytes, 0),
 		(SELECT json_group_array(value) FROM json_each(m.choices_json, '$.domains') WHERE m.state IN ('switched', 'returned')
-			AND value NOT IN (SELECT value FROM json_each(m.choices_json, '$.left')))
+			AND value NOT IN (SELECT value FROM json_each(m.choices_json, '$.left'))
+			AND (m.finished_at > ? OR value IN (SELECT value FROM json_each(m.choices_json, '$.unpointed'))))
 		FROM app_moves m LEFT JOIN services f ON f.id = m.from_service_id LEFT JOIN projects fp ON fp.id = f.project_id
-		LEFT JOIN services t ON t.id = m.to_service_id LEFT JOIN projects tp ON tp.id = t.project_id ORDER BY m.id DESC LIMIT 50`)
+		LEFT JOIN services t ON t.id = m.to_service_id LEFT JOIN projects tp ON tp.id = t.project_id ORDER BY m.id DESC LIMIT 50`, jobs.FormatTime(time.Now().Add(-leavingFor)))
 	if err != nil {
 		return out, err
 	}

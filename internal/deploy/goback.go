@@ -329,6 +329,9 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		if len(planned.Blocks) > 0 {
 			return actions.Conflict("%s", planned.Blocks[0])
 		}
+		if why := d.siteGate(ctx, again.fromServer, planned.Domains); why != "" {
+			return actions.Conflict("%s", why)
+		}
 		if in.Plan != planned.Plan {
 			return errPlanChanged()
 		}

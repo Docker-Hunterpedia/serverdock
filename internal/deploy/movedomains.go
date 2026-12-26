@@ -38,28 +38,43 @@ type MoveDomain struct {
 	Name        string `json:"name"`
 	Certificate string `json:"certificate" doc:"how the new server comes to have one"`
 	Record      string `json:"record" doc:"what happens to its DNS record"`
+	site        bool   // it is served there with the certificate that server holds
 }
 
 // judgeDomains says for each domain of service what moving it to the server to takes, and why
 // it cannot go. A name is refused by name: nothing is left behind silently.
 func (d *svcDeps) judgeDomains(ctx context.Context, q moveQuerier, service int64, from, to string, back bool) (out []MoveDomain, blocks []string, err error) {
+	now := time.Now()
+	if d.Now != nil {
+		now = d.Now()
+	}
+	// held is a certificate that the server the app goes to can serve the name with: present,
+	// not ended, installed since that server was enrolled, and of the authority that signs now
+	// if the panel signed it.
+	const held = `SELECT 1 FROM site_certificates c LEFT JOIN internal_ca a ON a.id = c.ca_id
+		WHERE c.domain_id = dm.id AND ifnull(c.server_name, '') = ?2 COLLATE NOCASE AND c.chain_pem IS NOT NULL AND c.not_after > ?4
+			AND substr(c.installed_at, 1, 19) > substr(ifnull((SELECT enrolled_at FROM servers WHERE name = ?2), ''), 1, 19)
+			AND (c.source = 'own' OR a.state = 'active')`
+	// waits: that authority waits for a confirmation after a restore.
+	const waits = `c.source = 'internal' AND EXISTS (SELECT 1 FROM meta WHERE key = ?5 AND value = CAST(a.id AS TEXT))`
 	rows, err := q.QueryContext(ctx, `SELECT dm.name, dm.cert_source, dm.challenge, dm.via, EXISTS (SELECT 1 FROM dns_records r WHERE r.name = dm.name AND r.kind IN ('address', 'tunnel') AND r.state <> 'delete_pending'),
 		EXISTS (SELECT 1 FROM app_moves p, json_each(p.choices_json, '$.unpointed') u WHERE p.state IN ('switched', 'returned') AND u.value = dm.name
 			AND CASE p.state WHEN 'switched' THEN p.to_service_id ELSE p.from_service_id END = dm.service_id),
 		dm.certificate_id IS NOT NULL OR EXISTS (SELECT 1 FROM domain_certificates c WHERE c.domain_id = dm.id),
-		EXISTS (SELECT 1 FROM site_certificates c WHERE c.domain_id = dm.id AND c.state = 'installed' AND ifnull(c.server_name, '') = ?2 COLLATE NOCASE)
-		FROM domains dm WHERE dm.service_id = ?1 ORDER BY dm.name`, service, to)
+		EXISTS (`+held+` AND NOT (`+waits+`)), EXISTS (`+held+` AND `+waits+`),
+		EXISTS (SELECT 1 FROM site_certificates c WHERE c.domain_id = dm.id AND ifnull(c.server_name, '') = ?3 COLLATE NOCASE)
+		FROM domains dm WHERE dm.service_id = ?1 ORDER BY dm.name`, service, to, from, now.UTC().Format(domainstore.TimeLayout), domainstore.CAUnconfirmedKey)
 	if err != nil {
 		return nil, nil, err
 	}
 	type row struct {
-		name, source, challenge, via      string
-		managed, unfinished, stored, site bool
+		name, source, challenge, via                    string
+		managed, unfinished, stored, site, wait, signed bool
 	}
 	var all []row
 	for rows.Next() {
 		var x row
-		if err := rows.Scan(&x.name, &x.source, &x.challenge, &x.via, &x.managed, &x.unfinished, &x.stored, &x.site); err != nil {
+		if err := rows.Scan(&x.name, &x.source, &x.challenge, &x.via, &x.managed, &x.unfinished, &x.stored, &x.site, &x.wait, &x.signed); err != nil {
 			rows.Close()
 			return nil, nil, err
 		}
@@ -85,13 +100,26 @@ func (d *svcDeps) judgeDomains(ctx context.Context, q moveQuerier, service int64
 			m.Certificate = "proved over DNS: it can be ordered before the record changes"
 		case x.source != domainstore.SourceUpload:
 			m.Certificate = "ordered once the record points to " + where + "; until then visitors get an error"
-		case x.site:
-			m.Certificate = "the certificate made on " + where
-		case to == "" && x.stored:
+		case x.stored && to == "":
 			m.Certificate = "the stored certificate"
+		case !x.stored && x.site:
+			m.Certificate, m.site = "the certificate made on "+where, true
 		default:
 			m.Certificate = "none"
-			block("its certificate's key does not leave the server it is on: it needs a certificate of its own on " + where + " first")
+			step := "move the app"
+			if back {
+				step = "go back"
+			}
+			switch {
+			case !x.stored && x.wait:
+				block("the internal CA waits for a confirmation after a restore: confirm it under Settings > Certificates first")
+			case domains.Private(x.name):
+				block("a private name is signed on the server its app is on, and nothing is signed on " + where + " in advance: remove the name, " + step + ", add it again and sign it there")
+			case !x.stored && x.signed:
+				block("its certificate's key was made on " + serverShown(from) + " and does not leave it: remove the name, " + step + ", add it again and sign it there")
+			default:
+				block("its certificate's key does not leave the server it is on: switch it to an automatic certificate first, or remove the name, " + step + " and add it again")
+			}
 		}
 		switch {
 		case x.via == proxyspec.ViaTunnel:
@@ -107,20 +135,32 @@ func (d *svcDeps) judgeDomains(ctx context.Context, q moveQuerier, service int64
 				}
 				block(ue.Msg)
 			}
-			m.Record = "changed by ServerDock after the switch"
-		default:
-			v4, v6, err := domainstore.ServerAddress(ctx, d.DB.R, to)
+			address, err := addressShown(ctx, d.DB.R, to)
 			if err != nil {
 				return nil, nil, err
 			}
-			m.Record = "change it yourself after the switch"
-			if a := strings.TrimSpace(v4 + " " + v6); a != "" {
-				m.Record += ", to " + a
+			m.Record = "changed by ServerDock after the switch" + address
+		default:
+			address, err := addressShown(ctx, d.DB.R, to)
+			if err != nil {
+				return nil, nil, err
 			}
+			m.Record = "change it yourself after the switch" + address
 		}
 		out = append(out, m)
 	}
 	return out, blocks, nil
+}
+
+// addressShown is ", to <addresses>" of the server a record has to point at, "" while none
+// is entered.
+func addressShown(ctx context.Context, q moveQuerier, server string) (string, error) {
+	v4, v6, err := domainstore.ServerAddress(ctx, q, server)
+	a := strings.TrimSpace(v4 + " " + v6)
+	if err != nil || a == "" {
+		return "", err
+	}
+	return ", to " + a, nil
 }
 
 // tunnelBlock is why a name behind a tunnel cannot go from one server to the other, or "".
