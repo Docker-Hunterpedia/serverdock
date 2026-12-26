@@ -92,14 +92,8 @@ func (s *Store) FailSiteCert(ctx context.Context, domainID int64, server, reason
 // domain as it was before its server was asked, outside any transaction: what an admin chose
 // meanwhile stands (ErrDomainChanged).
 func (s *Store) UseSiteCertTx(ctx context.Context, tx *sql.Tx, d Domain, server string, c *domains.SiteChain) error {
-	now, err := s.GetTx(ctx, tx, d.Name)
-	if errors.Is(err, ErrNotFound) {
-		return ErrDomainChanged
-	} else if err != nil {
+	if err := s.unchangedTx(ctx, tx, d); err != nil {
 		return err
-	}
-	if now.ID != d.ID || now.ServiceID != d.ServiceID || now.CertSource != d.CertSource || now.CertificateID != d.CertificateID {
-		return ErrDomainChanged
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE site_certificates SET source = 'own', ca_id = NULL, state = 'installed', reason = NULL, chain_pem = ?, sha256 = ?, not_after = ?, installed_at = ?
 		WHERE domain_id = ? AND ifnull(server_name, '') = ? COLLATE NOCASE`, string(c.PEM), c.SHA256, fmtT(c.NotAfter), fmtT(s.Now()), d.ID, server)
@@ -123,6 +117,20 @@ func (s *Store) UseSiteCertTx(ctx context.Context, tx *sql.Tx, d Domain, server 
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE domains SET certificate_id = NULL, cert_key_lost = 0, cert_put_refused = 0 WHERE id = ?`, d.ID)
 	return err
+}
+
+// unchangedTx is ErrDomainChanged when d was removed, moved or given another certificate.
+func (s *Store) unchangedTx(ctx context.Context, tx *sql.Tx, d Domain) error {
+	now, err := s.GetTx(ctx, tx, d.Name)
+	if errors.Is(err, ErrNotFound) {
+		return ErrDomainChanged
+	} else if err != nil {
+		return err
+	}
+	if now.ID != d.ID || now.ServiceID != d.ServiceID || now.CertSource != d.CertSource || now.CertificateID != d.CertificateID {
+		return ErrDomainChanged
+	}
+	return nil
 }
 
 // DeleteSiteCert removes the row of a domain and server.

@@ -279,6 +279,10 @@ func (s *Store) UseInternalCertTx(ctx context.Context, tx *sql.Tx, d Domain, ser
 	if !active {
 		return ErrNotFound
 	}
+	// Before the row is made: for a removed domain the insert itself fails, with another error.
+	if err := s.unchangedTx(ctx, tx, d); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO site_certificates(domain_id, server_name, source, state, requested_at) VALUES (?, nullif(?, ''), 'own', 'requested', ?)
 		ON CONFLICT DO NOTHING`, d.ID, server, fmtT(s.Now())); err != nil {
 		return err
