@@ -388,7 +388,13 @@ func (rn *run) commitTx(ctx context.Context) error {
 		old = rn.svc.activeDeploy
 	}
 	now := rn.now()
-	err := rn.r.cfg.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+	write := rn.r.cfg.DB.WriteTx
+	if rn.snap.Move != 0 {
+		// Plan 0046: losing this write in a power cut would settle the move as failed and
+		// delete the new app's data, with what was written to it since.
+		write = rn.r.cfg.DB.WriteTxDurable
+	}
+	err := write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `UPDATE services SET active_deploy_id = ?, needs_attention = CASE WHEN needs_attention IN (?, ?) THEN NULL ELSE needs_attention END
 			WHERE id = ? AND active_deploy_id IS ?`, rn.deploy, AttentionPreviousDown, AttentionVersionsKept, rn.svc.id, old)
 		if err != nil {

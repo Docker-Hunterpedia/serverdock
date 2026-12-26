@@ -1229,6 +1229,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if mgr != nil {
 		caPEM = mgr.CAPEM
 	}
+	// resyncApp is set below, with the actions.
+	settleLostMoves := func(ctx context.Context) {
+		apps, err := deploy.SettleLostMoves(ctx, st, moveSched, time.Now())
+		if err != nil {
+			log.Warn("a move whose end was not written could not be settled", "err", err.Error())
+		}
+		for _, a := range apps {
+			resyncApp(a.Server, a.Service)
+		}
+	}
 	ss := deploy.NewServerSync(deploy.SyncConfig{DNS: dnsSide, DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
 		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService, Instance: installID, Hooks: tr.Hooks,
 		Domains: domStore, DNS01: dnsSide, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
@@ -1238,7 +1248,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return err
 		}, OnSynced: func(server string) {
 			cronJobs.SweepServer(server)
-			// Plan 0046: what a failed move left there.
+			// Plan 0046: a move whose end was not written, and what a failed move left there.
+			settleLostMoves(cpCtx)
 			if err := deploy.RetryMoveCleanup(cpCtx, st, moveSched, server); err != nil {
 				log.Warn("what a failed move left on a server is not removed yet", "server", server, "err", err.Error())
 			}
@@ -1273,6 +1284,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		if resynced != nil {
 			resynced(ctx)
 		}
+		settleLostMoves(ctx)
 		if err := deploy.RetryMoveCleanup(ctx, st, moveSched, ""); err != nil {
 			log.Warn("what a failed move left on this server is not removed yet", "err", err.Error())
 		}
