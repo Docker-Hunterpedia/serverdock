@@ -87,8 +87,8 @@ const (
 	KindDNSRestoreHold = "dns_restore_hold"
 	// KindInternalCAEnding: the root of an internal CA ends within 90 days (plan 0046).
 	KindInternalCAEnding = "internal_ca_ending"
-	// KindInternalCAConfirm: a server was enrolled again and waits for an admin before the
-	// internal CA signs for it by itself (plan 0046).
+	// KindInternalCAConfirm: the internal CA waits for an admin before it signs: for a server,
+	// or for itself after a restore (plan 0046).
 	KindInternalCAConfirm = "internal_ca_confirm"
 	// KindPortRefusals: a public port refused many connections (plan 0043).
 	KindPortRefusals = "port_refusals"
@@ -175,12 +175,21 @@ func InternalCAEnding(id int64, name string, end time.Time) Alert {
 		Detail: "Its root is valid until " + end.UTC().Format("2 January 2006") + ". Replace the authority, install the new root on your devices, then switch the names."}
 }
 
-// InternalCAConfirm says that a server which was enrolled again gets no certificate of the
-// internal CA until an admin confirms it (plan 0046 G).
+// ConfirmSentence is how a server that waits for the internal CA is named to a person, also
+// after a restore, when nothing says that it was enrolled a second time.
+func ConfirmSentence(server, enrolledAt, enrolledFrom string) string {
+	if at, err := time.Parse(time.RFC3339, enrolledAt); err == nil {
+		enrolledAt = at.UTC().Format("2 January 2006 at 15:04 UTC")
+	}
+	return "Confirm " + server + ". It was enrolled on " + enrolledAt + " from " + cmp.Or(enrolledFrom, "an unknown address") + "."
+}
+
+// InternalCAConfirm says that a server gets no certificate of the internal CA until an admin
+// confirms it (plan 0046 G).
 func InternalCAConfirm(server, enrolledAt, enrolledFrom string) Alert {
 	return Alert{Key: KindInternalCAConfirm + ":" + strings.ToLower(server), Kind: KindInternalCAConfirm,
 		Title:  "Confirm " + server + " for the internal CA",
-		Detail: server + " was enrolled again at " + enrolledAt + " from " + cmp.Or(enrolledFrom, "an unknown address") + ". The internal CA signs nothing for it until an administrator confirms it. Confirm only if this is your server."}
+		Detail: ConfirmSentence(server, enrolledAt, enrolledFrom) + " The internal CA signs nothing for it until an administrator does. Confirm only if this is your server."}
 }
 
 // InternalCARestored says that after a restore the internal CA signs nothing until an admin

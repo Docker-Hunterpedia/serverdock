@@ -303,7 +303,8 @@ func confirmedKey(server string) string { return "internal_ca_confirmed:" + stri
 // signed for the name by itself meanwhile.
 const RequestKeeps = 14 * 24 * time.Hour
 
-// InternalRows lists the domains served with the active authority; before says what is due.
+// InternalRows lists the domains served with the active authority, those without a certificate
+// and then those that end first at the front; before says what is due.
 func (s *Store) InternalRows(ctx context.Context, before time.Time) ([]InternalRow, error) {
 	held, err := s.HeldServers(ctx)
 	if err != nil {
@@ -324,7 +325,8 @@ func (s *Store) InternalRows(ctx context.Context, before time.Time) ([]InternalR
 	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name, ifnull(s.server_name, ''), s.chain_pem IS NULL OR s.not_after < ? AND s.not_after < ?,
 		s.state = 'requested' AND s.requested_at > ? `+siteOf+`
 		AND s.ca_id = (SELECT id FROM internal_ca WHERE state = 'active')
-		AND d.kind = 'app' AND d.cert_source = 'upload' AND d.certificate_id IS NULL ORDER BY d.name`,
+		AND d.kind = 'app' AND d.cert_source = 'upload' AND d.certificate_id IS NULL
+		ORDER BY CASE WHEN s.chain_pem IS NULL THEN '' ELSE s.not_after END, d.name`,
 		fmtT(before), fmtT(end), fmtT(s.Now().Add(-RequestKeeps)))
 	if err != nil {
 		return nil, err
@@ -344,8 +346,8 @@ func (s *Store) InternalRows(ctx context.Context, before time.Time) ([]InternalR
 	return out, rows.Err()
 }
 
-// HeldServer is a server the authority has signed for, enrolled again since, whose present
-// enrollment no admin has confirmed. Nothing is signed for it until one does.
+// HeldServer is a server the authority has signed for, enrolled since (or known from a restored
+// state), whose present enrollment no admin has confirmed. Nothing is signed for it until one does.
 type HeldServer struct {
 	Server, EnrolledAt, EnrolledFrom string
 }
@@ -359,7 +361,7 @@ func (s *Store) HeldServers(ctx context.Context) ([]HeldServer, error) {
 	rows, err := s.DB.R.QueryContext(ctx, `SELECT sv.name, sv.enrolled_at, ifnull(sv.enrolled_from, ''), m.value,
 		ifnull((SELECT value FROM meta WHERE key = 'internal_ca_confirmed:' || lower(sv.name)), '')
 		FROM servers sv JOIN meta m ON m.key = 'internal_ca_signed:' || lower(sv.name)
-		WHERE sv.enrolled_at IS NOT NULL ORDER BY sv.name`)
+		WHERE sv.enrolled_at IS NOT NULL AND sv.state = 'enrolled' ORDER BY sv.name`)
 	if err != nil {
 		return nil, err
 	}

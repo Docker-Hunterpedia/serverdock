@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"database/sql"
@@ -47,7 +48,7 @@ type InternalCAOut struct {
 type InternalCAsOut struct {
 	CAs []InternalCAOut `json:"cas" doc:"the newest first; empty while none was made"`
 	// Plan 0046 G: see internal_ca.confirm_server.
-	Unconfirmed []InternalCAHeldOut `json:"unconfirmed_servers,omitempty" doc:"servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server"`
+	Unconfirmed []InternalCAHeldOut `json:"unconfirmed_servers,omitempty" doc:"servers that wait for a confirmation (enrolled again, or known from a restored state): nothing is signed for them until an admin confirms each with internal_ca.confirm_server"`
 }
 
 // InternalCAHeldOut is what an admin judges a confirmation by.
@@ -96,7 +97,7 @@ func (in InternalCARemoveIn) Validate() error {
 	return nil
 }
 
-// InternalCAServerIn names a server that was enrolled again.
+// InternalCAServerIn names a server that waits for a confirmation.
 type InternalCAServerIn struct {
 	Server     string `json:"server"`
 	EnrolledAt string `json:"enrolled_at" doc:"of the enrollment that is confirmed, as internal_ca.get shows it"`
@@ -180,7 +181,7 @@ func registerInternalCAActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[InternalCAServerIn, InternalCAServerOut]{
-		Name: "internal_ca.confirm_server", Summary: "Accept a server that was enrolled again for the internal CA: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "internal_ca.confirm_server", Summary: "Accept a server for the internal CA after it was enrolled again or ServerDock was restored: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in InternalCAServerIn) string { return in.Server },
 		Execute: func(ctx context.Context, _ actions.Call, in InternalCAServerIn) (InternalCAServerOut, error) {
@@ -518,8 +519,9 @@ func (d *svcDeps) servedAsRecorded(ctx context.Context, name, server, recorded s
 	}
 	for _, st := range sts {
 		end, err := time.Parse(time.RFC3339, st.NotAfter)
-		if st.Present && st.SHA256 != recorded && err == nil && end.Sub(d.Now()) > internalca.RenewBefore {
-			return actions.ConflictCode(codeServedDiffers, "the server serves another certificate for %s than the one on record, valid until %s: nothing is signed by itself", name, end.UTC().Format("2006-01-02"))
+		// A date that cannot be read protects the served one too.
+		if st.Present && st.SHA256 != recorded && (err != nil || end.Sub(d.Now()) > internalca.RenewBefore) {
+			return actions.ConflictCode(codeServedDiffers, "the server serves another certificate for %s than the one on record, and it does not end soon: nothing is signed by itself", name)
 		}
 	}
 	return nil
@@ -555,9 +557,8 @@ func (d *svcDeps) signInternal(ctx context.Context, cur domainstore.Domain, serv
 	if err != nil {
 		return none, err
 	}
-	unconfirmed := actions.ConflictCode("server_unconfirmed", "%s was enrolled again: confirm it under Settings > Certificates before the internal CA signs for it", agent.CleanText(server, 64))
 	if held {
-		return none, unconfirmed
+		return none, d.unconfirmed(ctx, server)
 	}
 	csr, err := ops.SiteCertRequest(ctx, cur.Name)
 	if err != nil {
@@ -584,7 +585,7 @@ func (d *svcDeps) signInternal(ctx context.Context, cur domainstore.Domain, serv
 		return none, err
 	}
 	if err := d.DomainStore.MarkSigned(ctx, server, enrolled, signedAt); errors.Is(err, domainstore.ErrEnrollmentChanged) {
-		return none, unconfirmed
+		return none, d.unconfirmed(ctx, server)
 	} else if err != nil {
 		return none, err
 	}
@@ -599,6 +600,25 @@ func (d *svcDeps) signInternal(ctx context.Context, cur domainstore.Domain, serv
 	}
 	return out, err
 }
+
+// unconfirmed is the refusal to sign for a server that waits for its confirmation.
+func (d *svcDeps) unconfirmed(ctx context.Context, server string) error {
+	held, err := d.DomainStore.HeldServers(ctx)
+	if err != nil {
+		return err
+	}
+	var at, from string
+	for _, h := range held {
+		if strings.EqualFold(h.Server, server) {
+			at, from = h.EnrolledAt, agent.CleanText(h.EnrolledFrom, 64)
+		}
+	}
+	return actions.ConflictCode("server_unconfirmed", "%s Do that under Settings > Certificates: the internal CA signs nothing for it before", alerts.ConfirmSentence(agent.CleanText(server, 64), at, from))
+}
+
+// signBudget is how long the daily run spends on one server's certificates: a slow one must
+// not use up the time of the task for all others.
+const signBudget = time.Minute
 
 // internalCADaily signs again what ends within 30 days or what a server lost, and says that
 // an authority ends soon. A server that is away is tried again the next day; the expiry alert
@@ -652,8 +672,15 @@ func (h *Housekeeping) internalCADaily(ctx context.Context) (signed int, err err
 		return 0, err
 	}
 	failed := 0
+	budget := cmp.Or(h.SignBudget, signBudget)
+	spent := map[string]time.Duration{}
 	for _, row := range rows {
 		if row.Held || !row.Due {
+			continue
+		}
+		server := strings.ToLower(row.Server)
+		if server != "" && spent[server] >= budget {
+			failed++ // the rows are in the order of their ends: tomorrow the rest comes first
 			continue
 		}
 		name := row.Name
@@ -661,9 +688,12 @@ func (h *Housekeeping) internalCADaily(ctx context.Context) (signed int, err err
 		if err != nil {
 			return signed, err
 		}
-		// Each domain on its own: one server that is away holds back no other. A failure is
+		// Each domain on its own: one server that is away or slow holds back no other. A failure is
 		// audited and tried again the next day; the expiry alert tells the admin in time.
-		if _, err := h.Run.Invoke(ctx, "certificates.renew_internal", raw, actions.Options{}); err != nil {
+		started := time.Now()
+		_, err = h.Run.Invoke(ctx, "certificates.renew_internal", raw, actions.Options{})
+		spent[server] += time.Since(started)
+		if err != nil {
 			var ue *actions.UserError
 			if h.Notice != nil && errors.As(err, &ue) && ue.Code == codeServedDiffers {
 				a := alerts.InternalCAServedDiffers(name)
