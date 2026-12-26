@@ -91,7 +91,7 @@ Settings › Servers shows it as **Connected**.
 
 ## Take a server out of service
 
-1. **Move or delete its apps.** An app can be moved to another server from its Settings. A project without apps still counts: delete it.
+1. **Move or delete its apps.** An app can be moved to another server from its Settings, while the server is still connected: after a revoke it can only be deleted. Deleting the last app of a project deletes the project.
 2. **Point other things elsewhere**, if they use it: the default builder (Settings), the server of previews, and a Cloudflare tunnel (remove it on the server's page).
 3. **Revoke** it (above). Delete the DNS records that point at it, when the panel offers to: a name may otherwise keep pointing at an address that a stranger gets next.
 4. **On that machine**, stop the agent and remove its files, as root:
@@ -103,8 +103,12 @@ Settings › Servers shows it as **Connected**.
    userdel serverdock-agent
    ```
 
-   Its containers, volumes and images stay: `docker ps -a`, `docker volume ls`. Remove what you no longer want by hand, after you have the data you need. The keys of its certificates are in the agent's data and go with the folder.
+   Its containers, volumes and images stay: `docker ps -a`, `docker volume ls`. Remove what you no longer want by hand, after you have the data you need. Containers left there keep the apps' variables in plain text, so remove them before giving the machine away. The keys of its certificates are in the agent's data and go with the folder. The commands fit the SSH install. After an enrollment by hand, delete the folder given as `--data`.
+
+   If the machine is lost or was taken over, its site certificates stay valid until they expire. Revoke them at their authority, and change the registry passwords and app secrets it had.
 5. **Remove** the server from the list with the button on its page. It takes a fresh two-factor code and the server's name. It is refused, by name, while anything still points to the server. The history of deploys and builds keeps the name.
+
+**After a restore of the panel** from a backup made earlier, check the list of servers the restore prints. A server removed, revoked or enrolled again since that backup would be accepted with its old certificate. Where the database that is replaced can still be read, the restore revokes such a server and names it; enroll again a machine that is still yours. Where it cannot (another machine, or the panel was stopped by force), revoke those you do not want before the first start: `serverdock servers revoke NAME --data DATA`.
 
 ## When it fails
 

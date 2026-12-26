@@ -274,6 +274,7 @@
 	async function removeServer() {
 		if (!s || busy || reading) return;
 		const n = s.name;
+		const at = name;
 		const r = await formDialog?.ask({
 			title: `Remove ${n}?`,
 			lines: [
@@ -296,14 +297,19 @@
 		}
 		busy = true;
 		alert = null;
+		status = `Removing ${n}…`;
 		try {
 			const out = await withStepUp(() => runAction<Schemas['ServersRemoveOutput']>('servers.remove', { name: n }, undefined, n), `to remove ${n}`, `Remove ${n}`);
+			// Another server's page by now: the late answer is not about it.
+			if (name !== at) return;
+			ctrl?.abort();
 			removed = { name: out.name, lost: out.lost_tunnels ?? [] };
 			revoked = undefined;
 			status = `Removed ${out.name}.`;
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
+			status = '';
 			await fail(err, `${n} was not removed`);
 		} finally {
 			busy = false;

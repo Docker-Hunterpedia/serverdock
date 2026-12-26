@@ -3,12 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
@@ -363,5 +365,89 @@ func TestStateRestoreSaysThatCloudflareIsOnHold(t *testing.T) {
 	}
 	if got := dbString(t, data, `SELECT args_json FROM audit_log WHERE action = 'state.restore_recorded' AND phase = 'intent'`); !strings.Contains(got, `"cloudflare_hold":true`) {
 		t.Error("the audit row:", got)
+	}
+}
+
+// A server is stolen, revoked and removed, and a new machine takes its name. An archive
+// from before must not let the old certificate in again (security review of 47-F2, B1).
+func TestStateRestoreRevokesServersWithOldCertificates(t *testing.T) {
+	src := newData(t)
+	ctx := context.Background()
+	st, err := store.Open(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(src, "pki"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "pki", "ca.crt"), []byte("this hub's authority"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"web1", "web2", "gone", "renewed", "off"} {
+		exec(fmt.Sprintf(`INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, enrolled_from, created_at, updated_at)
+			VALUES ('%s', 'enrolled', '%d', 'aa', '2999-01-01T00:00:00Z', '2026-11-02T10:00:00Z', '203.0.113.%d', 'x', 'x')`, name, i+1, i+1))
+	}
+	// The archive saw this one's next certificate being issued, so it accepts that too.
+	exec(`UPDATE servers SET next_serial = '40', next_sha256 = 'bb', next_not_after = '2999-01-01T00:00:00Z', next_base_serial = '4', next_issued_at = '2026-12-01T00:00:00Z' WHERE name = 'renewed'`)
+	arch := archiveOf(t, src, st)
+	exec(`UPDATE servers SET cert_serial = '100' WHERE name = 'web1'`)
+	exec(`DELETE FROM servers WHERE name = 'gone'`)
+	exec(`UPDATE servers SET cert_serial = '40', next_serial = NULL, next_sha256 = NULL, next_not_after = NULL, next_base_serial = NULL, next_issued_at = NULL WHERE name = 'renewed'`)
+	exec(`UPDATE servers SET state = 'revoked', cert_serial = NULL, cert_sha256 = NULL WHERE name = 'off'`)
+	_ = st.Close()
+
+	code, out, errs := runState(t, testPass+"\n", "restore", "--data", src, "--yes", arch)
+	if code != 0 {
+		t.Fatalf("restore: %d %s %s", code, out, errs)
+	}
+	for _, want := range []string{
+		"Revoked by this restore:\n  gone (enrolled 2026-11-02 from 203.0.113.3)\n  off (enrolled 2026-11-02 from 203.0.113.5)\n  web1 (enrolled 2026-11-02 from 203.0.113.1)\n",
+		"has to be enrolled again",
+		"Enrolled servers:\n  renewed (enrolled 2026-11-02 from 203.0.113.4)\n  web2 (enrolled 2026-11-02 from 203.0.113.2)\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the output does not say %q: %q", want, out)
+		}
+	}
+	back, err := store.Open(ctx, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = back.Close() }()
+	reg := &servers.Registry{DB: back}
+	for name, c := range map[string]struct {
+		serial string
+		ok     bool
+	}{"web1": {"1", false}, "gone": {"3", false}, "off": {"5", false}, "web2": {"2", true}, "renewed": {"4", true}} {
+		got, err := reg.AuthenticateCert(ctx, name, c.serial, "aa")
+		if err != nil || (got.Name != "") != c.ok {
+			t.Errorf("%s with certificate %s: %+v %v", name, c.serial, got, err)
+		}
+	}
+}
+
+// Another installation's database says nothing about this one's servers: they come back as
+// the archive has them, and the output says what that means.
+func TestStateRestoreOnAnotherMachineSaysTheCertificatesAreNotChecked(t *testing.T) {
+	arch := archiveWith(t, store.KnownSchema(),
+		`INSERT INTO servers(name, state, cert_serial, cert_sha256, created_at, updated_at) VALUES ('web1', 'enrolled', '1', 'aa', 'x', 'x')`)
+	data := newData(t)
+	st, err := store.Open(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	code, out, errs := runState(t, testPass+"\n", "restore", "--data", data, "--yes", arch)
+	if code != 0 {
+		t.Fatalf("restore: %d %s %s", code, out, errs)
+	}
+	if strings.Contains(out, "Revoked by this restore") || !strings.Contains(out, "Enrolled servers:\n  web1\n") || !strings.Contains(out, "accepted with its old certificate") {
+		t.Errorf("%q", out)
 	}
 }

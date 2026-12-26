@@ -8,6 +8,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 )
 
 // The servers actions (plan 0028 D7): servers.list, servers.add (Sensitive,
@@ -411,6 +412,12 @@ func Register(r *actions.Registry, d Deps) {
 			if d.Resolve != nil {
 				for _, k := range []string{"server_offline", "server_instance_changed", "server_cert_expiring", "server_session_takeover", "server_old_cert_in_use", "server_certs_unchecked"} {
 					d.Resolve(k + ":" + strings.ToLower(got.Name))
+				}
+				d.Resolve(alerts.TunnelRevokedKey(got.Name))
+				d.Resolve(alerts.TunnelDownKey(got.Name))
+				d.Resolve(alerts.KindDNSRevokedServer + ":" + got.Name) // the name as stored
+				for _, why := range []string{"", ":panel"} {
+					d.Resolve(alerts.DNS01Refused(got.Name, why, "").Key)
 				}
 			}
 			return RemoveOut(got), nil

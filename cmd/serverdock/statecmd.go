@@ -194,7 +194,7 @@ func stateRestore(args []string, stdin io.Reader, tty bool, euid int, stdout, st
 	if err := printPeople(ctx, stor.R, stdout); err != nil {
 		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the list of people could not be read:", err)
 	}
-	if err := printEnrolled(ctx, stor.R, *data, stdout); err != nil {
+	if err := printEnrolled(ctx, stor.R, *data, res, stdout); err != nil {
 		fmt.Fprintln(stderr, "serverdock state restore: the archive was restored, but the list of servers could not be read:", err)
 	}
 	auditLog, err := audit.New(stor, log)
@@ -263,7 +263,7 @@ func printPeople(ctx context.Context, db *sql.DB, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var people []string
 	for rows.Next() {
 		var name, scope string
@@ -296,25 +296,51 @@ func printRestoreWarning(data string, w io.Writer) {
 	fmt.Fprint(w, "Type restore to continue: ")
 }
 
-// printEnrolled names the enrolled servers of the restored database: one that was
-// revoked after the archive was made is enrolled again, and its agent is accepted as
-// soon as ServerDock starts. The revoke command works while it is stopped.
-func printEnrolled(ctx context.Context, db *sql.DB, data string, w io.Writer) error {
-	rows, err := db.QueryContext(ctx, `SELECT name FROM servers WHERE state = 'enrolled' ORDER BY name`)
+// printEnrolled names the servers the restore revoked and the enrolled servers of the
+// restored database, each with when and from where it enrolled. When the replaced database
+// could not say which certificates are current, one that was revoked after the archive was
+// made is enrolled again and accepted as soon as ServerDock starts. The revoke command
+// works while it is stopped.
+func printEnrolled(ctx context.Context, db *sql.DB, data string, res statebackup.Restored, w io.Writer) error {
+	line := func(name, enrolled, address string) string {
+		var at []string
+		if len(enrolled) >= 10 {
+			at = append(at, "enrolled "+enrolled[:10])
+		}
+		if address != "" {
+			at = append(at, "from "+address)
+		}
+		if len(at) == 0 {
+			return "  " + name
+		}
+		return "  " + name + " (" + strings.Join(at, " ") + ")"
+	}
+	if len(res.Revoked) > 0 {
+		var gone []string
+		for _, s := range res.Revoked {
+			gone = append(gone, line(s.Name, s.Enrolled, s.Address))
+		}
+		_, _ = fmt.Fprintf(w, "Revoked by this restore:\n%s\nThe database that was replaced did not have the certificate the archive has for them: they were revoked, removed, enrolled again or renewed since. Their old certificates are refused. A machine that is still yours has to be enrolled again (Settings > Servers); its apps keep running meanwhile.\n",
+			strings.Join(gone, "\n"))
+	}
+	rows, err := db.QueryContext(ctx, `SELECT name, COALESCE(enrolled_at, ''), COALESCE(enrolled_from, '') FROM servers WHERE state = 'enrolled' ORDER BY name`)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var names []string
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
+		var n, at, from string
+		if err := rows.Scan(&n, &at, &from); err != nil {
 			return err
 		}
-		names = append(names, "  "+n)
+		names = append(names, line(n, at, from))
 	}
 	if err := rows.Err(); err != nil || len(names) == 0 {
 		return err
+	}
+	if !res.ServersChecked {
+		_, _ = fmt.Fprintln(w, "The replaced database could not say which server certificates are current: a server removed, revoked or enrolled again since this archive is accepted with its old certificate.")
 	}
 	// The command must run as the data's owner (refuseRootOnForeignData).
 	sudo := "sudo "

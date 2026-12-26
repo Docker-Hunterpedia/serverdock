@@ -3,9 +3,13 @@ package servers
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
 )
 
 // Plan 0047 F2: taking a revoked server out of the list. The checks and the delete are one
@@ -33,10 +37,12 @@ func (e *InUseError) Error() string {
 // inTheWay is every kind of thing that must be gone first. Each query selects the names of what
 // points to the server (?1).
 var inTheWay = []struct{ what, do, query string }{
-	{"Projects", "move or delete them",
+	{"Projects", "move or delete their apps; an app on a revoked server cannot be moved, only deleted",
 		`SELECT name FROM projects WHERE server_name = ?1 ORDER BY name`},
 	{"DNS records", "delete them first: a name may point to an address that a stranger gets next",
-		`SELECT type || ' ' || name FROM dns_records WHERE server_name = ?1 COLLATE NOCASE ORDER BY name, type`},
+		// Not the TXT records of a certificate check: nobody can delete one by hand, and the
+		// daily run removes it whether its server is still listed or not.
+		`SELECT type || ' ' || name FROM dns_records WHERE server_name = ?1 COLLATE NOCASE AND kind <> 'challenge' ORDER BY name, type`},
 	{"A Cloudflare tunnel", "remove the tunnel",
 		`SELECT name FROM tunnels WHERE server_name = ?1 AND state <> 'lost' ORDER BY name`},
 	{"Preview settings", "choose another server for previews",
@@ -107,7 +113,34 @@ func (r *Registry) Remove(ctx context.Context, name string) (Removed, error) {
 		}
 		return nil
 	})
+	if err == nil {
+		r.auditLostTunnels(ctx, out)
+	}
 	return out, err
+}
+
+// auditLostTunnels keeps the lost tunnels on record: their rows are deleted, and the answer
+// is shown once. The removal has happened, so a row that cannot be written is only logged.
+func (r *Registry) auditLostTunnels(ctx context.Context, out Removed) {
+	if r.Audit == nil || len(out.LostTunnels) == 0 {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	args, _ := json.Marshal(map[string][]string{"lost_tunnels": out.LostTunnels})
+	e := audit.Entry{ActorKind: "system", ActorID: "servers", Action: "servers.remove.lost_tunnels", Target: out.Name,
+		Risk: "mutate", Phase: audit.PhaseIntent, Result: audit.ResultPending, ArgsJSON: string(args)}
+	id, err := r.Audit.Append(ctx, e)
+	if err == nil {
+		e.Phase, e.Result, e.IntentID, e.ArgsJSON = audit.PhaseOutcome, audit.ResultOK, id, ""
+		_, err = r.Audit.Append(ctx, e)
+	}
+	if err != nil {
+		log := r.Log
+		if log == nil {
+			log = slog.Default()
+		}
+		log.Error("the lost tunnels of a removed server could not be written to the audit log", "server", out.Name, "tunnels", out.LostTunnels, "error", err)
+	}
 }
 
 func namesIn(ctx context.Context, tx *sql.Tx, query, server string) ([]string, error) {

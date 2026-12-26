@@ -26,6 +26,7 @@ func newRemoveEnv(t *testing.T) *removeEnv {
 		t.Fatal(err)
 	}
 	e.reg = actions.New(al, nil, actions.WithClock(e.clk.Now))
+	e.fixture.reg.Audit = al
 	Register(e.reg, Deps{Registry: e.fixture.reg, Resolve: func(k string) { e.resolved = append(e.resolved, k) }})
 	if _, err := e.fixture.reg.Add(ctx, "web-1", 0, false); err != nil {
 		t.Fatal(err)
@@ -65,7 +66,7 @@ func TestRemoveIsRefusedByNameForEveryThingInTheWay(t *testing.T) {
 		rows []string
 		want []string
 	}{
-		{"a project without apps", []string{`INSERT INTO projects(id, name, server_name, created_at) VALUES (7, 'shop', 'WEB-1', 'x')`}, []string{"Projects: shop (move or delete them)"}},
+		{"a project without apps", []string{`INSERT INTO projects(id, name, server_name, created_at) VALUES (7, 'shop', 'WEB-1', 'x')`}, []string{"Projects: shop (move or delete their apps"}},
 		{"a DNS record", []string{zone, `INSERT INTO dns_records(zone_id, kind, server_name, type, name, content, state, created_at, updated_at) VALUES (1, 'address', 'Web-1', 'A', 'a.example.com', '203.0.113.5', 'creating', 'x', 'x')`},
 			[]string{"DNS records: A a.example.com (delete them first"}},
 		{"a tunnel that is on", []string{`INSERT INTO tunnels(server_name, cf_account_id, cf_tunnel_id, name, secret, state, created_at, updated_at) VALUES ('web-1', 'a', 't1', 'sd-web', x'00', 'on', 'x', 'x')`},
@@ -113,6 +114,9 @@ func TestRemoveTakesWhatIsItsAndKeepsHistory(t *testing.T) {
 	// site certificate go with the row.
 	e.exec(move("web-1", "other", "done"))
 	e.exec(move("other", "web-1", "switched"))
+	// A check record that is left over does not block: the daily run removes it.
+	e.exec(`INSERT INTO dns_zones(id, name, cf_zone_id, cf_account_id, state, created_at, updated_at) VALUES (1, 'example.com', 'z', 'a', 'refused', 'x', 'x')`)
+	e.exec(`INSERT INTO dns_records(zone_id, kind, server_name, type, name, content, state, created_at, updated_at) VALUES (1, 'challenge', 'web-1', 'TXT', '_acme-challenge.a.example.com', 'v', 'creating', 'x', 'x')`)
 	e.exec(`INSERT INTO tunnels(server_name, cf_account_id, cf_tunnel_id, name, state, created_at, updated_at) VALUES ('web-1', 'a', 'cf-1', 'sd-old', 'lost', 'x', 'x')`)
 	e.exec(`INSERT INTO server_addresses(server_name, ipv4, updated_at) VALUES ('web-1', '203.0.113.5', 'x')`)
 	e.exec(`INSERT INTO registries(id, host, created_at, updated_at) VALUES (1, 'r.example.com', 'x', 'x')`)
@@ -136,8 +140,14 @@ func TestRemoveTakesWhatIsItsAndKeepsHistory(t *testing.T) {
 	if e.count(`SELECT count(*) FROM deploys WHERE server_name = 'web-1'`) != 1 || e.count(`SELECT count(*) FROM app_moves WHERE from_server = 'web-1' OR to_server = 'web-1'`) != 2 {
 		t.Error("history lost the name")
 	}
-	if !slices.Contains(e.resolved, "server_offline:web-1") {
-		t.Errorf("its alerts stand: %v", e.resolved)
+	for _, key := range []string{"server_offline:web-1", "tunnel_down:web-1", "tunnel_down:revoked:web-1", "dns_revoked_server:web-1", "dns01_refused:web-1", "dns01_refused:web-1:panel"} {
+		if !slices.Contains(e.resolved, key) {
+			t.Errorf("%s stands: %v", key, e.resolved)
+		}
+	}
+	// Their rows are gone and the answer is shown once: the audit log keeps them.
+	if e.count(`SELECT count(*) FROM audit_log WHERE action = 'servers.remove.lost_tunnels' AND target = 'web-1' AND args_json LIKE '%sd-old (cf-1)%'`) != 1 {
+		t.Error("the lost tunnel is not in the audit log")
 	}
 	if _, err := e.remove(e.fresh(), "web-1", "web-1"); !errors.Is(err, actions.ErrNotFound) {
 		t.Errorf("again: %v", err)

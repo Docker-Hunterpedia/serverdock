@@ -325,6 +325,42 @@ test.describe('Servers', () => {
 		await expectNoAxeViolations(page);
 	});
 
+	test('A late answer to a removal leaves the next server\'s page alone', async ({ page, server, admin }) => {
+		await page.route('**/api/v1/actions/servers.get', (r) => {
+			const name = (r.request().postDataJSON() as { name: string }).name;
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: detail({ name, state: 'revoked', status: 'revoked', connected: false, apps: [] }) }) });
+		});
+		await mockAction(page, 'services.list', { services: [] });
+		let answer = () => {};
+		const held = new Promise<void>((done) => (answer = done));
+		await page.route('**/api/v1/actions/servers.remove', async (r) => {
+			await held;
+			await r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { name: 'web-2' } }) });
+		});
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/web-3`);
+		await expect(page.getByRole('heading', { level: 1, name: 'web-3' })).toBeVisible();
+		// A navigation inside the app, so that Back keeps the page's component.
+		await page.evaluate(() => {
+			const a = document.createElement('a');
+			a.href = '/servers/web-2';
+			document.body.append(a);
+			a.click();
+		});
+		await page.getByRole('button', { name: 'Remove web-2' }).click();
+		const dialog = page.getByRole('dialog', { name: 'Remove web-2?' });
+		await dialog.getByLabel('Type web-2 to confirm').fill('web-2');
+		await dialog.getByRole('button', { name: 'Remove web-2' }).click();
+		await expect(page.getByRole('status').filter({ hasText: 'Removing web-2…' })).toHaveCount(1);
+		await page.goBack();
+		await expect(page.getByRole('heading', { level: 1, name: 'web-3' })).toBeVisible();
+		const done = page.waitForResponse('**/api/v1/actions/servers.remove');
+		answer();
+		await done;
+		await expect(page.getByRole('button', { name: 'Remove web-3' })).toBeEnabled();
+		await expect(page.getByRole('heading', { level: 1, name: 'web-2 was removed' })).toHaveCount(0);
+	});
+
 	test('A refused removal says what is in the way', async ({ page, server, admin }) => {
 		await mockAction(page, 'servers.get', detail({ state: 'revoked', status: 'revoked', connected: false, apps: [] }));
 		await mockAction(page, 'services.list', { services: [] });
