@@ -379,7 +379,7 @@ export function activityLine(it: ActivityItem, i: number, domains: Domain[] | un
 		}
 	}
 	if (ref && it.kind !== 'service_deleted' && (it.kind === 'deploy' || it.kind.startsWith('service_') || /^(environment|resources|volumes|source|processes|public_port)_changed$/.test(it.kind) || it.kind.startsWith('port_'))) subjectHref = servicePath(ref);
-	if (it.kind.startsWith('domain_') || it.kind === 'certificate_uploaded' || it.kind === 'certificate_event') {
+	if (it.kind.startsWith('domain_') || it.kind === 'certificate_uploaded' || it.kind === 'certificate_event' || it.kind === 'internal_ca_used') {
 		const d = it.kind === 'domain_removed' ? undefined : domains?.find((x) => x.name === it.subject);
 		if (d) subjectHref = domainPath(d.service, d.name);
 	}

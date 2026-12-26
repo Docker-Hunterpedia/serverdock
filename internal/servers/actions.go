@@ -410,7 +410,7 @@ func Register(r *actions.Registry, d Deps) {
 			}
 			// Its alerts would stand for a server that is nowhere listed.
 			if d.Resolve != nil {
-				for _, k := range []string{"server_offline", "server_instance_changed", "server_cert_expiring", "server_session_takeover", "server_old_cert_in_use", "server_certs_unchecked"} {
+				for _, k := range []string{"server_offline", "server_instance_changed", "server_cert_expiring", "server_session_takeover", "server_old_cert_in_use", "server_certs_unchecked", alerts.KindInternalCAConfirm} {
 					d.Resolve(k + ":" + strings.ToLower(got.Name))
 				}
 				d.Resolve(alerts.TunnelRevokedKey(got.Name))
@@ -445,6 +445,9 @@ func Register(r *actions.Registry, d Deps) {
 				return RevokeOut{}, err
 			}
 			out := RevokeOut{Name: name}
+			if d.Resolve != nil {
+				d.Resolve(alerts.KindInternalCAConfirm + ":" + strings.ToLower(name))
+			}
 			if d.Disconnect != nil {
 				out.Disconnected = d.Disconnect(name)
 			}

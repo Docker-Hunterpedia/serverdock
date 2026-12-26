@@ -27,7 +27,15 @@ type SiteCert struct {
 	SHA256    string
 	NotAfter  string
 	Requested string
+	Source    string // SiteOwn or SiteInternal
+	CAID      int64  // of an internal one
 }
+
+// Who signs a site certificate.
+const (
+	SiteOwn      = "own"
+	SiteInternal = "internal"
+)
 
 // siteOf matches a site_certificates row s to the domain d and the server its app is on now.
 const siteOf = `FROM site_certificates s JOIN domains d ON d.id = s.domain_id
@@ -43,8 +51,8 @@ func (s *Store) GetSiteCert(ctx context.Context, name string) (c SiteCert, ok bo
 	if err != nil {
 		return c, false, nil
 	}
-	err = s.DB.R.QueryRowContext(ctx, `SELECT s.state, coalesce(s.reason, ''), coalesce(s.chain_pem, ''), coalesce(s.sha256, ''), coalesce(s.not_after, ''), s.requested_at `+
-		siteOf+` AND d.name = ?`, key).Scan(&c.State, &c.Reason, &c.Chain, &c.SHA256, &c.NotAfter, &c.Requested)
+	err = s.DB.R.QueryRowContext(ctx, `SELECT s.state, coalesce(s.reason, ''), coalesce(s.chain_pem, ''), coalesce(s.sha256, ''), coalesce(s.not_after, ''), s.requested_at, s.source, coalesce(s.ca_id, 0) `+
+		siteOf+` AND d.name = ?`, key).Scan(&c.State, &c.Reason, &c.Chain, &c.SHA256, &c.NotAfter, &c.Requested, &c.Source, &c.CAID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, false, nil
 	}
@@ -80,9 +88,20 @@ func (s *Store) FailSiteCert(ctx context.Context, domainID int64, server, reason
 	})
 }
 
-// UseSiteCertTx records an installed certificate and makes the domain use it.
+// UseSiteCertTx records an installed certificate and makes the domain use it. d is the
+// domain as it was before its server was asked, outside any transaction: what an admin chose
+// meanwhile stands (ErrDomainChanged).
 func (s *Store) UseSiteCertTx(ctx context.Context, tx *sql.Tx, d Domain, server string, c *domains.SiteChain) error {
-	res, err := tx.ExecContext(ctx, `UPDATE site_certificates SET state = 'installed', reason = NULL, chain_pem = ?, sha256 = ?, not_after = ?, installed_at = ?
+	now, err := s.GetTx(ctx, tx, d.Name)
+	if errors.Is(err, ErrNotFound) {
+		return ErrDomainChanged
+	} else if err != nil {
+		return err
+	}
+	if now.ID != d.ID || now.ServiceID != d.ServiceID || now.CertSource != d.CertSource || now.CertificateID != d.CertificateID {
+		return ErrDomainChanged
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE site_certificates SET source = 'own', ca_id = NULL, state = 'installed', reason = NULL, chain_pem = ?, sha256 = ?, not_after = ?, installed_at = ?
 		WHERE domain_id = ? AND ifnull(server_name, '') = ? COLLATE NOCASE`, string(c.PEM), c.SHA256, fmtT(c.NotAfter), fmtT(s.Now()), d.ID, server)
 	if err != nil {
 		return err
@@ -140,7 +159,8 @@ func (s *Store) ShownUploads(ctx context.Context) (map[string]UploadSummary, err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name, s.chain_pem, s.sha256, s.not_after `+siteOf+siteInUse)
+	rows, err := s.DB.R.QueryContext(ctx, `SELECT d.name, s.chain_pem, s.sha256, s.not_after, s.source = 'internal',
+		ifnull((SELECT name FROM internal_ca c WHERE c.id = s.ca_id AND c.state <> 'active'), '') `+siteOf+siteInUse)
 	if err != nil {
 		return nil, err
 	}
@@ -148,7 +168,7 @@ func (s *Store) ShownUploads(ctx context.Context) (map[string]UploadSummary, err
 	for rows.Next() {
 		var u UploadSummary
 		var chain, na string
-		if err := rows.Scan(&u.Name, &chain, &u.SHA256, &na); err != nil {
+		if err := rows.Scan(&u.Name, &chain, &u.SHA256, &na, &u.Internal, &u.Replaced); err != nil {
 			return nil, err
 		}
 		u.NotAfter, u.Issuer, u.Site = parseT(na), domains.IssuerOf([]byte(chain)), true
@@ -200,7 +220,8 @@ func (s *Store) loseSiteCerts(ctx context.Context, ids []int64) error {
 	return s.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 		for _, id := range ids {
 			if _, err := tx.ExecContext(ctx, `UPDATE site_certificates SET state = 'failed', chain_pem = NULL, sha256 = NULL, not_after = NULL,
-				reason = 'the server does not hold this certificate. Install the same certificate again; if it is refused, make a new signing request' WHERE id = ?`, id); err != nil {
+				reason = CASE source WHEN 'internal' THEN 'the server does not hold this certificate: it has to be signed again'
+					ELSE 'the server does not hold this certificate. Install the same certificate again; if it is refused, make a new signing request' END WHERE id = ?`, id); err != nil {
 				return err
 			}
 		}

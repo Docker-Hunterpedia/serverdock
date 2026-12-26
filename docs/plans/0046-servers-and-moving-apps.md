@@ -189,6 +189,7 @@ CREATE INDEX site_certificates_ca ON site_certificates(ca_id) WHERE ca_id IS NOT
 | `internal_ca.get` (names, dates, the root to download) | read, admin | yes | no | no |
 | `internal_ca.create`, `internal_ca.replace`, `domains.use_internal_ca` | mutate, admin, Sensitive, session only | no | no | no |
 | `internal_ca.remove` | destructive, admin, typed name; refused while a name uses it | no | no | no |
+| `internal_ca.confirm_server` | mutate, admin, Sensitive, session only | no | no | no |
 | `certificates.renew_internal` | system only | no | no | no |
 
 ## 46-A. Move or copy an app
@@ -467,6 +468,7 @@ For names no public CA can certify, such as `wiki.corp.internal`.
   - purpose `serverAuth` only; path length 0, so it cannot make another CA.
 - **Refused as a zone:** a public suffix (`com`, `co.uk`), the panel's domain and everything above it. The reverse is refused too: `panel.set_domain` for a name inside a zone.
 - **Lifetimes:** root and issuer 5 years, a certificate 90 days, renewed at 30 days left by the existing daily run. A server that is away is tried each day, with an alert at 14 days. Another alert comes 90 days before the CA ends.
+- **After a new enrollment of a server** its rows of the internal CA stay, but nothing is signed by itself for a certificate installed before that enrollment: an administrator confirms once per server (`internal_ca.confirm_server`). A stolen enrollment token must yield no certificate without a person.
 - **`domains.use_internal_ca`** uses D's two ops. Private endings (`.internal`, `.home.arpa`, `.lan`, `.local`) are accepted only inside a zone and never enter `automate`. `domains.check` answers "private name: not checked from here".
 
 **What the page says, in these words:**

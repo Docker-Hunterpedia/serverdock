@@ -71,7 +71,9 @@
 // Block 3 merged: 557.9 KB measured, so 562.5 KB (the measured total plus at most 5 KB, ADR 0042 point 1).
 // Raised to 572.5 KB with 46-C and 46-F (2026-12-26; JS_TRACKS.connectedServers): measured 567.7 KB in all, 9.2 KB over
 // the build before them. The ceiling is that plus 4.8 KB (ADR 0042 point 1).
-export const BUDGET = 572_500;
+// Raised to 581 KB with 46-G (2026-12-26; JS_TRACKS.internalCA): measured 576.3 KB in all, 8.6 KB over the build before it.
+// The ceiling is that plus 4.7 KB (ADR 0042 point 1).
+export const BUDGET = 581_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -278,7 +280,10 @@ export const JS_TRACKS = {
 	mergedBlock3: 1_300,
 	// Plan 0046 C and F (the Docker page and housekeeping of a connected server, the own-authority certificate of a domain,
 	// what a restore or a move holds back): measured 567.7 KB in all, 9.2 KB more; lazy route chunks, first load 45.6 KB.
-	connectedServers: 9_300
+	connectedServers: 9_300,
+	// Plan 0046 G (the internal certificate authority's page and the confirmations on a domain and a server): measured
+	// 576.3 KB in all, 8.6 KB more; lazy route chunks, first load 45.6 KB.
+	internalCA: 8_600
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 

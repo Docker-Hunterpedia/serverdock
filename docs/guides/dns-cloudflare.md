@@ -50,6 +50,10 @@ On the domain's page, **Cloudflare proxy** has **Turn on Cloudflare's proxy** (w
 
 What your app then sees as the visitor's address is in [Visitor addresses](first-deploy.md#visitor-addresses-and-ipv6).
 
+## Private names
+
+A name such as `wiki.corp.internal` gets no DNS record at Cloudflare and no certificate from Let's Encrypt. It is served with [the internal CA](internal-ca.md).
+
 ## Wildcards
 
 Add `*.example.com` as a domain. It serves one level: `a.example.com`, not `a.b.example.com` and not `example.com`, which you add on its own. A name that has its own domain in ServerDock goes to that domain. A name that has its own DNS record goes where the record says.

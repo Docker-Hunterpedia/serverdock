@@ -141,7 +141,7 @@ func FuzzDomainName(f *testing.F) {
 			return
 		}
 		// Accepted: the ASCII form meets every rule on its own.
-		if msg := checkASCIIName(n.ASCII); msg != "" {
+		if msg := checkASCIIName(n.ASCII, false); msg != "" {
 			t.Fatalf("%q accepted as %q, which fails its own rules: %s", in, n.ASCII, msg)
 		}
 		if n.ASCII != strings.ToLower(n.ASCII) || strings.HasSuffix(n.ASCII, ".") || len(n.ASCII) > MaxNameLen {

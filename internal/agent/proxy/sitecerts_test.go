@@ -264,3 +264,29 @@ func TestSiteCertificateLeftovers(t *testing.T) {
 		t.Error("a waiting key of today was dropped:", err)
 	}
 }
+
+// Nothing removes the certificate of a removed domain: one that ended long ago goes by itself.
+func TestSiteCertificateLongExpiredIsRemoved(t *testing.T) {
+	data := t.TempDir()
+	s := openSites(t, data)
+	const host = "gone.example.com"
+	csr, err := s.Request(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Install(host, newSiteCA(t).sign(t, csr, nil)); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(data, "site-certs", siteHash(host)+".pem")
+	end := time.Now().Add(100 * time.Hour) // what sign gives
+	for _, c := range []struct {
+		after time.Duration
+		kept  bool
+	}{{89 * 24 * time.Hour, true}, {91 * 24 * time.Hour, false}} {
+		s.now = func() time.Time { return end.Add(c.after) }
+		s.sweep(false)
+		if _, err := os.Stat(file); (err == nil) != c.kept || s.Has(host) != c.kept {
+			t.Errorf("%v after its end: %v, served %v", c.after, err, s.Has(host))
+		}
+	}
+}

@@ -132,6 +132,10 @@ func TestRemoveTakesWhatIsItsAndKeepsHistory(t *testing.T) {
 	e.exec(`INSERT INTO site_certificates(domain_id, server_name, source, state, requested_at) VALUES (1, 'web-1', 'own', 'requested', 'x')`)
 	e.exec(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, server_name) VALUES (1, 1, 'deploy', '{}', 'succeeded', 'user', '1', 'x', 'web-1')`)
 
+	// The internal CA's confirmation goes; another server's stays, and so does the time of the
+	// last signing, which makes a new server of this name wait.
+	e.exec(`INSERT INTO meta(key, value) VALUES ('internal_ca_confirmed:web-1', 'x'), ('internal_ca_confirmed:other', 'x'), ('internal_ca_signed:web-1', 'x')`)
+
 	out, err := e.remove(e.fresh(), "WEB-1", "WEB-1")
 	if err != nil || out.Name != "web-1" || !slices.Equal(out.LostTunnels, []string{"sd-old (cf-1)"}) {
 		t.Fatalf("%+v %v", out, err)
@@ -147,10 +151,13 @@ func TestRemoveTakesWhatIsItsAndKeepsHistory(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM meta WHERE substr(key, 1, 11) = 'built_gone:'`); n != 1 {
 		t.Errorf("%d built_gone rows", n)
 	}
+	if n := e.count(`SELECT count(*) FROM meta WHERE key GLOB 'internal_ca_*:*'`); n != 2 || e.count(`SELECT count(*) FROM meta WHERE key = 'internal_ca_confirmed:web-1'`) != 0 {
+		t.Errorf("%d internal CA rows", n)
+	}
 	if !slices.Equal(e.forgotten, []string{"web-1"}) {
 		t.Errorf("forgotten: %v", e.forgotten)
 	}
-	for _, key := range []string{"server_offline:web-1", "tunnel_down:web-1", "tunnel_down:revoked:web-1", "dns_revoked_server:web-1", "dns01_refused:web-1", "dns01_refused:web-1:panel"} {
+	for _, key := range []string{"server_offline:web-1", "tunnel_down:web-1", "tunnel_down:revoked:web-1", "dns_revoked_server:web-1", "dns01_refused:web-1", "dns01_refused:web-1:panel", "internal_ca_confirm:web-1"} {
 		if !slices.Contains(e.resolved, key) {
 			t.Errorf("%s stands: %v", key, e.resolved)
 		}
@@ -193,6 +200,20 @@ func TestRemoveNeedsARevokedServerAndAPerson(t *testing.T) {
 		if _, err := e.remove(e.fresh(), "web-2", "web-2"); !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "revoke it first") {
 			t.Errorf("not revoked: %v", err)
 		}
+	}
+}
+
+func TestRevokeEndsTheInternalCAsConfirmation(t *testing.T) {
+	e := newRemoveEnv(t)
+	if _, err := e.fixture.reg.Add(ctx, "web-2", 0, false); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`INSERT INTO meta(key, value) VALUES ('internal_ca_confirmed:web-2', 'x')`)
+	if _, err := e.reg.Invoke(ctx, e.fresh(), "servers.revoke", []byte(`{"name":"WEB-2"}`), actions.Options{Confirm: "WEB-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if e.count(`SELECT count(*) FROM meta WHERE key = 'internal_ca_confirmed:web-2'`) != 0 || !slices.Contains(e.resolved, "internal_ca_confirm:web-2") {
+		t.Errorf("stands: %v", e.resolved)
 	}
 }
 

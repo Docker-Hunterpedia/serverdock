@@ -88,14 +88,16 @@ func TestChangesThatNameAHeldAppAnotherWay(t *testing.T) {
 	mustExec(t, c.st, `INSERT INTO domains(name, kind, service_id, created_at) VALUES ('a.example.com', 'app', ?, 'x')`, c.svc)
 	holdService(t, c.st, c.svc, "starting")
 	for action, in := range map[string]m{
-		"projects.clone":           {"from": "p", "to": "p2", "secrets": "copy"},
-		"services.create":          {"project": "p", "name": "more", "image_ref": "nginx:1"},
-		"environments.create":      {"project": "p", "name": "staging", "secrets": "names"},
-		"domains.remove":           {"name": "A.Example.com"},
-		"domains.retry":            {"name": "a.example.com"},
-		"domains.set_test_certs":   {"name": "a.example.com", "on": true},
-		"domains.use_automatic":    {"name": "a.example.com"},
-		"services.set_maintenance": {"service": "p/web", "on": true},
+		"projects.clone":            {"from": "p", "to": "p2", "secrets": "copy"},
+		"services.create":           {"project": "p", "name": "more", "image_ref": "nginx:1"},
+		"environments.create":       {"project": "p", "name": "staging", "secrets": "names"},
+		"domains.remove":            {"name": "A.Example.com"},
+		"domains.retry":             {"name": "a.example.com"},
+		"domains.set_test_certs":    {"name": "a.example.com", "on": true},
+		"domains.use_automatic":     {"name": "a.example.com"},
+		"certificates.site_request": {"name": "a.example.com"},
+		"certificates.site_install": {"name": "a.example.com", "chain_pem": "x"},
+		"services.set_maintenance":  {"service": "p/web", "on": true},
 	} {
 		_, err := c.invoke(adminActor(), action, in)
 		if err == nil || !strings.Contains(err.Error(), "adoption of shop") {

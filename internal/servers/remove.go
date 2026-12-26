@@ -105,6 +105,8 @@ func (r *Registry) Remove(ctx context.Context, name string) (Removed, error) {
 			`DELETE FROM tunnels WHERE server_name = ?1 AND state = 'lost'`,
 			// What only a sync with this server would ever have cleared.
 			`DELETE FROM meta WHERE CASE WHEN substr(key, 1, 11) = 'built_gone:' THEN json_extract(value, '$.server') END = ?1 COLLATE NOCASE`,
+			// Plan 0046 G: what an admin confirmed for the internal CA was this server.
+			`DELETE FROM meta WHERE key = 'internal_ca_confirmed:' || lower(?1)`,
 			`DELETE FROM servers WHERE name = ?1`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, out.Name); err != nil {

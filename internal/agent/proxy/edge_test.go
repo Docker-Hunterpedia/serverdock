@@ -2,14 +2,19 @@ package proxy
 
 import (
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/internalca"
 )
 
 // Plan 0031 step 5: the edge mode of a remote server.
@@ -36,6 +41,12 @@ func TestEdgeConfigGolden(t *testing.T) {
 		}
 	}
 	golden(t, "edge_nodomain.golden.json", edgeCfg(TLSPart{}))
+	// A certificate of this server: its name has a policy of its own and is never asked for.
+	golden(t, "edge_uploaded.golden.json", edgeCfg(TLSPart{
+		Domains:  []Domain{{Host: "own.example.com", Upstream: "10.200.0.2:8080"}, {Host: "app.example.com", Upstream: "10.200.0.2:8080"}},
+		Uploaded: []string{"own.example.com"},
+		ACME:     ACME{Email: "ops@example.com"},
+	}))
 }
 
 func TestEdgeConfigValidation(t *testing.T) {
@@ -228,6 +239,62 @@ func TestEdgeServesACertificateOfThisServer(t *testing.T) {
 	s.apply(t, Desired{TLS: part})
 	if served() != second {
 		t.Fatal("after a restart the certificate is not served")
+	}
+}
+
+// A private name (plan 0046 G) is served with the internal CA's certificate, and a device that has the
+// root accepts it; no authority is asked for it, and without a certificate nothing answers.
+func TestEdgeServesAPrivateNameOfTheInternalCA(t *testing.T) {
+	certs := openSites(t, t.TempDir())
+	const host, bare = "wiki.corp.internal", "nas.lan"
+	ca, err := internalca.New("home", []string{"corp.internal", "lan"}, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	csr, err := certs.Request(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := pem.Decode([]byte(csr))
+	req, err := x509.ParseCertificateRequest(b.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := internalca.Sign(ca.IssuerPEM, ca.IssuerKey, req.PublicKey, host, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := certs.Install(host, chain); err != nil {
+		t.Fatal(err)
+	}
+	s := edgeSite(t, TLSPart{})
+	part := s.domains(true, "app.example.com")
+	up := part.Domains[0].Upstream
+	part.Domains = append(part.Domains, Domain{Host: host, Upstream: up}, Domain{Host: bare, Block: true, Static: NotRunning()})
+	part.Uploaded = []string{host}
+	if prod, test, left := part.Automated(nil); slices.Contains(append(prod, test...), host) || slices.Contains(append(prod, test...), bare) || len(left) != 0 {
+		t.Fatalf("automated %v %v, left out %v", prod, test, left)
+	}
+	// A list that names a private name without its certificate is refused as a whole.
+	bad := part
+	bad.Uploaded = nil
+	if err := bad.Validate(); err == nil {
+		t.Fatal("a private name without a certificate was accepted")
+	}
+	s.apply(t, Desired{TLS: part})
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM([]byte(ca.RootPEM))
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: host, RootCAs: roots})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if resp, body := s.tlsDo(t, host, host, "/", nil); resp.StatusCode != 200 || body != "app:"+host {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: bare, InsecureSkipVerify: true}); err == nil {
+		conn.Close()
+		t.Error("a private name with no certificate shows one")
 	}
 }
 
