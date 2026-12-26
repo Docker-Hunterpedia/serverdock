@@ -1,11 +1,13 @@
 package deploy
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -76,9 +78,10 @@ type SyncConfig struct {
 	Slot func(ctx context.Context) (release func(), err error)
 	// CutStopWait replaces the wait before the second look after a cut-off copy (tests).
 	CutStopWait time.Duration
-	// RetryDelays are the waits between the attempts of a failed sync on connect (nil: 30 s,
-	// 2 min, 10 min, then stop).
+	// RetryDelays are the waits before the server is synced again while something there is
+	// left undone; the last one repeats (nil: 10 s, 30 s, 1 min, 5 min). Life ends the waits.
 	RetryDelays []time.Duration
+	Life        context.Context
 	// Raise and Resolve are the alert engine's (*alerts.Engine); nil sends none.
 	Raise   func(alerts.Alert)
 	Resolve func(key string)
@@ -126,6 +129,8 @@ type SyncStatus struct {
 	// MemBytes and CPUs are the host's totals from server_info (0: not known).
 	MemBytes int64
 	CPUs     int
+	// undone: the sync reached its end, but something it should have done failed. The first such.
+	undone string
 }
 
 // ServerSync runs and remembers the syncs. It keeps one small bundle and one status per server
@@ -139,6 +144,10 @@ type ServerSync struct {
 	renewal  map[string]RenewState // the last renewal attempt of each server (plan 0033)
 	renewing map[string]bool       // servers whose renewal exchange is running (plan 0033)
 	dns01    dns01Asks             // the questions to servers with DNS-01 names (plan 0041)
+	retries  map[string]*serverRetry
+	asks     uint64 // counts the requests for another sync
+	closed   bool   // Wait was called
+	running  sync.WaitGroup
 }
 
 // serverBundle is what a server keeps between syncs and jobs: its routes (route lock, state
@@ -147,6 +156,31 @@ type serverBundle struct {
 	name    string
 	routes  *Routes
 	allocMu sync.Mutex // the server's allocation lock, shared by its jobs
+
+	endedMu sync.Mutex
+	ended   map[int64]bool // services a job was settled for while a sync ran
+}
+
+// startNoting forgets what was noted: the sync that starts now reads after it.
+func (b *serverBundle) startNoting() {
+	b.endedMu.Lock()
+	defer b.endedMu.Unlock()
+	b.ended = nil
+}
+
+func (b *serverBundle) noteEnded(service int64) {
+	b.endedMu.Lock()
+	defer b.endedMu.Unlock()
+	if b.ended == nil {
+		b.ended = map[int64]bool{}
+	}
+	b.ended[service] = true
+}
+
+func (b *serverBundle) endedNow() map[int64]bool {
+	b.endedMu.Lock()
+	defer b.endedMu.Unlock()
+	return maps.Clone(b.ended)
 }
 
 // NewServerSync returns a ServerSync; it panics on a missing dependency (a wiring bug).
@@ -160,7 +194,10 @@ func NewServerSync(cfg SyncConfig) *ServerSync {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &ServerSync{cfg: cfg, bundles: map[string]*serverBundle{}, status: map[string]*SyncStatus{}}
+	if cfg.Life == nil {
+		cfg.Life = context.Background()
+	}
+	return &ServerSync{cfg: cfg, bundles: map[string]*serverBundle{}, status: map[string]*SyncStatus{}, retries: map[string]*serverRetry{}}
 }
 
 // Hooks are the hub's session hooks.
@@ -213,6 +250,7 @@ func (ss *ServerSync) Forget(name string) {
 	delete(ss.status, k)
 	delete(ss.renewal, k)
 	ss.mu.Unlock()
+	ss.dropRetry(k)
 	ss.dns01.stop(k)
 }
 
@@ -319,41 +357,23 @@ func (a serverApplier) GuardCall(ctx context.Context, op string, args, dst any) 
 
 // OnAttach is the hub's hook: the sync, on the session's hello goroutine.
 func (ss *ServerSync) OnAttach(ctx context.Context, s *hub.Session) {
-	delays := ss.cfg.RetryDelays
-	if delays == nil {
-		delays = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute}
-	}
-	for i := 0; ; i++ {
-		err := ss.Run(ctx, s)
-		if err == nil {
-			ss.syncAfterCutStop(ctx, s)
-		}
-		if err == nil || errors.Is(err, ErrSyncRunning) || ctx.Err() != nil {
-			return
-		}
-		ss.cfg.Log.Warn("a server's sync did not finish; it is tried again", "server", s.ID, "attempt", i+1, "err", agent.CleanText(err.Error(), 200))
-		if i >= len(delays) {
-			return // then the next connect, or "Check now", tries again
-		}
-		// Wait on the hello goroutine, holding no slot of the cap meanwhile.
-		slot := hub.SlotOf(ctx)
-		slot.Release()
-		t := time.NewTimer(delays[i])
-		select {
-		case <-t.C:
-		case <-ctx.Done():
-			t.Stop()
-			return
-		}
-		if slot.Acquire(ctx) != nil {
-			return
-		}
+	ss.dropRetry(s.ID) // this sync is the reconnect's: the waits start over
+	err := ss.Run(ctx, s)
+	switch {
+	case err == nil:
+		ss.syncAfterCutStop(ctx, s)
+	case !errors.Is(err, ErrSyncRunning) && ctx.Err() == nil:
+		ss.cfg.Log.Warn("a server's sync did not finish; it is tried again", "server", s.ID, "err", agent.CleanText(err.Error(), 200))
 	}
 }
 
 // OnDetach is the hub's hook when a session ended: last_seen_at, and one offline check five
 // minutes later.
 func (ss *ServerSync) OnDetach(s *hub.Session) {
+	// The next connect syncs. A newer session may be here already: its wait is its own.
+	if cur, ok := ss.cfg.Resolver.cfg.Hub.Get(s.ID); !ok || cur == s {
+		ss.dropRetry(s.ID)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := ss.cfg.Servers.Seen(ctx, s.ID); err != nil && !errors.Is(err, servers.ErrNotFound) {
@@ -404,6 +424,9 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 	defer cancel()
 	lease, err := ss.cfg.Resolver.ForSync(s)
 	if err != nil {
+		if !isClosedSession(s) { // the gate is held (a renewal, an upgrade): no sync has begun
+			ss.Unsettled(s.ID)
+		}
 		return err
 	}
 	defer lease.Release()
@@ -416,13 +439,29 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 			st.TooOld, st.Changed = prev.TooOld, prev.Changed
 		}
 	}
+	seen := ss.requests()
 	err = ss.sync(ctx, s, lease, st)
 	st.Synced = err == nil
 	if err != nil {
 		st.Err = agent.CleanText(err.Error(), 200)
 		s.SyncFailed(st.Err) // jobs waiting for this session's sync fail now, with the reason
 	}
+	if st.undone != "" && st.Reason == "" {
+		st.Reason = "still to be done, and tried again: " + st.undone
+	}
 	ss.setStatus(s.ID, st)
+	select {
+	case <-s.Closed(): // the next connect syncs
+	default:
+		switch {
+		case err != nil:
+			ss.Unsettled(s.ID) // the server cannot be asked: nothing is written, so it stays quick
+		case st.undone != "":
+			ss.stuck(s.ID)
+		default:
+			ss.inOrder(s.ID, seen)
+		}
+	}
 	if err == nil && ss.cfg.OnSynced != nil {
 		ss.cfg.OnSynced(s.ID)
 	}
@@ -508,6 +547,11 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	case nerr != nil && ctx.Err() == nil && lease.caller.gone():
 		return serr(name, ErrServerDisconnected)
 	case nerr != nil:
+		// A refusal stays one; anything else may pass when Docker answers again.
+		var oe *agent.OpError
+		if !errors.As(nerr, &oe) || oe.Code != agent.CodeConflict && oe.Code != agent.CodePolicy && oe.Code != agent.CodeRefusedUnowned && oe.Code != agent.CodeInvalid {
+			st.undone = "the app network"
+		}
 		st.Reason = "the app network cannot be used: " + agent.CleanText(nerr.Error(), 200)
 	case want == "":
 		rec, err := ss.cfg.Servers.RecordSubnet(ctx, name, res.Subnet)
@@ -519,6 +563,8 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 		}
 	}
 	// 3 to 5. Settle, apply that server's routes and confirm, finish.
+	bundle.startNoting()
+	rc.ended = bundle.endedNow
 	bundle.routes.ForgetApplied(ctx)
 	applied, err := rc.serverSync(ctx, false)
 	if err != nil {
@@ -526,6 +572,10 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	}
 	st.ReadAt = ss.cfg.Now()
 	st.Applied = applied
+	st.undone = cmp.Or(st.undone, rc.undone)
+	if !applied && !errors.Is(rc.applyErr, errRequestTooLarge) {
+		st.undone = cmp.Or(st.undone, "applying the app routes")
+	}
 	if !applied && st.Reason == "" {
 		why := "the routes could not be applied"
 		if errors.Is(rc.applyErr, errRequestTooLarge) {
@@ -538,6 +588,9 @@ func (ss *ServerSync) sync(ctx context.Context, s *hub.Session, lease *Lease, st
 	if applied && info.HasCap(agent.CapProxy) {
 		if err := bundle.routes.RefreshNoRetry(ctx); err != nil {
 			st.Reason = "the latest routes could not be applied: " + agent.CleanText(err.Error(), 200)
+			if !errors.Is(err, errRequestTooLarge) {
+				st.undone = cmp.Or(st.undone, "applying the latest routes")
+			}
 		}
 	}
 	// 6. The session is synced.

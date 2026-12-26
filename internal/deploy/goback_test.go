@@ -323,3 +323,30 @@ func TestTheNoteOfARefusedPushGoesToTheAppThatTakesOver(t *testing.T) {
 		t.Fatalf("after going back: the old app %s, the new one %s", is, was)
 	}
 }
+
+// A way back that fails at the switch says where the app stays.
+func TestGoBackThatFailsAtTheSwitchSaysWhereTheAppIs(t *testing.T) {
+	m := newMoveRig(t)
+	m.switched(t)
+	mustExec(t, m.st, `UPDATE servers SET cert_serial = '09'`)
+	out, err := m.back(adminActor(), `{"service":"p-2/web","accept":["server_away"]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.runner.trace = func(event string) {
+		if event == "commit:lock" {
+			mustExec(t, m.st, `CREATE TRIGGER no_commit BEFORE UPDATE OF committed_at ON deploys BEGIN SELECT RAISE(ABORT, 'no'); END`)
+		}
+	}
+	m.sched.OpenGate()
+	if state := m.wait(out.Job); state != jobs.StateFailed {
+		t.Fatal(state)
+	}
+	var why string
+	if err := m.st.R.QueryRow(`SELECT error FROM jobs WHERE id = ?`, out.Job).Scan(&why); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(why, "stays on the server it was moved to") {
+		t.Error(why)
+	}
+}

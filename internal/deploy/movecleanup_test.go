@@ -148,12 +148,12 @@ func TestFailedMoveWaitsForItsServer(t *testing.T) {
 		server string
 		want   int
 	}{{"other", 0}, {"web2", 1}, {"web2", 1}} { // one queued job at a time
-		if err := RetryMoveCleanup(ctx, m.st, away, c.server); err != nil || deletes() != c.want {
+		if _, err := RetryMoveCleanup(ctx, m.st, away, c.server); err != nil || deletes() != c.want {
 			t.Fatal(c.server, err, deletes())
 		}
 	}
 	mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE kind = 'service_delete'`)
-	if err := RetryMoveCleanup(ctx, m.st, away, "web2"); err != nil || deletes() != 2 {
+	if _, err := RetryMoveCleanup(ctx, m.st, away, "web2"); err != nil || deletes() != 2 {
 		t.Fatal("not tried again", err, deletes())
 	}
 	mustExec(t, m.st, `UPDATE jobs SET state = 'failed' WHERE kind = 'service_delete'`)
@@ -253,7 +253,7 @@ func TestFailedMoveOnAnotherMachineIsForgotten(t *testing.T) {
 	if err := jobs.CheckMoveCleanup(ctx, m.st.R, newID, move); !errors.Is(err, actions.ErrDenied) {
 		t.Fatal(err)
 	}
-	if err := RetryMoveCleanup(ctx, m.st, MoveCleaner{Scheduler: m.sched, LogRoot: logs}, "web2"); err != nil {
+	if _, err := RetryMoveCleanup(ctx, m.st, MoveCleaner{Scheduler: m.sched, LogRoot: logs}, "web2"); err != nil {
 		t.Fatal(err)
 	}
 	var left, deletes int
@@ -377,5 +377,38 @@ func TestFailedMoveCleanupDoesNotHoldUpAStop(t *testing.T) {
 	m.sched.OpenGate()
 	if state := m.wait(job); state != jobs.StateFailed {
 		t.Fatal(state)
+	}
+}
+
+// Two clean-ups that failed the same way hold the next one back for an hour; one does not.
+func TestCleanupHeldAfterTheSameFailureTwice(t *testing.T) {
+	m := newMoveRig(t)
+	now := time.Now()
+	add := func(state, why string, at time.Time) {
+		mustExec(t, m.st, `INSERT INTO jobs(kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, run_after, timeout_s, created_at, finished_at, error)
+			VALUES ('service_delete', 'service:999', ?, 'system', 's', '{}', 'x', '{}', 'x', 1, 'x', ?, ?)`, state, jobs.FormatTime(at), why)
+	}
+	held := func(at time.Time) bool {
+		h, err := cleanupHeld(context.Background(), m.st, 999, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	add("failed", "a", now)
+	if held(now) {
+		t.Fatal("held after one failure")
+	}
+	add("failed", "b", now)
+	if held(now) {
+		t.Fatal("held after two different failures")
+	}
+	add("failed", "b", now)
+	if !held(now) || held(now.Add(retrySlow+time.Minute)) {
+		t.Fatal("not held for an hour")
+	}
+	add("succeeded", "", now)
+	if held(now) {
+		t.Fatal("held after a success")
 	}
 }

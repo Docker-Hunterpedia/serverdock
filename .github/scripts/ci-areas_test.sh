@@ -155,7 +155,7 @@ base "red run: the required checks go by the green one" "$C1" $PR "$RED"
 base "red run into another branch" "$C1" $PR "7 $C2 failure feature|2 $C1 success main" topic BASE_KILL
 # The names it looks for are jobs of ci.yml, and the numbers are right.
 wf=$root/.github/workflows/ci.yml
-for j in integration integration-packages integration-db integration-adopt e2e-ui; do grep -qx "  $j:" "$wf" || bad "ci.yml has no job $j"; done
+for j in integration integration-packages integration-db integration-adopt integration-moves-kill integration-moves-servers e2e-ui; do grep -qx "  $j:" "$wf" || bad "ci.yml has no job $j"; done
 grep -qF 'shard: [1, 2, 3, 4, 5, 6]' "$wf" || bad "tested-base.sh counts six shards of e2e-ui"
 grep -q '^run-name: .*into {0}: {1}.*github.base_ref' "$wf" || bad "ci.yml's run-name does not say into which branch"
 

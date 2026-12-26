@@ -70,22 +70,43 @@ func removeLeft(ctx context.Context, del MoveDeleter, a leftApp) error {
 	return nil
 }
 
+// cleanupHeld is whether the last two delete jobs of the service failed with the same words,
+// the later one within retrySlow: another one now would only write the same audit rows. One
+// failure holds nothing back, so a clean-up that met a Docker that was away is tried at once.
+func cleanupHeld(ctx context.Context, db *store.Store, service int64, now time.Time) (bool, error) {
+	var n int
+	err := db.R.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT state, error, finished_at FROM jobs
+		WHERE lock_key = ? AND kind = ? ORDER BY id DESC LIMIT 2) WHERE state = 'failed'
+		HAVING count(*) = 2 AND count(DISTINCT COALESCE(error, '')) = 1 AND max(finished_at) > ?`,
+		jobs.LockKey(service), jobs.KindServiceDelete, jobs.FormatTime(now.Add(-retrySlow))).Scan(&n)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // RetryMoveCleanup queues what waits for server ("": this one), which has just been synced.
-// What was left on a machine that the name does not mean any more is forgotten first.
-func RetryMoveCleanup(ctx context.Context, db *store.Store, del MoveDeleter, server string) error {
+// What was left on a machine that the name does not mean any more is forgotten first. held
+// says that a clean-up waits, because it has been failing the same way (cleanupHeld).
+func RetryMoveCleanup(ctx context.Context, db *store.Store, del MoveDeleter, server string) (held bool, errs error) {
 	var logs string
 	if l, ok := del.(interface{ Logs() string }); ok {
 		logs = l.Logs()
 	}
-	errs := ForgetRevokedMoves(ctx, db, logs, time.Now())
+	errs = ForgetRevokedMoves(ctx, db, logs, time.Now())
 	all, err := leftApps(ctx, db, ` AND COALESCE(m.to_server, '') = ? COLLATE NOCASE AND NOT `+machineGone, server)
 	if err != nil {
-		return errors.Join(errs, err)
+		return false, errors.Join(errs, err)
 	}
 	for _, a := range all {
+		wait, err := cleanupHeld(ctx, db, a.service, time.Now())
+		if err != nil || wait {
+			held, errs = held || wait, errors.Join(errs, err)
+			continue
+		}
 		errs = errors.Join(errs, removeLeft(ctx, del, a))
 	}
-	return errs
+	return held, errs
 }
 
 // ForgetRevokedMoves removes ServerDock's rows of the apps that failed moves left on a server
