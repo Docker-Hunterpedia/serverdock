@@ -43,6 +43,15 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, domainstore.CAUnconfirmedKey); err != nil {
 			return err
 		}
+		// And a server it knows as enrolled may have been removed or replaced since: each one
+		// that ever got a certificate waits for its own confirmation too. An empty time of the
+		// last signing counts as before any enrollment (HeldServers).
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key GLOB 'internal_ca_confirmed:*'`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value = '' WHERE key GLOB 'internal_ca_signed:*'`); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', reason_code = 'restored',
 			reason = 'ServerDock was restored while this app was going back to ' || coalesce(from_server, 'this server') ||
 				'. The newer data may be there: check it before you start this one.' WHERE state = 'returning'`); err != nil {

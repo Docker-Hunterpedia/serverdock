@@ -18556,7 +18556,7 @@
             "type": "array"
           },
           "unconfirmed_servers": {
-            "description": "servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server",
+            "description": "servers that wait for a confirmation (enrolled again, or known from a restored state): nothing is signed for them until an admin confirms each with internal_ca.confirm_server",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -18671,7 +18671,7 @@
             "type": "array"
           },
           "unconfirmed_servers": {
-            "description": "servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server",
+            "description": "servers that wait for a confirmation (enrolled again, or known from a restored state): nothing is signed for them until an admin confirms each with internal_ca.confirm_server",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -77871,7 +77871,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Accept a server that was enrolled again for the internal CA: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Accept a server for the internal CA after it was enrolled again or ServerDock was restored: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied.",
         "tags": [
           "internal_ca"
         ],
