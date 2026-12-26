@@ -73,7 +73,9 @@
 // the build before them. The ceiling is that plus 4.8 KB (ADR 0042 point 1).
 // Raised to 581 KB with 46-G (2026-12-26; JS_TRACKS.internalCA): measured 576.3 KB in all, 8.6 KB over the build before it.
 // The ceiling is that plus 4.7 KB (ADR 0042 point 1).
-export const BUDGET = 581_000;
+// Raised to 603 KB in one step for the merge of blocks 3 and 4 (2026-12-26; what the trial merge of both uses, inside the
+// 620 KB of ADR 0042), so that the later merges need no new number. Measured with the move and copy pages: 594.6 KB.
+export const BUDGET = 603_000;
 
 // The JS baseline: main (eb1c317) before plan 0016 changed anything.
 export const JS_BASELINE = 178_418;
@@ -286,7 +288,10 @@ export const JS_TRACKS = {
 	internalCA: 8_600,
 	// Plan 0046 A (copying an app, domains that move along), merged: what the shared code of the pages takes for them,
 	// measured 576.8 KB in all, 0.4 KB over the allowance without it.
-	movesCopy: 500
+	movesCopy: 500,
+	// Plan 0046 F3 (the move and copy pages): measured 594.6 KB in all, 17.7 KB over the allowance without it; lazy route
+	// chunks, first load 45.7 KB.
+	moveScreens: 17_700
 };
 export const JS_ALLOWANCE = Object.values(JS_TRACKS).reduce((a, b) => a + b, 0);
 
