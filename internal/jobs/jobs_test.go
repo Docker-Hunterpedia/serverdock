@@ -1469,6 +1469,16 @@ func TestCancelOfAQueuedJobCallsTheDoneHook(t *testing.T) {
 		}
 		after()
 	}
+	// A queued deploy that a newer one supersedes ends the same way.
+	svc := e.service(t, "web")
+	older, err := s.EnqueueDeploy(ctx, deploy(svc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EnqueueDeploy(ctx, deploy(svc)); err != nil {
+		t.Fatal(err)
+	}
+	want = append(want, older.JobID)
 	mu.Lock()
 	defer mu.Unlock()
 	for _, id := range want {
