@@ -206,8 +206,8 @@ type run struct {
 	createSent   bool   // a create was sent: candidates may exist that no id is known of
 	cands        []*member
 	failedOne    *member // the container a failure is about, nil: none in particular
-	memoryNote   string
-	archNote     string // memoryWarning, for the check stage's detail
+	memoryNote   string  // memoryWarning, for the check stage's detail
+	archNote     string  // that the image runs here only through emulation, for the same detail
 	started      bool
 	failedDB     bool // a database write failed (logged once)
 	stopFirst    bool // the snapshot's strategy is stop_first (stopfirst.go)

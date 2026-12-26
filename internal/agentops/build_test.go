@@ -403,3 +403,50 @@ type removing struct {
 }
 
 func (r removing) Remove(context.Context) error { r.removed <- struct{}{}; return nil }
+
+// noImages is a Docker that takes whatever it is given and holds no image.
+type noImages struct{ build.LoadDocker }
+
+func (noImages) ImageInspect(context.Context, string) (dockerapi.ImageInfo, error) {
+	return dockerapi.ImageInfo{}, dockerapi.ErrNotFound
+}
+
+func (noImages) ImageLoad(_ context.Context, r io.Reader) (dockerapi.LoadedImage, error) {
+	_, err := io.Copy(io.Discard, r)
+	return dockerapi.LoadedImage{}, err
+}
+
+func (noImages) ImageUntag(context.Context, string) error { return nil }
+
+func (noImages) ImageStore(context.Context) (dockerapi.ImageStore, error) {
+	return dockerapi.ImageStore{Root: "/"}, nil
+}
+
+// The check of the archive on its way here can quote the builder's bytes: with a build
+// secret that cannot be blanked, its words are not kept either.
+func TestARefusedArchiveWithAnUnblankableSecretIsNotQuoted(t *testing.T) {
+	c := rawBuilder(t, func(a build.RemoteArgs, fw *agentops.FrameWriter) {
+		if a.Read != "" {
+			_, _ = fw.Write([]byte("fversion = 1\n"))
+			return
+		}
+		_, _ = fw.Write([]byte("anot an image archive"))
+		_, _ = fw.Write([]byte("ax"))
+	})
+	var refused error
+	req := buildRequest(func(ctx context.Context, r io.Reader) (string, error) {
+		_, refused = build.Load(ctx, noImages{}, r, build.LoadOptions{Ref: "serverdock.invalid/s7:b3",
+			Free: func(string) (uint64, uint64, error) { return 1 << 40, 1 << 40, nil }})
+		return "", refused
+	})
+	req.Config = &build.ConfigStep{Path: "serverdock.toml", Use: func(_ []byte, _ bool, q *build.Request) error {
+		q.BuildSecrets = []build.BuildSecret{{Name: "KEY", Value: "first\nSECONDLINEOFKEY"}}
+		return nil
+	}}
+	log := build.NewLogBuffer(nil)
+	_, err := c.RunBuild(context.Background(), req, log, nil)
+	var f *build.Failure
+	if !build.Refused(refused) || !log.Withheld() || !errors.As(err, &f) || f.Code != build.CodeLoad || !strings.Contains(f.Msg, "is not kept") {
+		t.Fatalf("%v %v %v", refused, log.Withheld(), err)
+	}
+}
