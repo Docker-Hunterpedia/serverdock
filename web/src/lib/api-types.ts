@@ -11153,6 +11153,8 @@ export interface components {
             moved?: string;
             /** @description to be shown before the confirmation */
             notes: string[];
+            /** @description give it to moves.go_back: it is refused with plan_changed when the plan is another one by then */
+            plan?: string;
             /** @description nothing blocks it */
             ready: boolean;
             /** @description the app that gets the traffic back */
@@ -11168,6 +11170,8 @@ export interface components {
         MovesGoBackInput: {
             /** @description the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now */
             accept?: string[];
+            /** @description the plan value of the moves.back_plan answer that was read */
+            plan?: string;
             /** @description <project>/<service>: the moved app, or the one it was moved from */
             service: string;
         };
@@ -11218,6 +11222,8 @@ export interface components {
             keep_name?: boolean;
             /** @description give up and go on as before after this many minutes of outage (1 to 360, default 30) */
             max_down_min?: number;
+            /** @description moves.move: the plan value of the moves.plan answer that was read */
+            plan?: string;
             /** @description the new project's name; one is chosen when absent */
             project?: string;
             /** @description the server to move to; "local" is this one */
@@ -11239,6 +11245,8 @@ export interface components {
             keep_name?: boolean;
             /** @description give up and go on as before after this many minutes of outage (1 to 360, default 30) */
             max_down_min?: number;
+            /** @description moves.move: the plan value of the moves.plan answer that was read */
+            plan?: string;
             /** @description the new project's name; one is chosen when absent */
             project?: string;
             /** @description the server to move to; "local" is this one */
@@ -11250,15 +11258,21 @@ export interface components {
             blocks: string[];
             /** @description this takes the last app of the project with it, so keep_name is possible */
             can_keep_name: boolean;
+            /** @description how many config files the new server will hold */
+            files: number;
             /** @description the server it runs on */
             from: string;
             /** @description how the new server gets the image */
             image: string;
             outage: string;
+            /** @description give it to moves.move: it is refused with plan_changed when the plan is another one by then */
+            plan: string;
             /** @description the project the app will be in */
             project: string;
             /** @description nothing blocks it */
             ready: boolean;
+            /** @description how many of them are secret */
+            secrets: number;
             service: string;
             /** @description what stays behind */
             stays: string[];
@@ -11267,6 +11281,8 @@ export interface components {
                 text: string;
             }[];
             to: string;
+            /** @description how many variables the new server will hold */
+            variables: number;
             /** @description the volumes whose contents are copied */
             volumes: string[];
         };
@@ -13422,6 +13438,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -13459,7 +13477,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -13987,6 +14005,8 @@ export interface components {
             memory_mb?: number;
             /** @description not_available for a service on another server: CPU and memory are not read from it yet */
             metrics?: string;
+            /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+            move_id?: number;
             /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
             move_left?: string;
             name: string;
@@ -14024,7 +14044,7 @@ export interface components {
             protected?: boolean;
             /** @description the host port the proxy serves; null when not exposed */
             public_port?: number | null;
-            /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+            /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
             refused_push?: {
                 /** @description when the newest such push arrived */
                 at: string;
@@ -14379,6 +14399,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -14416,7 +14438,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -14905,6 +14927,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -14942,7 +14966,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -15421,6 +15445,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -15458,7 +15484,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -15902,6 +15928,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -15939,7 +15967,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -16344,6 +16372,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -16381,7 +16411,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -16855,6 +16885,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -16892,7 +16924,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -17281,6 +17313,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -17318,7 +17352,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -17750,6 +17784,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -17787,7 +17823,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -18200,6 +18236,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -18237,7 +18275,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -18624,6 +18662,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -18661,7 +18701,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -19050,6 +19090,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -19087,7 +19129,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -19484,6 +19526,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -19521,7 +19565,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;
@@ -19951,6 +19995,8 @@ export interface components {
                 memory_mb?: number;
                 /** @description not_available for a service on another server: CPU and memory are not read from it yet */
                 metrics?: string;
+                /** @description set on a moved app, one left by a failed move, and one whose move a restore ended: the move's id in moves.list */
+                move_id?: number;
                 /** @description set on the new app of a move that failed: it starts nothing and is removed, at once or when its server is connected again */
                 move_left?: string;
                 name: string;
@@ -19988,7 +20034,7 @@ export interface components {
                 protected?: boolean;
                 /** @description the host port the proxy serves; null when not exposed */
                 public_port?: number | null;
-                /** @description a push that started nothing because a restore held the app or a move refused it, until a version goes live */
+                /** @description a push that started nothing because a restore held the app or a move refused it, until a deploy other than a redeploy or a rollback goes live */
                 refused_push?: {
                     /** @description when the newest such push arrived */
                     at: string;

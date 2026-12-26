@@ -43,6 +43,7 @@ type GoBackPlanOut struct {
 	Blocks  []string   `json:"blocks"`
 	Ticks   []MoveTick `json:"ticks" doc:"what moves.go_back needs in accept, by key"`
 	Notes   []string   `json:"notes" doc:"to be shown before the confirmation"`
+	Plan    string     `json:"plan,omitempty" doc:"give it to moves.go_back: it is refused with plan_changed when the plan is another one by then"`
 }
 
 // planBack is moves.back_plan.
@@ -61,22 +62,29 @@ func (d *svcDeps) planBack(ctx context.Context, _ actions.Call, in GoBackPlanIn)
 	if err != nil {
 		return out, err
 	}
-	server := serverShown(m.toServer)
-	out.Move, out.Service, out.Moved, out.From, out.To = m.id, m.fromRef, m.toRef, server, serverShown(m.fromServer)
+	var gate []string
 	if err := d.serverGate(ctx, m.from); err != nil {
 		if !errors.As(err, &blocked) {
 			return out, err
 		}
-		out.Blocks = append(out.Blocks, blocked.Msg)
+		gate = []string{blocked.Msg}
 	}
-	away := d.serverAway(ctx, m)
+	return d.backPlan(ctx, d.DB.R, m, d.serverAway(ctx, m), gate)
+}
+
+// backPlan is the plan of the way back that m is. moves.go_back makes it again in its own
+// transaction and compares the hash.
+func (d *svcDeps) backPlan(ctx context.Context, q moveQuerier, m backMove, away bool, blocks []string) (GoBackPlanOut, error) {
+	out := GoBackPlanOut{Blocks: append([]string{}, blocks...), Ticks: []MoveTick{}, Notes: []string{}}
+	server := serverShown(m.toServer)
+	out.Move, out.Service, out.Moved, out.From, out.To = m.id, m.fromRef, m.toRef, server, serverShown(m.fromServer)
 	if away {
 		out.Ticks = append(out.Ticks, MoveTick{tickServerAway, agent.CleanText(server, 64) + " cannot be asked to stop the app. It may still run there until that server is back."})
 	}
 	if m.namesStay != "" {
 		out.Ticks = append(out.Ticks, MoveTick{tickNamesStay, m.namesStay})
 	}
-	changed, err := d.backChanges(ctx, d.DB.R, m)
+	changed, err := d.backChanges(ctx, q, m)
 	if err != nil {
 		return out, err
 	}
@@ -87,7 +95,13 @@ func (d *svcDeps) planBack(ctx context.Context, _ actions.Call, in GoBackPlanIn)
 	if away {
 		out.Notes = append(out.Notes, agent.CleanText(server, 64)+" still holds the app's variables and files: change the secrets in them.")
 	}
+	var digest string
+	if err := q.QueryRowContext(ctx, `SELECT COALESCE(repo_digest, '') FROM deploys WHERE id = ?`, m.fromDeploy).Scan(&digest); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return out, err
+	}
 	out.Ready = len(out.Blocks) == 0
+	out.Plan = shortHash(m.id, out.Service, out.Moved, m.fromServer, m.toServer, digest,
+		m.fromPin.instance, m.fromPin.serial, m.toPin.instance, m.toPin.serial, out.Blocks, out.Ticks)
 	return out, nil
 }
 
@@ -148,10 +162,11 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 	}
 
 	var vars, files [2]map[string]string
-	var image, digest [2]string
+	var image, digest, closed [2]string
 	for i, id := range []int64{m.from, m.to} {
 		var env, file sql.NullInt64
-		if err := q.QueryRowContext(ctx, `SELECT env_version_id, file_version_id, image_ref FROM services WHERE id = ?`, id).Scan(&env, &file, &image[i]); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT env_version_id, file_version_id, image_ref, maintenance || ':' || COALESCE(maintenance_message, '') FROM services WHERE id = ?`, id).
+			Scan(&env, &file, &image[i], &closed[i]); err != nil {
 			return nil, err
 		}
 		vars[i], files[i] = map[string]string{}, map[string]string{}
@@ -201,6 +216,9 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 		what, table, key string
 		skip             []string
 	}{
+		{"scheduled jobs", "cron_jobs", "name", []string{"id", "enabled", "next_at", "created_at", "updated_at"}},
+		{"volumes", "(SELECT * FROM service_volumes WHERE kind = 'volume' AND detached_at IS NULL)", "name", []string{"id", "part", "created_at"}},
+		{"redirects", "path_redirects", "path", []string{"id", "created_at"}},
 		{"logins", "site_logins", "username", []string{"id", "created_at", "updated_at"}},
 		{"protection rules", "guard_rules", "name", []string{"id", "created_at", "updated_at"}},
 		{"protection settings", "app_guard", "", []string{"version", "created_at", "updated_at"}},
@@ -220,11 +238,56 @@ func (d *svcDeps) backChanges(ctx context.Context, q moveQuerier, m backMove) ([
 			out = append(out, "the "+t.what)
 		}
 	}
+	settings, err := changedSettings(ctx, q, m.from, m.to)
+	if err != nil {
+		return nil, err
+	}
+	if len(settings) > 0 {
+		out = append(out, "the settings: "+strings.Join(settings, ", "))
+	}
+	if closed[0] != closed[1] {
+		out = append(out, "the maintenance page")
+	}
 	if image[0] != image[1] {
 		out = append(out, "the image")
 	}
 	if digest[0] != "" && digest[1] != "" && digest[0] != digest[1] {
 		out = append(out, "the version that runs")
+	}
+	return out, nil
+}
+
+// copiedSettings are the columns of services that cloneService copies, as a person knows them.
+var copiedSettings = []struct{ column, name string }{
+	{"container_port", "port"}, {"health_kind", "health check"}, {"health_path", "health check path"}, {"health_timeout_s", "health check time"},
+	{"health_passes", "health check passes"}, {"strategy", "deploy strategy"}, {"drain_s", "drain time"}, {"stop_grace_s", "stop time"},
+	{"memory_mb", "memory limit"}, {"cpus_milli", "CPU limit"}, {"no_new_privileges", "privileges"}, {"command_json", "command"},
+	{"run_json", "run options"}, {"keep_versions", "kept versions"}, {"before_deploy_json", "command before a deploy"},
+	{"after_deploy_json", "command after a deploy"}, {"replicas", "replicas"}, {"processes_json", "processes"},
+	{"static_json", "static site"}, {"config_file_off", "config file"},
+}
+
+func changedSettings(ctx context.Context, q moveQuerier, a, b int64) ([]string, error) {
+	var cols []string
+	for _, c := range copiedSettings {
+		cols = append(cols, c.column)
+	}
+	var rows [2][]any
+	for i, id := range []int64{a, b} {
+		rows[i] = make([]any, len(cols))
+		into := make([]any, len(cols))
+		for j := range into {
+			into[j] = &rows[i][j]
+		}
+		if err := q.QueryRowContext(ctx, `SELECT `+strings.Join(cols, ", ")+` FROM services WHERE id = ?`, id).Scan(into...); err != nil {
+			return nil, err
+		}
+	}
+	var out []string
+	for j, c := range copiedSettings {
+		if fmt.Sprint(rows[0][j]) != fmt.Sprint(rows[1][j]) {
+			out = append(out, c.name)
+		}
 	}
 	return out, nil
 }

@@ -48,13 +48,15 @@ type RunnerConfig struct {
 	Policy   policy.Options
 
 	// Tunables (zero means the default; tests shorten them).
-	Now                  func() time.Time
-	HealthInterval       time.Duration // 1 s between health checks
-	OOMEventWait         time.Duration // how long a restart waits for its oom event: 3 s
-	StallTimeout         time.Duration // the pull's stall limit (0: the agent's 120 s)
-	PreSwitchBound       time.Duration // pull + check + start: 10 min
-	Watchdog             time.Duration // overrides jobs.timeout_s (tests only)
-	ServerWait           time.Duration // how long a move waits for its servers: DefaultSyncWait
+	Now            func() time.Time
+	HealthInterval time.Duration // 1 s between health checks
+	OOMEventWait   time.Duration // how long a restart waits for its oom event: 3 s
+	StallTimeout   time.Duration // the pull's stall limit (0: the agent's 120 s)
+	PreSwitchBound time.Duration // pull + check + start: 10 min
+	Watchdog       time.Duration // overrides jobs.timeout_s (tests only)
+	ServerWait     time.Duration // how long a move waits for its servers: DefaultSyncWait
+	// HoldNewTasks is Cron.HoldNew: a move holds before it waits for what runs. Nil: no hold.
+	HoldNewTasks         func(service int64) (release func())
 	CleanupBound         time.Duration // candidate removal and the end-of-deploy writes: 30 s
 	ShutdownCleanupBound time.Duration // the same at shutdown: 5 s
 

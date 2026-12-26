@@ -37,6 +37,7 @@ func (m *moveRig) switched(t *testing.T) (newID int64) {
 }
 
 func (m *moveRig) back(who actions.Actor, in string) (GoBackOut, error) {
+	in = m.planned("moves.back_plan", in)
 	res, err := m.reg.Invoke(context.Background(), who, "moves.go_back", []byte(in), actions.Options{Confirm: "p-2/web"})
 	if err != nil {
 		return GoBackOut{}, err
@@ -134,6 +135,7 @@ func TestGoBackAsksTheNewServerAgain(t *testing.T) {
 		{"ticked, it stops", `,"accept":["server_away"]`, false, jobs.StateSucceeded},
 		{"ticked, it does not", `,"accept":["server_away"]`, true, jobs.StateSucceeded},
 		{"not ticked, it does not", ``, true, jobs.StateFailed},
+		{"ticked, a command runs in it", `,"accept":["server_away"]`, false, jobs.StateSucceeded},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := newMoveRig(t)
@@ -154,6 +156,9 @@ func TestGoBackAsksTheNewServerAgain(t *testing.T) {
 					}
 					return nil
 				}
+			}
+			if strings.Contains(c.name, "command") { // ended, not waited for
+				mustExec(t, m.st, `INSERT INTO task_runs(service_id, kind, state, started_at, command_json) VALUES (?, 'run', 'running', 1, '["true"]')`, newID)
 			}
 			out, err := m.back(adminActor(), `{"service":"p-2/web"`+c.accept+`}`)
 			if err != nil {
@@ -191,6 +196,8 @@ func TestGoBackPlanNamesWhatDiffers(t *testing.T) {
 	RegisterEnvActions(m.reg, EnvDeps{DB: m.st, Box: testBox(t, 1)})
 	m.runner.cfg.Box = testBox(t, 1)
 	newID := m.switched(t)
+	// The old app's volume was restored once: it has a part, the new app's has none.
+	mustExec(t, m.st, `UPDATE service_volumes SET part = 'abcdefgh' WHERE service_id = ?`, m.old)
 	plan := func() GoBackPlanOut {
 		t.Helper()
 		res, err := m.invoke(adminActor(), "moves.back_plan", map[string]any{"service": "p-2/web"})
@@ -215,11 +222,16 @@ func TestGoBackPlanNamesWhatDiffers(t *testing.T) {
 	}
 	mustExec(t, m.st, `INSERT INTO site_logins(service_id, username, password_hash, created_at, updated_at) VALUES (?, 'guest', 'hash-of-it', 1, 1)`, newID)
 	mustExec(t, m.st, `UPDATE services SET image_ref = 'nginx:2' WHERE id = ?`, newID)
+	mustExec(t, m.st, `UPDATE services SET memory_mb = 256, command_json = '["x"]' WHERE id = ?`, newID)
+	mustExec(t, m.st, `UPDATE cron_jobs SET schedule = '0 2 * * *' WHERE service_id = ?`, newID)
+	mustExec(t, m.st, `INSERT INTO service_volumes(service_id, kind, name, target, created_at) VALUES (?, 'volume', 'more', '/more', 'x')`, newID)
+	mustExec(t, m.st, `INSERT INTO path_redirects(service_id, path, target, permanent, created_at) VALUES (?, '/old', '/new', 0, 1)`, newID)
 	out := plan()
 	if len(out.Ticks) != 1 || out.Ticks[0].Key != tickChanged {
 		t.Fatalf("%+v", out)
 	}
-	for _, want := range []string{"variables added: API_KEY", "config files added: /etc/app.conf", "logins added: guest", "the image"} {
+	for _, want := range []string{"variables added: API_KEY", "config files added: /etc/app.conf", "logins added: guest", "the image",
+		"the settings: memory limit, command", "scheduled jobs changed: nightly", "volumes added: more", "redirects added: /old"} {
 		if !strings.Contains(out.Ticks[0].Text, want) {
 			t.Error(want, "is not named:", out.Ticks[0].Text)
 		}

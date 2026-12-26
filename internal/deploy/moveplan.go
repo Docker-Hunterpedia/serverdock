@@ -39,6 +39,7 @@ type MoveIn struct {
 	Project string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
 	MaxMin  int      `json:"max_down_min,omitempty" doc:"give up and go on as before after this many minutes of outage (1 to 360, default 30)"`
 	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
+	Plan    string   `json:"plan,omitempty" doc:"moves.move: the plan value of the moves.plan answer that was read"`
 	// KeepName swaps the two projects' names in the commit (the last app of its project only).
 	KeepName bool `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
 }
@@ -58,6 +59,9 @@ func (in MoveIn) Validate() error {
 	}
 	if in.MaxMin < 0 || in.MaxMin > 360 {
 		return errors.New("max_down_min must be 1 to 360")
+	}
+	if len(in.Plan) > 64 {
+		return errors.New("plan is the value that moves.plan answered")
 	}
 	if len(in.Accept) > 8 {
 		return errors.New("too many ticks")
@@ -101,6 +105,10 @@ type MovePlanOut struct {
 	Image       string     `json:"image" doc:"how the new server gets the image"`
 	Outage      string     `json:"outage"`
 	Stays       []string   `json:"stays" doc:"what stays behind"`
+	Variables   int        `json:"variables" doc:"how many variables the new server will hold"`
+	Secrets     int        `json:"secrets" doc:"how many of them are secret"`
+	Files       int        `json:"files" doc:"how many config files the new server will hold"`
+	Plan        string     `json:"plan" doc:"give it to moves.move: it is refused with plan_changed when the plan is another one by then"`
 }
 
 // moveSubject is what a plan found, for moves.move.
@@ -153,7 +161,7 @@ type moveQuerier interface {
 // it that the database knows. own is the move that asks again from its own job (0: none).
 func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own int64) (MovePlanOut, moveSubject, error) {
 	out := MovePlanOut{Service: in.Service, Blocks: []string{}, Ticks: []MoveTick{}, Volumes: []string{}, Stays: []string{
-		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules"}}
+		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules", "the token for commit statuses"}}
 	var s moveSubject
 	block := func(format string, a ...any) { out.Blocks = append(out.Blocks, fmt.Sprintf(format, a...)) }
 	app, err := d.load(ctx, q, in.Service)
@@ -172,6 +180,12 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		return out, s, err
 	}
 	s.from, s.live = fromServer.String, live.Int64
+	switch saved, err := notDeployed(ctx, d, q, app); {
+	case err != nil:
+		return out, s, err
+	case saved:
+		block("the app has saved changes that are not deployed: deploy them first, or undo them")
+	}
 	out.From = serverShown(s.from)
 	if strings.EqualFold(s.from, s.to) {
 		block("the app already runs on %s", out.To)
@@ -320,7 +334,7 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	}
 	s.volumes = len(out.Volumes)
 	if s.volumes > 0 {
-		out.Outage = fmt.Sprintf("The app is down while its data goes from %s to %s. We don't know how long that takes. If it is not done after %d minutes, ServerDock gives up and starts the app on %s again, once %s is connected.",
+		out.Outage = fmt.Sprintf("The app is down while its data goes from %s to %s. We don't know how long that takes. If the copy is not done after %d minutes, ServerDock gives up and starts the app on %s again, once %s is connected.",
 			out.From, out.To, in.holdMin(), out.From, out.From)
 	} else {
 		out.Outage = "The old app runs until the new one is healthy."
@@ -329,6 +343,9 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	// new one, which is there.
 	if own != 0 {
 		return out, s, nil
+	}
+	if err := d.moveHolds(ctx, q, &out, s.app); err != nil {
+		return out, s, err
 	}
 	if err := d.moveSiblings(ctx, q, &out, s); err != nil {
 		return out, s, err
@@ -348,6 +365,34 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 	}
 	out.Ready = len(out.Blocks) == 0
 	return out, s, nil
+}
+
+// moveHolds counts what the new server will be given to hold. The old one keeps it all.
+func (d *svcDeps) moveHolds(ctx context.Context, q moveQuerier, out *MovePlanOut, app int64) error {
+	var env, file sql.NullInt64
+	if err := q.QueryRowContext(ctx, `SELECT env_version_id, file_version_id FROM services WHERE id = ?`, app).Scan(&env, &file); err != nil {
+		return err
+	}
+	if env.Valid {
+		_, doc, err := openEnvVersion(ctx, q, d.Box, app, env.Int64)
+		if err != nil {
+			return errEnvUnreadable()
+		}
+		out.Variables = len(doc.Vars)
+		for _, v := range doc.Vars {
+			if v.Secret {
+				out.Secrets++
+			}
+		}
+	}
+	if file.Valid {
+		_, list, err := openFileVersion(ctx, q, d.Box, app, file.Int64)
+		if err != nil {
+			return errFilesUnreadable()
+		}
+		out.Files = len(list)
+	}
+	return nil
 }
 
 // moveSiblings asks for a tick when variables name another app of the project: apps find each
@@ -418,8 +463,11 @@ func namesHost(value, app string) bool {
 // apps of the same project moved to before.
 func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanOut, s *moveSubject) error {
 	var earlier sql.NullString
+	// By the project's id: a name swap gives a name to another project.
+	// Also when that old app was deleted since: the row keeps its project.
 	err := q.QueryRowContext(ctx, `SELECT p.name FROM app_moves m JOIN services t ON t.id = m.to_service_id JOIN projects p ON p.id = t.project_id
-		WHERE m.state = 'switched' AND substr(m.from_ref, 1, instr(m.from_ref, '/') - 1) = ?1 AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.project, s.to).Scan(&earlier)
+		WHERE m.mode = 'move' AND m.state IN ('switched', 'done') AND json_extract(m.choices_json, '$.from_project') = ?1
+		AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.projectID, s.to).Scan(&earlier)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -454,6 +502,14 @@ func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out 
 		return nil
 	}
 	s.newProject = id
+	var environment bool
+	if err := q.QueryRowContext(ctx, `SELECT environment_of IS NOT NULL FROM projects WHERE id = ?`, id).Scan(&environment); err != nil {
+		return err
+	}
+	if environment {
+		out.Blocks = append(out.Blocks, name+" is an environment of another project: choose another name")
+		return nil
+	}
 	var taken bool
 	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services WHERE project_id = ? AND name = ?)`, id, s.name).Scan(&taken); err != nil {
 		return err
@@ -518,5 +574,6 @@ func (d *svcDeps) planMove(ctx context.Context, _ actions.Call, in MoveIn) (Move
 		return out, err
 	}
 	d.judgeServers(ctx, &out, s)
+	out.Plan = movePlanHash(out, s, in.KeepName)
 	return out, nil
 }

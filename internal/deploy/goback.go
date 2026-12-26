@@ -28,11 +28,15 @@ const CodeServerAway = "server_away"
 // GoBackIn names one of the two apps of a switched move.
 type GoBackIn struct {
 	Service string   `json:"service" doc:"<project>/<service>: the moved app, or the one it was moved from"`
+	Plan    string   `json:"plan,omitempty" doc:"the plan value of the moves.back_plan answer that was read"`
 	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that moves.back_plan asks for: server_away, go back although the new server cannot be asked to stop the app; changed, leave behind what was changed since the move; names_stay, the projects keep the names they have now"`
 }
 
 // Validate implements actions.Validator.
 func (in GoBackIn) Validate() error {
+	if len(in.Plan) > 64 {
+		return errors.New("plan is the value that moves.back_plan answered")
+	}
 	if len(in.Accept) > 3 {
 		return errors.New("too many ticks")
 	}
@@ -93,21 +97,26 @@ func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func()
 		if m.toServer == "" {
 			return release, nil
 		}
-		bounded, cancel := context.WithTimeout(ctx, awayStopWait)
+		var grace int
+		if err := r.cfg.DB.R.QueryRowContext(ctx, `SELECT stop_grace_s FROM services WHERE id = ?`, m.to).Scan(&grace); err != nil {
+			return release, err
+		}
+		bounded, cancel := context.WithTimeout(ctx, awayStopWait+time.Duration(grace)*time.Second)
 		undo = append(undo, cancel)
 		if samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin) == nil {
 			r.awaitServer(bounded, m.id, m.toServer)
 		}
-		if err := r.stopMoved(bounded, m, &undo); err != nil {
+		if err := r.stopMoved(bounded, m, true, &undo); err != nil {
 			r.cfg.Log.Warn("going back without stopping the moved app", "service", m.to, "err", err.Error())
 		}
 		return release, ctx.Err()
 	}
-	err = r.stopMoved(ctx, m, &undo)
-	if err != nil && m.toServer != "" {
+	err = r.stopMoved(ctx, m, false, &undo)
+	if err != nil && m.toServer != "" && !errors.As(err, &commandRuns{}) {
 		// The list then says that this server can be left alone on the next try.
-		if werr := r.cfg.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE app_moves SET reason_code = ? WHERE id = ? AND state = 'returning'`, CodeServerAway, m.id)
+		wctx := context.WithoutCancel(ctx)
+		if werr := r.cfg.DB.WriteTx(wctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(wctx, `UPDATE app_moves SET reason_code = ? WHERE id = ? AND state = 'returning'`, CodeServerAway, m.id)
 			return err
 		}); werr != nil {
 			err = errors.Join(err, werr)
@@ -121,8 +130,8 @@ func (r *Runner) returnTransfer(ctx context.Context, m openMove) (release func()
 // awayStopWait bounds the try to stop the moved app on a server the person gave up on.
 const awayStopWait = time.Minute
 
-// stopMoved stops the moved app where it is. What it takes is given back by undo.
-func (r *Runner) stopMoved(ctx context.Context, m openMove, undo *[]func()) error {
+// stopMoved stops the moved app where it is; endRunning ends its commands and does not wait. What it takes is given back by undo.
+func (r *Runner) stopMoved(ctx context.Context, m openMove, endRunning bool, undo *[]func()) error {
 	if err := samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin); err != nil {
 		return err
 	}
@@ -131,16 +140,16 @@ func (r *Runner) stopMoved(ctx context.Context, m openMove, undo *[]func()) erro
 	if dst.pickErr != nil {
 		return dst.pickErr
 	}
-	unlock, err := r.cfg.Locks.Lock(ctx, m.to)
+	unlock, err := r.cfg.Locks.LockAfter(ctx, m.from, m.to) // the job holds the old app's
 	if err != nil {
 		return err
 	}
 	*undo = append(*undo, unlock)
-	if err := dst.waitCommands(ctx, m.to); err != nil {
+	if err := samePin(ctx, r.cfg.DB.R, m.toServer, m.toPin); err != nil {
 		return err
 	}
-	if r.cfg.HoldTasks != nil {
-		*undo = append(*undo, r.cfg.HoldTasks(ctx, m.to))
+	if err := dst.holdForMove(ctx, m.to, endRunning, undo); err != nil {
+		return err
 	}
 	var live sql.NullInt64
 	var grace int
@@ -225,9 +234,17 @@ func judgeBack(ctx context.Context, q jobs.RowQuerier, service int64) (backMove,
 			m.fromRef + " and " + m.toRef + " each have a webhook: remove the one of " + m.fromRef + " first"},
 		{`SELECT EXISTS (SELECT 1 FROM image_hooks a, image_hooks b WHERE a.service_id = ? AND b.service_id = ?)`, []any{m.from, m.to},
 			m.fromRef + " and " + m.toRef + " each have an address for CI: remove the one of " + m.fromRef + " first"},
+		// The job would fail on each of these.
+		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ? AND state = 'found')`, []any{m.from},
+			"ServerDock found newer data of " + m.fromRef + " that its records do not know: choose which to use first"},
+		{`SELECT env_lost FROM services WHERE id = ?`, []any{m.from}, "the variables of " + m.fromRef + " were lost with the master key: save them again first"},
+		{`SELECT files_lost FROM services WHERE id = ?`, []any{m.from}, "the config files of " + m.fromRef + " were lost with the master key: save them again first"},
 		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key IN ('service:' || ?, 'service:' || ?) AND state IN ('queued', 'running'))`, []any{m.from, m.to}, "a job of one of the two apps is queued or running"},
 		// Domains do not change hands yet (plan 0046 A6): a name added since would be left without an app.
 		{`SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, []any{m.to}, "remove the domains of the moved app first: going back does not take them along yet"},
+		// Handed over, it would serve nothing on an enrolled server and stay taken.
+		{`SELECT ?2 <> '' AND ?3 = '' AND EXISTS (SELECT 1 FROM services WHERE id = ?1 AND public_port IS NOT NULL)`, []any{m.to, m.fromServer, m.toServer},
+			"remove the public port of the moved app first: an app on another server has none"},
 	} {
 		var yes bool
 		if err := q.QueryRowContext(ctx, c.query, c.args...).Scan(&yes); err != nil {
@@ -281,11 +298,8 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 	// Sent by the person, the tick is honoured also for a server that is connected: one that
 	// is taken over answers and does not stop the app.
 	ticked := slices.Contains(in.Accept, tickServerAway)
-	away := d.serverAway(ctx, m)
-	if away && !ticked {
-		return out, actions.ConflictCode(CodeServerAway, "%s cannot be asked to stop the app. It may still run there until that server is back: accept that to go back", agent.CleanText(m.toServer, 64))
-	}
-	away = away || ticked && m.toServer != ""
+	unreachable := d.serverAway(ctx, m)
+	away := unreachable || ticked && m.toServer != ""
 	var src sourceDeploy
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT id, number, snapshot_json, image_id, repo_digest FROM deploys WHERE id = ?`, m.fromDeploy).
 		Scan(&src.id, &src.number, &src.snapshot, &src.imageID, &src.repoDigest); err != nil {
@@ -297,6 +311,9 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 	}
 	snap.Move = m.id
 	snap.withoutCommands()
+	if err := savedAgain(ctx, d.DB.R, m.from, &snap); err != nil {
+		return out, err
+	}
 	if err := snap.Validate(); err != nil {
 		return out, actions.InvalidInput("%v", err)
 	}
@@ -315,8 +332,21 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		if again.id != m.id {
 			return actions.Conflict("the move changed while this was being queued; try again")
 		}
-		if again.namesStay != "" && !slices.Contains(in.Accept, tickNamesStay) {
-			return actions.ConflictCode(tickNamesStay, "tick %q first: %s", tickNamesStay, again.namesStay)
+		planned, err := d.backPlan(ctx, tx, again, unreachable, nil)
+		if err != nil {
+			return err
+		}
+		if in.Plan != planned.Plan {
+			return errPlanChanged()
+		}
+		for _, t := range planned.Ticks {
+			if slices.Contains(in.Accept, t.Key) {
+				continue
+			}
+			if t.Key == tickServerAway {
+				return actions.ConflictCode(CodeServerAway, "%s cannot be asked to stop the app. It may still run there until that server is back: accept that to go back", agent.CleanText(m.toServer, 64))
+			}
+			return actions.ConflictCode(t.Key, "tick %q first: %s", t.Key, t.Text)
 		}
 		// What the job acts on: what was asked for, not what would be needed by now.
 		back := []string{}
@@ -329,13 +359,6 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		stored, err := json.Marshal(back)
 		if err != nil {
 			return err
-		}
-		changed, err := d.backChanges(ctx, tx, again)
-		if err != nil {
-			return err
-		}
-		if len(changed) > 0 && !slices.Contains(in.Accept, tickChanged) {
-			return actions.ConflictCode(tickChanged, "tick %q first: %s", tickChanged, changedText(changed))
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'returning', step = '', reason_code = NULL, reason = NULL, choices_json = json_set(choices_json, '$.back', json(?))
 			WHERE id = ? AND state = 'switched'`, string(stored), m.id); err != nil {
@@ -359,6 +382,38 @@ func (d *svcDeps) goBack(ctx context.Context, c actions.Call, in GoBackIn) (GoBa
 		return GoBackOut{}, err
 	}
 	queue.Notify()
+	d.recordMove(ctx, out.Job)
 	out.Notice = fmt.Sprintf("What was changed on %s since %s stays there and is not in the old app.", serverShown(m.toServer), m.upAt)
 	return out, nil
+}
+
+// savedAgain points the old version at the app's present variables and config files where the
+// ones it ran with are gone: they were lost with the master key and have been saved again.
+func savedAgain(ctx context.Context, q jobs.RowQuerier, service int64, snap *Snapshot) error {
+	for _, v := range []struct {
+		table, column string
+		number        *int
+		id            *int64
+	}{
+		{"service_env_versions", "env_version_id", &snap.EnvVersion, &snap.EnvVersionID},
+		{"service_file_versions", "file_version_id", &snap.FileVersion, &snap.FileVersionID},
+	} {
+		if *v.id == 0 {
+			continue
+		}
+		var there bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM `+v.table+` WHERE id = ? AND service_id = ?)`, *v.id, service).Scan(&there); err != nil {
+			return err
+		}
+		if there {
+			continue
+		}
+		var number, id sql.NullInt64
+		err := q.QueryRowContext(ctx, `SELECT v.version, v.id FROM services s JOIN `+v.table+` v ON v.id = s.`+v.column+` WHERE s.id = ?`, service).Scan(&number, &id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		*v.number, *v.id = int(number.Int64), id.Int64
+	}
+	return nil
 }

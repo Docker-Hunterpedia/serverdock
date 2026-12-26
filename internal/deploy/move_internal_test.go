@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"slices"
@@ -54,7 +55,34 @@ func newMoveRig(t *testing.T) *moveRig {
 	mustExec(t, g.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, m.live, m.old)
 	mustExec(t, g.st, `INSERT INTO cron_jobs(service_id, name, schedule, timezone, command_json, timeout_s, enabled, next_at, created_at, updated_at)
 		VALUES (?, 'nightly', '0 1 * * *', 'UTC', '["true"]', 60, 1, 5, 1, 1)`, m.old)
+	m.deployed(t)
 	return m
+}
+
+// deployed makes the old app's live version the one its saved settings give.
+func (m *moveRig) deployed(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: m.st}}
+	r, err := d.loadID(ctx, m.old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := loadFrozen(ctx, m.st.R, m.old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := d.snapshotOf(r, r.imageRef, f)
+	raw, err := snap.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A snapshot cannot be changed: the row is written again.
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = NULL WHERE id = ?`, m.old)
+	mustExec(t, m.st, `DELETE FROM deploys WHERE id = ?`, m.live)
+	mustExec(t, m.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, repo_digest, image_id, actor_kind, actor_id, created_at)
+		VALUES (?, ?, 1, 'deploy', ?, 'succeeded', ?, ?, 'user', '1', 'x')`, m.live, m.old, string(raw), moveDigest, "sha256:"+strings.Repeat("d", 64))
+	mustExec(t, m.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, m.live, m.old)
 }
 
 func (m *moveRig) plan(t *testing.T) MovePlanOut {
@@ -67,8 +95,38 @@ func (m *moveRig) plan(t *testing.T) MovePlanOut {
 }
 
 // move is moves.move as an admin with a fresh code and the typed name.
+// planned adds to in the plan value that reading the plan now would give.
+func (m *moveRig) planned(plan, in string) string {
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(in), &fields); err != nil {
+		m.t.Fatal(err)
+	}
+	ask := map[string]any{"service": fields["service"]}
+	if plan == "moves.plan" {
+		ask = fields
+	}
+	raw, err := json.Marshal(ask)
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	res, err := m.reg.Invoke(context.Background(), adminActor(), plan, raw, actions.Options{})
+	if err != nil {
+		return in // the action refuses it with its own words
+	}
+	switch out := res.Out.(type) {
+	case MovePlanOut:
+		fields["plan"] = out.Plan
+	case GoBackPlanOut:
+		fields["plan"] = out.Plan
+	}
+	if raw, err = json.Marshal(fields); err != nil {
+		m.t.Fatal(err)
+	}
+	return string(raw)
+}
+
 func (m *moveRig) move() (any, error) {
-	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(`{"service":"p/web","server":"web2"}`), actions.Options{Confirm: "p/web"})
+	res, err := m.reg.Invoke(context.Background(), adminActor(), "moves.move", []byte(m.planned("moves.plan", `{"service":"p/web","server":"web2"}`)), actions.Options{Confirm: "p/web"})
 	return res.Out, err
 }
 
@@ -353,17 +411,8 @@ func TestPullResultTooLongToBeAReference(t *testing.T) {
 func TestMovePlanByThePinnedDigest(t *testing.T) {
 	m := newMoveRig(t)
 	pin := "nginx@sha256:" + strings.Repeat("c", 64)
-	mustExec(t, m.st, `DELETE FROM deploys`)
-	snap := baseSnap()
-	withData("")(&snap)
-	snap.ImageRef = pin
-	raw, err := snap.Marshal()
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustExec(t, m.st, `INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, repo_digest, image_id, actor_kind, actor_id, created_at)
-		VALUES (?, ?, 1, 'deploy', ?, 'succeeded', ?, ?, 'user', '1', 'x')`, m.live, m.old, string(raw), moveDigest, "sha256:"+strings.Repeat("d", 64))
-	mustExec(t, m.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, m.live, m.old)
+	mustExec(t, m.st, `UPDATE services SET image_ref = ? WHERE id = ?`, pin, m.old)
+	m.deployed(t)
 	out := m.plan(t)
 	if !out.Ready || len(out.Ticks) != 0 || !strings.Contains(out.Image, strings.Repeat("c", 64)) {
 		t.Fatalf("%+v", out)
