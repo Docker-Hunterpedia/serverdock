@@ -453,6 +453,26 @@ test.describe('Settings > Builds', () => {
 		await expectNoAxeViolations(page, 'server page, a builder');
 	});
 
+	test('a second try keeps what was changed and not saved', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await signIn(page, server, admin);
+		server.sql(`INSERT INTO servers (name, state, cert_serial, cert_sha256, created_at, updated_at, info_json)
+			VALUES ('box', 'enrolled', '1', 'x', '2026-11-20T14:00:00Z', '2026-11-20T14:00:00Z', '{"arch":"arm64","caps":["build/1"]}')`);
+		let asked = 0;
+		await page.route('**/api/v1/actions/github.status', (r) => (asked++ ? r.continue() : r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { code: 'internal', message: 'GitHub could not be asked' } }) })));
+		await page.goto(`${server.baseURL}/settings/builds`);
+		const pick = page.getByLabel('Builder for arm64');
+		await expect(page.getByTestId('builds-load-error')).toBeVisible();
+		await expect(page.getByLabel('Memory (MB)')).toHaveValue('1024');
+		await page.getByLabel('Memory (MB)').fill('2048');
+		await pick.selectOption('box');
+		await page.getByRole('button', { name: 'Try again' }).click();
+		await expect(page.getByTestId('builds-load-error')).toHaveCount(0);
+		await expect(page.getByLabel('Memory (MB)')).toHaveValue('2048');
+		await expect(pick).toHaveValue('box');
+		await expect(page.getByLabel('CPU (CPUs)')).toHaveValue('1');
+	});
+
 	test('git tokens: empty state, add, replace without showing it, delete; the token is never shown', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/builds`);

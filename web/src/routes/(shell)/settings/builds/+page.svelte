@@ -79,11 +79,13 @@
 	let lerrors: Record<string, string> = $state({});
 	let lbusy = $state(false);
 
-	function fill(s: BuildSettings) {
-		mem = String(s.memory_mb);
-		cpu = cpusText(s.cpus_milli);
-		cache = String(s.cache_mb);
-		timeout = String(s.timeout_s);
+	/** After a load, was is what the fields were last filled from: what somebody changed since is kept. */
+	function fill(s: BuildSettings, was?: BuildSettings) {
+		const next = (now: string, old: string | undefined, to: string) => (old === undefined || now === old ? to : now);
+		mem = next(mem, was && String(was.memory_mb), String(s.memory_mb));
+		cpu = next(cpu, was && cpusText(was.cpus_milli), cpusText(s.cpus_milli));
+		cache = next(cache, was && String(was.cache_mb), String(s.cache_mb));
+		timeout = next(timeout, was && String(was.timeout_s), String(s.timeout_s));
 	}
 	async function loadLimits(c: AbortController) {
 		try {
@@ -91,9 +93,10 @@
 			if (c !== ctrl) return;
 			fillBuilders(out);
 			image = out.image;
+			const was = limits;
 			limits = out.settings;
 			limitsError = null;
-			fill(out.settings);
+			fill(out.settings, was);
 		} catch (e) {
 			if (c !== ctrl) return;
 			const msg = await loadErrorMessage(e);
@@ -151,9 +154,11 @@
 	let bbusy = $state(false);
 	let refused: Arch | undefined = $state();
 
-	function fillBuilders(out: BuildsOut) {
-		saved = { amd64: out.server_amd64, arm64: out.server_arm64 };
-		chosen = { ...saved };
+	/** A choice that was not saved stays; sent are those a save has just answered for. */
+	function fillBuilders(out: BuildsOut, sent: Arch[] = []) {
+		const next = { amd64: out.server_amd64, arm64: out.server_arm64 };
+		for (const a of ARCHS) if (sent.includes(a) || chosen[a] === saved[a]) chosen[a] = next[a];
+		saved = next;
 	}
 	async function loadServers(c: AbortController) {
 		try {
@@ -189,7 +194,7 @@
 			const changed = ARCHS.filter((a) => chosen[a] !== saved[a]);
 			const out = await runAction<BuildsOut>('builds.set_builders', Object.fromEntries(changed.map((a) => [`server_${a}`, chosen[a]])));
 			refused = undefined;
-			fillBuilders(out);
+			fillBuilders(out, changed);
 			await say('Saved. The choice applies from the next build.');
 		} catch (err) {
 			await fail(err, 'Not saved: ');
