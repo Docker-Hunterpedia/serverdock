@@ -8,6 +8,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 )
 
 // The servers actions (plan 0028 D7): servers.list, servers.add (Sensitive,
@@ -45,6 +46,8 @@ type Deps struct {
 	// unknown name, ErrSyncOffline when the server has no live session and ErrSyncRunning when
 	// a sync of it is running. Nil means servers.sync answers that remote servers are off.
 	Sync func(ctx context.Context, name string) (SyncResult, error)
+	// Resolve closes an alert by its key.
+	Resolve func(key string)
 	// Forget drops the in-memory state kept for a server (its bundle, status and gate) when it is
 	// revoked. Nil: nothing to drop.
 	Forget func(name string)
@@ -286,6 +289,13 @@ type RevokeIn struct {
 // Validate implements actions.Validator.
 func (in RevokeIn) Validate() error { return NameIn{Name: in.Name}.Validate() }
 
+// RemoveOut is the output of servers.remove.
+type RemoveOut struct {
+	Name string `json:"name"`
+	// LostTunnels were on record as lost; they may still exist at Cloudflare.
+	LostTunnels []string `json:"lost_tunnels,omitempty" doc:"tunnels whose secret was lost, removed with the row: name and id. They may still exist at Cloudflare"`
+}
+
 // Register adds the servers actions.
 func Register(r *actions.Registry, d Deps) {
 	registerUpgrade(r, d)
@@ -376,6 +386,41 @@ func Register(r *actions.Registry, d Deps) {
 				// A check that failed is an answer, not a server fault (R-8): the reason is cleaned and bounded.
 				return SyncOut{Name: row.Name, Reason: agent.CleanText(err.Error(), 200)}, nil
 			}
+		},
+	})
+	actions.Register(r, actions.Def[NameIn, RemoveOut]{
+		Name: "servers.remove", Summary: "Remove a revoked server from the list. Refused while a project, a DNS record, a tunnel, preview settings, an open move or the default builder setting points to it. Its keys, containers and volumes stay on that server: nothing is sent there. History keeps the name.",
+		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true,
+		Target: func(in NameIn) string { return in.Name },
+		Execute: func(ctx context.Context, _ actions.Call, in NameIn) (RemoveOut, error) {
+			got, err := d.Registry.Remove(ctx, in.Name)
+			var used *InUseError
+			switch {
+			case errors.Is(err, ErrNotFound):
+				return RemoveOut{}, actions.NotFound("no server named %q", in.Name)
+			case errors.Is(err, ErrNotRevoked):
+				return RemoveOut{}, actions.Conflict("%s is not revoked: revoke it first", in.Name)
+			case errors.As(err, &used):
+				return RemoveOut{}, actions.Conflict("%s", used.Error())
+			case err != nil:
+				return RemoveOut{}, err
+			}
+			if d.Forget != nil {
+				d.Forget(got.Name)
+			}
+			// Its alerts would stand for a server that is nowhere listed.
+			if d.Resolve != nil {
+				for _, k := range []string{"server_offline", "server_instance_changed", "server_cert_expiring", "server_session_takeover", "server_old_cert_in_use", "server_certs_unchecked"} {
+					d.Resolve(k + ":" + strings.ToLower(got.Name))
+				}
+				d.Resolve(alerts.TunnelRevokedKey(got.Name))
+				d.Resolve(alerts.TunnelDownKey(got.Name))
+				d.Resolve(alerts.KindDNSRevokedServer + ":" + got.Name) // the name as stored
+				for _, why := range []string{"", ":panel"} {
+					d.Resolve(alerts.DNS01Refused(got.Name, why, "").Key)
+				}
+			}
+			return RemoveOut(got), nil
 		},
 	})
 	actions.Register(r, actions.Def[RevokeIn, RevokeOut]{

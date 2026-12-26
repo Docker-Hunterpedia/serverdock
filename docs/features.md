@@ -221,7 +221,7 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | DB major-version upgrade (guided, old volume kept; **built, plan 0042**; [guide](guides/database-upgrades.md)); optional PgBouncer (**built, plan 0042**; [guide](guides/databases.md#connection-pooler-for-postgres)) | P2 | pg_upgrade |
 | Backup targets: local disk, SFTP (**built, plan 0042**; [guide](guides/volume-backups.md)) | P2 | Dokploy #416 |
 | Build for the target server's CPU architecture; templates tested on arm64 | P2 | Hetzner CAX, Oracle free tier |
-| Master key re-key; agent cert renewal/revocation; server decommission | P2 | security |
+| Master key re-key; agent cert renewal/revocation; server decommission | P2 | security. **Server decommission built (plan 0047 F2):** a revoked server can be removed from the list on its page, after a check that nothing still points to it; [guide](guides/add-a-server.md). Nothing is sent to the machine |
 | Bring-your-own TLS certificate (uploaded chain + key, e.g. a Cloudflare Origin CA certificate for "Full (strict)"). **Stored certificates (plan 0027, [ADR 0026](decisions/0026-stored-certificates.md)):** upload once under Settings › Certificates, then any domain whose names (a wildcard covers one label) the certificate covers can choose it; Replace switches every domain at once, Delete is refused while in use, one expiry alert per certificate | **P1** | Dokploy; pulled forward into M4a by the maintainer 2026-12-01 ([plan 0006](plans/0006-m4a-domains-https.md)); stored certificates 2026-12-11 ([plan 0027](plans/0027-settings-home-and-certificates.md)) |
 | Internal CA for private names | P2 | companies |
 | Per-project alert routing (**built, plan 0038**); per service | P2 | Dokploy #572 |
