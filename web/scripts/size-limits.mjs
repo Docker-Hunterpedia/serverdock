@@ -83,7 +83,7 @@
 // 548.5 KB: the 547.1 KB measured after the reviews' last lines (the update dialog, the terminal's questions) plus 1 KB,
 // up to the next 500 bytes,
 // under 620 KB for everything loaded in normal use: the ceiling chosen then. The maintainer's approval of 2026-12-23 is for
-// raising the size limits.
+// raising the size limits and names no number.
 // Blocks 3 and 4 in one build (2026-12-26): measured 589.4 KB in all, first load 45.8 KB, the terminal chunk 82.5 KB
 // apart, CSS 34.9 KB. The ceiling is the measured total plus 4.6 KB (ADR 0042 point 1).
 // With 46-G and the later tips of both blocks in one build: measured 599.1 KB, CSS 35.2 KB; the ceiling is that plus 3.9 KB.

@@ -81,6 +81,10 @@ func text(kind string) (sentence, lead string, ok bool) {
 		return "Adopting an app needs attention", "", true
 	case alerts.KindDatabaseAccessClosed:
 		return "Outside access to a database was closed", "", true
+	case alerts.KindInternalCAEnding:
+		return "An internal certificate authority ends soon", "", true
+	case alerts.KindInternalCAConfirm:
+		return "The internal certificate authority waits for an administrator", "", true
 	}
 	return "", "", false
 }
