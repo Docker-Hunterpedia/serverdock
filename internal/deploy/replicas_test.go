@@ -800,6 +800,13 @@ func TestTheProcessorCheckLetsWhatRunsGoOnRunning(t *testing.T) {
 			t.Errorf("%s on %s", image, server)
 		}
 	}
+	// A 32-bit image that never ran here: the 64-bit processor runs it itself.
+	narrow := map[string]string{"amd64": "386", "arm64": "arm"}[runtime.GOARCH]
+	mustExec(t, g.st, `UPDATE deploys SET image_id = 'sha256:old' WHERE service_id = ?`, g.svc)
+	g.ops.archs = map[string]string{testImageID: narrow, "sha256:old": runtime.GOARCH}
+	if r := deploy(); r.code != "" {
+		t.Fatalf("%s on %s: %+v %q", narrow, runtime.GOARCH, r, detail())
+	}
 	// The live version's image is for this processor too.
 	g.ops.arch = "mips64"
 	mustExec(t, g.st, `UPDATE deploys SET image_id = 'sha256:old' WHERE id = (SELECT active_deploy_id FROM services WHERE id = ?)`, g.svc)

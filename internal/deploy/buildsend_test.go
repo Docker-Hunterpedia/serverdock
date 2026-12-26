@@ -1462,3 +1462,19 @@ func TestSendingWaitsLessThanABuildersWriteLimit(t *testing.T) {
 		t.Fatalf("%s, the write limit is %s", longest, agent.DataWriteTimeout)
 	}
 }
+
+// An agent that is too old stays too old: the sending is given up at once, with the advice.
+func TestSendingDoesNotWaitForWhatWaitingCannotCure(t *testing.T) {
+	b := newBuildRig(t)
+	b.e.Servers, b.e.targetWait, b.e.targetEvery = tooOld{}, 200*time.Millisecond, time.Millisecond
+	name := "serverdock.invalid/s1:b1"
+	log := build.NewLogBuffer(nil)
+	_, err := b.e.sendSink(RemoteServer("box"), name, log)(context.Background(), bytes.NewReader(sendArchive(name, name, "", layerTar(10))))
+	var f *build.Failure
+	if !errors.As(err, &f) || f.Code != build.CodeTransfer || !strings.Contains(f.Msg, "Upgrade its agent, then build again.") {
+		t.Fatalf("%v", err)
+	}
+	if said := logText(log); strings.Contains(said, "waiting up to") {
+		t.Fatalf("it waited: %q", said)
+	}
+}
