@@ -915,6 +915,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		log.Warn("automatic updates interrupted by the last stop were settled", "updates", n)
 	}
 	// Plan 0046: a move that the last stop cut ends here; its new app's delete waits for the scheduler.
+	// The apps are not resynced here: the first sync does that.
+	if _, err := deploy.SettleLostMoves(ctx, st, moveSched, auditLog, time.Now()); err != nil {
+		log.Warn("a cut-off move could not be settled", "err", err.Error())
+	}
 	if err := deploy.SettleMoves(ctx, st, moveSched, 0, time.Now()); err != nil {
 		log.Warn("a cut-off move could not be settled", "err", err.Error())
 	}
@@ -1227,9 +1231,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if mgr != nil {
 		caPEM = mgr.CAPEM
 	}
-	// resyncApp is set below, with the actions.
 	settleLostMoves := func(ctx context.Context) {
-		apps, err := deploy.SettleLostMoves(ctx, st, moveSched, time.Now())
+		apps, err := deploy.SettleLostMoves(ctx, st, moveSched, auditLog, time.Now())
 		if err != nil {
 			log.Warn("a move whose end was not written could not be settled", "err", err.Error())
 		}
