@@ -628,6 +628,12 @@ test('A preview is no environment: not in the switcher, the forms or the environ
 	await expect(page.getByTestId('env-names').getByRole('listitem')).toHaveCount(2);
 	await expect(page.getByTestId('envs')).not.toContainText('pr-14');
 	await expect(page.locator('#cmp-from option, #cmp-to option')).toHaveCount(4);
+	await page.goto(`${server.baseURL}/services/clone?project=shop&as=environment`);
+	await expect(page.getByLabel('Copy from').locator('option')).toHaveText([/^production/, /^staging/]);
+	await page.goto(`${server.baseURL}/services/shop-staging/web/deploys`);
+	const to = page.getByRole('region', { name: 'Promote this version' }).getByLabel('Promote to');
+	await expect(to).toHaveValue('shop/web');
+	await expect(to).not.toContainText('shop-pr-14');
 
 	// Production and staging gone: only the preview is left.
 	server.sql("DELETE FROM services WHERE project_id IN (SELECT id FROM projects WHERE name IN ('shop', 'shop-staging'))");

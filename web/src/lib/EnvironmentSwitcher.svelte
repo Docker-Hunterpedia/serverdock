@@ -70,16 +70,18 @@
 	// The current one goes nowhere: the list closes and the place is kept.
 	function pick(e: MouseEvent, to: string) {
 		close();
-		if (to !== project) return onpick?.(to);
+		// Opening in a new tab or window leaves this page and its focus alone.
 		if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+		if (to !== project) return onpick?.(to);
 		e.preventDefault();
 		button?.focus();
 	}
-	// Tab out of the list closes it. A click elsewhere is seen on the window: Safari gives a clicked link no focus.
+	// Tab out of the list closes it. A press elsewhere is seen on the window: Safari gives a clicked link no focus, and iOS
+	// may send no click for a tap on plain background.
 	function focusout(e: FocusEvent) {
 		if (e.relatedTarget && !root?.contains(e.relatedTarget as Node)) close();
 	}
-	const outside = (e: MouseEvent) => {
+	const outside = (e: PointerEvent) => {
 		if (open && !root?.contains(e.target as Node)) close();
 	};
 
@@ -94,7 +96,7 @@
 	}
 </script>
 
-<svelte:window onclick={outside} />
+<svelte:window onpointerdown={outside} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions (Escape and focus leaving, of the button and links inside) -->
 <div class="envswitch" bind:this={root} onkeydown={keydown} onfocusout={focusout}>

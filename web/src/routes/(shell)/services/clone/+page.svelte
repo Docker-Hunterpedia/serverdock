@@ -12,7 +12,7 @@
 	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
-	import { PRODUCTION, QUICK_NAMES, environmentNameError, projectNameError, type ProjectRef } from '../../../../lib/environments';
+	import { PRODUCTION, QUICK_NAMES, environmentNameError, isPreview, projectNameError, type ProjectRef } from '../../../../lib/environments';
 	import { mutationMessage, servicePath } from '../../../../lib/services';
 
 	type Cloned = components['schemas']['ProjectsCloneOutput'];
@@ -48,7 +48,7 @@
 		if (!asEnv) return;
 		try {
 			const r = await runAction<{ projects: ProjectRef[] }>('projects.list', {}, ctrl.signal);
-			sources = r.projects.filter((p) => p.environment_of === from);
+			sources = r.projects.filter((p) => p.environment_of === from && !isPreview(p.environment));
 			sourcesRead = true;
 		} catch (e) {
 			// Production is what is copied then; a session that ended is said on submit.
