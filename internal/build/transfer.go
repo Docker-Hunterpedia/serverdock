@@ -202,7 +202,7 @@ func (g *guard) start() error {
 			}
 			switch _, err := g.room(dirs); {
 			case errors.Is(err, ErrLoadDiskFull):
-				g.cancel(err)
+				g.cancel(fmt.Errorf("%w. %s", err, loadLeftover))
 				return
 			case err != nil:
 				if misses++; misses >= loadDiskMisses {
@@ -218,6 +218,11 @@ func (g *guard) start() error {
 }
 
 const maxDiskMargin = 5 << 30
+
+// loadLeftover is said when a load ends with part of it unpacked: the containerd store keeps
+// that under a lease of 8 hours. ServerDock does not prune by itself, because Docker then
+// drops the leases of every pull and load under way, also those of others.
+const loadLeftover = "Docker may keep what it had unpacked for up to 8 hours; docker image prune on that server frees it at once"
 
 // room is the least a directory has free above the margin kept.
 func (g *guard) room(dirs []string) (uint64, error) {

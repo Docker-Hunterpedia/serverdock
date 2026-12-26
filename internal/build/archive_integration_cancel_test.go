@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,8 +27,8 @@ type zeros struct{}
 
 func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
-// The disk running low while Docker loads ends the load, and what Docker had written of it
-// is freed again. Only with the containerd image store: the older one goes on with a load it
+// The disk running low while Docker loads ends the load. Docker keeps what it had unpacked
+// (a lease of 8 hours), and the command the message names frees it. Only with the containerd image store: the older one goes on with a load it
 // has in full (seen on 25.0.5; NameMayAppear).
 // It measures the free space of the whole machine, so CI runs it alone.
 func TestRealCancelledLoadStopsAndFreesSpace(t *testing.T) {
@@ -73,32 +74,49 @@ func TestRealCancelledLoadStopsAndFreesSpace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var mu sync.Mutex // Load asks from two goroutines
 	least := before
 	start := time.Now()
 	// Says "full" as soon as Docker has written 200 MB.
 	free := func(path string) (uint64, uint64, error) {
 		f, _, err := diskFree(path)
+		mu.Lock()
+		defer mu.Unlock()
 		least = min(least, f)
 		if err == nil && before-min(before, f) > 200<<20 {
 			return 0, 0, nil
 		}
 		return f, 0, err
 	}
+	written := func() uint64 {
+		mu.Lock()
+		defer mu.Unlock()
+		return (before - least) >> 20
+	}
 	_, err = Load(ctx, c, strings.NewReader(archive), LoadOptions{Ref: tag, Arch: runtime.GOARCH, Free: free, diskAt: 50 * time.Millisecond})
 	if !errors.Is(err, ErrLoadDiskFull) {
-		t.Fatalf("after %s with %d MB written: %v", time.Since(start), (before-least)>>20, err)
+		t.Fatalf("after %s with %d MB written: %v", time.Since(start), written(), err)
 	}
 	if _, err := c.ImageInspect(ctx, tag); !errors.Is(err, dockerapi.ErrNotFound) {
 		t.Errorf("the name is there: %v", err)
 	}
-	// Docker removes what it unpacked so far on its own time.
+	if !strings.Contains(err.Error(), "docker image prune") {
+		t.Errorf("the message does not say how to free what is left: %v", err)
+	}
+	if w := written(); w > 1000 {
+		t.Errorf("the load went on: %d MB written", w)
+	}
+	// The filter matches no image, so only what no image holds goes.
+	if out, err := exec.Command("docker", "image", "prune", "-f", "--filter", "label=serverdock.invalid.none").CombinedOutput(); err != nil {
+		t.Fatalf("docker image prune: %v: %s", err, out)
+	}
 	var after uint64
 	for range 120 {
 		if after, _, err = diskFree(s.Root); err == nil && before-min(before, after) < 150<<20 {
-			t.Logf("stopped after %d MB of %d; %d MB still held", (before-least)>>20, size>>20, (before-min(before, after))>>20)
+			t.Logf("stopped after %d MB of %d; %d MB still held", written(), size>>20, (before-min(before, after))>>20)
 			return
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
-	t.Errorf("%d MB are still held a minute after the cancel (up to %d MB were)", (before-min(before, after))>>20, (before-least)>>20)
+	t.Errorf("%d MB are still held a minute after docker image prune (up to %d MB were)", (before-min(before, after))>>20, written())
 }
