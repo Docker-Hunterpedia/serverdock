@@ -748,24 +748,39 @@ func TestIntegrationMoveEnrolledAgain(t *testing.T) {
 		m.exec(m.only(route.to, m.newSvc), "printf %s "+newMarker+" > /data/file")
 		return m
 	}
-	t.Run("way-back/old-same-machine", func(t *testing.T) {
-		m := switched(t, inward)
-		m.enrollAgain("web1", true)
-		m.goBack()
-		m.settled()
-		m.isReturned()
-	})
-	t.Run("way-back/old-another-machine", func(t *testing.T) {
-		m := switched(t, inward)
-		m.enrollAgain("web1", false)
-		ref := m.refOf(m.newSvc)
-		plan := m.admin.must("moves.back_plan", map[string]any{"service": ref})
-		if ready, _ := plan["ready"].(bool); ready {
-			t.Error("going back to another machine under the old name is offered")
-		}
-		m.oneRuns(false)
-		m.holds(m.volume(inward.to, m.newSvc), newMarker, "with the old server replaced")
-	})
+	// An old server that was enrolled again cannot be gone back to in this version, also as the
+	// same machine: fail closed (ADR 0050).
+	for _, c := range []struct {
+		name        string
+		sameMachine bool
+	}{{"way-back/old-same-machine", true}, {"way-back/old-another-machine", false}} {
+		t.Run(c.name, func(t *testing.T) {
+			m := switched(t, inward)
+			first := m.instance(inward.from)
+			m.enrollAgain("web1", c.sameMachine)
+			ref := m.refOf(m.newSvc)
+			plan := m.admin.must("moves.back_plan", map[string]any{"service": ref})
+			blocks := fmt.Sprint(plan["blocks"])
+			if ready, _ := plan["ready"].(bool); ready || !strings.Contains(blocks, "enrolled again") {
+				t.Errorf("going back is offered or does not say why not: %s", blocks)
+			}
+			m.admin.reauth()
+			m.admin.confirm = ref
+			code, got := m.admin.action("moves.go_back", map[string]any{"service": ref})
+			m.admin.confirm = ""
+			if msg, _ := got["error_message"].(string); code == 200 || !strings.Contains(msg, "enrolled again") {
+				t.Errorf("moves.go_back answered %d %q, want a refusal that says the server was enrolled again", code, msg)
+			}
+			if state, _, _ := m.row(); state != "switched" {
+				t.Errorf("the move is %q, want switched", state)
+			}
+			m.exec(m.oneRuns(false), `test "$(cat /data/file)" = `+newMarker)
+			if n := len(m.containers(first, m.oldSvc)); n != 0 {
+				t.Errorf("%d containers of the old app on its old server, want none as after the switch", n)
+			}
+			m.holds("sd-"+first[:8]+"-s"+i64s(m.oldSvc)+"-data", moveMarker, "on the old server")
+		})
+	}
 	t.Run("way-back/new-another-machine", func(t *testing.T) {
 		m := switched(t, outward)
 		first := m.instance(outward.to)

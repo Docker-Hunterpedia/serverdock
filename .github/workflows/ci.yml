@@ -134,6 +134,7 @@ jobs:
           .github/scripts/bench-needed_test.sh
           .github/scripts/ci-scope_test.sh
           .github/scripts/docker-rc-needed_test.sh
+          .github/scripts/moves-needed_test.sh
           .github/scripts/upgrades-needed_test.sh
           .github/scripts/binary-size_test.sh
           .github/scripts/agent-legs_test.sh
@@ -659,6 +660,7 @@ jobs:
       docker_rc: ${{ steps.diff.outputs.docker_rc }}
       docker_rc_reason: ${{ steps.diff.outputs.docker_rc_reason }}
       upgrades: ${{ steps.diff.outputs.upgrades }}
+      moves: ${{ steps.diff.outputs.moves }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -689,14 +691,15 @@ jobs:
             fi
           fi
           if [ -n "$full" ]; then
-            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\nupgrades=true\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
+            printf 'bench=true\nreason=%s\ngo=true\nweb=true\nscope=%s\ndocker_rc=true\ndocker_rc_reason=%s\nupgrades=true\nmoves=true\n' "$full" "$full" "$full" >> "$GITHUB_OUTPUT"
           else
             .github/scripts/bench-needed.sh
             .github/scripts/ci-scope.sh
             .github/scripts/docker-rc-needed.sh
             .github/scripts/upgrades-needed.sh
+            .github/scripts/moves-needed.sh
           fi
-          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason|upgrades|upgrades_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(bench|go|web|reason|scope|docker_rc|docker_rc_reason|upgrades|upgrades_reason|moves|moves_reason)=' "$GITHUB_OUTPUT" >> "$GITHUB_STEP_SUMMARY" || true
 
   # The Compose suite against Docker (plan 0044 B): the Compose CLI reads every accepted case as
   # ServerDock does, and six stacks applied by a real server have, by docker inspect, the command,
@@ -1372,14 +1375,15 @@ jobs:
         if: failure()
         run: docker logs sd-registry || true
 
-  # Plan 0046 A: the kill tests of moving an app between servers. A job of their own: each case has
-  # its own ServerDock and agents and takes a minute or two. One Docker daemon, as the other
-  # remote-agent suites.
-  integration-moves:
+  # Plan 0046 A: the kill tests of moving an app between servers, in two jobs side by side: each
+  # case has its own ServerDock and agents and takes a minute or two. On a pull request they run
+  # only when something they pass through changed (.github/scripts/moves-needed.sh). One Docker
+  # daemon, as the other remote-agent suites.
+  integration-moves-kill:
     needs: [changes]
-    if: needs.changes.outputs.bench == 'true' && needs.changes.outputs.go == 'true'
+    if: needs.changes.outputs.moves == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 55
     permissions:
       contents: read
     env:
@@ -1449,7 +1453,7 @@ jobs:
           echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
           echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
           echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
-      - name: the kill points of a move, and a server that goes away (plan 0046)
+      - name: ServerDock killed at each step of a move (plan 0046)
         # A test that is skipped fails the job. No test-hook variable is set here (plan 0036 D1).
         env:
           SD_M10B_REQUIRED: "1"
@@ -1457,11 +1461,103 @@ jobs:
           PEBBLE_VA_NOSLEEP: "1"
           PEBBLE_WFE_NONCEREJECT: "0"
         run: |
-          go test -race -tags integration -count=1 -timeout 60m -v \
-            -run '^TestIntegrationMove(KillNine|ServerGone|EnrolledAgain|KeepsAVolumeThatWasThere)$' \
+          go test -race -tags integration -count=1 -timeout 40m -v \
+            -run '^TestIntegrationMoveKillNine$' \
             ./cmd/serverdock 2>&1 | grep -v '^{' | tee moves.log
           status="${PIPESTATUS[0]}"
-          .github/scripts/pass-check.sh moves.log TestIntegrationMoveKillNine TestIntegrationMoveServerGone TestIntegrationMoveEnrolledAgain TestIntegrationMoveKeepsAVolumeThatWasThere
+          .github/scripts/pass-check.sh moves.log TestIntegrationMoveKillNine
+          exit "$status"
+      - name: registry log on failure
+        if: failure()
+        run: docker logs sd-registry || true
+
+  integration-moves-servers:
+    needs: [changes]
+    if: needs.changes.outputs.moves == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      REGISTRY_IMAGE: registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
+      SD_TEST_APP_IMAGE: 127.0.0.1:5000/sd-testapp:1
+      PEBBLE_IMAGE: ghcr.io/letsencrypt/pebble@sha256:ddf230642b1a584f519f32e347de1b05a6e4c1f6c35c1863b33effeab5f78199
+      CHALLTESTSRV_IMAGE: ghcr.io/letsencrypt/pebble-challtestsrv@sha256:12ce21884def456bcf9786542113949e1f19dc7738d2c70e156c2d0c38a1405b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: start a local registry on 127.0.0.1:5000
+        run: |
+          docker run -d --name sd-registry -p 127.0.0.1:5000:5000 "$REGISTRY_IMAGE"
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:5000/v2/ >/dev/null && exit 0
+            sleep 1
+          done
+          echo "registry did not start"; docker logs sd-registry; exit 1
+      - name: build and push the test app image
+        run: |
+          docker build -t "$SD_TEST_APP_IMAGE" internal/agent/dockerapi/testdata/app
+          docker push "$SD_TEST_APP_IMAGE"
+      - name: start a TLS registry on the Docker bridge for the remote-agent tests
+        # A remote agent refuses a loopback registry, so the M10b tests pull from a second registry:2 on the bridge
+        # gateway, with TLS from a throwaway CA. The CA key is deleted right after signing, only ca.crt is installed
+        # for Docker, and nothing from the key directory is printed or uploaded (plan 0036 D10).
+        run: |
+          set -euo pipefail
+          gw=$(docker network inspect bridge --format '{{ (index .IPAM.Config 0).Gateway }}')
+          d=$(mktemp -d "$RUNNER_TEMP/m10b-ca.XXXXXX")
+          chmod 0700 "$d"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/ca.key" -out "$d/ca.crt" -days 2 -subj "/CN=m10b test CA" >/dev/null 2>&1
+          openssl req -newkey rsa:2048 -nodes -keyout "$d/reg.key" -out "$d/reg.csr" -subj "/CN=m10b test registry" >/dev/null 2>&1
+          printf 'subjectAltName=IP:%s\nbasicConstraints=CA:FALSE\n' "$gw" >"$d/ext.cnf"
+          openssl x509 -req -in "$d/reg.csr" -CA "$d/ca.crt" -CAkey "$d/ca.key" -CAcreateserial -out "$d/reg.crt" -days 2 -extfile "$d/ext.cnf" >/dev/null 2>&1
+          rm -f "$d/ca.key"
+          sudo install -D -m 0644 "$d/ca.crt" "/etc/docker/certs.d/$gw:5443/ca.crt"
+          docker run -d --name sd-registry-tls -p "$gw:5443:5000" -v "$d:/certs:ro" \
+            -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/reg.crt -e REGISTRY_HTTP_TLS_KEY=/certs/reg.key "$REGISTRY_IMAGE" >/dev/null
+          for i in $(seq 1 30); do
+            curl -fsS --cacert "$d/ca.crt" "https://$gw:5443/v2/" >/dev/null 2>&1 && break
+            [ "$i" = 30 ] && { echo "the TLS registry did not start"; docker logs sd-registry-tls; exit 1; }
+            sleep 1
+          done
+          docker tag "$SD_TEST_APP_IMAGE" "$gw:5443/sd-testapp:1"
+          docker push "$gw:5443/sd-testapp:1" >/dev/null
+          echo "SD_TEST_REMOTE_APP_IMAGE=$gw:5443/sd-testapp:1" >>"$GITHUB_ENV"
+      - name: Pebble for the remote-agent tests (the pinned images; certificates and binaries taken out of them)
+        run: |
+          docker pull "$PEBBLE_IMAGE"
+          docker pull "$CHALLTESTSRV_IMAGE"
+          certs="$RUNNER_TEMP/pebble-certs"; bins="$RUNNER_TEMP/pebble-bin"
+          mkdir -p "$certs" "$bins"
+          id=$(docker create "$PEBBLE_IMAGE")
+          docker cp "$id:/test/certs/localhost/cert.pem" "$certs/cert.pem"
+          docker cp "$id:/test/certs/localhost/key.pem" "$certs/key.pem"
+          docker cp "$id:/test/certs/pebble.minica.pem" "$certs/pebble.minica.pem"
+          docker cp "$id:/app" "$bins/pebble"
+          docker rm "$id"
+          id=$(docker create "$CHALLTESTSRV_IMAGE")
+          docker cp "$id:/app" "$bins/challtestsrv"
+          docker rm "$id"
+          echo "PEBBLE_CERTS=$certs" >> "$GITHUB_ENV"
+          echo "PEBBLE_BIN=$bins/pebble" >> "$GITHUB_ENV"
+          echo "CHALLTESTSRV_BIN=$bins/challtestsrv" >> "$GITHUB_ENV"
+      - name: a server that goes away or is enrolled again during a move (plan 0046)
+        # A test that is skipped fails the job. No test-hook variable is set here (plan 0036 D1).
+        env:
+          SD_M10B_REQUIRED: "1"
+          SD_PEBBLE_REQUIRED: "1"
+          PEBBLE_VA_NOSLEEP: "1"
+          PEBBLE_WFE_NONCEREJECT: "0"
+        run: |
+          go test -race -tags integration -count=1 -timeout 45m -v \
+            -run '^TestIntegrationMove(ServerGone|EnrolledAgain|KeepsAVolumeThatWasThere)$' \
+            ./cmd/serverdock 2>&1 | grep -v '^{' | tee moves.log
+          status="${PIPESTATUS[0]}"
+          .github/scripts/pass-check.sh moves.log TestIntegrationMoveServerGone TestIntegrationMoveEnrolledAgain TestIntegrationMoveKeepsAVolumeThatWasThere
           exit "$status"
       - name: registry log on failure
         if: failure()
