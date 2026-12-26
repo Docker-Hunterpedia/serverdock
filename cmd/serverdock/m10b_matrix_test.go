@@ -97,6 +97,11 @@ var m10bExcluded = []struct{ Strategy, Point, Reason string }{
 	// real binary (TestKillNineStaticSite).
 	{"both", "extract:before", "reached only by a static site: TestKillNineStaticSite"},
 	{"both", "extract:after", "reached only by a static site: TestKillNineStaticSite"},
+	// Plan 0046: only a move reaches these; its own kill tests (move_killnine_integration_test.go) pause and kill there.
+	{"both", "move_held:after", "reached only by a move: TestIntegrationMoveKillNine kills there"},
+	{"both", "move_stopped:before", "reached only by a move: TestIntegrationMoveKillNine kills there"},
+	{"both", "move_stopped:after", "reached only by a move: TestIntegrationMoveKillNine kills there"},
+	{"both", "move_dns:before", "reached only by a move: TestIntegrationMoveKillNineDomains kills there"},
 	{"stop_first", "drain:before", "not reached by stop-first (as in stopFirstKillStages); if the code reaches it, add a row"},
 }
 

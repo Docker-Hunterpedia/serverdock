@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -100,10 +101,34 @@ func newE2ERepo(t *testing.T) *e2eRepo {
 	return r
 }
 
+// removeNewBuiltImages removes, when the test is over, the images that ServerDock built and
+// that were not there when it was called. Their names carry no install id and every install
+// counts from 1, so another install's on this daemon must stay. Call it before the rig that
+// builds: it then runs after that rig's containers are gone, and no image stays without a name.
+func removeNewBuiltImages(t *testing.T) {
+	t.Helper()
+	list := func() []string {
+		out, err := exec.Command("docker", "images", "--filter", "reference=serverdock.invalid/*", "--format", "{{.Repository}}:{{.Tag}}").Output()
+		if err != nil {
+			t.Errorf("the built images could not be listed: %v", err)
+		}
+		return strings.Fields(string(out))
+	}
+	before := list()
+	t.Cleanup(func() {
+		for _, ref := range list() {
+			if !slices.Contains(before, ref) {
+				_ = exec.Command("docker", "image", "rm", "-f", ref).Run()
+			}
+		}
+	})
+}
+
 func TestStaticSiteFromARepository(t *testing.T) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		t.Skip("no docker CLI")
 	}
+	removeNewBuiltImages(t)
 	repo := newE2ERepo(t)
 	repo.publish(map[string]string{"dist/index.html": "home v1", "dist/docs/a.txt": "file v1", "outside.txt": "not published"})
 
@@ -131,9 +156,6 @@ func TestStaticSiteFromARepository(t *testing.T) {
 		}
 		for _, id := range strings.Fields(k.docker("volume", "ls", "-q", "--filter", label)) {
 			_ = exec.Command("docker", "volume", "rm", "-f", id).Run()
-		}
-		for _, ref := range strings.Fields(k.docker("images", "--format", "{{.Repository}}:{{.Tag}}", "serverdock.invalid/s1")) {
-			_ = exec.Command("docker", "image", "rm", "-f", ref).Run()
 		}
 	})
 	proc := k.server("SERVERDOCK_TESTHOOK_GIT_URL=" + repo.url)
