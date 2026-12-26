@@ -23,6 +23,13 @@ claude plugin marketplace add Docker-Hunterpedia/serverdock#vX.Y.Z
 claude plugin install serverdock@serverdock
 ```
 
+The tag stays where you set it. To move to the release you have updated to, or to remove the plugin, take both out, and to move add them again with the new tag:
+
+```sh
+claude plugin uninstall serverdock@serverdock
+claude plugin marketplace remove serverdock
+```
+
 - `/serverdock:investigate` finds out what runs and what fails. Claude may use it by itself. It reads logs only if the token may.
 - `/serverdock:change` asks for a change and reports what became of it. Only you start it, and nothing runs before you approve it in the panel.
 
@@ -57,7 +64,7 @@ Off unless you switch it on. In Settings > Security > API tokens create a **Read
 - **What leaves the server:** lines of app output, deploy logs and request logs of those projects. The client usually sends them to its AI provider, and ServerDock cannot take them back.
 - **Removed first:** the values marked secret in these projects and their usual encodings, common forms of passwords, keys, tokens and cookies, e-mail addresses and IP addresses.
 - **Not removed:** everything else your apps write. An app can also print a secret in a way ServerDock cannot recognise. Switch this on only for projects whose logs the AI company may read.
-- A search is plain text, not a pattern. One read at a time, 10 a minute per token and 20 a minute for all tokens together, and each answer is at most 200 lines. The audit log records each read, without the lines or the search text.
+- A search is plain text, not a pattern. One read at a time, 10 a minute per token, 20 a minute and 1,000 in any 24 hours for all tokens together, and each answer is at most 200 lines. The daily count includes refused calls and survives a restart; over it, the answer says when the next call is free. The audit log records each read, without the lines or the search text.
 - Log text is written by strangers. The answer marks it as data; what the client then does on your own computer is out of ServerDock's hands.
 
 See [ADR 0046](../decisions/0046-logs-for-ai-clients.md).

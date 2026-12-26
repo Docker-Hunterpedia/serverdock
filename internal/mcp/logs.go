@@ -205,16 +205,28 @@ func (s *Server) callLogs(w http.ResponseWriter, r *http.Request, id json.RawMes
 		rpcFail(w, http.StatusTooManyRequests, id, codeRateLimited, "too many log reads on this server; all tokens together may make 20 a minute. Try again in a few seconds")
 		return
 	}
+	// Refused here, a call writes no row: that is what bounds the audit log.
+	switch free, err := s.takeDay(r.Context()); {
+	case err != nil:
+		s.cfg.Log.Error("the log calls of the last day could not be counted", "err", err.Error())
+		w.Header().Set("Retry-After", "2")
+		rpcFail(w, http.StatusServiceUnavailable, id, codeAudit, "the audit log could not be read, so nothing was read; try again")
+		return
+	case !free.IsZero():
+		w.Header().Set("Retry-After", strconv.FormatInt(max(int64(time.Until(free)/time.Second), 1), 10))
+		rpcFail(w, http.StatusTooManyRequests, id, codeRateLimited, fmt.Sprintf("this server allows %d log calls in 24 hours, over all tokens, and that many were made. The next one is free at %s", s.day.limit, free.UTC().Format(time.RFC3339)))
+		return
+	}
 	reqID := newID()
 	c, err := s.logCall(name, raw, projects)
 	if err != nil {
 		// A refused call is recorded too: a client that tries names leaves a trace.
-		refused := audit.Entry{ActorKind: string(actions.KindMCP), ActorID: key, Action: logActions[name], Risk: "read", ArgsJSON: `{"refused":true}`, RequestID: reqID}
-		// A fixed text: the error can quote what the client typed.
-		_, aerr := audit.Execute(r.Context(), s.cfg.Audit, s.cfg.Log, redact.New(), refused, func(context.Context) (struct{}, error) {
-			return struct{}{}, errors.New("the call was refused")
-		})
-		if errors.Is(aerr, audit.ErrAuditUnavailable) {
+		// One row: nothing is read, so there is no outcome to tell apart. A fixed text: the
+		// error can quote what the client typed.
+		actx, cancel := context.WithTimeout(r.Context(), audit.IntentWait)
+		defer cancel()
+		if _, aerr := s.cfg.Audit.Append(actx, audit.Entry{ActorKind: string(actions.KindMCP), ActorID: key, Action: logActions[name], Risk: "read",
+			Phase: audit.PhaseDenied, Result: audit.ResultDenied, Error: "the call was refused", ArgsJSON: `{"refused":true}`, RequestID: reqID}); aerr != nil {
 			w.Header().Set("Retry-After", "2")
 			rpcFail(w, http.StatusServiceUnavailable, id, codeAudit, "the audit log is not writable, so nothing was read; try again")
 			return
@@ -269,7 +281,7 @@ func logText(o deploy.AILogs) string {
 		fmt.Fprintf(&b, " of %d containers", o.Containers)
 	}
 	if !o.Back.IsZero() {
-		b.WriteString(", back to " + o.Back.UTC().Format(time.RFC3339))
+		b.WriteString(", back to " + o.Back.UTC().Format("2006-01-02T15:04:05.000000000Z"))
 	}
 	fmt.Fprintf(&b, ". Lines given: %d.\n", len(o.Lines))
 	for _, n := range o.Notes {
