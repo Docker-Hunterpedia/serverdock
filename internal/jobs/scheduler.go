@@ -44,7 +44,8 @@ type Config struct {
 	// wrote, so two different clocks would make a retry fire early or late.
 	Now func() time.Time
 	// OnDone, if set, is called on the worker's goroutine after a job's result was
-	// recorded (including a job left running by a shutdown). It must be cheap and
+	// recorded (including a job left running by a shutdown), and on the caller's after a
+	// cancel ended a queued job. It must be cheap and
 	// must not block: the deploy package uses it to ask the reconciler for the
 	// per-service resync of the job's service. A panic in it is recovered.
 	OnDone func(Job)
@@ -238,6 +239,8 @@ func (s *Scheduler) Cancel(ctx context.Context, id int64, reason string) error {
 	}
 	if state == StateRunning {
 		s.cancelRunning(id, reason)
+	} else {
+		s.ended(ctx, id)
 	}
 	s.Notify()
 	return nil
@@ -297,6 +300,8 @@ func (s *Scheduler) CancelDeploy(ctx context.Context, id int64, reason string, f
 	}
 	if state == StateRunning {
 		s.cancelRunning(id, reason)
+	} else {
+		s.ended(ctx, id)
 	}
 	s.Notify()
 	return state, nil
@@ -313,35 +318,21 @@ func (s *Scheduler) CancelSessionJobsTx(ctx context.Context, tx *sql.Tx, session
 	if len(sessions) > MaxSessionsPerCancel {
 		return nil, invalid("too many sessions")
 	}
-	running, n, err := s.cfg.Store.CancelSessionJobsTx(ctx, tx, sessions, reason)
+	running, queued, err := s.cfg.Store.CancelSessionJobsTx(ctx, tx, sessions, reason)
 	if err != nil {
 		return nil, err
 	}
-	return func() {
-		for _, id := range running {
-			s.cancelRunning(id, reason)
-		}
-		if n > 0 {
-			s.Notify()
-		}
-	}, nil
+	return s.afterCancel(ctx, running, queued, reason), nil
 }
 
 // CancelPersonJobsTx is Store.CancelPersonJobsTx with the in-memory cancel: the caller runs the
 // returned function only after the transaction committed.
 func (s *Scheduler) CancelPersonJobsTx(ctx context.Context, tx *sql.Tx, user int64, running bool, reason string) (afterCommit func(), err error) {
-	flagged, n, err := s.cfg.Store.CancelPersonJobsTx(ctx, tx, user, running, reason)
+	flagged, queued, err := s.cfg.Store.CancelPersonJobsTx(ctx, tx, user, running, reason)
 	if err != nil {
 		return nil, err
 	}
-	return func() {
-		for _, id := range flagged {
-			s.cancelRunning(id, reason)
-		}
-		if n > 0 {
-			s.Notify()
-		}
-	}, nil
+	return s.afterCancel(ctx, flagged, queued, reason), nil
 }
 
 // CancelSessionJobs is CancelSessionJobsTx in its own transaction. It returns
@@ -353,17 +344,12 @@ func (s *Scheduler) CancelSessionJobs(ctx context.Context, sessions []string, re
 	var after func()
 	var count int
 	err := s.cfg.Store.st.WriteTx(ctx, func(tx *sql.Tx) error {
-		running, n, err := s.cfg.Store.CancelSessionJobsTx(ctx, tx, sessions, reason)
+		running, queued, err := s.cfg.Store.CancelSessionJobsTx(ctx, tx, sessions, reason)
 		if err != nil {
 			return err
 		}
-		count = n
-		after = func() {
-			for _, id := range running {
-				s.cancelRunning(id, reason)
-			}
-			s.Notify()
-		}
+		count = len(running) + len(queued)
+		after = s.afterCancel(ctx, running, queued, reason)
 		return nil
 	})
 	if err != nil {
@@ -371,6 +357,35 @@ func (s *Scheduler) CancelSessionJobs(ctx context.Context, sessions []string, re
 	}
 	after()
 	return count, nil
+}
+
+// afterCancel is what a cancel of many jobs does once its transaction committed.
+func (s *Scheduler) afterCancel(ctx context.Context, running, queued []int64, reason string) func() {
+	return func() {
+		for _, id := range running {
+			s.cancelRunning(id, reason)
+		}
+		s.ended(ctx, queued...)
+		if len(running)+len(queued) > 0 {
+			s.Notify()
+		}
+	}
+}
+
+// ended calls the done hook for jobs that a cancel ended while they were queued: no worker
+// will. A running job's hook is its worker's.
+func (s *Scheduler) ended(ctx context.Context, ids ...int64) {
+	if s.cfg.OnDone == nil {
+		return
+	}
+	for _, id := range ids {
+		j, err := s.cfg.Store.Get(context.WithoutCancel(ctx), id)
+		if err != nil {
+			s.cfg.Log.Warn("jobs: a cancelled job could not be read; what waits for it is settled at the next start", "job", id, "err", err)
+			continue
+		}
+		s.done(j)
+	}
 }
 
 func (s *Scheduler) closeCutLocked(id int64) {
@@ -633,11 +648,12 @@ func (s *Scheduler) record(ctx context.Context, j Job, runErr, cause error) {
 		if err != nil {
 			err = f()
 		}
-		if j.Kind != KindAdopt && j.Kind != KindAdoptReturn {
+		// A move's job (a data deploy) is one too: its row stays open while the job says running.
+		if j.Kind != KindAdopt && j.Kind != KindAdoptReturn && j.Kind != KindDataDeploy {
 			return err
 		}
 		for wait := 100 * time.Millisecond; err != nil; wait = min(2*wait, 30*time.Second) {
-			s.cfg.Log.Error("jobs: the end of an adoption's job cannot be written; trying again", "job", j.ID, "err", err.Error())
+			s.cfg.Log.Error("jobs: the end of a job cannot be written; trying again", "job", j.ID, "err", err.Error())
 			select {
 			case <-s.stopped:
 				return err // the next start sees a job that is still running

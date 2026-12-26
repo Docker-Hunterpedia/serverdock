@@ -347,7 +347,7 @@ func TestAnApprovalIsForWhatWasShown(t *testing.T) {
 	r.exec(`UPDATE services SET name = 'old' WHERE id = 1`)
 	try("no longer exists")
 	r.service(2, "web")
-	try("another one has its name")
+	try("means another app now")
 	r.exec(`DELETE FROM services WHERE id = 2`)
 	r.exec(`UPDATE services SET name = 'web' WHERE id = 1`)
 	// The token went.

@@ -52,6 +52,9 @@ func (d *Deps) queueRestore(ctx context.Context, c actions.Call, in RestoreIn) (
 		return QueuedOut{}, err
 	}
 	payload, _ := json.Marshal(jobPayload{Service: info.ServiceID, Backup: in.Backup})
+	if err := deploy.RestoreRefusal(ctx, d.DB.R, info.ServiceID, c.Actor); err != nil {
+		return QueuedOut{}, err
+	}
 	id, err := d.Jobs.Enqueue(ctx, jobs.NewJob{Kind: jobs.KindRestore, LockKey: jobs.LockKey(info.ServiceID), Actor: jobs.ActorOf(c.Actor),
 		Confirm: in.Service, Payload: payload, TimeoutS: jobs.BackupJobTimeoutS})
 	if err != nil {

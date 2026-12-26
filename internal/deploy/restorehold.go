@@ -32,12 +32,18 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 		if err != nil {
 			return err
 		}
+		// Volumes are named after service ids, and apps made after the archive may have left
+		// theirs on a server: the restored counter starts far above any of them. The time too,
+		// so that restoring the same archive twice does not give the same ids out twice.
+		if _, err := tx.ExecContext(ctx, `UPDATE sqlite_sequence SET seq = max(seq + 1000000, ?) WHERE name = 'services'`, now.Unix()); err != nil {
+			return err
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE services SET restore_hold = 1 WHERE active_deploy_id IS NOT NULL AND static_json IS NULL`)
 		if err != nil {
 			return err
 		}
 		held, _ = res.RowsAffected()
-		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', reason_code = 'restored',
+		if _, err := tx.ExecContext(ctx, `UPDATE app_moves SET state = 'switched', step = '', reason_code = 'restored',
 			reason = 'ServerDock was restored while this app was going back to ' || coalesce(from_server, 'this server') ||
 				'. The newer data may be there: check it before you start this one.' WHERE state = 'returning'`); err != nil {
 			return err

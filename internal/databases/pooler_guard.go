@@ -41,7 +41,9 @@ var poolerRules = map[string]int{
 	"services.auto_update_off": poolerAllowed,
 	"services.run_command":     poolerAllowed,
 	"services.command_stop":    poolerAllowed,
-	"services.promote":         poolerPromote,
+	// Plan 0046: it ends a restore's hold and changes nothing of the pooler.
+	"services.confirm_restored": poolerAllowed,
+	"services.promote":          poolerPromote,
 	// What runs, with what, and from where.
 	"services.set_source":          poolerRefused,
 	"services.set_git_source":      poolerRefused,

@@ -1,0 +1,579 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+// Plan 0046 A, "moves.plan" and every refusal. It changes nothing. moves.move asks it again in
+// the transaction that makes the new app.
+
+// localName is how an input names this server.
+const localName = "local"
+
+// defaultHoldMin is how long the app may be down before the move gives up.
+const defaultHoldMin = 30
+
+const busyMessage = "a deploy, restart or other job of this app is queued or running"
+
+// The ticks a move can ask for.
+const (
+	tickImage    = "image_unconfirmed"
+	tickSiblings = "siblings"
+)
+
+// MoveIn is the input of moves.plan and moves.move.
+type MoveIn struct {
+	Service string   `json:"service" doc:"<project>/<service>"`
+	Server  string   `json:"server" doc:"the server to move to; \"local\" is this one"`
+	Project string   `json:"project,omitempty" doc:"the new project's name; one is chosen when absent"`
+	MaxMin  int      `json:"max_down_min,omitempty" doc:"give up and go on as before after this many minutes of outage (1 to 360, default 30)"`
+	Accept  []string `json:"accept,omitempty" doc:"the keys of the ticks that the plan asks for"`
+	Plan    string   `json:"plan,omitempty" doc:"moves.move: the plan value of the moves.plan answer that was read"`
+	// KeepName swaps the two projects' names in the commit (the last app of its project only).
+	KeepName bool `json:"keep_name,omitempty" doc:"the new project takes the old one's name, and the old one the new name: only when this is the last app of the project to move"`
+}
+
+// Validate implements actions.Validator.
+func (in MoveIn) Validate() error {
+	if _, _, err := splitRef(in.Service); err != nil {
+		return err
+	}
+	if in.Server == "" || len(in.Server) > 64 {
+		return errors.New("server must name a server, or \"local\"")
+	}
+	if in.Project != "" {
+		if err := policy.ValidateName(in.Project); err != nil {
+			return fmt.Errorf("project: %w", err)
+		}
+	}
+	if in.MaxMin < 0 || in.MaxMin > 360 {
+		return errors.New("max_down_min must be 1 to 360")
+	}
+	if len(in.Plan) > 64 {
+		return errors.New("plan is the value that moves.plan answered")
+	}
+	if len(in.Accept) > 8 {
+		return errors.New("too many ticks")
+	}
+	return nil
+}
+
+func (in MoveIn) holdMin() int {
+	if in.MaxMin == 0 {
+		return defaultHoldMin
+	}
+	return in.MaxMin
+}
+
+// server is the target as projects.server_name holds it: "" is this server.
+func (in MoveIn) server() string {
+	if strings.EqualFold(in.Server, localName) {
+		return ""
+	}
+	return in.Server
+}
+
+// MoveTick is a question that moves.move needs answered by its key.
+type MoveTick struct {
+	Key  string `json:"key"`
+	Text string `json:"text"`
+}
+
+// MovePlanOut is what a move would do.
+type MovePlanOut struct {
+	Service string `json:"service"`
+	From    string `json:"from" doc:"the server it runs on"`
+	To      string `json:"to"`
+	Project string `json:"project" doc:"the project the app will be in"`
+	// CanKeepName: the form offers the tick.
+	CanKeepName bool       `json:"can_keep_name" doc:"this takes the last app of the project with it, so keep_name is possible"`
+	Ready       bool       `json:"ready" doc:"nothing blocks it"`
+	Blocks      []string   `json:"blocks"`
+	Ticks       []MoveTick `json:"ticks"`
+	Volumes     []string   `json:"volumes" doc:"the volumes whose contents are copied"`
+	Image       string     `json:"image" doc:"how the new server gets the image"`
+	Outage      string     `json:"outage"`
+	Stays       []string   `json:"stays" doc:"what stays behind"`
+	Variables   int        `json:"variables" doc:"how many variables the new server will hold"`
+	Secrets     int        `json:"secrets" doc:"how many of them are secret"`
+	Files       int        `json:"files" doc:"how many config files the new server will hold"`
+	Plan        string     `json:"plan" doc:"give it to moves.move: it is refused with plan_changed when the plan is another one by then"`
+}
+
+// moveSubject is what a plan found, for moves.move.
+type moveSubject struct {
+	app            int64
+	project, name  string
+	projectID      int64
+	from, to       string // server names, "" is this server
+	newProject     int64  // 0: to be made
+	newName        string
+	fromPin, toPin machine
+	live           int64
+	snap           Snapshot
+	ref            string // the image reference the new server pulls
+	volumes        int
+}
+
+// machine pins the enrolled server a person confirmed; zero is this server.
+type machine struct{ instance, serial string }
+
+var errNoMachine = errors.New("the server is not enrolled, or was never connected")
+
+// pinOf is the machine that the server's name means now.
+func pinOf(ctx context.Context, q jobs.RowQuerier, server string) (machine, error) {
+	var m machine
+	if server == "" {
+		return m, nil
+	}
+	var instance, serial sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT instance_id, cert_serial FROM servers WHERE name = ? AND state = 'enrolled'`, server).Scan(&instance, &serial)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && (instance.String == "" || serial.String == "") {
+		return m, errNoMachine
+	}
+	return machine{instance.String, serial.String}, err
+}
+
+func serverShown(s string) string {
+	if s == "" {
+		return localName
+	}
+	return s
+}
+
+type moveQuerier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// judgeMove reads what a move of in.Service to in.Server would take, and every reason against
+// it that the database knows. own is the move that asks again from its own job (0: none).
+func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own int64) (MovePlanOut, moveSubject, error) {
+	out := MovePlanOut{Service: in.Service, Blocks: []string{}, Ticks: []MoveTick{}, Volumes: []string{}, Stays: []string{
+		"deploy history, builds, logs, metrics, old backups and kept volumes", "audit entries, alert routing, API tokens limited to this app and automatic update rules"}}
+	var s moveSubject
+	block := func(format string, a ...any) { out.Blocks = append(out.Blocks, fmt.Sprintf(format, a...)) }
+	app, err := d.load(ctx, q, in.Service)
+	if err != nil {
+		return out, s, err
+	}
+	s.app, s.project, s.name, s.to = app.id, app.project, app.name, in.server()
+	out.From, out.To = "", serverShown(s.to)
+	var fromServer, envOf sql.NullString
+	var live, publicPort sql.NullInt64
+	var attention sql.NullString
+	var held, static bool
+	if err := q.QueryRowContext(ctx, `SELECT p.id, p.server_name, p.environment_of, s.active_deploy_id, s.public_port, s.needs_attention, s.restore_hold, s.static_json IS NOT NULL
+		FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`, app.id).
+		Scan(&s.projectID, &fromServer, &envOf, &live, &publicPort, &attention, &held, &static); err != nil {
+		return out, s, err
+	}
+	s.from, s.live = fromServer.String, live.Int64
+	switch saved, err := notDeployed(ctx, d, q, app); {
+	case err != nil:
+		return out, s, err
+	case saved:
+		block("the app has saved changes that are not deployed: deploy them first, or undo them")
+	}
+	out.From = serverShown(s.from)
+	if strings.EqualFold(s.from, s.to) {
+		block("the app already runs on %s", out.To)
+	}
+	for _, m := range []struct {
+		server string
+		pin    *machine
+	}{{s.from, &s.fromPin}, {s.to, &s.toPin}} {
+		pin, err := pinOf(ctx, q, m.server)
+		switch {
+		case errors.Is(err, errNoMachine):
+			block("%s is not an enrolled server that has connected", agent.CleanText(m.server, 64))
+		case err != nil:
+			return out, s, err
+		default:
+			*m.pin = pin
+		}
+	}
+	// The app itself.
+	for _, c := range []struct{ query, why string }{
+		{`SELECT EXISTS (SELECT 1 FROM databases WHERE service_id = ?1)`, "a managed database cannot be moved"},
+		{`SELECT EXISTS (SELECT 1 FROM db_poolers WHERE service_id = ?1)`, "a database's connection pooler cannot be moved"},
+		{`SELECT EXISTS (SELECT 1 FROM compose_stacks c JOIN services s ON s.project_id = c.project_id WHERE s.id = ?1)`, "an app of a Compose project cannot be moved"},
+		{`SELECT EXISTS (SELECT 1 FROM spare_volumes WHERE service_id = ?1 AND state = 'found')`, foundVolumeMessage},
+		{`SELECT EXISTS (SELECT 1 FROM jobs WHERE lock_key = 'service:' || ?1 AND state IN ('queued', 'running'))`, busyMessage},
+		{`SELECT EXISTS (SELECT 1 FROM previews v JOIN services s ON s.project_id = v.project_id WHERE s.id = ?1)`, "a preview cannot be moved"},
+		{`SELECT EXISTS (SELECT 1 FROM preview_settings x JOIN services s ON s.project_id = x.project_id WHERE s.id = ?1 AND x.enabled)`, "previews are on for this project: turn them off first"},
+		{`SELECT EXISTS (SELECT 1 FROM previews v JOIN projects p ON p.name = v.base_project JOIN services s ON s.project_id = p.id WHERE s.id = ?1 AND v.state <> 'closed')`, "this project has previews that are not closed: remove them first"},
+	} {
+		// A job of the app that was queued since the move was does not stop it: it waits for
+		// the lock and is then refused.
+		if own != 0 && c.why == busyMessage {
+			continue
+		}
+		var yes bool
+		if err := q.QueryRowContext(ctx, c.query, app.id).Scan(&yes); err != nil {
+			return out, s, err
+		}
+		if yes {
+			block("%s", c.why)
+		}
+	}
+	var open bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM app_moves WHERE id <> ?2 AND state IN ('preparing', 'running', 'returning') AND (from_service_id = ?1 OR to_service_id = ?1))`,
+		app.id, own).Scan(&open); err != nil {
+		return out, s, err
+	}
+	if open {
+		block("the app is being moved already")
+	}
+	if envOf.Valid {
+		block("an app of an environment cannot be moved out of it: the new project would be production")
+	}
+	var h *jobs.HeldError
+	if err := jobs.Held(ctx, q, app.id, 0); errors.As(err, &h) {
+		block("%s", h.Error())
+	} else if err != nil {
+		return out, s, err
+	}
+	if attention.Valid {
+		block("the app needs attention first")
+	}
+	if held {
+		block("%s", RestoreHeldMessage)
+	}
+	// What an enrolled server cannot run.
+	if s.to != "" {
+		var binds, forwards bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_volumes WHERE service_id = ?1 AND kind = 'bind' AND detached_at IS NULL),
+			EXISTS (SELECT 1 FROM port_forwards WHERE service_id = ?1)`, app.id).Scan(&binds, &forwards); err != nil {
+			return out, s, err
+		}
+		if binds {
+			block("an app that mounts a folder of the server cannot move to an enrolled server")
+		}
+		if forwards || publicPort.Valid {
+			block("an app with a public port cannot move to an enrolled server")
+		}
+		if static {
+			block("static sites cannot move to an enrolled server")
+		}
+		if fork, err := ForkServer(ctx, q, s.to); err != nil {
+			return out, s, err
+		} else if fork {
+			block("%s is kept for the previews of forks", s.to)
+		}
+	}
+	var domains bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM domains WHERE service_id = ?)`, app.id).Scan(&domains); err != nil {
+		return out, s, err
+	}
+	if domains {
+		block("the app has domains, and moving domains is not built yet: remove them first")
+	}
+	// The image.
+	if !live.Valid {
+		block("the app is not deployed: deploy it first")
+	} else {
+		var raw string
+		var digest sql.NullString
+		if err := q.QueryRowContext(ctx, `SELECT snapshot_json, repo_digest FROM deploys WHERE id = ?`, live.Int64).Scan(&raw, &digest); err != nil {
+			return out, s, err
+		}
+		if s.snap, err = ParseSnapshot(raw); err != nil {
+			return out, s, err
+		}
+		// A digest the app itself names says which image: nothing a server reported is needed.
+		pin, perr := policy.ParseRef(s.snap.ImageRef)
+		switch {
+		case perr == nil && pin.Digest != "" && !builtHere(s.snap.ImageRef):
+			s.ref = pin.Repository() + "@" + pin.Digest
+			out.Image = out.To + " pulls " + agent.CleanText(s.ref, 300)
+		case builtHere(s.snap.ImageRef):
+			block("moving an app that ServerDock built is not built yet")
+		case digest.String == "":
+			block("the running version has no registry digest and no commit to build: deploy it once from a registry, then move it")
+		case !policy.SameRepository(s.snap.ImageRef, digest.String):
+			// The server reported it: another repository is another image, which would get the
+			// app's variables and data.
+			block("the recorded digest %s is not of the app's image %s: use Deploy (not Redeploy), which pulls the image again, then move it. A tag may bring a newer version",
+				agent.CleanText(digest.String, 300), agent.CleanText(s.snap.ImageRef, 300))
+		default:
+			s.ref = digest.String
+			out.Image = out.To + " pulls " + agent.CleanText(digest.String, 300)
+			// What an enrolled server reports is no proof.
+			if s.from != "" {
+				out.Ticks = append(out.Ticks, MoveTick{tickImage, agent.CleanText(s.from, 64) + " reported this version of the image, " + agent.CleanText(digest.String, 300) + ". ServerDock could not confirm it."})
+			}
+		}
+	}
+	// Volumes.
+	rows, err := q.QueryContext(ctx, `SELECT name FROM service_volumes WHERE service_id = ? AND kind = 'volume' AND detached_at IS NULL ORDER BY name`, app.id)
+	if err != nil {
+		return out, s, err
+	}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			rows.Close()
+			return out, s, err
+		}
+		out.Volumes = append(out.Volumes, n)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return out, s, err
+	}
+	s.volumes = len(out.Volumes)
+	if s.volumes > 0 {
+		out.Outage = fmt.Sprintf("The app is down while its data goes from %s to %s. We don't know how long that takes. If the copy is not done after %d minutes, ServerDock gives up and starts the app on %s again, once %s is connected.",
+			out.From, out.To, in.holdMin(), out.From, out.From)
+	} else {
+		out.Outage = "The old app runs until the new one is healthy."
+	}
+	// The job of the move asks only what speaks against the app: the rest is about making the
+	// new one, which is there.
+	if own != 0 {
+		return out, s, nil
+	}
+	if err := d.moveHolds(ctx, q, &out, s.app); err != nil {
+		return out, s, err
+	}
+	if err := d.moveSiblings(ctx, q, &out, s); err != nil {
+		return out, s, err
+	}
+	if err := d.moveTarget(ctx, q, in, &out, &s); err != nil {
+		return out, s, err
+	}
+	if err := judgeKeepName(ctx, q, in, &out, s); err != nil {
+		return out, s, err
+	}
+	var commands bool
+	if err := q.QueryRowContext(ctx, `SELECT before_deploy_json IS NOT NULL OR after_deploy_json IS NOT NULL FROM services WHERE id = ?`, app.id).Scan(&commands); err != nil {
+		return out, s, err
+	}
+	if commands {
+		out.Stays = append(out.Stays, noCommandsNote)
+	}
+	out.Ready = len(out.Blocks) == 0
+	return out, s, nil
+}
+
+// moveHolds counts what the new server will be given to hold. The old one keeps it all.
+func (d *svcDeps) moveHolds(ctx context.Context, q moveQuerier, out *MovePlanOut, app int64) error {
+	var env, file sql.NullInt64
+	if err := q.QueryRowContext(ctx, `SELECT env_version_id, file_version_id FROM services WHERE id = ?`, app).Scan(&env, &file); err != nil {
+		return err
+	}
+	if env.Valid {
+		_, doc, err := openEnvVersion(ctx, q, d.Box, app, env.Int64)
+		if err != nil {
+			return errEnvUnreadable()
+		}
+		out.Variables = len(doc.Vars)
+		for _, v := range doc.Vars {
+			if v.Secret {
+				out.Secrets++
+			}
+		}
+	}
+	if file.Valid {
+		_, list, err := openFileVersion(ctx, q, d.Box, app, file.Int64)
+		if err != nil {
+			return errFilesUnreadable()
+		}
+		out.Files = len(list)
+	}
+	return nil
+}
+
+// moveSiblings asks for a tick when variables name another app of the project: apps find each
+// other by name on the project's own network, and there is none between servers. Only names
+// are shown.
+func (d *svcDeps) moveSiblings(ctx context.Context, q moveQuerier, out *MovePlanOut, s moveSubject) error {
+	type app struct {
+		id      int64
+		name    string
+		version sql.NullInt64
+	}
+	rows, err := q.QueryContext(ctx, `SELECT id, name, env_version_id FROM services WHERE project_id = ? ORDER BY name`, s.projectID)
+	if err != nil {
+		return err
+	}
+	var apps []app
+	for rows.Next() {
+		var a app
+		if err := rows.Scan(&a.id, &a.name, &a.version); err != nil {
+			rows.Close()
+			return err
+		}
+		apps = append(apps, a)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	var found []string
+	for _, a := range apps {
+		if len(apps) == 1 || !a.version.Valid {
+			continue
+		}
+		if d.Box == nil {
+			return errEnvUnreadable()
+		}
+		_, doc, err := openEnvVersion(ctx, q, d.Box, a.id, a.version.Int64)
+		if err != nil {
+			return errEnvUnreadable()
+		}
+		for _, v := range doc.Vars {
+			for _, other := range apps {
+				if other.id == a.id || (a.id != s.app && other.id != s.app) || !namesHost(v.Value, other.name) {
+					continue
+				}
+				if a.id == s.app {
+					found = append(found, v.Name+" names "+other.name+", which stays")
+				} else {
+					found = append(found, a.name+"'s "+v.Name+" names this app")
+				}
+			}
+		}
+	}
+	if len(found) > 0 {
+		slices.Sort(found)
+		found = slices.Compact(found)
+		out.Ticks = append(out.Ticks, MoveTick{tickSiblings, strings.Join(found[:min(len(found), 10)], "; ") + ". They will not reach each other across servers."})
+	}
+	return nil
+}
+
+// namesHost reports whether value names the app as a host: the name with no other letter,
+// digit or hyphen beside it.
+func namesHost(value, app string) bool {
+	return regexp.MustCompile(`(^|[^a-zA-Z0-9-])` + regexp.QuoteMeta(app) + `($|[^a-zA-Z0-9-])`).MatchString(value)
+}
+
+// moveTarget chooses or checks the project the app will be in: a new one, or the one that
+// apps of the same project moved to before.
+func (d *svcDeps) moveTarget(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanOut, s *moveSubject) error {
+	var earlier sql.NullString
+	// By the project's id: a name swap gives a name to another project.
+	// Also when that old app was deleted since: the row keeps its project.
+	err := q.QueryRowContext(ctx, `SELECT p.name FROM app_moves m JOIN services t ON t.id = m.to_service_id JOIN projects p ON p.id = t.project_id
+		WHERE m.mode = 'move' AND m.state IN ('switched', 'done') AND json_extract(m.choices_json, '$.from_project') = ?1
+		AND ifnull(m.to_server, '') = ?2 COLLATE NOCASE ORDER BY m.id DESC LIMIT 1`, s.projectID, s.to).Scan(&earlier)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	name := in.Project
+	if name == "" {
+		name = earlier.String
+	}
+	for n := 2; name == "" && n < 100; n++ {
+		candidate := fmt.Sprintf("%s-%d", s.project, n)
+		var taken bool
+		if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE name = ?)`, candidate).Scan(&taken); err != nil {
+			return err
+		}
+		if !taken {
+			name = candidate
+		}
+	}
+	s.newName, out.Project = name, name
+	if err := policy.ValidateName(name); err != nil {
+		out.Blocks = append(out.Blocks, "give the new project a name: "+err.Error())
+		return nil
+	}
+	var id int64
+	err = q.QueryRowContext(ctx, `SELECT id FROM projects WHERE name = ?`, name).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return err
+	case !strings.EqualFold(name, earlier.String):
+		out.Blocks = append(out.Blocks, "a project named "+name+" already exists")
+		return nil
+	}
+	s.newProject = id
+	var environment bool
+	if err := q.QueryRowContext(ctx, `SELECT environment_of IS NOT NULL FROM projects WHERE id = ?`, id).Scan(&environment); err != nil {
+		return err
+	}
+	if environment {
+		out.Blocks = append(out.Blocks, name+" is an environment of another project: choose another name")
+		return nil
+	}
+	var taken bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services WHERE project_id = ? AND name = ?)`, id, s.name).Scan(&taken); err != nil {
+		return err
+	}
+	if taken {
+		out.Blocks = append(out.Blocks, name+" has an app named "+s.name+" already")
+	}
+	return nil
+}
+
+// judgeKeepName says whether the old project's name can go along, and blocks a move that asks
+// for it when it cannot.
+func judgeKeepName(ctx context.Context, q moveQuerier, in MoveIn, out *MovePlanOut, s moveSubject) error {
+	can, err := canKeepName(ctx, q, s.projectID, s.app, s.newProject, 0)
+	if err != nil {
+		return err
+	}
+	out.CanKeepName = can
+	if !in.KeepName {
+		return nil
+	}
+	if !can {
+		out.Blocks = append(out.Blocks, "the name "+s.project+" can only go along with the last app of the project, when all others moved to the same new project")
+		return nil
+	}
+	var busy int
+	if err := q.QueryRowContext(ctx, otherProjectJobs, s.projectID, s.newProject, 0).Scan(&busy); err != nil {
+		return err
+	}
+	if busy > 0 {
+		out.Blocks = append(out.Blocks, "a job of one of the two projects is queued or running: the names cannot be swapped beside it")
+	}
+	return nil
+}
+
+// judgeServers is what only the servers can say: whether each enrolled side is connected,
+// synced and new enough. Nothing starts with half of what is needed.
+func (d *svcDeps) judgeServers(ctx context.Context, out *MovePlanOut, s moveSubject) {
+	caps := []string{agent.CapDeploy}
+	if s.volumes > 0 {
+		caps = append(caps, agent.CapVolumeStream)
+	}
+	for _, server := range []string{s.from, s.to} {
+		if server == "" {
+			continue
+		}
+		if d.Gate == nil {
+			out.Blocks = append(out.Blocks, "this ServerDock cannot reach other servers")
+			continue
+		}
+		if err := d.Gate.Check(ctx, RemoteServer(server), caps...); err != nil {
+			out.Blocks = append(out.Blocks, agent.CleanText(err.Error(), 300))
+		}
+	}
+	out.Ready = len(out.Blocks) == 0
+}
+
+// planMove is moves.plan.
+func (d *svcDeps) planMove(ctx context.Context, _ actions.Call, in MoveIn) (MovePlanOut, error) {
+	out, s, err := d.judgeMove(ctx, d.DB.R, in, 0)
+	if err != nil {
+		return out, err
+	}
+	d.judgeServers(ctx, &out, s)
+	out.Plan = movePlanHash(out, s, in.KeepName)
+	return out, nil
+}

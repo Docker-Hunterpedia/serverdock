@@ -208,6 +208,7 @@ new app's rows → build or pull → check → [hold jobs, stop old] → transfe
 **After the commit the old container is removed. Its volumes, variables, files and image stay.** That is the way back, and it has a second use: a ServerDock whose database was restored from before the move finds no old container that it could start on old data.
 
 - The commit sets the old app's `active_deploy_id` to NULL and keeps the version in `from_deploy_id`. The resync's present rule, "a container of another version than the live one is removed" (`resync.go:504-553`), then does the rest. No new unattended action is needed.
+- **Directly before the commit the new server is asked once more** (within 5 seconds: it answers, and the new containers run). If not, the move has failed and the old app starts: its data is untouched and nobody has used the new one. What that server does between the answer and the written commit cannot be known. Then the move ends `switched` and the app comes back with its server; this window cannot be closed.
 - **When the job ends, by commit or failure, it releases both locks and then runs the per-service resync for both apps, each on its own server.** The reconnect is only the backstop. The locks go first, because `serviceResync` skips a locked service (`resync.go:288`). Today a job resyncs only its own service (`server.go:765-784`), so the old app would wait for a full sync, perhaps for weeks. Going back does the same.
 - **While a row is `switched` or `returning`, `from_deploy_id` counts as live** in `versions.go` (`WhyNot`), `prune.go:23`, `env.go:553` and `files.go:556`, as `Live` in `keepSet`, and in the `keep` list of 0045's `built_images_remove`. Otherwise its image, its row or its variables could be cleaned up, and the way back with them.
 - **Lists, CLI and API show the old app with the state `moved`,** not "not deployed", and offer no Rollback (`services.go:1103,1117`, `deployreads.go:219`).
@@ -279,7 +280,7 @@ A name is not a machine: web1 can be rebuilt and enrolled again. Its volumes wou
 - The confirmation stores the instance id and the certificate serial of each enrolled side.
 - They are compared before each step that talks to that server and inside the commit. A difference stops it: "web1 is not the machine you confirmed. It was enrolled again on 3 January."
 - **Going back needs only the old server's pin,** before it starts and in its commit. Otherwise a taken-over new server could block the way back by reporting another instance id.
-- **The same machine enrolled again** (same instance id, new serial) can be confirmed anew for Go back: the dialog says when it was enrolled again, and the fresh code stores the new serial. Another instance id stays refused.
+- **A server enrolled again is refused for Go back, also when it is the same machine** (same instance id, new serial). Confirming it anew is not in this version. The old app's volumes, variables, files and image stay on that server, untouched, for the admin to use by hand.
 - A certificate renewal updates the stored serial in the transaction that promotes the new certificate (`servers/renewal.go`). Nothing else does, except that confirmation.
 
 ### An honest outage
@@ -379,7 +380,7 @@ One function, `mayRun(service)`. The resync, the boot pass, deploys, builds, res
   - `state restore` writes the meta key `restored_at` into the extracted copy, beside 0039's track F, so a crash cannot lose it. The next start, **before the boot pass and the first resync**, sets `restore_hold` for every app with a live version and removes the key, in one transaction.
   - At the first sync of an app's server the hold ends by itself if the live version's container **runs**. That is the normal case after a restore on the same machine.
   - Otherwise it stays, also when the container is stopped: a move had stopped it, and its server was away since. The resync does not start such a container.
-  - Held are scheduled jobs, webhooks, `image_hooks`, automatic updates and that start; `mayRun` answers for all of them. The page says: "ServerDock was restored to 14 December, and this app was not running. It may have been moved since." **`services.confirm_restored`** or a deploy by hand ends the hold, for one app or for all that are listed.
+  - Held are scheduled jobs, webhooks, `image_hooks`, automatic updates and that start; `mayRun` answers for all of them. The page says: "ServerDock was restored to 14 December, and this app was not running. It may have been moved since." **`services.confirm_restored`** or a deploy by hand by a signed-in administrator ends the hold, for one app or for all that are listed. While it lasts, only such a session may queue anything that starts the app; every token, member and MCP client is refused when it asks.
 - **A move that is open in the restored database** may have been finished after the archive was made. It ends as `failed` in that same transaction, but its new app is **not** deleted, and `filling` volumes become `found` (0042). Otherwise the clean-up could delete the only current data.
 - An older release put back by hand has none of this; 0039's text on going back applies. The automatic rollback of an update returns to a moment before the new version was ready, so no move is lost.
 - **The server page lists volumes with our label whose app is unknown**, on every server: name, size, when made. Nothing deletes them. The guide says how to get the data out.
@@ -620,8 +621,8 @@ The file starts with: "**Result: PENDING (maintainer). A row is done only with a
 | A scheduled job will not end | the move fails before the app was stopped, and names the job |
 | Cloudflare does not answer | `switched`; the record is marked open; Fix it (0041) |
 | The certificate is not issued after the switch | the app runs; the domain shows its error; Go back beside it |
-| The server that keeps the old app is revoked | Go back is refused until it is enrolled again; "Forget" ends the row |
-| It is enrolled again | the same machine: confirm it anew, then Go back. Another machine: refused with the reason |
+| The server that keeps the old app is revoked | Go back is refused; "Forget" ends the row |
+| It is enrolled again | Go back is refused with the reason, also for the same machine. The old data stays there |
 | The new server is taken over, revoked or enrolled again | Go back works with the tick; nothing is sent there |
 | A volume was removed by hand on the old server | Go back fails with its name and changes nothing |
 | ServerDock is rolled back to an older release | the update's rollback restores the older database; see "After a restore of an older state" |

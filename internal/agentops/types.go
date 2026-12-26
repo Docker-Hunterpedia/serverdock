@@ -477,6 +477,11 @@ type VolumeArgs struct {
 // Created is ADVISORY (for a log line, say): the agent inspects first and then
 // creates, so another creator may have won in between and the flag can be wrong.
 // It must never drive cleanup or rollback (never "remove what we created").
+//
+// One accepted exception (plan 0046): the clean-up of a failed move removes a volume of the
+// app that move made only if ensure said Created. The other creator would have to make the
+// same name with our three labels, for an app that is seconds old, within the milliseconds
+// between the inspect and the create, and only the move itself asks for it.
 type VolumeResult struct {
 	Name    string `json:"name"`
 	Created bool   `json:"created"`

@@ -229,6 +229,10 @@ func TestRollbackWhenTheImageIsGoneFailsImageGone(t *testing.T) {
 	g := newRRig(t)
 	g.start(false)
 	g.services()
+	// An image with no registry digest: nothing can be pulled by it again.
+	g.ops.pullFn = func(context.Context, string, func(agentops.PullProgress)) (agentops.PullResult, error) {
+		return agentops.PullResult{ImageID: testImageID}, nil
+	}
 	g.liveVia()
 	d2 := g.liveVia()
 	g.ops.imagesGone.Store(true)
