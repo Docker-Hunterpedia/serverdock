@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -86,6 +87,61 @@ func TestSyncAsksTheCertificatesOverItsOwnSession(t *testing.T) {
 	}
 	if n, paused := g.restarts(t); n != 0 || paused {
 		t.Errorf("%d restarts recorded, paused %v", n, paused)
+	}
+}
+
+// A restart of ServerDock is no restart of an enrolled server's proxy: it may run exactly this
+// list with an order under way, and a pause would make the load that cancels it. So a name
+// without a certificate is not paused by the first send, and only a load the server reports is
+// counted.
+func TestRestartsOfServerDockDoNotPauseAnEnrolledServersName(t *testing.T) {
+	for _, c := range []struct {
+		loads int
+		deaf  bool // the server cannot be asked again once it has the list
+	}{{0, false}, {1, false}, {1, true}} {
+		t.Run(fmt.Sprintf("loads-%d-deaf-%v", c.loads, c.deaf), func(t *testing.T) {
+			g := certRig(t) // the certificate is not there yet
+			var sent atomic.Bool
+			status := g.box.handlers()[agent.OpCertStatus]
+			apply := g.box.handlers()[agent.OpProxyApply]
+			g.box.extra = map[string]agent.Handler{agent.OpCertStatus: func(ctx context.Context, raw json.RawMessage, o *agent.Out) (any, error) {
+				if c.deaf && sent.Load() {
+					return nil, errors.New("no")
+				}
+				return status(ctx, raw, o)
+			}, agent.OpProxyApply: func(ctx context.Context, raw json.RawMessage, o *agent.Out) (any, error) {
+				sent.Store(true)
+				out, err := apply(ctx, raw, o)
+				if err != nil {
+					return nil, err
+				}
+				res := out.(agentops.ApplyResult)
+				res.Loads = c.loads
+				return res, nil
+			}}
+			a := g.EnrolledAgent(t, "web1", g.box.handlers(), nil)
+			select {
+			case <-g.WaitSession(t, "web1", 0).Synced():
+			case <-time.After(20 * time.Second):
+				t.Fatal("the session did not sync")
+			}
+			for range 3 {
+				sent.Store(false)
+				a = g.restarted(t, a, g.box.handlers())
+			}
+			n, paused := g.restarts(t)
+			if paused {
+				t.Error("the name was paused")
+			}
+			if want := 4 * c.loads; n != want {
+				t.Errorf("%d restarts recorded, want %d", n, want)
+			}
+			g.box.mu.Lock()
+			defer g.box.mu.Unlock()
+			if len(g.box.applies) == 0 || len(g.box.applies[len(g.box.applies)-1].Domains) != 1 || g.box.applies[len(g.box.applies)-1].Domains[0].Paused {
+				t.Errorf("the list the server holds: %+v", g.box.applies)
+			}
+		})
 	}
 }
 
