@@ -716,3 +716,22 @@ test('[mocked previews] the settings are inert while they are saved, and a late 
 	await expect(page.getByRole('status').filter({ hasText: 'Saved.' })).toHaveCount(0);
 	await expect(max).toHaveValue('5');
 });
+
+test('[mocked previews] a save that makes a new webhook secret holds the page until the secret is shown', async ({ page, server, admin }) => {
+	await twoProjects(page, server, admin);
+	let answer!: () => void;
+	const held = new Promise<void>((r) => (answer = r));
+	const repository = 'https://gitlab.example.com/acme/other';
+	await page.route('**/api/v1/actions/previews.settings_set', async (route) => {
+		await held;
+		await route.fulfill(json({ ...SETTINGS, repository, hook: { path: '/hooks/previews/abc', has_secret: true }, hook_secret: 'the-new-secret' }));
+	});
+	const form = page.getByTestId('card-preview-settings');
+	await form.getByLabel('Repository', { exact: true }).fill(repository);
+	await form.getByRole('button', { name: 'Save settings' }).click();
+	await page.evaluate(() => history.go(-2));
+	await expect(page.getByRole('status').filter({ hasText: 'Wait for the answer: a secret in it is shown once.' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'Previews of shop' })).toBeVisible();
+	answer();
+	await expect(page.getByTestId('preview-secret')).toContainText('the-new-secret');
+});
