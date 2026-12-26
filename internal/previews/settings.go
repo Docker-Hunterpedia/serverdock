@@ -160,7 +160,7 @@ func (in SettingsIn) Validate() error {
 	case len(in.Seed) > 0 && in.Server != "":
 		return errors.New("a copy of a database is only possible on the panel's server")
 	}
-	if n, err := domains.ParseDomainName(in.BaseDomain); err != nil || strings.HasPrefix(n.ASCII, "*.") {
+	if n, err := domains.ParseDomainName(in.BaseDomain); err != nil || strings.HasPrefix(n.ASCII, "*.") || domains.Private(n.ASCII) {
 		return errors.New("base_domain: a domain name such as preview.example.com")
 	}
 	for _, err := range []error{
@@ -496,7 +496,7 @@ func (d Deps) settingsSet(ctx context.Context, actor actions.Actor, in SettingsI
 	if err != nil {
 		return SettingsSetOut{}, err
 	}
-	base, err := domains.ParseDomainName(in.BaseDomain)
+	base, err := domains.ParseName(in.BaseDomain) // previews get public certificates
 	if err != nil {
 		return SettingsSetOut{}, actions.InvalidInput("base_domain: %v", err)
 	}

@@ -1024,6 +1024,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/certificates.site_install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Install the signed certificate on the domain's server and serve the domain with it. Without a certificate: remove it and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.site_install"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/certificates.site_request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Use a certificate of your own authority for a domain: its server makes a new key, which never leaves it, and answers with a signing request. The present certificate serves until the signed one is installed. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["certificates.site_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/cf_analytics.list": {
         parameters: {
             query?: never;
@@ -2010,6 +2044,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/actions/domains.use_internal_ca": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Serve a domain with a certificate of the internal CA: its server makes a new key, which never leaves it, and ServerDock signs for that one name. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["domains.use_internal_ca"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/actions/environments.create": {
         parameters: {
             query?: never;
@@ -2565,6 +2616,108 @@ export interface paths {
         put?: never;
         /** A service's deploy hook for CI jobs: whether it exists, its path and when it was last used. The secret is never returned. */
         post: operations["image_hooks.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** After ServerDock was restored from a backup: confirm that the internal CA is still the authority your devices trust, and sign what is due or lost. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.confirm_server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept a server that was enrolled again for the internal CA: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.confirm_server"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a certificate authority for private names: a root, whose key is thrown away, and an issuer that can sign only server certificates for names inside the zones. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The internal certificate authorities: names, zones, dates and the root certificate to install on devices. */
+        post: operations["internal_ca.get"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove a certificate authority that no domain uses, after its root was removed from every device. The name is typed to confirm; API tokens are always denied. */
+        post: operations["internal_ca.remove"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/actions/internal_ca.replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a new certificate authority beside the present one, which then signs no more. Install the new root on the devices, switch the names, then remove the old root. Needs fresh two-factor confirmation; API tokens are always denied. */
+        post: operations["internal_ca.replace"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5480,7 +5633,7 @@ export interface components {
                 count?: number;
                 /** @description deploy only: deploy, redeploy or rollback */
                 deploy_kind?: string;
-                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
+                /** @description what happened: deploy, signed_in, sign_in_step_old (an older record that may be only the password step), sign_in_incomplete (password accepted, second factor not completed), sign_in_refused, signed_out, password_changed, authenticator_reset, recovery_codes_regenerated, sessions_revoked, token_created, token_revoked, project_cloned, service_created, service_deleted, environment_changed, files_changed, resources_changed, volumes_changed, source_changed, processes_changed, public_port_changed, port_opened (also a change of an open one), port_closed, port_confirmed, database_access_opened, database_access_closed, service_restarted, service_rolled_back, domain_added, domain_removed, domain_moved, certificate_uploaded, certificate_added, certificate_replaced, certificate_deleted, certificate_used, certificates_moved, certificate_event, internal_ca_created, internal_ca_replaced, internal_ca_removed, internal_ca_server_confirmed, internal_ca_confirmed, internal_ca_used, panel_domain_changed, keep_ip_changed, acme_changed, registry_saved, registry_deleted, docker_acknowledged, lifecycle, docker_restarted, docker_reconnected, server_restarted restart_checked, restart_docker_down, environment_added, environment_set, environment_deleted, person_invited, person_joined, role_changed or person_removed */
                 kind: string;
                 /** @description deploy only: the deploy's number */
                 number?: number;
@@ -5719,7 +5872,7 @@ export interface components {
                 first_at: string;
                 /** @description the alert healed itself: it is not sent on its own and goes into the daily digest */
                 handled: boolean;
-                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
+                /** @description deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed) */
                 kind: string;
                 last_at: string;
                 /** @description when it was last sent on a channel; absent: never sent (no channel, or all failed) */
@@ -6698,6 +6851,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -6797,6 +6964,167 @@ export interface components {
             /** @description replace: how many domains use the new certificate */
             switched?: number;
             warnings?: string[];
+        };
+        CertificatesSiteInstallInput: {
+            /**
+             * Format: password
+             * @description the signed certificate and any intermediates, PEM, no private key; empty removes the certificate and its key from the server, for a domain that no longer uses it
+             */
+            chain_pem?: string;
+            /** @description the domain */
+            name: string;
+        };
+        CertificatesSiteInstallOutput: {
+            /** @description the proxy serves this change now */
+            applied: boolean;
+            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
+                cloudflare_origin?: boolean;
+                /** @description the row of the diagnostics table that explains the state */
+                code?: string;
+                days_left?: number;
+                /** @description the CA's cleaned problem text for the last failure */
+                detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
+                issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
+                /** @description the ASCII name */
+                name: string;
+                not_after?: string;
+                not_before?: string;
+                obtained_at?: string;
+                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                paused_until?: string;
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
+                primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+                redirect_permanent?: boolean;
+                /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
+                redirect_to?: string;
+                /** @description when Try again now becomes available, if it is not available now */
+                retry_available_at?: string;
+                /** @description why the proxy leaves this name out */
+                route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
+                /** @description <project>/<service> the domain belongs to */
+                service: string;
+                sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
+                /** @description automatic or upload */
+                source: string;
+                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                state: string;
+                /** @description uses Let's Encrypt's test service */
+                test_certs?: boolean;
+                /** @description the Unicode form, when it differs from the ASCII one */
+                unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
+            };
+            notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
+            warnings?: string[];
+        };
+        CertificatesSiteRequestInput: {
+            /** @description the domain */
+            name: string;
+            /** @description ask again although a request is waiting: the certificate signed for the earlier one can then not be installed */
+            replace?: boolean;
+        };
+        CertificatesSiteRequestOutput: {
+            /** @description the signing request, PEM */
+            csr: string;
+            /** @description the one name ServerDock read out of the request: check that your authority signs this and no other */
+            name: string;
+            /** @description the server that holds the key, empty for this one */
+            server?: string;
         };
         CfAnalyticsListInput: Record<string, never>;
         CfAnalyticsListOutput: {
@@ -8626,6 +8954,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -8903,6 +9245,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9033,6 +9389,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9127,6 +9497,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9256,6 +9640,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9383,6 +9781,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9515,6 +9927,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9643,6 +10069,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9778,6 +10218,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -9905,6 +10359,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -10034,6 +10502,164 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
+                /** @description automatic or upload */
+                source: string;
+                /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
+                state: string;
+                /** @description uses Let's Encrypt's test service */
+                test_certs?: boolean;
+                /** @description the Unicode form, when it differs from the ASCII one */
+                unicode?: string;
+                /** @description tunnel: through the server's Cloudflare tunnel; moving: served both ways while it moves; absent: directly */
+                via?: string;
+                /** @description where a moving name is going: tunnel or direct */
+                via_to?: string;
+                /** @description the stored Cloudflare zone this name is in */
+                zone?: string;
+            };
+            notice?: string;
+            /** @description what happened to the DNS records */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
+            warnings?: string[];
+        };
+        DomainsUseInternalCaInput: {
+            /** @description the domain */
+            name: string;
+            /** @description also when a signing request for your own authority is waiting: the certificate signed for it can then not be installed */
+            replace?: boolean;
+        };
+        DomainsUseInternalCaOutput: {
+            /** @description the proxy serves this change now */
+            applied: boolean;
+            domain: {
+                /** @description upload: the stored certificate the domain uses */
+                certificate_id?: number;
+                certificate_name?: string;
+                /** @description how an automatic certificate is proved: http or dns (a DNS check) */
+                challenge?: string;
+                cloudflare_origin?: boolean;
+                /** @description the row of the diagnostics table that explains the state */
+                code?: string;
+                days_left?: number;
+                /** @description the CA's cleaned problem text for the last failure */
+                detail?: string;
+                dns?: {
+                    /** @description when the check ran (UTC) */
+                    checked_at: string;
+                    code: string;
+                    message: {
+                        code: string;
+                        happened: string;
+                        /** @description the state symbol and word */
+                        heading: string;
+                        todo: string;
+                    };
+                } | null;
+                issuer?: string;
+                message?: {
+                    code: string;
+                    happened: string;
+                    /** @description the state symbol and word */
+                    heading: string;
+                    todo: string;
+                } | null;
+                /** @description the ASCII name */
+                name: string;
+                not_after?: string;
+                not_before?: string;
+                obtained_at?: string;
+                /** @description when ServerDock tries again (UTC); empty for a name Let's Encrypt paused */
+                paused_until?: string;
+                /** @description the service's oldest domain that serves the app itself, not one that redirects: what SD_FQDN is */
+                primary?: boolean;
+                /** @description marked as behind Cloudflare's proxy */
+                proxied?: boolean;
+                /** @description ServerDock's DNS records of this name, as last seen */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+                redirect_permanent?: boolean;
+                /** @description the domain of the same service this one sends its visitors to; absent: it serves the app */
+                redirect_to?: string;
+                /** @description when Try again now becomes available, if it is not available now */
+                retry_available_at?: string;
+                /** @description why the proxy leaves this name out */
+                route_error?: string;
+                /** @description a wildcard: preview names it serves, each of which needs its own certificate once it is removed */
+                serves_names?: number;
+                /** @description <project>/<service> the domain belongs to */
+                service: string;
+                sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -10918,6 +11544,142 @@ export interface components {
             /** @description the only image repository the hook deploys from: that of the service's image */
             repository: string;
             service: string;
+        };
+        InternalCaConfirmInput: {
+            /** @description of its root, as internal_ca.get shows it */
+            fingerprint: string;
+            /** @description the authority */
+            name: string;
+        };
+        InternalCaConfirmOutput: {
+            /** @description domains where that did not work; the daily run tries them again */
+            failed?: string[];
+            note: string;
+            /** @description domains that got a new certificate now */
+            signed: string[];
+        };
+        InternalCaConfirmServerInput: {
+            /** @description of the enrollment that is confirmed, as internal_ca.get shows it */
+            enrolled_at: string;
+            server: string;
+        };
+        InternalCaConfirmServerOutput: {
+            /** @description domains where that did not work; the daily run tries them again */
+            failed?: string[];
+            note: string;
+            /** @description domains that got a new certificate now */
+            signed: string[];
+        };
+        InternalCaCreateInput: {
+            /** @description 1 to 64 characters; devices show it */
+            name: string;
+            /** @description one to ten domains, such as corp.internal: no name outside them can be signed */
+            zones: string[];
+        };
+        InternalCaCreateOutput: {
+            created_at: string;
+            /** @description SHA-256 of the root certificate */
+            fingerprint: string;
+            name: string;
+            /** @description the domains served with a certificate of it */
+            names?: string[];
+            /** @description when the root ends */
+            not_after: string;
+            /** @description the root certificate to install on devices */
+            root_pem: string;
+            /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+            state: string;
+            /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+            unconfirmed?: boolean;
+            zones: string[];
+        };
+        InternalCaGetInput: Record<string, never>;
+        InternalCaGetOutput: {
+            /** @description the newest first; empty while none was made */
+            cas: {
+                created_at: string;
+                /** @description SHA-256 of the root certificate */
+                fingerprint: string;
+                name: string;
+                /** @description the domains served with a certificate of it */
+                names?: string[];
+                /** @description when the root ends */
+                not_after: string;
+                /** @description the root certificate to install on devices */
+                root_pem: string;
+                /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+                state: string;
+                /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+                unconfirmed?: boolean;
+                zones: string[];
+            }[];
+            /** @description servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server */
+            unconfirmed_servers?: {
+                /** @description send it with the confirmation */
+                enrolled_at: string;
+                /** @description the address the enrollment came from */
+                enrolled_from?: string;
+                server: string;
+            }[];
+        };
+        InternalCaRemoveInput: {
+            /** @description of its root, as internal_ca.get shows it */
+            fingerprint: string;
+            /** @description the authority */
+            name: string;
+            /** @description the root was removed from every device that had it */
+            removed_everywhere: boolean;
+        };
+        InternalCaRemoveOutput: {
+            /** @description the newest first; empty while none was made */
+            cas: {
+                created_at: string;
+                /** @description SHA-256 of the root certificate */
+                fingerprint: string;
+                name: string;
+                /** @description the domains served with a certificate of it */
+                names?: string[];
+                /** @description when the root ends */
+                not_after: string;
+                /** @description the root certificate to install on devices */
+                root_pem: string;
+                /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+                state: string;
+                /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+                unconfirmed?: boolean;
+                zones: string[];
+            }[];
+            /** @description servers that were enrolled again: nothing is signed for them until an admin confirms each with internal_ca.confirm_server */
+            unconfirmed_servers?: {
+                /** @description send it with the confirmation */
+                enrolled_at: string;
+                /** @description the address the enrollment came from */
+                enrolled_from?: string;
+                server: string;
+            }[];
+        };
+        InternalCaReplaceInput: {
+            /** @description 1 to 64 characters; devices show it */
+            name: string;
+            /** @description one to ten domains, such as corp.internal: no name outside them can be signed */
+            zones: string[];
+        };
+        InternalCaReplaceOutput: {
+            created_at: string;
+            /** @description SHA-256 of the root certificate */
+            fingerprint: string;
+            name: string;
+            /** @description the domains served with a certificate of it */
+            names?: string[];
+            /** @description when the root ends */
+            not_after: string;
+            /** @description the root certificate to install on devices */
+            root_pem: string;
+            /** @description active: it signs; retired: replaced, its root is still to be removed from the devices; lost: its key cannot be opened any more */
+            state: string;
+            /** @description ServerDock was restored from a backup: nothing is signed until an admin confirms with internal_ca.confirm that devices still trust this authority */
+            unconfirmed?: boolean;
+            zones: string[];
         };
         InvestigateChangesInput: {
             /** @description how far back, 1 to 168 (default 24) */
@@ -13351,6 +14113,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -13909,6 +14685,20 @@ export interface components {
                 /** @description <project>/<service> the domain belongs to */
                 service: string;
                 sha256?: string;
+                /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                site_certificate?: {
+                    /** @description the server holds a certificate for this name */
+                    installed?: boolean;
+                    /** @description the installed or lost one was signed by the internal CA of this panel */
+                    internal_ca?: boolean;
+                    /** @description when the installed one ends */
+                    not_after?: string;
+                    /** @description why the last one was not installed */
+                    reason?: string;
+                    requested_at: string;
+                    /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                    state: string;
+                } | null;
                 /** @description automatic or upload */
                 source: string;
                 /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -14294,6 +15084,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -14813,6 +15617,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -15322,6 +16140,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -15796,6 +16628,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -16231,6 +17077,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -16735,6 +17595,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -17154,6 +18028,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -17616,6 +18504,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -18059,6 +18961,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -18476,6 +19392,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -18895,6 +19825,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -19322,6 +20266,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -19782,6 +20740,20 @@ export interface components {
                     /** @description <project>/<service> the domain belongs to */
                     service: string;
                     sha256?: string;
+                    /** @description the certificate of your own authority, made on the server of the app; present once a signing request was asked for */
+                    site_certificate?: {
+                        /** @description the server holds a certificate for this name */
+                        installed?: boolean;
+                        /** @description the installed or lost one was signed by the internal CA of this panel */
+                        internal_ca?: boolean;
+                        /** @description when the installed one ends */
+                        not_after?: string;
+                        /** @description why the last one was not installed */
+                        reason?: string;
+                        requested_at: string;
+                        /** @description requested, installed or failed; waiting: it is on the server and not in use yet; not_served: the agent of the server cannot serve it */
+                        state: string;
+                    } | null;
                     /** @description automatic or upload */
                     source: string;
                     /** @description secure, setting_up, test, not_public, paused, needs_action, expired or unknown */
@@ -28445,6 +29417,240 @@ export interface operations {
             };
         };
     };
+    "certificates.site_install": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesSiteInstallInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesSiteInstallOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "certificates.site_request": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificatesSiteRequestInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["CertificatesSiteRequestOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "cf_analytics.list": {
         parameters: {
             query?: never;
@@ -35241,6 +36447,123 @@ export interface operations {
             };
         };
     };
+    "domains.use_internal_ca": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DomainsUseInternalCaInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["DomainsUseInternalCaOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     "environments.create": {
         parameters: {
             query?: never;
@@ -39017,6 +40340,710 @@ export interface operations {
                         /** @enum {string} */
                         audit: "recorded" | "unrecorded" | "not_audited";
                         data?: components["schemas"]["ImageHooksGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.confirm": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaConfirmInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaConfirmOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.confirm_server": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaConfirmServerInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaConfirmServerOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.create": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaCreateInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaCreateOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.get": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaGetInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaGetOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.remove": {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+                /** @description the exact target of the action */
+                "SD-Confirm": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaRemoveInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaRemoveOutput"];
+                        plan?: {
+                            steps?: string[];
+                            summary?: string;
+                        };
+                        request_id: string;
+                    };
+                };
+            };
+            /** @description Error (invalid_input). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked). */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (denied, mfa_required, confirm, csrf or origin). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (unknown_action or not_found). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (conflict or needs_ack). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (misdirected). */
+            421: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (rate_limited). */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (action_failed). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error (audit_unavailable, busy or unavailable). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    "internal_ca.replace": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 1: report what the action would do, run nothing (only for actions with a dry run) */
+                "SD-Dry-Run"?: "1";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalCaReplaceInput"];
+            };
+        };
+        responses: {
+            /** @description The action ran (or, with SD-Dry-Run, its plan). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @enum {string} */
+                        audit: "recorded" | "unrecorded" | "not_audited";
+                        data?: components["schemas"]["InternalCaReplaceOutput"];
                         plan?: {
                             steps?: string[];
                             summary?: string;

@@ -854,6 +854,9 @@ func registerViaActions(r *actions.Registry, d *svcDeps) {
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in DomainViaIn) string { return in.Name },
 		Execute: func(ctx context.Context, c actions.Call, in DomainViaIn) (DomainChangeOut, error) {
+			if n, err := domains.ParseDomainName(in.Name); err == nil && domains.Private(n.ASCII) {
+				return DomainChangeOut{}, actions.InvalidInput("a private name cannot go through a Cloudflare tunnel")
+			}
 			return d.setVia(ctx, c, in)
 		},
 	})

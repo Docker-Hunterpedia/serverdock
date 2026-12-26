@@ -230,6 +230,29 @@ func checkRules(rules []proxyspec.SiteRules) error {
 	return nil
 }
 
+// withoutCert takes the uploaded names this agent holds no certificate for out of a: each
+// becomes a block row, so that it is neither served nor sent to a certificate authority.
+func (h *handlers) withoutCert(a *ApplyArgs) []string {
+	var gone []string
+	a.Uploaded = slices.DeleteFunc(slices.Clone(a.Uploaded), func(host string) bool {
+		if h.SiteCerts.Has(host) {
+			return false
+		}
+		gone = append(gone, host)
+		return true
+	})
+	if len(gone) > 0 {
+		a.Domains = slices.Clone(a.Domains)
+		for i, d := range a.Domains {
+			if slices.Contains(gone, d.Host) {
+				a.Domains[i] = DomainSpec{Host: d.Host, Block: true}
+			}
+		}
+		h.Log.Warn("names are left out: this server holds no certificate for them", "names", len(gone))
+	}
+	return gone
+}
+
 // rulesAt is the rules a route or a domain names; a place that does not exist is refused, so
 // a protected site can never be served without its login.
 func rulesAt(rules []proxyspec.SiteRules, i int) (*proxyspec.SiteRules, error) {
@@ -253,10 +276,16 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 			h.blockRefused(ctx, a)
 		}
 	}()
+	var noCert []string
 	if h.Remote {
-		// Plan 0046 D: a name this agent holds its own certificate for may be listed.
+		// Plan 0046 D: a name this agent holds its own certificate for may be listed. One it
+		// holds none for is left out of this list and reported: one lost file must not stop
+		// every change of the server's routes. A server with no SiteCerts takes no name.
 		rest := a
-		rest.Uploaded = slices.DeleteFunc(slices.Clone(a.Uploaded), func(host string) bool { return h.SiteCerts != nil && h.SiteCerts.Has(host) })
+		if h.SiteCerts != nil {
+			noCert = h.withoutCert(&a)
+			rest.Uploaded = nil
+		}
 		if err := checkRemoteApply(rest, h.acmeExtra); err != nil {
 			return nil, err
 		}
@@ -405,7 +434,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 				failed = []int{}
 			}
 			sort.Ints(failed)
-			out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads, LeftOut: leftOut}
+			out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads, LeftOut: leftOut, NoCert: noCert}
 			h.markStale(ctx, a, &out)
 			return out, nil
 		}
@@ -415,7 +444,7 @@ func (h *handlers) proxyApply(ctx context.Context, raw json.RawMessage, _ *agent
 	if failed == nil {
 		failed = []int{}
 	}
-	out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads, LeftOut: leftOut}
+	out := ApplyResult{Applied: true, FailedPorts: failed, ConfigError: res.ConfigError, Loads: res.Loads, LeftOut: leftOut, NoCert: noCert}
 	if h.ProxyStore != nil && !isStartup(ctx) {
 		if res.ConfigError == "" {
 			// The result is the truth: what runs now is what is saved. A failed write does not

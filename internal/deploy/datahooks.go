@@ -82,7 +82,8 @@ type DataHooks struct {
 	MayRun func(ctx context.Context, q jobs.RowQuerier, service, job int64) error
 	// MoveTransfer is the transfer stage of a deploy with Snapshot.Move (plan 0046): the image
 	// is there and the new version not yet started. Its context has the job's limit. release,
-	// when not nil, is called when the deploy ends, on every way out. A deploy of a move is
+	// when not nil, is called when the step that goes live returns, on every way out: after a
+	// failure that is before the candidate is removed (mayrun.go still holds the old app back). A deploy of a move is
 	// refused without MoveTransfer and MoveCommit.
 	MoveTransfer func(ctx context.Context, d DataDeploy) (release func(), err error)
 	// MoveCheck is the first thing such a deploy does, before anything is sent to a server:

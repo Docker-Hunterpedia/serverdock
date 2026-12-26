@@ -172,6 +172,23 @@ func CopyFor(code string, a Args) (Message, bool) {
 		if a["urgent"] != "" {
 			heading = "▲ Expires in <n> days"
 		}
+		switch a["site"] {
+		case "own":
+			happened = "The certificate expires on <date>. ServerDock can't renew it."
+			todo = "Make a new signing request on the domain's page, and install what your authority signs."
+		case "internal":
+			happened = "The certificate of the internal CA expires on <date>. ServerDock signs a new one by itself when it can reach the server."
+			todo = "Check that the server is connected, or sign one now on the domain's Certificate page."
+		}
+	case "byo_expired":
+		switch a["site"] {
+		case "own":
+			happened = "The certificate expired on <date>. Browsers reject it."
+			todo = "Make a new signing request on the domain's page, or switch to automatic HTTPS."
+		case "internal":
+			happened = "The certificate of the internal CA expired on <date>. Devices reject it."
+			todo = "Check that the server is connected, then sign a new one on the domain's Certificate page."
+		}
 	}
 	// One pass over the template: a place with a value gets it, one without becomes
 	// "(unknown)". A value is never read again, so angle brackets inside it (a CA's HTML

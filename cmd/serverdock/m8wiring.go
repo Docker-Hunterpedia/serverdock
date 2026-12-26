@@ -109,7 +109,7 @@ func dailyHook(eng *alerts.Engine, routes *deploy.Routes, st *store.Store, ups d
 		}
 		out := make([]alerts.Cert, 0, len(cs))
 		for _, c := range cs {
-			out = append(out, alerts.Cert{Domain: c.Domain, Service: c.Service, Upload: c.Upload, NotAfter: c.NotAfter, StoredID: c.StoredID, StoredName: c.StoredName})
+			out = append(out, alerts.Cert{Domain: c.Domain, Service: c.Service, Upload: c.Upload, NotAfter: c.NotAfter, StoredID: c.StoredID, StoredName: c.StoredName, Differs: c.Differs, Site: c.Site, Internal: c.Internal, Replaced: c.Replaced})
 		}
 		eng.Certs(out)
 	}
