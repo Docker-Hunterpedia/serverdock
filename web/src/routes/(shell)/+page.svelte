@@ -51,6 +51,8 @@
 	import { GUIDE_TEXT, withCommands } from '../../lib/shield';
 	import { absolute } from '../../lib/time';
 	import { getShield, type ShieldStatus } from '../../lib/shield';
+	import { hostFix } from '../../lib/fixes';
+	import { hostStatus, type HostStatus } from '../../lib/hostupdates';
 
 	// Shown once, right after signing in; never from storage.
 	let notice = $state(flash.notice);
@@ -76,6 +78,7 @@
 	let checks: SystemChecks | undefined = $state();
 	let maintenance: Maintenance | undefined = $state();
 	let shield: ShieldStatus | undefined = $state();
+	let host: HostStatus | undefined = $state();
 	let serverRows: ServerRow[] | undefined = $state();
 	let requests: number | undefined = $state();
 	let setup: Setup | undefined = $state();
@@ -135,7 +138,9 @@
 				ask('changes.list', () => runAction<{ pending: number }>('changes.list', { brief: true }, c.signal))
 			]);
 			// Secure sign-in is read only while the checklist shows; if it cannot be read the item is left out.
-			const pkr = stp.x && !stp.x.hidden ? await soft(getPasskeyState(c.signal)) : undefined;
+			// Whether the panel can install or restart is read only when a warning would offer it.
+			const fixable = can('host.updates_status') && shd.x?.checks.some((x) => hostFix(x, undefined));
+			const [pkr, hu] = await Promise.all([stp.x && !stp.x.hidden ? soft(getPasskeyState(c.signal)) : undefined, fixable ? soft(hostStatus(c.signal)) : undefined]);
 			if (c !== ctrl) return;
 			passkeys = pkr?.x;
 			dlist = dl;
@@ -146,6 +151,7 @@
 			checks = chk.x;
 			maintenance = mnt.x;
 			shield = shd.x;
+			host = hu?.x;
 			serverRows = svr.x?.servers;
 			requests = chg.x?.pending;
 			setup = stp.x;
@@ -169,6 +175,7 @@
 			docker = undefined;
 			checks = undefined;
 			shield = undefined;
+			host = undefined;
 			serverRows = undefined;
 			setup = undefined;
 			passkeys = undefined;
@@ -279,7 +286,7 @@
 	const steps = $derived(setupSteps(setup, passkeys));
 
 	// The domain entries offer certificate work, so a member sees them on the service's Domains tab only.
-	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: admin ? dlist : undefined, panel, maintenance, shield, servers: serverRows, requests }));
+	const entries = $derived(attentionEntries({ services, docker, checks, exposed: exposure?.containers.length, domains: admin ? dlist : undefined, panel, maintenance, shield, host, servers: serverRows, requests }));
 
 	let retryBusy = $state(false);
 	async function retryNow(d: { name: string }) {
@@ -438,7 +445,11 @@
 									<a href={servicePath(e.service)}>{e.service.service}</a>: {e.text}
 								{:else if e.kind === 'check' && e.check}
 									<strong>{e.text}</strong>
-									<div class="acts"><a href={e.href}>{e.hrefText}<span class="sr">: {e.check.title}</span></a>{#if safeDocs(e.check.docs)}<a href={safeDocs(e.check.docs)} target="_blank" rel="noopener noreferrer">Read about {checkTopic(e.check.id)} (opens GitHub)</a>{/if}</div>
+									{#if e.fix?.button}
+										<div class="acts"><a class="button" href={e.fix.button.href}>{e.fix.button.label}<span class="sr">{e.fix.button.sr}</span></a></div>
+									{:else}
+										<div class="acts"><a href={e.href}>{e.hrefText}<span class="sr">: {e.check.title}</span></a>{#if safeDocs(e.check.docs)}<a href={safeDocs(e.check.docs)} target="_blank" rel="noopener noreferrer">Read about {checkTopic(e.check.id)} (opens GitHub)</a>{/if}</div>
+									{/if}
 								{:else if e.kind === 'docker' && docker}
 									{e.text}
 									<div class="acts"><button type="button" onclick={acknowledge} aria-disabled={ackBusy ? 'true' : undefined}>Acknowledge Docker version change ({docker.engine})</button></div>
@@ -452,10 +463,12 @@
 									</div>
 								{:else}
 									{#if e.warning}<span class="sr">Warning: </span>{/if}<span>{#each withCommands(e.text) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span>
-									{#if e.href || e.dismissKey}
+									{#if e.fix?.note}<span class="fixnote" data-testid="fix-note">{#each withCommands(e.fix.note) as p, i (i)}{#if p.code}<code>{p.text}</code>{:else}{p.text}{/if}{/each}</span>{/if}
+									{#if e.href || e.dismissKey || e.fix?.button || e.guide}
 										<div class="acts">
+											{#if e.fix?.button}<a class="button" href={e.fix.button.href}>{e.fix.button.label}</a>{/if}
 											{#if e.href}<a href={e.href} target={e.external ? '_blank' : undefined} rel={e.external ? 'noopener noreferrer' : undefined}>{e.hrefText}{#if e.kind === 'proxy'}<span class="sr"> (choose a service)</span>{/if}</a>{/if}
-											{#if e.guide}<a href={e.guide} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: Restart needed</span></a>{/if}
+											{#if e.guide}<a href={e.guide} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: {e.text.split(':')[0]}</span></a>{/if}
 											{#if e.dismissKey}<button type="button" data-dismiss aria-label="Dismiss: {e.text}" onclick={() => dismissNotice(e)} aria-disabled={dismissBusy ? 'true' : undefined}>Dismiss</button>{/if}
 										</div>
 									{/if}
@@ -581,6 +594,11 @@
 		.alist .acts {
 			margin-left: auto;
 		}
+	}
+	.fixnote {
+		display: block;
+		flex-basis: 100%;
+		color: var(--muted);
 	}
 	.right {
 		margin-left: auto;

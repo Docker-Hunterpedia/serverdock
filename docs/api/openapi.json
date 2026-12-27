@@ -49492,6 +49492,10 @@
                   "description": "RFC 3339, only when source is doctor",
                   "type": "string"
                 },
+                "command": {
+                  "description": "the command that fixes it on the server, on a warning of the updates and restart-needed checks; where server updates from the panel are on, Settings › Updates does the same",
+                  "type": "string"
+                },
                 "detail": {
                   "type": "string"
                 },
@@ -49589,6 +49593,10 @@
             "items": {
               "additionalProperties": false,
               "properties": {
+                "command": {
+                  "description": "a command that helps on the server, on a disk-data warning or problem; Settings › Housekeeping in the panel cleans up what ServerDock can free",
+                  "type": "string"
+                },
                 "detail": {
                   "type": "string"
                 },

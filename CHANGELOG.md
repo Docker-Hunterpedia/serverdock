@@ -15,6 +15,8 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - A service's page follows a restart or a deploy by itself.
 - Checkboxes line up with their labels.
 - Domains behind Cloudflare's proxy are described correctly.
+- Warnings about pending updates, a needed restart and low disk space have a button to the page that fixes them, on ShieldDock and the Projects page. A command shows only when the button cannot be used, with the reason.
+- API: `shield.status` checks and `system.checks` give the command in a new `command` field; it is no longer part of `detail`.
 
 ## v0.2.0 — 2026-12-26
 

@@ -339,7 +339,8 @@ test.describe('Overview structure', () => {
 		for (const kind of ['service', 'docker', 'engine', 'check', 'exposure', 'domain']) await expect(attentionKind(page, kind), kind).toHaveCount(1);
 		await expect(attentionKind(page, 'service')).toContainText('The live version has exited');
 		await expect(attentionKind(page, 'check')).toContainText('Problem: Free disk space');
-		await expect(attentionKind(page, 'check').getByRole('link', { name: /See the check on ShieldDock/ })).toHaveAttribute('href', '/shield#check-disk-data');
+		await expect(attentionKind(page, 'check').getByRole('link', { name: 'Clean up disk space', exact: true })).toHaveAttribute('href', '/settings/housekeeping#disk-use');
+		await expect(attentionKind(page, 'check').getByRole('link')).toHaveCount(1);
 		await expect(attentionKind(page, 'engine')).toContainText('Docker 27.9.0 is older than 28');
 		await expect(attentionKind(page, 'engine').getByRole('link', { name: /Read about this/ })).toHaveAttribute('target', '_blank');
 		await expect(attentionKind(page, 'exposure').getByRole('link', { name: 'See the exposure row on ShieldDock' })).toHaveAttribute('href', '/shield#exposure-row');

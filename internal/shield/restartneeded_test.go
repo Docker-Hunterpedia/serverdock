@@ -59,6 +59,9 @@ func TestRestartRowTexts(t *testing.T) {
 	if c.State != "warning" || !strings.Contains(c.Detail, "linux-image-6.8.0-51-generic, libc6, systemd, b, c and 2 more.") || !strings.Contains(c.Detail, "Restart when it suits you") {
 		t.Errorf("list: %+v", c)
 	}
+	if c.Command != "sudo reboot" || strings.Contains(c.Detail, "sudo") {
+		t.Errorf("command: %+v", c)
+	}
 	c = restartRow(t, restartFS(ubuntuRelease, map[string]string{checks.RebootFlagPath: "x"}), false)
 	if c.State != "warning" || !strings.Contains(c.Detail, "(the list of packages could not be read)") {
 		t.Errorf("no list: %+v", c)
@@ -77,6 +80,9 @@ func TestRestartRowTexts(t *testing.T) {
 	c = restartRow(t, restartFS(ubuntuRelease, nil), false)
 	if c.State != "ok" || !strings.HasSuffix(c.Detail, "no installed package asked for one.") {
 		t.Errorf("ubuntu off, no kernel: %+v", c)
+	}
+	if c.Command != "" {
+		t.Errorf("an ok row has no command: %+v", c)
 	}
 	c = restartRow(t, restartFS(ubuntuRelease, map[string]string{"/proc/sys/kernel/osrelease": "6.8.0-51-generic", "/boot/vmlinuz-6.8.0-51-generic": "x"}), false)
 	if c.State != "ok" || !strings.Contains(c.Detail, "the running kernel is the newest installed.") {

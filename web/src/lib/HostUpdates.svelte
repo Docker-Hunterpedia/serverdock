@@ -9,7 +9,9 @@
 	import type { FormSpec } from './FormDialog.svelte';
 	import StatusIcon from './StatusIcon.svelte';
 	import { ApiError } from './api';
+	import { arriveAt } from './arrive';
 	import { copyText } from './copy';
+	import { HOST_OFF } from './fixes';
 	import { autoWord, fresh, hostCheck, hostLog, hostPackages, hostReboot, hostStatus, hostUpgrade, installable, jobLive, needsRestart, runLive, type HostLog, type HostStatus } from './hostupdates';
 	import { mutationMessage } from './services';
 	import { GUIDE_TEXT } from './shield';
@@ -171,6 +173,7 @@
 			/* no sessionStorage */
 		}
 		void poll();
+		arriveAt('server-updates');
 	});
 	onDestroy(() => {
 		gone = true;
@@ -271,7 +274,6 @@
 		void log?.text;
 		if (stick && logBox) void tick().then(() => logBox && (logBox.scrollTop = logBox.scrollHeight));
 	});
-	const OFF = { off: 'Turned off on this server. Turn on: sudo serverdock host-updates enable', not_set_up: 'Not set up on this server yet. Run sudo serverdock upgrade on the server.', unavailable: 'Not available on this system (it needs Debian or Ubuntu, installed with sudo).' };
 </script>
 
 <FormDialog bind:this={dialog} />
@@ -288,7 +290,7 @@
 				<div class="hostacts"><button type="button" onclick={() => poll()}>Try again</button></div>
 			{:else}<p class="note">Loading…</p>{/if}
 		{:else if !on}
-			<p class="txt" data-testid="host-off">{OFF[s.state as keyof typeof OFF] ?? OFF.unavailable}</p>
+			<p class="txt" data-testid="host-off">{HOST_OFF[s.state as keyof typeof HOST_OFF] ?? HOST_OFF.unavailable}</p>
 			<p class="txt"><a href={GUIDE} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}</a></p>
 		{:else}
 			{#if reconnect}

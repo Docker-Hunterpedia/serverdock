@@ -281,8 +281,15 @@ func diskFix(s State) string {
 	if s == Ok {
 		return ""
 	}
-	return "Free some disk space (remove unused images with docker image prune, old logs and backups), or use a bigger disk."
+	return "Free some disk space (remove unused images with " + DiskCommand + ", old logs and backups), or use a bigger disk."
 }
+
+// DiskAdvice and DiskCommand are diskFix in two parts, for the API: the panel leads with its
+// own cleanup button, so the advice it shows names no command. The CLI prints diskFix.
+const (
+	DiskAdvice  = "Free some disk space (unused images, old logs and backups), or use a bigger disk."
+	DiskCommand = "docker image prune"
+)
 
 func (r *runner) checkFirewall() []Result {
 	res := Result{ID: IDFirewall, Title: titleOf(IDFirewall)}

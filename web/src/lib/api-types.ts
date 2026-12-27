@@ -22096,6 +22096,8 @@ export interface components {
             checks: {
                 /** @description RFC 3339, only when source is doctor */
                 checked_at?: string;
+                /** @description the command that fixes it on the server, on a warning of the updates and restart-needed checks; where server updates from the panel are on, Settings › Updates does the same */
+                command?: string;
                 detail: string;
                 docs: string;
                 /** @description a how-to guide (https), on the updates and restart-needed checks */
@@ -22122,6 +22124,8 @@ export interface components {
         SystemChecksInput: Record<string, never>;
         SystemChecksOutput: {
             checks: {
+                /** @description a command that helps on the server, on a disk-data warning or problem; Settings › Housekeeping in the panel cleans up what ServerDock can free */
+                command?: string;
                 detail: string;
                 /** @description the documentation link for this check */
                 docs: string;

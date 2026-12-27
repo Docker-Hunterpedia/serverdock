@@ -37,7 +37,8 @@ Pending updates, from Ubuntu's update-notifier file, and whether unattended upgr
 - **Warning:** security updates are pending and automatic updates are off.
 - **Unknown:** there is no notifier file (Debian, for example). Check with `apt list --upgradable`.
 - How to install them without surprises: [Safely update the server](guides/safe-server-updates.md).
-- **Where to install them:** when server updates from the panel are on, the row says "Install them in Settings › Updates." Check, install and restart run there (plan 0030, ADR 0028). Otherwise install them over SSH as the guide says.
+- **Where to install them:** a warning has an **Install updates** button, on this row and on the Projects page, that opens Settings › Updates, where check, install and restart run (plan 0030, ADR 0028). When server updates from the panel cannot be used, the row says why and shows the command instead. The `restart-needed` warning works the same way with **Restart server**.
+- **For API and AI clients:** `detail` holds the facts only; on a warning the command is in `command`.
 
 ### restart-needed
 
