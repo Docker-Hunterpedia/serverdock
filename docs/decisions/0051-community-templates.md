@@ -1,6 +1,6 @@
 # 0051 — Community templates from the Dokploy catalogue
 
-**Status:** accepted. **Date:** 2026-12-26. **Who decided:** the maintainer. **Amends:** the Phase 3 line of [plan 0044](../plans/0044-config-adoption-and-templates.md) about other products' catalogues and logos, and point 3 of [ADR 0042](0042-size-ceilings-until-phase-2-closes.md).
+**Status:** accepted. **Date:** 2026-12-26. **Who decided:** the maintainer. **Amends:** the Phase 3 line of [plan 0044](../plans/0044-config-file-adopt-up-and-templates.md) about other products' catalogues and logos, and point 3 of [ADR 0042](0042-size-ceilings-until-phase-2-closes.md).
 
 **Context.** ServerDock had eight templates, written from each project's own documentation and installed with their real images by CI. That is far too few to choose from. [Dokploy/templates](https://github.com/Dokploy/templates) holds several hundred under the MIT licence.
 

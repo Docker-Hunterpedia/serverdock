@@ -153,7 +153,9 @@ export const GROUPS: Group[] = [
 
 /** From docs/roadmap.md and docs/features.md: none of this is built. */
 export const PLANNED: { phase: string; items: string }[] = [
-	{ phase: 'Phase 3: light built-in AI', items: 'Your own Claude API key, explanations of failed deploys and alerts, an in-panel chat, image vulnerability scanning, project export and import.' },
-	{ phase: 'Phase 4: teams', items: 'Organisations and roles per project, single sign-on, audit export and a second approval for production deploys.' },
-	{ phase: 'Phase 5: company and scale', items: 'An optional Postgres backend for high availability, a private network between servers, importers from other panels and uptime checks.' },
+	{ phase: 'Phase 3A: switch and learn', items: 'Import from Dokploy and Coolify, a list of what already runs on a server, guides for every topic, and a ready question for the AI client you already use.' },
+	{ phase: 'Phase 3B: ShieldDock security', items: 'Known vulnerabilities and end of support, unsafe app dependencies and images, a firewall and SSH hardening.' },
+	{ phase: 'Phase 3C: many servers', items: 'System updates for connected servers, a few at a time, uptime checks and status pages, and staging with real data.' },
+	{ phase: 'Phase 4: daily comfort and teams', items: 'Idle apps that sleep, Postgres recovery to a point in time, a file browser for volumes, roles per project, single sign-on and audit export.' },
+	{ phase: 'Phase 5: company and scale', items: 'An optional Postgres backend for high availability and a private network between servers.' },
 ];

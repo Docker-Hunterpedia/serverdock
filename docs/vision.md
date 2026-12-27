@@ -4,7 +4,7 @@
 
 ## One line
 
-**A self-hosted PaaS and server manager that runs on a 1 GB VPS beside your apps, with a Claude agent you can ask anything about your servers.**
+**A self-hosted PaaS and server manager that runs on a 1 GB VPS beside your apps, and that your own AI client can answer questions about.**
 
 ## The problem
 
@@ -24,7 +24,7 @@ Self-hosted panels like Coolify and Dokploy made "your own Heroku" popular, but 
 | **Safe** | No shell strings, ever: typed operations on the Docker API. Agents dial out, so there are no stored SSH keys and no inbound ports. 2FA at every sign-in, audit log, signed releases. |
 | **Honest** | The UI shows real state, says `unknown` when it doesn't know, and never reports success before the work is done. Failures come with the evidence and a next step. |
 | **Simple** | One binary, one command to install, SQLite inside. No Redis, no Swarm, no Kubernetes required. |
-| **AI-native, with guardrails** | A built-in Claude assistant and an MCP endpoint share one set of typed tools. Reads run freely; writes need a dry run and your approval. Secrets never reach the model. |
+| **AI-native, with guardrails** | Your own AI client works through an MCP endpoint, with the same typed actions as the panel. Reads run freely; writes need a dry run and your approval. Secrets never reach the model. |
 | **Fully open** | Open source with team features included: no paywall on RBAC, SSO or multi-server. |
 
 ## Who it's for (staged)
@@ -38,7 +38,7 @@ Self-hosted panels like Coolify and Dokploy made "your own Heroku" popular, but 
 - A new user installs on a $4 1 GB VPS and deploys their first app from git with HTTPS in **under 5 minutes**.
 - Published idle numbers stay **5–10× lower** than Coolify and Dokploy, release after release.
 - Zero critical command-injection CVEs, because the design leaves no place for them.
-- An operator can ask the assistant "why is my API returning 502s?" and get an evidence-backed answer from logs, metrics and deploy history.
+- An operator can ask their AI client "why is my API returning 502s?" and get an evidence-backed answer from logs, metrics and deploy history.
 
 ## Non-goals (for now)
 

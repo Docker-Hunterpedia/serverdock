@@ -2,7 +2,7 @@
 
 *Draft 1, 2026-11-20. AI-written; not yet confirmed by the maintainer. Phases refer to [roadmap.md](roadmap.md). "From" credits where the idea comes from in [research/](research/).*
 
-Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI + ops · **P4** teams · **P5** company/scale. (MCP: read-only in P1, write actions in P2. See ADR 0006.)
+Legend: **P1** MVP · **P2** multi-server & builds · **P3** switching, ShieldDock security, many servers · **P4** daily comfort and teams · **P5** company/scale. (MCP: read-only in P1, write actions in P2. AI is through MCP only: ADR 0053.)
 
 ## 1. Install, update, operate ServerDock itself
 
@@ -39,7 +39,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Scheduled jobs / cron per app — **built, plan 0037** | P2 | all |
 | Move or copy an app to another server (**built, plan 0046**; [guide](guides/moving-apps.md); tested with one Docker daemon only) | P2 | Dokploy #812 (top request), Openship |
 | Registry-less push: send only missing layers to the target server | P5 | Uncloud |
-| Importers from Coolify, Dokploy, CapRover | P5 | Temps |
+| **Import from Dokploy, then Coolify**: a report first, then projects, apps, databases, domains, variables and data; the old server keeps running until you switch. CapRover only if people ask | P3 | Temps. Moved from P5 by the maintainer 2026-12-28 |
 
 ## 3. Builds
 
@@ -48,7 +48,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Local build with cgroup memory/CPU caps so builds can't OOM your apps | P1 | ours |
 | Dedicated **builder server** (agent role `builder`, BuildKit started on demand) (**built, plan 0045**; [guide](guides/builds-elsewhere.md); not yet tried with an arm64 server and an amd64 panel) | P2 | Komodo, Coolify, Dokploy |
 | Build in CI (generated GitHub Actions workflow → registry → deploy) (**built, plan 0045**; [guide](guides/builds-elsewhere.md#github-actions); not yet run in a real repository) | P2 | ours |
-| Registry cache; optional built-in registry (Zot) | P3+ | |
+| Registry cache; optional built-in registry (Zot) | P4 | |
 
 ## 4. Domains, proxy, TLS
 
@@ -94,9 +94,9 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 | Request ID tracing from proxy to app logs (**built, plan 0040**; [guide](guides/request-logs.md)) | P2 | ours |
 | Alerts (container down, restart loop, disk/RAM thresholds, cert expiry, backup failed, and a check that every service came back after Docker or the server restarted) | P1 | all |
 | Notifications: email, webhook, Telegram, Discord, Slack, ntfy (the last three **built, plan 0038**) | P1 (email, webhook, Telegram) / P2 (rest) | all |
-| Request analytics from the proxy log | P3 | Coolify |
-| Prometheus `/metrics` endpoint; log/OTLP export | P3 | Dokploy |
-| Uptime checks and public status page | P5 | Temps |
+| Request analytics from the proxy log | P4 | Coolify |
+| Prometheus `/metrics` endpoint; log/OTLP export | P4 | Dokploy |
+| Uptime checks and public status page | P3 | Temps, ServerOS. Moved from P5 by the maintainer 2026-12-28 (§15) |
 
 ## 8. Web terminal & files
 
@@ -104,20 +104,20 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 |---|---|---|
 | Container shell in the browser (xterm.js), authenticated like REST, short-lived tickets (**built, plan 0047**; [guide](guides/terminal.md); on the panel's own server only) | P2 | all |
 | Host root shell: off by default; when enabled needs admin + fresh 2FA code + typed hostname confirmation each time (**built, plan 0047**; [guide](guides/server-shell.md)) | P2 | ours |
-| File browser for volumes (read; write behind permission) | P3 | Coolify |
+| File browser for volumes (read; write behind permission) | P4 | Coolify |
 
-## 9. AI: MCP first, light built-in AI later (ADR 0006)
+## 9. AI: through MCP only (ADR 0006, ADR 0053)
 
 | Feature | Phase | From / note |
 |---|---|---|
-| **One typed action registry** behind UI, REST, CLI, MCP and the later built-in AI — AI can never do more than the caller | P1 | research/03 |
+| **One typed action registry** behind UI, REST, CLI, MCP — AI can never do more than the caller | P1 | research/03 |
 | MCP endpoint, **read-only**, scoped `read` tokens, secret redaction, tool output treated as untrusted | P1 | ours, Coolify, Dokploy |
 | MCP investigation tools: failing services, explain deploy failure, what changed (**built, plan 0038**); search logs, logs around a time, trace request (**built, plan 0047**; [guide](guides/mcp.md); no run with a real AI client yet), audit trail (open) | P2 | ours |
 | MCP write actions: a client asks → `pending_approval` → approve in the panel → execute; destructive needs typed confirmation — **built, plan 0038** | P2 | research/03 |
 | Claude Code skills (`/serverdock:investigate` and `/serverdock:change`; **built, plan 0047**; [guide](guides/mcp.md#skills-for-claude-code); no run with a real AI client yet) | P2 | Temps |
-| Light built-in AI, BYO key (encrypted), model per job: Haiku 5.5 triage, Sonnet 5.5 chat, Opus 5.5 deep diagnosis, Fable 5.2 opt-in | P3 | |
-| Automatic alert / failed-deploy explanations ("restarted 5×, OOM at 512 MB limit") | P3 | MCP can't do this |
-| "Explain this" button; in-panel chat for users without an AI client | P3 | Dokploy has log-AI only |
+| **"Ask your AI"** on failed deploys, logs and alerts: copies a ready question for the MCP client you already use | P3 | instead of a built-in AI with an API key (ADR 0053) |
+| Plain explanations of common failures, without AI ("restarted 5×, out of memory at the 512 MB limit") | P3 | ours |
+| A built-in AI, an API key in ServerDock, or a chat in the panel | not planned | ADR 0053, maintainer 2026-12-28 |
 
 ## 10. Templates (one-click apps)
 
@@ -125,7 +125,7 @@ Legend: **P1** MVP · **P2** multi-server & builds · **P3** light built-in AI +
 |---|---|---|
 | Template catalog in Compose format with variables (**built, plan 0044**; [guide](guides/templates.md)) | P2 | all |
 | **CI-tested templates**: each template is installed, health-checked and upgraded in CI; pinned versions (**built, plan 0044**, for the templates in the program; its first run is open) | P2 | gap: catalogs rot |
-| Import Coolify/Dokploy template formats | P3 | research/01 |
+| Import Coolify's templates (Dokploy's are **built**, ADR 0051) | P4 | research/01 |
 | Easy community contribution format (**built, plan 0044**; [guide](guides/templates.md#contribute-a-template)) | P2 | Runtipi |
 
 ## 11. Teams, access, API
@@ -160,7 +160,7 @@ These are features competitors have that the first draft missed. They were found
 | More DB engines: MongoDB, ClickHouse (**built, plan 0042**), KeyDB/Dragonfly, libSQL | P2 | Coolify, Dokploy |
 | More notifications: Pushover, Gotify — **built, plan 0038** | P2 | Coolify, Dokploy |
 | Container image vulnerability scanning (opt-in, on the builder) | P3 | Coolify v4.7 |
-| Custom proxy config snippets (advanced escape hatch) | P3 | Coolify |
+| Custom proxy config snippets (advanced escape hatch) | P4 | Coolify |
 | Project export/import between ServerDock instances | P3 | Dokploy, Coolify |
 | Server hardening checks: pending security updates, SSH password login, open ports, firewall status | **P1** | 1Panel, Coolify (OS patching). Moved to P1 by QSEC-1 and built as ShieldDock's host checks ([plan 0015](plans/0015-abuse-and-host-protection.md) P1-1); installing and restarting are run from the panel (next row) |
 | Server (Linux) updates from the panel: check, install (`apt-get upgrade`) and restart from Settings › Updates, with a live log; root runs three fixed operations behind dormant path units | **P1** | Plan 0030, [ADR 0028](decisions/0028-host-updates-from-the-panel.md); opt out with `--no-host-updates` |
@@ -184,6 +184,8 @@ These are features competitors have that the first draft missed. They were found
 | Cosmos | proxy security, SSO in front of apps, restic backups | Yes; VPN and storage pooling are out of scope |
 | CapRover / Easypanel | one-click apps, polished UX | Yes |
 | Temps | importers, observability, agent skills | Yes; error tracking only as a plugin |
+| ServerOS | updates of many servers, CVE watch, uptime checks and status pages, SSO | Yes (§15, P4); hosted panel, white label, serverless and audit packs are not planned |
+| Sentinel-Monitor | CVE and end-of-support watch without root, dependency scan, read-only MCP | Yes (§15) |
 
 ## 13. Added after the final gap check (2026-11-20)
 
@@ -226,11 +228,11 @@ Sources: [research/04-final-gap-check.md](research/04-final-gap-check.md). It co
 | Internal CA for private names (**built, plan 0046**; [guide](guides/internal-ca.md)) | P2 | companies |
 | Per-project alert routing (**built, plan 0038**); per service (**built, plan 0047**) | P2 | Dokploy #572 |
 | Compose conformance test suite (behave like `docker compose`) (**built, plan 0044**; [what a file may hold](compose-support.md)) | P2 | Coolify #7655, #5921 |
-| Postgres point-in-time recovery (WAL-G) | P3 | Coolify #7423 |
-| **Scale-to-zero**: sleep idle apps/previews, Caddy wakes them on request | P3 | Dokploy #2154; Fly autostop |
-| Usage & cost view per project (from existing metrics) | P3 | Railway/Vercel |
-| One-click DB password rotation with redeploy of dependents | P3 | security |
-| Azure DevOps, Codeberg git sources | P3 | Dokploy #1949, #2021 |
+| Postgres point-in-time recovery (WAL-G) | P4 | Coolify #7423 |
+| **Scale-to-zero**: sleep idle apps/previews, Caddy wakes them on request | P4 | Dokploy #2154; Fly autostop |
+| Usage & cost view per project (from existing metrics) | P4 | Railway/Vercel |
+| One-click DB password rotation with redeploy of dependents | P4 | security |
+| Azure DevOps, Codeberg git sources | P4 | Dokploy #1949, #2021 |
 | Required second-person approval for prod deploys | P4 | reuses the approval flow |
 | Terraform/Pulumi provider (generated from OpenAPI) | P4 | Dokploy #1555 (66) |
 | Rootless Docker / Podman runtime | P5 | Portainer #2991; keep the runtime abstraction from P1 |
@@ -254,7 +256,31 @@ The maintainer's decision of 2026-12-11: record the big features for Phase 2 her
 | **Request logs and Cloudflare lookups** (**built, plan 0040**; [guide](guides/request-logs.md); the lookups have not been run against a real Cloudflare account).<br>• An opt-in proxy access log per service: Off, errors only, or all (sampled). Capped and rotated, query strings stripped, panel hosts never logged, and the logger chosen independent of the Host header's case. Reuses the access log rules of [plan 0015](plans/0015-abuse-and-host-protection.md) D16.<br>• Searched on demand through the M8 log search; nothing is indexed in the background.<br>• `Cf-Ray` and `CF-Connecting-IP` recorded per request only when the peer is in Cloudflare's published ranges; never through `trusted_proxies`.<br>• A separate **read-only** Cloudflare analytics token: on-demand Ray ID and IP lookups, and "blocked at Cloudflare" per service, through the GraphQL Analytics API. Query variables only, the time range clamped to what the zone's plan allows (its settings node), rate-limited, and results marked "sampled" when they are.<br>• Not Logpush ingestion, Instant Logs or Workers (Phase 3 at the earliest). | P2 | maintainer 2026-12-11. Extends the P1 log search (§7) and "Cloudflare-aware" (§4) |
 | **Proxy firewall in ShieldDock** (**built, plan 0040**; [guide](guides/app-protection.md); not run against a real Cloudflare account).<br>• Block, rate-limit, log and allow rules; country rules; rate-limit presets.<br>• "Under attack" mode per service, with a browser check.<br>• Detections: distributed sign-in abuse, range attacks, slow scans.<br>• Optional auto-ban with expiry and a bans table. Verified search engine crawlers are never banned.<br>• Block Tor exits and hosting networks on sensitive paths.<br>• "View requests" and "Block…" from request-log rows.<br>• Any change that weakens protection needs a signed-in session (ADR 0022, changed by ADR 0052). | P2 | maintainer 2026-12-11. Builds on ShieldDock app protection ([plan 0015](plans/0015-abuse-and-host-protection.md) P2-1 to P2-7, [plan 0018](plans/0018-shielddock-revision-2.md)) and on the request logs above |
 | **Installable app (PWA) with push notifications** (Web Push as another notification channel) (**built, plan 0047**; [guide](guides/phone-app.md); not tried on a real phone) | P2 | maintainer 2026-12-11 |
-| **Database data explorer** (the browser **built, plan 0047**; [guide](guides/databases.md#looking-at-the-data); "Ask AI for SQL" is Phase 3).<br>• Read-only table browser for Postgres and MySQL; a Redis key browser.<br>• Optional "Ask AI for SQL": read-only queries only, and the AI redaction rules apply (no values or secrets sent to a provider). It needs the built-in AI's BYO key (P3), so the explorer can ship without it first. | P2 | maintainer 2026-12-11 |
+| **Database data explorer** (the browser **built, plan 0047**; [guide](guides/databases.md#looking-at-the-data); "Ask AI for SQL" is not planned, ADR 0053).<br>• Read-only table browser for Postgres and MySQL; a Redis key browser. | P2 | maintainer 2026-12-11 |
+
+## 15. Server care and ShieldDock (maintainer 2026-12-28)
+
+From the public pages and docs of [ServerOS](https://serveros.com/features) and the README and source of [Sentinel-Monitor](https://github.com/neshala/sentinel-monitor) v0.5.4 (MIT), read 2026-12-28. Neither was installed. Not built. Each needs its own plan.
+
+| Feature | Phase | From / note |
+|---|---|---|
+| **Known vulnerabilities** in ShieldDock: the CVEs in the server's packages, worst first, a mark on those used in attacks (CISA KEV), and whether a waiting update fixes them. A loud alert only for high, critical and exploited ones, one per episode. Also as a read-only MCP tool | P3 | Sentinel-Monitor (without root), ServerOS OS Watch (its docs: not in self-hosted panels yet). Rules for the plan are below |
+| **End of support** in ShieldDock: the system, the databases and the runtimes ServerDock knows about, against [endoflife.date](https://endoflife.date), with a warning 90 days before | P3 | Sentinel-Monitor |
+| **System updates of connected servers**: host checks, check, install and restart for every server; a rollout to a few servers at a time that stops at the first failure; services that must not restart are left out unless a person says so | P3 | ServerOS. The panel's own server is built (plan 0030). Needs a security review: root work on another server through the agent |
+| **Uptime checks and a public status page**: check sites and ports, alert when one stops answering, a page for customers with incidents | P3 | ServerOS, Temps. A check from the same server cannot see that the server itself is down: run it from another connected server, or say so in the panel |
+| **Vulnerable app dependencies**: read `package-lock.json`, `composer.lock`, `Cargo.lock` and similar when an app is built from Git (opt-in) | P3 | Sentinel-Monitor |
+| **Find what already runs**: a read-only list of system services outside Docker, with their ports; adopting containers on connected servers | P3 | ServerOS. Adopting on the panel's own server is built (plan 0044) |
+| **Alerts for failed SSH sign-ins** | P3 | ServerOS. The panel's own sign-in surge alert is built |
+| **Copy a project to staging with its real data** | P3 | ServerOS. [Environments](guides/environments.md) are built and start empty |
+| **Database health**: connections, slow queries, latency | P3 | Sentinel-Monitor |
+
+Rules for the vulnerability plan:
+
+- **Read without root.** `/var/lib/dpkg/status` is readable by everybody, so the service needs no new rights.
+- **Look up the source package, not the installed one.** OSV lists Ubuntu problems by source name. Tried 2026-12-28 with version 3.0.13-0ubuntu3.1: `openssl` gives 62 entries, its installed package `libssl3t64` gives none.
+- **Unknown is never OK.** When a source cannot be reached, say so with the time of the last good answer; do not show "none" or "not exploited".
+- **Nothing leaves unasked** (ADR 0007). Asking OSV sends the server's package names and versions, so it is opt-in and the panel says what is sent. The plan compares it with downloading the lists.
+- **No second program.** Built into ServerDock, a scan a few times a day, within the footprint budgets.
 
 ## Explicitly not building
 
