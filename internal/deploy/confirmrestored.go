@@ -77,7 +77,7 @@ func (d *svcDeps) confirmRestored(ctx context.Context, in ConfirmRestoredIn) (Co
 
 func registerConfirmRestored(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[ConfirmRestoredIn, ConfirmRestoredOut]{
-		Name: "services.confirm_restored", Summary: "After a state restore: say that these apps, which were not running then, may run again. A stopped one is started. Make sure first that none of them was moved to another server meanwhile. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "services.confirm_restored", Summary: "After a state restore: say that these apps, which were not running then, may run again. A stopped one is started. Make sure first that none of them was moved to another server meanwhile. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in ConfirmRestoredIn) string { return strings.Join(in.Services, ",") },
 		Execute: func(ctx context.Context, _ actions.Call, in ConfirmRestoredIn) (ConfirmRestoredOut, error) {

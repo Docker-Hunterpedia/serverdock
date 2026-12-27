@@ -1,6 +1,6 @@
 // Alerts on this browser (plan 0047, 47-E). The service worker is registered only when somebody switches them on.
 import type { components } from './api-types';
-import { runAction, withStepUp } from './api';
+import { runAction } from './api';
 
 export type Devices = components['schemas']['PushDevicesOutput'];
 export type Device = NonNullable<Devices['devices']>[number];
@@ -74,11 +74,7 @@ export async function switchOn(publicKey: string, label: string, showNames: bool
 	subscription ??= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
 	const { endpoint, keys } = subscription.toJSON();
 	try {
-		const out = await withStepUp(
-			() => runAction<{ id: string }>('push.subscribe', { label, show_names: showNames, subscription: { endpoint: endpoint!, p256dh: keys!.p256dh, auth: keys!.auth } }),
-			'to send alerts to this device',
-			'Switch on'
-		);
+		const out = await runAction<{ id: string }>('push.subscribe', { label, show_names: showNames, subscription: { endpoint: endpoint!, p256dh: keys!.p256dh, auth: keys!.auth } });
 		asked = undefined;
 		return out.id;
 	} catch (e) {

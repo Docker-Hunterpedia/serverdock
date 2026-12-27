@@ -4,7 +4,7 @@
 	// way back. Every step says in words what to do; copying and downloading are only a help. The hook's secret is
 	// returned once: it is held in this component only, and the page is not left before it is marked as saved.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { Cancelled, runAction, withStepUp } from './api';
+	import { runAction } from './api';
 	import { webhookUrl } from './builds';
 	import Card from './Card.svelte';
 	import type { ImageHook, ImageHookCreated, Workflow } from './ci';
@@ -23,14 +23,12 @@
 		focus: boolean;
 		/** What the page already read. */
 		initial?: ImageHook;
-		/** The page owns the step-up dialog; this tells it what the code is for. */
-		step: (why: string, verb: string) => void;
 		/** The hook was made or deleted. */
 		onhook: (exists: boolean) => void;
 		/** Close the steps; `build`: go on to building here. */
 		onclose: (build: boolean) => void;
 	};
-	let { ctx, focus, initial, step, onhook, onclose }: Props = $props();
+	let { ctx, focus, initial, onhook, onclose }: Props = $props();
 
 	const svc = $derived(ctx.service!);
 	const remote = $derived(!!svc.server && svc.server !== 'local');
@@ -96,8 +94,7 @@
 		try {
 			await fn(ref);
 		} catch (e) {
-			if (e instanceof Cancelled) ctx.say('Cancelled. Nothing was changed.');
-			else if (ctx.ref === ref) await ctx.fail(e);
+			if (ctx.ref === ref) await ctx.fail(e);
 		} finally {
 			busy = false;
 		}
@@ -118,9 +115,8 @@
 			document.getElementById('ci-image')?.focus();
 			return;
 		}
-		step(`to change the image of ${ctx.ref}`, 'Save image');
 		await change('Saving the image…', async (ref) => {
-			await withStepUp(() => runAction('services.set_source', { service: ref, image_ref: name }));
+			await runAction('services.set_source', { service: ref, image_ref: name });
 			if (ctx.ref !== ref) return;
 			await ctx.load(false);
 			await load();
@@ -140,16 +136,15 @@
 		if (replacing) {
 			const ok = await confirmDialog?.ask({
 				title: `Replace the deploy hook of ${ctx.ref}?`,
-				lines: ['The current address and secret stop working at once. Both secrets in GitHub have to be changed to the new ones.', 'This needs a fresh two-factor code.'],
+				lines: ['The current address and secret stop working at once. Both secrets in GitHub have to be changed to the new ones.'],
 				confirm: 'Replace hook',
 				danger: true
 			});
 			if (!ok) return;
 		}
-		step(`to ${replacing ? 'replace' : 'make'} the deploy hook of ${ctx.ref}`, replacing ? 'Replace hook' : 'Make hook');
 		await change(replacing ? 'Replacing the hook…' : 'Making the hook…', async (ref) => {
 			making = true;
-			const out = await withStepUp(() => runAction<ImageHookCreated>('image_hooks.create', { service: ref })).finally(() => (making = false));
+			const out = await runAction<ImageHookCreated>('image_hooks.create', { service: ref }).finally(() => (making = false));
 			if (ctx.ref !== ref) return;
 			const { secret: s, ...rest } = out;
 			secret = s;
@@ -287,7 +282,7 @@
 			</li>
 			<li>
 				<h3 id="ci-step2" tabindex="-1">2. Make the deploy hook</h3>
-				<p>The hook is the address GitHub calls, with a secret that signs the call. Making it needs a fresh two-factor code.</p>
+				<p>The hook is the address GitHub calls, with a secret that signs the call.</p>
 				{#if !imageReady}<p class="hint" id="ci-hook-why">First do step 1.</p>{/if}
 				<div class="actions">
 					<button type="button" class={info.exists || !imageReady ? '' : 'primary'} onclick={() => (imageReady ? void create() : ctx.say('First do step 1.'))} aria-disabled={busy || !imageReady ? 'true' : undefined} aria-describedby={imageReady ? undefined : 'ci-hook-why'}>{info.exists ? 'Replace hook' : 'Make hook'}</button>

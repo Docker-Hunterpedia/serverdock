@@ -2,6 +2,20 @@
 
 All notable changes are listed here. Each release has an honest **Breaking changes** section.
 
+## Unreleased
+
+### Breaking changes
+- **Security: two-factor at sign-in now counts for the whole session** (up to 7 days, or 12 hours without use). Deploys, domains, DNS, secrets, app terminals, deletes, new API tokens and invitations no longer ask for a code again. Changing how you sign in (password, authenticator, passkeys, recovery codes), making a person an administrator or a member, changing the panel's domain, setting the backup passphrase and opening a shell on the server still do. Somebody with your open session can now do all the rest, so sign out on shared computers and check Settings › Security. API tokens, AI clients and webhooks can do no more than before, and deleting still asks for the name. A queued job now runs while the sign-in that queued it counts, not only for 5 minutes. A session ended by the 5th wrong code, by the 20-session limit or by a change of the panel's name now cancels its jobs. [Decision](docs/decisions/0052-two-factor-at-sign-in-counts-for-the-session.md).
+
+### Fixes
+- Adding a new subdomain offers **Create record** when its zone is stored.
+- A template can make the domain's DNS record as it installs (`create_dns`).
+- The panel says when the server's public address is missing, instead of leaving out the DNS choice without a word.
+- Live logs no longer show terminal colour codes.
+- A service's page follows a restart or a deploy by itself.
+- Checkboxes line up with their labels.
+- Domains behind Cloudflare's proxy are described correctly.
+
 ## v0.2.0 — 2026-12-26
 
 A new dashboard, 441 app templates, and the rest of Phase 2: builds and previews, moving apps between servers, app protection, environments and members, volume backups, and a web terminal.

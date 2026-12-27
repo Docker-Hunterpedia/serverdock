@@ -40,7 +40,7 @@ The top of the Protection tab says what the app's server has confirmed, not only
 
 Below it are the numbers of refused requests, and of those that "would have been refused", since the server's proxy started.
 
-Every change needs a signed-in administrator. A change that makes the protection **weaker**, such as removing a block or raising a limit, also asks for a fresh passkey or two-factor code and is noted as a quiet alert.
+Every change needs a signed-in administrator. A change that makes the protection **weaker**, such as removing a block or raising a limit, needs a signed-in session (API tokens are refused) and is noted as a quiet alert.
 
 ## A good order to switch things on
 
@@ -104,7 +104,7 @@ Probe paths only count while the probe pack is on. Paths under **Excluded prefix
 
 When you switch the probe pack or the bans on, they watch for 24 hours. Tick "Refuse at once, without 24 hours of watch first" to skip that.
 
-**Lift a ban.** Open **ShieldDock › Bans**, choose the server and press **Unban**. It asks for a fresh code. The address can be banned again for new strikes. **View requests** shows what it did, if the app keeps a request log. If at least four addresses of one network were banned within an hour, the page offers to block the range.
+**Lift a ban.** Open **ShieldDock › Bans**, choose the server and press **Unban**. The address can be banned again for new strikes. **View requests** shows what it did, if the app keeps a request log. If at least four addresses of one network were banned within an hour, the page offers to block the range.
 
 Bans are kept in each server's memory. A restart or an update forgets them. For a lasting ban, make a Block rule.
 
@@ -131,7 +131,7 @@ One button, with an end after 1, 3, 6, 12 or 24 hours. While it is on:
 - a visitor without a pass gets 60 requests a minute;
 - the public port of an app with a domain answers 403. An app with only a public port gets the limits and no check.
 
-Switching it on asks for nothing. Ending it early asks for a fresh code. Passes from before do not count while it is on, but a pass from before an attack works again afterwards.
+Switching it on asks for nothing. Ending it early needs a signed-in session. Passes from before do not count while it is on, but a pass from before an attack works again afterwards.
 
 ## Security headers
 
@@ -141,7 +141,7 @@ You can add `nosniff`, `Referrer-Policy`, who may frame the app, `Permissions-Po
 
 ServerDock has to know who the visitor is. Behind a proxy it first sees only the proxy's address.
 
-- **Cloudflare with the orange cloud.** The domain has to be marked as behind Cloudflare. Until it is, the state says "Partly enforced", and rules by address, country and ban do not match. Open the service's **Domains** tab, choose the domain and press **Mark as proxied**, or **Turn on Cloudflare's proxy** if ServerDock manages the zone. It needs a signed-in administrator with a fresh code; API tokens are refused.
+- **Cloudflare with the orange cloud.** The domain has to be marked as behind Cloudflare. Until it is, the state says "Partly enforced", and rules by address, country and ban do not match. Open the service's **Domains** tab, choose the domain and press **Mark as proxied**, or **Turn on Cloudflare's proxy** if ServerDock manages the zone. It needs a signed-in administrator; API tokens are refused.
 - **A Cloudflare tunnel** made by ServerDock needs no mark. See [Cloudflare Tunnel](cloudflare-tunnel.md).
 - **A proxy of your own:** under **The way in**, choose the header it sends (`X-Forwarded-For` or `X-Real-IP`) and enter its addresses, at most 16. Keep the ranges small: everyone who has an address in them can pretend to be any visitor.
 

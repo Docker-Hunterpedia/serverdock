@@ -58,7 +58,7 @@ Open the address it prints, enter the setup token, and deploy your first app. Th
 
 These parts are built and tested in CI, but not yet against the real service or device:
 
-- Cloudflare DNS, wildcards and Tunnel with a real Cloudflare account, and backups to a real S3 service.
+- Cloudflare wildcards and Tunnel with a real Cloudflare account, and backups to a real S3 service. Making a DNS record and getting its certificate has worked with a real one.
 - GitLab, Gitea and Bitbucket pushes, and the GitHub Actions workflow in a real repository.
 - Moving an app between two real machines.
 - Most community templates. They are not tested by ServerDock, and each starts behind a login until you open it.

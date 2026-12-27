@@ -8,15 +8,13 @@
 	import FormDialog from './FormDialog.svelte';
 	import type { FormSpec } from './FormDialog.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { ApiError, Cancelled } from './api';
+	import { ApiError } from './api';
 	import { copyText } from './copy';
 	import { autoWord, fresh, hostCheck, hostLog, hostPackages, hostReboot, hostStatus, hostUpgrade, installable, jobLive, needsRestart, runLive, type HostLog, type HostStatus } from './hostupdates';
 	import { mutationMessage } from './services';
 	import { GUIDE_TEXT } from './shield';
 	import { absolute } from './time';
 
-	/** Tells the page's step-up dialog why a code is asked for. */
-	let { why }: { why: (text: string) => void } = $props();
 	const GUIDE = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/safe-server-updates.md';
 	const DOCKER = 'Docker is in this update. Installing it restarts Docker: every app stops for tens of seconds, then comes back. ServerDock checks them two minutes later.';
 	const BACK = 'host-updates-restarted';
@@ -181,7 +179,7 @@
 		document.removeEventListener('visibilitychange', visible);
 	});
 
-	async function ask(spec: FormSpec | undefined, go: () => Promise<{ job: number }>, reason: string) {
+	async function ask(spec: FormSpec | undefined, go: () => Promise<{ job: number }>) {
 		if (!s) return;
 		if (busy) {
 			status = why1 || 'A run is in progress.';
@@ -195,21 +193,19 @@
 		}
 		error = null;
 		status = 'Asking the server…';
-		why(reason);
 		try {
 			jobId = (await go()).job;
 			status = 'Requested. Waiting for the server to start it.';
 			void poll();
 		} catch (e) {
 			status = '';
-			if (e instanceof Cancelled) status = 'Cancelled. Nothing was changed.';
-			else if (e instanceof ApiError) error = mutationMessage(e);
+			if (e instanceof ApiError) error = mutationMessage(e);
 			else throw e;
 			await tick();
 			if (error) alerts?.focus();
 		}
 	}
-	const check = () => ask(undefined, hostCheck, 'to check for server updates');
+	const check = () => ask(undefined, hostCheck);
 	const install = () => {
 		if (!s) return;
 		const sha = s.list_sha256 ?? '';
@@ -220,7 +216,7 @@
 					'The package lists are refreshed first (unless they were refreshed in the last 5 minutes). If the list changed, nothing is installed and the new list is shown for review.',
 					'Changed configuration files you edited are kept, and nothing is removed.',
 					...(s.docker ? [DOCKER] : []),
-					'It can take several minutes. This needs a fresh two-factor code.'
+					'It can take several minutes.'
 				],
 				label: `Type ${host} to confirm`,
 				value: '',
@@ -231,15 +227,14 @@
 				working: 'Asking the server…',
 				danger: true
 			},
-			() => hostUpgrade(host, sha),
-			`to install updates on ${host}`
+			() => hostUpgrade(host, sha)
 		);
 	};
 	const restart = () =>
 		ask(
 			{
 				title: `Restart ${host}?`,
-				lines: ['Every app stops, usually for a minute or two. This panel goes away and comes back by itself. After the boot, ServerDock checks every service.', "If the server does not come back, use your provider's console.", 'This needs a fresh two-factor code.'],
+				lines: ['Every app stops, usually for a minute or two. This panel goes away and comes back by itself. After the boot, ServerDock checks every service.', "If the server does not come back, use your provider's console."],
 				label: `Type ${host} to confirm`,
 				value: '',
 				match: host,
@@ -249,8 +244,7 @@
 				working: 'Asking the server…',
 				danger: true
 			},
-			() => hostReboot(host),
-			`to restart ${host}`
+			() => hostReboot(host)
 		);
 	async function loadPackages() {
 		pkError = '';
@@ -300,7 +294,7 @@
 			{#if reconnect}
 				<p class="txt reconnect" data-testid="host-reconnect"><StatusIcon name="info" /> Restarting {host}. This page reconnects by itself.{downSince ? ` The server is not answering yet (since ${clock(downSince)}).` : ''}</p>
 			{/if}
-			<p class="txt">Check looks for new Linux packages and refreshes the package lists; it installs nothing. Install applies them. Restart reboots the whole server and is only needed after some updates. Each action asks for a fresh two-factor code.</p>
+			<p class="txt">Check looks for new Linux packages and refreshes the package lists; it installs nothing. Install applies them. Restart reboots the whole server and is only needed after some updates.</p>
 			<dl class="kv">
 				<dt>Pending</dt>
 				<dd data-testid="host-pending">{#if s.checked}{s.pending} {s.pending === 1 ? 'update' : 'updates'}, {s.security} security{:else}Not checked yet{/if}</dd>

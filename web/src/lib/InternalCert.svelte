@@ -5,8 +5,8 @@
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Mark from './Mark.svelte';
-	import { ApiError, changedSince, runAction, withStepUp } from './api';
-	import { dateOnly, stepCtx } from './certs';
+	import { ApiError, changedSince, runAction } from './api';
+	import { dateOnly } from './certs';
 	import type { Domain, DomainChange } from './domains';
 	import { DEVICES_ONLY, REVOKE_BEFORE, REVOKE_BOLD, validUntil, zoneHolds, type CA } from './internalca';
 
@@ -52,11 +52,9 @@
 	});
 
 	async function sign(name: string, fingerprint: string, replace: boolean): Promise<DomainChange | undefined> {
-		stepCtx.why = `to sign a certificate for ${name}`;
-		stepCtx.verb = 'Sign';
 		say(`Asking ${where} for a key and signing…`);
 		try {
-			return await withStepUp(() => runAction<DomainChange>('domains.use_internal_ca', { name, fingerprint, ...(replace ? { replace: true } : {}) }));
+			return await runAction<DomainChange>('domains.use_internal_ca', { name, fingerprint, ...(replace ? { replace: true } : {}) });
 		} catch (e) {
 			if (replace || !(e instanceof ApiError) || e.code !== 'site_request_waiting') throw e;
 			say('');
@@ -76,7 +74,7 @@
 		const ca = active;
 		const ok = await dialog?.ask({
 			title: `Use the internal CA for ${name}?`,
-			lines: [...(why ? [why] : []), `${where} makes a new key, and ${ca.name} signs a certificate for ${name} only.`, DEVICES_ONLY, 'You will be asked for a fresh code from your authenticator app.'],
+			lines: [...(why ? [why] : []), `${where} makes a new key, and ${ca.name} signs a certificate for ${name} only.`, DEVICES_ONLY],
 			confirm: 'Use the internal CA'
 		});
 		if (!ok) return;

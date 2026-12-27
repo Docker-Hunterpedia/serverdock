@@ -543,7 +543,7 @@ func (r *Routes) BootPart(ctx context.Context) (proxy.TLSPart, bool, error) {
 	if r.dom == nil {
 		return proxy.TLSPart{}, false, nil
 	}
-	if ended, err := endSessionsForDroppedHosts(ctx, r.db, r.dom.cfg.PanelHosts()); err != nil {
+	if ended, err := endSessionsForDroppedHosts(ctx, r.db, r.dom.cfg.PanelHosts(), r.CancelJobs); err != nil {
 		r.log.Warn("the sessions of a removed --panel-host could not be ended", "err", err.Error())
 	} else if ended {
 		r.sessionsEnded("")

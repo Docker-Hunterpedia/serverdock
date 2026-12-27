@@ -4,7 +4,7 @@
 	// change made meanwhile by somebody else is shown and the typed rule is kept.
 	import { visible } from './labels';
 	import { tick } from 'svelte';
-	import { ApiError, Cancelled, unknownOutcome } from './api';
+	import { ApiError, unknownOutcome } from './api';
 	import Alerts from './Alerts.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Dialog from './Dialog.svelte';
@@ -128,7 +128,7 @@
 		dlgAlerts?.focus();
 	}
 	const said = (done: string, out: { notice?: string }) => (out.notice ? `${done} ${out.notice}` : done);
-	const save = (rules: Rule[], v: number, ackLockout: boolean) => guardChange<{ notice?: string }>('guard.rules_set', { ...(service ? { service } : {}), version: v, rules, ack_lockout: ackLockout }, service ? `to change the protection of ${service}` : 'to change the rules for all apps', 'Save the rules');
+	const save = (rules: Rule[], v: number, ackLockout: boolean) => guardChange<{ notice?: string }>('guard.rules_set', { ...(service ? { service } : {}), version: v, rules, ack_lockout: ackLockout });
 
 	async function submit(e: Event) {
 		e.preventDefault();
@@ -147,8 +147,7 @@
 			await onsaved(said(`Saved the rule ${visible(rule.name)}.`, out));
 			await focusStatus();
 		} catch (err) {
-			if (err instanceof Cancelled) await refuse('Cancelled. Nothing was changed.');
-			else if (!(err instanceof ApiError)) throw err;
+			if (!(err instanceof ApiError)) throw err;
 			else if (err.code === 'needs_ack') {
 				needsAck = true;
 				ack = false;
@@ -199,8 +198,7 @@
 			await onsaved(said(`Removed the rule ${visible(r.name)}.`, out));
 			await focusStatus();
 		} catch (err) {
-			if (err instanceof Cancelled) await onsaved('Cancelled. Nothing was changed.');
-			else if (!(err instanceof ApiError)) throw err;
+			if (!(err instanceof ApiError)) throw err;
 			else if (err.code === 'needs_ack' && !ackLockout) {
 				const ok = await confirmDialog?.ask({ title: 'Remove anyway?', lines: ['Without this rule the others would refuse the address you are using. Nothing was removed yet.'], confirm: 'Remove anyway', danger: true });
 				if (ok) await removeAs(r, rules, v, true);

@@ -416,7 +416,7 @@ func registerTunnelActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[TunnelCreateIn, TunnelCreateOut]{
-		Name: "tunnel.create", Summary: "Create a Cloudflare tunnel for a server and start cloudflared there. The account token is used once and not stored. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "tunnel.create", Summary: "Create a Cloudflare tunnel for a server and start cloudflared there. The account token is used once and not stored. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in TunnelCreateIn) string { return in.Server },
 		Execute: func(ctx context.Context, _ actions.Call, in TunnelCreateIn) (TunnelCreateOut, error) {
@@ -432,7 +432,7 @@ func registerTunnelActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[TunnelRemoveIn, TunnelRemoveOut]{
-		Name: "tunnel.remove", Summary: "Stop a server's Cloudflare tunnel and forget it; with the account token it is deleted at Cloudflare too, with everything attached to it there (private routes included). It stays as being removed until the server has taken cloudflared down. Refused while domains use it. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "tunnel.remove", Summary: "Stop a server's Cloudflare tunnel and forget it; with the account token it is deleted at Cloudflare too, with everything attached to it there (private routes included). It stays as being removed until the server has taken cloudflared down. Refused while domains use it. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in TunnelRemoveIn) string { return in.Server },
 		Execute: func(ctx context.Context, _ actions.Call, in TunnelRemoveIn) (TunnelRemoveOut, error) {

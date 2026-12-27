@@ -1,10 +1,9 @@
 <script lang="ts">
 	import StatusIcon from './StatusIcon.svelte';
-	// The service's build webhook (webhooks.*). Creating or replacing one needs a fresh two-factor code (the step-up
-	// dialog) and returns the signing secret once: it is held in this component only until the user hides it or leaves
+	// The service's build webhook (webhooks.*). Creating one returns the signing secret once: it is held in this component only until the user hides it or leaves
 	// the page, and is never stored or logged. The server never returns it again.
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { Cancelled, runAction, withStepUp } from './api';
+	import { runAction } from './api';
 	import { webhookUrl, type WebhookCreated, type WebhookInfo } from './builds';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -14,8 +13,7 @@
 	import type { ServiceCtx } from './servicectx.svelte';
 	import { absolute } from './time';
 
-	/** The page owns the step-up dialog (one handler per page); `step` tells it what the code is for. */
-	let { ctx, step }: { ctx: ServiceCtx; step: (why: string, verb: string) => void } = $props();
+	let { ctx }: { ctx: ServiceCtx } = $props();
 
 	let info: WebhookInfo | undefined = $state();
 	let loadError: string | null = $state(null);
@@ -68,17 +66,16 @@
 		if (replacing) {
 			const ok = await confirmDialog?.ask({
 				title: `Replace the webhook of ${ref}?`,
-				lines: ['The current URL and secret stop working at once. Every sender that uses them must be given the new secret.', 'This needs a fresh two-factor code.'],
+				lines: ['The current URL and secret stop working at once. Every sender that uses them must be given the new secret.'],
 				confirm: 'Replace webhook',
 				danger: true
 			});
 			if (!ok) return;
 		}
-		step(`to ${replacing ? 'replace' : 'create'} the webhook of ${ref}`, 'Create webhook');
 		busy = making = true;
 		ctx.say(replacing ? 'Replacing the webhook…' : 'Creating the webhook…');
 		try {
-			const out = await withStepUp(() => runAction<WebhookCreated>('webhooks.create', { service: ref, provider }));
+			const out = await runAction<WebhookCreated>('webhooks.create', { service: ref, provider });
 			making = false;
 			if (ctx.ref !== ref) return;
 			secret = out.secret;
@@ -87,8 +84,7 @@
 			await tick();
 			document.getElementById('wh-secret-h')?.focus();
 		} catch (e) {
-			if (e instanceof Cancelled) ctx.say('Cancelled. The webhook was not changed.');
-			else if (ctx.ref === ref) await ctx.fail(e);
+			if (ctx.ref === ref) await ctx.fail(e);
 		} finally {
 			busy = making = false;
 		}
@@ -166,7 +162,7 @@
 			{/if}
 		{:else}
 			<p>No webhook yet. A webhook lets your git host, a CI job or another tool start a build.</p>
-			<p class="hint">Creating one needs a fresh two-factor code. The secret is shown once.</p>
+			<p class="hint">The secret is shown once.</p>
 		{/if}
 
 		{#if secret}

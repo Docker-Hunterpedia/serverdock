@@ -376,7 +376,7 @@ func Register(r *actions.Registry, d *Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[ScheduleIn, VolumeOut]{
-		Name: "volumes.schedule_set", Summary: "Save how a volume is copied: the schedule (or by hand only), stop or keep running, how many copies to keep and the longest the app may be down. Saving ends a pause. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "volumes.schedule_set", Summary: "Save how a volume is copied: the schedule (or by hand only), stop or keep running, how many copies to keep and the longest the app may be down. Saving ends a pause. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in ScheduleIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in ScheduleIn) (VolumeOut, error) {
 			return d.scheduleSet(ctx, in)
@@ -404,14 +404,14 @@ func Register(r *actions.Registry, d *Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[SwitchIn, SwitchOut]{
-		Name: "volumes.switch", Summary: "Put another volume of the app in use: a restored, kept or found one. The app is stopped and started again; the volume used until now is kept, and what was written to it since stays there. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Name: "volumes.switch", Summary: "Put another volume of the app in use: a restored, kept or found one. The app is stopped and started again; the volume used until now is kept, and what was written to it since stays there. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in SwitchIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in SwitchIn) (SwitchOut, error) {
 			return d.queueSwitch(ctx, c, in)
 		},
 	})
 	actions.Register(r, actions.Def[SpareIn, OKOut]{
-		Name: "volumes.remove_kept", Summary: "Delete a restored or kept volume and what it holds. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Name: "volumes.remove_kept", Summary: "Delete a restored or kept volume and what it holds. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in SpareIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in SpareIn) (OKOut, error) { return d.removeKept(ctx, in) },
 		DryRun: func(ctx context.Context, _ actions.Call, in SpareIn) (actions.Plan, error) {

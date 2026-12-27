@@ -32,7 +32,7 @@ Open them under the service's settings, or with `ports.set`; close them with `po
 ## Database access from outside
 
 PostgreSQL, MySQL, Redis, MongoDB and ClickHouse databases can be reached over TLS from a list
-of addresses (never from everyone). Only a signed-in administrator with a fresh two-factor code
+of addresses (never from everyone). Only a signed-in administrator
 can open one; API tokens cannot. The password must have at least 20 characters, and for MySQL
 root's too.
 
@@ -64,7 +64,7 @@ While access is open:
 
 - Changes that run something with the database's password (command, variables, files, source,
   another image, promote, every rollback, deploy commands, one-off and scheduled tasks) need a
-  signed-in administrator with a fresh code.
+  signed-in administrator.
 - Upgrades of the database, their undo and data switches are refused: close the access first.
 - A deploy of the same image tag by a token with write scope is still allowed, although the
   registry may have moved the tag. Pin a digest if that matters.

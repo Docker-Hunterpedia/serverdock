@@ -1791,6 +1791,7 @@
             "type": "string"
           },
           "mfa_fresh_until": {
+            "description": "how long the last two-factor code counts: only changing how you sign in, who administers or the backup passphrase asks for a new one after it",
             "format": "date-time",
             "type": "string"
           },
@@ -10829,7 +10830,7 @@
                 "type": "boolean"
               },
               "proxied": {
-                "description": "the name is behind Cloudflare's proxy (needs a signed-in session with fresh two-factor confirmation)",
+                "description": "the name is behind Cloudflare's proxy (needs a signed-in session)",
                 "type": "boolean"
               }
             },
@@ -10855,7 +10856,7 @@
             "type": "boolean"
           },
           "via": {
-            "description": "direct (default) or tunnel: through the server's Cloudflare tunnel (needs a signed-in session with fresh two-factor confirmation)",
+            "description": "direct (default) or tunnel: through the server's Cloudflare tunnel (needs a signed-in session)",
             "type": "string"
           }
         },
@@ -26507,7 +26508,7 @@
         "additionalProperties": false,
         "properties": {
           "delete_dns": {
-            "description": "also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation",
+            "description": "also delete ServerDock's DNS records that point at this server; needs a signed-in session",
             "type": "boolean"
           },
           "dns_only": {
@@ -47974,7 +47975,7 @@
             ]
           },
           "keep_versions": {
-            "description": "1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A token may raise it; lowering it needs a signed-in admin session with fresh two-factor confirmation, because the next cleanup removes the older images",
+            "description": "1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A token may raise it; lowering it needs a signed-in admin session, because the next cleanup removes the older images",
             "type": [
               "integer",
               "null"
@@ -50645,6 +50646,10 @@
       "TemplatesInstallInput": {
         "additionalProperties": false,
         "properties": {
+          "create_dns": {
+            "description": "with a domain in a stored Cloudflare zone: make its DNS record, with the address entered for this server",
+            "type": "boolean"
+          },
           "deploy": {
             "description": "queue the deploys, with the images that were tested for this template",
             "type": "boolean"
@@ -50689,6 +50694,129 @@
           },
           "project": {
             "type": "string"
+          },
+          "record_result": {
+            "additionalProperties": false,
+            "description": "with create_dns: what happened to the DNS record",
+            "properties": {
+              "done": {
+                "description": "everything that was asked about the records is done and confirmed by Cloudflare",
+                "type": "boolean"
+              },
+              "kept": {
+                "description": "records that stay because a domain uses the name again",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "left": {
+                "description": "records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "content": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "server": {
+                      "description": "the server the record points at; absent: this one",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    },
+                    "zone": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "zone",
+                    "name",
+                    "type",
+                    "content"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "message": {
+                "type": "string"
+              },
+              "records": {
+                "description": "ServerDock's records of the name now",
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "checked_at": {
+                      "description": "when the state was last read or written",
+                      "type": "string"
+                    },
+                    "content": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "proxied": {
+                      "type": "boolean"
+                    },
+                    "state": {
+                      "description": "creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending",
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "name",
+                    "content",
+                    "state"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "done"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
           },
           "services": {
             "description": "with the job of each queued deploy, or why there is none",
@@ -55693,7 +55821,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Finish an adoption: its record ends and nothing is deleted. The old containers stay stopped and are yours to remove. For one that needs attention the new apps become ordinary apps, and one may then start beside the old one: delete what should not run. For an old app that is back without some containers it only ends the alert. Needs a signed-in admin, fresh two-factor confirmation and the project's name typed.",
+        "summary": "Finish an adoption: its record ends and nothing is deleted. The old containers stay stopped and are yours to remove. For one that needs attention the new apps become ordinary apps, and one may then start beside the old one: delete what should not run. For an old app that is back without some containers it only ends the alert. Needs a signed-in admin and the project's name typed.",
         "tags": [
           "adopt"
         ],
@@ -55881,7 +56009,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Go back to the old app: the new app's containers are stopped and removed and the old containers started again, with their data as it was when they were stopped; what was written since stays in the new volumes. Needs a signed-in admin, fresh two-factor confirmation and the project's name typed.",
+        "summary": "Go back to the old app: the new app's containers are stopped and removed and the old containers started again, with their data as it was when they were stopped; what was written since stays in the new volumes. Needs a signed-in admin and the project's name typed.",
         "tags": [
           "adopt"
         ],
@@ -56430,7 +56558,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Adopt containers that already run on this server: stop them, copy their data into new volumes and make a ServerDock project of them. The old containers and their data are kept. Needs a signed-in admin, fresh two-factor confirmation and the new project's name typed.",
+        "summary": "Adopt containers that already run on this server: stop them, copy their data into new volumes and make a ServerDock project of them. The old containers and their data are kept. Needs a signed-in admin and the new project's name typed.",
         "tags": [
           "adopt"
         ],
@@ -58226,7 +58354,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "The signed-in user, the session's expiry, the step-up window, the sign-in notice and the recovery codes left.",
+        "summary": "The signed-in user, the session's expiry, how long the last two-factor code counts, the sign-in notice and the recovery codes left.",
         "tags": [
           "auth"
         ],
@@ -59491,7 +59619,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. A Postgres backup is loaded as the database's superuser: code in it, written by any of its roles, runs with all rights. Destructive: needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens and MCP are always denied.",
+        "summary": "Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. A Postgres backup is loaded as the database's superuser: code in it, written by any of its roles, runs with all rights. Destructive: needs a signed-in session and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens and MCP are always denied.",
         "tags": [
           "backups"
         ],
@@ -60034,7 +60162,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Choose the default backup target, or where ServerDock's own state archives go. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Choose the default backup target, or where ServerDock's own state archives go. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "backups"
         ],
@@ -60395,7 +60523,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Read the host key of an SFTP server and hang up before any sign-in, so it can be compared with the one the provider publishes before it is pinned. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Read the host key of an SFTP server and hang up before any sign-in, so it can be compared with the one the provider publishes before it is pinned. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "backups"
         ],
@@ -60583,7 +60711,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Remove a backup target and forget its credentials. No copy is deleted; the ones there can no longer be restored from ServerDock. Destructive: needs fresh two-factor confirmation and the target's name as Confirm; API tokens and MCP are always denied.",
+        "summary": "Remove a backup target and forget its credentials. No copy is deleted; the ones there can no longer be restored from ServerDock. Destructive: needs a signed-in session and the target's name as Confirm; API tokens and MCP are always denied.",
         "tags": [
           "backups"
         ],
@@ -60762,7 +60890,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Add or change a backup target: S3, a folder on this server, or SFTP with its pinned host key. Secrets are sealed with the master key and never returned. A server must have a public address unless allow_private says otherwise (audited), never loopback or link-local. Once copies are kept there, only the credentials can change. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Add or change a backup target: S3, a folder on this server, or SFTP with its pinned host key. Secrets are sealed with the master key and never returned. A server must have a public address unless allow_private says otherwise (audited), never loopback or link-local. Once copies are kept there, only the credentials can change. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "backups"
         ],
@@ -61123,7 +61251,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Choose the target a database's new backups go to, or 0 to follow the default. Copies already made stay where they are. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Choose the target a database's new backups go to, or 0 to follow the default. Copies already made stay where they are. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "backups"
         ],
@@ -62576,7 +62704,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Choose the builder server for each processor. From the next build on, apps for that processor are fetched and built there: root on that server can read their source, Git tokens and variables, and controls every image it builds. Needs fresh two-factor confirmation; API tokens cannot run it.",
+        "summary": "Choose the builder server for each processor. From the next build on, apps for that processor are fetched and built there: root on that server can read their source, Git tokens and variables, and controls every image it builds. Needs a signed-in session; API tokens cannot run it.",
         "tags": [
           "builds"
         ],
@@ -63847,7 +63975,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Store a certificate and its private key under a name, to be chosen by the domains it covers. The key is stored encrypted and never shown again. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Store a certificate and its private key under a name, to be chosen by the domains it covers. The key is stored encrypted and never shown again. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "certificates"
         ],
@@ -64035,7 +64163,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete a stored certificate and its key. Refused while a domain uses it. Needs the certificate's name as confirmation and fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Delete a stored certificate and its key. Refused while a domain uses it. Needs a signed-in session and the certificate's name as confirmation; API tokens are always denied.",
         "tags": [
           "certificates"
         ],
@@ -64757,7 +64885,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Replace a stored certificate and its key with a new one that covers every domain using it. Every domain that uses it switches to the new one. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Replace a stored certificate and its key with a new one that covers every domain using it. Every domain that uses it switches to the new one. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "certificates"
         ],
@@ -64936,7 +65064,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "certificates"
         ],
@@ -65115,7 +65243,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Use a certificate of your own authority for a domain: its server makes a new key, which never leaves it, and answers with a signing request. The present certificate serves until the signed one is installed. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Use a certificate of your own authority for a domain: its server makes a new key, which never leaves it, and answers with a signing request. The present certificate serves until the signed one is installed. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "certificates"
         ],
@@ -65831,7 +65959,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Set up a Cloudflare zone for lookups with a read-only token of its own. The token is checked with one query and stored encrypted. Needs a fresh second factor.",
+        "summary": "Set up a Cloudflare zone for lookups with a read-only token of its own. The token is checked with one query and stored encrypted. Needs a signed-in session.",
         "tags": [
           "cf_analytics"
         ],
@@ -67281,7 +67409,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Apply a Compose file: create or update one service per Compose service in the project (image, command, variables, port, named volumes, limits), in depends_on order, and with deploy:true queue their deploys. Each change runs the service action it needs, with its own checks and audit row. Services the file does not list are left as they are. On an existing stack every setting is compared with what the file said last time and with the app now: a change made on the service page stays unless the file changed it too, and then you choose. Give the digest and the choices from compose.check. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied.",
+        "summary": "Apply a Compose file: create or update one service per Compose service in the project (image, command, variables, port, named volumes, limits), in depends_on order, and with deploy:true queue their deploys. Each change runs the service action it needs, with its own checks and audit row. Services the file does not list are left as they are. On an existing stack every setting is compared with what the file said last time and with the app now: a change made on the service page stays unless the file changed it too, and then you choose. Give the digest and the choices from compose.check. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "compose"
         ],
@@ -69098,7 +69226,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Create a Postgres, MySQL, Redis, MongoDB or ClickHouse database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied.",
+        "summary": "Create a Postgres, MySQL, Redis, MongoDB or ClickHouse database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "databases"
         ],
@@ -69459,7 +69587,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Let a Postgres, MySQL, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator with fresh two-factor confirmation; API tokens are always denied. Run it dry first and accept its steps.",
+        "summary": "Let a Postgres, MySQL, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator; API tokens are always denied. Run it dry first and accept its steps.",
         "tags": [
           "databases"
         ],
@@ -69829,7 +69957,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete a database's connection pooler. Apps that use the pooled address stop working. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e of the database as Confirm; API tokens are always denied.",
+        "summary": "Delete a database's connection pooler. Apps that use the pooled address stop working. Needs a signed-in session and the exact \u003cproject\u003e/\u003cservice\u003e of the database as Confirm; API tokens are always denied.",
         "tags": [
           "databases"
         ],
@@ -70008,7 +70136,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Add a PgBouncer connection pooler to a Postgres database, change its settings, or update it (after a new password, an upgrade or a ServerDock release). It signs in to the database with the current password first. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Add a PgBouncer connection pooler to a Postgres database, change its settings, or update it (after a new password, an upgrade or a ServerDock release). It signs in to the database with the current password first. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "databases"
         ],
@@ -70187,7 +70315,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Record a service that already runs Postgres, MySQL or Redis as a database, so that it gets backups, restore tests and upgrades. It needs an official image with a version tag, one named volume at the image's data folder, its password variable and no open port, extra copy or own entrypoint. Nothing of the service changes. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Record a service that already runs Postgres, MySQL or Redis as a database, so that it gets backups, restore tests and upgrades. It needs an official image with a version tag, one named volume at the image's data folder, its password variable and no open port, extra copy or own entrypoint. Nothing of the service changes. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "databases"
         ],
@@ -70375,7 +70503,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Move a database to its next major version. It is down from the start to the end: its data is copied into a new volume of the new version, and the old volume is kept. A failure leaves the old version running. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "summary": "Move a database to its next major version. It is down from the start to the end: its data is copied into a new volume of the new version, and the old volume is kept. A failure leaves the old version running. Needs a signed-in session and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
         "tags": [
           "databases"
         ],
@@ -70927,7 +71055,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Go back to the version before the last upgrade, on the volume kept from then; the same again goes forward. No backup is made first. What was written since stays in the other volume. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "summary": "Go back to the version before the last upgrade, on the volume kept from then; the same again goes forward. No backup is made first. What was written since stays in the other volume. Needs a signed-in session and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
         "tags": [
           "databases"
         ],
@@ -71834,7 +71962,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Enter the public address of a server, which the DNS records point at. Records that hold another address are listed, and changed only with update_records. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Enter the public address of a server, which the DNS records point at. Records that hold another address are listed, and changed only with update_records. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "dns"
         ],
@@ -72013,7 +72141,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "End the hold after a restore: this machine replaces the old one, with this public address. ServerDock then changes DNS records again, and deletes the ones waiting to be deleted. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "End the hold after a restore: this machine replaces the old one, with this public address. ServerDock then changes DNS records again, and deletes the ones waiting to be deleted. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "dns"
         ],
@@ -72192,7 +72320,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Remove a Cloudflare zone and its token. Refused while a domain uses it for its certificate or ServerDock's records are in it. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Remove a Cloudflare zone and its token. Refused while a domain uses it for its certificate or ServerDock's records are in it. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "dns"
         ],
@@ -72371,7 +72499,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Add a Cloudflare zone, or replace its token. The token is checked by using it (a test record is made and deleted) and stored encrypted. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Add a Cloudflare zone, or replace its token. The token is checked by using it (a test record is made and deleted) and stored encrypted. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "dns"
         ],
@@ -72923,7 +73051,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune \u003cN\u003e \u003ckind\u003e', 'prune build cache', the volume's name (one volume) or 'delete \u003cN\u003e volumes', each followed by ' on \u003cserver\u003e' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
+        "summary": "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin and Confirm equal to 'prune \u003cN\u003e \u003ckind\u003e', 'prune build cache', the volume's name (one volume) or 'delete \u003cN\u003e volumes', each followed by ' on \u003cserver\u003e' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
         "tags": [
           "docker"
         ],
@@ -74012,7 +74140,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Mark a domain as behind Cloudflare's proxy, or not. With a stored zone, ServerDock's own record is switched too: on after the proxy knows the mark, off before the mark goes. Records ServerDock did not make are never changed. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Mark a domain as behind Cloudflare's proxy, or not. With a stored zone, ServerDock's own record is switched too: on after the proxy knows the mark, off before the mark goes. Records ServerDock did not make are never changed. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "domains"
         ],
@@ -74558,7 +74686,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept, and so is a stored certificate the domain used (delete it on the Certificates page). Removing a domain that uses a stored certificate needs fresh two-factor confirmation (tokens cannot).",
+        "summary": "Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept, and so is a stored certificate the domain used (delete it on the Certificates page). Removing a domain that uses a stored certificate needs a signed-in session (tokens cannot).",
         "tags": [
           "domains"
         ],
@@ -75283,7 +75411,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call (a short gap is possible). Also continues or finishes a move. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call (a short gap is possible). Also continues or finishes a move. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "domains"
         ],
@@ -75465,7 +75593,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Switch a domain from a stored certificate to an automatic one. The stored certificate is kept (the proxy keeps serving it until the new configuration loads); delete it in Certificates when nothing uses it. Needs fresh two-factor confirmation; API tokens cannot.",
+        "summary": "Switch a domain from a stored certificate to an automatic one. The stored certificate is kept (the proxy keeps serving it until the new configuration loads); delete it in Certificates when nothing uses it. Needs a signed-in session; API tokens cannot.",
         "tags": [
           "domains"
         ],
@@ -75644,7 +75772,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Make a domain use a stored certificate that covers it. The proxy loads it before the change is reported as applied. Needs fresh two-factor confirmation; API tokens are always denied. The panel domain stays on Let's Encrypt.",
+        "summary": "Make a domain use a stored certificate that covers it. The proxy loads it before the change is reported as applied. Needs a signed-in session; API tokens are always denied. The panel domain stays on Let's Encrypt.",
         "tags": [
           "domains"
         ],
@@ -75823,7 +75951,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Serve a domain with a certificate of the internal CA: its server makes a new key, which never leaves it, and ServerDock signs for that one name. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Serve a domain with a certificate of the internal CA: its server makes a new key, which never leaves it, and ServerDock signs for that one name. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "domains"
         ],
@@ -76002,7 +76130,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Add an environment, such as staging, to a project: a new project with the same services, variables, files and empty volumes and databases. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs fresh two-factor confirmation; API tokens cannot run it.",
+        "summary": "Add an environment, such as staging, to a project: a new project with the same services, variables, files and empty volumes and databases. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs a signed-in session; API tokens cannot run it.",
         "tags": [
           "environments"
         ],
@@ -76190,7 +76318,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete an environment: every one of its services as services.delete does it, the databases last. Production is refused. Needs fresh two-factor confirmation and the project's name as Confirm; API tokens are always denied.",
+        "summary": "Delete an environment: every one of its services as services.delete does it, the databases last. Production is refused. Needs a signed-in session and the project's name as Confirm; API tokens are always denied.",
         "tags": [
           "environments"
         ],
@@ -78714,7 +78842,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Forget the GitHub App's key and secrets: pushes stop building and GitHub builds fail until an app is connected again. Delete the app on GitHub too. Needs fresh two-factor confirmation.",
+        "summary": "Forget the GitHub App's key and secrets: pushes stop building and GitHub builds fail until an app is connected again. Delete the app on GitHub too. Needs a signed-in session.",
         "tags": [
           "github"
         ],
@@ -79254,7 +79382,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Switch Under attack on for 1 to 24 hours, or end it. Ending it early needs a fresh second factor.",
+        "summary": "Switch Under attack on for 1 to 24 hours, or end it. Ending it early needs a signed-in session.",
         "tags": [
           "guard"
         ],
@@ -79973,7 +80101,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Save the rules of one app or of all apps. A change that makes protection weaker needs a fresh second factor.",
+        "summary": "Save the rules of one app or of all apps. A change that makes protection weaker needs a signed-in session.",
         "tags": [
           "guard"
         ],
@@ -80152,7 +80280,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Save the protection and request log settings of one app. A change that makes protection weaker needs a fresh second factor.",
+        "summary": "Save the protection and request log settings of one app. A change that makes protection weaker needs a signed-in session.",
         "tags": [
           "guard"
         ],
@@ -80510,7 +80638,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Remove one ban. Needs a fresh second factor.",
+        "summary": "Remove one ban. Needs a signed-in session.",
         "tags": [
           "guard"
         ],
@@ -80698,7 +80826,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs fresh two-factor sign-in and the server's name as the confirmation.",
+        "summary": "Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs a signed-in session and the server's name as the confirmation.",
         "tags": [
           "host"
         ],
@@ -80877,7 +81005,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Check for server (Linux) updates: root refreshes the package lists and simulates an upgrade. It installs nothing. Needs fresh two-factor sign-in.",
+        "summary": "Check for server (Linux) updates: root refreshes the package lists and simulates an upgrade. It installs nothing. Needs a signed-in session.",
         "tags": [
           "host"
         ],
@@ -81605,7 +81733,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Install the server's pending (Linux) updates with apt upgrade. Root refreshes the lists first and stops when the list changed since the last check. Needs fresh two-factor sign-in and the server's name as the confirmation.",
+        "summary": "Install the server's pending (Linux) updates with apt upgrade. Root refreshes the lists first and stops when the list changed since the last check. Needs a signed-in session and the server's name as the confirmation.",
         "tags": [
           "host"
         ],
@@ -82148,7 +82276,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Turn a daily housekeeping task (update_check, state_backup, shield_digest) or the copy of state backups to the S3 target (state_backup_upload) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot.",
+        "summary": "Turn a daily housekeeping task (update_check, state_backup, shield_digest) or the copy of state backups to the S3 target (state_backup_upload) on or off. Needs a signed-in session; tokens and MCP clients cannot.",
         "tags": [
           "housekeeping"
         ],
@@ -82509,7 +82637,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Create (or replace) a service's deploy hook for CI jobs and show its secret once. Whoever has the secret can deploy images of the service's repository. Needs fresh two-factor confirmation; API tokens cannot run it.",
+        "summary": "Create (or replace) a service's deploy hook for CI jobs and show its secret once. Whoever has the secret can deploy images of the service's repository. Needs a signed-in session; API tokens cannot run it.",
         "tags": [
           "image_hooks"
         ],
@@ -83052,7 +83180,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "After ServerDock was restored from a backup: confirm that the internal CA is still the authority your devices trust, and sign what is due or lost. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "After ServerDock was restored from a backup: confirm that the internal CA is still the authority your devices trust, and sign what is due or lost. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "internal_ca"
         ],
@@ -83231,7 +83359,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Accept a server for the internal CA after it was enrolled again or ServerDock was restored: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Accept a server for the internal CA after it was enrolled again or ServerDock was restored: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "internal_ca"
         ],
@@ -83410,7 +83538,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Make a certificate authority for private names: a root, whose key is thrown away, and an issuer that can sign only server certificates for names inside the zones. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Make a certificate authority for private names: a root, whose key is thrown away, and an issuer that can sign only server certificates for names inside the zones. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "internal_ca"
         ],
@@ -83959,7 +84087,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Make a new certificate authority beside the present one, which then signs no more. Install the new root on the devices, switch the names, then remove the old root. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Make a new certificate authority beside the present one, which then signs no more. Install the new root on the devices, switch the names, then remove the old root. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "internal_ca"
         ],
@@ -85773,7 +85901,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Make a person an administrator or a member. Their sessions and API tokens end and their queued jobs are cancelled.",
+        "summary": "Make a person an administrator or a member. Their sessions and API tokens end and their queued jobs are cancelled. Asks for a two-factor code from the last 5 minutes.",
         "tags": [
           "members"
         ],
@@ -88139,7 +88267,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. Needs a fresh second factor.",
+        "summary": "Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. Needs a signed-in session.",
         "tags": [
           "netdata"
         ],
@@ -88676,7 +88804,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Accept the Tor exit list that was refused because it was much shorter than the one before. Needs a fresh second factor.",
+        "summary": "Accept the Tor exit list that was refused because it was much shorter than the one before. Needs a signed-in session.",
         "tags": [
           "netdata"
         ],
@@ -88855,7 +88983,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Remove a notification channel and its sealed secret (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot).",
+        "summary": "Remove a notification channel and its sealed secret (needs a signed-in session; tokens and MCP clients cannot).",
         "tags": [
           "notify"
         ],
@@ -89216,7 +89344,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot, e-mail over SMTP with TLS required, Discord, Slack, ntfy, Gotify or Pushover, optionally for chosen projects only. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
+        "summary": "Add or change a notification channel (needs a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot, e-mail over SMTP with TLS required, Discord, Slack, ntfy, Gotify or Pushover, optionally for chosen projects only. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
         "tags": [
           "notify"
         ],
@@ -89756,7 +89884,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Create the DNS record of the panel's domain, or correct ServerDock's own one. Always DNS only, never through Cloudflare's proxy. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Create the DNS record of the panel's domain, or correct ServerDock's own one. Always DNS only, never through Cloudflare's proxy. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "panel"
         ],
@@ -89935,7 +90063,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Set, change or clear the panel's own domain. The panel gets a Let's Encrypt certificate for it; once it is trusted, the IP address redirects to it and signing in on the IP address is switched off (except over an SSH tunnel). One proxy configuration load. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Set, change or clear the panel's own domain. The panel gets a Let's Encrypt certificate for it; once it is trusted, the IP address redirects to it and signing in on the IP address is switched off (except over an SSH tunnel). One proxy configuration load. Needs a two-factor code from the last 5 minutes; API tokens are always denied.",
         "tags": [
           "panel"
         ],
@@ -90114,7 +90242,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Turn the break-glass switch \"keep the panel working on the IP address\" on or off. While it is on, the IP address does not redirect to the panel domain and sign-in there stays open. A table change, no proxy load. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Turn the break-glass switch \"keep the panel working on the IP address\" on or off. While it is on, the IP address does not redirect to the panel domain and sign-in there stays open. A table change, no proxy load. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "panel"
         ],
@@ -91382,7 +91510,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Allow one commit of a fork's or bot's pull request to be built and run. Needs fresh two-factor confirmation.",
+        "summary": "Allow one commit of a fork's or bot's pull request to be built and run. Needs a signed-in session.",
         "tags": [
           "previews"
         ],
@@ -92656,7 +92784,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Set up previews of a project's pull requests, or switch them off. A preview runs the code of a branch: needs fresh two-factor confirmation.",
+        "summary": "Set up previews of a project's pull requests, or switch them off. A preview runs the code of a branch: needs a signed-in session.",
         "tags": [
           "previews"
         ],
@@ -92835,7 +92963,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Make a new project with the same services: settings, variables, files and empty volumes. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs fresh two-factor confirmation; API tokens cannot run it.",
+        "summary": "Make a new project with the same services: settings, variables, files and empty volumes. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs a signed-in session; API tokens cannot run it.",
         "tags": [
           "projects"
         ],
@@ -93915,7 +94043,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Send your alerts to this browser. Needs a fresh code: the subscription outlives the session.",
+        "summary": "Send your alerts to this browser. Needs a signed-in session; the subscription outlives it.",
         "tags": [
           "push"
         ],
@@ -96454,7 +96582,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation; with dns_only it does only that, for a server revoked before.",
+        "summary": "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs a signed-in session; with dns_only it does only that, for a server revoked before.",
         "tags": [
           "servers"
         ],
@@ -96997,7 +97125,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Turn off a service's auto-update policy. An update already running finishes; one that is queued is cancelled. Turning it off only removes unattended change, so it needs write scope and no fresh two-factor code.",
+        "summary": "Turn off a service's auto-update policy. An update already running finishes; one that is queued is cancelled. Turning it off only removes unattended change, so it needs only write scope.",
         "tags": [
           "services"
         ],
@@ -97176,7 +97304,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Acknowledge a paused policy so updates are applied again. By default the failed version is put on the skip list (only newer versions are tried). Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Acknowledge a paused policy so updates are applied again. By default the failed version is put on the skip list (only newer versions are tried). Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "services"
         ],
@@ -97355,7 +97483,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Turn on or change a service's auto-update policy: patch (default) or minor updates of the same major version, an optional time window, backup first, pull by digest, the health gate with automatic rollback, and a pause after any failure. For a registry image on a version tag (not git, no bind mount). Needs fresh two-factor confirmation; API tokens, MCP clients and webhooks are always denied: it lets code nobody reviewed run unattended.",
+        "summary": "Turn on or change a service's auto-update policy: patch (default) or minor updates of the same major version, an optional time window, backup first, pull by digest, the health gate with automatic rollback, and a pause after any failure. For a registry image on a version tag (not git, no bind mount). Needs a signed-in session; API tokens, MCP clients and webhooks are always denied: it lets code nobody reviewed run unattended.",
         "tags": [
           "services"
         ],
@@ -98262,7 +98390,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "After a state restore: say that these apps, which were not running then, may run again. A stopped one is started. Make sure first that none of them was moved to another server meanwhile. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "After a state restore: say that these apps, which were not running then, may run again. A stopped one is started. Make sure first that none of them was moved to another server meanwhile. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "services"
         ],
@@ -98632,7 +98760,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default, except a preview's, which are always deleted. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "summary": "Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default, except a preview's, which are always deleted. Needs a signed-in session and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
         "tags": [
           "services"
         ],
@@ -99357,7 +99485,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Show one secret variable of the current version. Needs fresh two-factor confirmation; API tokens and MCP cannot run it; the intent is recorded before the value is read.",
+        "summary": "Show one secret variable of the current version. Needs a signed-in session; API tokens and MCP cannot run it; the intent is recorded before the value is read.",
         "tags": [
           "services"
         ],
@@ -99718,7 +99846,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Show one secret config file of the current version. Needs fresh two-factor confirmation; API tokens and MCP cannot run it; the intent is recorded before the file is read.",
+        "summary": "Show one secret config file of the current version. Needs a signed-in session; API tokens and MCP cannot run it; the intent is recorded before the file is read.",
         "tags": [
           "services"
         ],
@@ -101180,7 +101308,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete some of a service's kept versions (their images), or all that can be deleted (all_but_live). Never the live version, one a deploy is using, or one another service also has; never while any deploy, restart or delete is queued or running; images are never forced. A git-built version cannot be pulled again, so a rollback to it is then not possible. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "summary": "Delete some of a service's kept versions (their images), or all that can be deleted (all_but_live). Never the live version, one a deploy is using, or one another service also has; never while any deploy, restart or delete is queued or running; images are never forced. A git-built version cannot be pulled again, so a rollback to it is then not possible. Needs a signed-in session and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
         "tags": [
           "services"
         ],
@@ -102815,7 +102943,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it.",
+        "summary": "Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs a signed-in session; API tokens cannot run it.",
         "tags": [
           "services"
         ],
@@ -104632,7 +104760,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Set a service's named volumes and bind mounts (the complete list). A volume that is left out is detached and its data kept; a writable one makes the service's deploys stop-first. Takes effect at the next deploy. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Set a service's named volumes and bind mounts (the complete list). A volume that is left out is detached and its data kept; a writable one makes the service's deploys stop-first. Takes effect at the next deploy. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "services"
         ],
@@ -105539,7 +105667,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Set or change the passphrase of the encrypted state archives. The server keeps only a public key; archives made before a change still need the passphrase they were made with.",
+        "summary": "Set or change the passphrase of the encrypted state archives. The server keeps only a public key; archives made before a change still need the passphrase they were made with. Asks for a two-factor code from the last 5 minutes.",
         "tags": [
           "state"
         ],
@@ -107535,7 +107663,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Confirm that the first account of an installed template is yours. Until then the project gets no open port, and no domain without a site login. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Confirm that the first account of an installed template is yours. Until then the project gets no open port, and no domain without a site login. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "templates"
         ],
@@ -107896,7 +108024,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Make a new project from a template: its services, generated passwords and, with a domain, the address (behind a site login while the app's first account is nobody's). Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Make a new project from a template: its services, generated passwords and, with a domain, the address (behind a site login while the app's first account is nobody's). Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "templates"
         ],
@@ -108439,7 +108567,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Update a project to the template of this ServerDock, with the images that were tested for it. Settings changed by hand stay unless you choose the template's. A database never moves to a new major version this way: use databases.upgrade. Needs the digest of templates.update_check and fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Update a project to the template of this ServerDock, with the images that were tested for it. Settings changed by hand stay unless you choose the template's. A database never moves to a new major version this way: use databases.upgrade. Needs the digest of templates.update_check and a signed-in session; API tokens are always denied.",
         "tags": [
           "templates"
         ],
@@ -110062,7 +110190,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Create a Cloudflare tunnel for a server and start cloudflared there. The account token is used once and not stored. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Create a Cloudflare tunnel for a server and start cloudflared there. The account token is used once and not stored. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "tunnel"
         ],
@@ -110241,7 +110369,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Stop a server's Cloudflare tunnel and forget it; with the account token it is deleted at Cloudflare too, with everything attached to it there (private routes included). It stays as being removed until the server has taken cloudflared down. Refused while domains use it. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Stop a server's Cloudflare tunnel and forget it; with the account token it is deleted at Cloudflare too, with everything attached to it there (private routes included). It stays as being removed until the server has taken cloudflared down. Refused while domains use it. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "tunnel"
         ],
@@ -112061,7 +112189,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Delete a restored or kept volume and what it holds. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "summary": "Delete a restored or kept volume and what it holds. Needs a signed-in session and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
         "tags": [
           "volumes"
         ],
@@ -112422,7 +112550,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Save how a volume is copied: the schedule (or by hand only), stop or keep running, how many copies to keep and the longest the app may be down. Saving ends a pause. Needs fresh two-factor confirmation; API tokens are always denied.",
+        "summary": "Save how a volume is copied: the schedule (or by hand only), stop or keep running, how many copies to keep and the longest the app may be down. Saving ends a pause. Needs a signed-in session; API tokens are always denied.",
         "tags": [
           "volumes"
         ],
@@ -112610,7 +112738,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Put another volume of the app in use: a restored, kept or found one. The app is stopped and started again; the volume used until now is kept, and what was written to it since stays there. Needs fresh two-factor confirmation and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
+        "summary": "Put another volume of the app in use: a restored, kept or found one. The app is stopped and started again; the volume used until now is kept, and what was written to it since stays there. Needs a signed-in session and the exact \u003cproject\u003e/\u003cservice\u003e as Confirm; API tokens are always denied.",
         "tags": [
           "volumes"
         ],
@@ -112789,7 +112917,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Create (or replace) a service's build webhook and show its secret once. It accepts one provider's deliveries: your own signed calls, or GitLab, Gitea, Forgejo or Bitbucket pushes. Replacing it stops the old URL and secret at once. Needs fresh two-factor confirmation; API tokens cannot run it.",
+        "summary": "Create (or replace) a service's build webhook and show its secret once. It accepts one provider's deliveries: your own signed calls, or GitLab, Gitea, Forgejo or Bitbucket pushes. Replacing it stops the old URL and secret at once. Needs a signed-in session; API tokens cannot run it.",
         "tags": [
           "webhooks"
         ],

@@ -166,7 +166,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Finish an adoption: its record ends and nothing is deleted. The old containers stay stopped and are yours to remove. For one that needs attention the new apps become ordinary apps, and one may then start beside the old one: delete what should not run. For an old app that is back without some containers it only ends the alert. Needs a signed-in admin, fresh two-factor confirmation and the project's name typed. */
+        /** Finish an adoption: its record ends and nothing is deleted. The old containers stay stopped and are yours to remove. For one that needs attention the new apps become ordinary apps, and one may then start beside the old one: delete what should not run. For an old app that is back without some containers it only ends the alert. Needs a signed-in admin and the project's name typed. */
         post: operations["adopt.close"];
         delete?: never;
         options?: never;
@@ -183,7 +183,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Go back to the old app: the new app's containers are stopped and removed and the old containers started again, with their data as it was when they were stopped; what was written since stays in the new volumes. Needs a signed-in admin, fresh two-factor confirmation and the project's name typed. */
+        /** Go back to the old app: the new app's containers are stopped and removed and the old containers started again, with their data as it was when they were stopped; what was written since stays in the new volumes. Needs a signed-in admin and the project's name typed. */
         post: operations["adopt.go_back"];
         delete?: never;
         options?: never;
@@ -234,7 +234,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Adopt containers that already run on this server: stop them, copy their data into new volumes and make a ServerDock project of them. The old containers and their data are kept. Needs a signed-in admin, fresh two-factor confirmation and the new project's name typed. */
+        /** Adopt containers that already run on this server: stop them, copy their data into new volumes and make a ServerDock project of them. The old containers and their data are kept. Needs a signed-in admin and the new project's name typed. */
         post: operations["adopt.start"];
         delete?: never;
         options?: never;
@@ -404,7 +404,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The signed-in user, the session's expiry, the step-up window, the sign-in notice and the recovery codes left. */
+        /** The signed-in user, the session's expiry, how long the last two-factor code counts, the sign-in notice and the recovery codes left. */
         post: operations["auth.session_info"];
         delete?: never;
         options?: never;
@@ -523,7 +523,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. A Postgres backup is loaded as the database's superuser: code in it, written by any of its roles, runs with all rights. Destructive: needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens and MCP are always denied. */
+        /** Restore a database from one of its verified backups. A verified pre-restore backup is taken first; if that fails nothing is restored. A Postgres backup is loaded as the database's superuser: code in it, written by any of its roles, runs with all rights. Destructive: needs a signed-in session and the exact <project>/<service> as Confirm; API tokens and MCP are always denied. */
         post: operations["backups.restore"];
         delete?: never;
         options?: never;
@@ -574,7 +574,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Choose the default backup target, or where ServerDock's own state archives go. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Choose the default backup target, or where ServerDock's own state archives go. Needs a signed-in session; API tokens are always denied. */
         post: operations["backups.target_default"];
         delete?: never;
         options?: never;
@@ -608,7 +608,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Read the host key of an SFTP server and hang up before any sign-in, so it can be compared with the one the provider publishes before it is pinned. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Read the host key of an SFTP server and hang up before any sign-in, so it can be compared with the one the provider publishes before it is pinned. Needs a signed-in session; API tokens are always denied. */
         post: operations["backups.target_probe_host"];
         delete?: never;
         options?: never;
@@ -625,7 +625,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove a backup target and forget its credentials. No copy is deleted; the ones there can no longer be restored from ServerDock. Destructive: needs fresh two-factor confirmation and the target's name as Confirm; API tokens and MCP are always denied. */
+        /** Remove a backup target and forget its credentials. No copy is deleted; the ones there can no longer be restored from ServerDock. Destructive: needs a signed-in session and the target's name as Confirm; API tokens and MCP are always denied. */
         post: operations["backups.target_remove"];
         delete?: never;
         options?: never;
@@ -642,7 +642,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add or change a backup target: S3, a folder on this server, or SFTP with its pinned host key. Secrets are sealed with the master key and never returned. A server must have a public address unless allow_private says otherwise (audited), never loopback or link-local. Once copies are kept there, only the credentials can change. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Add or change a backup target: S3, a folder on this server, or SFTP with its pinned host key. Secrets are sealed with the master key and never returned. A server must have a public address unless allow_private says otherwise (audited), never loopback or link-local. Once copies are kept there, only the credentials can change. Needs a signed-in session; API tokens are always denied. */
         post: operations["backups.target_set"];
         delete?: never;
         options?: never;
@@ -676,7 +676,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Choose the target a database's new backups go to, or 0 to follow the default. Copies already made stay where they are. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Choose the target a database's new backups go to, or 0 to follow the default. Copies already made stay where they are. Needs a signed-in session; API tokens are always denied. */
         post: operations["backups.target_use"];
         delete?: never;
         options?: never;
@@ -812,7 +812,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Choose the builder server for each processor. From the next build on, apps for that processor are fetched and built there: root on that server can read their source, Git tokens and variables, and controls every image it builds. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        /** Choose the builder server for each processor. From the next build on, apps for that processor are fetched and built there: root on that server can read their source, Git tokens and variables, and controls every image it builds. Needs a signed-in session; API tokens cannot run it. */
         post: operations["builds.set_builders"];
         delete?: never;
         options?: never;
@@ -931,7 +931,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Store a certificate and its private key under a name, to be chosen by the domains it covers. The key is stored encrypted and never shown again. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Store a certificate and its private key under a name, to be chosen by the domains it covers. The key is stored encrypted and never shown again. Needs a signed-in session; API tokens are always denied. */
         post: operations["certificates.add"];
         delete?: never;
         options?: never;
@@ -948,7 +948,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a stored certificate and its key. Refused while a domain uses it. Needs the certificate's name as confirmation and fresh two-factor confirmation; API tokens are always denied. */
+        /** Delete a stored certificate and its key. Refused while a domain uses it. Needs a signed-in session and the certificate's name as confirmation; API tokens are always denied. */
         post: operations["certificates.delete"];
         delete?: never;
         options?: never;
@@ -1016,7 +1016,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replace a stored certificate and its key with a new one that covers every domain using it. Every domain that uses it switches to the new one. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Replace a stored certificate and its key with a new one that covers every domain using it. Every domain that uses it switches to the new one. Needs a signed-in session; API tokens are always denied. */
         post: operations["certificates.replace"];
         delete?: never;
         options?: never;
@@ -1033,7 +1033,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs a signed-in session; API tokens are always denied. */
         post: operations["certificates.site_install"];
         delete?: never;
         options?: never;
@@ -1050,7 +1050,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Use a certificate of your own authority for a domain: its server makes a new key, which never leaves it, and answers with a signing request. The present certificate serves until the signed one is installed. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Use a certificate of your own authority for a domain: its server makes a new key, which never leaves it, and answers with a signing request. The present certificate serves until the signed one is installed. Needs a signed-in session; API tokens are always denied. */
         post: operations["certificates.site_request"];
         delete?: never;
         options?: never;
@@ -1118,7 +1118,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set up a Cloudflare zone for lookups with a read-only token of its own. The token is checked with one query and stored encrypted. Needs a fresh second factor. */
+        /** Set up a Cloudflare zone for lookups with a read-only token of its own. The token is checked with one query and stored encrypted. Needs a signed-in session. */
         post: operations["cf_analytics.zone_set"];
         delete?: never;
         options?: never;
@@ -1254,7 +1254,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Apply a Compose file: create or update one service per Compose service in the project (image, command, variables, port, named volumes, limits), in depends_on order, and with deploy:true queue their deploys. Each change runs the service action it needs, with its own checks and audit row. Services the file does not list are left as they are. On an existing stack every setting is compared with what the file said last time and with the app now: a change made on the service page stays unless the file changed it too, and then you choose. Give the digest and the choices from compose.check. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied. */
+        /** Apply a Compose file: create or update one service per Compose service in the project (image, command, variables, port, named volumes, limits), in depends_on order, and with deploy:true queue their deploys. Each change runs the service action it needs, with its own checks and audit row. Services the file does not list are left as they are. On an existing stack every setting is compared with what the file said last time and with the app now: a change made on the service page stays unless the file changed it too, and then you choose. Give the digest and the choices from compose.check. Needs a signed-in session; API tokens are always denied. */
         post: operations["compose.deploy"];
         delete?: never;
         options?: never;
@@ -1424,7 +1424,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a Postgres, MySQL, Redis, MongoDB or ClickHouse database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied. */
+        /** Create a Postgres, MySQL, Redis, MongoDB or ClickHouse database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs a signed-in session; API tokens are always denied. */
         post: operations["databases.create"];
         delete?: never;
         options?: never;
@@ -1458,7 +1458,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Let a Postgres, MySQL, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator with fresh two-factor confirmation; API tokens are always denied. Run it dry first and accept its steps. */
+        /** Let a Postgres, MySQL, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator; API tokens are always denied. Run it dry first and accept its steps. */
         post: operations["databases.open_access"];
         delete?: never;
         options?: never;
@@ -1492,7 +1492,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a database's connection pooler. Apps that use the pooled address stop working. Needs fresh two-factor confirmation and the exact <project>/<service> of the database as Confirm; API tokens are always denied. */
+        /** Delete a database's connection pooler. Apps that use the pooled address stop working. Needs a signed-in session and the exact <project>/<service> of the database as Confirm; API tokens are always denied. */
         post: operations["databases.pooler_remove"];
         delete?: never;
         options?: never;
@@ -1509,7 +1509,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add a PgBouncer connection pooler to a Postgres database, change its settings, or update it (after a new password, an upgrade or a ServerDock release). It signs in to the database with the current password first. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Add a PgBouncer connection pooler to a Postgres database, change its settings, or update it (after a new password, an upgrade or a ServerDock release). It signs in to the database with the current password first. Needs a signed-in session; API tokens are always denied. */
         post: operations["databases.pooler_set"];
         delete?: never;
         options?: never;
@@ -1526,7 +1526,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Record a service that already runs Postgres, MySQL or Redis as a database, so that it gets backups, restore tests and upgrades. It needs an official image with a version tag, one named volume at the image's data folder, its password variable and no open port, extra copy or own entrypoint. Nothing of the service changes. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Record a service that already runs Postgres, MySQL or Redis as a database, so that it gets backups, restore tests and upgrades. It needs an official image with a version tag, one named volume at the image's data folder, its password variable and no open port, extra copy or own entrypoint. Nothing of the service changes. Needs a signed-in session; API tokens are always denied. */
         post: operations["databases.register"];
         delete?: never;
         options?: never;
@@ -1543,7 +1543,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Move a database to its next major version. It is down from the start to the end: its data is copied into a new volume of the new version, and the old volume is kept. A failure leaves the old version running. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        /** Move a database to its next major version. It is down from the start to the end: its data is copied into a new volume of the new version, and the old volume is kept. A failure leaves the old version running. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied. */
         post: operations["databases.upgrade"];
         delete?: never;
         options?: never;
@@ -1594,7 +1594,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Go back to the version before the last upgrade, on the volume kept from then; the same again goes forward. No backup is made first. What was written since stays in the other volume. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        /** Go back to the version before the last upgrade, on the volume kept from then; the same again goes forward. No backup is made first. What was written since stays in the other volume. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied. */
         post: operations["databases.upgrade_undo"];
         delete?: never;
         options?: never;
@@ -1679,7 +1679,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Enter the public address of a server, which the DNS records point at. Records that hold another address are listed, and changed only with update_records. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Enter the public address of a server, which the DNS records point at. Records that hold another address are listed, and changed only with update_records. Needs a signed-in session; API tokens are always denied. */
         post: operations["dns.address_set"];
         delete?: never;
         options?: never;
@@ -1696,7 +1696,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** End the hold after a restore: this machine replaces the old one, with this public address. ServerDock then changes DNS records again, and deletes the ones waiting to be deleted. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** End the hold after a restore: this machine replaces the old one, with this public address. ServerDock then changes DNS records again, and deletes the ones waiting to be deleted. Needs a signed-in session; API tokens are always denied. */
         post: operations["dns.confirm_machine"];
         delete?: never;
         options?: never;
@@ -1713,7 +1713,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove a Cloudflare zone and its token. Refused while a domain uses it for its certificate or ServerDock's records are in it. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Remove a Cloudflare zone and its token. Refused while a domain uses it for its certificate or ServerDock's records are in it. Needs a signed-in session; API tokens are always denied. */
         post: operations["dns.zone_remove"];
         delete?: never;
         options?: never;
@@ -1730,7 +1730,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add a Cloudflare zone, or replace its token. The token is checked by using it (a test record is made and deleted) and stored encrypted. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Add a Cloudflare zone, or replace its token. The token is checked by using it (a test record is made and deleted) and stored encrypted. Needs a signed-in session; API tokens are always denied. */
         post: operations["dns.zone_set"];
         delete?: never;
         options?: never;
@@ -1781,7 +1781,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes', each followed by ' on <server>' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended. */
+        /** Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes', each followed by ' on <server>' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended. */
         post: operations["docker.prune"];
         delete?: never;
         options?: never;
@@ -1883,7 +1883,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark a domain as behind Cloudflare's proxy, or not. With a stored zone, ServerDock's own record is switched too: on after the proxy knows the mark, off before the mark goes. Records ServerDock did not make are never changed. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Mark a domain as behind Cloudflare's proxy, or not. With a stored zone, ServerDock's own record is switched too: on after the proxy knows the mark, off before the mark goes. Records ServerDock did not make are never changed. Needs a signed-in session; API tokens are always denied. */
         post: operations["domains.dns_set"];
         delete?: never;
         options?: never;
@@ -1934,7 +1934,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept, and so is a stored certificate the domain used (delete it on the Certificates page). Removing a domain that uses a stored certificate needs fresh two-factor confirmation (tokens cannot). */
+        /** Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept, and so is a stored certificate the domain used (delete it on the Certificates page). Removing a domain that uses a stored certificate needs a signed-in session (tokens cannot). */
         post: operations["domains.remove"];
         delete?: never;
         options?: never;
@@ -2002,7 +2002,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call (a short gap is possible). Also continues or finishes a move. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call (a short gap is possible). Also continues or finishes a move. Needs a signed-in session; API tokens are always denied. */
         post: operations["domains.set_via"];
         delete?: never;
         options?: never;
@@ -2019,7 +2019,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch a domain from a stored certificate to an automatic one. The stored certificate is kept (the proxy keeps serving it until the new configuration loads); delete it in Certificates when nothing uses it. Needs fresh two-factor confirmation; API tokens cannot. */
+        /** Switch a domain from a stored certificate to an automatic one. The stored certificate is kept (the proxy keeps serving it until the new configuration loads); delete it in Certificates when nothing uses it. Needs a signed-in session; API tokens cannot. */
         post: operations["domains.use_automatic"];
         delete?: never;
         options?: never;
@@ -2036,7 +2036,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a domain use a stored certificate that covers it. The proxy loads it before the change is reported as applied. Needs fresh two-factor confirmation; API tokens are always denied. The panel domain stays on Let's Encrypt. */
+        /** Make a domain use a stored certificate that covers it. The proxy loads it before the change is reported as applied. Needs a signed-in session; API tokens are always denied. The panel domain stays on Let's Encrypt. */
         post: operations["domains.use_certificate"];
         delete?: never;
         options?: never;
@@ -2053,7 +2053,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Serve a domain with a certificate of the internal CA: its server makes a new key, which never leaves it, and ServerDock signs for that one name. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Serve a domain with a certificate of the internal CA: its server makes a new key, which never leaves it, and ServerDock signs for that one name. Needs a signed-in session; API tokens are always denied. */
         post: operations["domains.use_internal_ca"];
         delete?: never;
         options?: never;
@@ -2070,7 +2070,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add an environment, such as staging, to a project: a new project with the same services, variables, files and empty volumes and databases. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        /** Add an environment, such as staging, to a project: a new project with the same services, variables, files and empty volumes and databases. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs a signed-in session; API tokens cannot run it. */
         post: operations["environments.create"];
         delete?: never;
         options?: never;
@@ -2087,7 +2087,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete an environment: every one of its services as services.delete does it, the databases last. Production is refused. Needs fresh two-factor confirmation and the project's name as Confirm; API tokens are always denied. */
+        /** Delete an environment: every one of its services as services.delete does it, the databases last. Production is refused. Needs a signed-in session and the project's name as Confirm; API tokens are always denied. */
         post: operations["environments.delete"];
         delete?: never;
         options?: never;
@@ -2325,7 +2325,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Forget the GitHub App's key and secrets: pushes stop building and GitHub builds fail until an app is connected again. Delete the app on GitHub too. Needs fresh two-factor confirmation. */
+        /** Forget the GitHub App's key and secrets: pushes stop building and GitHub builds fail until an app is connected again. Delete the app on GitHub too. Needs a signed-in session. */
         post: operations["github.disconnect"];
         delete?: never;
         options?: never;
@@ -2376,7 +2376,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Switch Under attack on for 1 to 24 hours, or end it. Ending it early needs a fresh second factor. */
+        /** Switch Under attack on for 1 to 24 hours, or end it. Ending it early needs a signed-in session. */
         post: operations["guard.attack_set"];
         delete?: never;
         options?: never;
@@ -2444,7 +2444,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Save the rules of one app or of all apps. A change that makes protection weaker needs a fresh second factor. */
+        /** Save the rules of one app or of all apps. A change that makes protection weaker needs a signed-in session. */
         post: operations["guard.rules_set"];
         delete?: never;
         options?: never;
@@ -2461,7 +2461,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Save the protection and request log settings of one app. A change that makes protection weaker needs a fresh second factor. */
+        /** Save the protection and request log settings of one app. A change that makes protection weaker needs a signed-in session. */
         post: operations["guard.set"];
         delete?: never;
         options?: never;
@@ -2495,7 +2495,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove one ban. Needs a fresh second factor. */
+        /** Remove one ban. Needs a signed-in session. */
         post: operations["guard.unban"];
         delete?: never;
         options?: never;
@@ -2512,7 +2512,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs fresh two-factor sign-in and the server's name as the confirmation. */
+        /** Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs a signed-in session and the server's name as the confirmation. */
         post: operations["host.reboot"];
         delete?: never;
         options?: never;
@@ -2529,7 +2529,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Check for server (Linux) updates: root refreshes the package lists and simulates an upgrade. It installs nothing. Needs fresh two-factor sign-in. */
+        /** Check for server (Linux) updates: root refreshes the package lists and simulates an upgrade. It installs nothing. Needs a signed-in session. */
         post: operations["host.updates_check"];
         delete?: never;
         options?: never;
@@ -2597,7 +2597,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Install the server's pending (Linux) updates with apt upgrade. Root refreshes the lists first and stops when the list changed since the last check. Needs fresh two-factor sign-in and the server's name as the confirmation. */
+        /** Install the server's pending (Linux) updates with apt upgrade. Root refreshes the lists first and stops when the list changed since the last check. Needs a signed-in session and the server's name as the confirmation. */
         post: operations["host.updates_upgrade"];
         delete?: never;
         options?: never;
@@ -2648,7 +2648,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn a daily housekeeping task (update_check, state_backup, shield_digest) or the copy of state backups to the S3 target (state_backup_upload) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot. */
+        /** Turn a daily housekeeping task (update_check, state_backup, shield_digest) or the copy of state backups to the S3 target (state_backup_upload) on or off. Needs a signed-in session; tokens and MCP clients cannot. */
         post: operations["housekeeping.set_task"];
         delete?: never;
         options?: never;
@@ -2682,7 +2682,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create (or replace) a service's deploy hook for CI jobs and show its secret once. Whoever has the secret can deploy images of the service's repository. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        /** Create (or replace) a service's deploy hook for CI jobs and show its secret once. Whoever has the secret can deploy images of the service's repository. Needs a signed-in session; API tokens cannot run it. */
         post: operations["image_hooks.create"];
         delete?: never;
         options?: never;
@@ -2733,7 +2733,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** After ServerDock was restored from a backup: confirm that the internal CA is still the authority your devices trust, and sign what is due or lost. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** After ServerDock was restored from a backup: confirm that the internal CA is still the authority your devices trust, and sign what is due or lost. Needs a signed-in session; API tokens are always denied. */
         post: operations["internal_ca.confirm"];
         delete?: never;
         options?: never;
@@ -2750,7 +2750,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept a server for the internal CA after it was enrolled again or ServerDock was restored: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Accept a server for the internal CA after it was enrolled again or ServerDock was restored: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs a signed-in session; API tokens are always denied. */
         post: operations["internal_ca.confirm_server"];
         delete?: never;
         options?: never;
@@ -2767,7 +2767,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a certificate authority for private names: a root, whose key is thrown away, and an issuer that can sign only server certificates for names inside the zones. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Make a certificate authority for private names: a root, whose key is thrown away, and an issuer that can sign only server certificates for names inside the zones. Needs a signed-in session; API tokens are always denied. */
         post: operations["internal_ca.create"];
         delete?: never;
         options?: never;
@@ -2818,7 +2818,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a new certificate authority beside the present one, which then signs no more. Install the new root on the devices, switch the names, then remove the old root. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Make a new certificate authority beside the present one, which then signs no more. Install the new root on the devices, switch the names, then remove the old root. Needs a signed-in session; API tokens are always denied. */
         post: operations["internal_ca.replace"];
         delete?: never;
         options?: never;
@@ -2988,7 +2988,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a person an administrator or a member. Their sessions and API tokens end and their queued jobs are cancelled. */
+        /** Make a person an administrator or a member. Their sessions and API tokens end and their queued jobs are cancelled. Asks for a two-factor code from the last 5 minutes. */
         post: operations["members.set_role"];
         delete?: never;
         options?: never;
@@ -3209,7 +3209,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. Needs a fresh second factor. */
+        /** Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. Needs a signed-in session. */
         post: operations["netdata.remove"];
         delete?: never;
         options?: never;
@@ -3260,7 +3260,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Accept the Tor exit list that was refused because it was much shorter than the one before. Needs a fresh second factor. */
+        /** Accept the Tor exit list that was refused because it was much shorter than the one before. Needs a signed-in session. */
         post: operations["netdata.tor_accept"];
         delete?: never;
         options?: never;
@@ -3277,7 +3277,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remove a notification channel and its sealed secret (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot). */
+        /** Remove a notification channel and its sealed secret (needs a signed-in session; tokens and MCP clients cannot). */
         post: operations["notify.delete"];
         delete?: never;
         options?: never;
@@ -3311,7 +3311,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot, e-mail over SMTP with TLS required, Discord, Slack, ntfy, Gotify or Pushover, optionally for chosen projects only. The host is checked against the network policy first. Secrets are sealed with the master key and never returned. */
+        /** Add or change a notification channel (needs a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot, e-mail over SMTP with TLS required, Discord, Slack, ntfy, Gotify or Pushover, optionally for chosen projects only. The host is checked against the network policy first. Secrets are sealed with the master key and never returned. */
         post: operations["notify.set"];
         delete?: never;
         options?: never;
@@ -3362,7 +3362,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create the DNS record of the panel's domain, or correct ServerDock's own one. Always DNS only, never through Cloudflare's proxy. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Create the DNS record of the panel's domain, or correct ServerDock's own one. Always DNS only, never through Cloudflare's proxy. Needs a signed-in session; API tokens are always denied. */
         post: operations["panel.dns_set"];
         delete?: never;
         options?: never;
@@ -3379,7 +3379,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set, change or clear the panel's own domain. The panel gets a Let's Encrypt certificate for it; once it is trusted, the IP address redirects to it and signing in on the IP address is switched off (except over an SSH tunnel). One proxy configuration load. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Set, change or clear the panel's own domain. The panel gets a Let's Encrypt certificate for it; once it is trusted, the IP address redirects to it and signing in on the IP address is switched off (except over an SSH tunnel). One proxy configuration load. Needs a two-factor code from the last 5 minutes; API tokens are always denied. */
         post: operations["panel.set_domain"];
         delete?: never;
         options?: never;
@@ -3396,7 +3396,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn the break-glass switch "keep the panel working on the IP address" on or off. While it is on, the IP address does not redirect to the panel domain and sign-in there stays open. A table change, no proxy load. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Turn the break-glass switch "keep the panel working on the IP address" on or off. While it is on, the IP address does not redirect to the panel domain and sign-in there stays open. A table change, no proxy load. Needs a signed-in session; API tokens are always denied. */
         post: operations["panel.set_keep_ip"];
         delete?: never;
         options?: never;
@@ -3515,7 +3515,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Allow one commit of a fork's or bot's pull request to be built and run. Needs fresh two-factor confirmation. */
+        /** Allow one commit of a fork's or bot's pull request to be built and run. Needs a signed-in session. */
         post: operations["previews.approve"];
         delete?: never;
         options?: never;
@@ -3634,7 +3634,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set up previews of a project's pull requests, or switch them off. A preview runs the code of a branch: needs fresh two-factor confirmation. */
+        /** Set up previews of a project's pull requests, or switch them off. A preview runs the code of a branch: needs a signed-in session. */
         post: operations["previews.settings_set"];
         delete?: never;
         options?: never;
@@ -3651,7 +3651,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a new project with the same services: settings, variables, files and empty volumes. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        /** Make a new project with the same services: settings, variables, files and empty volumes. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs a signed-in session; API tokens cannot run it. */
         post: operations["projects.clone"];
         delete?: never;
         options?: never;
@@ -3753,7 +3753,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send your alerts to this browser. Needs a fresh code: the subscription outlives the session. */
+        /** Send your alerts to this browser. Needs a signed-in session; the subscription outlives it. */
         post: operations["push.subscribe"];
         delete?: never;
         options?: never;
@@ -3991,7 +3991,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation; with dns_only it does only that, for a server revoked before. */
+        /** Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs a signed-in session; with dns_only it does only that, for a server revoked before. */
         post: operations["servers.revoke"];
         delete?: never;
         options?: never;
@@ -4042,7 +4042,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn off a service's auto-update policy. An update already running finishes; one that is queued is cancelled. Turning it off only removes unattended change, so it needs write scope and no fresh two-factor code. */
+        /** Turn off a service's auto-update policy. An update already running finishes; one that is queued is cancelled. Turning it off only removes unattended change, so it needs only write scope. */
         post: operations["services.auto_update_off"];
         delete?: never;
         options?: never;
@@ -4059,7 +4059,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Acknowledge a paused policy so updates are applied again. By default the failed version is put on the skip list (only newer versions are tried). Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Acknowledge a paused policy so updates are applied again. By default the failed version is put on the skip list (only newer versions are tried). Needs a signed-in session; API tokens are always denied. */
         post: operations["services.auto_update_resume"];
         delete?: never;
         options?: never;
@@ -4076,7 +4076,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Turn on or change a service's auto-update policy: patch (default) or minor updates of the same major version, an optional time window, backup first, pull by digest, the health gate with automatic rollback, and a pause after any failure. For a registry image on a version tag (not git, no bind mount). Needs fresh two-factor confirmation; API tokens, MCP clients and webhooks are always denied: it lets code nobody reviewed run unattended. */
+        /** Turn on or change a service's auto-update policy: patch (default) or minor updates of the same major version, an optional time window, backup first, pull by digest, the health gate with automatic rollback, and a pause after any failure. For a registry image on a version tag (not git, no bind mount). Needs a signed-in session; API tokens, MCP clients and webhooks are always denied: it lets code nobody reviewed run unattended. */
         post: operations["services.auto_update_set"];
         delete?: never;
         options?: never;
@@ -4161,7 +4161,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** After a state restore: say that these apps, which were not running then, may run again. A stopped one is started. Make sure first that none of them was moved to another server meanwhile. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** After a state restore: say that these apps, which were not running then, may run again. A stopped one is started. Make sure first that none of them was moved to another server meanwhile. Needs a signed-in session; API tokens are always denied. */
         post: operations["services.confirm_restored"];
         delete?: never;
         options?: never;
@@ -4195,7 +4195,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default, except a preview's, which are always deleted. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        /** Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default, except a preview's, which are always deleted. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied. */
         post: operations["services.delete"];
         delete?: never;
         options?: never;
@@ -4263,7 +4263,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Show one secret variable of the current version. Needs fresh two-factor confirmation; API tokens and MCP cannot run it; the intent is recorded before the value is read. */
+        /** Show one secret variable of the current version. Needs a signed-in session; API tokens and MCP cannot run it; the intent is recorded before the value is read. */
         post: operations["services.env_reveal"];
         delete?: never;
         options?: never;
@@ -4297,7 +4297,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Show one secret config file of the current version. Needs fresh two-factor confirmation; API tokens and MCP cannot run it; the intent is recorded before the file is read. */
+        /** Show one secret config file of the current version. Needs a signed-in session; API tokens and MCP cannot run it; the intent is recorded before the file is read. */
         post: operations["services.file_reveal"];
         delete?: never;
         options?: never;
@@ -4433,7 +4433,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete some of a service's kept versions (their images), or all that can be deleted (all_but_live). Never the live version, one a deploy is using, or one another service also has; never while any deploy, restart or delete is queued or running; images are never forced. A git-built version cannot be pulled again, so a rollback to it is then not possible. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        /** Delete some of a service's kept versions (their images), or all that can be deleted (all_but_live). Never the live version, one a deploy is using, or one another service also has; never while any deploy, restart or delete is queued or running; images are never forced. A git-built version cannot be pulled again, so a rollback to it is then not possible. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied. */
         post: operations["services.remove_versions"];
         delete?: never;
         options?: never;
@@ -4586,7 +4586,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it. */
+        /** Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs a signed-in session; API tokens cannot run it. */
         post: operations["services.set_git_source"];
         delete?: never;
         options?: never;
@@ -4756,7 +4756,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set a service's named volumes and bind mounts (the complete list). A volume that is left out is detached and its data kept; a writable one makes the service's deploys stop-first. Takes effect at the next deploy. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Set a service's named volumes and bind mounts (the complete list). A volume that is left out is detached and its data kept; a writable one makes the service's deploys stop-first. Takes effect at the next deploy. Needs a signed-in session; API tokens are always denied. */
         post: operations["services.set_volumes"];
         delete?: never;
         options?: never;
@@ -4841,7 +4841,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Set or change the passphrase of the encrypted state archives. The server keeps only a public key; archives made before a change still need the passphrase they were made with. */
+        /** Set or change the passphrase of the encrypted state archives. The server keeps only a public key; archives made before a change still need the passphrase they were made with. Asks for a two-factor code from the last 5 minutes. */
         post: operations["state.set_passphrase"];
         delete?: never;
         options?: never;
@@ -5028,7 +5028,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Confirm that the first account of an installed template is yours. Until then the project gets no open port, and no domain without a site login. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Confirm that the first account of an installed template is yours. Until then the project gets no open port, and no domain without a site login. Needs a signed-in session; API tokens are always denied. */
         post: operations["templates.claimed"];
         delete?: never;
         options?: never;
@@ -5062,7 +5062,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Make a new project from a template: its services, generated passwords and, with a domain, the address (behind a site login while the app's first account is nobody's). Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Make a new project from a template: its services, generated passwords and, with a domain, the address (behind a site login while the app's first account is nobody's). Needs a signed-in session; API tokens are always denied. */
         post: operations["templates.install"];
         delete?: never;
         options?: never;
@@ -5113,7 +5113,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Update a project to the template of this ServerDock, with the images that were tested for it. Settings changed by hand stay unless you choose the template's. A database never moves to a new major version this way: use databases.upgrade. Needs the digest of templates.update_check and fresh two-factor confirmation; API tokens are always denied. */
+        /** Update a project to the template of this ServerDock, with the images that were tested for it. Settings changed by hand stay unless you choose the template's. A database never moves to a new major version this way: use databases.upgrade. Needs the digest of templates.update_check and a signed-in session; API tokens are always denied. */
         post: operations["templates.update"];
         delete?: never;
         options?: never;
@@ -5266,7 +5266,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create a Cloudflare tunnel for a server and start cloudflared there. The account token is used once and not stored. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Create a Cloudflare tunnel for a server and start cloudflared there. The account token is used once and not stored. Needs a signed-in session; API tokens are always denied. */
         post: operations["tunnel.create"];
         delete?: never;
         options?: never;
@@ -5283,7 +5283,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Stop a server's Cloudflare tunnel and forget it; with the account token it is deleted at Cloudflare too, with everything attached to it there (private routes included). It stays as being removed until the server has taken cloudflared down. Refused while domains use it. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Stop a server's Cloudflare tunnel and forget it; with the account token it is deleted at Cloudflare too, with everything attached to it there (private routes included). It stays as being removed until the server has taken cloudflared down. Refused while domains use it. Needs a signed-in session; API tokens are always denied. */
         post: operations["tunnel.remove"];
         delete?: never;
         options?: never;
@@ -5453,7 +5453,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Delete a restored or kept volume and what it holds. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        /** Delete a restored or kept volume and what it holds. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied. */
         post: operations["volumes.remove_kept"];
         delete?: never;
         options?: never;
@@ -5487,7 +5487,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Save how a volume is copied: the schedule (or by hand only), stop or keep running, how many copies to keep and the longest the app may be down. Saving ends a pause. Needs fresh two-factor confirmation; API tokens are always denied. */
+        /** Save how a volume is copied: the schedule (or by hand only), stop or keep running, how many copies to keep and the longest the app may be down. Saving ends a pause. Needs a signed-in session; API tokens are always denied. */
         post: operations["volumes.schedule_set"];
         delete?: never;
         options?: never;
@@ -5504,7 +5504,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Put another volume of the app in use: a restored, kept or found one. The app is stopped and started again; the volume used until now is kept, and what was written to it since stays there. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied. */
+        /** Put another volume of the app in use: a restored, kept or found one. The app is stopped and started again; the volume used until now is kept, and what was written to it since stays there. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied. */
         post: operations["volumes.switch"];
         delete?: never;
         options?: never;
@@ -5521,7 +5521,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Create (or replace) a service's build webhook and show its secret once. It accepts one provider's deliveries: your own signed calls, or GitLab, Gitea, Forgejo or Bitbucket pushes. Replacing it stops the old URL and secret at once. Needs fresh two-factor confirmation; API tokens cannot run it. */
+        /** Create (or replace) a service's build webhook and show its secret once. It accepts one provider's deliveries: your own signed calls, or GitLab, Gitea, Forgejo or Bitbucket pushes. Replacing it stops the old URL and secret at once. Needs a signed-in session; API tokens cannot run it. */
         post: operations["webhooks.create"];
         delete?: never;
         options?: never;
@@ -6387,7 +6387,10 @@ export interface components {
             admin_created_from: string;
             /** Format: date-time */
             idle_expires_at: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description how long the last two-factor code counts: only changing how you sign in, who administers or the backup passphrase asks for a new one after it
+             */
             mfa_fresh_until: string;
             notice: {
                 last_failure_at?: number;
@@ -9298,7 +9301,7 @@ export interface components {
                 accept_deep_name?: boolean;
                 /** @description make the DNS record in the stored Cloudflare zone, with the address entered for the server */
                 create?: boolean;
-                /** @description the name is behind Cloudflare's proxy (needs a signed-in session with fresh two-factor confirmation) */
+                /** @description the name is behind Cloudflare's proxy (needs a signed-in session) */
                 proxied?: boolean;
             } | null;
             /** @description the domain name; Unicode names are converted */
@@ -9309,7 +9312,7 @@ export interface components {
             source?: string;
             /** @description use Let's Encrypt's test service (automatic only) */
             test_certs?: boolean;
-            /** @description direct (default) or tunnel: through the server's Cloudflare tunnel (needs a signed-in session with fresh two-factor confirmation) */
+            /** @description direct (default) or tunnel: through the server's Cloudflare tunnel (needs a signed-in session) */
             via?: string;
         };
         DomainsAddOutput: {
@@ -14287,7 +14290,7 @@ export interface components {
             name: string;
         };
         ServersRevokeInput: {
-            /** @description also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation */
+            /** @description also delete ServerDock's DNS records that point at this server; needs a signed-in session */
             delete_dns?: boolean;
             /** @description with delete_dns: delete the records of a server that is revoked already and revoke nothing; when the server of this name is not revoked (enrolled again, say), nothing is done (409 not_revoked) */
             dns_only?: boolean;
@@ -21583,7 +21586,7 @@ export interface components {
             } | null;
             /** @description another tag or digest of the same repository (changing the repository needs services.set_source) */
             image_ref?: string | null;
-            /** @description 1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A token may raise it; lowering it needs a signed-in admin session with fresh two-factor confirmation, because the next cleanup removes the older images */
+            /** @description 1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A token may raise it; lowering it needs a signed-in admin session, because the next cleanup removes the older images */
             keep_versions?: number | null;
             /** @description <project>/<service> */
             service: string;
@@ -22422,6 +22425,8 @@ export interface components {
             };
         };
         TemplatesInstallInput: {
+            /** @description with a domain in a stored Cloudflare zone: make its DNS record, with the address entered for this server */
+            create_dns?: boolean;
             /** @description queue the deploys, with the images that were tested for this template */
             deploy?: boolean;
             /** @description the app's address; needed when the app needs HTTPS */
@@ -22442,6 +22447,42 @@ export interface components {
             account: string;
             notice: string;
             project: string;
+            /** @description with create_dns: what happened to the DNS record */
+            record_result?: {
+                /** @description everything that was asked about the records is done and confirmed by Cloudflare */
+                done: boolean;
+                /** @description records that stay because a domain uses the name again */
+                kept?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                /** @description records at Cloudflare that stay: ServerDock did not make them or somebody changed them; delete them by hand */
+                left?: {
+                    content: string;
+                    name: string;
+                    /** @description the server the record points at; absent: this one */
+                    server?: string;
+                    type: string;
+                    zone: string;
+                }[];
+                message?: string;
+                /** @description ServerDock's records of the name now */
+                records?: {
+                    /** @description when the state was last read or written */
+                    checked_at?: string;
+                    content: string;
+                    detail?: string;
+                    name: string;
+                    proxied?: boolean;
+                    /** @description creating (not confirmed by Cloudflare), ok, missing, changed_outside (somebody changed it: ServerDock leaves it alone) or delete_pending */
+                    state: string;
+                    type: string;
+                }[];
+            } | null;
             /** @description with the job of each queued deploy, or why there is none */
             services: {
                 /** @description the actions that were run for it */

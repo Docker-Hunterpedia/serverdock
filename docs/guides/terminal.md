@@ -7,7 +7,7 @@ app's files and variables, and shares the app's memory limit.
 
 1. Open the app, then **Terminal**. You need to be an administrator, signed in to the panel.
 2. If the app has several containers, choose one.
-3. Select **Open terminal** and enter your second-factor code if asked.
+3. Select **Open terminal**.
 
 The image needs `/bin/sh` or `/bin/bash`. Images without a shell (distroless, for example) say
 so. Terminals work for apps on the server ServerDock runs on, not on connected servers, and not

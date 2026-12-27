@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test, expireStepUp } from './fixtures';
 import { mockAction } from './seed';
 import type { TestServer } from './server';
 
@@ -42,14 +42,12 @@ async function sound(page: Page, what: string) {
 	expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `horizontal overflow on ${what}`).toBeLessThanOrEqual(0);
 }
 
-/** Answers an action by its input, and keeps what was sent. `refuse` numbers the calls answered "a fresh code". */
-async function answers(page: Page, name: string, data: (input: Record<string, never>) => unknown, refuse: number[] = []) {
+/** Answers an action by its input, and keeps what was sent. */
+async function answers(page: Page, name: string, data: (input: Record<string, never>) => unknown) {
 	const sent: Record<string, unknown>[] = [];
 	await page.route(`**/api/v1/actions/${name}`, (route) => {
 		const input = route.request().postDataJSON();
 		sent.push(input);
-		if (refuse.includes(sent.length))
-			return route.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'A fresh code is needed.' } }) });
 		return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: data(input) }) });
 	});
 	return sent;
@@ -140,37 +138,25 @@ test('rows: every sort of value as text, the limits said, the table by keyboard'
 	expect(sent.at(-1)).toMatchObject({ schema: 'public', table: 'wide', offset: 50 });
 });
 
-test('a fresh code asked again keeps the place', async ({ page, server, admin }) => {
+test('the next rows are read without a code, although the last one is old', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await mockAction(page, 'explorer.tables', TABLES);
-	const sent = await answers(page, 'explorer.rows', (input) => rows(input.offset), [2, 3]);
-	await page.route('**/api/v1/auth/reauth', (r) => r.fulfill({ contentType: 'application/json', body: '{}' }));
+	const sent = await answers(page, 'explorer.rows', (input) => rows(input.offset));
 	await open(page, server);
 	await page.getByRole('button', { name: 'public.wide' }).click();
 	const region = page.getByRole('region', { name: 'Table public.wide' });
 	await expect(region.locator('caption')).toContainText('Rows 1 to 50');
-
-	const dialog = page.getByRole('dialog', { name: 'Confirm it is you' });
+	expireStepUp(server);
 	await page.getByRole('button', { name: 'Next rows' }).click();
-	await expect(dialog).toBeVisible();
-	await page.keyboard.press('Escape');
-	await expect(announced(page)).toHaveText('Cancelled. Nothing was done.');
-	await expect(region.locator('caption')).toContainText('Rows 1 to 50');
-	await expect(page.getByRole('button', { name: 'Next rows' })).toBeFocused();
-
-	await page.getByRole('button', { name: 'Next rows' }).click();
-	await expect(dialog).toContainText('to show rows of public.wide in shop/db');
-	await dialog.getByLabel('Code from your authenticator').fill('123456');
-	await dialog.getByRole('button', { name: 'Show rows' }).click();
 	await expect(region.locator('caption')).toContainText('Rows 51 to 100');
-	expect(sent.map((s) => s.offset)).toEqual([0, 50, 50, 50]);
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
+	expect(sent.map((s) => s.offset)).toEqual([0, 50]);
 });
 
-test('turning off says what is removed, and the code asked for says what it is for', async ({ page, server, admin }) => {
+test('turning off says what is removed, and asks for no code', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await mockAction(page, 'explorer.tables', TABLES);
-	const sent = await answers(page, 'explorer.disable', () => ({ service: 'shop/db', enabled: false }), [1, 2]);
-	await page.route('**/api/v1/auth/reauth', (r) => r.fulfill({ contentType: 'application/json', body: '{}' }));
+	const sent = await answers(page, 'explorer.disable', () => ({ service: 'shop/db', enabled: false }));
 	await open(page, server);
 	const off = page.getByRole('button', { name: 'Turn off and remove the account' });
 	const question = page.getByRole('dialog', { name: 'Turn off the data explorer of shop/db?' });
@@ -186,18 +172,8 @@ test('turning off says what is removed, and the code asked for says what it is f
 
 	await off.click();
 	await question.getByRole('button', { name: 'Turn off and remove the account' }).click();
-	const code = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(code).toContainText('to turn off the data explorer of shop/db and remove its account');
-	await code.getByLabel('Code from your authenticator').fill('123456');
-	await page.keyboard.press('Escape');
-	await expect(announced(page)).toHaveText('Cancelled. Nothing was done.');
-	await expect(off).toBeFocused();
-
-	await off.click();
-	await question.getByRole('button', { name: 'Turn off and remove the account' }).click();
-	await code.getByLabel('Code from your authenticator').fill('123456');
-	await code.getByRole('button', { name: 'Turn off', exact: true }).click();
-	await expect.poll(() => sent.length).toBe(3);
+	await expect.poll(() => sent.length).toBe(1);
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 });
 
 test('a read that fails and one that takes long are said where they were asked', async ({ page, server, admin }) => {

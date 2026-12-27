@@ -1,5 +1,7 @@
 # 0049 — A builder is an enrolled server that agreed to build on its own console
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** choosing a builder needs a signed-in administrator, not a fresh code.
+
 **Status:** accepted for plan 0045. **Date:** 2026-12-25. **Amends:** [ADR 0021](0021-builds.md), [ADR 0030](0030-remote-servers-run-their-own-apps.md).
 
 **Context.** ADR 0021 builds on the panel's server only, and ADR 0030 keeps builds off enrolled servers. A build can need more memory than a small panel server has, and an arm64 server needs an arm64 build. Emulation would need a privileged container and is slow.

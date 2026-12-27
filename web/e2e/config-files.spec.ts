@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test, envBox } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, signIn, target, test, envBox } from './fixtures';
 import { seedService } from './seed';
 import type { TestServer } from './server';
 
@@ -91,7 +91,7 @@ test('add, refusals next to their field, edit, remove', async ({ page, server, a
 	expect((await getFiles(page, server)).files).toEqual([]);
 });
 
-test('a secret file is hidden, kept, never made readable, and shown only with a fresh code', async ({ page, server, admin }) => {
+test('a secret file is hidden, kept, never made readable, and Reveal does not ask for a code when the last one is old', async ({ page, server, admin }) => {
 	seed(server);
 	await signIn(page, server, admin);
 	await setFiles(page, server, 0, [
@@ -120,18 +120,12 @@ test('a secret file is hidden, kept, never made readable, and shown only with a 
 	await expect(edit).toBeHidden();
 	await expect(row(page, '/etc/app/key.pem')).toContainText(`${SECRET.length} bytes. The app’s user and group read it`);
 
-	// Reveal: a fresh code first; Cancel shows nothing; closing the form forgets the text.
+	// Reveal: no code, although the one of the sign-in is old; closing the form forgets the text.
 	expireStepUp(server);
 	const reveal = page.getByRole('button', { name: 'Reveal /etc/app/key.pem' });
 	await reveal.click();
-	const step = dialog(page, 'Confirm it is you');
-	await expect(step).toContainText('to show /etc/app/key.pem');
-	await step.getByRole('button', { name: 'Cancel' }).click();
-	await expect(status(page)).toHaveText('Cancelled. Nothing was shown.');
-	await reveal.click();
-	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Confirm' }).click();
 	await expect(edit.getByLabel('Text')).toHaveValue(SECRET);
+	await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 	await edit.getByRole('button', { name: 'Cancel' }).click();
 	await expect(edit).toBeHidden();
 	// The dialog's close event, which wipes the text, comes just after it is hidden.
@@ -159,7 +153,7 @@ test('somebody else saved first: nothing is lost, and the second try is made on 
 	expect((await getFiles(page, server)).files.map((f) => f.path).sort()).toEqual(['/etc/app/mine.yml', '/etc/app/theirs.yml']);
 });
 
-test('an app that uses a folder of the server asks for a fresh code before its files change', async ({ page, server, admin }) => {
+test('an app that uses a folder of the server changes its files without asking for a code, although the last one is old', async ({ page, server, admin }) => {
 	seed(server);
 	server.sql("INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')".replace('?', '(SELECT id FROM services)'));
 	await signIn(page, server, admin);
@@ -170,14 +164,8 @@ test('an app that uses a folder of the server asks for a fresh code before its f
 	await form.getByLabel('Path in the container').fill('/etc/app/a.yml');
 	await form.getByLabel('Text').fill('a: 1');
 	await form.getByRole('button', { name: 'Save file' }).click();
-	const step = dialog(page, 'Confirm it is you');
-	await expect(step).toContainText('to change the config files');
-	await step.getByRole('button', { name: 'Cancel' }).click();
-	await expect(form.getByLabel('Text')).toHaveValue('a: 1');
-	await form.getByRole('button', { name: 'Save file' }).click();
-	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Save' }).click();
 	await expect(form).toBeHidden();
+	await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 	expect((await getFiles(page, server)).files.map((f) => f.path)).toEqual(['/etc/app/a.yml']);
 });
 

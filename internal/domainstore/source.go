@@ -19,10 +19,10 @@ func (s *Store) AddTx(ctx context.Context, tx *sql.Tx, in AddIn) (Domain, error)
 }
 
 // ErrNeedsGate: the domain has a leftover row of the old domain_certificates table and
-// the caller did not say the inside-the-action check (fresh two-factor, no token) passed.
+// the caller did not say the inside-the-action check (a signed-in session, no token) passed.
 // The store refuses to delete a key for a caller that never asked (plan 0006 Revision 8,
 // review fix 14).
-var ErrNeedsGate = errors.New("domainstore: deleting an uploaded certificate needs the fresh two-factor check")
+var ErrNeedsGate = errors.New("domainstore: deleting an uploaded certificate needs the two-factor gate")
 
 func (s *Store) certExists(ctx context.Context, tx *sql.Tx, key string) (bool, error) {
 	var n bool

@@ -1,7 +1,6 @@
 <script lang="ts">
-	// "Under attack" (plan 0040, D): one button with an end. Starting asks nothing; ending early is
-	// weaker protection, so the server asks for a fresh code.
-	import { ApiError, Cancelled, unknownOutcome } from './api';
+	// "Under attack" (plan 0040, D): one button with an end. It can be ended early.
+	import { ApiError, unknownOutcome } from './api';
 	import { CHECK_SENTENCE, OFF_SENTENCE, guardChange, lost } from './guard';
 	import { absolute } from './time';
 	import { tick } from 'svelte';
@@ -16,12 +15,11 @@
 		if (busy) return;
 		busy = true;
 		try {
-			const out = await guardChange<{ notice?: string }>('guard.attack_set', { service, hours: h }, h ? `to switch on Under attack for ${service}` : `to end Under attack for ${service}`, h ? 'Switch on' : 'End it');
+			const out = await guardChange<{ notice?: string }>('guard.attack_set', { service, hours: h });
 			const done = h ? `Under attack was saved for ${service}.` : `The end of Under attack was saved for ${service}.`;
 			await onsaved(out.notice ? `${done} ${out.notice}` : done);
 		} catch (e) {
-			if (e instanceof Cancelled) await onsaved('Cancelled. Nothing was changed.');
-			else if (!(e instanceof ApiError)) throw e;
+			if (!(e instanceof ApiError)) throw e;
 			else if (lost(e)) {
 				await onsaved('');
 				onfail(unknownOutcome('look at the state shown before pressing again'));

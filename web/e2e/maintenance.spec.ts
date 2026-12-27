@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, nextCode, realMaintenance, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, realMaintenance, signIn, test } from './fixtures';
 import { attentionKind, mockAction, mockExposure, mockServices } from './seed';
 
 // Plan 0010 (M7b): Settings > Backups and updates, and the Overview's needs-attention items for state backups and
@@ -136,23 +136,18 @@ test.describe('Backups and updates', () => {
 		await expectNoAxeViolations(page, 'Overview, maintenance items');
 	});
 
-	test('turning a daily task on or off asks for a fresh code (plan 0018 N-3), and a 409 reloads the page', async ({ page, server, admin }) => {
-		let n = 0;
+	test('turning a daily task on or off asks for no code, and a 409 reloads the page', async ({ page, server, admin }) => {
 		const refusal = (status: number, code: string, message: string) => ({ status, contentType: 'application/json', body: JSON.stringify({ error: { code, message } }) });
 		await mockAction(page, 'system.maintenance', maintenance());
 		await page.route('**/api/v1/actions/housekeeping.set_task', (r) => {
-			n++;
-			if (n === 1) return r.fulfill(refusal(403, 'mfa_required', 'A fresh code is needed.'));
 			return r.fulfill(refusal(409, 'conflict', 'the task was changed meanwhile: reload the page and try again'));
 		});
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/backups`);
 		await page.getByRole('button', { name: 'Turn the daily backup off' }).click();
-		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Confirm' }).click();
 		await expect(page.getByRole('alert')).toContainText('changed meanwhile');
 		await expect(page.getByRole('alert')).toContainText('Reloaded.');
+		await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'Backups and updates, task refused');
 	});
 
@@ -205,23 +200,19 @@ test.describe('Backups and updates', () => {
 		await expect(page.getByTestId('offsite')).toContainText(/Copies\s*3/);
 	});
 
-	test('turning off-site copies off asks for a fresh code and sends state_backup_upload', async ({ page, server, admin }) => {
+	test('turning off-site copies off asks for no code and sends state_backup_upload', async ({ page, server, admin }) => {
 		await mockAction(page, 'system.maintenance', maintenance({ backup: { local_only: false, remote: REMOTE }, attention: [] }));
 		const sent: unknown[] = [];
-		let n = 0;
 		await page.route('**/api/v1/actions/housekeeping.set_task', (r) => {
 			sent.push(r.request().postDataJSON());
-			if (n++ === 0) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'A fresh code is needed.' } }) });
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { task: 'state_backup_upload', on: false } }) });
 		});
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/settings/backups`);
 		await page.getByRole('button', { name: 'Turn off-site copies off' }).click();
-		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Confirm' }).click();
 		await expect(page.locator('div[role=status].status')).toContainText('Off-site copies are off.');
-		expect(sent.at(-1)).toEqual({ task: 'state_backup_upload', on: false });
+		expect(sent).toEqual([{ task: 'state_backup_upload', on: false }]);
+		await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 	});
 
 	test('Show dismissed notices sends clear and says so', async ({ page, server, admin }) => {

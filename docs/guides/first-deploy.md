@@ -49,7 +49,7 @@ Safer still: reach the panel through an SSH tunnel (`ssh -L 8443:localhost:443 y
 1. Go to **Services › New service** and pick **Docker image**.
 2. Enter a project and a name (for example `web` / `hello`), and an image such as `ghcr.io/owner/app:1.2.3`. A private registry needs its credentials in **Settings › Registries** first.
 3. Set **Port your app listens on**, and a domain if you have one (step 5). The public port, the health check and its path are under **Advanced**; the defaults suit most apps.
-4. If the app needs settings, open **Environment variables** in the form (or the service's **Environment** tab later) and add them; mark secrets as secret (they are stored encrypted, never shown in logs, and revealed only with a fresh code).
+4. If the app needs settings, open **Environment variables** in the form (or the service's **Environment** tab later) and add them; mark secrets as secret (they are stored encrypted, never shown in logs, and revealed only to a signed-in person, one at a time).
 5. Deploy. The deploy page shows each stage live: pull, start, health check, switch. If the health check fails, the old version keeps serving and the deploy says why.
 
 ## 5. Put it on HTTPS

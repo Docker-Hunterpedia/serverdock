@@ -66,7 +66,7 @@ func RegisterStart(r *actions.Registry, d Deps) *Runner {
 	x := &Runner{d: d, poll: 500 * time.Millisecond, settle: 10 * time.Second, dockerWait: time.Hour, minute: time.Minute}
 	x.commit = func(ctx context.Context, fn func(*sql.Tx) error) error { return d.DB.WriteTxDurable(ctx, fn) }
 	actions.Register(r, actions.Def[StartIn, StartOut]{
-		Name: "adopt.start", Summary: "Adopt containers that already run on this server: stop them, copy their data into new volumes and make a ServerDock project of them. The old containers and their data are kept. Needs a signed-in admin, fresh two-factor confirmation and the new project's name typed.",
+		Name: "adopt.start", Summary: "Adopt containers that already run on this server: stop them, copy their data into new volumes and make a ServerDock project of them. The old containers and their data are kept. Needs a signed-in admin and the new project's name typed.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target: func(in StartIn) string { return in.Project },
 		Execute: func(ctx context.Context, c actions.Call, in StartIn) (StartOut, error) {
@@ -74,7 +74,7 @@ func RegisterStart(r *actions.Registry, d Deps) *Runner {
 		},
 	})
 	actions.Register(r, actions.Def[runIn, runOut]{
-		Name: "jobs.run_adopt", Summary: "Run a queued adoption (only the job runner can invoke this, as the actor that queued it; fresh two-factor confirmation is checked again).",
+		Name: "jobs.run_adopt", Summary: "Run a queued adoption (only the job runner can invoke this, as the actor that queued it; its rights are checked again).",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, JobOnly: true,
 		Target: func(in runIn) string { return in.Project },
 		Execute: func(ctx context.Context, c actions.Call, in runIn) (runOut, error) {

@@ -2,7 +2,7 @@
 
 ServerDock can make the DNS records of your domains in a Cloudflare zone, switch Cloudflare's proxy on for them, and get wildcard certificates. All of it is optional. Without a zone you make the records yourself, at any provider.
 
-**No real Cloudflare account has been used to test this.** The tests run against a fake Cloudflare.
+The tests run against a fake Cloudflare. With a real account, v0.2.0 on a real server did these: adding a zone's token, creating a proxied A record from **Add domain**, and getting the Let's Encrypt certificate by DNS check. **Not tested with a real account:** tunnels, wildcards, and changing or deleting records, other than the deletion when a domain is removed.
 
 ## The token
 
@@ -16,13 +16,14 @@ Make an API token on [Cloudflare's token page](https://dash.cloudflare.com/profi
 
 Limit it to **one zone**, to your server's address and to an end date. Do not use the Global API Key: it can do everything in your account. ServerDock refuses a token that can see more than one zone. It cannot check what other rights the token has, and it cannot read back whether the address limit is set. It warns when there is no end date.
 
-Add it in **Settings > DNS**, with **Add zone**. It needs a signed-in administrator with a fresh two-factor code; API tokens are refused. ServerDock checks the token by making a test record and deleting it, stores it encrypted and never shows it again.
+Add it in **Settings > DNS**, with **Add zone**. It needs a signed-in administrator; API tokens are refused. ServerDock checks the token by making a test record and deleting it, stores it encrypted and never shows it again.
 
 ## Creating and fixing records
 
 First enter the public address of the server: **Settings > DNS** for this server, the server's own page for an enrolled one. When you change an address, ServerDock lists the records that still hold the old one, and changes them only when you ask.
 
 - On **Add domain**, tick **Create the DNS record for me**.
+- When you install a [template](templates.md) with a domain in a stored zone, the same box is there, ticked.
 - On the domain's page, **Create record** or **Fix it** makes a missing record or corrects ServerDock's own one.
 - **Settings > Panel address** has the same for the panel's name. That record is never behind Cloudflare's proxy.
 
@@ -42,7 +43,7 @@ When you revoke a server, ServerDock lists the records that point at it and offe
 
 ## Cloudflare's proxy (the orange cloud)
 
-On the domain's page, **Cloudflare proxy** has **Turn on Cloudflare's proxy** (with a stored zone) or **Mark as proxied** (without one; accepted only when DNS already answers with Cloudflare's addresses). Both need a fresh code.
+On the domain's page, **Cloudflare proxy** has **Turn on Cloudflare's proxy** (with a stored zone) or **Mark as proxied** (without one; accepted only when DNS already answers with Cloudflare's addresses). Both need a signed-in session.
 
 - The zone's SSL mode must not be Flexible or Off: visitors would get a redirect loop. Use Full (strict).
 - Cloudflare's free certificate covers one level below the zone. For a deeper name ServerDock asks you to confirm that you have a certificate for it.
@@ -58,7 +59,7 @@ A name such as `wiki.corp.internal` gets no DNS record at Cloudflare and no cert
 
 Add `*.example.com` as a domain. It serves one level: `a.example.com`, not `a.b.example.com` and not `example.com`, which you add on its own. A name that has its own domain in ServerDock goes to that domain. A name that has its own DNS record goes where the record says.
 
-A wildcard certificate can only come from a DNS check (Let's Encrypt's DNS-01), so automatic HTTPS needs a stored zone. You can upload a certificate instead, but only for an app on this server. Adding a wildcard needs a fresh code; API tokens cannot.
+A wildcard certificate can only come from a DNS check (Let's Encrypt's DNS-01), so automatic HTTPS needs a stored zone. You can upload a certificate instead, but only for an app on this server. Adding a wildcard needs a signed-in session; API tokens cannot.
 
 ServerDock needs outgoing port 53 for the check, to see that the record is there.
 

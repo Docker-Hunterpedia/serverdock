@@ -30,7 +30,7 @@ export const GROUPS: Group[] = [
 		lead: 'Variables, files, limits and jobs, kept with the version that ran with them.',
 		shot: 'environment',
 		items: [
-			{ title: 'Variables and secrets', text: 'Secrets are stored encrypted. Showing one needs a fresh two-factor code. A rollback restores the variables of that version.' },
+			{ title: 'Variables and secrets', text: 'Secrets are stored encrypted. Showing one needs a signed-in person, and is recorded. A rollback restores the variables of that version.' },
 			{ title: 'Volumes and limits', text: 'Named volumes, a private network per project, memory and CPU limits, and reported out-of-memory kills.' },
 			{ title: 'Jobs and deploy commands', text: 'Run a command on a schedule, or before and after each deploy.' },
 			{ title: 'Workers and copies', text: 'Several processes from one image, and several copies of an app.' },
@@ -48,7 +48,7 @@ export const GROUPS: Group[] = [
 			{ title: 'Automatic certificates', text: 'Let’s Encrypt for your domains, with a check that says what is wrong with DNS or ports.' },
 			{ title: 'Your own certificates', text: 'Upload one once, such as a Cloudflare Origin certificate, and use it for every domain it covers.' },
 			{ title: 'Site rules', text: 'A login in front of an app, redirects, and a maintenance page with your own words.' },
-			{ title: 'Cloudflare and wildcards', text: 'DNS records and wildcard certificates through Cloudflare, or a tunnel for a server with no public IP.', note: 'Not yet tried against a real Cloudflare account.' },
+			{ title: 'Cloudflare and wildcards', text: 'DNS records and wildcard certificates through Cloudflare, or a tunnel for a server with no public IP.', note: 'DNS records and their certificates have worked with a real Cloudflare account. Wildcards and the tunnel have not been tried with one yet.' },
 			{ title: 'TCP and UDP ports', text: 'For what cannot use a domain, open to a list of addresses or to everyone.' },
 			{ title: 'Internal certificate authority', text: 'Certificates for private names.', note: 'Its root has not been trusted on a real device yet.' },
 		],

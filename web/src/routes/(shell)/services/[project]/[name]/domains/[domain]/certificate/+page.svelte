@@ -11,9 +11,8 @@
 	import PageHeading from '../../../../../../../../lib/PageHeading.svelte';
 	import InternalCert from '../../../../../../../../lib/InternalCert.svelte';
 	import SiteCert from '../../../../../../../../lib/SiteCert.svelte';
-	import StepUpDialog from '../../../../../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../../lib/api';
-	import { dateOnly, stepCtx, type Cert, type CertSaved } from '../../../../../../../../lib/certs';
+	import { ApiError, runAction, signedOutReason } from '../../../../../../../../lib/api';
+	import { dateOnly, type Cert, type CertSaved } from '../../../../../../../../lib/certs';
 	import { domainPath, domainsPath, listDomains, type Domain, type DomainChange } from '../../../../../../../../lib/domains';
 	import { privateName, zoneHolds, type CA, type CAs } from '../../../../../../../../lib/internalca';
 	import { notDone, servicePath } from '../../../../../../../../lib/services';
@@ -38,7 +37,6 @@
 	let status = $state('');
 	let busy = $state(false);
 	let alerts: Alerts | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let add: CertDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
 
@@ -78,12 +76,10 @@
 		}
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepCtx.why, stepCtx.verb));
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 
 	async function stop(msg: string) {
@@ -108,7 +104,6 @@
 		status = text;
 	}
 	async function caught(err: unknown, prefix: string) {
-		if (err instanceof Cancelled) return say('Cancelled. Nothing was changed.');
 		if (!(err instanceof ApiError)) throw err;
 		if (err.status === 401) return signedOut(err);
 		await stop(notDone(prefix, err));
@@ -133,21 +128,16 @@
 		busy = true;
 		try {
 			if (choice === 'acme') {
-				stepCtx.why = `to switch ${name} to automatic HTTPS`;
-				stepCtx.verb = `Switch ${name} to automatic`;
 				status = `Switching ${name} to automatic HTTPS…`;
-				await withStepUp(() => runAction<DomainChange>('domains.use_automatic', { name }));
+				await runAction<DomainChange>('domains.use_automatic', { name });
 				await goto(domainPath(ref, name));
 			} else {
 				if (!chosen) return void (await stop('Choose a stored certificate, or upload a new one.'));
-				stepCtx.why = `to use the certificate ${chosen.name} for ${name}`;
-				stepCtx.verb = 'Use this certificate';
 				status = `Switching ${name} to ${chosen.name}…`;
-				await withStepUp(() => runAction<DomainChange>('domains.use_certificate', { name, certificate_id: chosen.id }));
+				await runAction<DomainChange>('domains.use_certificate', { name, certificate_id: chosen.id });
 				await goto(domainPath(ref, name));
 			}
 		} catch (err) {
-			if (err instanceof Cancelled) return void (status = 'Cancelled. Nothing was changed.');
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) return signedOut(err);
 			await stop(notDone('Not changed: ', err));
@@ -162,7 +152,6 @@
 	<title>Certificate · {name} · {svcName} · {project} · ServerDock</title>
 </svelte:head>
 
-<StepUpDialog bind:this={stepUp} />
 <CertDialog bind:this={add} onsaved={uploaded} onsignedout={signedOut} />
 
 <nav aria-label="Breadcrumb">

@@ -1,10 +1,10 @@
 <script lang="ts">
 	// Database › Data (plan 0047): the tables and rows of PostgreSQL and MySQL, the keys of Redis, read through an
-	// account that cannot change them. Rows, keys and values ask for a fresh code, stay only while the page is open, and
+	// account that cannot change them. Rows, keys and values stay only while the page is open, and
 	// are shown as text only.
-	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { ApiError, Cancelled, actionCall, runAction, setStepUpHandler, withStepUp, type ActionInput, type ActionName } from '../../../../../../lib/api';
+	import { ApiError, actionCall, runAction, type ActionInput, type ActionName } from '../../../../../../lib/api';
 	import Card from '../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import ExplorerCell from '../../../../../../lib/ExplorerCell.svelte';
@@ -12,7 +12,6 @@
 	import NeedsAdmin from '../../../../../../lib/NeedsAdmin.svelte';
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
-	import StepUpDialog from '../../../../../../lib/StepUpDialog.svelte';
 	import { LAST_OFFSET, PAGE, bytes, ttl, type Key, type KeyOut, type Keys, type Rows, type Table, type Tables } from '../../../../../../lib/explorer';
 	import { isAdmin } from '../../../../../../lib/me.svelte';
 
@@ -30,7 +29,6 @@
 	let busy = $state(false);
 	/** While the explorer is turned on or off nothing else is asked: a newer request would drop its answer. */
 	let switching = $state(false);
-	let stepUp: StepUpDialog | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
 	let stateHeading: HTMLElement | undefined = $state();
 
@@ -51,9 +49,7 @@
 	let ctrl: AbortController | undefined;
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
-	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
 	$effect(() => {
 		void ref;
 		untrack(() => {
@@ -81,25 +77,21 @@
 
 	/**
 	 * Runs one request at a time: a newer one ends the older. Returns undefined when nothing is to be shown of it.
-	 * `why` and `verb` are what the code's dialog says it is for.
 	 */
-	async function ask<T, N extends ActionName = ActionName>(action: N, input: ActionInput<N>, at: Place, shown = '', why = '', verb = 'Confirm'): Promise<T | undefined> {
+	async function ask<T, N extends ActionName = ActionName>(action: N, input: ActionInput<N>, at: Place, shown = ''): Promise<T | undefined> {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		problem = undefined;
 		waiting = shown ? { at, text: shown } : undefined;
 		busy = true;
 		try {
-			const out = await withStepUp(() => runAction<T>(...actionCall(action, input, c.signal)), why, verb);
+			const out = await runAction<T>(...actionCall(action, input, c.signal));
 			return c === ctrl ? out : undefined;
 		} catch (e) {
 			if (c !== ctrl || c.signal.aborted) return;
-			if (e instanceof Cancelled) say('Cancelled. Nothing was done.');
-			else {
-				// Turning on or off is near the top, where the page's own banner is.
-				problem = { at: at === 'switch' ? 'page' : at, text: e instanceof ApiError ? e.message : 'It could not be read.' };
-				say(problem.text);
-			}
+			// Turning on or off is near the top, where the page's own banner is.
+			problem = { at: at === 'switch' ? 'page' : at, text: e instanceof ApiError ? e.message : 'It could not be read.' };
+			say(problem.text);
 		} finally {
 			if (c === ctrl) {
 				busy = false;
@@ -147,9 +139,7 @@
 			on ? 'explorer.enable' : 'explorer.disable',
 			{ service: ref },
 			'switch',
-			on ? 'Turning it on…' : 'Turning it off…',
-			on ? `to turn on ${of}, which adds an account to the database` : `to turn off ${of} and remove its account`,
-			on ? 'Turn on' : 'Turn off'
+			on ? 'Turning it on…' : 'Turning it off…'
 		);
 		if (!out) return;
 		forget();
@@ -166,7 +156,7 @@
 		if (t !== table) rows = undefined;
 		table = t;
 		say('Reading rows…');
-		const out = await ask<Rows, 'explorer.rows'>('explorer.rows', { service: ref, schema: t.schema, table: t.name, offset }, 'rows', 'Reading rows…', `to show rows of ${full(t)} in ${ref}`, 'Show rows');
+		const out = await ask<Rows, 'explorer.rows'>('explorer.rows', { service: ref, schema: t.schema, table: t.name, offset }, 'rows', 'Reading rows…');
 		if (!out) return;
 		if (out.account_missing) return void (await load());
 		rows = out;
@@ -185,7 +175,7 @@
 			searched = false;
 		}
 		say('Reading keys…');
-		const out = await ask<Keys, 'explorer.keys'>('explorer.keys', { service: ref, pattern: asked, cursor: more ? cursor : '' }, 'keys', 'Reading keys…', `to list keys of ${ref}`, 'Show keys');
+		const out = await ask<Keys, 'explorer.keys'>('explorer.keys', { service: ref, pattern: asked, cursor: more ? cursor : '' }, 'keys', 'Reading keys…');
 		if (!out) return;
 		if (out.account_missing) return void (await load());
 		keys = more ? [...keys, ...out.keys] : out.keys;
@@ -200,7 +190,7 @@
 		key = k;
 		value = undefined;
 		say('Reading the key…');
-		const out = await ask<KeyOut, 'explorer.key'>('explorer.key', { service: ref, key: k.id ?? '' }, 'key', 'Reading the key…', `to show a key of ${ref}`, 'Show key');
+		const out = await ask<KeyOut, 'explorer.key'>('explorer.key', { service: ref, key: k.id ?? '' }, 'key', 'Reading the key…');
 		if (!out) return;
 		if (out.account_missing) return void (await load());
 		value = out.value;
@@ -260,7 +250,7 @@
 		</Card>
 	{:else}
 		<h2 class="sr" tabindex="-1" bind:this={stateHeading}>The data explorer is on</h2>
-		<p>{PROMISE} Reading rows, keys and values asks for a code from your authenticator app, and again after 5 minutes.</p>
+		<p>{PROMISE}</p>
 		<div class="actions"><button type="button" aria-disabled={off(busy || switching)} onclick={() => void turn(false)}>Turn off and remove the account</button></div>
 		{@render told('switch')}
 
@@ -376,7 +366,6 @@
 {/if}
 
 <ConfirmDialog bind:this={confirm} />
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	.keys,

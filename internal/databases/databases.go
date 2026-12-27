@@ -211,7 +211,7 @@ func Register(r *actions.Registry, d Deps) {
 		d.Host = ThisHost
 	}
 	actions.Register(r, actions.Def[CreateIn, CreateOut]{
-		Name: "databases.create", Summary: "Create a Postgres, MySQL, Redis, MongoDB or ClickHouse database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs fresh two-factor confirmation (it sets storage); API tokens are always denied.",
+		Name: "databases.create", Summary: "Create a Postgres, MySQL, Redis, MongoDB or ClickHouse database as a service of a project: a pinned image, generated credentials stored as secret variables, one named volume, stop-first, no public port. Other services of the project reach it by its name. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in CreateIn) string { return in.Project + "/" + in.Name },
 		Execute: func(ctx context.Context, c actions.Call, in CreateIn) (CreateOut, error) { return d.create(ctx, c, in) },
 	})

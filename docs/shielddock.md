@@ -90,7 +90,7 @@ Limits the panel to chosen addresses. Apps are not affected. This is only for th
 - **A new list is on trial for five minutes.** It applies at once. Keep it with "Keep the new list" from an address on the list, before the deadline. Otherwise the previous list comes back by itself, even if the page is closed. A restart drops a list that was not kept.
 - **Cloudflare:** behind Cloudflare's proxy, ServerDock sees Cloudflare's address, not yours. A list cannot be set from there, and Cloudflare's ranges cannot be on a list. Reach the panel directly or through an SSH tunnel.
 - **Limits:** at most 64 entries. Each entry is an IPv4 or IPv6 address or range.
-- **Fresh code needed:** every change asks for a fresh two-factor code. API tokens and MCP clients cannot change or read the list.
+- **Signed-in session needed:** every change needs one; API tokens are refused. API tokens and MCP clients cannot change or read the list.
 - **Audit:** every change is recorded, and so is a revert or a reset. Each change also gets a `shield.classified` row that says whether it `weakens` the protection and why (`reasons`).
 - **Warnings before you save:** `access.check` says what a list would do before it is saved. It warns when other signed-in sessions, or addresses you signed in from in the last 30 days, would be blocked; when you are on IPv6 and the list has no IPv4 entry (or the other way round); and when the list holds you only through your single address. The texts name counts and address families, never other people's addresses. While warnings exist, `access.set` answers 409 `needs_ack` until it is sent again with `ack_warnings`. An IPv6 address counts as blocked unless its whole /64 sits inside one list entry.
 - **Weakening is always announced:** turning the list off, turning "webhooks must also pass the allowlist" off and a console reset raise a loud alert, whoever does it. A new list that admits an address the active list did not raises a quiet one, because the trial applies at once.
@@ -136,7 +136,7 @@ The housekeeping task `shield_digest` runs with the daily housekeeping job (on b
 
 Silencing the alarm is the first thing a hijacked session would do, so changing where alerts go is itself guarded:
 
-- Removing, disabling or retargeting a channel, or turning the digest off, needs a fresh two-factor code from a signed-in session. **API tokens, MCP clients and webhooks can no longer change channels or housekeeping task switches.**
+- Removing, disabling or retargeting a channel, or turning the digest off, needs a signed-in session. **API tokens, MCP clients and webhooks can no longer change channels or housekeeping task switches.**
 - Before such a change applies, a loud alert goes to every enabled channel, including the one being changed (at its old destination). If that send fails, the change still goes ahead: a broken channel must stay removable. The alert row shows the failure.
 - Adding or enabling a channel, and changing only a secret or a name that leaves the destination as it was, are not weakening.
 

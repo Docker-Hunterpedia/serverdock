@@ -1,14 +1,14 @@
 <script lang="ts">
-	// Service > Settings > Auto-update (plan 0021 D15). Turning on, changing and resuming ask for a fresh two-factor code;
+	// Service > Settings > Auto-update (plan 0021 D15). Turning on, changing and resuming are an administrator's;
 	// turning off does not (it only removes unattended change). The window's zone is the browser's.
 	import { tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, withStepUp, actionCall, type ActionInput, type ActionName } from './api';
+	import { ApiError, runAction, actionCall, type ActionInput, type ActionName } from './api';
 	import Alerts from './Alerts.svelte';
 	import { hhmm, lastText, levelWord, toMinutes, windowText, type AutoUpdate } from './autoupdate';
 	import { notDone } from './services';
 	import type { ServiceCtx } from './servicectx.svelte';
 
-	let { ctx, reason }: { ctx: ServiceCtx; reason: (why: string) => void } = $props();
+	let { ctx }: { ctx: ServiceCtx } = $props();
 	const a = $derived((ctx.service?.auto_update ?? { available: false, enabled: false, paused: false }) as AutoUpdate);
 	const last = $derived(a.last ? lastText(a.last) : null);
 	const failedUpdate = $derived(a.last?.outcome === 'failed' || a.last?.outcome === 'rolled_back');
@@ -47,26 +47,23 @@
 		await tick();
 		alerts?.focus();
 	};
-	async function run<N extends ActionName>(name: N, input: ActionInput<N>, ok: string, step = '') {
+	async function run<N extends ActionName>(name: N, input: ActionInput<N>, ok: string) {
 		if (busy || !ctx.idle()) return;
 		busy = true;
 		status = error = '';
 		await tick();
 		try {
-			reason(step);
-			const call = () => runAction<{ auto_update: AutoUpdate }>(...actionCall(name, input));
-			const out = await (step ? withStepUp(call) : call());
+			const out = await runAction<{ auto_update: AutoUpdate }>(...actionCall(name, input));
 			ctx.service = { ...ctx.service!, auto_update: out.auto_update } as typeof ctx.service;
 			[status, error, editing, skip] = [ok, null, false, true];
 			await tick();
 			alerts?.focusStatus();
 		} catch (e) {
 			if (e instanceof ApiError && e.status === 401) return void (await ctx.fail(e));
-			if (!(e instanceof Cancelled || e instanceof ApiError)) throw e;
-			await fail(e instanceof ApiError ? notDone('Not changed: ', e) : 'Not changed: no fresh code was given.');
+			if (!(e instanceof ApiError)) throw e;
+			await fail(notDone('Not changed: ', e));
 		} finally {
 			busy = false;
-			reason('');
 		}
 	}
 	async function save(e: SubmitEvent) {
@@ -76,7 +73,7 @@
 			winErr = 'Enter two different times in 24-hour form, for example 03:00 and 05:00.';
 			return fail(winErr);
 		}
-		await run('services.auto_update_set', { service: ctx.ref, level, notify: loud ? 'loud' : 'quiet', ...(timed ? { window: { start: s, end: t, tz: a.window?.tz ?? zone } } : {}) }, 'Saved. Auto-update is on.', `to turn on auto-update for ${ctx.ref}`);
+		await run('services.auto_update_set', { service: ctx.ref, level, notify: loud ? 'loud' : 'quiet', ...(timed ? { window: { start: s, end: t, tz: a.window?.tz ?? zone } } : {}) }, 'Saved. Auto-update is on.');
 	}
 </script>
 
@@ -102,7 +99,7 @@
 					{:else}
 						<p class="hint">Auto-update was paused before any update started. Resuming lets the next check go ahead.</p>
 					{/if}
-					<button type="button" class="primary" aria-disabled={busy ? 'true' : undefined} onclick={() => run('services.auto_update_resume', { service: ctx.ref, ...(failedUpdate ? { skip_failed: skip } : {}) }, 'Auto-update resumed.', `to resume auto-update for ${ctx.ref}`)}>Resume…</button>
+					<button type="button" class="primary" aria-disabled={busy ? 'true' : undefined} onclick={() => run('services.auto_update_resume', { service: ctx.ref, ...(failedUpdate ? { skip_failed: skip } : {}) }, 'Auto-update resumed.')}>Resume…</button>
 				</div>
 			{/if}
 			<button type="button" id="au-open" class={a.enabled ? '' : 'primary'} onclick={open}>{a.enabled ? 'Change…' : 'Turn on auto-update…'}</button>
@@ -139,7 +136,6 @@
 				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : 'Save auto-update'}</button>
 				<button type="button" onclick={close}>Cancel</button>
 			</div>
-			<p class="hint">Saving asks for a fresh two-factor code.</p>
 		</form>
 	{/if}
 </section>

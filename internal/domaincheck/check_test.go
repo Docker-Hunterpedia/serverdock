@@ -305,6 +305,15 @@ func TestCheckHintsUseThisServersAddresses(t *testing.T) {
 	if !reflect.DeepEqual(got.ServerAddrs, []string{pubA, pub6A}) {
 		t.Errorf("%v", got.ServerAddrs)
 	}
+	// A name that does not exist is most often a new subdomain: the record to add is named.
+	nx := res(nil, nil)
+	nx.nx[example] = true
+	n := checker(nx, d)
+	n.Env = c.Env
+	got, _ = n.Check(context.Background(), Input{Name: example})
+	if got.Code != "dns_nxdomain" || !strings.Contains(got.Message.ToDo, "add an A record for "+example+" pointing to "+pubA) || !strings.Contains(got.Message.ToDo, pub6A) {
+		t.Errorf("%+v", got.Message)
+	}
 	// Behind NAT there is no public address to name: words instead.
 	c.Env = func(context.Context) (Env, error) {
 		return Env{Policy: netpolicy.Policy{Own: []netip.Addr{netip.MustParseAddr("10.0.0.2")}}, Complete: true}, nil

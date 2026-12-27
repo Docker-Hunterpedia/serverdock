@@ -1,5 +1,7 @@
 # 0022 — ShieldDock: one classification decides step-up and alert; memory-costing features are opt-in with their own "on" budgets
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** "step-up" now means a signed-in session; no code is asked again for guard, channel or task changes.
+
 **Status:** Accepted 2026-12-11 (plan [0018](../plans/0018-shielddock-revision-2.md), Revision 1a; the maintainer accepted every recommended answer, including the 22.5 MB binary ceiling once measured). It amends [ADR 0019](0019-abuse-and-host-protection.md) and does not replace it. · **Date:** 2026-12-11
 
 **Context.**

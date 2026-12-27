@@ -5,7 +5,7 @@
 	// unless Replace is chosen.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import {
 		BUILDS_DOCS_URL,
@@ -23,7 +23,6 @@
 	import Field from '../../../../lib/Field.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { byteLength } from '../../../../lib/env';
 	import { intField, loadErrorMessage, notDone } from '../../../../lib/services';
 	import { listServers, type ServerRow } from '../../../../lib/servers';
@@ -37,8 +36,6 @@
 	let dlgAlerts: Alerts | undefined = $state();
 	let savedFocus = false;
 	let confirmDialog: ConfirmDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
-	let stepWhy = '';
 	let ctrl: AbortController | undefined;
 
 	async function say(text: string) {
@@ -56,10 +53,6 @@
 	}
 	/** A failed action: a 401 goes to the Signed-out screen; anything else is said in the alert. */
 	async function fail(e: unknown, what: string) {
-		if (e instanceof Cancelled) {
-			await say('Cancelled. Nothing was changed.');
-			return;
-		}
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) {
 			await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
@@ -276,7 +269,7 @@
 			title: 'Disconnect the GitHub App?',
 			lines: [
 				'ServerDock forgets the app. Services that build through it stop building from pushes and cannot send commit statuses until you connect an app again and save their source.',
-				'The app itself stays on GitHub: delete it there if you do not need it. Disconnecting needs a fresh two-factor code.'
+				'The app itself stays on GitHub: delete it there if you do not need it.'
 			],
 			confirm: 'Disconnect',
 			danger: true
@@ -285,9 +278,8 @@
 			await say('Cancelled. The GitHub App stays connected.');
 			return;
 		}
-		stepWhy = 'to disconnect the GitHub App';
 		try {
-			github = await withStepUp(() => runAction<GithubStatus>('github.disconnect', {}));
+			github = await runAction<GithubStatus>('github.disconnect', {});
 			await say('GitHub App disconnected.');
 		} catch (err) {
 			await fail(err, 'Not disconnected: ');
@@ -405,14 +397,12 @@
 	}
 
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepWhy, 'Confirm'));
 		const c = (ctrl = new AbortController());
 		void loadLimits(c);
 		void loadServers(c);
 		void loadGithub(c);
 		void loadTokens(c);
 		void completeFromReturn();
-		return () => setStepUpHandler(undefined);
 	});
 	onDestroy(() => ctrl?.abort());
 	function retry() {
@@ -440,7 +430,6 @@
 
 <Alerts error={mode === 'closed' ? alert : null} links={mode === 'closed' ? links : []} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirmDialog} />
-<StepUpDialog bind:this={stepUp} />
 
 {#if limitsError || serversError || githubError || tokensError}
 	<p class="note" data-testid="builds-load-error"><span aria-hidden="true">◌</span> Status unknown: some of this page could not be loaded. {limitsError ?? serversError ?? githubError ?? tokensError}</p>

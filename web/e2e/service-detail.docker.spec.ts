@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, test, waitForDeploy } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, signIn, test, waitForDeploy } from './fixtures';
 import { DOCKER_SOCKET, TEST_APP_IMAGE, startServer, uniqueProject } from './server';
 
 // Plan 0004 step 13: the flows that deploy for real (rollback, restart, public port,
@@ -77,16 +77,13 @@ test.describe('Service detail with real Docker', () => {
 			await expect(page.getByRole('status').filter({ hasText: 'no longer reachable' }).or(page.getByTestId('port-notice')).first()).toBeVisible({ timeout: 30_000 });
 			expect(server.query<{ public_port: number | null }>(`SELECT public_port FROM services WHERE name = 'web'`)[0].public_port).toBeNull();
 
-			// Delete: the exact target, then a fresh code; the Services list says it was queued.
+			// Delete: the exact target and no code; the Services list says it was queued.
 			expireStepUp(server);
 			await page.getByRole('navigation', { name: 'Settings of web' }).getByRole('link', { name: 'Move or delete' }).click();
 			await page.getByRole('button', { name: 'Delete service' }).click();
 			const d = dialog(page, `Delete ${ref}?`);
 			await d.getByLabel(`Type ${ref} to confirm`).fill(ref);
 			await d.getByRole('button', { name: 'Delete service' }).click();
-			const step = dialog(page, 'Confirm it is you');
-			await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-			await step.getByRole('button', { name: 'Confirm' }).click();
 			await expect(page).toHaveURL(/\/services$/);
 			await expect(page.getByRole('status').filter({ hasText: `Delete of ${ref} queued` })).toBeVisible();
 			await expect.poll(() => server.query(`SELECT 1 FROM services WHERE name = 'web'`).length, { timeout: 90_000 }).toBe(0);
@@ -249,7 +246,7 @@ test.describe('Service detail with real Docker', () => {
 		}
 	});
 
-	test('delete needs the exact target and a good code, then lands on Services with a status message', async ({ page, allow5xx }) => {
+	test('delete needs the exact target and no code, then lands on Services with a status message', async ({ page, allow5xx }) => {
 		test.setTimeout(300_000);
 		allow5xx();
 		const { server, admin, ref } = await realService(page);
@@ -263,17 +260,6 @@ test.describe('Service detail with real Docker', () => {
 			await expect(d).toContainText(`Type ${ref} exactly`);
 			await d.getByLabel(`Type ${ref} to confirm`).fill(ref);
 			await d.getByRole('button', { name: 'Delete service' }).click();
-			const step = dialog(page, 'Confirm it is you');
-			await expect(step).toBeVisible();
-			// A wrong code keeps the prompt and deletes nothing.
-			await step.getByLabel('Code from your authenticator').fill('000000');
-			await step.getByRole('button', { name: 'Confirm' }).click();
-			await expect(step).toBeVisible();
-			await expect(step.getByRole('alert').or(step.getByRole('status')).filter({ hasText: /./ }).first()).toBeVisible();
-			expect(server.query(`SELECT 1 FROM services WHERE name = 'web'`).length).toBe(1);
-			expect(server.query(`SELECT 1 FROM jobs WHERE kind = 'delete'`).length).toBe(0);
-			await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-			await step.getByRole('button', { name: 'Confirm' }).click();
 			await expect(page).toHaveURL(/\/services$/);
 			await expect(page.getByRole('status').filter({ hasText: `Delete of ${ref} queued` })).toBeVisible();
 			await expectNoAxeViolations(page, 'services list, delete queued');

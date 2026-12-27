@@ -18,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -67,9 +68,10 @@ func (in GetIn) Validate() error {
 
 // InstallIn is the input of templates.install.
 type InstallIn struct {
-	Template string `json:"template"`
-	Project  string `json:"project" doc:"the name of a new project: the template's services are made in it"`
-	Domain   string `json:"domain,omitempty" doc:"the app's address; needed when the app needs HTTPS"`
+	Template  string `json:"template"`
+	Project   string `json:"project" doc:"the name of a new project: the template's services are made in it"`
+	Domain    string `json:"domain,omitempty" doc:"the app's address; needed when the app needs HTTPS"`
+	CreateDNS bool   `json:"create_dns,omitempty" doc:"with a domain in a stored Cloudflare zone: make its DNS record, with the address entered for this server"`
 	// The site login is made before the domain, for an app whose first account is nobody's
 	// yet or has a known password.
 	LoginUser     string `json:"login_user,omitempty" doc:"with a domain, for a template whose first account is setup or default: the name of the login in front of the app"`
@@ -87,9 +89,15 @@ func (in InstallIn) Validate() error {
 	}
 	// Before anything is made: a name that domains.add refuses would leave half an install.
 	if in.Domain != "" {
-		if _, err := domains.ParseDomainName(in.Domain); err != nil {
+		n, err := domains.ParseDomainName(in.Domain)
+		if err != nil {
 			return errors.New("domain: the domain name isn't valid")
 		}
+		if in.CreateDNS && domains.Private(n.ASCII) {
+			return errors.New("create_dns: a private name gets no public DNS record")
+		}
+	} else if in.CreateDNS {
+		return errors.New("create_dns: give the domain the record is for")
 	}
 	if (in.LoginUser == "") != (in.LoginPassword == "") {
 		return errors.New("login_user and login_password: give both or neither")
@@ -111,6 +119,8 @@ type InstallOut struct {
 	Services []compose.DeployedService `json:"services" doc:"with the job of each queued deploy, or why there is none"`
 	Account  string                    `json:"account" doc:"generated, or unclaimed: confirm with templates.claimed once the first account is yours"`
 	Notice   string                    `json:"notice"`
+	// RecordResult is domains.add's: the record exists only when it says done.
+	RecordResult *deploy.DNSResultOut `json:"record_result,omitempty" doc:"with create_dns: what happened to the DNS record"`
 }
 
 // ProjectIn is the input of templates.claimed.
@@ -204,12 +214,12 @@ func Register(r *actions.Registry, d Deps) func(service int64, status string) {
 		},
 	})
 	actions.Register(r, actions.Def[InstallIn, InstallOut]{
-		Name: "templates.install", Summary: "Make a new project from a template: its services, generated passwords and, with a domain, the address (behind a site login while the app's first account is nobody's). Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "templates.install", Summary: "Make a new project from a template: its services, generated passwords and, with a domain, the address (behind a site login while the app's first account is nobody's). Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in InstallIn) string { return in.Project },
 		Execute: d.install,
 	})
 	actions.Register(r, actions.Def[ClaimIn, ClaimedOut]{
-		Name: "templates.claimed", Summary: "Confirm that the first account of an installed template is yours. Until then the project gets no open port, and no domain without a site login. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "templates.claimed", Summary: "Confirm that the first account of an installed template is yours. Until then the project gets no open port, and no domain without a site login. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in ClaimIn) string { return in.Project },
 		Execute: d.claimed,
 	})
@@ -260,6 +270,11 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 	case in.Domain != "" && closed && in.LoginUser == "":
 		return out, actions.InvalidInput("login_user: %s starts without an account of yours, so the address opens only behind a site login", t.Name)
 	}
+	if in.CreateDNS {
+		if err := d.checkDNS(ctx, in.Domain); err != nil {
+			return out, err
+		}
+	}
 	vars, err := t.values(in.Domain, generate)
 	if err != nil {
 		return out, err
@@ -309,12 +324,60 @@ func (d Deps) install(ctx context.Context, c actions.Call, in InstallIn) (Instal
 	if err := d.tested(ctx, t.pins(in.Project), res.Services); err != nil {
 		return out, unfinished(err)
 	}
+	out = InstallOut{Project: in.Project, Account: account, Services: res.Services, Notice: res.Notice}
 	if in.Domain != "" {
-		if _, err := d.call(ctx, c, "domains.add", map[string]any{"service": web, "name": in.Domain}); err != nil {
-			return out, unfinished(fmt.Errorf("the domain: %s", userText(err)))
+		add := map[string]any{"service": web, "name": in.Domain}
+		if in.CreateDNS {
+			add["dns"] = deploy.DNSAddIn{Create: true}
+		}
+		added, err := d.call(ctx, c, "domains.add", add)
+		if err != nil {
+			return InstallOut{}, unfinished(fmt.Errorf("the domain: %s", userText(err)))
+		}
+		if in.CreateDNS {
+			// The install succeeded whatever Cloudflare did: what it did is said, not claimed.
+			if change, ok := added.(deploy.DomainChangeOut); ok {
+				out.RecordResult = change.RecordResult
+			}
+			if out.RecordResult == nil {
+				out.RecordResult = &deploy.DNSResultOut{Message: "The DNS record was not confirmed: look at the domain's page."}
+			}
 		}
 	}
-	return InstallOut{Project: in.Project, Account: account, Services: res.Services, Notice: res.Notice}, nil
+	return out, nil
+}
+
+// checkDNS refuses what domains.add would refuse about the DNS record, before anything of the
+// project is made: a late refusal leaves half an install. A template's services are on this
+// server.
+func (d Deps) checkDNS(ctx context.Context, domain string) error {
+	n, err := domains.ParseDomainName(domain)
+	if err != nil {
+		return actions.InvalidInput("domain: the domain name isn't valid")
+	}
+	z, ok, err := domainstore.ZoneHolding(ctx, d.DB.R, n.ASCII)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return actions.Conflict("no stored Cloudflare zone holds %s: add the zone in Settings > DNS first, or create the record at your DNS provider", n.ASCII)
+	}
+	// The hold and the zone's token, in domains.add's words. Neither calls Cloudflare.
+	side := &deploy.DNS{DB: d.DB, Box: d.Box}
+	if err := side.RefuseUnderHold(ctx); err != nil {
+		return err
+	}
+	if _, err := side.Client(z); err != nil {
+		return err
+	}
+	v4, v6, err := domainstore.ServerAddress(ctx, d.DB.R, "")
+	if err != nil {
+		return err
+	}
+	if v4 == "" && v6 == "" {
+		return actions.Conflict("enter the public address of this server in Settings > DNS first")
+	}
+	return nil
 }
 
 type installKey struct {

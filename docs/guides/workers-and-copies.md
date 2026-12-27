@@ -31,4 +31,4 @@ The service page shows one row for each container, such as `web.2` or `worker.1`
 
 ## Rights
 
-Copies and workers are changed by an administrator, or with an API token of admin scope. If the app uses a folder of the server (a bind mount), a new or changed worker command needs a signed-in administrator with a fresh two-factor code, like the start command.
+Copies and workers are changed by an administrator, or with an API token of admin scope. If the app uses a folder of the server (a bind mount), a new or changed worker command needs a signed-in administrator, like the start command.

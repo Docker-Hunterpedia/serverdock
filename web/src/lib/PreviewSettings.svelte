@@ -3,7 +3,7 @@
 	// ever returned: a stored variable or password is kept unless a new one is typed. The webhook's secret is
 	// answered once and is held here only until it is marked as saved.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { ApiError, runAction, withStepUp } from './api';
+	import { ApiError, runAction } from './api';
 	import { webhookUrl, listGitTokens, type GitToken } from './builds';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -175,7 +175,7 @@
 		return f && !(provider === 'github' && f[0].endsWith('credential')) && !(provider === 'github' && f[0] === 'pv-status') ? { id: f[0], label: f[1], message: m![2] } : undefined;
 	}
 
-	/** One save at a time; each asks for a fresh code when the last one is old. */
+	/** One save at a time. */
 	async function run(saying: string, fn: () => Promise<void>) {
 		if (busy) return;
 		busy = true;
@@ -234,7 +234,7 @@
 			const body = input();
 			// The server makes a secret for a git host it has none for: a first setup, another host or repository.
 			making = body.provider !== 'github' && (!settings.configured || body.provider !== settings.provider || body.repository !== settings.repository || settings.hook?.has_secret === false);
-			const out = await withStepUp(() => runAction<PreviewSettingsSaved>('previews.settings_set', body), `to save the preview settings of ${settings.project}`, 'Save settings').finally(() => (making = false));
+			const out = await runAction<PreviewSettingsSaved>('previews.settings_set', body).finally(() => (making = false));
 			if (gone) return;
 			loginPassword = '';
 			variables = rows(out);
@@ -251,7 +251,7 @@
 
 	async function switchOff() {
 		await run('Switching previews off…', async () => {
-			await withStepUp(() => runAction('previews.settings_set', { project: settings.project, enabled: false }), `to switch previews of ${settings.project} off`, 'Switch off');
+			await runAction('previews.settings_set', { project: settings.project, enabled: false });
 			if (gone) return;
 			enabled = false;
 			await saved();
@@ -272,7 +272,7 @@
 		if (!ok) return say('Cancelled. The secret was not replaced.');
 		await run('Replacing the secret…', async () => {
 			making = true;
-			const out = await withStepUp(() => runAction<HookReset>('previews.hook_reset', { project: settings.project }), 'to replace the webhook secret', 'Replace secret').finally(() => (making = false));
+			const out = await runAction<HookReset>('previews.hook_reset', { project: settings.project }).finally(() => (making = false));
 			if (gone) return;
 			say('Secret replaced. It is shown once: save it now.');
 			await show(out.secret);

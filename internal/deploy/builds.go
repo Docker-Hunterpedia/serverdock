@@ -1003,8 +1003,8 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 		e.Log = slog.New(slog.DiscardHandler)
 	}
 	actions.Register(r, actions.Def[SetGitSourceIn, ServiceChangeOut]{
-		Name: "services.set_git_source", Summary: "Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs fresh two-factor confirmation; API tokens cannot run it.",
-		// Sensitive (fresh two-factor confirmation, no API tokens): it decides which
+		Name: "services.set_git_source", Summary: "Build a service from a git repository (https), with its Dockerfile or with Railpack, or change its repository, branch, method, Dockerfile, context or token. Takes effect at the next build. A plain deploy is refused afterwards; services.set_source switches back to an image. The repository's Dockerfile can read the git token used to fetch it; commit statuses to GitLab, Gitea or Bitbucket use a token of their own that the build never gets. A new source reads serverdock.toml from the repository: whoever can push can then change the port, the command and more (services.set_config_file switches it off). Needs a signed-in session; API tokens cannot run it.",
+		// Sensitive (a signed-in session, no API tokens): it decides which
 		// repository a stored git token is sent to, and that repository's Dockerfile can
 		// read the token (ADR 0021, G18).
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in SetGitSourceIn) string { return in.Service },
@@ -1069,7 +1069,7 @@ func registerBuildActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 		},
 	})
 	actions.Register(r, actions.Def[SetBuildersIn, BuildSettingsOut]{
-		Name: "builds.set_builders", Summary: "Choose the builder server for each processor. From the next build on, apps for that processor are fetched and built there: root on that server can read their source, Git tokens and variables, and controls every image it builds. Needs fresh two-factor confirmation; API tokens cannot run it.",
+		Name: "builds.set_builders", Summary: "Choose the builder server for each processor. From the next build on, apps for that processor are fetched and built there: root on that server can read their source, Git tokens and variables, and controls every image it builds. Needs a signed-in session; API tokens cannot run it.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: func(SetBuildersIn) string { return "builds" },
 		Execute: func(ctx context.Context, _ actions.Call, in SetBuildersIn) (BuildSettingsOut, error) {
 			return e.setBuilders(ctx, in)

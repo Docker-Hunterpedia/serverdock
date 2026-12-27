@@ -182,7 +182,7 @@ export function attentionOf(s: Service): Attention[] {
 			out.push({ icon: 'warn', text: 'A deploy or an upgrade was left unfinished: two versions may be running, or a database helper could not be removed. ServerDock settles this by itself; try again once the service has settled.' });
 			break;
 		case 'delete_confirm_again':
-			out.push({ icon: 'warn', text: 'A delete of this service needed a fresh confirmation and did not run. Nothing was deleted. Open the service and use Delete again.' });
+			out.push({ icon: 'warn', text: 'A delete of this service did not run: the sign-in that queued it had ended. Nothing was deleted. Open the service and use Delete again.' });
 			break;
 		case 'restore_interrupted':
 			out.push({ icon: 'error', text: 'A database restore did not finish, so the database may be partly restored. Open it under Databases and restore again.' });

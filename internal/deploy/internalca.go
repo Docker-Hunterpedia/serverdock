@@ -168,8 +168,8 @@ func registerInternalCAActions(r *actions.Registry, d *svcDeps) {
 		name, summary string
 		replace       bool
 	}{
-		{"internal_ca.create", "Make a certificate authority for private names: a root, whose key is thrown away, and an issuer that can sign only server certificates for names inside the zones. Needs fresh two-factor confirmation; API tokens are always denied.", false},
-		{"internal_ca.replace", "Make a new certificate authority beside the present one, which then signs no more. Install the new root on the devices, switch the names, then remove the old root. Needs fresh two-factor confirmation; API tokens are always denied.", true},
+		{"internal_ca.create", "Make a certificate authority for private names: a root, whose key is thrown away, and an issuer that can sign only server certificates for names inside the zones. Needs a signed-in session; API tokens are always denied.", false},
+		{"internal_ca.replace", "Make a new certificate authority beside the present one, which then signs no more. Install the new root on the devices, switch the names, then remove the old root. Needs a signed-in session; API tokens are always denied.", true},
 	} {
 		actions.Register(r, actions.Def[InternalCAIn, InternalCAOut]{
 			Name: v.name, Summary: v.summary, Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
@@ -188,7 +188,7 @@ func registerInternalCAActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[InternalCAServerIn, InternalCAServerOut]{
-		Name: "internal_ca.confirm_server", Summary: "Accept a server for the internal CA after it was enrolled again or ServerDock was restored: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "internal_ca.confirm_server", Summary: "Accept a server for the internal CA after it was enrolled again or ServerDock was restored: its certificates are renewed again, and those that are due or lost are signed now. Confirm only if the machine that enrolled is yours. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in InternalCAServerIn) string { return in.Server },
 		Execute: func(ctx context.Context, _ actions.Call, in InternalCAServerIn) (InternalCAServerOut, error) {
@@ -196,7 +196,7 @@ func registerInternalCAActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[InternalCAConfirmIn, InternalCAServerOut]{
-		Name: "internal_ca.confirm", Summary: "After ServerDock was restored from a backup: confirm that the internal CA is still the authority your devices trust, and sign what is due or lost. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "internal_ca.confirm", Summary: "After ServerDock was restored from a backup: confirm that the internal CA is still the authority your devices trust, and sign what is due or lost. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in InternalCAConfirmIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in InternalCAConfirmIn) (InternalCAServerOut, error) {
@@ -204,7 +204,7 @@ func registerInternalCAActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[UseInternalCAIn, DomainChangeOut]{
-		Name: "domains.use_internal_ca", Summary: "Serve a domain with a certificate of the internal CA: its server makes a new key, which never leaves it, and ServerDock signs for that one name. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "domains.use_internal_ca", Summary: "Serve a domain with a certificate of the internal CA: its server makes a new key, which never leaves it, and ServerDock signs for that one name. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in UseInternalCAIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in UseInternalCAIn) (DomainChangeOut, error) {

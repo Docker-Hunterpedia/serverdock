@@ -30,7 +30,7 @@ type Session struct {
 
 // Deps wires the actions.
 type Deps struct {
-	// Now is the clock of the fresh two-factor window (nil: time.Now).
+	// Now is the clock of the two-factor gate (nil: time.Now).
 	Now      func() time.Time
 	Registry *Registry
 	// Sessions lists the hub's remote sessions; Disconnect closes one (any case).
@@ -284,7 +284,7 @@ type RevokeOut struct {
 // RevokeIn is the input of servers.revoke.
 type RevokeIn struct {
 	Name      string `json:"name"`
-	DeleteDNS bool   `json:"delete_dns,omitempty" doc:"also delete ServerDock's DNS records that point at this server; needs fresh two-factor confirmation"`
+	DeleteDNS bool   `json:"delete_dns,omitempty" doc:"also delete ServerDock's DNS records that point at this server; needs a signed-in session"`
 	DNSOnly   bool   `json:"dns_only,omitempty" doc:"with delete_dns: delete the records of a server that is revoked already and revoke nothing; when the server of this name is not revoked (enrolled again, say), nothing is done (409 not_revoked)"`
 }
 
@@ -431,7 +431,7 @@ func Register(r *actions.Registry, d Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[RevokeIn, RevokeOut]{
-		Name: "servers.revoke", Summary: "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs fresh two-factor confirmation; with dns_only it does only that, for a server revoked before.",
+		Name: "servers.revoke", Summary: "Revoke a server: its certificate and any unused token stop working now, and its session is closed. The answer lists the DNS records that point at it; delete_dns deletes them and needs a signed-in session; with dns_only it does only that, for a server revoked before.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, RemovesAccess: true,
 		Target: func(in RevokeIn) string { return in.Name },
 		Execute: func(ctx context.Context, c actions.Call, in RevokeIn) (RevokeOut, error) {
@@ -441,8 +441,8 @@ func Register(r *actions.Registry, d Deps) {
 			if d.Now != nil {
 				now = d.Now
 			}
-			if in.DeleteDNS && !c.Actor.MFAFreshUntil().After(now()) {
-				return RevokeOut{}, &actions.DeniedError{Reason: "fresh two-factor confirmation required to delete DNS records", Code: "mfa_required"}
+			if in.DeleteDNS && !c.Actor.TwoFactorUntil().After(now()) {
+				return RevokeOut{}, &actions.DeniedError{Reason: "a signed-in session is required to delete DNS records", Code: "mfa_required"}
 			}
 			if in.DNSOnly {
 				return d.revokedRecords(ctx, in.Name)

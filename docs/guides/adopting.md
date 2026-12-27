@@ -5,7 +5,7 @@ ServerDock can take over containers that already run on this server: it stops th
 In the panel: **Docker**, then **Adopt running containers**. Only a signed-in admin can check, adopt, go back and finish.
 
 1. Choose an app or a Compose stack and **Check what would happen**. Nothing is changed. The page shows what is taken over, what stays behind, what blocks it and how long the app may be down.
-2. Answer what the page asks: the ticks, for each command that it holds no secret (or which part moves to a variable), and short variables. Then **Adopt**, type the new project's name and confirm with a fresh code.
+2. Answer what the page asks: the ticks, for each command that it holds no secret (or which part moves to a variable), and short variables. Then **Adopt**, type the new project's name and confirm.
 3. The next page shows how far it is. You can leave it and come back.
 
 From a computer, `serverdock app adopt list` and `serverdock app adopt status PROJECT` show the same states. An API token cannot check, adopt, go back or finish.
@@ -18,7 +18,7 @@ From a computer, `serverdock app adopt list` and `serverdock app adopt status PR
 - Published ports are not carried over: nobody outside reaches the new app until you add a domain or a public port.
 - A single mounted file that the app runs (its entrypoint, its command or its health check) is refused, because ServerDock mounts files that cannot be run: put the script into the image, or start it through its interpreter, like `["sh", "/entrypoint.sh"]`.
 - A single mounted file inside another mounted folder or volume is refused: put the file into that folder or volume itself, remove the file's mount, and check again.
-- No adopted app mounts a folder of the server: a folder is copied into a new volume. So the variables come over as they are, confirmed with your fresh code at the start. If you mount a folder into such an app later, its variables that can run code (such as `PATH` or `NODE_OPTIONS`) are a signed-in admin's to change, as for every app.
+- No adopted app mounts a folder of the server: a folder is copied into a new volume. So the variables come over as they are, confirmed by you at the start. If you mount a folder into such an app later, its variables that can run code (such as `PATH` or `NODE_OPTIONS`) are a signed-in admin's to change, as for every app.
 
 - Programs on this server that write into the old folders, such as cron jobs or rsync and deploy scripts, keep writing there, and the new app never sees it. Point them elsewhere.
 

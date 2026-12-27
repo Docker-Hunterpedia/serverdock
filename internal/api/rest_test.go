@@ -339,7 +339,7 @@ func (f *fixture) rest(method, path, body string, c restCred) restResp {
 // freshSession makes a new session (its 2FA window is fresh) and returns its cookie.
 func (f *fixture) freshSession() string { return f.login() }
 
-// staleSession makes a session whose fresh-2FA window has ended.
+// staleSession makes a session whose recent code has run out: signed in, but not just now.
 func (f *fixture) staleSession() string {
 	s := f.login()
 	f.st.W.Exec(`UPDATE sessions SET mfa_fresh_until = ? WHERE id_hash = ?`, f.clk.Now().Unix()-60, sha(s))
@@ -667,9 +667,9 @@ func expectedStatus(info actions.Info, cred string) int {
 			return 403
 		}
 		return 200
-	case "session stale":
-		if info.Sensitive || info.Risk == actions.RiskDestructive {
-			return 403 // fresh two-factor required (a destructive one also needs SD-Confirm)
+	case "session stale": // ADR 0052: only a change of the sign-in asks for a new code
+		if info.RecentCode || info.Risk == actions.RiskDestructive {
+			return 403 // a recent code, or SD-Confirm
 		}
 		return 200
 	case "session fresh":
@@ -848,8 +848,8 @@ func TestRESTEnvelopeAndOptions(t *testing.T) {
 	if x := f.rest("POST", actionPath("t.destroy"), `{}`, restCred{session: s.session, headers: map[string]string{"SD-Confirm": "the-target"}}); x.Code != 200 {
 		t.Fatalf("right confirm: %d %s", x.Code, x.Raw)
 	}
-	// Fresh 2FA: a stale session gets a machine-readable code the SPA turns into a step-up.
-	if x := f.rest("POST", actionPath("t.sensitive"), `{}`, restCred{session: f.staleSession()}); x.Code != 403 || x.errCode() != "mfa_required" {
+	// ADR 0052: a session whose code is not recent still runs a sensitive action.
+	if x := f.rest("POST", actionPath("t.sensitive"), `{}`, restCred{session: f.staleSession()}); x.Code != 200 {
 		t.Fatalf("stale: %d %s", x.Code, x.Raw)
 	}
 	// Input errors and limits.

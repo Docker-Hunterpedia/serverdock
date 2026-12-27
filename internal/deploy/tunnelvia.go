@@ -56,7 +56,7 @@ func (s *DNS) tunnelOn(ctx context.Context, server string) (domainstore.Tunnel, 
 
 // viaAddIn is the way-in part of domains.add.
 type viaAddIn struct {
-	Via string `json:"via,omitempty" doc:"direct (default) or tunnel: through the server's Cloudflare tunnel (needs a signed-in session with fresh two-factor confirmation)"`
+	Via string `json:"via,omitempty" doc:"direct (default) or tunnel: through the server's Cloudflare tunnel (needs a signed-in session)"`
 }
 
 func (in viaAddIn) validateVia() error {
@@ -67,14 +67,14 @@ func (in viaAddIn) validateVia() error {
 	return errors.New("via must be direct or tunnel")
 }
 
-const viaGateMessage = "changing how visitors reach a domain needs a signed-in session with fresh two-factor confirmation; API tokens cannot do it"
+const viaGateMessage = "changing how visitors reach a domain needs a signed-in session; API tokens cannot do it"
 
 func (d *svcDeps) viaGate(c actions.Call) error {
 	if c.Actor.Kind() != actions.KindUser {
 		return &actions.DeniedError{Reason: viaGateMessage}
 	}
-	if !c.Actor.MFAFreshUntil().After(d.Now()) {
-		return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + viaGateMessage, Code: "mfa_required"}
+	if !c.Actor.TwoFactorUntil().After(d.Now()) {
+		return &actions.DeniedError{Reason: "a signed-in session is required: " + viaGateMessage, Code: "mfa_required"}
 	}
 	return nil
 }
@@ -856,7 +856,7 @@ func (d *svcDeps) lookAtMove(ctx context.Context, name string) {
 
 func registerViaActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[DomainViaIn, DomainChangeOut]{
-		Name: "domains.set_via", Summary: "Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call (a short gap is possible). Also continues or finishes a move. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "domains.set_via", Summary: "Move an app's domain into the server's Cloudflare tunnel, or back to a direct record. The name is served both ways while it moves; its record is replaced in one call (a short gap is possible). Also continues or finishes a move. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in DomainViaIn) string { return in.Name },
 		Execute: func(ctx context.Context, c actions.Call, in DomainViaIn) (DomainChangeOut, error) {

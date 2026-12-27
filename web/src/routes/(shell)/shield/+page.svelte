@@ -12,9 +12,8 @@
 	import Card from '../../../lib/Card.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
-	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
 	import { hostStatus } from '../../../lib/hostupdates';
-	import { ApiError, changedSince, Cancelled, setStepUpHandler, signedOutReason, withStepUp } from '../../../lib/api';
+	import { ApiError, changedSince, signedOutReason } from '../../../lib/api';
 	import { SEC6_DOCS_URL, DOCKER_N13_URL, getChecks, getDocker, getExposure, mutationMessage, withCommands as serverCommands, type DockerInfo, type Exposure, type SystemChecks } from '../../../lib/services';
 	import { checkState as serverState } from '../../../lib/labels';
 	import {
@@ -62,18 +61,13 @@
 	let warnings: Warning[] = $state([]);
 	let ack = $state(false);
 	let alerts: Alerts | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
-	let stepWhy = '';
-	let stepVerb = 'Confirm';
 	let ctrl: AbortController | undefined;
 
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb));
 		void load(false);
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 
 	async function say(t: string) {
@@ -91,7 +85,6 @@
 		alerts?.focus();
 	}
 	async function fail(e: unknown) {
-		if (e instanceof Cancelled) return say('Cancelled. Nothing was changed.');
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 		await stop(mutationMessage(e));
@@ -185,15 +178,13 @@
 		fieldError = '';
 		busy = true;
 		const checked = text;
-		stepWhy = 'to change who can reach the panel';
-		stepVerb = 'Put on trial';
 		try {
 			if (!warnings.length) {
 				const c = await checkAccess(parsed.entries);
 				if (text !== checked) return await stop('The list changed while it was checked. Nothing was saved: save again.');
 				if (c.warnings.length) return await warn(c.warnings);
 			}
-			const out = await withStepUp(() => setAccess(parsed.entries, warnings.length > 0 && ack));
+			const out = await setAccess(parsed.entries, warnings.length > 0 && ack);
 			editing = false;
 			warnings = [];
 			await load(false);
@@ -217,11 +208,9 @@
 		if (busy) return;
 		if (!access?.allowed_pending) return stop('Keep the new list from an address on it: that proves the list lets you in.');
 		busy = true;
-		stepWhy = 'to keep the new allowlist';
-		stepVerb = 'Keep the list';
 		try {
 			const seen = access.pending.map((e) => e.cidr);
-			const out = await withStepUp(() => confirmAccess(seen));
+			const out = await confirmAccess(seen);
 			await load(false);
 			await say(`Kept. ${out.active.length} ${out.active.length === 1 ? 'address range' : 'address ranges'} may reach the panel.`);
 			await tick();
@@ -238,10 +227,8 @@
 	async function turnOff() {
 		if (busy) return;
 		busy = true;
-		stepWhy = 'to turn the allowlist off';
-		stepVerb = 'Turn off';
 		try {
-			await withStepUp(() => disableAccess());
+			await disableAccess();
 			editing = false;
 			await load(false);
 			await say('The allowlist is off: any address can reach the sign-in page.');
@@ -258,10 +245,8 @@
 		if (busy || !access) return;
 		const strict = !access.hooks_strict;
 		busy = true;
-		stepWhy = strict ? 'to make webhooks pass the allowlist too' : 'to let signed webhooks in from any address';
-		stepVerb = strict ? 'Turn on' : 'Turn off';
 		try {
-			const out = await withStepUp(() => setHooksStrict(strict));
+			const out = await setHooksStrict(strict);
 			await load(false);
 			await say(out.hooks_strict ? 'On: webhooks must also come from an address on the allowlist.' : 'Off: signed webhooks are accepted from any address.');
 		} catch (e) {
@@ -307,7 +292,6 @@
 	<title>ShieldDock · ServerDock</title>
 </svelte:head>
 
-<StepUpDialog bind:this={stepUp} />
 
 <div class="head">
 	<div>

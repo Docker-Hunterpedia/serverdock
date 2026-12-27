@@ -22,14 +22,12 @@ const inv = (server?: string, mode?: string) => ({
 	cleanup: { containers: 0, images: 1, volumes: 0, networks: 0 }
 });
 const SERVERS = { enabled: true, servers: [{ name: 'local', kind: 'local', status: 'connected' }, ...['web-1', 'web-2', 'away'].map((name) => ({ name, kind: 'agent', status: 'connected' })), { name: 'new-one', kind: 'agent', status: 'pending' }, { name: 'gone', kind: 'agent', status: 'revoked' }] };
-/** The first call is refused for want of a fresh code, so that the two-factor dialog opens. */
-async function stepUpFirst(page: Page, action: string, answer: unknown, sent: unknown[]) {
+/** Answers the action, and keeps what was sent. */
+async function answered(page: Page, action: string, answer: unknown, sent: unknown[]) {
 	await page.route(`**/api/v1/actions/${action}`, (r) => {
 		sent.push(r.request().postDataJSON());
-		if (sent.length === 1) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'A fresh code is needed.' } }) });
 		return r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: answer }) });
 	});
-	await page.route('**/api/v1/auth/reauth', (r) => r.fulfill({ contentType: 'application/json', body: '{}' }));
 }
 const preview = (s?: string) => ({ images: [{ id: `sha256:${'1'.repeat(64)}`, refs: [`${s ?? 'panel'}-old:1`], size: 1000 }], images_bytes: 1000, kept: 1, summary: `1 image of ${s ?? 'this server'} can be removed.` });
 async function housekeeping(page: Page, sent: unknown[] = []) {
@@ -179,11 +177,11 @@ test('a clean-up is of the server its dialog named: Back closes the dialog and n
 	expect(runs).toEqual([]);
 });
 
-test('the code is asked for the named server, the repeat goes there, and a late result says which', async ({ page, server, admin, allow5xx }) => {
+test('the cleanup goes to the named server, asks for no code, and a late result says which', async ({ page, server, admin, allow5xx }) => {
 	allow5xx();
 	await housekeeping(page);
 	const sent: unknown[] = [];
-	await stepUpFirst(page, 'cleanup.run', { ...preview('web-1'), summary: 'removed 1 image.' }, sent);
+	await answered(page, 'cleanup.run', { ...preview('web-1'), summary: 'removed 1 image.' }, sent);
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/housekeeping`);
 	await page.getByLabel('Server', { exact: true }).selectOption('web-1');
@@ -192,14 +190,9 @@ test('the code is asked for the named server, the repeat goes there, and a late 
 	const dialog = page.getByRole('dialog', { name: 'Clean up the disk of web-1 now?' });
 	await dialog.getByLabel('Type images on web-1 to confirm').fill('images on web-1');
 	await dialog.getByRole('button', { name: 'Clean up' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(step).toContainText('to clean up the disk of web-1');
-	await page.goBack();
-	await expect(page.getByTestId('cleanup-summary')).toHaveText('1 image of this server can be removed.');
-	await step.getByLabel('Code from your authenticator').fill('123456');
-	await step.getByRole('button', { name: 'Clean up' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Done on web-1: removed 1 image.' })).toBeVisible();
-	expect(sent).toEqual([{ server: 'web-1' }, { server: 'web-1' }]);
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
+	expect(sent).toEqual([{ server: 'web-1' }]);
 
 	// A failure is said with its server too, and what is listed is read again.
 	await page.getByLabel('Server', { exact: true }).selectOption('web-2');
@@ -223,7 +216,7 @@ test('a Docker removal is of the server its dialog named', async ({ page, server
 	const item = { ref: `sha256:${'9'.repeat(64)}`, fingerprint: 'f', label: 'old:1', preselect: true, bytes: 1000 };
 	await byServer(page, 'docker.prune_preview', () => [200, { kind: 'images', sampled_at: AT, items: [item], total: 1 }]);
 	const sent: { server?: string }[] = [];
-	await stepUpFirst(page, 'docker.prune', { summary: 'Removed 1 image.', outcomes: [] }, sent);
+	await answered(page, 'docker.prune', { summary: 'Removed 1 image.', outcomes: [] }, sent);
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/docker/images`);
 	const pick = async (name: string) => {
@@ -246,15 +239,10 @@ test('a Docker removal is of the server its dialog named', async ({ page, server
 	page.on('request', (r) => r.url().endsWith('docker.prune') && confirm.push(r.headers()['sd-confirm']));
 	await dialog.getByRole('textbox').fill((await dialog.locator('label[for^="pd-t-"]').innerText()).replace(/^Type (.*) to confirm$/, '$1'));
 	await dialog.getByRole('button', { name: 'Remove 1 image' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(step).toContainText('to remove from Docker on web-1');
-	await page.goBack();
-	await expect(dialog).toBeVisible();
-	await step.getByLabel('Code from your authenticator').fill('123456');
-	await step.getByRole('button', { name: 'Remove' }).click();
 	await expect(dialog.getByRole('heading', { name: 'Removed 1 image.' })).toBeVisible();
-	expect(sent.map((s) => s.server)).toEqual(['web-1', 'web-1']);
-	expect(confirm).toEqual(['prune 1 images on web-1', 'prune 1 images on web-1']);
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
+	expect(sent.map((s) => s.server)).toEqual(['web-1']);
+	expect(confirm).toEqual(['prune 1 images on web-1']);
 });
 
 test('an agent that is too old is said, with the way to upgrade it; a clean-up that stopped early is not called done', async ({ page, server, admin, allow5xx }) => {

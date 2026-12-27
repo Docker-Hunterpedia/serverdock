@@ -34,41 +34,54 @@ func (r Role) valid() bool { return r == RoleAdmin || r == RoleMember }
 // exported constructor for KindSystem: unattended work goes through the one-time
 // SystemInvoker, so API and MCP code cannot mint a system actor.
 type Actor struct {
-	kind          ActorKind
-	id            string
-	role          Role // user, token and MCP actors; a job blob never carries it
-	scope         Scope
-	mfaFreshUntil time.Time
-	boundTarget   string
-	session       string     // the signed-in session's public id (user actors from REST)
-	hostKind      string     // how the panel was reached: ip, localhost or name ("" when unknown)
-	host          string     // the normalised Host the request named ("" when unknown); never in a job blob
-	peer          netip.Addr // the request's direct TCP peer as the proxy saw it (invalid when unknown); never in a job blob
-	requestHost   string     // the Host header as sent, port included (passkey origins, plan 0013); never in a job blob
+	kind  ActorKind
+	id    string
+	role  Role // user, token and MCP actors; a job blob never carries it
+	scope Scope
+	// twoFactorUntil is how long the two-factor step of the sign-in counts: the session's
+	// absolute end. codeUntil is how long a code given just now counts, which only a
+	// RecentCode action asks for (ADR 0052).
+	twoFactorUntil time.Time
+	codeUntil      time.Time
+	boundTarget    string
+	session        string     // the signed-in session's public id (user actors from REST)
+	hostKind       string     // how the panel was reached: ip, localhost or name ("" when unknown)
+	host           string     // the normalised Host the request named ("" when unknown); never in a job blob
+	peer           netip.Addr // the request's direct TCP peer as the proxy saw it (invalid when unknown); never in a job blob
+	requestHost    string     // the Host header as sent, port included (passkey origins, plan 0013); never in a job blob
 	// uploadOnly and uploadService hold a one-app upload token (plan 0044). Never in a job
 	// blob: the job runner reads them from the token again.
 	uploadOnly    bool
 	uploadService int64
 }
 
-// UserActor is a signed-in user session; mfaFreshUntil is when its fresh-2FA
-// window ends. With an unknown role it is the empty actor, which authorize refuses;
+// UserActor is a signed-in user session; twoFactorUntil is when the session, and with it
+// the two-factor step of its sign-in, ends at the latest. It holds no recent code (WithCode). With an unknown role it is the empty actor, which authorize refuses;
 // the other constructors of people and their tokens do the same.
-func UserActor(id string, role Role, scope Scope, mfaFreshUntil time.Time) Actor {
+func UserActor(id string, role Role, scope Scope, twoFactorUntil time.Time) Actor {
 	if !role.valid() {
 		return Actor{}
 	}
-	return Actor{kind: KindUser, id: id, role: role, scope: scope, mfaFreshUntil: mfaFreshUntil}
+	return Actor{kind: KindUser, id: id, role: role, scope: scope, twoFactorUntil: twoFactorUntil}
 }
 
 // UserSessionActor is UserActor that also knows which session it is (its public
 // id), so an action can tell "this session" from "the other sessions".
-func UserSessionActor(id, sessionPublicID string, role Role, scope Scope, mfaFreshUntil time.Time) Actor {
-	a := UserActor(id, role, scope, mfaFreshUntil)
+func UserSessionActor(id, sessionPublicID string, role Role, scope Scope, twoFactorUntil time.Time) Actor {
+	a := UserActor(id, role, scope, twoFactorUntil)
 	if a.kind == "" {
 		return a
 	}
 	a.session = sessionPublicID
+	return a
+}
+
+// WithCode returns a user actor that also gave a two-factor code, which counts until
+// until (the session's mfa_fresh_until: set at sign-in and by auth.reauth).
+func (a Actor) WithCode(until time.Time) Actor {
+	if a.kind == KindUser {
+		a.codeUntil = until
+	}
 	return a
 }
 
@@ -132,8 +145,11 @@ func (a Actor) BoundTarget() string { return a.boundTarget }
 
 func (a Actor) Scope() Scope { return a.scope }
 
-// MFAFreshUntil is when a user actor's fresh-2FA window ends (zero otherwise).
-func (a Actor) MFAFreshUntil() time.Time { return a.mfaFreshUntil }
+// TwoFactorUntil is how long a user actor's two-factor sign-in counts (zero otherwise).
+func (a Actor) TwoFactorUntil() time.Time { return a.twoFactorUntil }
+
+// CodeUntil is how long a user actor's recent code counts (zero otherwise, and in a job).
+func (a Actor) CodeUntil() time.Time { return a.codeUntil }
 
 // Role is the person's role (0 for webhooks, the system and a job actor that was not
 // refreshed yet).
@@ -169,11 +185,14 @@ var uploadActions = map[string]bool{"builds.upload_info": true, "builds.upload_b
 // authorize applies the risk policy:
 //
 //	actor    | read     | sensitive          | mutate                            | destructive
-//	user     | scope    | scope + fresh MFA  | scope                             | scope + fresh MFA + Confirm == Target
+//	user     | scope    | scope + 2FA        | scope                             | scope + 2FA + Confirm == Target
 //	token    | scope    | denied             | scope (not SessionOnly)           | denied
 //	mcp      | read only| denied             | denied                            | denied
 //	webhook  | denied   | denied             | WebhookAllowed and Target == bound| denied
 //	system   | allowed  | allowed (audited)  | only when System != ""            | only when System != ""
+//
+// "2FA" is the two-factor step of the sign-in, which counts for the whole session. A
+// RecentCode action also needs a code given in the last few minutes (ADR 0052).
 //
 // SessionOnly actions refuse every actor except a user. ConsoleOnly actions
 // refuse every actor except the system (the console recovery command). JobOnly
@@ -233,14 +252,17 @@ func (r *Registry) authorize(a Actor, executor string, act *action, target strin
 	switch a.kind {
 	case KindUser:
 		// The list stands in for the scope of a member's own-account actions, which
-		// carry admin scope. Fresh two-factor and confirmation still apply.
+		// carry admin scope. Two-factor, a recent code and confirmation still apply.
 		if !ownAccount && scope < act.scope {
 			return denied("needs a higher scope")
 		}
 		if act.sensitive || (act.risk == RiskDestructive && !act.ownCode) {
-			if !a.mfaFreshUntil.After(r.now()) {
-				return &DeniedError{Reason: "fresh two-factor confirmation required", Code: "mfa_required"}
+			if !a.twoFactorUntil.After(r.now()) {
+				return &DeniedError{Reason: "a session signed in with two-factor is required", Code: "mfa_required"}
 			}
+		}
+		if act.recentCode && !a.codeUntil.After(r.now()) {
+			return &DeniedError{Reason: "fresh two-factor confirmation required", Code: "mfa_required"}
 		}
 		if act.risk == RiskDestructive && (target == "" || opts.Confirm != target) {
 			return &DeniedError{Reason: "type the exact target to confirm", Code: "confirm"}

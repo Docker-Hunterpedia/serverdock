@@ -23,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/cloudflare/cftest"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
@@ -64,6 +65,7 @@ type rig struct {
 	asked    []agentops.AppPasswordArgs
 	dies     bool // the process ends while the agent is at it
 	deployed func(service int64, status string)
+	cf       *cftest.Server // Cloudflare, for create_dns
 }
 
 func newRig(t *testing.T) *rig {
@@ -88,7 +90,11 @@ func newRig(t *testing.T) *rig {
 	if err := routes.SetDomains(deploy.DomainConfig{Store: domainstore.New(st, box), PanelHosts: func() []string { return nil }}); err != nil {
 		t.Fatal(err)
 	}
-	deploy.RegisterServiceActions(g.reg, deploy.ServiceDeps{DB: st, Routes: routes, DomainStore: domainstore.New(st, box), Box: box, Jobs: sched, Host: hostFacts{}, ReservedPorts: []int{8443}, Log: log})
+	g.cf = cftest.New(t)
+	g.cf.AddZone(cftest.Zone{ID: "z1", Name: "example.com"})
+	g.cf.SetToken(zoneToken, cftest.Token{Zones: []string{"z1"}})
+	dns := &deploy.DNS{DB: st, Box: box, Log: log, Now: time.Now, API: g.cf.API(), Install: "1a2b3c4d5e6f7a8b"}
+	deploy.RegisterServiceActions(g.reg, deploy.ServiceDeps{DB: st, Routes: routes, DomainStore: domainstore.New(st, box), DNS: dns, Box: box, Jobs: sched, Host: hostFacts{}, ReservedPorts: []int{8443}, Log: log})
 	deploy.RegisterEnvActions(g.reg, deploy.EnvDeps{DB: st, Box: box, Log: log})
 	g.box = box
 	d := compose.Deps{Registry: g.reg, DB: st, Box: box}
@@ -1719,4 +1725,57 @@ func TestAnUpdateDoesNotMakeADeletedAppAgain(t *testing.T) {
 	g.umami()
 	g.exec(`DELETE FROM services WHERE name = 'umami'`)
 	g.refused("templates.update_check", m{"project": "stats"}, "stats/umami is gone")
+}
+
+const zoneToken = "a-zone-token-for-the-tests-0123456789"
+
+func TestInstallMakesTheDNSRecordWhenAsked(t *testing.T) {
+	g := newRig(t)
+	in := func(project, domain string) m {
+		return m{"template": "vaultwarden", "project": project, "domain": domain, "create_dns": true, "login_user": "owner", "login_password": login}
+	}
+	nothingMade := func() {
+		t.Helper()
+		var n int
+		if err := g.st.R.QueryRow(`SELECT COUNT(*) FROM projects`).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("projects: %d %v", n, err)
+		}
+	}
+	g.refused("templates.install", m{"template": "umami", "project": "stats", "create_dns": true}, "give the domain")
+	g.refused("templates.install", in("vault", "vault.corp.internal"), "private name")
+	g.refused("templates.install", in("vault", "vault.example.com"), "no stored Cloudflare zone holds vault.example.com")
+	g.must("dns.zone_set", m{"zone": "example.com", "token": zoneToken})
+	g.refused("templates.install", in("vault", "vault.example.com"), "public address of this server")
+	g.must("dns.address_set", m{"ipv4": "93.184.216.34"})
+	g.exec(`INSERT INTO meta(key, value) VALUES (?, 'now')`, domainstore.HoldKey)
+	g.refused("templates.install", in("vault", "vault.example.com"), "restored from a backup")
+	g.exec(`DELETE FROM meta WHERE key = ?`, domainstore.HoldKey)
+	nothingMade()
+	if n := len(g.cf.Records("z1")); n != 0 {
+		t.Fatalf("records after refusals: %d", n)
+	}
+
+	out := g.must("templates.install", in("vault", "vault.example.com")).(InstallOut)
+	if out.RecordResult == nil || !out.RecordResult.Done {
+		t.Fatalf("record: %+v", out.RecordResult)
+	}
+	if got := g.cf.Records("z1"); len(got) != 1 || got[0].Name != "vault.example.com" || got[0].Content != "93.184.216.34" {
+		t.Errorf("at Cloudflare: %+v", got)
+	}
+
+	// Cloudflare refuses the record: the app is installed, and nothing says the record exists.
+	g.cf.Fail(cftest.Failure{Method: "POST", Path: "/dns_records", Status: 400, Once: true})
+	out = g.must("templates.install", in("vault2", "vault2.example.com")).(InstallOut)
+	if r := out.RecordResult; r == nil || r.Done || r.Message == "" || strings.Contains(r.Message, zoneToken) {
+		t.Errorf("record: %+v", out.RecordResult)
+	}
+	if n := len(g.cf.Records("z1")); n != 1 {
+		t.Errorf("records: %d", n)
+	}
+
+	// Without create_dns nothing is made or said.
+	out = g.must("templates.install", m{"template": "vaultwarden", "project": "vault3", "domain": "vault3.example.com", "login_user": "owner", "login_password": login}).(InstallOut)
+	if out.RecordResult != nil || len(g.cf.Records("z1")) != 1 {
+		t.Errorf("record: %+v", out.RecordResult)
+	}
 }

@@ -415,7 +415,7 @@ func (e *BuildEngine) RegisterImageHooks(reg *actions.Registry, notice func(aler
 		},
 	})
 	actions.Register(reg, actions.Def[ServiceRefIn, ImageHookCreateOut]{
-		Name: "image_hooks.create", Summary: "Create (or replace) a service's deploy hook for CI jobs and show its secret once. Whoever has the secret can deploy images of the service's repository. Needs fresh two-factor confirmation; API tokens cannot run it.",
+		Name: "image_hooks.create", Summary: "Create (or replace) a service's deploy hook for CI jobs and show its secret once. Whoever has the secret can deploy images of the service's repository. Needs a signed-in session; API tokens cannot run it.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: target,
 		Execute: func(ctx context.Context, _ actions.Call, in ServiceRefIn) (ImageHookCreateOut, error) {
 			return e.imageHookCreate(ctx, d, in)

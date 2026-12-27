@@ -13,7 +13,7 @@
 	import ViewToggle from '../../lib/ViewToggle.svelte';
 	import { groupProjects } from '../../lib/projects';
 	import { isDeploying } from '../../lib/serviceslist';
-	import { ApiError, Cancelled, runAction, signedOutReason } from '../../lib/api';
+	import { ApiError, runAction, signedOutReason } from '../../lib/api';
 	import { listServers, type ServerRow } from '../../lib/servers';
 	import { getMaintenance, type Maintenance } from '../../lib/maintenance';
 	import { goto } from '$app/navigation';
@@ -291,7 +291,6 @@
 		} catch (e) {
 			retryBusy = false;
 			if (e instanceof ApiError && e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
-			if (e instanceof Cancelled) return;
 			status = '';
 			error = e instanceof ApiError ? e.message : 'Could not try again.';
 			await tick();
