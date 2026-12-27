@@ -2,6 +2,8 @@
 
 What ServerDock holds fixed on a database it created, and what it sets on the new engines.
 
+![The new database form with the engines PostgreSQL, MySQL, Redis, MongoDB and ClickHouse, and fields for project and name.](images/databases-new.webp)
+
 ## Variables of the image
 
 A database keeps its password. Of the variables each image reads, only these may be set:
@@ -51,6 +53,8 @@ Copies of a volume work the same way, 10 minutes apart, with two more limits. A 
 ## Connection pooler for Postgres
 
 For apps that open many connections. A pooler (PgBouncer) lets many client connections share a few to Postgres. It is off until you switch it on: open the database, then **Connection pooler**. Only for databases on this server. It runs as a second small service in the same project, with a memory limit of 64 MB; it used 10 to 20 MB in our measurements.
+
+![The Connection pooler card, switched off, with the pool mode and connection limits and an Add pooler button.](images/databases-pooler.webp)
 
 The card shows a **direct** and a **pooled** address. Only the host differs. ServerDock never changes your apps' variables, so put the pooled address into an app yourself, and **use the direct one for migrations**.
 

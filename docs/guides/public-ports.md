@@ -8,6 +8,8 @@ use a domain, and prefer a list of addresses to "everyone".
 
 Open them under the service's settings, or with `ports.set`; close them with `ports.close`.
 
+![The TCP and UDP ports card, with the protocol, both port numbers, who may connect and the Open port button.](images/public-ports-open.webp)
+
 - Every deploy cuts the open connections of the port, and so does a restart of ServerDock.
   Clients must reconnect.
 - Visitors behind one shared address (a proxy, an office, a mobile carrier) share its limit:
@@ -35,6 +37,8 @@ PostgreSQL, MySQL, Redis, MongoDB and ClickHouse databases can be reached over T
 of addresses (never from everyone). Only a signed-in administrator
 can open one; API tokens cannot. The password must have at least 20 characters, and for MySQL
 root's too.
+
+![The Access from outside card of a database with an open port, the allowed address and the connection string without the password.](images/public-ports-database.webp)
 
 Before the port opens, ServerDock signs in without a password and with a wrong one, and both
 must be refused. It also reads the database's list of users (for MySQL as root, which must be

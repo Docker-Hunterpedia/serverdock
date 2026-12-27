@@ -6,6 +6,8 @@ A preview is a copy of a project made for one pull request (merge request on Git
 
 On **Services**, open **Previews** under the project and fill in the settings. Saving needs a signed-in administrator. A project made from a template cannot have previews.
 
+![The preview settings: the Git host and repository, the tokens, and the server and domain for previews.](images/previews-settings.webp)
+
 1. **Repository and provider.** On GitHub the GitHub App is used (Settings > Builds). An app made earlier must be given **Pull requests: read** and the event **pull_request** on GitHub, and each installation has to accept the change. GitLab and Gitea need a stored git token that fetches, another one that writes commit statuses, and a webhook: the page shows its address and, once, its secret. Choose merge request (GitLab) or pull request (Gitea) events and keep certificate checks on.
 2. **Base domain**, such as `preview.example.com`, with a DNS wildcard record pointing at the server. Each preview's name gets its own certificate, which counts toward Let's Encrypt's weekly limit, or you use a stored wildcard certificate. If the base domain shares its registrable domain (`example.com`) with the panel or an app, code in a preview can read and set their cookies: use a separate domain, or accept it (not possible together with forks).
 3. **Variables.** A preview gets only the variables listed here; no value is copied from the project. `{{db.NAME}}` stands for the variable `NAME` of the preview's own database service that is called `db`: put your database service's name there. A secret variable reaches a build only when you tick it for builds, and never a fork. Config files, cron jobs, domains, ports and backup schedules are not copied. Site logins and protection settings are.
@@ -23,6 +25,8 @@ Off by default. When on, they run only on a connected server that is kept for th
 ## Working with previews
 
 A push builds the new commit; a close or merge removes the preview. **Rebuild** builds the same commit again, **Remove** takes the preview and its volumes away. From a terminal: `serverdock app previews shop` and `serverdock app previews shop rebuild 12` ([command line](cli.md)); approving is only possible in the panel. A push to production can wait for one running preview build or deploy.
+
+![Three previews: one waiting for approval, one ready behind a login and one whose build failed.](images/previews-list.webp)
 
 A project that deploys a Compose file from Git needs no extra setup: the file at the pull request's commit is read, `build:` is accepted for the pull request's own repository, host ports are left out and folder mounts are refused.
 

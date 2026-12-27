@@ -40,6 +40,9 @@ Safer still: reach the panel through an SSH tunnel (`ssh -L 8443:localhost:443 y
 
 1. Point a DNS `A` (and `AAAA`, if you have IPv6) record such as `panel.example.com` at the server.
 2. In **Settings › Panel address**, enter the name and press **Check DNS**, then **Save panel domain**.
+
+   ![The Panel domain card in Settings, showing panel.example.com with HTTPS marked Secure and buttons to change or clear the domain.](images/first-deploy-panel-address.webp)
+
 3. When the state says **Secure**, open `https://panel.example.com`. The IP address now redirects there.
 4. Do the steps in the **Make your sign-in safe again** checklist in Settings › Security: your first sign-in happened over a self-signed connection.
 5. Add a **passkey** in Settings › Security › Passkeys. On the panel domain you can then sign in with your device's screen lock, and a phishing page on another name cannot use it.
@@ -49,6 +52,9 @@ Safer still: reach the panel through an SSH tunnel (`ssh -L 8443:localhost:443 y
 1. Go to **Services › New service** and pick **Docker image**.
 2. Enter a project and a name (for example `web` / `hello`), and an image such as `ghcr.io/owner/app:1.2.3`. A private registry needs its credentials in **Settings › Registries** first.
 3. Set **Port your app listens on**, and a domain if you have one (step 5). The public port, the health check and its path are under **Advanced**; the defaults suit most apps.
+
+   ![The new service form for a Docker image, with fields for project, name, server, image, port and domain.](images/first-deploy-new-service.webp)
+
 4. If the app needs settings, open **Environment variables** in the form (or the service's **Environment** tab later) and add them; mark secrets as secret (they are stored encrypted, never shown in logs, and revealed only to a signed-in person, one at a time).
 5. Deploy. The deploy page shows each stage live: pull, start, health check, switch. If the health check fails, the old version keeps serving and the deploy says why.
 
@@ -56,6 +62,9 @@ Safer still: reach the panel through an SSH tunnel (`ssh -L 8443:localhost:443 y
 
 1. Point a DNS record such as `app.example.com` at the server.
 2. On the service, open **Domains › Add domain**, enter the name, press **Check DNS**, then **Add**.
+
+   ![The Add domain form, with the domain name, the choice between an automatic certificate and your own, and the Check DNS and Add domain buttons.](images/first-deploy-add-domain.webp)
+
 3. The domain shows **Setting up**, then **Secure** once Let's Encrypt has issued the certificate. Problems come with the cause and the next step (DNS, a closed port, a rate limit).
 
 Your app is live at `https://app.example.com`.
@@ -75,7 +84,7 @@ Behind a proxy, that header holds:
 | directly | the visitor's address |
 | through Cloudflare, on a domain marked as proxied | the address Cloudflare names |
 | through the server's own Cloudflare tunnel | the address Cloudflare names |
-| through your own proxy, named under **The way in** on the app's Protection tab | the address your proxy names |
+| through your own proxy, named under **The way in** on the app's **Domains > Protection** page | the address your proxy names |
 | through Cloudflare on a domain that is not marked | Cloudflare's address |
 
 An address that Cloudflare names is a claim: anyone with a Cloudflare account can send any address. Do not grant rights because of it. Cloudflare's own headers, such as `CF-Connecting-IP`, are removed from direct connections from public addresses. If you switched on "Remove visitor IP headers" at Cloudflare, ServerDock cannot tell visitors apart.

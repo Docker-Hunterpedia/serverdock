@@ -21,6 +21,9 @@ The zones cannot be changed afterwards. To change them, replace the CA.
 
 1. **Settings > Certificates > Make an internal CA.** Give a name (devices show it) and the zones.
 2. **Download the root certificate** there and note its SHA-256 fingerprint.
+
+   ![The Internal CA card with its zone, fingerprint, served domain and the Download the root certificate button.](images/internal-ca-card.webp)
+
 3. Add the domain to your app (**Domains > Add domain**). ServerDock makes no DNS record for a private name.
 4. On the domain's **Certificate** page choose **A certificate of the internal CA**. The app's server makes the key, which never leaves it, and ServerDock signs for that one name.
 

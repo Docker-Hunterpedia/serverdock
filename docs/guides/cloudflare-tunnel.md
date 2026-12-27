@@ -14,6 +14,8 @@ A tunnel serves sites from a server with no public IP or no open port: `cloudfla
 
 Under **Servers**, open the server (this server included). In the **Cloudflare tunnel** card, read the warning, paste the token and create. It needs a signed-in administrator; API tokens are refused. If Cloudflare does not answer, the tunnel may have been made: the error gives its name, and the next create lists tunnels left over. ServerDock does not delete them.
 
+![The Cloudflare tunnel card of a server with no tunnel yet and a Create a tunnel button.](images/cloudflare-tunnel-card.webp)
+
 ## What it costs
 
 One more container, `cloudflared`, on that server, and its image to download. Its memory limit is 128 MB, a provisional figure: **memory not measured with a real account**. ServerDock does not poll it: a tunnel that lost its connection is noticed by the daily run, or when you open the card.

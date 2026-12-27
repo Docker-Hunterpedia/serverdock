@@ -11,6 +11,8 @@ ServerDock can send its urgent alerts to your phone or computer, as notification
 
 Open **Settings > Devices** on the device itself, give it a name and press **Switch on**. Your browser asks for permission. The device keeps getting messages after you close the panel. Press **Send a test** to see one arrive.
 
+![The list of your devices with one phone, a Show app names box and the Send a test and Remove buttons.](images/phone-app-devices.webp)
+
 A person can have 10 devices, and one installation sends to 50 at most. When it is full, somebody has to remove one, or an administrator signs a person out in People, which removes that person's devices. A person can send 3 tests a minute.
 
 ## What is sent

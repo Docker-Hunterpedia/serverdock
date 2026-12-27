@@ -4,6 +4,8 @@ ServerDock can make the DNS records of your domains in a Cloudflare zone, switch
 
 The tests run against a fake Cloudflare. With a real account, v0.2.0 on a real server did these: adding a zone's token, creating a proxied A record from **Add domain**, and getting the Let's Encrypt certificate by DNS check. **Not tested with a real account:** tunnels, wildcards, and changing or deleting records, other than the deletion when a domain is removed.
 
+![The DNS settings with one working zone, example.com, and the server's IPv4 address.](images/dns-cloudflare-zones.webp)
+
 ## The token
 
 Make an API token on [Cloudflare's token page](https://dash.cloudflare.com/profile/api-tokens) with these permissions:
@@ -13,6 +15,8 @@ Make an API token on [Cloudflare's token page](https://dash.cloudflare.com/profi
 | Zone · DNS · Edit | records, and certificates by DNS check |
 | Zone · Zone · Read | finding the zone's and the account's id |
 | Zone · Zone Settings · Read | the SSL mode warning. Without it the page says "SSL mode not checked" |
+
+![The Add a zone dialog, listing the token permissions and asking for the zone and the API token.](images/dns-cloudflare-add-zone.webp)
 
 Limit it to **one zone**, to your server's address and to an end date. Do not use the Global API Key: it can do everything in your account. ServerDock refuses a token that can see more than one zone. It cannot check what other rights the token has, and it cannot read back whether the address limit is set. It warns when there is no end date.
 

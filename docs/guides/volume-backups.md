@@ -10,6 +10,8 @@ This works for apps on this server and on [remote servers](#apps-on-a-remote-ser
 
 **Settings > Backups > Storage** holds up to 8 targets. One is the default; each schedule may name another. ServerDock's own state backups have their own choice.
 
+![The backup targets: an S3 target and a folder on this server, each with Test, Change and Remove.](images/volume-backups-targets.webp)
+
 | Kind | What to know |
 |---|---|
 | **S3** | Any S3 service. Up to 160 GB per copy |
@@ -59,7 +61,7 @@ A backup folder and a folder allowed with `--bind-root` may not contain each oth
 
 **If the disk goes away,** ServerDock finds its marker file missing. It then writes nothing, deletes nothing and calls no copy lost. If you unmount the disk yourself, restart ServerDock before you unplug it: until then it can still be using it.
 
-**If the disk is missing, or the directory breaks a rule, when ServerDock starts,** everything else works and the Overview says why backups to it do not. Mount the disk or correct the directory, then restart ServerDock.
+**If the disk is missing, or the directory breaks a rule, when ServerDock starts,** everything else works and the Projects page says why backups to it do not. Mount the disk or correct the directory, then restart ServerDock.
 
 ### SFTP
 
@@ -69,7 +71,9 @@ A backup folder and a folder allowed with `--bind-root` may not contain each oth
 
 ## Copy a volume
 
-Open the service, then **Settings > Volume backups**. You choose what happens while the volume is read:
+Open the service, then **Settings > Storage and backups**. You choose what happens while the volume is read:
+
+![The Volume backups card for an uploads volume, with its last copy, its schedule and the Back up now buttons.](images/volume-backups-card.webp)
 
 | | Choose it for | What it costs |
 |---|---|---|

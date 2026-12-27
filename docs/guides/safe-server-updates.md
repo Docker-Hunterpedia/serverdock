@@ -7,6 +7,9 @@ ServerDock runs your apps on a server you own. That server needs updates too. Th
 ServerDock can run the updates for you: **Settings › Updates › Server (Linux) updates** checks, installs and restarts the server from the panel. It needs a signed-in administrator, and the server's name typed to confirm an install or a restart. Nothing runs until you ask.
 
 - **Panel path (first choice).** Click **Check for server updates**, read the list (**Show the N packages**), then **Install updates…**. If a restart is needed, click **Restart server…**. The panel shows the live output. After a restart it reconnects by itself and never says "done" until the server answers.
+
+  ![The Server (Linux) updates card with four pending updates, the last check and whether a restart is needed.](images/safe-server-updates-card.webp)
+
 - **SSH path.** Use sections 2 to 5 below. This is also the way when the panel path is turned off (`sudo serverdock host-updates disable`), not set up (run `sudo serverdock upgrade`) or not available (containers, and distributions other than Debian and Ubuntu).
 - **If the server does not come back** after a restart, use your provider's console.
 

@@ -4,8 +4,14 @@ A push to your branch can build and deploy an app, and the result can show besid
 
 ## The webhook
 
-1. On the app's **Builds** tab, set the **Source** (repository and branch).
+1. On the app's **Deploys > Builds** page, set the **Source** (repository and branch).
+
+   ![The Source card of the Builds page, with the repository, branch, Dockerfile and automatic builds.](images/git-providers-source.webp)
+
 2. On the same tab, choose the provider and create the webhook. The address and the secret are shown once.
+
+   ![The Webhook card of the Builds page, with a list to choose who calls it and a Create webhook button.](images/git-providers-webhook.webp)
+
 3. Add the webhook at the provider, for **push events** only, as **JSON**:
 
 | Provider | Where the secret goes | Good to know |

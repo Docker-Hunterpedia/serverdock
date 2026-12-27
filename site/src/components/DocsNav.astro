@@ -1,32 +1,34 @@
 ---
 // The docs sidebar: a plain nav on wide screens, a <details> on narrow ones. One copy is ever in the
-// accessibility tree (the other is display:none).
+// accessibility tree (the other is display:none). On a guide it lists the guides by category instead,
+// with the current guide's category open.
 import { DOCS_NAV } from '../nav';
+import { GUIDE_CATEGORIES } from '../data/guides';
 
 interface Props { current?: string }
 const { current } = Astro.props;
+const inGuides = current?.startsWith('/docs/guides/') ?? false;
+const label = inGuides ? 'Guides' : 'Docs';
+const groups = inGuides
+	? GUIDE_CATEGORIES.map((c) => ({ title: c.title, items: c.guides, open: c.guides.some((g) => g.href === current) }))
+	: DOCS_NAV.map((g) => ({ ...g, open: true }));
 ---
 
-<div class="side side-wide">
-	<nav aria-label="Docs">
-		{DOCS_NAV.map((g) => (
-			<div>
-				<h2>{g.title}</h2>
-				<ul>{g.items.map((i) => <li><a href={i.href} aria-current={i.href === current ? 'page' : undefined}>{i.label}</a></li>)}</ul>
-			</div>
-		))}
-	</nav>
-</div>
-<div class="side side-narrow">
-	<details>
-		<summary>Docs pages</summary>
-		<nav aria-label="Docs pages">
-			{DOCS_NAV.map((g) => (
-				<div>
-					<h2>{g.title}</h2>
-					<ul>{g.items.map((i) => <li><a href={i.href} aria-current={i.href === current ? 'page' : undefined}>{i.label}</a></li>)}</ul>
-				</div>
-			))}
+{['side-wide', 'side-narrow'].map((side) => {
+	const nav = (
+		<nav aria-label={side === 'side-wide' ? label : `${label} pages`}>
+			{inGuides && <a class="side-all" href="/guides/">All guides</a>}
+			{groups.map((g) => {
+				const list = <ul>{g.items.map((i) => <li><a href={i.href} aria-current={i.href === current ? 'page' : undefined}>{i.label}</a></li>)}</ul>;
+				return inGuides
+					? <details class="side-group" open={g.open}><summary>{g.title}</summary>{list}</details>
+					: <div><h2>{g.title}</h2>{list}</div>;
+			})}
 		</nav>
-	</details>
-</div>
+	);
+	return (
+		<div class={`side ${side}`}>
+			{side === 'side-wide' ? nav : <details><summary>{label} pages</summary>{nav}</details>}
+		</div>
+	);
+})}

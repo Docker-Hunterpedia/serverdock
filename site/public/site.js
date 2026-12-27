@@ -1,4 +1,4 @@
-// Copy buttons, tabs and the template filter. Every page works without it.
+// Copy buttons, tabs and the search filter (templates, guides). Every page works without it.
 (() => {
 const d = document, all = (s, r = d) => [...r.querySelectorAll(s)], set = (e, a) => { for (const k in a) e.setAttribute(k, a[k]); return e; };
 for (const b of all('[data-copy]')) {
@@ -31,11 +31,11 @@ const q = find.value.trim().toLowerCase();
 let n = 0;
 for (const c of all('.cat')) {
 let m = 0;
-for (const a of all('.app', c)) { a.hidden = !a.textContent.toLowerCase().includes(q); if (!a.hidden) m++; }
+for (const a of all('li', c)) { a.hidden = !(a.textContent + (a.dataset.find || '')).toLowerCase().includes(q); if (!a.hidden) m++; }
 c.hidden = !m;
 n += m;
 }
-d.getElementById('found').textContent = q ? n + ' found' : '';
+d.getElementById('found').textContent = q ? (n ? n + ' found' : 'No matches. Try another word.') : '';
 d.querySelector('.chips').hidden = !!q;
 };
 }

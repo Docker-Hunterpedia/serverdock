@@ -8,7 +8,7 @@ import { REPO_ROOT } from '../../lib/docs.mjs';
 // that mentions the path is harmless). It is not collected by the rewriter itself: the rewriter
 // runs in the Astro config's module and not in this bundle, and a cached render would skip it.
 // The rewriter already refused anything outside docs/; each file is checked again here.
-const TYPES: Record<string, string> = { svg: 'image/svg+xml', png: 'image/png', gif: 'image/gif' };
+const TYPES: Record<string, string> = { svg: 'image/svg+xml', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
 
 export async function getStaticPaths() {
 	const names = new Set<string>();

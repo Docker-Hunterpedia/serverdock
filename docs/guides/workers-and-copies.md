@@ -1,6 +1,8 @@
 # Workers and several copies of an app
 
-By default an app runs in one container. Under the service's **Settings > Copies and workers** you can add:
+By default an app runs in one container. Under the service's **Settings > Resources and copies** you can add:
+
+![The Copies and workers card with one copy of the app and the Add a worker button.](images/workers-and-copies-card.webp)
 
 - **Copies:** more containers of the same app. They share the visitors. If one stops, new visitors go to the others; requests it was answering are lost. Up to 10.
 - **Workers:** other programs from the same image that run beside the app, for example to work through a queue. A worker has its own command and limits, and gets no visitors. Up to 5, each with up to 10 copies.

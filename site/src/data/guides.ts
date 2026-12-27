@@ -1,0 +1,77 @@
+// The guides on /guides/ and in the sidebar of a guide page: categories in order, and for each guide a
+// short label and one sentence, both taken from what the guide says. The build fails when this list and
+// docs/guides/*.md differ, so a new guide cannot be left out.
+import { REPO_ROOT, expandPatterns } from '../lib/docs.mjs';
+
+export interface Guide { slug: string; href: string; label: string; text: string }
+export interface GuideCategory { id: string; title: string; guides: Guide[] }
+
+const list: [title: string, guides: [slug: string, label: string, text: string][]][] = [
+	['Start here', [
+		['first-deploy', 'Deploy your first app', 'Go from a fresh server to a running app on HTTPS.'],
+		['adopting', 'Adopt an app that already runs', 'Make a project out of containers that already run on the server, with a way back.'],
+	]],
+	['Deploy an app', [
+		['git-providers', 'Deploy on a push from GitLab, Gitea or Bitbucket', 'Set up a webhook so that a push to your branch builds and deploys, also from Forgejo.'],
+		['static-sites', 'Host a static site', 'Serve finished files from the proxy, with no container and no memory of its own.'],
+		['templates', 'Install an app from a template', 'Choose an app from the built-in catalog and learn which templates are tested.'],
+		['builds-elsewhere', 'Build on another machine', 'Move builds to a connected server or to GitHub Actions.'],
+		['config-file', 'Configure an app with serverdock.toml', 'Keep the way your app runs in a file in your repository.'],
+	]],
+	['Run your app', [
+		['environments', 'Add staging and other environments', 'Try a version in one environment, then promote the same image to the next.'],
+		['previews', 'Preview pull requests', 'Run a copy of your project for each pull request, at its own address.'],
+		['workers-and-copies', 'Run workers and several copies', 'Share visitors between containers and run background programs beside the app.'],
+		['migrations', 'Run database migrations on deploy', 'Run your migration command before the new version goes live.'],
+	]],
+	['Domains and HTTPS', [
+		['dns-cloudflare', 'Manage DNS with Cloudflare', 'Let ServerDock make your DNS records and get wildcard certificates.'],
+		['cloudflare-tunnel', 'Serve sites through Cloudflare Tunnel', 'Serve sites from a server with no public IP or no open port.'],
+		['internal-ca', 'Use HTTPS for private names', 'Make ServerDock a certificate authority for names no public authority certifies.'],
+		['public-ports', 'Open a public port', 'Forward TCP or UDP straight to an app, or reach a database from outside.'],
+		['ipv6-for-apps', 'Let apps call out over IPv6', 'Switch on outgoing IPv6 for your apps on a server.'],
+	]],
+	['Databases and backups', [
+		['databases', 'Configure a managed database', 'See what is held fixed on a database ServerDock created, and which variables you may set.'],
+		['database-upgrades', 'Upgrade a database major version', 'Copy Postgres, MySQL or Redis data to a new version and keep the old volume.'],
+		['volume-backups', 'Back up app volumes', 'Copy an app’s files on a schedule, encrypted, and restore them.'],
+		['restore-from-s3', 'Restore ServerDock from S3', 'Rebuild a server from an off-site copy of ServerDock’s own data.'],
+	]],
+	['Logs and alerts', [
+		['request-logs', 'Search request logs', 'See every request to an app and follow one by its ID.'],
+		['terminal', 'Open a terminal in an app', 'Get a shell inside an app’s container, in the browser.'],
+		['phone-app', 'Get alerts on your phone', 'Receive urgent alerts as notifications on a phone or computer.'],
+	]],
+	['Security and people', [
+		['people', 'Invite other people', 'Add members and see what a member can and cannot do.'],
+		['app-protection', 'Protect your apps from unwanted traffic', 'Limit requests, block addresses or countries, and stop scanners.'],
+		['server-shell', 'Use the shell on the server', 'Turn on an admin shell at the server and open it from the panel.'],
+	]],
+	['Servers', [
+		['add-a-server', 'Add a server', 'Manage another server from the panel without opening a port on it.'],
+		['moving-apps', 'Move an app to another server', 'Move an app, its volumes and its domains, and keep the old copy to go back.'],
+		['safe-server-updates', 'Update the server safely', 'Install Linux updates from the panel or over SSH, without surprises.'],
+	]],
+	['Automation and AI', [
+		['cli', 'Use the command line and CI', 'Deploy, roll back and read logs from a Linux terminal or a CI job.'],
+		['mcp', 'Connect an AI client with MCP', 'Let an AI client look at your server and ask for changes you approve.'],
+	]],
+];
+
+export const GUIDE_CATEGORIES: GuideCategory[] = list.map(([title, guides]) => ({
+	id: title.toLowerCase().replaceAll(' ', '-'),
+	title,
+	guides: guides.map(([slug, label, text]) => ({ slug, label, text, href: `/docs/guides/${slug}/` })),
+}));
+
+/** Every guide, in reading order. */
+export const GUIDES: Guide[] = GUIDE_CATEGORIES.flatMap((c) => c.guides);
+
+const files = expandPatterns(REPO_ROOT, ['docs/guides/*.md']).map((p) => p.slice('docs/guides/'.length, -'.md'.length));
+const listed = GUIDES.map((g) => g.slug);
+const problems = [
+	...files.filter((f) => !listed.includes(f)).map((f) => `docs/guides/${f}.md is not listed`),
+	...listed.filter((s) => !files.includes(s)).map((s) => `"${s}" is listed but docs/guides/${s}.md does not exist`),
+	...listed.filter((s, i) => listed.indexOf(s) !== i).map((s) => `"${s}" is listed twice`),
+];
+if (problems.length > 0) throw new Error(`src/data/guides.ts: ${problems.join('; ')}`);

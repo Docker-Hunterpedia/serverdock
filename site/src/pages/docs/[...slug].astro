@@ -3,6 +3,7 @@ import { getCollection } from 'astro:content';
 import Base from '../../layouts/Base.astro';
 import DocPage from '../../components/DocPage.astro';
 import { loadDoc } from '../../lib/load-doc';
+import { GUIDES } from '../../data/guides';
 
 export async function getStaticPaths() {
 	const docs = await getCollection('docs');
@@ -11,8 +12,18 @@ export async function getStaticPaths() {
 const { id } = Astro.props;
 const doc = await loadDoc(id);
 const current = id.startsWith('docs/decisions/') ? '/docs/#decisions' : doc.route;
+const at = GUIDES.findIndex((g) => g.href === doc.route);
+const prev = at > 0 ? GUIDES[at - 1] : undefined;
+const next = at >= 0 ? GUIDES[at + 1] : undefined;
 ---
 
 <Base title={doc.title} description={doc.description} path={doc.route}>
-	<DocPage doc={doc} current={current} />
+	<DocPage doc={doc} current={current}>
+		{at >= 0 && (
+			<nav class="pager" aria-label="More guides">
+				{prev && <a href={prev.href} rel="prev"><span>Previous guide</span> {prev.label}</a>}
+				{next && <a class="pager-next" href={next.href} rel="next"><span>Next guide</span> {next.label}</a>}
+			</nav>
+		)}
+	</DocPage>
 </Base>

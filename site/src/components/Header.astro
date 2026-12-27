@@ -4,7 +4,9 @@ import { REPO } from '../config';
 import Logo from './Logo.astro';
 
 const here = Astro.url.pathname;
-const current = (href: string) => (here.startsWith(href) ? 'page' : undefined);
+// A guide is published under /docs/, but belongs to Guides.
+const at = here.startsWith('/docs/guides/') ? '/guides/' : here;
+const current = (href: string) => (at.startsWith(href) ? 'page' : undefined);
 ---
 
 <header class="top">

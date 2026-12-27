@@ -3,6 +3,7 @@ import { getCollection } from 'astro:content';
 import Base from '../../layouts/Base.astro';
 import DocsNav from '../../components/DocsNav.astro';
 import { loadDoc } from '../../lib/load-doc';
+import { GUIDE_CATEGORIES } from '../../data/guides';
 import { REPO } from '../../config';
 
 const gh = (path: string) => `${REPO}/${path.endsWith('/') ? 'tree' : 'blob'}/main/${path}`;
@@ -36,7 +37,6 @@ const records = [
 	{ path: 'docs/research/', label: 'Research', text: 'The sources and measurements behind the claims, with dates.' },
 	{ path: 'docs/wireframes/', label: 'Wireframes', text: 'The screens as first sketched.' },
 ];
-const guides = [['templates', 'Templates'], ['databases', 'Databases'], ['cli', 'Command line'], ['mcp', 'AI clients (MCP)'], ['add-a-server', 'Add a server']] as const;
 const doc = (d: { route: string; title: string; description: string }) => ({ href: d.route, label: name(d.title), text: line(d), external: false });
 const hubs = [
 	{ id: 'start-here', title: 'Start here', items: [
@@ -44,7 +44,7 @@ const hubs = [
 		{ href: '/docs/install/', label: 'Install reference', text: 'Requirements, every file it writes, update and uninstall.', external: false },
 		...start.map(doc),
 	] },
-	{ id: 'guides', title: 'Guides on GitHub', items: guides.map(([slug, label]) => ({ href: gh(`docs/guides/${slug}.md`), label, text: `docs/guides/${slug}.md`, external: true })) },
+	{ id: 'guides', title: 'Guides', items: GUIDE_CATEGORIES.map((c) => ({ href: `/guides/#${c.id}`, label: c.title, text: c.guides.map((g) => g.label).join(', ') + '.', external: false })) },
 	{ id: 'security', title: 'Security', items: [...security.map(doc), { href: '/security/', label: 'Security policy', text: 'How to report a vulnerability, and what is in scope.', external: false }] },
 	{ id: 'reference', title: 'Reference', items: [
 		...design.map(doc),

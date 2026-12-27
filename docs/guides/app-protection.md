@@ -4,8 +4,15 @@ ServerDock can refuse some of the traffic that reaches your apps: too many reque
 
 You find it in two places:
 
-- the **Protection** tab of a service: one app;
+- **Domains > Protection** of a service: one app;
+
+  ![The Protection page of a service: the protection state with counts of refused requests, and the Under attack switch.](images/app-protection-service.webp)
+
 - **ShieldDock › App protection**: all protected apps, the rules for all apps, and next to it **Bans**, **Network data** and **Cloudflare lookups**.
+
+  ![The list of apps under App protection: one enforcing, one watching and three off, each with a Settings or Turn on button.](images/app-protection-apps.webp)
+
+  ![The Bans page with two banned addresses, the reason, the times and an Unban button for each.](images/app-protection-bans.webp)
 
 A member can see an app's protection, without the addresses in its rules, and cannot change it.
 
@@ -28,7 +35,7 @@ The panel itself is not covered by these rules. It has its own list of allowed a
 
 ## Read the state first
 
-The top of the Protection tab says what the app's server has confirmed, not only what is saved:
+The top of the Protection page says what the app's server has confirmed, not only what is saved:
 
 | State | Meaning |
 |---|---|
@@ -47,7 +54,7 @@ Every change needs a signed-in administrator. A change that makes the protection
 Do one step, look at the numbers for a day, then do the next.
 
 1. **Check that addresses are right.** If the app is behind Cloudflare or another proxy, read [Behind Cloudflare](#behind-cloudflare-or-another-proxy) first. Without that, all visitors look alike.
-2. **Switch on the request log** (Requests tab), "Errors only" is enough. You then see who was refused and why. See [Request logs](request-logs.md).
+2. **Switch on the request log** (**Logs > Requests**), "Errors only" is enough. You then see who was refused and why. See [Request logs](request-logs.md).
 3. **Probe pack: On.** It watches for 24 hours, then refuses.
 4. **A limit per visitor:** 600 requests a minute is a good start.
 5. **A limit for your sign-in page:** add a rule with the preset "Sign-in".
@@ -70,7 +77,7 @@ For single pages, add a rule with the action **Limit a rate**. The presets are S
 
 ## Rules: addresses, countries, paths
 
-Press **Add a rule**. Rules of one app are on its Protection tab; rules for all apps are under ShieldDock.
+Press **Add a rule**. Rules of one app are on its Protection page; rules for all apps are under ShieldDock.
 
 | Action | What it does |
 |---|---|

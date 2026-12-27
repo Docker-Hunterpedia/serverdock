@@ -10,6 +10,8 @@ An environment is a project of its own, with its own name (usually `shop-staging
 
 The button with the environment's name, on an app's page, on a database's page and under a project on **Services**, lists the project's environments. Choosing one opens the same app there, or that environment's list when it has no app of that name. Production is marked **Default**.
 
+![The environments of a project: production and staging side by side, what runs in each, and a comparison of variables and files.](images/environments-list.webp)
+
 Open **Services** and choose **Environments** under a project. The page shows what runs in each environment, side by side.
 
 ## Add an environment
