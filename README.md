@@ -34,7 +34,7 @@ Open the address it prints, enter the setup token, and deploy your first app. Th
 
 ## ✨ Features
 
-- **Applications**: deploy an image, a Git repository, a Compose file or a folder from your computer. A new version gets traffic only when it is healthy, and you can go back to an old one in one click.
+- **Applications**: deploy an image, a Git repository, a Compose file or a folder from your computer (Linux for now). A new version gets traffic only when it is healthy, and you can go back to an old one in one click.
 - **Builds**: a Dockerfile, or no Dockerfile with Railpack. Build on this server, on a builder server or in GitHub Actions.
 - **Push to deploy**: GitHub, GitLab, Gitea, Forgejo and Bitbucket Cloud, with a commit status for each deploy.
 - **Preview deployments**: a copy of a project for each pull request, removed when it is closed.
@@ -102,7 +102,7 @@ Popular panels idle at 0.7 to 1.2 GB ([research](docs/research/01-coolify-dokplo
 | `sudo serverdock status` | Is it running, and what is queued |
 | `sudo serverdock doctor` | Checks the server and says how to fix each problem |
 | `serverdock up` | Sends the folder you are in, builds it on the server and deploys it |
-| `serverdock app deploy shop/web` | Deploys an app from your computer or a CI job |
+| `serverdock app deploy shop/web` | Deploys an app from a Linux computer or a CI job |
 | `sudo serverdock uninstall` | Removes ServerDock and keeps its data; your apps keep running, without their domains |
 
 Updates are in **Settings › Updates**. Each one is verified, runs as a trial and rolls back by itself if it fails. More in [Install, update and recover](docs/install.md).
