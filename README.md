@@ -4,7 +4,7 @@
   </a>
   <br><br>
 
-  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/latest"><img src="https://img.shields.io/github/v/release/Docker-Hunterpedia/serverdock?label=release&labelColor=18181b&color=fafafa" alt="Latest release"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-fafafa?labelColor=18181b" alt="License: AGPL-3.0"></a> <img src="https://img.shields.io/badge/Debian%20%C2%B7%20Ubuntu-amd64%20%C2%B7%20arm64-fafafa?labelColor=18181b" alt="Debian and Ubuntu, amd64 and arm64">
+  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/latest"><img src="https://img.shields.io/badge/release-v0.2.0-fafafa?labelColor=18181b" alt="Latest release: v0.2.0"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-fafafa?labelColor=18181b" alt="License: AGPL-3.0"></a> <img src="https://img.shields.io/badge/Debian%20%C2%B7%20Ubuntu-amd64%20%C2%B7%20arm64-fafafa?labelColor=18181b" alt="Debian and Ubuntu, amd64 and arm64">
 
   <p>
     <a href="https://serverdock.oday-bakkour.com"><b>Website</b></a> ·
