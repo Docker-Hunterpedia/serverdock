@@ -79,7 +79,7 @@
 		<section class="panel" aria-labelledby="off-title" data-testid="servers-off">
 			<h2 id="off-title">Remote servers are turned off</h2>
 			<p id="off-why">This server does not accept other servers yet. Start ServerDock with <code>--agent-listen :7443</code> and <code>--agent-san</code> set to the name other servers use to reach it, then open port 7443 to them.</p>
-			<p><a class="docs" href={GUIDE_URL} target="_blank" rel="noopener noreferrer">How to add a server (opens GitHub)</a></p>
+			<p><a class="docs" href={GUIDE_URL} target="_blank" rel="noopener noreferrer">How to add a server (opens the website)</a></p>
 		</section>
 	{/if}
 	<div data-testid="servers">
@@ -135,7 +135,7 @@
 				<li>Run the command it shows on the new server (it needs the <code>serverdock</code> binary).</li>
 				<li>Start <code>serverdock agent</code> there. It shows up here as Connected.</li>
 			</ol>
-			<p><a class="docs" href={GUIDE_URL} target="_blank" rel="noopener noreferrer">Read the guide (opens GitHub)</a></p>
+			<p><a class="docs" href={GUIDE_URL} target="_blank" rel="noopener noreferrer">Read the guide (opens the website)</a></p>
 		</section>
 	{/if}
 {/if}

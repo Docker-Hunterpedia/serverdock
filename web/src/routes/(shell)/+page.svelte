@@ -448,7 +448,7 @@
 									{#if e.fix?.button}
 										<div class="acts"><a class="button" href={e.fix.button.href}>{e.fix.button.label}<span class="sr">{e.fix.button.sr}</span></a></div>
 									{:else}
-										<div class="acts"><a href={e.href}>{e.hrefText}<span class="sr">: {e.check.title}</span></a>{#if safeDocs(e.check.docs)}<a href={safeDocs(e.check.docs)} target="_blank" rel="noopener noreferrer">Read about {checkTopic(e.check.id)} (opens GitHub)</a>{/if}</div>
+										<div class="acts"><a href={e.href}>{e.hrefText}<span class="sr">: {e.check.title}</span></a>{#if safeDocs(e.check.docs)}<a href={safeDocs(e.check.docs)} target="_blank" rel="noopener noreferrer">Read about {checkTopic(e.check.id)} (opens the website)</a>{/if}</div>
 									{/if}
 								{:else if e.kind === 'docker' && docker}
 									{e.text}
@@ -487,7 +487,7 @@
 				<p>Deploy an image and ServerDock runs it, checks it is healthy and updates it without taking it offline.</p>
 				<p class="acts"><button type="button" class="primary" onclick={() => newProject?.open()}>Create your first project</button></p>
 				<p class="acts">Or start from <a href="/services/new">an image</a>, <a href="/compose">a Compose stack</a> or <a href="/databases/new">a database</a>.</p>
-				<p class="acts"><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
+				<p class="acts"><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens the website)</a></p>
 			{:else}
 				<p>There is nothing to run yet. An administrator creates services.</p>
 			{/if}

@@ -48,7 +48,7 @@ test.describe('Server (Linux) updates', () => {
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
 		await expect(card.getByTestId('host-off')).toContainText('Turned off on this server');
-		await expect(card.getByRole('link', { name: 'How to update the server safely (opens GitHub)' })).toHaveAttribute('href', /safe-server-updates\.md$/);
+		await expect(card.getByRole('link', { name: 'How to update the server safely (opens the website)' })).toHaveAttribute('href', /\/docs\/guides\/safe-server-updates\/$/);
 		await expect(card.getByRole('button', { name: 'Check for server updates' })).toHaveCount(0);
 		for (const [state, text] of [['not_set_up', 'Not set up on this server yet'], ['unavailable', 'Not available on this system']] as const) {
 			cur.s = base({ state });

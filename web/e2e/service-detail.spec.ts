@@ -1101,7 +1101,7 @@ test.describe('Service detail: Running now and Runtime, plan 0020', () => {
 		await expect(rt.locator('code', { hasText: 'docker exec -it sd-shop-api-d127-a1 sh' })).toBeVisible();
 		await expect(rt).toContainText('not recorded in ServerDock');
 		await expect(rt).toContainText('ServerDock does not run docker compose');
-		await expect(rt.getByRole('link', { name: /How Compose files are applied/ })).toHaveAttribute('href', /first-deploy\.md#how-compose-files-are-applied/);
+		await expect(rt.getByRole('link', { name: /How Compose files are applied/ })).toHaveAttribute('href', /\/docs\/guides\/first-deploy\/#how-compose-files-are-applied/);
 		await expect(rt.getByRole('button', { name: 'Copy container name sd-shop-api-d127-a1' })).toBeVisible();
 		if (testInfo.project.name === 'desktop') {
 			await rt.getByRole('button', { name: 'Copy shell command' }).click();

@@ -391,7 +391,7 @@ export const mockDeployLog = (page: Page, log: { text?: string; truncated?: bool
 
 // ---- the server checks (system.checks, plan 0009 step 12) ----------------------------
 
-export const CHECKS_DOCS = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/install.md#server-checks';
+export const CHECKS_DOCS = 'https://serverdock.oday-bakkour.com/docs/install/#server-checks';
 const CLOCK_UNKNOWN =
 	'systemd-timesyncd does not report a synchronised clock. Either the clock is not synchronised, or another time service is used, which ServerDock does not read. A wrong clock breaks HTTPS certificates and sign-in codes. Check with: timedatectl';
 const DISK_FIX = 'Free some disk space (unused images, old logs and backups), or use a bigger disk.';

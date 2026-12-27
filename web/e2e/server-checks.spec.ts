@@ -4,7 +4,7 @@ import { attentionKind, mockAction, CHECKS_DOCS, checksFixture, mockChecks, mock
 // Plan 0009 step 12 (D16a, Revision 11): the server checks. The list lives on the ShieldDock page (plan 0017 D7); Needs attention on the Overview still
 // counts the ones that are not OK and links to them. The answers
 // are mocked for the states; the last test asks the real server. Every state has a word
-// and a symbol, every item the exact docs link, and none shows a host path.
+// and a symbol, every item its button or the exact docs link, and none shows a host path.
 test.use({ storageState: { cookies: [], origins: [] } });
 
 type Case = { name: string; kinds: CheckKind[]; word?: string; icon?: string; symbol?: string; title?: string; items: number; clockUnknown?: boolean };
@@ -27,7 +27,7 @@ test.describe('Server checks', () => {
 	});
 
 	for (const c of CASES) {
-		test(`${c.name}: a word, a symbol, the docs link, no axe violations`, async ({ page, server, admin }) => {
+		test(`${c.name}: a word, a symbol, the link, no axe violations`, async ({ page, server, admin }) => {
 			// One healthy service: the page shows the same whatever the checks say.
 			await mockServices(page, [serviceFixture({ project: 'shop', name: 'web', state: 'running', active_deploy: 1 })]);
 			await mockExposure(page, []);
@@ -46,7 +46,14 @@ test.describe('Server checks', () => {
 				await expect(li.locator('strong')).toContainText(/^(Warning|Problem|Unknown): .+\.$/);
 				if ((await li.locator('strong').innerText()).startsWith('Warning')) await expect(li.locator('[data-icon="warn"]')).toHaveCount(1);
 				else await expect(li.locator('span[aria-hidden="true"]').first()).toHaveText(/^[✕◌]$/);
-				const link = li.getByRole('link', { name: /Read about .* \(opens GitHub\)/ });
+				const text = await li.locator('strong').innerText();
+				if (text.includes('Free disk space') && !text.startsWith('Unknown')) {
+					// Low disk space has a button to the page that frees some, and no other link.
+					await expect(li.getByRole('link')).toHaveCount(1);
+					await expect(li.getByRole('link', { name: 'Clean up disk space', exact: true })).toHaveAttribute('href', '/settings/housekeeping#disk-use');
+					continue;
+				}
+				const link = li.getByRole('link', { name: /Read about .* \(opens the website\)/ });
 				await expect(link).toHaveAttribute('href', CHECKS_DOCS);
 				await expect(link).toHaveAttribute('target', '_blank');
 				await expect(link).toHaveAttribute('rel', 'noopener noreferrer');

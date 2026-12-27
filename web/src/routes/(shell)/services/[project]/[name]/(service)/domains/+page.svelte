@@ -142,7 +142,7 @@
 				{/if}
 				<p>Point the domain at this server first: {recordsHint()}. ServerDock then gets a free certificate from Let's Encrypt and renews it.</p>
 			{/if}
-			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read about domains and HTTPS (opens GitHub)</a></p>
+			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read about domains and HTTPS (opens the website)</a></p>
 			{#if isAdmin()}<p><a class="primary" href="{domainsPath(ref)}/new">Add domain</a></p>{/if}
 		</div>
 	{:else}

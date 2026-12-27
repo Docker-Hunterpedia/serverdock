@@ -3,6 +3,7 @@
 import { runAction } from './api';
 import type { components } from './api-types';
 import type { Mark } from './mark';
+import { docUrl } from './site';
 import { daysUntil } from './time';
 
 type Schemas = components['schemas'];
@@ -10,7 +11,7 @@ export type ServerRow = Schemas['ServersListOutput']['servers'][number];
 export type ServerDetail = Schemas['ServersGetOutput'];
 export type SyncResult = Schemas['ServersSyncOutput'];
 
-export const GUIDE_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/add-a-server.md';
+export const GUIDE_URL = docUrl('guides/add-a-server/');
 
 export const listServers = (signal?: AbortSignal) => runAction<{ servers: ServerRow[]; enabled: boolean }>('servers.list', {}, signal);
 export const getServer = (name: string, signal?: AbortSignal) => runAction<ServerDetail>('servers.get', { name }, signal);

@@ -10,6 +10,7 @@
 	import { tick } from 'svelte';
 	import { MIN_PASSPHRASE, runNow, setPassphrase, setTask, showDismissed } from '../../../../lib/maintenance';
 	import type { MaintView } from '../../../../lib/maintview.svelte';
+	import { docUrl } from '../../../../lib/site';
 	import { absolute } from '../../../../lib/time';
 
 	const view = getContext<MaintView>('maint');
@@ -115,7 +116,7 @@
 			'Nothing was changed: '
 		);
 	const strengthWords = (s: string) => (s === 'strong' ? 'Strong enough for off-site copies' : s === 'weak' ? 'Weak: off-site copies wait for a stronger passphrase' : 'Not checked: set it again so ServerDock can check it');
-	const SECRET_RESTORE_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/restore-from-s3.md';
+	const SECRET_RESTORE_URL = docUrl('guides/restore-from-s3/');
 </script>
 
 {#if !m}
@@ -169,7 +170,7 @@
 					<button type="button" onclick={toggleOffsite} aria-disabled={view.busy ? 'true' : undefined}>Turn off-site copies {r.enabled ? 'off' : 'on'}</button>
 					<a href="/settings/backups/storage" class="button">Open Storage</a>
 				</div>
-				<div class="acts"><a href={SECRET_RESTORE_URL} target="_blank" rel="noopener noreferrer">Restore from S3 (opens GitHub)</a></div>
+				<div class="acts"><a href={SECRET_RESTORE_URL} target="_blank" rel="noopener noreferrer">Restore from S3 (opens the website)</a></div>
 			</Card>
 		{/if}
 

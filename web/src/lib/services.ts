@@ -8,12 +8,13 @@ import { plain as plainName, unlessLost } from './labels';
 import type { components } from './api-types';
 import { absolute } from './time';
 import type { IconName, Mark } from './mark';
+import { docUrl } from './site';
 import { names, partlyBack, summary as containers, visitorsServed } from './processes';
 
 /** The first-deploy guide (plan 0012): where every empty state about services points. */
-export const DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/first-deploy.md';
+export const DOCS_URL = docUrl('guides/first-deploy/');
 /** The read-only MCP guide (plan 0012). */
-export const MCP_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/mcp.md';
+export const MCP_DOCS_URL = docUrl('guides/mcp/');
 export const SEC6_DOCS_URL = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/security.md';
 
 export type ServiceState = 'published' | 'not_deployed' | 'running' | 'restarting' | 'exited' | 'missing' | 'unknown' | 'moved';

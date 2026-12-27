@@ -34,7 +34,7 @@ const COMMANDS = /(sudo serverdock doctor|sudo -u serverdock serverdock access r
 export const withCommands = (text: string): { text: string; code: boolean }[] => text.split(COMMANDS).map((t, i) => ({ text: t, code: i % 2 === 1 })).filter((p) => p.text !== '');
 
 /** The guide link has this text everywhere it is shown. */
-export const GUIDE_TEXT = 'How to update the server safely (opens GitHub)';
+export const GUIDE_TEXT = 'How to update the server safely (opens the website)';
 
 /** Only an https link from the server is ever used. */
 export const safeDocs = (u: string | undefined): string | undefined => (u && u.startsWith('https://') ? u : undefined);

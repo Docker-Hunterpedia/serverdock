@@ -138,7 +138,7 @@
 	</div>
 	<button type="button" onclick={() => load(true)}>Refresh</button>
 </div>
-<p class="hint">An AI client can ask for a change here if its token may. Nothing happens before you approve it. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How it works (opens GitHub)</a></p>
+<p class="hint">An AI client can ask for a change here if its token may. Nothing happens before you approve it. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How it works (opens the website)</a></p>
 <Alerts {error} {status} bind:this={alerts} />
 
 {#if requests}

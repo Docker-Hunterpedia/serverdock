@@ -11,6 +11,7 @@
 	import { ApiError, runAction } from './api';
 	import { DEVICES_ONLY, REVOKE_BEFORE, REVOKE_BOLD, TRUST_WARNING, fingerprintPairs, headerBytes, longDate, longDateTime, parseZones, rootFile, validUntil, type CA, type CAConfirmed, type CAs } from './internalca';
 	import { loadErrorMessage, mutationMessage, notDone } from './services';
+	import { docUrl } from './site';
 
 	type Props = {
 		signedOut: (e: ApiError) => void;
@@ -274,7 +275,7 @@
 <section aria-labelledby="ica-title" data-testid="internal-ca" class="ica">
 	<h2 id="ica-title" tabindex="-1">Internal CA</h2>
 	<Alerts error={problem} status={said} bind:this={regions} />
-	<p>For names no public authority can certify, such as wiki.corp.internal. <a href="https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/internal-ca.md">Read the guide</a></p>
+	<p>For names no public authority can certify, such as wiki.corp.internal. <a href={docUrl('guides/internal-ca/')}>Read the guide</a></p>
 	<p>{DEVICES_ONLY}</p>
 
 	{#if loadError}
