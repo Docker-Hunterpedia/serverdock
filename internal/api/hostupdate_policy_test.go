@@ -50,11 +50,11 @@ func TestHostActionsPolicy(t *testing.T) {
 		t.Errorf("host.update_recorded over REST: %d, want 404", r.Code)
 	}
 
-	// A stale session is asked for fresh two-factor on each action that acts.
+	// ADR 0052: a session whose code is not recent is not asked for another one.
 	stale := restCred{session: f.staleSession()}
 	for _, name := range []string{"host.updates_check", "host.updates_upgrade", "host.reboot"} {
 		r := f.rest("POST", actionPath(name), hostBody(name), stale)
-		if r.Code != 403 || !strings.Contains(r.Raw, "mfa_required") {
+		if strings.Contains(r.Raw, "mfa_required") {
 			t.Errorf("%s with a stale session: %d %s", name, r.Code, r.Raw)
 		}
 	}

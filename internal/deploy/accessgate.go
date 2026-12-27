@@ -11,7 +11,7 @@ import (
 )
 
 // accessGateMessage is why a change is refused while a database is open from outside.
-const accessGateMessage = "database access from outside is open for this database: only a signed-in administrator with fresh two-factor confirmation may change what runs with its password; API tokens cannot (close the access first)"
+const accessGateMessage = "database access from outside is open for this database: only a signed-in administrator may change what runs with its password; API tokens cannot (close the access first)"
 
 // accessClosingNote is added where the access is removed already and only the
 // confirmation is missing.
@@ -40,7 +40,7 @@ func markClosing(ctx context.Context, tx *sql.Tx, service int64, port int) error
 }
 
 // accessGate refuses, while the database of the service is open from outside, a change
-// that runs something with its password, unless a person with a fresh code asks (plan
+// that runs something with its password, unless a signed-in administrator asks (plan
 // 0043, "While access is open").
 func accessGate(ctx context.Context, q queryer, c actions.Call, service int64, now time.Time) error {
 	var row, closing bool
@@ -56,8 +56,8 @@ func accessGate(ctx context.Context, q queryer, c actions.Call, service int64, n
 	if c.Actor.Kind() != actions.KindUser || !c.Actor.Admin() {
 		return &actions.DeniedError{Reason: reason}
 	}
-	if !c.Actor.MFAFreshUntil().After(now) {
-		return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + reason, Code: "mfa_required"}
+	if !c.Actor.TwoFactorUntil().After(now) {
+		return &actions.DeniedError{Reason: "a signed-in session is required: " + reason, Code: "mfa_required"}
 	}
 	return nil
 }

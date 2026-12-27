@@ -83,20 +83,24 @@ type Def[In Validator, Out any] struct {
 	Name, Summary string
 	Risk          Risk
 	Scope         Scope // must fit Risk
-	// Sensitive actions are audited intent-first and need fresh 2FA from users;
-	// tokens, MCP and webhooks are denied. Secret reveals are Sensitive reads.
+	// Sensitive actions are audited intent-first and need a user session, whose sign-in
+	// included two-factor; tokens, MCP and webhooks are denied. Secret reveals are Sensitive reads.
 	Sensitive bool
 	// AuditRead makes a read leave an audit trail without the Sensitive rules:
 	// an intent row is written before the read runs and an outcome row after.
 	// If the intent row cannot be written, the read does not run and returns no
-	// data (audit.ErrAuditUnavailable). There is no 2FA prompt and tokens keep
+	// data (audit.ErrAuditUnavailable). There is no 2FA check and tokens keep
 	// their scope; use Sensitive for that. Register panics unless Risk is Read.
 	AuditRead bool
 	// SessionOnly actions refuse every actor except a user session (token, auth
 	// and user management).
 	SessionOnly bool
+	// RecentCode marks an action that changes how a person signs in, who administers, or who can read the server's keys (ADR 0052): the
+	// session must have given a two-factor code in the last few minutes. Only pinned.go
+	// may name such an action.
+	RecentCode bool
 	// OwnCode marks a destructive action that takes a one-time code in its input and
-	// checks and uses it up itself (plan 0047): the session's 5-minute window is not
+	// checks and uses it up itself (plan 0047): the session's recent code is not
 	// asked for, so that one who shares the session cannot use the owner's. Only
 	// pinned.go may name such an action; Execute must refuse without a good code.
 	OwnCode bool
@@ -122,7 +126,7 @@ type Def[In Validator, Out any] struct {
 	// job runner, through SystemInvoker.InvokeAs for the actor that queued the job:
 	// every other call is denied (REST, API tokens, MCP, the UI, and the
 	// SystemInvoker's own Invoke). REST answers 404 and OpenAPI omits them. Their
-	// policy is the queuing actor's: scope, token and fresh-2FA rules apply at run
+	// policy is the queuing actor's: scope, token and two-factor rules apply at run
 	// time. Register panics if JobOnly is combined with a System reason (a job
 	// never runs as the system actor), or with ConsoleOnly.
 	JobOnly bool
@@ -166,7 +170,7 @@ var (
 type DeniedError struct {
 	Reason string
 	// Code is a machine-readable cause the HTTP layer can act on: "mfa_required"
-	// (fresh two-factor needed: the SPA asks for a code and retries), "confirm"
+	// (a two-factor code is needed: the SPA asks for one and retries), "confirm"
 	// (the exact target must be confirmed), or "" for any other refusal.
 	Code string
 }
@@ -224,6 +228,7 @@ type action struct {
 	auditRead     bool
 	sessionOnly   bool
 	ownCode       bool
+	recentCode    bool
 	consoleOnly   bool
 	jobOnly       bool
 	removesAccess bool
@@ -344,7 +349,7 @@ func eraseDef(v reflect.Value, inType, outType reflect.Type) *erased {
 	f := func(name string) reflect.Value { return v.FieldByName(name) }
 	e := &erased{
 		name: f("Name").String(), summary: f("Summary").String(), risk: Risk(f("Risk").Int()), scope: Scope(f("Scope").Int()),
-		sensitive: f("Sensitive").Bool(), auditRead: f("AuditRead").Bool(), sessionOnly: f("SessionOnly").Bool(), ownCode: f("OwnCode").Bool(),
+		sensitive: f("Sensitive").Bool(), auditRead: f("AuditRead").Bool(), sessionOnly: f("SessionOnly").Bool(), ownCode: f("OwnCode").Bool(), recentCode: f("RecentCode").Bool(),
 		system: f("System").String(), removesAccess: f("RemovesAccess").Bool(), consoleOnly: f("ConsoleOnly").Bool(),
 		jobOnly: f("JobOnly").Bool(), webhookOK: f("WebhookAllowed").Bool(), webhookOnly: f("WebhookOnly").Bool(), inType: inType, outType: outType,
 	}
@@ -400,6 +405,7 @@ type erased struct {
 	auditRead     bool
 	sessionOnly   bool
 	ownCode       bool
+	recentCode    bool
 	system        string
 	removesAccess bool
 	consoleOnly   bool
@@ -446,11 +452,14 @@ func register(r *Registry, d *erased) {
 		mustf("WebhookOnly needs WebhookAllowed and excludes ConsoleOnly, JobOnly and a System reason")
 	}
 	want, isPinned := pinnedOf(d.name)
-	if isPinned && (pinned{risk: d.risk, scope: d.scope, sensitive: d.sensitive, sessionOnly: d.sessionOnly, auditRead: d.auditRead, ownCode: d.ownCode}) != want {
-		mustf("its risk, scope, sensitivity, session-only, audit and own code are pinned (pinned.go)")
+	if isPinned && (pinned{risk: d.risk, scope: d.scope, sensitive: d.sensitive, sessionOnly: d.sessionOnly, auditRead: d.auditRead, ownCode: d.ownCode, recentCode: d.recentCode}) != want {
+		mustf("its risk, scope, sensitivity, session-only, audit, own code and recent code are pinned (pinned.go)")
 	}
 	if d.ownCode && !want.ownCode {
 		mustf("only an action that pinned.go names may take a code of its own")
+	}
+	if d.recentCode && !want.recentCode {
+		mustf("only an action that pinned.go names may ask for a recent code")
 	}
 	switch d.risk {
 	case RiskRead:
@@ -485,7 +494,7 @@ func register(r *Registry, d *erased) {
 	}
 
 	a := &action{name: d.name, summary: d.summary, risk: d.risk, scope: d.scope, sensitive: d.sensitive, auditRead: d.auditRead,
-		sessionOnly: d.sessionOnly, ownCode: d.ownCode, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, webhookOnly: d.webhookOnly, hasUnchanged: d.unchanged != nil, inType: inType, outType: d.outType, auditActor: d.auditActor}
+		sessionOnly: d.sessionOnly, ownCode: d.ownCode, recentCode: d.recentCode, consoleOnly: d.consoleOnly, jobOnly: d.jobOnly, removesAccess: d.removesAccess, system: d.system, webhookOK: d.webhookOK, webhookOnly: d.webhookOnly, hasUnchanged: d.unchanged != nil, inType: inType, outType: d.outType, auditActor: d.auditActor}
 	a.prepare = func(raw []byte) (*prepared, error) {
 		in, err := d.decode(raw)
 		if err != nil {
@@ -663,6 +672,7 @@ type Info struct {
 	Sensitive     bool
 	AuditRead     bool
 	SessionOnly   bool
+	RecentCode    bool
 	ConsoleOnly   bool
 	JobOnly       bool
 	RemovesAccess bool
@@ -681,7 +691,7 @@ func (r *Registry) List() []Info {
 	out := make([]Info, 0, len(r.actions))
 	for _, a := range r.actions {
 		out = append(out, Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive, AuditRead: a.auditRead,
-			SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, Unchanged: a.hasUnchanged, InputType: a.inType, OutputType: a.outType})
+			SessionOnly: a.sessionOnly, RecentCode: a.recentCode, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, Unchanged: a.hasUnchanged, InputType: a.inType, OutputType: a.outType})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -694,7 +704,7 @@ func (r *Registry) Lookup(name string) (Info, bool) {
 		return Info{}, false
 	}
 	return Info{Name: a.name, Summary: a.summary, Risk: a.risk, Scope: a.scope, Sensitive: a.sensitive, AuditRead: a.auditRead,
-		SessionOnly: a.sessionOnly, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, Unchanged: a.hasUnchanged, InputType: a.inType, OutputType: a.outType}, true
+		SessionOnly: a.sessionOnly, RecentCode: a.recentCode, ConsoleOnly: a.consoleOnly, JobOnly: a.jobOnly, RemovesAccess: a.removesAccess, System: a.system, WebhookOK: a.webhookOK, WebhookOnly: a.webhookOnly, Unchanged: a.hasUnchanged, InputType: a.inType, OutputType: a.outType}, true
 }
 
 func (r *Registry) lookup(name string) (*action, error) {

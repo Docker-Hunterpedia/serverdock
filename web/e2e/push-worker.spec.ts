@@ -8,8 +8,10 @@ test.use({
 	storageState: { cookies: [], origins: [] }
 });
 
-test('it keeps three files and answers a page load with the offline page when the panel is gone', async ({ page, server, admin, browserName, allow5xx }) => {
-	test.skip(browserName !== chromium.name(), 'the certificate flag is Chromium');
+// Before the browser starts: WebKit does not start with a flag it does not know.
+test.skip(({ browserName }) => browserName !== chromium.name(), 'the certificate flag is Chromium');
+
+test('it keeps three files and answers a page load with the offline page when the panel is gone', async ({ page, server, admin, allow5xx }) => {
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/`);
 	await page.evaluate(async () => {

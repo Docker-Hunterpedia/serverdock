@@ -256,33 +256,27 @@ export class Cancelled extends Error {
 	}
 }
 
-type AskStepUp = (why?: string, verb?: string) => Promise<boolean>;
+type AskStepUp = () => Promise<boolean>;
 let askStepUp: AskStepUp | undefined;
-/** The page registers the step-up dialog here; it resolves true once a fresh code was accepted. */
+/**
+ * The pages with an action that asks for a code register the step-up dialog here; it resolves true once a fresh code was
+ * accepted. Those change how one signs in, who administers, the panel's address or the backup passphrase (ADR 0052).
+ * Elsewhere a 403 "mfa_required" is shown in the server's words.
+ */
 export function setStepUpHandler(fn: AskStepUp | undefined) {
 	askStepUp = fn;
 }
 
-let askFallback: AskStepUp | undefined;
-/** The dialog of the panel's layout, for the pages that have none of their own. A page's handler goes first. */
-export function setStepUpFallback(fn: AskStepUp | undefined) {
-	askFallback = fn;
-}
-
-/**
- * Runs fn; on 403 mfa_required asks for a fresh code and retries once. Throws Cancelled if declined.
- * `why` and `verb` name what the code is for, on a page whose handler takes them.
- */
-export async function withStepUp<T>(fn: () => Promise<T>, why?: string, verb?: string): Promise<T> {
+/** Runs fn; on 403 mfa_required asks for a fresh code and retries once. Throws Cancelled if declined. */
+export async function withStepUp<T>(fn: () => Promise<T>): Promise<T> {
 	// No code is asked for on a page that was left while the request ran.
 	const here = () => location.pathname + new URLSearchParams(location.search).get('project');
 	const at = here();
 	try {
 		return await fn();
 	} catch (e) {
-		const ask = askStepUp ?? askFallback;
-		if (!(e instanceof ApiError) || !e.needsStepUp || !ask) throw e;
-		if (here() !== at || !(await ask(why, verb))) throw new Cancelled();
+		if (!(e instanceof ApiError) || !e.needsStepUp || !askStepUp) throw e;
+		if (here() !== at || !(await askStepUp())) throw new Cancelled();
 		// The input was fixed when it was submitted: `fn` runs again, and its request sends those bytes.
 		again = e.sent;
 		try {

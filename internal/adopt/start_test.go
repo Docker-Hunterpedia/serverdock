@@ -142,7 +142,7 @@ func (w *world) AdoptFile(ctx context.Context, a agentops.AdoptFileArgs) ([]byte
 type sameActor struct{}
 
 func (sameActor) RefreshJobActor(_ context.Context, a actions.Actor, _ time.Time) (actions.Actor, error) {
-	return actions.UserActor(a.ID(), actions.RoleAdmin, a.Scope(), a.MFAFreshUntil()), nil
+	return actions.UserActor(a.ID(), actions.RoleAdmin, a.Scope(), a.TwoFactorUntil()), nil
 }
 
 // starter is a rig with adopt.start and its job over a world.

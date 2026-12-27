@@ -14,7 +14,7 @@ Open **Services** and choose **Environments** under a project. The page shows wh
 
 ## Add an environment
 
-Choose **Add an environment…** (or **New environment** in the switcher), give it a name (1 to 20 lowercase letters, digits or `-`; `production`, `preview` and `pr-<number>` are reserved) and choose whether to copy the secret values or only list their names. You may be asked for a fresh authenticator code.
+Choose **Add an environment…** (or **New environment** in the switcher), give it a name (1 to 20 lowercase letters, digits or `-`; `production`, `preview` and `pr-<number>` are reserved) and choose whether to copy the secret values or only list their names.
 
 - The new project is `<project>-<name>`. If that is over 30 characters, you are asked for a name.
 - **Nothing is deployed.** Set what is missing, then deploy each service.
@@ -62,7 +62,7 @@ The program has a rule too. Rolling back to the service's **own** earlier build 
 
 ## Delete an environment
 
-Choose **Delete this environment…**, type the project's name and confirm with a fresh code. Volumes are kept unless you tick the box; the dialog lists them, and if a service has others by then nothing is deleted and you are asked again. Databases are deleted last. Production is not deleted this way.
+Choose **Delete this environment…**, type the project's name and confirm. Volumes are kept unless you tick the box; the dialog lists them, and if a service has others by then nothing is deleted and you are asked again. Databases are deleted last. Production is not deleted this way.
 
 - The delete is queued; services leave the page as each one finishes. Use **Refresh**.
 - If it stops halfway, the message lists what was queued. Delete again for the rest; what is already being deleted is left alone.

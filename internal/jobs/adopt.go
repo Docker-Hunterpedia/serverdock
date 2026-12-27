@@ -7,8 +7,8 @@ import (
 	"errors"
 )
 
-// Plan 0044, D: the one way a job adopt is queued. It does not wait its turn: the person's
-// fresh two-factor confirmation has to still count when it runs, and an outage must not start
+// Plan 0044, D: the one way a job adopt is queued. It does not wait its turn: what the person
+// confirmed has to still hold when it runs, and an outage must not start
 // at a moment nobody chose (SHOULD 1).
 
 // AdoptPayload is the payload of a job adopt. It holds nothing else: what the person chose is

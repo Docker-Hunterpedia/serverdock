@@ -12,7 +12,7 @@
 	import VolumeItem from './VolumeItem.svelte';
 	import type { Volumes } from './volumes';
 
-	let { ctx, reason }: { ctx: ServiceCtx; reason: (why: string) => void } = $props();
+	let { ctx }: { ctx: ServiceCtx } = $props();
 
 	const svc = $derived(ctx.service!);
 	const mounts = $derived(svc.volumes ?? []);
@@ -67,11 +67,10 @@
 		}
 	});
 
-	/** One action: asks for a code when the server wants one, says what it answered, and reads the volumes again. */
-	async function act(why: string, label: string, run: () => Promise<string>): Promise<boolean> {
+	/** One action: says what it answered, and reads the volumes again. */
+	async function act(label: string, run: () => Promise<string>): Promise<boolean> {
 		const done = ctx.begin(label);
 		if (!done) return false;
-		reason(why);
 		try {
 			const said = await run();
 			const read = await load();

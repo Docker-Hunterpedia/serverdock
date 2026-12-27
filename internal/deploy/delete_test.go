@@ -21,7 +21,7 @@ import (
 )
 
 // adminSession is a signed-in admin (its session row exists, as enqueue requires)
-// whose fresh-2FA window ends at fresh.
+// whose two-factor sign-in counts until fresh.
 func (g *rrig) adminSession(public string, fresh time.Time) actions.Actor {
 	g.t.Helper()
 	mustExec(g.t, g.st, `INSERT OR IGNORE INTO users(id, username, scope, created_at) VALUES (1, 'admin', 'admin', 1)`)
@@ -295,7 +295,7 @@ func TestRunningDeployPastItsCommitSkipsTheRestOfItsDrain(t *testing.T) {
 	}
 }
 
-// The delete waited past the request's 5-minute fresh-2FA window (a long stop grace
+// The delete waited past the end of the sign-in that queued it (a long stop grace
 // of the deploy it cut short): the run-time policy check refuses it, the job fails
 // with "confirm again", and nothing is deleted.
 func TestDeleteAfterTheFreshWindowExpiresAsksToConfirmAgain(t *testing.T) {
@@ -316,7 +316,7 @@ func TestDeleteAfterTheFreshWindowExpiresAsksToConfirmAgain(t *testing.T) {
 	g.services()
 	d, deployJob := g.deploy(g.svc, func(s *Snapshot) { s.StopGraceS = 300 })
 	g.until("the drain", func() bool { return g.row(d).stage == StageDrain })
-	sess := g.adminSession("sess-d", g.clk().Add(5*time.Minute)) // the window of the request
+	sess := g.adminSession("sess-d", g.clk().Add(5*time.Minute)) // a sign-in about to end
 	out, err := g.deleteAs(sess, "p/web", "p/web")
 	if err != nil {
 		t.Fatal(err)
@@ -341,7 +341,7 @@ func TestDeleteAfterTheFreshWindowExpiresAsksToConfirmAgain(t *testing.T) {
 	if g.auditRows(`action = 'jobs.run_service_delete' AND phase = 'denied' AND executor = 'system'`) < 1 {
 		t.Error("the refusal was not audited")
 	}
-	// Delete again, with a fresh window: it goes through.
+	// Delete again, signed in anew: it goes through.
 	offset.Store(0)
 	g.clk = func() time.Time { return time.Now() }
 	again := g.adminSession("sess-e", time.Now().Add(time.Hour))

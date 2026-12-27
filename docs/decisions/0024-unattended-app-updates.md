@@ -1,5 +1,7 @@
 # 0024 — Unattended app updates run as the system, only under a human-approved policy
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** approving a policy needs the signed-in session, not a fresh code.
+
 **Status:** Accepted 2026-12-11 (plan [0021](../plans/0021-auto-update-policies.md), approved by the reviewer; the maintainer accepted the recommended defaults). It amends [ADR 0012](0012-docker-client-and-op-protocol.md)'s rule that a queued job runs as the actor that queued it, with one exception. · **Date:** 2026-12-11
 
 **Context.**

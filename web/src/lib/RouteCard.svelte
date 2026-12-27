@@ -3,7 +3,7 @@
 	// 41-E4). A move stays open until the new way answers, so the card says what happens now, what still waits and why, and
 	// what the person can do. Nothing is called finished before the server said so.
 	import { onDestroy, onMount } from 'svelte';
-	import { ApiError, giveUpAfter, runAction, withStepUp } from './api';
+	import { ApiError, giveUpAfter, runAction } from './api';
 	import { DEEP_NAME, deepName, moveText, type Schemas } from './dns';
 	import type { Domain, DomainChange } from './domains';
 	import StatusIcon from './StatusIcon.svelte';
@@ -57,16 +57,12 @@
 		onwarnings([]);
 		await onsay(`Asking ServerDock and Cloudflare about ${name}…`);
 		try {
-			const out = await withStepUp(
-				() => runAction<DomainChange & Pick<Schemas['DomainsSetViaOutput'], 'record_result' | 'warnings'>>('domains.set_via', { name, via: target, ...opts, ...(deep ? { accept_deep_name: true } : {}) }, giveUpAfter(90_000)),
-				`to change how visitors reach ${name}`,
-				'Confirm'
-			);
+			const out = await runAction<DomainChange & Pick<Schemas['DomainsSetViaOutput'], 'record_result' | 'warnings'>>('domains.set_via', { name, via: target, ...opts, ...(deep ? { accept_deep_name: true } : {}) }, giveUpAfter(90_000));
 			const rr = out.record_result;
 			waits = rr && !rr.done ? moveText(rr.message ?? '') : '';
 			onwarnings([...(out.warnings ?? []), ...(!out.applied && out.notice ? [out.notice] : [])]);
 			await onchanged();
-			await onsay(waits ? `Not finished for ${name}: see what still waits.` : rr?.message || `${name} is reached ${target === 'tunnel' ? 'through the tunnel' : 'directly'}.`);
+			await onsay(waits ? `Not finished for ${name}: see what still waits.` : rr?.message || `${name} is reached ${target === 'tunnel' ? 'through the tunnel' : domain.proxied ? "through Cloudflare's proxy" : 'directly'}.`);
 		} catch (e) {
 			if (e instanceof ApiError && e.code === 'network') await onchanged();
 			await onfail(e);
@@ -75,7 +71,6 @@
 		}
 	}
 
-	const code = 'You will be asked for a fresh code from your authenticator app.';
 	const deep = $derived(!!domain.zone && deepName(name, domain.zone));
 	const intoTunnel = () =>
 		move(
@@ -85,8 +80,7 @@
 				title: `Move ${name} into the tunnel?`,
 				lines: [
 					`ServerDock first serves ${name} both ways, then replaces its DNS record with one that points at the tunnel. A short gap is possible, because not every resolver sees the change at once.`,
-					'The direct way is closed only once DNS answers the new way. Until then the move waits, and this page says why.',
-					code
+					'The direct way is closed only once DNS answers the new way. Until then the move waits, and this page says why.'
 				],
 				warnings: deep ? [`${DEEP_NAME} By going on you accept that.`] : [],
 				confirm: deep ? 'Move and accept the warning' : 'Move into the tunnel'
@@ -101,8 +95,7 @@
 				title: `Move ${name} to a direct record?`,
 				lines: [
 					`ServerDock first serves ${name} both ways, then replaces its record with one that points at the server's address. The server's ports 80 and 443 must be open.`,
-					'If the certificate can only be ordered once the record points at the server, ServerDock waits and offers “Switch now”.',
-					code
+					'If the certificate can only be ordered once the record points at the server, ServerDock waits and offers “Switch now”.'
 				],
 				confirm: 'Move to direct'
 			}
@@ -113,7 +106,7 @@
 			{ switch_now: true },
 			{
 				title: `Switch ${name} now?`,
-				lines: [code],
+				lines: [],
 				warnings: ['The site may be unreachable for a while: the record changes before there is a certificate, and visitors see a certificate error until there is one.'],
 				confirm: 'Switch now'
 			}
@@ -124,7 +117,7 @@
 			{ finish: true },
 			{
 				title: `Finish the move of ${name} now?`,
-				lines: ['The old way is closed now, without waiting for DNS to answer the new one. Visitors whose resolver still has the old answer cannot reach the site until it learns the new one.', code],
+				lines: ['The old way is closed now, without waiting for DNS to answer the new one. Visitors whose resolver still has the old answer cannot reach the site until it learns the new one.'],
 				confirm: 'Finish now'
 			}
 		);
@@ -134,7 +127,7 @@
 			{ finish: true, switch_now: true },
 			{
 				title: `Close the direct way of ${name} although the tunnel is down?`,
-				lines: [code],
+				lines: [],
 				warnings: [`${name} is not reachable until the tunnel is connected again.`],
 				confirm: 'Close the direct way anyway'
 			}
@@ -162,7 +155,7 @@
 		{/if}
 		<div class="actions"><button type="button" onclick={toDirect} aria-disabled={busy ? 'true' : undefined}>Move to a direct record</button></div>
 	{:else}
-		<p>Visitors reach {name} directly, at the server's address.</p>
+		<p>{domain.proxied ? `Visitors reach ${name} through Cloudflare's proxy, which passes their requests to the server's address.` : `Visitors reach ${name} directly, at the server's address.`}</p>
 		{#if waits}<p data-testid="move-waits"><StatusIcon name="warn" /> {waits}</p>{/if}
 		{#if hasTunnel === undefined}
 			<p class="hint">{askFailed ? 'Whether this server has a tunnel is not known, so no move into one is offered. Reload the page to ask again.' : 'Asking whether this server has a tunnel…'}</p>

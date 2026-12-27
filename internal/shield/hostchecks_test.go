@@ -132,6 +132,13 @@ func TestHostChecksFromServiceAndDoctor(t *testing.T) {
 	if c := got[CheckUpdates]; c.State != "warning" || !strings.Contains(c.Detail, "3 updates pending, 2 security updates") || !strings.Contains(c.Detail, "off") {
 		t.Errorf("updates: %+v", c)
 	}
+	// The command is its own field: the panel leads with a button, so the detail names none.
+	if c := got[CheckUpdates]; c.Command != "sudo apt upgrade" || strings.Contains(c.Detail, "sudo") {
+		t.Errorf("updates command: %+v", c)
+	}
+	if c := got[CheckSSHPassword]; c.Command != "" {
+		t.Errorf("ssh has no command: %+v", c)
+	}
 	// 8443 is a service's public port and 5432 is loopback: nothing unexpected.
 	if c := got[CheckOpenPorts]; c.State != "ok" {
 		t.Errorf("ports: %+v", c)

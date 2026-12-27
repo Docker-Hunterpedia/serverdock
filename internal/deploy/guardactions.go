@@ -812,13 +812,13 @@ func RegisterGuardActions(r *actions.Registry, g *GuardDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[GuardSetIn, GuardChangeOut]{
-		Name: "guard.set", Summary: "Save the protection and request log settings of one app. A change that makes protection weaker needs a fresh second factor.",
+		Name: "guard.set", Summary: "Save the protection and request log settings of one app. A change that makes protection weaker needs a signed-in session.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target:  func(in GuardSetIn) string { return in.Service },
 		Execute: g.set,
 	})
 	actions.Register(r, actions.Def[GuardRulesIn, GuardChangeOut]{
-		Name: "guard.rules_set", Summary: "Save the rules of one app or of all apps. A change that makes protection weaker needs a fresh second factor.",
+		Name: "guard.rules_set", Summary: "Save the rules of one app or of all apps. A change that makes protection weaker needs a signed-in session.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target: func(in GuardRulesIn) string {
 			if in.Service == "" {
@@ -829,7 +829,7 @@ func RegisterGuardActions(r *actions.Registry, g *GuardDeps) {
 		Execute: g.rulesSet,
 	})
 	actions.Register(r, actions.Def[GuardAttackIn, GuardChangeOut]{
-		Name: "guard.attack_set", Summary: "Switch Under attack on for 1 to 24 hours, or end it. Ending it early needs a fresh second factor.",
+		Name: "guard.attack_set", Summary: "Switch Under attack on for 1 to 24 hours, or end it. Ending it early needs a signed-in session.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target:  func(in GuardAttackIn) string { return in.Service },
 		Execute: g.attackSet,
@@ -855,7 +855,7 @@ func RegisterGuardActions(r *actions.Registry, g *GuardDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[GuardUnbanIn, GuardUnbanOut]{
-		Name: "guard.unban", Summary: "Remove one ban. Needs a fresh second factor.",
+		Name: "guard.unban", Summary: "Remove one ban. Needs a signed-in session.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, Sensitive: true,
 		Target: func(in GuardUnbanIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in GuardUnbanIn) (GuardUnbanOut, error) {

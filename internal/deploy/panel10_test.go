@@ -275,7 +275,7 @@ func TestReSecureChecklistDismissIsAuditedAndSessionOnly(t *testing.T) {
 	}
 	var de *actions.DeniedError
 	if _, err := g.invoke(g.user(false), "auth.totp_reenrol_dismiss", struct{}{}); !errors.As(err, &de) {
-		t.Errorf("a stale session dismissed the checklist: %v", err)
+		t.Errorf("a session without a recent code dismissed the checklist: %v", err)
 	}
 	if g.routes.ChecklistState(context.Background()) != ChecklistPending {
 		t.Fatal("a refused dismissal changed the checklist")

@@ -3,7 +3,6 @@
 	// One app on its own page, all of them on the Services list. The page says the result.
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { Cancelled } from './api';
 	import { isAdmin } from './me.svelte';
 	import { MAX_CONFIRM, confirmRestored, confirmedText } from './restorehold';
 
@@ -33,7 +32,7 @@
 			const out = await confirmRestored(list);
 			await done(confirmedText(out.confirmed));
 		} catch (e) {
-			if (!(e instanceof Cancelled)) await failed(e);
+			await failed(e);
 		} finally {
 			busy = false;
 		}

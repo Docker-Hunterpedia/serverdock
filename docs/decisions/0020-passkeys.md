@@ -1,5 +1,7 @@
 # 0020 — Passkeys on the panel domain, verified on the standard library
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** adding and removing a passkey still ask for a recent code; no step-up is asked elsewhere.
+
 **Status:** proposed (plan [0013](../plans/0013-m4b-passkeys.md), M4b). Waiting for the maintainer and the `security` review. · **Date:** 2026-12-10
 
 ## Context

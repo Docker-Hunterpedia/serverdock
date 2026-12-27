@@ -1,16 +1,15 @@
 <script lang="ts">
 	// "Kept versions" (plan 0019 D4, D5): the images a service keeps for rollback, with Delete per version and
 	// Delete all but live. Read once when the page opens (one services.versions call, no polling); Refresh asks
-	// again. A delete is destructive: a confirm dialog (or the typed reference), then a fresh two-factor code. The
+	// again. A delete is destructive: a confirm dialog (or the typed reference), then the action. The
 	// result is said only after the server answers, in the page's one status region.
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, withStepUp } from './api';
+	import { ApiError, changedSince, runAction } from './api';
 	import Badge from './Badge.svelte';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import FormDialog from './FormDialog.svelte';
 	import ResponsiveTable from './ResponsiveTable.svelte';
-	import StepUpDialog from './StepUpDialog.svelte';
 	import { can } from './me.svelte';
 	import { useService } from './servicectx.svelte';
 	import { imageParts, loadErrorMessage } from './services';
@@ -39,9 +38,7 @@
 	let loadError: string | null = $state(null);
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let refreshBtn: HTMLButtonElement | undefined = $state();
-	let stepUpFor = '';
 	let ctrl: AbortController | undefined;
 
 	async function load(announce = false) {
@@ -60,12 +57,10 @@
 		}
 	}
 	onMount(() => {
-		setStepUpHandler((why = stepUpFor, verb = 'Delete') => stepUp!.ask(why, verb)); // the promote card on this page asks too
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 		confirmDialog?.close();
 		formDialog?.close();
 	});
@@ -95,10 +90,9 @@
 		const end = ctx.begin('Delete request sent, waiting for the answer…');
 		if (!end) return;
 		let changed = '';
-		stepUpFor = `to delete ${what} of ${ref}`;
 		try {
-			// The exact service reference goes in SD-Confirm; a fresh code is asked for if the window has passed.
-			const out = await withStepUp(() => runAction<Removed>('services.remove_versions', { service: ref, ...input }, undefined, ref));
+			// The exact service reference goes in SD-Confirm.
+			const out = await runAction<Removed>('services.remove_versions', { service: ref, ...input }, undefined, ref);
 			if (ctx.ref !== ref) return;
 			await Promise.all([load(), ctx.load(false)]);
 			if (ctx.ref !== ref) return;
@@ -107,9 +101,7 @@
 			refreshBtn?.focus();
 		} catch (e) {
 			if (ctx.ref !== ref) return;
-			if (e instanceof Cancelled) {
-				ctx.say('Cancelled. Nothing was deleted.');
-			} else if (e instanceof ApiError && e.code === 'network') {
+			if (e instanceof ApiError && e.code === 'network') {
 				await ctx.alert('Could not reach the server. The delete may or may not have happened: use Refresh to check.');
 			} else {
 				await ctx.fail(e);
@@ -118,7 +110,6 @@
 				else if (e instanceof ApiError && e.status !== 401) void load(); // what the refusal was about may have changed
 			}
 		} finally {
-			stepUpFor = '';
 			end();
 		}
 		if (changed && ctx.ref === ref) await deleteAll(changed);
@@ -145,7 +136,7 @@
 		const lines = [...(why ? [why] : []), `${n} ${n === 1 ? 'version' : 'versions'}, ${upTo(deletableSize)}.`];
 		if (here.length) lines.push(`${here.length} ${here.length === 1 ? 'was' : 'were'} built here or ${here.length === 1 ? 'has' : 'have'} no recorded digest, so ${here.length === 1 ? 'it' : 'they'} can no longer be rolled back to (${here.map((v) => `#${versionNumber(v)}`).join(', ')}). The others are pulled again from their registry by digest.`);
 		else lines.push('Each is pulled again from its registry by digest when you roll back to it.');
-		lines.push('Recorded in the audit log. Next, a fresh two-factor code.');
+		lines.push('Recorded in the audit log.');
 		const r = await formDialog?.ask({
 			title: `Delete every version of ${ref} except the live one?`,
 			lines,
@@ -168,7 +159,6 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <FormDialog bind:this={formDialog} />
-<StepUpDialog bind:this={stepUp} />
 
 <Card id="kept-versions" title="Kept versions" testid="kept-versions">
 	{#snippet actions()}
@@ -213,7 +203,7 @@
 		</ResponsiveTable>
 		{#if !may}<p class="hint">Deleting a version needs an administrator.</p>{:else}
 		<div class="foot">
-			<p id="kv-all-d" class="hint">Keeps only the live version. You confirm by typing {ctx.ref} and with a fresh two-factor code.</p>
+			<p id="kv-all-d" class="hint">Keeps only the live version. You confirm by typing {ctx.ref}.</p>
 			<button type="button" class="danger-confirm" onclick={() => deleteAll()} aria-disabled={deletable.length === 0 || ctx.busy ? 'true' : undefined} aria-describedby={deletable.length === 0 ? (busyWhy ? 'kv-busy kv-all-d' : 'kv-none kv-all-d') : 'kv-all-d'}>Delete all but live{deletableSize !== undefined ? ` (${upTo(deletableSize)})` : ''}</button>
 		</div>
 		{#if deletable.length === 0 && !busyWhy && versions.length > 0}<p id="kv-none" class="hint">Nothing else can be deleted now: only the live version and versions that are in use or kept by another service remain.</p>{/if}

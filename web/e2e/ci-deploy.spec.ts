@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, expireStepUp, signIn, test } from './fixtures';
 import { seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -56,12 +56,9 @@ test('the steps in order: image, hook with its secret, what to build, environmen
 
 	await expireStepUp(server);
 	await card.getByRole('button', { name: 'Make hook' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(step).toContainText('to make the deploy hook of shop/web');
-	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Make hook' }).click();
 	const box = card.getByTestId('ci-secret');
 	await expect(box.getByRole('heading', { name: 'Hook secret' })).toBeFocused();
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 	const secret = (await box.locator('code').innerText()).trim();
 	expect(secret).toMatch(/^sdci_[0-9a-f]{64}$/);
 	await expect(card.getByTestId('ci-hook')).toContainText('Set up');

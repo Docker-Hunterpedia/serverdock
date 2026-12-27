@@ -1,5 +1,7 @@
 # 0015 — Database backups: format, S3 client, where the upload runs
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** a restore needs the signed-in session and the typed name, not a fresh code.
+
 **Status:** proposed 2026-12-10 (plan 0008, M6). Needs `security`, `systems` and `footprint` review.
 
 **Context.** M6 adds one-click Postgres, MySQL and Redis with scheduled backups to S3-compatible storage and a restore. Plan 0002 requires: argv dumps, compression, chunked AES-GCM with a per-backup key wrapped by the master key, S3 multipart with endpoints checked by the outbound-URL policy, restore with typed confirmation, fresh 2FA and a pre-restore dump, a boot-pass rule for an interrupted restore, the S3 client chosen on measured cost, and a statement of where the upload runs and how much it buffers.

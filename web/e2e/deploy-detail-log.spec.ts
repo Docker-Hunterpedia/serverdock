@@ -39,7 +39,7 @@ const HOSTILE = [
 ];
 
 test.describe('Deploy detail: the log is text', () => {
-	test('hostile bytes in a seeded log render as literal text, with the control bytes stripped', async ({ page, server, admin }) => {
+	test('hostile bytes in a seeded log render as literal text, with the terminal codes and control bytes stripped', async ({ page, server, admin }) => {
 		const id = seedFailed(server);
 		seedDeployLog(server, id, 3, logText([...Array.from({ length: 30 }, (_, i) => `line ${i + 1}`), ...HOSTILE], { number: 3 }));
 		await signIn(page, server, admin);
@@ -52,10 +52,10 @@ test.describe('Deploy detail: the log is text', () => {
 			'<img src=x onerror="window.__pwned = 2">',
 			'</pre><h1 id="injected">injected heading</h1>',
 			'<svg onload="window.__pwned = 3"></svg>',
-			'[31mred text[0m after colour', // the ESC byte is gone, the rest is text
-			']0;window-title-set-by-app after osc', // OSC: ESC and BEL gone
-			'[2J[H after clear screen', // CSI
-			']8;;https://evil.example/click me]8;;',
+			'red text after colour', // a colour code goes as a whole
+			' after osc', // OSC: the title goes with it
+			' after clear screen', // CSI
+			'click me', // the link's address goes with its code
 			'detros evil and isolated text', // the bidi controls are gone, the letters stay in the order stored
 			'nulbyte and bell and backspace and del',
 			'javascript:alert(1) and data:text/html,<b>x</b>',
@@ -65,6 +65,7 @@ test.describe('Deploy detail: the log is text', () => {
 		])
 			await expect(tail).toContainText(literal);
 		const shown = await tail.innerText();
+		expect(shown, 'nothing of a terminal code is left').not.toMatch(/\[31m|\[0m|\[2J|window-title|evil\.example\/click|\]8;;/);
 		expect(shown, 'no control, bidi-override or isolate characters reach the page').not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/);
 		// No element injection: the log box holds one text node, and nothing outside it grew.
 		expect(await tail.locator('*').count()).toBe(0);

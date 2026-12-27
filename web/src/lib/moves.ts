@@ -2,7 +2,7 @@
 // blocks a move, what each tick asks and what stays behind are the server's sentences, shown as
 // sent: a key this page does not know is a tick like any other.
 import type { components } from './api-types';
-import { runAction, withStepUp } from './api';
+import { runAction } from './api';
 import { howLong } from './volumes';
 
 type S = components['schemas'];
@@ -21,15 +21,15 @@ export type CopyInput = S['MovesCopyInput'];
 
 export const planMove = (input: MoveInput, signal?: AbortSignal) => runAction<MovePlan>('moves.plan', input, signal);
 /** `typed`: the <project>/<service> the person typed. */
-export const startMove = (input: MoveInput, typed: string) => withStepUp(() => runAction<MoveStarted>('moves.move', input, undefined, typed), `to move ${input.service}`, 'Move');
-export const startCopy = (input: CopyInput) => withStepUp(() => runAction<MoveStarted>('moves.copy', input), `to copy ${input.service}`, 'Copy');
+export const startMove = (input: MoveInput, typed: string) => runAction<MoveStarted>('moves.move', input, undefined, typed);
+export const startCopy = (input: CopyInput) => runAction<MoveStarted>('moves.copy', input);
 export const getMove = (move: number, signal?: AbortSignal) => runAction<Move>('moves.get', { move }, signal);
 export const listMoves = (signal?: AbortSignal) => runAction<S['MovesListOutput']>('moves.list', {}, signal);
 export const cancelMove = (move: number) => runAction<S['MovesCancelOutput']>('moves.cancel', { move });
 
 export const planBack = (service: string, signal?: AbortSignal) => runAction<BackPlan>('moves.back_plan', { service }, signal);
 /** `service` is the one the plan named, and what the person typed. */
-export const goBack = (input: BackInput, typed: string) => withStepUp(() => runAction<S['MovesGoBackOutput']>('moves.go_back', input, undefined, typed), `to give ${input.service} back`, 'Go back');
+export const goBack = (input: BackInput, typed: string) => runAction<S['MovesGoBackOutput']>('moves.go_back', input, undefined, typed);
 
 /** The tick for the covered names; no key of the server has this form. */
 export const COVERED = 'covered names';

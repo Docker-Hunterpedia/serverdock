@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expectDialogStart, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test } from './fixtures';
+import { expectDialogStart, expect, expectNoAxeViolations, expireStepUp, signIn, target, test } from './fixtures';
 import { seedService } from './seed';
 import type { TestServer } from './server';
 
@@ -76,7 +76,7 @@ test('Promote the live version to another service', async ({ page, server, admin
 	expect(server.query(cache)).toEqual([{ image_ref: 'nginx:1.28', deploys: 2 }]);
 });
 
-test('Promote to an app that uses a folder of the server asks for a fresh code, with the right words', async ({ page, server, admin }) => {
+test('Promote to an app that uses a folder of the server does not ask for a code when the last one is old', async ({ page, server, admin }) => {
 	real(server, seedService(server, { project: 'staging', name: 'web', image: 'nginx:1.28', containerPort: 8080 }), 'nginx:1.28', 8080);
 	const prod = seedService(server, { project: 'shop', name: 'web', image: 'nginx:1.27', containerPort: 8080, deploys: [{ number: 1, live: true, wasLive: true }] });
 	server.sql("INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')", prod);
@@ -87,15 +87,8 @@ test('Promote to an app that uses a folder of the server asks for a fresh code, 
 	expireStepUp(server);
 	await card.getByRole('button', { name: 'Promote…' }).click();
 	await page.getByRole('dialog', { name: 'Promote to shop/web?' }).getByRole('button', { name: 'Promote' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(step).toContainText('to promote to shop/web');
-	expect(server.query("SELECT s.image_ref FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = 'shop'")).toEqual([{ image_ref: 'nginx:1.27' }]);
-	await expect(step.getByRole('button', { name: 'Promote' })).toBeVisible();
-	await sound(page, 'the code for a promote');
-	await step.getByRole('textbox').fill(nextCode(admin));
-	const go = step.getByRole('button', { name: 'Promote' });
-	if (await go.isVisible()) await go.click();
 	await expect(card.getByRole('link', { name: 'Follow deploy #2 of shop/web' })).toBeVisible(slow);
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 	expect(server.query("SELECT s.image_ref FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = 'shop'")).toEqual([{ image_ref: 'nginx:1.28' }]);
 });
 
@@ -119,11 +112,6 @@ test('Clone a project', async ({ page, server, admin }) => {
 	await name.fill('staging');
 	expireStepUp(server);
 	await page.getByRole('button', { name: 'Clone…' }).click();
-	const code = page.getByRole('dialog');
-	await expect(code).toContainText('to clone the project shop');
-	await code.getByRole('textbox').first().fill(nextCode(admin));
-	const go = code.getByRole('button', { name: 'Clone' });
-	if (await go.isVisible()) await go.click();
 	await expect(page.getByRole('heading', { name: 'staging was created' })).toBeFocused();
 	await expect(page.locator('main')).toContainText('public port 9000');
 	await sound(page, 'the result of the clone');

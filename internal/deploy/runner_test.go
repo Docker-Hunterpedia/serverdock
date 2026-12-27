@@ -42,7 +42,7 @@ func (f *fakeRefresh) RefreshJobActor(_ context.Context, a actions.Actor, enq ti
 	case actions.KindToken:
 		return actions.TokenActor(a.ID(), actions.RoleAdmin, sc), nil
 	case actions.KindUser:
-		return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, sc, a.MFAFreshUntil()).WithHostKind(a.HostKind()), nil
+		return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, sc, a.TwoFactorUntil()).WithHostKind(a.HostKind()), nil
 	}
 	return a, nil
 }

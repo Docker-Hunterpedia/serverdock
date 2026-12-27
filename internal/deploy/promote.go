@@ -270,7 +270,7 @@ func registerPromoteActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[CloneIn, CloneOut]{
-		Name: "projects.clone", Summary: "Make a new project with the same services: settings, variables, files and empty volumes. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs fresh two-factor confirmation; API tokens cannot run it.",
+		Name: "projects.clone", Summary: "Make a new project with the same services: settings, variables, files and empty volumes. Nothing is deployed; domains, public ports, bind mounts, data and histories are not copied, databases get new passwords. Needs a signed-in session; API tokens cannot run it.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in CloneIn) string { return in.To },
 		Execute: func(ctx context.Context, c actions.Call, in CloneIn) (CloneOut, error) { return d.clone(ctx, c, in) },
 	})

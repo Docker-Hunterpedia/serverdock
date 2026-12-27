@@ -240,8 +240,13 @@ func TestLowDiskUsesSharedThresholds(t *testing.T) {
 	// The detail with the fix, as the page shows it.
 	g := newSCRig(t, true, 700<<20)
 	out, _ := g.call(t, actions.TokenActor("1", actions.RoleAdmin, actions.ScopeRead))
-	if d := byID(t, out, checks.IDDiskData).Detail; !strings.HasPrefix(d, "0.7 GiB free. ServerDock reports a problem below 1.0 GiB. Free some disk space") {
-		t.Errorf("detail %q", d)
+	got := byID(t, out, checks.IDDiskData)
+	if got.Detail != "0.7 GiB free. ServerDock reports a problem below 1.0 GiB. "+checks.DiskAdvice || got.Command != "docker image prune" {
+		t.Errorf("detail %q, command %q", got.Detail, got.Command)
+	}
+	// The command line (doctor, status, the install preflight) still names the command in its fix.
+	if fix := checks.DataDiskResult(700 << 20).Fix; !strings.Contains(fix, "docker image prune") {
+		t.Errorf("CLI fix %q", fix)
 	}
 }
 

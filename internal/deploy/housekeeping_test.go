@@ -811,7 +811,7 @@ func TestKeepVersionsSettingScopeAndRange(t *testing.T) {
 		_, err := callAs[ServiceChangeOut](g, a, "services.update", m{"service": "p/web", "keep_versions": v})
 		return err
 	}
-	// 10 -> 5 needs a signed-in admin session with fresh 2FA: no token, an admin token
+	// 10 -> 5 needs a signed-in admin session: no token, an admin token
 	// included, may lower; every token may raise.
 	for name, a := range map[string]actions.Actor{"write token": writeTok, "admin token": adminTok} {
 		if err := set(a, 5); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "lowering versions kept removes rollback images at the next cleanup") {
@@ -819,8 +819,8 @@ func TestKeepVersionsSettingScopeAndRange(t *testing.T) {
 		}
 	}
 	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Time{})
-	if err := set(stale, 5); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "fresh two-factor") {
-		t.Fatalf("a session without fresh 2FA lowering: %v", err)
+	if err := set(stale, 5); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "a signed-in session is required") {
+		t.Fatalf("a session without a two-factor sign-in lowering: %v", err)
 	}
 	if err := set(actions.UserActor("1", actions.RoleAdmin, actions.ScopeWrite, time.Now().Add(time.Hour)), 5); !errors.Is(err, actions.ErrDenied) {
 		t.Fatalf("a write-scope session lowering: %v", err)

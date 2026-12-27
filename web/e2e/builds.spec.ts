@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, isPhone, letTheAccountAge, nextCode, signIn, test } from './fixtures';
+import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, isPhone, letTheAccountAge, signIn, test } from './fixtures';
 import { mockActionError, seedService } from './seed';
-import type { Admin, TestServer } from './server';
+import type { TestServer } from './server';
 
 // Plan 0007 step 8: the Builds tab of a service (git source, builds with their log, the webhook) and Settings >
 // Builds (limits, GitHub App, git tokens). A server with no Docker is enough: a build fails at the builder stage,
@@ -26,13 +26,6 @@ function seedBuild(server: TestServer, number: number, o: { status: string; stag
 		id, number, o.status, o.stage ?? null, o.reasonCode ?? null, o.reason ?? null, o.trigger ?? 'user', o.commit ?? null, at, at, done ? at : null
 	);
 	if (o.log !== undefined) server.sql(`INSERT INTO build_logs (build_id, log, truncated) SELECT id, ?, 0 FROM builds WHERE service_id = ? AND number = ?`, o.log, id, number);
-}
-/** Answers the step-up dialog with a fresh code (one save per test: a code works once). */
-async function stepUpWith(page: Page, admin: Admin, why: string) {
-	const step = dialog(page, 'Confirm it is you');
-	await expect(step).toContainText(why);
-	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Save source' }).click();
 }
 async function openBuilds(page: Page, server: TestServer, ref = REF) {
 	await page.goto(`${server.baseURL}/services/${ref}/builds`);
@@ -81,7 +74,6 @@ test.describe('Builds tab: an image service', () => {
 		await page.getByLabel('Context folder (optional)').fill('app');
 		await expireStepUp(server);
 		await page.getByRole('button', { name: 'Save and build from git' }).click();
-		await stepUpWith(page, admin, 'to change the git source of shop/web');
 		await expect(page.getByRole('status').filter({ hasText: 'Git source saved.' })).toBeVisible();
 		await expect(page.getByTestId('git-repo')).toHaveText(REPO);
 		await expect(page.getByTestId('git-auto')).toContainText('On');
@@ -276,7 +268,6 @@ test.describe('Builds tab: a git service', () => {
 		await expect(page.getByTestId('token-warning')).toContainText('read-only token');
 		await expireStepUp(server);
 		await page.getByRole('button', { name: 'Save source' }).click();
-		await stepUpWith(page, admin, 'to change the git source of shop/web');
 		await expect(page.getByRole('status').filter({ hasText: 'Git source saved. It applies to the next build.' })).toBeVisible();
 		await expect(page.getByTestId('card-source')).toContainText('Git token gh-read');
 		await expect(page.getByTestId('git-auto')).toContainText('Off');
@@ -296,7 +287,7 @@ test.describe('Builds tab: a git service', () => {
 });
 
 test.describe('Builds tab: the webhook', () => {
-	test('create needs a fresh code, shows the secret once, replace and delete', async ({ page, server, admin }) => {
+	test('create asks for no code although the last one is old, shows the secret once, replace and delete', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await createGit(page, server);
 		await openBuilds(page, server);
@@ -306,12 +297,9 @@ test.describe('Builds tab: the webhook', () => {
 
 		await expireStepUp(server);
 		await card.getByRole('button', { name: 'Create webhook' }).click();
-		const step = dialog(page, 'Confirm it is you');
-		await expect(step).toContainText('to create the webhook of shop/web');
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Create webhook' }).click();
 		const secret = page.getByTestId('webhook-secret');
 		await expect(secret).toBeVisible();
+		await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 		await expect(secret).toContainText('You will not see this again');
 		const text = (await secret.locator('code').innerText()).trim();
 		expect(text.length).toBeGreaterThanOrEqual(20);
@@ -327,7 +315,7 @@ test.describe('Builds tab: the webhook', () => {
 		await expect(page.getByTestId('webhook-url')).toHaveText(url);
 		await expect(page.getByText(text)).toHaveCount(0);
 
-		// Replace: confirms first (the code just given is still fresh, so no second code), and the new secret differs.
+		// Replace: confirms first (no code), and the new secret differs.
 		await card.getByRole('button', { name: 'Replace webhook' }).click();
 		await dialog(page, 'Replace the webhook of shop/web?').getByRole('button', { name: 'Replace webhook' }).click();
 		await expect(page.getByTestId('webhook-secret').locator('code')).not.toHaveText(text);
@@ -364,13 +352,12 @@ test.describe('Builds tab: other git hosts', () => {
 		await page.getByLabel('Status token').selectOption('gitea-write');
 		await expireStepUp(server);
 		await page.getByRole('button', { name: 'Save source' }).click();
-		await stepUpWith(page, admin, 'to change the git source of shop/web');
 		await expect(page.getByTestId('git-statuses')).toHaveText('Gitea or Forgejo, with token gitea-write');
 
 		const card = page.getByTestId('card-webhook');
 		await card.getByLabel('Who calls it').selectOption('gitlab');
 		await card.getByRole('button', { name: 'Create webhook' }).click();
-		await expect(page.getByTestId('webhook-secret')).toBeVisible(); // the code above is still fresh
+		await expect(page.getByTestId('webhook-secret')).toBeVisible();
 		await expect(card.getByTestId('webhook-provider')).toHaveText('GitLab');
 		await expect(card).toContainText('Secret token');
 		await expect(card).not.toContainText('X-ServerDock-Signature');

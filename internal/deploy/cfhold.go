@@ -122,7 +122,7 @@ type ConfirmMachineOut struct {
 
 func registerHoldActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[ConfirmMachineIn, ConfirmMachineOut]{
-		Name: "dns.confirm_machine", Summary: "End the hold after a restore: this machine replaces the old one, with this public address. ServerDock then changes DNS records again, and deletes the ones waiting to be deleted. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "dns.confirm_machine", Summary: "End the hold after a restore: this machine replaces the old one, with this public address. ServerDock then changes DNS records again, and deletes the ones waiting to be deleted. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(ConfirmMachineIn) string { return "this machine" },
 		Execute: func(ctx context.Context, _ actions.Call, in ConfirmMachineIn) (ConfirmMachineOut, error) {

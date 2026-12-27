@@ -6,6 +6,7 @@
 	// server keeps an answer for 60 seconds, nothing here polls. A figure that could not be read is never 0.
 	import { onDestroy, onMount } from 'svelte';
 	import { ApiError } from './api';
+	import { arriveAt } from './arrive';
 	import { loadErrorMessage } from './services';
 	import Card from './Card.svelte';
 	import {
@@ -79,7 +80,10 @@
 			if (c === ctrl) loading = false;
 		}
 	}
-	onMount(() => void reload());
+	onMount(() => {
+		void reload();
+		arriveAt('disk-use');
+	});
 	onDestroy(() => ctrl?.abort());
 
 	type Line = { spec: RowSpec; row: DiskRow | undefined; child: DiskRow | undefined };

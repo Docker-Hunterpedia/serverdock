@@ -7,9 +7,9 @@ import (
 )
 
 // The system actor's delete of the new app that a failed move left behind (plan 0046).
-// Nobody is asked for a second code: the person confirmed the move, and a move takes longer
-// than the five minutes a code lasts. What may be deleted this way is narrow, and asked in the
-// transaction that queues the job and again when it runs.
+// Nobody is asked again: the person confirmed the move, and it may end long after their
+// sign-in. What may be deleted this way is narrow, and asked in the transaction that queues
+// the job and again when it runs.
 
 // CheckMoveCleanup refuses (actions.ErrDenied) unless service is the new app of the move, the
 // move failed, and not because a restore ended it: then the new app may hold the only current

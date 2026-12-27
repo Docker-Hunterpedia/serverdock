@@ -3,7 +3,7 @@
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	import { goto } from '$app/navigation';
 	import { onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
+	import { ApiError, changedSince, runAction } from '../../../../../../../lib/api';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import AutoUpdateSection from '../../../../../../../lib/AutoUpdateSection.svelte';
 	import ConfigFileForm from '../../../../../../../lib/ConfigFileForm.svelte';
@@ -22,7 +22,6 @@
 	import { builtHere } from '../../../../../../../lib/versions';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import MoveSection from '../../../../../../../lib/MoveSection.svelte';
-	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import {
 		isKept,
 		getDocker,
@@ -49,10 +48,8 @@
 	/** The service as saved now (not as it was when this page opened): every comparison uses it. */
 	const current = $derived(ctx.service ?? first);
 
-	let stepUp: StepUpDialog | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
-	let stepUpFor = '';
 	// The host's totals (memory, CPUs) for the Resources form: a convenience; without them the form still works and the server checks.
 	let docker: DockerInfo | undefined = $state();
 	// serverdock.toml: what it set is marked beside the saved values.
@@ -72,10 +69,8 @@
 			(d) => (docker = d),
 			() => undefined
 		);
-		setStepUpHandler((why = stepUpFor, verb) => stepUp!.ask(why, verb));
 		// "Open Settings to try again" lands on the port section.
 		if (location.hash === '#port') document.getElementById('h-port')?.focus();
-		return () => setStepUpHandler(undefined);
 	});
 
 	// ---- the service's settings (services.update) -------------------------------
@@ -171,24 +166,18 @@
 			health: { kind: healthKind, ...(healthKind === 'http' ? { path: healthPath.trim() } : {}), timeout_s: t as number, passes: pa as number }
 		};
 		if (typeof cp === 'number' && cp !== current.container_port) input.container_port = cp;
-		// Sent only when changed, so a write token that leaves it alone is never refused for it. Lowering it removes images at the next cleanup: the server asks for a fresh code.
-		const lowering = typeof kv === 'number' && kv < current.keep_versions;
+		// Sent only when changed, so a write token that leaves it alone is never refused for it. Lowering it removes images at the next cleanup.
 		if (typeof kv === 'number' && kv !== current.keep_versions) input.keep_versions = kv;
 		fBusy = true;
 		fErrors = {};
 		fSummary = null;
 		fLinks = [];
 		try {
-			stepUpFor = lowering ? `to lower the versions kept of ${ctx.ref}` : '';
-			const out = await withStepUp(() => runAction<ServiceChange>('services.update', input));
+			const out = await runAction<ServiceChange>('services.update', input);
 			ctx.service = out.service;
 			keepVersions = String(out.service.keep_versions);
 			fStatus = out.notice || 'Saved. Deploy to apply.';
 		} catch (err) {
-			if (err instanceof Cancelled) {
-				await failForm('Not saved: the fresh code was not given, so the versions kept setting and the other fields were not changed.', {});
-				return;
-			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
 				await ctx.fail(err);
@@ -196,7 +185,6 @@
 			}
 			await failForm(mutationMessage(err), {});
 		} finally {
-			stepUpFor = '';
 			fBusy = false;
 		}
 	}
@@ -225,15 +213,11 @@
 		}
 		iBusy = true;
 		try {
-			const out = await withStepUp(() => runAction<ServiceChange>('services.set_source', { service: ctx.ref, image_ref: image.trim() }), `to change the image of ${ctx.ref}`, 'Save image');
+			const out = await runAction<ServiceChange>('services.set_source', { service: ctx.ref, image_ref: image.trim() });
 			ctx.service = out.service;
 			image = builtHere(out.service.image_ref) ? '' : out.service.image_ref;
 			iStatus = out.notice || 'Saved. Deploy to apply.';
 		} catch (err) {
-			if (err instanceof Cancelled) {
-				iStatus = 'Cancelled. Nothing was changed.';
-				return;
-			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
 				await ctx.fail(err);
@@ -422,9 +406,8 @@
 	// ---- delete (services.delete) -----------------------------------------------
 	let dStatus = $state('');
 	let dSummary: string | null = $state(null);
-	let again = $state(false);
 	let dAlerts: Alerts | undefined = $state();
-	const deleteAgain = $derived(again || svc.needs_attention === 'delete_confirm_again' || svc.needs_attention === 'delete_interrupted');
+	const deleteAgain = $derived(svc.needs_attention === 'delete_confirm_again' || svc.needs_attention === 'delete_interrupted');
 
 	/** The records are read before the dialog opens: a second press meanwhile does nothing. */
 	let reading = false;
@@ -459,7 +442,7 @@
 				...(why ? [why] : []),
 				`This stops and removes the containers of ${ref}, so the app goes offline, and deletes its deploy history and logs. Anything stored inside its containers is lost. If it is the last service in project ${project}, the project goes too. This cannot be undone.`,
 				...dns.lines,
-				'Queued and running deploys of this service are cancelled when the delete is queued. Your next step is a fresh authenticator code.'
+				'Queued and running deploys of this service are cancelled when the delete is queued.'
 			],
 			option: dns.option,
 			...(n > 0 && preview
@@ -495,20 +478,15 @@
 		if (!end) return;
 		let changed = '';
 		dStatus = 'Delete request sent, waiting for the answer…';
-		stepUpFor = `to delete ${ref}`;
 		try {
-			// The exact target goes in SD-Confirm; a fresh code is asked for if the 5-minute window has passed.
-			const out = await withStepUp(() => runAction<DeleteOutput>('services.delete', { service: ref, ...(deleteVolumes ? { delete_volumes: true, volumes: [...vols, ...detached].map((v) => v.name!) } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, ref));
+			// The exact target goes in SD-Confirm.
+			const out = await runAction<DeleteOutput>('services.delete', { service: ref, ...(deleteVolumes ? { delete_volumes: true, volumes: [...vols, ...detached].map((v) => v.name!) } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, ref);
 			listNotice.message = `Delete of ${ref} queued. It runs in the background and the service leaves this list when it is done${out.flagged ? ' (a running deploy was told to stop first)' : ''}${out.cancelled ? `; ${out.cancelled} queued ${out.cancelled === 1 ? 'job was' : 'jobs were'} cancelled` : ''}. If it is still listed after a few minutes, open it and use Delete again.`;
 			listNotice.job = out.job;
 			listNotice.ref = ref;
 			await goto('/services');
 		} catch (err) {
 			dStatus = '';
-			if (err instanceof Cancelled) {
-				dStatus = 'Cancelled. Nothing was deleted.';
-				return;
-			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
 				await ctx.fail(err);
@@ -516,15 +494,10 @@
 			}
 			changed = changedSince(err);
 			if (changed) await ctx.load(false);
-			else if (err.needsStepUp) {
-				// The code was accepted and the server still wants a fresh one: the window ended again.
-				again = true;
-				dSummary = 'Confirming again is needed. Nothing was deleted. Choose Delete again.';
-			} else dSummary = mutationMessage(err);
+			else dSummary = mutationMessage(err);
 			await tick();
 			dAlerts?.focus();
 		} finally {
-			stepUpFor = '';
 			end();
 		}
 		if (changed && ctx.ref === ref) await deleteService(changed);
@@ -533,7 +506,6 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <FormDialog bind:this={formDialog} />
-<StepUpDialog bind:this={stepUp} />
 
 <!-- One part is shown at a time (servicesettings.ts); the others stay in the page, hidden, so nothing typed is lost. -->
 <div class="settings">
@@ -582,7 +554,7 @@
 				</fieldset>
 				<Field id={idOf('drainS')} label="Drain time (seconds)" bind:value={drainS} inputmode="numeric" error={fErrors.drainS} hint={`Blue-green: how long the old version keeps finishing requests. 10 to 300.${from('app.drain')}`} />
 				<Field id={idOf('graceS')} label="Stop grace (seconds)" bind:value={graceS} inputmode="numeric" error={fErrors.graceS} hint={`How long a stopping container may take before it is killed. 0 to 300.${from('app.stop_grace')}`} />
-				<Field id={idOf('keepVersions')} label="Versions kept for rollback" bind:value={keepVersions} inputmode="numeric" error={fErrors.keepVersions} hint="1 to 10. The live version is always kept. Lowering this removes older images at the next cleanup; versions built from git cannot be pulled again. Lowering it asks for a fresh two-factor code." />
+				<Field id={idOf('keepVersions')} label="Versions kept for rollback" bind:value={keepVersions} inputmode="numeric" error={fErrors.keepVersions} hint="1 to 10. The live version is always kept. Lowering this removes older images at the next cleanup; versions built from git cannot be pulled again." />
 				<div class="actions"><button type="submit" class="primary" aria-disabled={fBusy ? 'true' : undefined}>{fBusy ? 'Saving…' : 'Save settings'}</button><span class="inline" aria-hidden="true">{fStatus}</span></div>
 			</form>
 		</section>
@@ -599,19 +571,19 @@
 				<div class="actions"><button type="submit" aria-disabled={iBusy ? 'true' : undefined}>{iBusy ? 'Saving…' : 'Change image repository'}</button><span class="inline" aria-hidden="true">{iStatus}</span></div>
 			</form>
 		</section>
-		<AutoUpdateSection {ctx} reason={(why) => (stepUpFor = why)} />
-		{#if !ctx.service?.database && !svc.static}<ConfigFileForm {ctx} bind:info={config} failed={configFailed} reason={(why) => (stepUpFor = why)} />{/if}
+		<AutoUpdateSection {ctx} />
+		{#if !ctx.service?.database && !svc.static}<ConfigFileForm {ctx} bind:info={config} failed={configFailed} />{/if}
 	</div>
 
 	{#if !svc.static}
 		<div data-part="resources" hidden={part !== 'resources'}>
 			<ResourcesForm {ctx} {docker} {from} />
-			{#if !ctx.service?.database}<ProcessesForm {ctx} {docker} {from} reason={(why) => (stepUpFor = why)} />{/if}
+			{#if !ctx.service?.database}<ProcessesForm {ctx} {docker} {from} />{/if}
 		</div>
 
 		<div data-part="storage" hidden={part !== 'storage'}>
-			<StorageForm {ctx} {docker} reason={(why) => (stepUpFor = why)} />
-			<VolumeBackups {ctx} reason={(why) => (stepUpFor = why)} />
+			<StorageForm {ctx} {docker} />
+			<VolumeBackups {ctx} />
 		</div>
 	{/if}
 
@@ -673,7 +645,7 @@
 		{/if}
 		<section aria-labelledby="h-danger" class="danger">
 			<h2 id="h-danger">Danger zone</h2>
-			{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: it needed a fresh confirmation. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
+			{#if svc.needs_attention === 'delete_confirm_again'}<p><StatusIcon name="warn" /> A delete of this service was queued and did not run: the sign-in that queued it had ended. Nothing was deleted. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. The service was left as it was.</p>{/if}
 			<p>Delete {ctx.ref}: stops and removes its containers and deletes its deploy history and logs. This cannot be undone. Its volumes stay on this server unless you choose to delete them.</p>
 			<Alerts error={dSummary} status={dStatus} bind:this={dAlerts} />
 			<div class="actions"><button type="button" class="danger-confirm" onclick={() => deleteService()} aria-disabled={ctx.busy ? 'true' : undefined}>{deleteAgain ? 'Delete again' : 'Delete service'}</button></div>

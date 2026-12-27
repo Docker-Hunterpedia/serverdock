@@ -1,4 +1,4 @@
-// Stored certificates (plan 0027 D13): the types, the status words and the step-up text shared by the Certificates pages, the
+// Stored certificates (plan 0027 D13): the types, the status words shared by the Certificates pages, the
 // Add and Replace dialog and the domain's Certificate choice. A leaf file with no runtime imports, so a plain node test can
 // load it. Never holds a private key: the key lives only in the dialog's own memory.
 import type { components } from './api-types';
@@ -12,9 +12,6 @@ export type CertSaved = S['CertificatesAddOutput'];
 export const MAX_CHAIN = 32 * 1024;
 export const MAX_KEY = 16 * 1024;
 export const NAME_RE = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
-
-/** What the step-up dialog says it is for. A page sets it before an action that may ask. */
-export const stepCtx = { why: '', verb: 'Confirm' };
 
 export type CertStatus = { icon: IconName; text: string; tone: 'ok' | 'info' | 'warn' | 'error' };
 

@@ -2,11 +2,11 @@
 	import StatusIcon from './StatusIcon.svelte';
 	import Mark from './Mark.svelte';
 	// Service > Settings > Storage (plan 0005 step 14): the mounts of the service, what is saved and what is not.
-	// Nothing is saved until Save storage, which asks for a fresh code (services.set_volumes is a sensitive action).
+	// Nothing is saved until Save storage.
 	// Each Add group is its own form, so Enter in an Add field never submits Save storage.
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { onMount, tick, untrack } from 'svelte';
-	import { ApiError, Cancelled, runAction, withStepUp } from './api';
+	import { ApiError, runAction } from './api';
 	import Alerts from './Alerts.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Field from './Field.svelte';
@@ -27,7 +27,7 @@
 	import type { ServiceCtx } from './servicectx.svelte';
 	import { BIND_DOCS_URL, mutationMessage, type DeployGet, type DockerInfo, type Mount, type ServiceChange, type SetVolumesInput } from './services';
 
-	let { ctx, reason, docker }: { ctx: ServiceCtx; reason: (why: string) => void; docker: DockerInfo | undefined } = $props();
+	let { ctx, docker }: { ctx: ServiceCtx; docker: DockerInfo | undefined } = $props();
 	const svc = $derived(ctx.service!);
 
 	let rows: MountRow[] = $state([]);
@@ -226,10 +226,9 @@
 		const input: SetVolumesInput = { service: ref, volumes: volumesFor(rows) };
 		const removedVolumes = rows.filter((r) => r.state === 'removed' && r.kind === 'volume');
 		busy = true;
-		reason(`to change the mounts of ${ref}`);
 		status = 'Saving the mounts…';
 		try {
-			const out = await withStepUp(() => runAction<ServiceChange>('services.set_volumes', input));
+			const out = await runAction<ServiceChange>('services.set_volumes', input);
 			if (ref !== ctx.ref) return;
 			ctx.service = out.service;
 			await ctx.load(false);
@@ -240,10 +239,6 @@
 			offer = true;
 		} catch (err) {
 			status = '';
-			if (err instanceof Cancelled) {
-				status = 'Cancelled. Nothing was saved.';
-				return;
-			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) {
 				await ctx.fail(err);
@@ -274,7 +269,7 @@
 
 <section aria-labelledby="h-storage">
 	<h2 id="h-storage" tabindex="-1">Storage</h2>
-	<p class="note">Mounts keep data when the container is replaced. Nothing here is saved until you choose Save storage, which asks for a fresh code. Saved changes are used by the next deploy.</p>
+	<p class="note">Mounts keep data when the container is replaced. Nothing here is saved until you choose Save storage. Saved changes are used by the next deploy.</p>
 	<Alerts error={summary} {links} {status} bind:this={alerts} />
 	{#if dirty}<p class="note unsaved" data-testid="storage-unsaved"><span aria-hidden="true">○</span> You have unsaved storage changes. Leaving this page asks first.</p>{/if}
 	{#if offer}
@@ -346,7 +341,7 @@
 	</div>
 
 	<div class="actions">
-		<button type="button" class="primary" id="s-save" onclick={save} aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : 'Save storage (asks for a code)'}</button>
+		<button type="button" class="primary" id="s-save" onclick={save} aria-disabled={busy ? 'true' : undefined}>{busy ? 'Saving…' : 'Save storage'}</button>
 	</div>
 </section>
 

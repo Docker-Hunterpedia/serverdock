@@ -1,5 +1,7 @@
 # 0023 — State archives go off the server: the same S3 target, the archive unchanged, fail closed on a weak passphrase
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** turning the copy off needs the signed-in session, not a fresh code.
+
 **Status:** Accepted 2026-12-11 (plan [0020](../plans/0020-ux-polish-before-release.md), item 9; the maintainer accepted the recommended defaults, QUX-1 and QUX-2 included). It extends [ADR 0015](0015-backups.md) and does not replace it. · **Date:** 2026-12-11
 
 **Context.**

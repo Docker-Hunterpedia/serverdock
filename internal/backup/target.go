@@ -1140,7 +1140,7 @@ func registerTargets(r *actions.Registry, d *Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[TargetSetIn, TargetOut]{
-		Name: "backups.target_set", Summary: "Add or change a backup target: S3, a folder on this server, or SFTP with its pinned host key. Secrets are sealed with the master key and never returned. A server must have a public address unless allow_private says otherwise (audited), never loopback or link-local. Once copies are kept there, only the credentials can change. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "backups.target_set", Summary: "Add or change a backup target: S3, a folder on this server, or SFTP with its pinned host key. Secrets are sealed with the master key and never returned. A server must have a public address unless allow_private says otherwise (audited), never loopback or link-local. Once copies are kept there, only the credentials can change. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in TargetSetIn) string { return one(in.ID) },
 		AuditExtra: func(in TargetSetIn) map[string]any {
 			return map[string]any{"kind": in.Kind, "host": in.Host, "port": in.Port, "allow_private": in.AllowPrivate, "allow_http": in.AllowHTTP}
@@ -1150,21 +1150,21 @@ func registerTargets(r *actions.Registry, d *Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[TargetDefaultIn, TargetsOut]{
-		Name: "backups.target_default", Summary: "Choose the default backup target, or where ServerDock's own state archives go. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "backups.target_default", Summary: "Choose the default backup target, or where ServerDock's own state archives go. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in TargetDefaultIn) string { return one(in.ID) },
 		Execute: func(ctx context.Context, _ actions.Call, in TargetDefaultIn) (TargetsOut, error) {
 			return d.targetDefault(ctx, in)
 		},
 	})
 	actions.Register(r, actions.Def[TargetUseIn, TargetUseOut]{
-		Name: "backups.target_use", Summary: "Choose the target a database's new backups go to, or 0 to follow the default. Copies already made stay where they are. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "backups.target_use", Summary: "Choose the target a database's new backups go to, or 0 to follow the default. Copies already made stay where they are. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in TargetUseIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in TargetUseIn) (TargetUseOut, error) {
 			return d.targetUse(ctx, in)
 		},
 	})
 	actions.Register(r, actions.Def[ProbeIn, ProbeOut]{
-		Name: "backups.target_probe_host", Summary: "Read the host key of an SFTP server and hang up before any sign-in, so it can be compared with the one the provider publishes before it is pinned. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "backups.target_probe_host", Summary: "Read the host key of an SFTP server and hang up before any sign-in, so it can be compared with the one the provider publishes before it is pinned. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in ProbeIn) string { return "sftp:" + in.Host },
 		AuditExtra: func(in ProbeIn) map[string]any {
 			return map[string]any{"host": in.Host, "port": in.Port, "allow_private": in.AllowPrivate}
@@ -1172,7 +1172,7 @@ func registerTargets(r *actions.Registry, d *Deps) {
 		Execute: func(ctx context.Context, _ actions.Call, in ProbeIn) (ProbeOut, error) { return d.probeHost(ctx, in) },
 	})
 	actions.Register(r, actions.Def[TargetRemoveIn, TargetRemoveOut]{
-		Name: "backups.target_remove", Summary: "Remove a backup target and forget its credentials. No copy is deleted; the ones there can no longer be restored from ServerDock. Destructive: needs fresh two-factor confirmation and the target's name as Confirm; API tokens and MCP are always denied.",
+		Name: "backups.target_remove", Summary: "Remove a backup target and forget its credentials. No copy is deleted; the ones there can no longer be restored from ServerDock. Destructive: needs a signed-in session and the target's name as Confirm; API tokens and MCP are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in TargetRemoveIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in TargetRemoveIn) (TargetRemoveOut, error) {
 			return d.targetRemove(ctx, in)

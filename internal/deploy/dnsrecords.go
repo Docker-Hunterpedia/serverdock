@@ -90,7 +90,7 @@ type DNSResultOut struct {
 // DNSAddIn is what domains.add may ask about DNS.
 type DNSAddIn struct {
 	Create         bool `json:"create,omitempty" doc:"make the DNS record in the stored Cloudflare zone, with the address entered for the server"`
-	Proxied        bool `json:"proxied,omitempty" doc:"the name is behind Cloudflare's proxy (needs a signed-in session with fresh two-factor confirmation)"`
+	Proxied        bool `json:"proxied,omitempty" doc:"the name is behind Cloudflare's proxy (needs a signed-in session)"`
 	AcceptDeepName bool `json:"accept_deep_name,omitempty" doc:"proxied: accept that Cloudflare's free certificate does not cover a name this deep"`
 }
 
@@ -1348,16 +1348,16 @@ func recordName(raw string) (string, error) {
 	return n.ASCII, nil
 }
 
-// proxiedGate is uploadGate's rule for marking a name as proxied: a signed-in user with fresh
-// two-factor confirmation, never a token.
-const proxiedGateMessage = "marking a domain as proxied makes ServerDock believe a header, so it needs a signed-in session with fresh two-factor confirmation; API tokens cannot do it"
+// proxiedGate is uploadGate's rule for marking a name as proxied: a signed-in user, never a
+// token.
+const proxiedGateMessage = "marking a domain as proxied makes ServerDock believe a header, so it needs a signed-in session; API tokens cannot do it"
 
 func (d *svcDeps) proxiedGate(c actions.Call) error {
 	if c.Actor.Kind() != actions.KindUser {
 		return &actions.DeniedError{Reason: proxiedGateMessage}
 	}
-	if !c.Actor.MFAFreshUntil().After(d.Now()) {
-		return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + proxiedGateMessage, Code: "mfa_required"}
+	if !c.Actor.TwoFactorUntil().After(d.Now()) {
+		return &actions.DeniedError{Reason: "a signed-in session is required: " + proxiedGateMessage, Code: "mfa_required"}
 	}
 	return nil
 }
@@ -2016,7 +2016,7 @@ type SweepRecordsOut struct {
 
 func registerDNSRecordActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[DNSSetIn, DomainChangeOut]{
-		Name: "domains.dns_set", Summary: "Mark a domain as behind Cloudflare's proxy, or not. With a stored zone, ServerDock's own record is switched too: on after the proxy knows the mark, off before the mark goes. Records ServerDock did not make are never changed. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "domains.dns_set", Summary: "Mark a domain as behind Cloudflare's proxy, or not. With a stored zone, ServerDock's own record is switched too: on after the proxy knows the mark, off before the mark goes. Records ServerDock did not make are never changed. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in DNSSetIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in DNSSetIn) (DomainChangeOut, error) {
@@ -2037,7 +2037,7 @@ func registerDNSRecordActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[actions.None, DNSFixOut]{
-		Name: "panel.dns_set", Summary: "Create the DNS record of the panel's domain, or correct ServerDock's own one. Always DNS only, never through Cloudflare's proxy. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "panel.dns_set", Summary: "Create the DNS record of the panel's domain, or correct ServerDock's own one. Always DNS only, never through Cloudflare's proxy. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(actions.None) string { return "panel" },
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (DNSFixOut, error) {
@@ -2045,7 +2045,7 @@ func registerDNSRecordActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[AddressSetIn, AddressSetOut]{
-		Name: "dns.address_set", Summary: "Enter the public address of a server, which the DNS records point at. Records that hold another address are listed, and changed only with update_records. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "dns.address_set", Summary: "Enter the public address of a server, which the DNS records point at. Records that hold another address are listed, and changed only with update_records. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in AddressSetIn) string {
 			if in.Server == "" {

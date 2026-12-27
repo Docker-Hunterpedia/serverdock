@@ -370,7 +370,7 @@ func (d *svcDeps) movePerson(ctx context.Context, tx *sql.Tx, job int64) (jobs.A
 		return jobs.Actor{}, err
 	}
 	if !live {
-		a = actions.UserSessionActor(a.ID(), "", a.Role(), a.Scope(), a.MFAFreshUntil()).WithHostKind(a.HostKind())
+		a = actions.UserSessionActor(a.ID(), "", a.Role(), a.Scope(), a.TwoFactorUntil()).WithHostKind(a.HostKind())
 	}
 	return jobs.ActorOf(a), nil
 }

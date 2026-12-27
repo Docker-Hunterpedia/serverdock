@@ -74,7 +74,7 @@ See [ADR 0046](../decisions/0046-logs-for-ai-clients.md).
 1. In Settings > Security > API tokens create a **Read** token and tick **May ask for changes**. No other token can ask, not even an Admin one.
 2. The client gets two more tools: `describe_change` lists what can be asked for, and `propose_change` asks.
 3. The request appears on **Change requests** and on the Overview. You see what would run, what it changes, the exact input and the client's reason. The reason is the client's own text: ServerDock did not check it.
-4. **Approve** runs it at once, as you: it needs whatever the same button in the panel needs, such as a fresh two-factor code or the service's name typed for a delete. **Reject** changes nothing.
+4. **Approve** runs it at once, as you: it needs whatever the same button in the panel needs, such as the service's name typed for a delete. **Reject** changes nothing.
 
 What can be asked for: deploy, redeploy, restart, roll back or delete a service, change its limits or its maintenance mode, start or cancel a build, cancel a deploy, run or stop a scheduled job, and run a backup. Variables, secrets, volumes, domains, users and tokens can't be asked for.
 

@@ -18,6 +18,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/proxyspec"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -380,6 +381,8 @@ type Routes struct {
 	// SessionsEnded is told when the panel leaving a name signed everybody out but keep
 	// (plan 0047). Set once, before BootPart.
 	SessionsEnded func(keep string)
+	// CancelJobs cancels the jobs of those sessions, in the same transaction (ADR 0052).
+	CancelJobs auth.JobCanceller
 
 	state StateMap
 

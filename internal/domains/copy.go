@@ -39,7 +39,7 @@ var rows = sync.OnceValue(func() map[string]row {
 		"dns_none": {"▲ No address records", "<name> has no A or AAAA record yet.",
 			"At your DNS provider, add an A record for <name> pointing to <ipv4> (and an AAAA record pointing to <ipv6> if you use IPv6). New records can take from a few minutes to an hour to show up."},
 		"dns_nxdomain": {"▲ Name doesn't exist", "DNS says <name> does not exist.",
-			"Check the spelling, and that the domain is registered and its name servers are set."},
+			"Check the spelling. If it is right, add an A record for <name> pointing to <ipv4> at your DNS provider (and an AAAA record pointing to <ipv6> if you use IPv6). New records can take from a few minutes to an hour to show up. If it still does not show, check that the domain is registered and its name servers are set."},
 		"dns_elsewhere": {"▲ Points to another server", "<name> points to <addr>, which is not this server, and a test request to it didn't arrive here (another server answered).",
 			"Change the A record to <ipv4>. If a load balancer or CDN of yours is meant to sit in front of this server, that is fine, as long as it passes this name's requests on ports 80 and 443 through to this server."},
 		"dns_aaaa_elsewhere": {"▲ IPv6 address is wrong", "The A record is right, but the AAAA record points to <addr6>, which doesn't reach this server. Let's Encrypt tries IPv6 first, so the certificate will fail.",

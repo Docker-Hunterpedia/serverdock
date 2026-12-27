@@ -6,14 +6,13 @@
 	import type { ProjectRef } from '../../../../lib/environments';
 	import { listProjectRefs } from '../../../../lib/services';
 	import { goto } from '$app/navigation';
-	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp, type ActionInput } from '../../../../lib/api';
+	import { onMount, tick } from 'svelte';
+	import { ApiError, runAction, type ActionInput } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import Field from '../../../../lib/Field.svelte';
 	import NewKinds from '../../../../lib/NewKinds.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import EngineFacts from '../../../../lib/EngineFacts.svelte';
 	import { PLAIN_ENGINES, engineLabel, listEngines, type CreateDatabaseOutput, type EngineOffer } from '../../../../lib/databases';
 	import { dbCreated } from '../../../../lib/flow.svelte';
@@ -21,7 +20,6 @@
 	let alert: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
 	let alerts: Alerts | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 
 	let project = $state(page.url.searchParams.get('project') ?? '');
 	let refs: ProjectRef[] = $state([]);
@@ -43,7 +41,6 @@
 	let status = $state('');
 
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask('to create the database', 'Create'));
 		void tick().then(() => document.querySelector<HTMLElement>('h1')?.focus());
 		// Only for the choice of an environment: the field takes any name without it.
 		listProjectRefs().then(
@@ -55,7 +52,6 @@
 			() => (offersFailed = true)
 		);
 	});
-	onDestroy(() => setStepUpHandler(undefined));
 
 	const NAME_RULE = 'A lowercase letter first, then lowercase letters, digits and single hyphens (30 at most).';
 	const nameOK = (s: string) => /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(s) && s.length <= 30;
@@ -91,16 +87,12 @@
 			const input: ActionInput<'databases.create'> = { project: project.trim(), name: name.trim(), engine, deploy: deployNow };
 			if (named && dbName.trim()) input.db_name = dbName.trim();
 			if (offer?.version) input.version = offer.version;
-			const out = await withStepUp(() => runAction<CreateDatabaseOutput>('databases.create', input));
+			const out = await runAction<CreateDatabaseOutput>('databases.create', input);
 			dbCreated.service = out.database.service;
 			dbCreated.notice = [out.notice, ...(out.warnings ?? [])].join(' ');
 			await goto(`/databases/${out.database.service}`);
 		} catch (err) {
 			status = '';
-			if (err instanceof Cancelled) {
-				status = 'Cancelled. Nothing was created.';
-				return;
-			}
 			alert = err instanceof ApiError ? err.message : 'The database could not be created.';
 			await tick();
 			alerts?.focus();
@@ -163,7 +155,7 @@
 			{/if}
 			</div>
 			<label class="chk"><input type="checkbox" bind:checked={deployNow} /> Start it now (queue the first deploy)</label>
-			<p class="hint">A password is generated and stored as a secret variable. Your next step is a fresh authenticator code, because the database gets a volume.</p>
+			<p class="hint">A password is generated and stored as a secret variable.</p>
 			<div class="actions">
 				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{busy ? 'Creating…' : 'Create database'}</button>
 				<a class="button" href="/databases">Cancel</a>
@@ -172,7 +164,6 @@
 	</Card>
 </div>
 
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	.formgrid {

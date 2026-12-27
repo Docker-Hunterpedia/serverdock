@@ -300,12 +300,10 @@ test.describe('Servers', () => {
 		await mockAction(page, 'servers.get', detail({ state: 'revoked', status: 'revoked', connected: false, apps: [] }));
 		let calls = 0;
 		await page.route('**/api/v1/actions/servers.remove', (r) => {
-			// The first call has no fresh code.
-			if (++calls === 1) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'fresh two-factor confirmation required' } }) });
+			calls++;
 			expect(r.request().headers()['sd-confirm']).toBe('web-2');
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'recorded', data: { name: 'web-2', lost_tunnels: ['sd-old (cf-1)'] } }) });
 		});
-		await page.route('**/api/v1/auth/reauth', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: {} }) }));
 		await page.reload();
 		const open = page.getByRole('button', { name: 'Remove web-2' });
 		await open.click();
@@ -319,11 +317,9 @@ test.describe('Servers', () => {
 		await open.click();
 		await dialog.getByLabel('Type web-2 to confirm').fill('web-2');
 		await dialog.getByRole('button', { name: 'Remove web-2' }).click();
-		const code = page.getByRole('dialog').filter({ has: page.getByLabel(/code/i) });
-		await code.getByLabel(/code/i).fill('123456');
-		await code.getByRole('button', { name: 'Remove web-2' }).click();
 		await expect(page.getByRole('heading', { level: 1, name: 'web-2 was removed' })).toBeVisible();
 		await expect(page.getByText('sd-old (cf-1)')).toBeVisible();
+		await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 		await expect(page.getByText('They may still exist at Cloudflare')).toBeVisible();
 		await expectNoAxeViolations(page);
 	});

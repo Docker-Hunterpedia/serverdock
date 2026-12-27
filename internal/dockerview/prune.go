@@ -18,7 +18,7 @@ import (
 
 // docker.prune (plan 0022 D8, D9, ADR 0025): the one path that can remove a Docker object
 // ServerDock did not create. A human admin reviewed a preview, ticked items, typed a
-// confirmation and gave a fresh two-factor code. It is destructive risk with NO System
+// confirmation in a session signed in with two-factor. It is destructive risk with NO System
 // reason (the system actor is denied), every token, MCP and webhook is denied by the
 // registry, and the agent re-checks every item before it touches Docker.
 
@@ -555,7 +555,7 @@ func (v *View) logf(msg string, args ...any) {
 // RegisterPrune registers docker.prune.
 func RegisterPrune(r *actions.Registry, v *View) {
 	actions.Register(r, actions.Def[PruneIn, PruneOut]{
-		Name: "docker.prune", Summary: "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin with fresh two-factor confirmation and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes', each followed by ' on <server>' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
+		Name: "docker.prune", Summary: "Remove Docker objects ServerDock did not create, from a docker.prune_preview: stopped containers, unused images, unused volumes (at most 20, data is deleted for good), unused networks, or Docker's build cache. Each item is re-checked by the agent against the preview's fingerprint and removed only if it is still unused and still not ServerDock's; nothing is forced and a container's anonymous volumes are kept. One removal runs at a time (409 otherwise). Needs a signed-in admin and Confirm equal to 'prune <N> <kind>', 'prune build cache', the volume's name (one volume) or 'delete <N> volumes', each followed by ' on <server>' for an enrolled server; API tokens, MCP and webhooks are always denied, and it never runs unattended.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin,
 		Target: pruneTarget,
 		AuditExtra: func(in PruneIn) map[string]any {

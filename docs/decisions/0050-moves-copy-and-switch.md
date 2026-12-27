@@ -1,5 +1,7 @@
 # 0050 — A move is a copy with a switch
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** a move is confirmed in the signed-in session, with no fresh code.
+
 ## Context
 
 Plan 0046 moves an app between servers. Until then the hub never forwarded data between two agents, and a project's server was fixed.

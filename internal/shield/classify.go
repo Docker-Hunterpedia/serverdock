@@ -9,7 +9,7 @@ import (
 
 // The one weakening check (plan 0018 E1 to E5, ADR 0022). Classify compares the stored
 // state of ShieldDock's settings with a proposed one and says whether the change
-// weakens protection. The step-up gate, the audit row and the alert all read this one
+// weakens protection. The two-factor gate, the audit row and the alert all read this one
 // result; no other code decides it.
 //
 // Classify is a pure function. Its caller must read the stored state inside the same

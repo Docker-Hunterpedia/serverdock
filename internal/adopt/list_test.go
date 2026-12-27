@@ -66,7 +66,7 @@ func TestAdoptList(t *testing.T) {
 	if out, _ := call(g, read, `{"project":"other"}`); len(out.Adoptions) != 0 {
 		t.Errorf("another project: %+v", out)
 	}
-	member := actions.UserActor("2", actions.RoleMember, actions.ScopeAdmin, fresh().MFAFreshUntil())
+	member := actions.UserActor("2", actions.RoleMember, actions.ScopeAdmin, fresh().TwoFactorUntil())
 	if _, err := g.reg.Invoke(context.Background(), member, "adopt.list", []byte(`{}`), actions.Options{}); err == nil {
 		t.Error("a member saw the adoptions")
 	}

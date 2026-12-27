@@ -1,5 +1,7 @@
 # 0043 — App shapes: several containers per deploy, files without a container, ports beside the proxy
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** opening database access needs a signed-in administrator, not a fresh code.
+
 **Status:** accepted. **Date:** 2026-12-25. Plan: [0043](../plans/0043-app-shapes.md). It extends [ADR 0035](0035-task-containers-and-site-rules.md).
 
 **Context.** A service was one container that answers HTTP. Real apps also need a worker beside the website, more than one copy, a site that is only files, a port that is not HTTP, and a database that a person can reach from their own computer. Each could have been a new kind of object with rules of its own.

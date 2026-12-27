@@ -11,15 +11,14 @@
 	import { getService } from '../../../../../../../lib/services';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
-	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
-	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
+	import { ApiError, changedSince, runAction, signedOutReason } from '../../../../../../../lib/api';
 	import { DeployWatch } from '../../../../../../../lib/deploywatch.svelte';
 	import { fromWords, loweredLines, notUsedLines } from '../../../../../../../lib/configfile';
 	import { takeCreated, type Created } from '../../../../../../../lib/flow.svelte';
@@ -106,12 +105,6 @@
 		return () => document.removeEventListener('visibilitychange', onVisibility);
 	});
 	onDestroy(() => watch.destroy());
-	let stepUp: StepUpDialog | undefined = $state();
-	// A rollback asks for a fresh code while the database is open from outside.
-	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(`to roll back ${ref}`, 'Roll back'));
-		return () => setStepUpHandler(undefined);
-	});
 	beforeNavigate(() => dialog?.close());
 
 	const d = $derived(watch.data?.deploy);
@@ -156,7 +149,6 @@
 	}
 
 	async function fail(e: unknown) {
-		if (e instanceof Cancelled) return void (await watch.announce('Cancelled. Nothing was queued.'));
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) {
 			await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
@@ -239,7 +231,7 @@
 		if (forRef !== ref) return;
 		const ok = await dialog?.ask(spec);
 		if (!ok || forRef !== ref) return;
-		await queue('Rollback request sent, waiting for the answer…', () => withStepUp(() => runAction<QueuedDeploy>('services.rollback', { service: forRef, to: cur.number })), forRef);
+		await queue('Rollback request sent, waiting for the answer…', () => runAction<QueuedDeploy>('services.rollback', { service: forRef, to: cur.number }), forRef);
 	}
 
 	/** Queues the work, then opens the new deploy's page: it is queued, not done. */
@@ -526,7 +518,6 @@
 	<div class="actions"><a class="button" href={servicePath({ project, name })}>Back to {ref}</a> <a class="button" href="/services">Back to Services</a></div>
 {/if}
 
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	/* The list of keys takes the card's whole width: beside its label it is a narrow column on a phone. */

@@ -1,6 +1,5 @@
 // Storage rows and resource limits in the SPA (plan 0005 step 14): the shapes the browser checks before
-// it asks for a fresh code (the server stays the authority, internal/policy/mounts.go), and what each
-// row says about what is saved.
+// it sends (the server stays the authority, internal/policy/mounts.go), and what each row says about what is saved.
 import type { Mount } from './services';
 import type { IconName, Mark } from './mark';
 

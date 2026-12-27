@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -58,7 +59,7 @@ func TestHousekeepingJobBacksUpAndChecksForUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The passphrase action keeps the public key and the sealed MAC key (M1).
-	if _, err := a.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)), "state.set_passphrase", json.RawMessage(`{"passphrase":`+strconv.Quote(testPass)+`,"accept_weak":true}`), actions.Options{}); err != nil {
+	if _, err := a.reg.Invoke(context.Background(), actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)).WithCode(time.Now().Add(time.Minute)), "state.set_passphrase", json.RawMessage(`{"passphrase":`+strconv.Quote(testPass)+`,"accept_weak":true}`), actions.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	var sealedMAC string
@@ -145,14 +146,15 @@ func TestAttentionItems(t *testing.T) {
 	}
 }
 
-// state.set_passphrase: a weak passphrase is not set unless accepted; tokens and stale
-// sessions are refused (Sensitive, session only).
+// state.set_passphrase: a weak passphrase is not set unless accepted; tokens, stale sessions and
+// sessions without a recent code are refused (ADR 0052).
 func TestSetPassphraseRules(t *testing.T) {
 	f := newRelFixture(t, suNew, newBinary, nil)
 	withVersion(t, suOld)
 	a, stop := startServer(t, suConfig(t, installedData(t), f, selfCheckOK(suNew)))
 	defer stop()
-	fresh := actions.UserSessionActor("1", "sess", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Minute))
+	signedIn := actions.UserSessionActor("1", "sess", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
+	fresh := signedIn.WithCode(time.Now().Add(time.Minute))
 	inv := func(actor actions.Actor, raw string) (housekeeping.SetPassphraseOut, error) {
 		res, err := a.reg.Invoke(context.Background(), actor, "state.set_passphrase", json.RawMessage(raw), actions.Options{})
 		if err != nil {
@@ -175,7 +177,13 @@ func TestSetPassphraseRules(t *testing.T) {
 	}
 	stale := actions.UserSessionActor("1", "sess", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
 	if _, err := inv(stale, `{"passphrase":"plum Kettle 7 river-orbit"}`); err == nil {
-		t.Error("a session without fresh 2FA set the passphrase")
+		t.Error("a session whose sign-in no longer counts set the passphrase")
+	}
+	for name, who := range map[string]actions.Actor{"no recent code": signedIn, "an old code": signedIn.WithCode(time.Now().Add(-time.Minute))} {
+		var de *actions.DeniedError
+		if _, err := inv(who, `{"passphrase":"plum Kettle 7 river-orbit"}`); !errors.As(err, &de) || de.Code != "mfa_required" {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 	if _, err := a.reg.Invoke(context.Background(), stale, "system.update", json.RawMessage(`{}`), actions.Options{}); err == nil {
 		t.Error("a session without fresh 2FA started an update")

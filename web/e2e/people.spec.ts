@@ -370,11 +370,9 @@ test('While the link is being made the dialog stays, and the name typed is the n
 	await dialog.getByRole('button', { name: 'Cancel' }).click({ force: true });
 	await expect(dialog).toBeVisible();
 	release();
-	const code = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await code.getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await code.getByRole('button', { name: 'Create link', exact: true }).click();
 	await expect(page.getByRole('dialog', { name: 'Invitation for carol' })).toBeVisible();
-	expect(names).toEqual(['carol', 'carol']);
+	expect(names).toEqual(['carol']);
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 });
 
 test('An invitation the server never answers ends by itself, and the dialog can be closed', async ({ page, server, admin }) => {

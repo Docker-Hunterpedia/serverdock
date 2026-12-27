@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 	"testing"
 
@@ -46,13 +47,48 @@ func TestDevicesOfALeftNameGo(t *testing.T) {
 		t.Fatal(got)
 	}
 	// A --panel-host that is gone at the next start: the same rule.
-	if _, err := endSessionsForDroppedHosts(context.Background(), st, []string{"new.example.com"}); err != nil {
+	if _, err := endSessionsForDroppedHosts(context.Background(), st, []string{"new.example.com"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := endSessionsForDroppedHosts(context.Background(), st, nil); err != nil {
+	if _, err := endSessionsForDroppedHosts(context.Background(), st, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.Join(left(), " "); got != "https://old.example.com.au https://192.0.2.1" {
 		t.Fatal(got)
+	}
+}
+
+type cancelRecorder struct {
+	ids []string
+	ran int
+}
+
+func (c *cancelRecorder) CancelSessionJobsTx(_ context.Context, _ *sql.Tx, ids []string, _ string) (func(), error) {
+	c.ids = append(c.ids, ids...)
+	return func() { c.ran++ }, nil
+}
+
+// ADR 0052: the sessions a panel name change ends take their queued jobs with them.
+func TestEndedPanelSessionsCancelTheirJobs(t *testing.T) {
+	st := storetest.Open(t)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := st.W.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO users(id, username, scope, created_at) VALUES (1, 'ada', 'admin', 0)`)
+	for _, id := range []string{"kept", "gone1", "gone2"} {
+		exec(`INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, reauth_failures, ip_key, user_agent, notice_json)
+			VALUES (randomblob(32), ?, 1, 0, 0, 0, 0, 0, 0, '', '', '{}')`, id)
+	}
+	exec(`INSERT INTO meta(key, value) VALUES (?, 'kept')`, metaPanelLeft)
+	jc := &cancelRecorder{}
+	if _, ended, err := endLateSessions(context.Background(), st, jc); err != nil || !ended {
+		t.Fatal(ended, err)
+	}
+	slices.Sort(jc.ids)
+	if !slices.Equal(jc.ids, []string{"gone1", "gone2"}) || jc.ran != 1 {
+		t.Fatalf("cancelled %v, ran %d", jc.ids, jc.ran)
 	}
 }

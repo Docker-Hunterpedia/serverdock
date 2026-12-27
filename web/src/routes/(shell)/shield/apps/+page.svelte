@@ -80,7 +80,7 @@
 		if (sizeError) return shell!.alert(sizeError, [{ id: 'log-mb', text: 'Size on each server' }]);
 		busy = true;
 		try {
-			const out = await guardChange<{ notice?: string }>('guard.settings_set', { version: overview!.rules_version, log_mb: Number(logMB), member_addresses: members }, 'to change who sees visitor addresses', 'Save');
+			const out = await guardChange<{ notice?: string }>('guard.settings_set', { version: overview!.rules_version, log_mb: Number(logMB), member_addresses: members });
 			await saved(`Saved the request log settings.${out.notice ? ` ${out.notice}` : ''}`);
 			await focusStatus();
 		} catch (err) {

@@ -108,7 +108,7 @@ func (refresher) RefreshJobActor(_ context.Context, a actions.Actor, _ time.Time
 	case actions.KindToken:
 		return actions.TokenActor(a.ID(), actions.RoleAdmin, a.Scope()), nil
 	case actions.KindUser:
-		return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, a.Scope(), a.MFAFreshUntil()).WithHostKind(a.HostKind()), nil
+		return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, a.Scope(), a.TwoFactorUntil()).WithHostKind(a.HostKind()), nil
 	}
 	return a, nil
 }

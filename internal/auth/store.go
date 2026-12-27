@@ -95,6 +95,7 @@ type Store struct {
 	passkeyChallenges challenges
 
 	onRevoked func(Revoked) // plan 0047
+	jobs      JobCanceller  // ADR 0052; see CancelsJobs
 
 	// Test hooks.
 	write     func(ctx context.Context, fn func(*sql.Tx) error) error // default st.WriteTx

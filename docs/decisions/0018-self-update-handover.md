@@ -1,5 +1,7 @@
 # 0018 — Self-update handover: restart into a trial with automatic rollback
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** starting an update needs the signed-in session, not a fresh code.
+
 **Status:** Proposed (plan 0010, M7b; closes A3 of plan 0002 with option b, restart). Implemented in this change (the Phase 1 integration); `security` and `systems` review pending. · **Date:** 2026-12-10
 
 **Context.** From M7b an install updates itself instead of being reinstalled. The control plane holds a data-directory flock, is the single SQLite writer and runs the embedded Caddy in process, so two versions cannot run side by side (no `SO_REUSEPORT` overlap). The binary lives in `DATA/bin/`, writable by the service (ADR 0016), and the unit is `Type=notify` with `Restart=always`, `RestartPreventExitStatus=78` and `TimeoutStartSec` (plan 0009). Root must keep trusting the binary after a swap: the root wrapper accepts only a binary that matches a manifest signed by a key in `/etc/serverdock/keys/` (ADR 0017).

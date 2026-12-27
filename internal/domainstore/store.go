@@ -149,7 +149,7 @@ type AddIn struct {
 	Source     string // SourceACME (default) or SourceUpload
 	TestCerts  bool   // only with SourceACME
 	PanelHosts []string
-	// Gated says the caller ran the fresh two-factor check, as RemoveTx's does. Without it a
+	// Gated says the caller ran the two-factor gate, as RemoveTx's does. Without it a
 	// wildcard, and a name that another server's DNS check covers, is refused (ErrNameNeedsGate).
 	Gated bool
 	// DNSZone, when set, is the stored Cloudflare zone the certificate is proved in by DNS-01
@@ -285,8 +285,8 @@ func (s *Store) checkCaps(ctx context.Context, tx *sql.Tx, serviceID int64) erro
 	return nil
 }
 
-// ErrNameNeedsGate is a name that only a caller who ran the fresh two-factor check may add.
-var ErrNameNeedsGate = errors.New("domainstore: this name needs the fresh two-factor check")
+// ErrNameNeedsGate is a name that only a caller who ran the two-factor gate may add.
+var ErrNameNeedsGate = errors.New("domainstore: this name needs the two-factor gate")
 
 // ErrNoZone refuses an automatic certificate for a wildcard with no usable Cloudflare zone.
 var ErrNoZone = errors.New("a wildcard needs a stored Cloudflare zone for its name (Settings > DNS), or an uploaded certificate")
@@ -346,7 +346,7 @@ func (s *Store) list(ctx context.Context, q string, args ...any) ([]Domain, erro
 
 // Remove deletes the domain row and, by cascade, its stored certificate. It never
 // touches acme_restart_log: the restart budget is keyed by name (D10a). The check
-// that an uploaded certificate needs fresh two-factor sign-in is the action's (step 7).
+// that an uploaded certificate needs a signed-in session is the action's (step 7).
 func (s *Store) Remove(ctx context.Context, name string) error {
 	key, err := dbName(name)
 	if err != nil {

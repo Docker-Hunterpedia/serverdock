@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expectDialogStart, countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, test } from './fixtures';
+import { expectDialogStart, countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, signIn, test } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockServiceDetail, seedHistory, serviceFixture } from './seed';
 
 // Plan 0019 batch 3: the Versions kept setting, the service page's Kept versions card and its delete flows, the Deploys
@@ -50,7 +50,7 @@ const row = (page: Page, image: string) => page.locator(`[data-row="${image}"]:v
 const card = (page: Page) => page.getByTestId('kept-versions');
 
 test.describe('Versions kept', () => {
-	test('the Settings field saves keep_versions; lowering asks for a fresh code and is read back', async ({ page, server, admin }) => {
+	test('the Settings field saves keep_versions; lowering does not ask for a code when the last one is old, and is read back', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		expireStepUp(server);
@@ -64,18 +64,15 @@ test.describe('Versions kept', () => {
 		await expect(field).toHaveAttribute('aria-invalid', 'true');
 		await field.fill('3');
 		await page.getByRole('button', { name: 'Save settings' }).click();
-		const step = dialog(page, 'Confirm it is you');
-		await expect(step).toBeVisible();
-		await expect(step).toContainText('to lower the versions kept of shop/api');
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Confirm' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Saved' }).first()).toBeVisible();
 		expect(server.query<{ keep_versions: number }>(`SELECT keep_versions FROM services WHERE name = 'api'`)[0].keep_versions).toBe(3);
+		await expect(field).toHaveValue('3');
+		await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 		await expect(field).toHaveValue('3');
 		await expectNoAxeViolations(page, 'settings, versions kept saved');
 	});
 
-	test('a refusal from the server (a write token lowering it) shows its message; raising sends no step-up', async ({ page, server, admin }) => {
+	test('a refusal from the server (a write token lowering it) shows its message; no code dialog opens', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		const bodies: Record<string, unknown>[] = [];
@@ -176,7 +173,7 @@ test.describe('Kept versions card', () => {
 		expect(sent).toEqual([{ service: 'shop/api', all_but_live: true, image_ids: [V12.image_id, V10.image_id, V7.image_id, V5.image_id] }]);
 	});
 
-	test('Delete one: the dialog names the version, a git-built one warns, step-up is asked, confirm is the reference, the result is said after the answer and the card reloads', async ({ page, server, admin }) => {
+	test('Delete one: the dialog names the version, a git-built one warns, no code is asked, confirm is the reference, the result is said after the answer and the card reloads', async ({ page, server, admin }) => {
 		let reads = 0;
 		await page.route('**/api/v1/actions/services.versions', (r) => r.fulfill(json({ data: reads++ === 0 ? ALL : versions([V14, V12, V9, V7, V5]) })));
 		const calls: { confirm: string | undefined; body: Record<string, unknown> }[] = [];
@@ -184,11 +181,9 @@ test.describe('Kept versions card', () => {
 		const gate = new Promise<void>((resolve) => (release = resolve));
 		await page.route('**/api/v1/actions/services.remove_versions', async (r) => {
 			calls.push({ confirm: r.request().headers()['sd-confirm'], body: r.request().postDataJSON() });
-			if (calls.length === 1) return r.fulfill(refusal(403, 'mfa_required', 'A fresh code is needed.'));
 			await gate;
 			return r.fulfill(json({ audit: 'audited', data: { service: 'shop/api', freed_bytes: 296 * MiB, summary: '1 version removed (up to 296 MiB).', versions: [{ image_id: V10.image_id, deploys: [10], outcome: 'removed', size: 296 * MiB }] } }));
 		});
-		await page.route('**/api/v1/auth/reauth', (r) => r.fulfill(json({})));
 		await signIn(page, server, admin);
 		await openService(page, server.baseURL);
 		const opener = row(page, V10.image_id).getByRole('button', { name: 'Delete version #10' });
@@ -200,11 +195,7 @@ test.describe('Kept versions card', () => {
 		await expect(d).toContainText('Recorded in the audit log.');
 		await expectNoAxeViolations(page, 'delete one version, dialog');
 		await d.getByRole('button', { name: 'Delete version #10' }).click();
-		const step = dialog(page, 'Confirm it is you');
-		await expect(step).toBeVisible();
-		await expectNoAxeViolations(page, 'delete one version, step-up');
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Delete' }).click();
+		await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 		// Not done yet: the request waits. The page says it was sent, never that it worked.
 		await expect(page.getByRole('status').filter({ hasText: 'Delete request sent, waiting for the answer…' })).toBeVisible();
 		await expect(page.getByText(/Done:/)).toHaveCount(0);
@@ -212,8 +203,8 @@ test.describe('Kept versions card', () => {
 		release();
 		await expect(page.getByRole('status').filter({ hasText: 'Done: 1 version removed (up to 296 MiB).' })).toBeVisible();
 		await expect(row(page, V10.image_id)).toHaveCount(0);
-		expect(calls.map((c) => c.confirm)).toEqual(['shop/api', 'shop/api']);
-		expect(calls[1].body).toEqual({ service: 'shop/api', image_ids: [V10.image_id] });
+		expect(calls.map((c) => c.confirm)).toEqual(['shop/api']);
+		expect(calls[0].body).toEqual({ service: 'shop/api', image_ids: [V10.image_id] });
 		await expect(card(page).getByRole('button', { name: 'Refresh kept versions' })).toBeFocused();
 		await expectNoAxeViolations(page, 'delete one version, done');
 	});
@@ -265,10 +256,8 @@ test.describe('Kept versions card', () => {
 		const calls: { confirm: string | undefined; body: Record<string, unknown> }[] = [];
 		await page.route('**/api/v1/actions/services.remove_versions', (r) => {
 			calls.push({ confirm: r.request().headers()['sd-confirm'], body: r.request().postDataJSON() });
-			if (calls.length === 1) return r.fulfill(refusal(403, 'mfa_required', 'A fresh code is needed.'));
 			return r.fulfill(json({ audit: 'audited', data: { service: 'shop/api', freed_bytes: 600 * MiB, summary: '3 versions removed (up to 600 MiB); 1 kept: Docker refused it.', versions: [] } }));
 		});
-		await page.route('**/api/v1/auth/reauth', (r) => r.fulfill(json({})));
 		await signIn(page, server, admin);
 		await openService(page, server.baseURL);
 		await card(page).getByRole('button', { name: /^Delete all but live/ }).click();
@@ -286,12 +275,9 @@ test.describe('Kept versions card', () => {
 		await expectNoAxeViolations(page, 'delete all but live, wrong reference');
 		await field.fill('shop/api');
 		await d.getByRole('button', { name: 'Delete 4 versions' }).click();
-		const step = dialog(page, 'Confirm it is you');
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Delete' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Done: 3 versions removed (up to 600 MiB); 1 kept: Docker refused it.' })).toBeVisible();
-		expect(calls.map((c) => c.confirm)).toEqual(['shop/api', 'shop/api']);
-		expect(calls[1].body).toEqual({ service: 'shop/api', all_but_live: true, image_ids: [V12.image_id, V10.image_id, V7.image_id, V5.image_id] });
+		expect(calls.map((c) => c.confirm)).toEqual(['shop/api']);
+		expect(calls[0].body).toEqual({ service: 'shop/api', all_but_live: true, image_ids: [V12.image_id, V10.image_id, V7.image_id, V5.image_id] });
 		await expect(card(page).getByTestId('kv-summary')).toContainText('3 on this server');
 	});
 

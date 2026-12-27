@@ -5,7 +5,7 @@
 	import { visible } from '../../../../../../../lib/labels';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { ApiError, UNREACHABLE, giveUpAfter, runAction, setStepUpHandler, signedOutReason, type ActionInput } from '../../../../../../../lib/api';
+	import { ApiError, UNREACHABLE, giveUpAfter, runAction, signedOutReason, type ActionInput } from '../../../../../../../lib/api';
 	import { goto } from '$app/navigation';
 	import type { components } from '../../../../../../../lib/api-types';
 	import Card from '../../../../../../../lib/Card.svelte';
@@ -15,7 +15,6 @@
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import GuardRules from '../../../../../../../lib/GuardRules.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
-	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import { neutralName, consoleOff, OFF_SENTENCE, DECISIONS, FIELD_LABELS, focusStatus, reasonWord, takeViewedAddress, type Form } from '../../../../../../../lib/guard';
 	import { GuardForm } from '../../../../../../../lib/guardform.svelte';
 	import { can, isAdmin } from '../../../../../../../lib/me.svelte';
@@ -49,7 +48,6 @@
 	let tracing = $state(false);
 	let detail: Dialog | undefined = $state();
 	let rules: GuardRules | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	g.askSwitchOn = () => Promise.resolve( confirmDialog?.ask({ title: 'Switch the protection on again?', lines: [OFF_SENTENCE, 'Saving switches it on again, with all its settings and rules.'], confirm: 'Save and switch on' }));
 
@@ -68,7 +66,6 @@
 		});
 	});
 	onMount(() => {
-		setStepUpHandler((why, verb) => stepUp!.ask(why, verb));
 		ctx.extraRefresh = () => {
 			g.changes = [];
 			void g.load();
@@ -79,7 +76,6 @@
 	onDestroy(() => {
 		ctrl?.abort();
 		g.abort();
-		setStepUpHandler(undefined);
 		ctx.extraRefresh = undefined;
 	});
 
@@ -179,7 +175,6 @@
 	const status = (l: Line) => (l.aborted ? `${l.status || ''} aborted`.trim() : String(l.status));
 </script>
 
-<StepUpDialog bind:this={stepUp} />
 <ConfirmDialog bind:this={confirmDialog} />
 
 {#snippet q(k: 'status' | 'method' | 'address' | 'id' | 'path' | 'ray' | 'query', label: string, hint: string)}

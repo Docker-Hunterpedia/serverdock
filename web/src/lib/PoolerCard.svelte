@@ -2,7 +2,7 @@
 	// The connection pooler of a Postgres database (plan 0042, E). What runs is asked, never assumed: each read asks the database,
 	// so it is read when the page loads, on Refresh and after a change, never on a timer.
 	import { onDestroy, onMount } from 'svelte';
-	import { ApiError, Cancelled, giveUpAfter, runAction, unknownOutcome, withStepUp, type ActionInput } from './api';
+	import { ApiError, giveUpAfter, runAction, unknownOutcome, type ActionInput } from './api';
 	import type { components } from './api-types';
 	import Card from './Card.svelte';
 	import Field from './Field.svelte';
@@ -18,10 +18,8 @@
 		/** A status line of the page; '' clears it. */
 		onstatus: (s: string) => void;
 		onalert: (s: string, links?: { id: string; text: string }[]) => Promise<void>;
-		/** Words for the authenticator dialog. */
-		onstep: (why: string, verb: string) => void;
 	};
-	let { database, onstatus, onalert, onstep }: Props = $props();
+	let { database, onstatus, onalert }: Props = $props();
 
 	let info: Pooler | undefined = $state();
 	/** What the pooler's container does now; undefined: not known. */
@@ -80,20 +78,18 @@
 	};
 	const names = (list: string[]) => list.join(', ');
 
-	async function change(why: string, verb: string, run: () => Promise<string>) {
+	async function change(run: () => Promise<string>) {
 		if (busy) return onstatus('Another pooler action is running. Try again when it ends.');
 		busy = true;
-		onstep(why, verb);
 		onstatus('Sending…');
 		try {
-			const done = await withStepUp(run);
+			const done = await run();
 			busy = false;
 			const read = await load();
 			onstatus(read ? done : `${done} The pooler could not be read again: choose Refresh.`);
 			await focusStatus();
 		} catch (e) {
 			// busy stays until the end: the reload must not put the saved settings over what was typed
-			if (e instanceof Cancelled) return onstatus('Cancelled. Nothing was changed.');
 			if (!(e instanceof ApiError)) throw e;
 			await load();
 			await onalert(e.code === 'network' ? unknownOutcome('choose Refresh and look at the pooler before trying again') : e.message);
@@ -115,8 +111,7 @@
 		];
 		if (links.length) return onalert('The pooler was not changed. Check the fields marked below.', links);
 		const input: ActionInput<'databases.pooler_set'> = { service: database, mode, max_clients: Number(clients), pool_size: Number(size) };
-		const add = !info?.present;
-		await change(add ? `to add a pooler to ${database}` : `to update the pooler of ${database}`, add ? 'Add pooler' : 'Update pooler', async () => {
+		await change(async () => {
 			const out = await runAction<components['schemas']['DatabasesPoolerSetOutput']>('databases.pooler_set', input, giveUpAfter(120_000));
 			return `${out.notice} (job ${out.job}) Choose Refresh to see whether it runs.`;
 		});
@@ -133,7 +128,7 @@
 					: apps.length
 					? `These services hold the pooled address and lose their database connection: ${names(apps)}. Change their variables to the direct address.`
 					: 'No service of this project holds the pooled address. An app that has it written elsewhere still loses its connection.',
-				'The database and its data are not touched. Your next step is a fresh authenticator code.'
+				'The database and its data are not touched.'
 			],
 			label: `Type ${database} to confirm`,
 			value: '',
@@ -143,7 +138,7 @@
 			danger: true
 		});
 		if (!r?.ok) return onstatus('Cancelled. Nothing was removed.');
-		await change(`to remove the pooler of ${database}`, 'Remove pooler', async () => {
+		await change(async () => {
 			const out = await runAction<components['schemas']['DatabasesPoolerRemoveOutput'] & { pooled_holders?: string[] }>('databases.pooler_remove', { service: database }, giveUpAfter(60_000), database);
 			const left = out.pooled_holders?.length ? ` These services still hold its address: ${names(out.pooled_holders)}.` : '';
 			return `The pooler’s removal is queued (job ${out.job}). Choose Refresh to see whether it is gone.${left}`;
@@ -187,7 +182,7 @@
 				</div>
 				<Field id="pl-clients" label="Client connections" bind:value={clients} error={errors.clients} inputmode="numeric" hint="10 to 2000 connections from apps." autocomplete="off" />
 				<Field id="pl-size" label="Connections to Postgres" bind:value={size} error={errors.size} inputmode="numeric" hint="1 to 50, at most a third of the database’s max_connections." autocomplete="off" />
-				<p class="hint">It signs in to the database with the current password first, then deploys the pooler. Your next step is a fresh authenticator code.</p>
+				<p class="hint">It signs in to the database with the current password first, then deploys the pooler.</p>
 				<div class="actions">
 					<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{info.present ? 'Update pooler' : 'Add pooler'}</button>
 					{#if info.present}<button type="button" onclick={remove} aria-disabled={busy ? 'true' : undefined}>Remove pooler</button>{/if}

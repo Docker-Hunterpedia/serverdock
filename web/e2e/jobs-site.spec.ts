@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, signIn, target, test } from './fixtures';
 import { deployFixture, mockAction, mockServiceDetail, seedService, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
@@ -132,7 +132,7 @@ test('Run a command once: a refused form, the running one with Stop, its end and
 	await sound(page, "a command's output");
 });
 
-test('An app that uses a folder of the server asks for a fresh code before it takes a command', async ({ page, server, admin }) => {
+test('An app that uses a folder of the server takes a command without asking for a code, although the last one is old', async ({ page, server, admin }) => {
 	const id = seed(server);
 	server.sql(`INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')`, id);
 	await signIn(page, server, admin);
@@ -144,24 +144,9 @@ test('An app that uses a folder of the server asks for a fresh code before it ta
 	await form.getByRole('textbox', { name: 'Command' }).fill('ls /data');
 	await form.getByRole('button', { name: 'Add job' }).click();
 	const step = dialog(page, 'Confirm it is you');
-	await expect(step).toContainText('an app that uses folders of the server');
-	await sound(page, 'the code for a command');
-	await step.getByRole('button', { name: 'Cancel' }).click();
-	await expect(form.getByRole('textbox', { name: 'Command' })).toHaveValue('ls /data'); // nothing typed is lost
-	expect(server.query('SELECT name FROM cron_jobs')).toEqual([]);
-	await form.getByRole('button', { name: 'Add job' }).click();
-	await step.getByRole('textbox').fill(nextCode(admin));
-	const go = step.getByRole('button', { name: 'Confirm' });
-	if (await go.isVisible()) await go.click();
 	await expect(status(page)).toHaveText('nightly is saved.');
+	await expect(step).toHaveCount(0);
 	expect(server.query('SELECT name FROM cron_jobs')).toEqual([{ name: 'nightly' }]);
-	// Without Docker this server refuses a run before it looks at the code, so its answer is made here.
-	await page.route('**/api/v1/actions/services.run_command', (r) => r.fulfill({ status: 403, contentType: 'application/json', body: '{"error":{"code":"mfa_required","message":"x"}}' }));
-	await page.getByRole('textbox', { name: 'Command to run' }).fill('ls /data');
-	await page.getByRole('button', { name: 'Run command' }).click();
-	await expect(step).toBeVisible();
-	await step.getByRole('button', { name: 'Cancel' }).click();
-	await expect(status(page)).toHaveText('Cancelled. Nothing was changed.');
 });
 
 test('.env import: a preview first, then the list, and only Save variables saves', async ({ page, server, admin }) => {
@@ -263,14 +248,7 @@ test('a rollback past a release step warns that the database keeps its newer sch
 	const old = deployFixture({ number: 1, was_live: true, rollback: 'ready', schema_ahead: 2 });
 	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', active_deploy: 3 }), [deployFixture({ number: 3, active: true, was_live: true }), old]);
 	await mockAction(page, 'deploys.get', { service: 'shop/api', deploy: { ...old, strategy: 'blue_green' }, stages: [] });
-	// While the database is open from outside, a rollback asks for a fresh code.
-	let code = true;
-	await page.route('**/api/v1/actions/services.rollback', (route) => {
-		const ask = code;
-		code = false;
-		const body = ask ? { error: { code: 'mfa_required', message: 'fresh two-factor confirmation required' } } : { audit: 'recorded', data: { service: 'shop/api', deploy: 4, status: 'queued', warning: '2 releases after #1 ran a command that may have changed the database.' } };
-		return route.fulfill({ status: ask ? 403 : 200, contentType: 'application/json', body: JSON.stringify(body) });
-	});
+	await mockAction(page, 'services.rollback', { service: 'shop/api', deploy: 4, status: 'queued', warning: '2 releases after #1 ran a command that may have changed the database.' });
 	await signIn(page, server, admin);
 	expireStepUp(server);
 	await page.goto(`${server.baseURL}/services/shop/api/deploys`);
@@ -280,9 +258,6 @@ test('a rollback past a release step warns that the database keeps its newer sch
 	await expect(ask.getByRole('heading')).toBeInViewport();
 	await sound(page, 'the roll back dialog with a schema warning');
 	await ask.getByRole('button', { name: 'Roll back to #1' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(step).toContainText('to roll back shop/api');
-	await step.getByRole('textbox').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Roll back' }).click();
 	await expect(status(page)).toContainText('2 releases after #1 ran a command');
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 });

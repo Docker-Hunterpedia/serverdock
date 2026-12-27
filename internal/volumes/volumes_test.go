@@ -125,7 +125,7 @@ func (refresher) RefreshJobActor(_ context.Context, a actions.Actor, _ time.Time
 	if a.Kind() == actions.KindToken {
 		return actions.TokenActor(a.ID(), actions.RoleAdmin, a.Scope()), nil
 	}
-	return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, a.Scope(), a.MFAFreshUntil()), nil
+	return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleAdmin, a.Scope(), a.TwoFactorUntil()), nil
 }
 
 type rig struct {

@@ -1,5 +1,6 @@
 // Cloudflare DNS (plan 0041): the types of the dns.* actions and the words the pages use for them.
 import { Cancelled, ApiError, runAction } from './api';
+import { serverPath } from './servers';
 import type { components } from './api-types';
 
 export type Schemas = components['schemas'];
@@ -48,7 +49,15 @@ const RECORD_STATE: Record<string, string> = {
 };
 export const recordState = (s: string) => RECORD_STATE[s] ?? s;
 /** The findings of a DNS check that "Fix it" answers. */
-export const FIXABLE = ['dns_none', 'dns_elsewhere', 'dns_aaaa_elsewhere'];
+export const FIXABLE = ['dns_nxdomain', 'dns_none', 'dns_elsewhere', 'dns_aaaa_elsewhere'];
+
+/** Whether a public address was entered for the server (empty: this one). Without one no record can be made. */
+export function addressEntered(z: Zones, server: string): boolean {
+	const a = server ? z.server_addresses?.find((x) => x.server === server) : z.address;
+	return !!(a?.ipv4 || a?.ipv6);
+}
+/** Where that address is entered. */
+export const addressPlace = (server: string) => (server ? { href: serverPath(server), text: `Public address on the page of ${server}` } : { href: '/settings/dns', text: 'Settings › DNS' });
 
 /** What the confirmation of a removal says about a domain's records: which go and which stay. */
 export function removalLines(records: { type: string; name: string; content: string; state: string }[], keep = false): string[] {

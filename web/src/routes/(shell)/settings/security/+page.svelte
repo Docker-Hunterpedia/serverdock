@@ -76,7 +76,7 @@
 	<Card id="ov-signin" title="Sign-in">
 		<p class="who">Signed in as <strong>{me.username}</strong>, {isAdmin() ? 'an administrator' : 'a member'}.</p>
 		<ul class="plain" role="list">
-			<li>Two-factor: <strong>on</strong> (every sign-in needs a code). <a href="/settings/security/sign-in">Password and 2FA</a></li>
+			<li>Two-factor: <strong>on</strong>. A code is asked at sign-in, and again only to change how you sign in{isAdmin() ? ", who administers, the panel's address or the backup passphrase, or to open a shell on the server" : ''}. <a href="/settings/security/sign-in">Password and 2FA</a></li>
 			<li>Recovery codes: <strong>{view.info?.recovery_codes_left ?? 0}</strong> unused. <a href="/settings/security/sign-in#codes-heading">Make new codes</a></li>
 			<li><a href="/settings/security/passkeys">Passkeys</a></li>
 		</ul>

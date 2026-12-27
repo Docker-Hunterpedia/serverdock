@@ -12,7 +12,7 @@ serverdock-agent builder on --memory 4096 --cpus 2000 --cache 10240
 
 Memory and cache are in MB, `--cpus` in thousandths of a processor. Without flags it takes half of the machine's memory and processors and 5 GB of cache. These limits are its own; the limits under Settings > Builds count for the panel's server.
 
-Then choose it under **Settings > Builds** as the builder for its processor. Choosing a builder needs a signed-in administrator with a fresh two-factor code; an API token cannot do it. A server that is enrolled again under the same name is no longer the builder until you choose it again.
+Then choose it under **Settings > Builds** as the builder for its processor. Choosing a builder needs a signed-in administrator; an API token cannot do it. A server that is enrolled again under the same name is no longer the builder until you choose it again.
 
 **Trust it like the panel for everything built there.** Root on a builder can read the source, the git credential it is given (a stored one may cover more than one repository) and all variables of the apps built there, and it controls every image it builds. Its caches keep source code until `builder off`, also after the server was removed from the panel. See the [threat model](../security.md).
 
