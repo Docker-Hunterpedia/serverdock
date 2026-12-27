@@ -2,6 +2,8 @@ package auth
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -258,5 +260,51 @@ func TestSignInOverASessionIsTold(t *testing.T) {
 	login(first.SessionSecret)
 	if !slices.Equal(told, []Revoked{{Session: first.Session.PublicID}}) {
 		t.Errorf("told %+v, want the replaced session %s", told, first.Session.PublicID)
+	}
+}
+
+// ADR 0052: a session that ends with no action behind it takes its queued jobs with it: the
+// fifth wrong code and the session cap. A cancel that fails does not keep the session.
+func TestEndedSessionsCancelTheirJobs(t *testing.T) {
+	for _, failing := range []bool{false, true} {
+		e := newEnv(t)
+		e.userWithSeed(1)
+		var cancelled []string
+		ran := 0
+		e.s.CancelsJobs(jobCancellerFunc(func(_ context.Context, _ *sql.Tx, s []string, reason string) (func(), error) {
+			if reason != SessionRevokedJobReason {
+				t.Errorf("reason %q", reason)
+			}
+			if failing {
+				return nil, errors.New("no")
+			}
+			cancelled = append(cancelled, s...)
+			return func() { ran++ }, nil
+		}))
+		_, sess := e.newSession(1)
+		for range MaxReauthFailures {
+			_ = e.s.UseCode(ctx, sess.PublicID, "000000x")
+		}
+		if n := e.count(`SELECT count(*) FROM sessions`); n != 0 {
+			t.Fatalf("failing %v: %d sessions left", failing, n)
+		}
+		if !failing && (!slices.Equal(cancelled, []string{sess.PublicID}) || ran != 1) {
+			t.Errorf("fifth wrong code: cancelled %v, ran %d", cancelled, ran)
+		}
+		cancelled = nil
+		var oldest Session
+		for i := range MaxSessionsPerUser + 1 {
+			e.clk.Add(time.Second)
+			_, s := e.newSession(1)
+			if i == 0 {
+				oldest = s
+			}
+		}
+		if n := e.count(`SELECT count(*) FROM sessions`); n != MaxSessionsPerUser {
+			t.Fatalf("failing %v: %d sessions", failing, n)
+		}
+		if !failing && !slices.Equal(cancelled, []string{oldest.PublicID}) {
+			t.Errorf("the cap: cancelled %v, want %s", cancelled, oldest.PublicID)
+		}
 	}
 }

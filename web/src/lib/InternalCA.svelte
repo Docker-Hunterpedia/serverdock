@@ -8,8 +8,7 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Dialog from './Dialog.svelte';
 	import Field from './Field.svelte';
-	import { ApiError, Cancelled, runAction, withStepUp } from './api';
-	import { stepCtx } from './certs';
+	import { ApiError, runAction } from './api';
 	import { DEVICES_ONLY, REVOKE_BEFORE, REVOKE_BOLD, TRUST_WARNING, fingerprintPairs, headerBytes, longDate, longDateTime, parseZones, rootFile, validUntil, type CA, type CAConfirmed, type CAs } from './internalca';
 	import { loadErrorMessage, mutationMessage, notDone } from './services';
 
@@ -131,15 +130,12 @@
 		if (probs.length) return stop(`${of ? 'Not replaced' : 'No CA was made'}. Fix what is marked.`, probs);
 		busy = true;
 		status = 'Making the CA…';
-		stepCtx.why = of ? `to replace the internal CA ${of.name}` : `to make the internal CA ${name.trim()}`;
-		stepCtx.verb = of ? 'Replace the CA' : 'Make the CA';
 		try {
-			const out = await withStepUp(() => runAction<CA>(of ? 'internal_ca.replace' : 'internal_ca.create', { name: name.trim(), zones: list }));
+			const out = await runAction<CA>(of ? 'internal_ca.replace' : 'internal_ca.create', { name: name.trim(), zones: list });
 			form?.close();
 			await load();
 			await say(of ? `${out.name} was made and signs from now on. Install its root on the devices, then switch the names and remove the old root.` : `${out.name} was made. Install its root on the devices that use these names.`);
 		} catch (err) {
-			if (err instanceof Cancelled) return void (status = 'Cancelled. Nothing was changed.');
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) return signedOut(err);
 			await stop(notDone(of ? 'Not replaced: ' : 'No CA was made: ', err));
@@ -176,14 +172,11 @@
 		if (probs.length) return stop('Not removed.', probs);
 		busy = true;
 		status = `Removing ${ca.name}…`;
-		stepCtx.why = `to remove the root of ${ca.name}`;
-		stepCtx.verb = 'Remove the root';
 		try {
-			data = await withStepUp(() => runAction<CAs>('internal_ca.remove', { name: ca.name, fingerprint: ca.fingerprint, removed_everywhere: true }, undefined, headerBytes(ca.name)));
+			data = await runAction<CAs>('internal_ca.remove', { name: ca.name, fingerprint: ca.fingerprint, removed_everywhere: true }, undefined, headerBytes(ca.name));
 			removal?.close();
 			await say(`The root of ${ca.name} was removed from the list.`);
 		} catch (err) {
-			if (err instanceof Cancelled) return void (status = 'Cancelled. Nothing was changed.');
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) return signedOut(err);
 			await stop(notDone('Not removed: ', err));
@@ -203,22 +196,15 @@
 		});
 		if (!ok) return;
 		busy = true;
-		stepCtx.why = `to sign with ${to.name}`;
-		stepCtx.verb = 'Switch';
 		const failed: string[] = [];
 		let done = 0;
-		let cancelled = false;
 		try {
 			for (const n of names) {
 				await say(`Switching ${n}…`);
 				try {
-					await withStepUp(() => runAction('domains.use_internal_ca', { name: n, fingerprint: to.fingerprint }));
+					await runAction('domains.use_internal_ca', { name: n, fingerprint: to.fingerprint });
 					done++;
 				} catch (err) {
-					if (err instanceof Cancelled) {
-						cancelled = true;
-						break;
-					}
 					if (!(err instanceof ApiError)) throw err;
 					if (err.status === 401) return signedOut(err);
 					failed.push(`${n}: ${mutationMessage(err)}`);
@@ -227,7 +213,7 @@
 			await load();
 			const sum = `Switched ${done} of ${names.length}.`;
 			if (failed.length) await fail(`${sum} Not switched: ${failed.join(' ')}`);
-			else await say(cancelled ? `Cancelled. ${sum}` : sum);
+			else await say(sum);
 		} finally {
 			busy = false;
 		}
@@ -237,21 +223,18 @@
 	type Held = NonNullable<CAs['unconfirmed_servers']>[number];
 
 	/** Asks, confirms and says what was signed at once. */
-	async function confirmFor(what: string, ask: { title: string; lines: string[]; confirm: string }, why: string, run: () => Promise<CAConfirmed>) {
+	async function confirmFor(what: string, ask: { title: string; lines: string[]; confirm: string }, run: () => Promise<CAConfirmed>) {
 		if (busy) return;
 		if (!(await confirm?.ask(ask))) return;
 		busy = true;
-		stepCtx.why = why;
-		stepCtx.verb = 'Confirm';
 		try {
 			await say(`Confirming ${what}…`);
-			const out = await withStepUp(run);
+			const out = await run();
 			await load();
 			const signed = out.signed.length ? ` Signed now: ${out.signed.join(', ')}.` : '';
 			if (out.failed?.length) await fail(`Confirmed: ${what}.${signed} Not signed: ${out.failed.join(', ')}. ${out.note}`);
 			else await say(`Confirmed: ${what}.${signed} ${out.note}`);
 		} catch (err) {
-			if (err instanceof Cancelled) return void (await say('Cancelled. Nothing was changed.'));
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) return signedOut(err);
 			await load();
@@ -271,7 +254,6 @@
 				lines: [enrolled(h), `Confirm only if the machine that enrolled as ${h.server} is yours: it gets certificates that your devices accept.`, 'Its certificates are renewed again, and those that are due or missing are signed now.'],
 				confirm: `Confirm ${h.server}`
 			},
-			`to confirm ${h.server} for the internal CA`,
 			() => runAction<CAConfirmed>('internal_ca.confirm_server', { server: h.server, enrolled_at: h.enrolled_at })
 		);
 
@@ -283,7 +265,6 @@
 				lines: [`SHA-256 of its root: ${fingerprintPairs(ca.fingerprint)}`, 'Compare it with the root installed on a device. If it differs, cancel and replace the CA.'],
 				confirm: `Confirm ${ca.name}`
 			},
-			`to confirm the internal CA ${ca.name}`,
 			() => runAction<CAConfirmed>('internal_ca.confirm', { name: ca.name, fingerprint: ca.fingerprint })
 		);
 </script>

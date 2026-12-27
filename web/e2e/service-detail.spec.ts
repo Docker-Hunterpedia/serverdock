@@ -1,5 +1,5 @@
-import type { Page } from '@playwright/test';
-import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, nextCode, signIn, tab, test, target, expectDialogStart } from './fixtures';
+import type { Page, Route } from '@playwright/test';
+import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, isPhone, signIn, tab, test, target, expectDialogStart } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockServiceDetail, seedHistory, seedService, serviceFixture } from './seed';
 
 // Plan 0004 step 13: the service detail page, its Deploys and Settings sub-pages and
@@ -128,10 +128,11 @@ test.describe('Service detail: seeded history', () => {
 	});
 
 	test('loads on navigation only, asks again on Refresh, and sends nothing while idle', async ({ page, server, admin }) => {
-		seedHistory(server);
+		// Nothing queued or running: work like that would be followed.
+		seedService(server, { project: 'shop', name: 'api', containerPort: 8080, deploys: [{ number: 1, live: true }] });
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/deploys');
-		await expect(page.locator('[data-row="8"]:visible')).toBeVisible();
+		await expect(page.locator('[data-row="1"]:visible')).toBeVisible();
 		// The kept versions are asked for on load, and can be the last to arrive.
 		await expect(page.getByTestId('kv-summary')).toBeVisible();
 		const reqs = countApiRequests(page);
@@ -385,12 +386,12 @@ test.describe('Service detail: Settings', () => {
 		await expectNoAxeViolations(page, 'settings, route error');
 	});
 
-	test('Delete needs the exact target, then the step-up; "confirm again" offers Delete again', async ({ page, server, admin }) => {
+	test('Delete needs the exact target and no code; a refusal is told in the server’s words', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		expireStepUp(server);
-		// The server refuses both tries: the window passed again. (The real job-level refusal is a unit test in plan 0004 step 9.)
-		await mockActionError(page, 'services.delete', 403, 'mfa_required', 'fresh two-factor confirmation required');
+		// The session ended between the page and the request.
+		await mockActionError(page, 'services.delete', 403, 'mfa_required', 'a signed-in session is required');
 		await open(page, server.baseURL, 'shop/api', '/settings?part=delete');
 		const opener = page.getByRole('button', { name: 'Delete service' });
 		await opener.click();
@@ -404,15 +405,18 @@ test.describe('Service detail: Settings', () => {
 		await expectNoAxeViolations(page, 'delete dialog, wrong target');
 		await d.getByLabel('Type shop/api to confirm').fill('shop/api');
 		await d.getByRole('button', { name: 'Delete service' }).click();
-		const step = dialog(page, 'Confirm it is you');
-		await expect(step).toBeVisible();
-		await expectNoAxeViolations(page, 'delete, step-up');
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Confirm' }).click();
-		await expect(page.getByRole('alert').filter({ hasText: 'Confirming again is needed' })).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Delete again' })).toBeVisible();
+		await expect(page.getByRole('alert').filter({ hasText: 'a signed-in session is required' })).toBeVisible();
+		await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 		expect(server.query(`SELECT 1 FROM services WHERE name = 'api'`).length).toBe(1);
-		await expectNoAxeViolations(page, 'delete, confirm again');
+		await expectNoAxeViolations(page, 'delete, refused');
+	});
+
+	test('a service whose queued delete did not run offers Delete again', async ({ page, server, admin }) => {
+		seedService(server, { project: 'shop', name: 'api', containerPort: 8080, needsAttention: 'delete_confirm_again', deploys: [{ number: 1, live: true }] });
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api', '/settings?part=delete');
+		await expect(page.getByRole('button', { name: 'Delete again' })).toBeVisible();
+		await expect(page.getByTestId('needs-attention')).toContainText('the sign-in that queued it had ended');
 	});
 
 	test('a service whose delete did not finish offers Delete again', async ({ page, server, admin }) => {
@@ -520,7 +524,7 @@ test.describe('Service detail: each screen state, with zero axe violations', () 
 		await expectNoAxeViolations(page, 'settings with a route error');
 	});
 
-	test('the Delete dialog with the right target, before the step-up', async ({ page, server, admin }) => {
+	test('the Delete dialog with the right target', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, 'shop/api', '/settings?part=delete');
@@ -543,7 +547,7 @@ test.describe('Service detail: every dialog', () => {
 		{ name: 'Public port, change', sub: '/settings?part=network', open: (p) => p.getByRole('button', { name: 'Change public port' }), title: 'Change the public port of shop/api to 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090/, /no longer reachable at http:\/\/127\.0\.0\.1:8081/], confirm: 'Change to port 8090' },
 		{ name: 'Public port, expose', sub: '/settings?part=network', seed: 'plain', open: (p) => p.getByRole('button', { name: 'Expose on this port' }), title: 'Expose shop/api on port 8090?', says: [/Applied now: exposes the app on the internet at http:\/\/127\.0\.0\.1:8090, unless your host's firewall blocks the port/], confirm: 'Expose on port 8090' },
 		{ name: 'Public port, stop exposing', sub: '/settings?part=network', open: (p) => p.getByRole('button', { name: 'Stop exposing' }), title: 'Stop exposing shop/api?', says: [/Applied now: the app is no longer reachable at http:\/\/127\.0\.0\.1:8081/], confirm: 'Stop exposing' },
-		{ name: 'Delete', sub: '/settings?part=delete', open: (p) => p.getByRole('button', { name: 'Delete service' }), title: 'Delete shop/api?', says: [/cannot be undone/, /stops and removes the containers of shop\/api/, /fresh authenticator code/], confirm: 'Delete service' }
+		{ name: 'Delete', sub: '/settings?part=delete', open: (p) => p.getByRole('button', { name: 'Delete service' }), title: 'Delete shop/api?', says: [/cannot be undone/, /stops and removes the containers of shop\/api/], confirm: 'Delete service' }
 	];
 	for (const c of cases) {
 		test(`${c.name}: names the target and the consequence, Cancel has the focus, Escape and Cancel give focus back to the opener`, async ({ page, server, admin }) => {
@@ -745,14 +749,13 @@ test.describe('Service detail: keyboard only', () => {
 		await expect(page.getByRole('status').filter({ hasText: /queued as deploy #10/ })).toBeVisible();
 	});
 
-	test('Delete: the whole path with the keyboard, the step-up retry carries the exact target', async ({ page, server, admin }) => {
+	test('Delete: the whole path with the keyboard asks for no code, and carries the exact target', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		expireStepUp(server);
 		const seen: { confirm: string | undefined }[] = [];
 		await page.route('**/api/v1/actions/services.delete', (r) => {
 			seen.push({ confirm: r.request().headers()['sd-confirm'] });
-			if (seen.length === 1) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'fresh two-factor confirmation required' } }) });
 			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ audit: 'audited', data: { cancelled: 0, flagged: 0 } }) });
 		});
 		await open(page, server.baseURL, 'shop/api', '/settings?part=delete');
@@ -764,20 +767,14 @@ test.describe('Service detail: keyboard only', () => {
 		await expect(d.getByLabel('Type shop/api to confirm')).toBeFocused();
 		await page.keyboard.type('shop/api');
 		await page.keyboard.press('Enter');
-		const step = dialog(page, 'Confirm it is you');
-		await expect(step).toBeVisible();
-		await expect(step.getByLabel('Code from your authenticator')).toBeFocused();
-		await expectNoAxeViolations(page, 'step-up prompt');
-		await page.keyboard.type(nextCode(admin));
-		await page.keyboard.press('Enter');
 		await expect(page).toHaveURL(/\/services$/);
 		await expect(page.getByRole('status').filter({ hasText: 'Delete of shop/api queued' })).toBeVisible();
-		expect(seen.length).toBe(2);
-		expect(seen.map((s) => s.confirm)).toEqual(['shop/api', 'shop/api']);
+		await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
+		expect(seen.map((s) => s.confirm)).toEqual(['shop/api']);
 		await expectNoAxeViolations(page, 'services list after a delete was queued');
 	});
 
-	test('Delete: Cancel at the first dialog and at the step-up delete nothing', async ({ page, server, admin }) => {
+	test('Delete: Escape and Cancel at the dialog delete nothing', async ({ page, server, admin }) => {
 		seedHistory(server);
 		await signIn(page, server, admin);
 		expireStepUp(server);
@@ -792,16 +789,12 @@ test.describe('Service detail: keyboard only', () => {
 		await opener.click();
 		const d = dialog(page, 'Delete shop/api?');
 		await d.getByLabel('Type shop/api to confirm').fill('shop/api');
-		await d.getByRole('button', { name: 'Delete service' }).click();
-		const step = dialog(page, 'Confirm it is you');
-		await expect(step).toBeVisible();
-		await expect(step.getByRole('button', { name: 'Cancel' })).toBeVisible();
-		await page.keyboard.press('Escape');
-		await expect(step).toBeHidden();
-		await expect(page.getByRole('status').filter({ hasText: 'Cancelled. Nothing was deleted.' })).toBeVisible();
+		await d.getByRole('button', { name: 'Cancel' }).click();
+		await expect(d).toBeHidden();
+		await expect(opener).toBeFocused();
 		expect(server.query(`SELECT 1 FROM services WHERE name = 'api'`).length).toBe(1);
 		expect(server.query(`SELECT 1 FROM jobs WHERE lock_key LIKE 'service:%'`).length).toBe(0);
-		expect(reqs.seen.filter((p) => p.endsWith('services.delete')).length).toBe(1); // the one the server refused for the missing step-up
+		expect(reqs.seen.filter((p) => p.endsWith('services.delete')).length).toBe(0);
 	});
 
 	test('delete with volumes names them; when there are others now it reads again and asks again', async ({ page, server, admin, allow5xx }) => {
@@ -1213,5 +1206,146 @@ test.describe('Service detail: a push that was not deployed', () => {
 		await open(page, server.baseURL, 'shop/api');
 		await expect(notice(page)).toHaveText(/A push from 2026-12-26 14:02 UTC was not deployed\.$/);
 		await expect(notice(page).getByRole('button')).toHaveCount(0);
+	});
+});
+
+test.describe('Service detail: the page follows the work started on it', () => {
+	const OLD = deployFixture({ number: 1, active: true, was_live: true });
+	const NEXT = (status: string, over: Record<string, unknown> = {}) => deployFixture({ number: 2, kind: 'redeploy', status, stage: 'pull', finished_at: undefined, ...over });
+	const LIVE = [NEXT('succeeded', { active: true, was_live: true, stage: 'done' }), { ...OLD, active: false }];
+
+	/** A faked service whose answers a test changes as it goes; `asked` counts the reads. */
+	async function fake(page: Page) {
+		const at = {
+			service: serviceFixture({ project: 'shop', name: 'api' }) as Record<string, unknown>,
+			deploys: [OLD] as unknown[],
+			down: false,
+			asked: { get: 0, list: 0, runtime: 0 }
+		};
+		const answer = (key: 'get' | 'list' | 'runtime', data: () => unknown) => (r: Route) => {
+			at.asked[key]++;
+			if (at.down) return r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'unavailable', message: 'try later' } }) });
+			return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: data() }) });
+		};
+		await page.route('**/api/v1/actions/services.get', answer('get', () => at.service));
+		await page.route('**/api/v1/actions/deploys.list', answer('list', () => ({ service: 'shop/api', deploys: at.deploys })));
+		await page.route('**/api/v1/actions/services.runtime', answer('runtime', () => ({ service: 'shop/api', sampled_at: '2026-12-20T12:23:00Z', containers: [] })));
+		return at;
+	}
+	const status = (page: Page) => page.locator('main .alerts [role="status"]').first();
+	const hide = (page: Page, hidden: boolean) =>
+		page.evaluate((h) => {
+			Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') });
+			document.dispatchEvent(new Event('visibilitychange'));
+		}, hidden);
+	async function redeploy(page: Page, at: Awaited<ReturnType<typeof fake>>) {
+		await mockAction(page, 'services.redeploy', { service: 'shop/api', deploy: 2, status: 'queued' });
+		await page.getByRole('button', { name: 'Redeploy', exact: true }).click();
+		at.deploys = [NEXT('running'), OLD];
+		await dialog(page, /Redeploy shop\/api/).getByRole('button', { name: 'Redeploy' }).click();
+		await expect(status(page)).toContainText('Redeploy queued as deploy #2. It runs in the background, and this page follows it.');
+	}
+
+	test('a redeploy is followed to live, then nothing more is asked; a form and its focus stay', async ({ page, server, admin }) => {
+		seedService(server, { project: 'shop', name: 'api', containerPort: 80, deploys: [{ number: 1, live: true }] });
+		const at = await fake(page);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api', '/settings?part=source');
+		await redeploy(page, at);
+		const box = page.getByRole('textbox').first();
+		await box.fill('TYPED_BY_HAND');
+		at.deploys = LIVE;
+		await expect(status(page)).toHaveText('Deploy #2 is live.', { timeout: 10_000 });
+		await expect(box).toHaveValue('TYPED_BY_HAND');
+		await expect(box).toBeFocused();
+		const after = { ...at.asked };
+		await page.waitForTimeout(5000);
+		expect(at.asked, 'nothing is asked after the end').toEqual(after);
+	});
+
+	test('a failed deploy is said with its reason, in the alert, without moving focus', async ({ page, server, admin }) => {
+		const at = await fake(page);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api', '/deploys');
+		await redeploy(page, at);
+		const refresh = page.getByRole('button', { name: 'Refresh', exact: true });
+		await refresh.focus();
+		at.deploys = [NEXT('failed', { reason: 'the health check did not pass.', app_safe: 'yes' }), OLD];
+		await expect(page.locator('main .alerts [role="alert"]')).toContainText('Deploy #2 failed: the health check did not pass.', { timeout: 10_000 });
+		await expect(refresh).toBeFocused();
+	});
+
+	test('a restart ends only when the server records it: success and failure', async ({ page, server, admin }) => {
+		const at = await fake(page);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api');
+		await mockAction(page, 'services.restart', { service: 'shop/api', job: 7, status: 'queued' });
+		const restart = async () => {
+			await page.getByRole('button', { name: 'Restart', exact: true }).click();
+			await dialog(page, /Restart shop\/api/).getByRole('button', { name: 'Restart now' }).click();
+			await expect(status(page)).toContainText('Restart queued.');
+			await expect(status(page)).toContainText('this page follows it');
+		};
+		await restart();
+		// Running containers and no record: nothing is claimed.
+		const before = at.asked.get;
+		await expect.poll(() => at.asked.get, { timeout: 10_000 }).toBeGreaterThan(before);
+		await expect(status(page)).toContainText('Restart queued.');
+		const reads = at.asked.runtime;
+		at.service = { ...at.service, last_restart: { state: 'succeeded' } };
+		await expect(status(page)).toHaveText('Restart finished.', { timeout: 10_000 });
+		await expect.poll(() => at.asked.runtime).toBe(reads + 1);
+
+		delete at.service.last_restart;
+		await restart();
+		at.service = { ...at.service, last_restart: { state: 'failed', reason: 'the app did not pass its health check' } };
+		await expect(page.locator('main .alerts [role="alert"]')).toContainText('The restart failed: the app did not pass its health check.', { timeout: 10_000 });
+	});
+
+	test('work the load already shows is followed; a hidden tab asks nothing', async ({ page, server, admin }) => {
+		const at = await fake(page);
+		at.deploys = [NEXT('running'), OLD];
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api', '/deploys');
+		await expect.poll(() => at.asked.list, { timeout: 10_000 }).toBeGreaterThan(1);
+		await expect(status(page)).toHaveText('');
+		await hide(page, true);
+		await page.waitForTimeout(500);
+		const hidden = { ...at.asked };
+		at.deploys = LIVE;
+		await page.waitForTimeout(5000);
+		expect(at.asked, 'nothing is asked while hidden').toEqual(hidden);
+		await hide(page, false);
+		await expect(status(page)).toHaveText('Deploy #2 is live.');
+	});
+
+	test('nothing to follow asks nothing; after errors and after 10 minutes it stops and says to use Refresh', async ({ page, server, admin, allow5xx }) => {
+		await page.clock.install();
+		const at = await fake(page);
+		await signIn(page, server, admin);
+		await open(page, server.baseURL, 'shop/api', '/deploys');
+		await expect.poll(() => at.asked.runtime).toBe(1);
+		const idle = { ...at.asked };
+		await page.clock.runFor(60_000);
+		expect(at.asked).toEqual(idle);
+
+		await redeploy(page, at);
+		allow5xx();
+		at.down = true;
+		for (let i = 0; i < 6; i++) await page.clock.runFor(2500).then(() => page.waitForTimeout(200));
+		await expect(status(page)).toContainText('Status unknown: could not ask how deploy #2 goes. Use Refresh to see.');
+		const gaveUp = at.asked.list;
+		await page.clock.runFor(60_000);
+		expect(at.asked.list).toBe(gaveUp);
+
+		at.down = false;
+		await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+		await expect(status(page)).toContainText('Updated.');
+		await page.clock.fastForward(601_000);
+		await expect(status(page)).toContainText('Not following any more: deploy #2 is not finished. Use Refresh to see how it goes.');
+		await expect(page.locator('main')).toContainText('Use Refresh to follow a running deploy');
+		const capped = at.asked.list;
+		await page.clock.runFor(60_000);
+		expect(at.asked.list).toBe(capped);
 	});
 });

@@ -110,7 +110,7 @@ To move an app between servers, see [Move an app to another server](moving-apps.
    Its containers, volumes and images stay: `docker ps -a`, `docker volume ls`. Remove what you no longer want by hand, after you have the data you need. Containers left there keep the apps' variables in plain text, so remove them before giving the machine away. The keys of its certificates are in the agent's data and go with the folder. The commands fit the SSH install. After an enrollment by hand, delete the folder given as `--data`.
 
    If the machine is lost or was taken over, its site certificates stay valid until they expire. Revoke them at their authority, and change the registry passwords and app secrets it had.
-5. **Remove** the server from the list with the button on its page. It takes a fresh two-factor code and the server's name. It is refused, by name, while anything still points to the server. The history of deploys and builds keeps the name.
+5. **Remove** the server from the list with the button on its page. It takes a signed-in administrator and the server's name. It is refused, by name, while anything still points to the server. The history of deploys and builds keeps the name.
 
 **After a restore of the panel** from a backup made earlier, check the list of servers the restore prints. A server removed, revoked or enrolled again since that backup would be accepted with its old certificate. Where the database that is replaced can still be read, the restore revokes such a server and names it; enroll again a machine that is still yours. Where it cannot (another machine, or sometimes after the panel was stopped by force), it says so: revoke those you do not want before the first start, `serverdock servers revoke NAME --data DATA`.
 

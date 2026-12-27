@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, target, test } from './fixtures';
+import { expect, expectNoAxeViolations, expireStepUp, signIn, target, test } from './fixtures';
 import { seedService } from './seed';
 import type { TestServer } from './server';
 
@@ -108,7 +108,7 @@ test('A token that may ask, its requests, and what the person decides', async ({
 	await deploy.getByRole('button', { name: 'Reject' }).click();
 	await expect(alerts(page, 'status')).toHaveText('Deploy shop/api: rejected. Nothing was changed.');
 
-	// A delete needs the name and a fresh code, like the button on the service.
+	// A delete needs the name and no code, like the button on the service.
 	const del = request(page, 'Delete shop/api');
 	await expect(del).toContainText('This removes something for good.');
 	expireStepUp(server);
@@ -117,15 +117,6 @@ test('A token that may ask, its requests, and what the person decides', async ({
 	await typed.getByRole('textbox', { name: 'Type shop/api to confirm' }).fill('shop/api');
 	await sound(page, 'the approval of a delete');
 	await typed.getByRole('button', { name: 'Approve and run' }).click();
-	const code = page.getByRole('dialog').filter({ hasText: 'to approve “Delete shop/api”' });
-	await code.getByRole('button', { name: 'Cancel' }).click();
-	await expect(alerts(page, 'status')).toHaveText('Cancelled. Nothing was changed.');
-	await expect(del).toBeVisible();
-	await del.getByRole('button', { name: 'Approve…' }).click();
-	await typed.getByRole('textbox').fill('shop/api');
-	await typed.getByRole('button', { name: 'Approve and run' }).click();
-	await code.getByRole('textbox').fill(nextCode(admin));
-	await code.getByRole('button', { name: 'Approve' }).click();
 	await expect(alerts(page, 'status')).toHaveText('Delete shop/api: the delete is queued.');
 	await expect(page.getByText('Nothing is waiting for you.')).toBeVisible();
 	const decided = page.locator('[data-row]:visible');

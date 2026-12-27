@@ -19,13 +19,15 @@ const SystemChecksTTL = 30 * time.Second
 // section for it (step 15).
 const ServerChecksDocsURL = "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/install.md#server-checks"
 
-// SystemCheckOut is one server check. The detail has the fix joined into it.
+// SystemCheckOut is one server check. The detail has the advice joined into it.
 type SystemCheckOut struct {
 	ID     string `json:"id" doc:"supervised, disk-data or clock"`
 	State  string `json:"state" doc:"ok, warning, problem (free space below 1 GiB) or unknown"`
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
-	Docs   string `json:"docs" doc:"the documentation link for this check"`
+	// Command is what helps in a shell, kept out of Detail: the panel has its own button.
+	Command string `json:"command,omitempty" doc:"a command that helps on the server, on a disk-data warning or problem; Settings › Housekeeping in the panel cleans up what ServerDock can free"`
+	Docs    string `json:"docs" doc:"the documentation link for this check"`
 }
 
 // SystemChecksOut is the output of system.checks. It is the same for every caller.
@@ -114,11 +116,13 @@ func (s *sysChecks) disk() SystemCheckOut {
 }
 
 func toCheckOut(r checks.Result) SystemCheckOut {
-	detail := r.Detail
-	if r.Fix != "" && r.State != checks.Ok {
-		detail += " " + r.Fix
+	fix, command := r.Fix, ""
+	if r.State == checks.Ok {
+		fix = ""
+	} else if r.ID == checks.IDDiskData && fix != "" {
+		fix, command = checks.DiskAdvice, checks.DiskCommand
 	}
-	return SystemCheckOut{ID: r.ID, State: apiState(r.State), Title: r.Title, Detail: strings.TrimSpace(detail), Docs: ServerChecksDocsURL}
+	return SystemCheckOut{ID: r.ID, State: apiState(r.State), Title: r.Title, Detail: strings.TrimSpace(r.Detail + " " + fix), Command: command, Docs: ServerChecksDocsURL}
 }
 
 // apiState maps the CLI's state words to the API's: a free-space level below 1 GiB is

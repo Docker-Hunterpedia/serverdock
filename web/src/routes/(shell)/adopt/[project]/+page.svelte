@@ -3,7 +3,7 @@
 	// and says each state once. Nothing here calls an app taken over before its state is "adopted".
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../lib/api';
+	import { ApiError, runAction } from '../../../../lib/api';
 	import type { Adoption } from '../../../../lib/adopt';
 	import { loadErrorMessage } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
@@ -11,7 +11,6 @@
 	import Card from '../../../../lib/Card.svelte';
 	import FormDialog, { type FormSpec } from '../../../../lib/FormDialog.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 
 	const project = page.params.project!;
 	let a: Adoption | undefined = $state();
@@ -21,11 +20,9 @@
 	let status = $state('');
 	let busy = $state(false);
 	let dialog: FormDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let gone = false;
 	let said = '';
-	let why = '';
 	let readAt = $state('');
 	let stageEl: HTMLElement | undefined = $state();
 	let wait = 2000; // between tries while nothing was read yet: doubled, up to half a minute
@@ -61,16 +58,14 @@
 	}
 	const seen = () => (document.hidden ? clearTimeout(timer) : void load());
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(why, 'Confirm'));
 		void load();
 	});
 	onDestroy(() => {
 		gone = true;
 		clearTimeout(timer);
-		setStepUpHandler(undefined);
 	});
 
-	/** The typed name, then a fresh code, then the action. It answers the refusal, for a second question. */
+	/** The typed name, then the action. It answers the refusal, for a second question. */
 	async function act(spec: Omit<FormSpec, 'label' | 'value' | 'match' | 'invalid' | 'confirmHint' | 'danger'>, action: 'adopt.go_back' | 'adopt.close', extra: { accept_gone?: boolean; state?: string }, done: string): Promise<ApiError | undefined> {
 		const r = await dialog!.ask({ ...spec, label: `Type ${project} to confirm`, value: '', match: project, invalid: `Type ${project} exactly as shown.`, confirmHint: 'The button works once the name above matches exactly.', danger: true });
 		if (!r.ok) {
@@ -80,15 +75,10 @@
 		busy = true;
 		actionError = '';
 		status = '';
-		why = `to confirm this for ${project}`;
 		try {
-			await withStepUp(() => runAction(action, { project, ...extra }, undefined, project));
+			await runAction(action, { project, ...extra }, undefined, project);
 			status = done;
 		} catch (err) {
-			if (err instanceof Cancelled) {
-				status = 'Cancelled. Nothing was changed.';
-				return;
-			}
 			// Whatever became of it, the page reads the state again before it says why.
 			await reread();
 			if (err instanceof ApiError) return err;
@@ -187,7 +177,6 @@
 </div>
 
 <FormDialog bind:this={dialog} />
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	.next {

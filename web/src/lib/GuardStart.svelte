@@ -2,7 +2,7 @@
 	// "Turn on protection": the usual first settings for one app, said in words before anything is saved. Only what is off
 	// is switched on: what somebody set before stays as it is.
 	import Dialog from './Dialog.svelte';
-	import { ApiError, Cancelled, unknownOutcome } from './api';
+	import { ApiError, unknownOutcome } from './api';
 	import { getGuard, guardChange, lost, toForm, toSettings, type Form } from './guard';
 
 	let { onsaved, onfail }: { onsaved: (message: string) => Promise<void>; onfail: (message: string) => void } = $props();
@@ -41,12 +41,11 @@
 			if (on.log && f.log_mode === 'off') f.log_mode = 'errors';
 			const settings = toSettings(f);
 			if ('field' in settings) return void (error = settings.error);
-			const out = await guardChange<{ notice?: string }>('guard.set', { service, version: g.version, settings }, `to turn on the protection of ${service}`, 'Turn on');
+			const out = await guardChange<{ notice?: string }>('guard.set', { service, version: g.version, settings });
 			dialog?.close();
 			await onsaved(`The protection of ${service} was saved. The list shows what its server confirmed.${out.notice ? ` ${out.notice}` : ''}`);
 		} catch (err) {
-			if (err instanceof Cancelled) error = 'Cancelled. Nothing was changed.';
-			else if (!(err instanceof ApiError)) throw err;
+			if (!(err instanceof ApiError)) throw err;
 			else if (err.status === 401 || lost(err)) {
 				dialog?.close();
 				await onsaved('');

@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { sound, zones } from './dns-helpers';
 import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
 
 // Plan 0044, E6: the catalog, an install up to "claimed" and an update, without Docker: nothing is deployed here.
@@ -185,4 +186,74 @@ test('the memory an app needs, another build of an image, and what a template pr
 
 	await page.goto(`${server.baseURL}/compose`);
 	await expect(page.getByLabel('Stack name (project)')).toHaveAccessibleDescription(/template updates stop/);
+});
+
+// The DNS record of a template's domain: offered only inside a stored zone and with this server's address entered.
+test('a domain in a Cloudflare zone: the DNS record is offered, and what happened to it is said', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	let data: Record<string, unknown> | undefined = zones();
+	await page.route('**/api/v1/actions/dns.zones_list', (route) =>
+		data ? route.fulfill({ json: { data } }) : route.fulfill({ status: 403, json: { error: { code: 'forbidden', message: 'administrators only' } } })
+	);
+	const sent: Record<string, unknown>[] = [];
+	let result: Record<string, unknown> | undefined = { done: false, message: 'The record was not created: Cloudflare did not answer. Try again with Fix it.' };
+	await page.route('**/api/v1/actions/templates.install', (route) => {
+		sent.push(route.request().postDataJSON() as Record<string, unknown>);
+		return route.fulfill({ json: { data: { project: 'blog', services: [], account: 'generated', notice: '', record_result: result } } });
+	});
+	const open = async () => {
+		await page.goto(`${server.baseURL}/templates/listmonk`);
+		await expect(page.getByRole('heading', { level: 1, name: 'Install listmonk' })).toBeVisible();
+		await page.getByLabel("New project's name").fill('blog');
+	};
+	const domain = page.getByLabel('Domain (optional)');
+	const create = page.getByRole('checkbox', { name: 'Create the DNS record for me' });
+	const install = () => page.getByRole('button', { name: /^Install / }).click();
+
+	await open();
+	await domain.fill('news.other.net');
+	await expect(domain).toHaveAccessibleDescription(/its DNS record must point at this server/);
+	await expect(create).toHaveCount(0);
+	await domain.fill('news.example.com');
+	await expect(create).toBeChecked();
+	await expect(create).toHaveAccessibleDescription(/in the Cloudflare zone example\.com/);
+	await sound(page, 'templates, DNS record offered');
+	await install();
+	await expect(page.getByRole('status').filter({ hasText: 'The DNS record is not confirmed. The record was not created' })).toBeVisible();
+	expect(sent.at(-1)).toMatchObject({ domain: 'news.example.com', create_dns: true });
+
+	result = { done: true, message: 'The DNS record was created.' };
+	await open();
+	await domain.fill('news.example.com');
+	await install();
+	await expect(page.getByRole('status').filter({ hasText: 'The DNS record was created.' })).toBeVisible();
+
+	result = undefined;
+	await open();
+	await domain.fill('news.example.com');
+	await create.uncheck();
+	await install();
+	await expect(page).toHaveURL(/templates\/installed\/blog$/);
+	expect(sent.at(-1)).not.toHaveProperty('create_dns');
+
+	// No address entered for this server: a warning instead of the box.
+	data = zones({ address: {} });
+	await open();
+	await domain.fill('news.example.com');
+	await expect(page.getByText("No DNS record can be made yet: enter this server's public address")).toBeVisible();
+	await expect(page.getByRole('main').getByRole('link', { name: 'Settings › DNS' })).toHaveAttribute('href', '/settings/dns');
+	await expect(create).toHaveCount(0);
+	await sound(page, 'templates, no server address');
+	await install();
+	await expect(page).toHaveURL(/templates\/installed\/blog$/);
+	expect(sent.at(-1)).not.toHaveProperty('create_dns');
+
+	// The zones cannot be read: the form is as it was.
+	data = undefined;
+	await open();
+	await domain.fill('news.example.com');
+	await expect(create).toHaveCount(0);
+	await install();
+	await expect(page).toHaveURL(/templates\/installed\/blog$/);
+	expect(sent.at(-1)).not.toHaveProperty('create_dns');
 });

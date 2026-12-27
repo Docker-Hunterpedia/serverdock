@@ -151,7 +151,7 @@ func whyKept(holds string) string {
 var errOff = "the data explorer is off for this database: turn it on first"
 
 // RegisterActions adds explorer.*. Every one is for a signed-in admin; rows, keys and values
-// ask for a fresh code, and each read is recorded with the database, never with a value or a
+// are Sensitive, and each read is recorded with the database, never with a value or a
 // key.
 func RegisterActions(r *actions.Registry, e *Explorer) {
 	target := func(in ServiceIn) string { return in.Service }

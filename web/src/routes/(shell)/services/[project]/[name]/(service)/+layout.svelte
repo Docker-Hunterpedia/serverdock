@@ -21,7 +21,7 @@
 	import StateBadge from '../../../../../../lib/StateBadge.svelte';
 	import RestoreHold from '../../../../../../lib/RestoreHold.svelte';
 	import { partlyBack, summary } from '../../../../../../lib/processes';
-	import { ApiError, Cancelled, changedSince, runAction, withStepUp } from '../../../../../../lib/api';
+	import { ApiError, changedSince, runAction } from '../../../../../../lib/api';
 	import { projectPath } from '../../../../../../lib/nav';
 	import { ServiceCtx, provideService, queuedMessage } from '../../../../../../lib/servicectx.svelte';
 	import {
@@ -59,8 +59,8 @@
 	let restoreHold: RestoreHold | undefined = $state();
 	ctx.focusAlert = () => alerts?.focus();
 	ctx.redeploy = () => void redeploy();
-	// Loaded when another service is opened and by Refresh; no polling. Moving between
-	// Deploys and Settings keeps the same service, so it asks nothing.
+	// Loaded when another service is opened and by Refresh; it asks again by itself only to follow a deploy or a
+	// restart (servicectx). Moving between Deploys and Settings keeps the same service, so it asks nothing.
 	let loadedRef = '';
 	$effect(() => {
 		const p = page.params.project ?? '';
@@ -72,6 +72,7 @@
 			ctx.name = n;
 			ctx.service = undefined;
 			ctx.restartQueued = false;
+			ctx.stopFollow();
 			ctx.runtime = undefined;
 			ctx.runtimeFailed = false;
 			ctx.deploys = undefined;
@@ -240,7 +241,7 @@
 		const end = ctx.begin('Build request sent, waiting for the answer…');
 		if (!end) return;
 		try {
-			const out = await withStepUp(() => runAction<{ build: number; status: string }>('builds.start', { service: ref }), `to build and deploy ${ref}`, 'Build and deploy');
+			const out = await runAction<{ build: number; status: string }>('builds.start', { service: ref });
 			if (ctx.ref === ref) {
 				await ctx.load(false);
 				ctx.say(out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}. See the Builds tab.` : `Build #${out.build} queued. It builds, then deploys. See the Builds tab for its log.`);
@@ -270,6 +271,7 @@
 			if (ctx.ref === ref) {
 				await ctx.load(false);
 				ctx.say(queuedMessage('Deploy', out));
+				ctx.follow({ deploy: out.deploy });
 			}
 		} catch (e) {
 			if (ctx.ref === ref) await ctx.fail(e);
@@ -305,17 +307,14 @@
 				const end = ctx.begin('Deploy request sent, waiting for the answer…');
 				if (!end) return 'Another action on this service is still running. Wait for it to finish, then try again.';
 				try {
-					const out = await withStepUp(() => runAction<QueuedDeploy>('services.deploy', { service: ref, ...(image !== cur.image_ref ? { image_ref: image } : {}) }), `to deploy another image of ${ref}`, 'Deploy');
+					const out = await runAction<QueuedDeploy>('services.deploy', { service: ref, ...(image !== cur.image_ref ? { image_ref: image } : {}) });
 					if (ctx.ref === ref) {
 						await ctx.load(false);
 						ctx.say(queuedMessage('Deploy', out));
+						ctx.follow({ deploy: out.deploy });
 					}
 					return undefined;
 				} catch (e) {
-					if (e instanceof Cancelled) {
-						ctx.status = '';
-						return { note: 'No code was entered, so nothing was deployed.' };
-					}
 					if (!(e instanceof ApiError) || e.status === 401) {
 						if (ctx.ref === ref) await ctx.fail(e);
 						return undefined;
@@ -354,7 +353,10 @@
 				stale = changedSince(e);
 				throw e;
 			});
-		await act(ref, 'Redeploying…', send, (q) => queuedMessage('Redeploy', q));
+		await act(ref, 'Redeploying…', send, (q) => {
+			ctx.follow({ deploy: q.deploy });
+			return queuedMessage('Redeploy', q);
+		});
 		if (!stale || ctx.ref !== ref) return;
 		await ctx.load(false);
 		if (ctx.ref === ref) await redeploy(stale);
@@ -386,7 +388,10 @@
 				const out = await runAction<{ status: string }>('services.restart', { service: ref });
 				ctx.restartQueued = true;
 				return out;
-			}, () => (list?.length ? 'Restart queued. The containers restart one at a time. It runs in the background: use Refresh to see how far it is.' : `Restart queued. The app is briefly down while it restarts. It runs in the background: use Refresh to see how it goes.`));
+			}, () => {
+				ctx.follow({ restart: true });
+				return `Restart queued. ${list?.length ? 'The containers restart one at a time.' : 'The app is briefly down while it restarts.'} It runs in the background, and this page follows it.`;
+			});
 	}
 </script>
 
@@ -476,7 +481,7 @@
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="error" /> The site’s files are missing. ServerDock tries to publish them again by itself. {#if !ctx.noStart}<button type="button" onclick={() => ctx.redeploy?.()} aria-disabled={ctx.busy ? 'true' : undefined}>Redeploy the site</button>{/if}</p></div>
 		{/if}
 		{#if svc.restart}
-			<p class="banner" data-testid="restart-progress"><StatusIcon name="info" /> Restarting one container at a time: container {svc.restart.container} of {svc.restart.of}. Use Refresh to see how far it is.</p>
+			<p class="banner" data-testid="restart-progress"><StatusIcon name="info" /> Restarting one container at a time: container {svc.restart.container} of {svc.restart.of}.{ctx.followStopped ? ' Use Refresh to see how far it is.' : ''}</p>
 		{/if}
 		{#if svc.needs_attention === 'versions_kept'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A deploy or an upgrade was left unfinished: two versions may be running, or a database helper could not be removed. ServerDock settles this by itself; try again once the service has settled.</p></div>
@@ -484,7 +489,7 @@
 			{@const partly = partlyBack(svc.instances)}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name={partly ? 'warn' : 'error'} /> {partly ?? 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back to a version that was live.'}</p></div>
 		{:else if svc.needs_attention === 'delete_confirm_again'}
-			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service needed a fresh confirmation and did not run. Nothing was deleted and the service was left as it was. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. {isAdmin() ? 'Open Settings and use Delete again.' : 'An administrator has to delete it again.'}</p></div>
+			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service did not run: the sign-in that queued it had ended. Nothing was deleted and the service was left as it was. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. {isAdmin() ? 'Open Settings and use Delete again.' : 'An administrator has to delete it again.'}</p></div>
 		{:else if svc.needs_attention === 'delete_interrupted'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service did not finish. {isAdmin() ? 'Open Settings and delete it again to finish it.' : 'An administrator has to delete it again to finish it.'}</p></div>
 		{/if}

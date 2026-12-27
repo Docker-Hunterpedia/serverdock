@@ -486,12 +486,12 @@ func (in ServiceCreateIn) Validate() error {
 			return fmt.Errorf("git: %w", err)
 		}
 		if in.Git.Credential != "" {
-			// Choosing where a stored token goes needs fresh two-factor confirmation
+			// Choosing where a stored token goes needs a signed-in session
 			// (services.set_git_source): the repository's Dockerfile can read it.
-			return errors.New("git: attach a stored git token with services.set_git_source (it needs fresh two-factor confirmation)")
+			return errors.New("git: attach a stored git token with services.set_git_source (it needs a signed-in session)")
 		}
 		if in.Git.StatusCredential != "" || in.Git.statusProvider() != "" {
-			return errors.New("git: set up commit statuses with services.set_git_source (it needs fresh two-factor confirmation)")
+			return errors.New("git: set up commit statuses with services.set_git_source (it needs a signed-in session)")
 		}
 	} else if _, err := policy.ParseRef(in.ImageRef); err != nil && !in.Upload {
 		return fmt.Errorf("image_ref: %w", err)
@@ -591,7 +591,7 @@ func (in ServiceCreateIn) settings() (svcSettings, error) {
 }
 
 // LowerKeepMessage is why a token cannot lower versions kept.
-const LowerKeepMessage = "lowering versions kept removes rollback images at the next cleanup: it needs a signed-in admin session with fresh two-factor confirmation"
+const LowerKeepMessage = "lowering versions kept removes rollback images at the next cleanup: it needs a signed-in admin session"
 
 // checkKeepVersions validates the versions-kept setting (plan 0019 D2).
 func checkKeepVersions(n int) error {
@@ -666,7 +666,7 @@ type ServiceUpdateIn struct {
 	Strategy      *string   `json:"strategy,omitempty"`
 	DrainS        *int      `json:"drain_s,omitempty"`
 	StopGraceS    *int      `json:"stop_grace_s,omitempty"`
-	KeepVersions  *int      `json:"keep_versions,omitempty" doc:"1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A token may raise it; lowering it needs a signed-in admin session with fresh two-factor confirmation, because the next cleanup removes the older images"`
+	KeepVersions  *int      `json:"keep_versions,omitempty" doc:"1 to 10: how many older versions (images) cleanup keeps for rollback besides the live one. A token may raise it; lowering it needs a signed-in admin session, because the next cleanup removes the older images"`
 }
 
 // Validate implements actions.Validator.
@@ -835,7 +835,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnviron
 		},
 	})
 	actions.Register(r, actions.Def[SetVolumesIn, ServiceChangeOut]{
-		Name: "services.set_volumes", Summary: "Set a service's named volumes and bind mounts (the complete list). A volume that is left out is detached and its data kept; a writable one makes the service's deploys stop-first. Takes effect at the next deploy. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "services.set_volumes", Summary: "Set a service's named volumes and bind mounts (the complete list). A volume that is left out is detached and its data kept; a writable one makes the service's deploys stop-first. Takes effect at the next deploy. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in SetVolumesIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in SetVolumesIn) (ServiceChangeOut, error) {
 			return d.setVolumes(ctx, in)
@@ -1838,15 +1838,14 @@ func (d *svcDeps) update(ctx context.Context, c actions.Call, in ServiceUpdateIn
 		if in.KeepVersions != nil {
 			keep = *in.KeepVersions
 			// Lowering makes the next cleanup remove rollback images (for a git-built
-			// version, for good): it needs a signed-in admin session with fresh two-factor
-			// confirmation; no token may do it, an admin token included (plan 0019, security
+			// version, for good): it needs a signed-in admin session; no token may do it, an admin token included (plan 0019, security
 			// review 3). Raising is a write.
 			if keep < cur.keepVersions {
 				switch {
 				case c.Actor.Kind() != actions.KindUser || c.Actor.Scope() < actions.ScopeAdmin:
 					return &actions.DeniedError{Reason: LowerKeepMessage}
-				case !c.Actor.MFAFreshUntil().After(d.Now()):
-					return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + LowerKeepMessage, Code: "mfa_required"}
+				case !c.Actor.TwoFactorUntil().After(d.Now()):
+					return &actions.DeniedError{Reason: "a signed-in session is required: " + LowerKeepMessage, Code: "mfa_required"}
 				}
 			}
 		}

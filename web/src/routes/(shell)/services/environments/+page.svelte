@@ -4,7 +4,7 @@
 	import { isAdmin, usesServerFolder } from '../../../../lib/me.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
@@ -15,8 +15,7 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StateBadge from '../../../../lib/StateBadge.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, changedSince, runAction, signedOutReason } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
 	import { deletionRecords } from '../../../../lib/dns';
 	import { PRODUCTION, adoptable, environmentNameError, isPreview, onlyChannels, type ProjectRef } from '../../../../lib/environments';
@@ -49,18 +48,15 @@
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
 	/** The project the page shows; an answer for another one is dropped. */
 	let shown = '';
 
-	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
 	onDestroy(() => {
 		ctrl?.abort();
 		shown = '';
 		confirmDialog?.close();
 		formDialog?.close();
-		setStepUpHandler(undefined);
 	});
 	$effect(() => {
 		const p = project;
@@ -127,7 +123,6 @@
 		alerts?.focus();
 	}
 	async function failure(e: unknown, nothing = 'Nothing was changed.') {
-		if (e instanceof Cancelled) return say(`Cancelled. ${nothing}`);
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 		await fail(mutationMessage(e));
@@ -366,11 +361,7 @@
 		if (!end) return;
 		let changed = '';
 		try {
-			const out = await withStepUp(
-				() => runAction<Schemas['EnvironmentsDeleteOutput']>('environments.delete', { project: name, services: list, ...(r.checked ? { delete_volumes: true, volumes: volumes.map((v) => v.id) } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, name),
-				`to delete ${name}`,
-				'Delete'
-			);
+			const out = await runAction<Schemas['EnvironmentsDeleteOutput']>('environments.delete', { project: name, services: list, ...(r.checked ? { delete_volumes: true, volumes: volumes.map((v) => v.id) } : {}), ...(r.option ? { keep_dns: true } : {}) }, undefined, name);
 			if (shown !== p) return;
 			const q = (out.queued ?? []).map((d) => d.service);
 			queued = [...queued, ...q];
@@ -409,7 +400,6 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <FormDialog bind:this={formDialog} />
-<StepUpDialog bind:this={stepUp} />
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs onbar" role="list">

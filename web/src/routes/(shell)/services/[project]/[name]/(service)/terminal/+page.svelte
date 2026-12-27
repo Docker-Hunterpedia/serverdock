@@ -2,7 +2,7 @@
 	// The terminal in the app's container (plan 0047).
 	import Card from '../../../../../../../lib/Card.svelte';
 	import TerminalView from '../../../../../../../lib/terminal/TerminalView.svelte';
-	import { runAction, withStepUp } from '../../../../../../../lib/api';
+	import { runAction } from '../../../../../../../lib/api';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 
 	const ctx = useService();
@@ -25,7 +25,7 @@
 		const target = which ? `${ref}, container ${which}` : ref;
 		return {
 			target: () => target,
-			open: () => withStepUp(() => runAction<{ id: string; attach_key: string; max_seconds: number }>('terminal.open', { service: ref, ...(which ? { instance: which } : {}) }), `to open a terminal in ${target}`, 'Open terminal')
+			open: () => runAction<{ id: string; attach_key: string; max_seconds: number }>('terminal.open', { service: ref, ...(which ? { instance: which } : {}) })
 		};
 	}
 </script>

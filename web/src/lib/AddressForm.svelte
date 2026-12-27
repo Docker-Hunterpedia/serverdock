@@ -5,7 +5,7 @@
 	import Dialog from './Dialog.svelte';
 	import Field from './Field.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { ApiError, Cancelled, giveUpAfter, runAction, signedOutReason, unknownOutcome, withStepUp } from './api';
+	import { ApiError, giveUpAfter, runAction, signedOutReason, unknownOutcome } from './api';
 	import { publicAddress, recordText, type AddressChange } from './dns';
 	import { mutationMessage } from './services';
 
@@ -61,11 +61,7 @@
 		dialog?.open();
 	}
 	const send = (a: string, b: string, update: boolean) =>
-		withStepUp(
-			() => runAction<AddressChange>('dns.address_set', { ...(server ? { server } : {}), ipv4: a, ipv6: b, ...(update ? { update_records: true } : {}) }, giveUpAfter(60_000)),
-			`to change the address of ${where}`,
-			'Confirm'
-		);
+		runAction<AddressChange>('dns.address_set', { ...(server ? { server } : {}), ipv4: a, ipv6: b, ...(update ? { update_records: true } : {}) }, giveUpAfter(60_000));
 
 	async function run(a: string, b: string, update: boolean) {
 		if (busy) return;
@@ -81,8 +77,7 @@
 			// Not waited for: a slow reload must not keep the buttons here dead.
 			void onsaved();
 		} catch (e) {
-			if (e instanceof Cancelled) error = 'Cancelled. Nothing was changed.';
-			else if (!(e instanceof ApiError)) throw e;
+			if (!(e instanceof ApiError)) throw e;
 			else if (e.status === 401) await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
 			else {
 				error = e.code === 'network' ? unknownOutcome('close this and look at the address before trying again') : mutationMessage(e);

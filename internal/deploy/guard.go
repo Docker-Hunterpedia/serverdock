@@ -287,8 +287,8 @@ func enforcedWith(ctx context.Context, q queryer, service int64) ([]edgepolicy.R
 }
 
 // guardChange writes one change of the protection of an app (0: of all apps) inside tx: the
-// stored state is read before and after the write, and a change that weakens needs a fresh
-// second factor, else nothing is written. The version goes up with every change.
+// stored state is read before and after the write, and a change that weakens needs a signed-in
+// session, else nothing is written. The version goes up with every change.
 func guardChange(ctx context.Context, tx *sql.Tx, c actions.Call, service int64, now time.Time, write func(before storedGuard) error) (shield.Verdict, error) {
 	before, err := loadStoredGuard(ctx, tx, service)
 	if err != nil {
@@ -321,8 +321,8 @@ func guardChange(ctx context.Context, tx *sql.Tx, c actions.Call, service int64,
 	was.Guard.Others, is.Guard.Others = others, others
 	v := shield.Classify(was, is)
 	// The console has its own gate: the person is on the machine.
-	if v.Weakens && c.Actor.Kind() != actions.KindSystem && !c.Actor.MFAFreshUntil().After(now) {
-		return v, &actions.DeniedError{Reason: "fresh two-factor confirmation required: this change makes the protection weaker", Code: "mfa_required"}
+	if v.Weakens && c.Actor.Kind() != actions.KindSystem && !c.Actor.TwoFactorUntil().After(now) {
+		return v, &actions.DeniedError{Reason: "a signed-in session is required: this change makes the protection weaker", Code: "mfa_required"}
 	}
 	return v, nil
 }

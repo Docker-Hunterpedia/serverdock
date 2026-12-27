@@ -6,7 +6,7 @@
 	import Dialog from './Dialog.svelte';
 	import Field from './Field.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { ApiError, Cancelled, giveUpAfter, runAction, signedOutReason, unknownOutcome, withStepUp } from './api';
+	import { ApiError, giveUpAfter, runAction, signedOutReason, unknownOutcome } from './api';
 	import { TUNNEL_GUIDE, tunnelState, tunnelStatus, type Schemas } from './dns';
 	import { loadErrorMessage, mutationMessage } from './services';
 
@@ -78,7 +78,6 @@
 	}
 
 	async function dialogFail(e: unknown) {
-		if (e instanceof Cancelled) return void (error = 'Cancelled. Nothing was changed.');
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 		error = e.code === 'network' ? unknownOutcome('close this and look at the tunnel before trying again') : mutationMessage(e);
@@ -99,11 +98,7 @@
 		}
 		busy = true;
 		try {
-			const out = await withStepUp(
-				() => runAction<Schemas['TunnelCreateOutput']>('tunnel.create', { ...input(), accept: true, account_token: token.trim(), ...(zone.trim() ? { zone: zone.trim().toLowerCase() } : {}) }, giveUpAfter(90_000)),
-				`to create a tunnel for ${where}`,
-				'Create the tunnel'
-			);
+			const out = await runAction<Schemas['TunnelCreateOutput']>('tunnel.create', { ...input(), accept: true, account_token: token.trim(), ...(zone.trim() ? { zone: zone.trim().toLowerCase() } : {}) }, giveUpAfter(90_000));
 			createDialog?.close();
 			problem = out.problem ?? '';
 			leftover = out.leftover;
@@ -145,11 +140,7 @@
 		error = '';
 		busy = true;
 		try {
-			const out = await withStepUp(
-				() => runAction<Schemas['TunnelRemoveOutput']>('tunnel.remove', { ...input(), ...(token.trim() ? { account_token: token.trim() } : {}) }, giveUpAfter(90_000)),
-				`to remove the tunnel of ${where}`,
-				'Remove the tunnel'
-			);
+			const out = await runAction<Schemas['TunnelRemoveOutput']>('tunnel.remove', { ...input(), ...(token.trim() ? { account_token: token.trim() } : {}) }, giveUpAfter(90_000));
 			removeDialog?.close();
 			problem = out.problem ?? '';
 			leftover = out.left;

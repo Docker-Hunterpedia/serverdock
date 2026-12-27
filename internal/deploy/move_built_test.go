@@ -474,7 +474,7 @@ func (d demotes) RefreshJobActor(ctx context.Context, a actions.Actor, enq time.
 	if err != nil || !*d.on {
 		return a, err
 	}
-	return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleMember, a.Scope(), a.MFAFreshUntil()), nil
+	return actions.UserSessionActor(a.ID(), a.SessionID(), actions.RoleMember, a.Scope(), a.TwoFactorUntil()), nil
 }
 
 // Someone who is not an administrator any more when the build ends queues no deploy, and the

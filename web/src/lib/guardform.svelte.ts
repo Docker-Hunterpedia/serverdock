@@ -2,7 +2,7 @@
 // which each save the whole of it with guard.set. What was typed and not saved survives a reload,
 // and what somebody else changed meanwhile is listed.
 import { goto } from '$app/navigation';
-import { ApiError, Cancelled, signedOutReason, unknownOutcome } from './api';
+import { ApiError, signedOutReason, unknownOutcome } from './api';
 import { consoleOff, focusStatus, getGuard, guardChange, lost, merge, stateSentence, toForm, toSettings, FIELD_LABELS, type Form, type Guard } from './guard';
 import { loadErrorMessage } from './services';
 import type { ServiceCtx } from './servicectx.svelte';
@@ -89,7 +89,7 @@ export class GuardForm {
 		this.busy = true;
 		this.ctx.say('Saving, waiting for the answer…');
 		try {
-			const out = await guardChange<{ version: number; notice?: string }>('guard.set', { service, version: this.guard.version, settings, ...more }, `to change the protection of ${service}`, 'Save');
+			const out = await guardChange<{ version: number; notice?: string }>('guard.set', { service, version: this.guard.version, settings, ...more });
 			if (service !== this.ref) return false;
 			this.base = sent;
 			await this.saved(`Saved.${out.notice ? ` ${out.notice}` : ''}`);
@@ -99,8 +99,7 @@ export class GuardForm {
 			return true;
 		} catch (e) {
 			if (service !== this.ref) return false;
-			if (e instanceof Cancelled) this.ctx.say('Cancelled. Nothing was changed.');
-			else if (!(e instanceof ApiError)) throw e;
+			if (!(e instanceof ApiError)) throw e;
 			else if (e.status === 401) await goto(`/signed-out?reason=${signedOutReason(e.code)}`);
 			else if (e.code === 'guard_changed') {
 				if (await this.load()) await this.ctx.alert('The protection was changed meanwhile. Nothing was saved. Your input is kept: check the changes below and save again.');

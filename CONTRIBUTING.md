@@ -1,6 +1,6 @@
 # Contributing to ServerDock
 
-Thanks for your interest. The latest release is **v0.1.1**: more than one server, managed from one panel. See the [roadmap](docs/roadmap.md).
+Thanks for your interest. The latest release is **v0.2.0**: a new dashboard, app templates, builds and previews, and app protection. See the [roadmap](docs/roadmap.md).
 
 ## Before you start
 

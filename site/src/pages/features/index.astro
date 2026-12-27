@@ -5,11 +5,13 @@ import Shot from '../../components/Shot.astro';
 import Next from '../../components/Next.astro';
 import { GROUPS, PLANNED } from '../../data/features';
 import { RELEASE } from '../../lib/status';
+
+const anyNext = GROUPS.some((g) => g.items.some((f) => f.next));
 ---
 
-<Base title="Features" description={`What ServerDock v${RELEASE!.version} does, what comes with the next release, and what is planned.`} path="/features/">
+<Base title="Features" description={`What ServerDock v${RELEASE!.version} does and what is planned.`} path="/features/">
 	<PageHead kicker="Features" title="Everything it does, by topic.">
-		<p class="lead">Rows marked <Next /> are built and are not in v{RELEASE!.version}, the latest release. Where something has not been tried against the real thing, the row says so.</p>
+		<p class="lead">What is in v{RELEASE!.version}, the latest release.{anyNext && <> Rows marked <Next /> are built and not released yet.</>} Where something has not been tried against the real thing, the row says so.</p>
 		<ul class="jump" role="list">
 			{GROUPS.map((g) => <li><a href={`#${g.id}`}>{g.name}</a></li>)}
 		</ul>

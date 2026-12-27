@@ -4,7 +4,7 @@
 	// Loaded on opening and by Refresh; nothing polls except the log of a running build (BuildLog).
 	import { onDestroy, onMount, tick } from 'svelte';
 	import type { ImageHook } from '../../../../../../../lib/ci';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
+	import { ApiError, runAction } from '../../../../../../../lib/api';
 	import {
 		BUILDS_DOCS_URL,
 		buildState,
@@ -32,7 +32,6 @@
 	import FormDialog from '../../../../../../../lib/FormDialog.svelte';
 	import GitSourceForm from '../../../../../../../lib/GitSourceForm.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
-	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import WebhookCard from '../../../../../../../lib/WebhookCard.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
 	import { FOLDER_REASON, can, isAdmin, usesServerFolder } from '../../../../../../../lib/me.svelte';
@@ -57,10 +56,6 @@
 	let saving = $state(false);
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
-	// What the next fresh code is for: the webhook card sets it before it asks; saving the source is the default.
-	let stepWhy = "";
-	let stepVerb = 'Save source';
 	let ctrl: AbortController | undefined;
 
 	const columns = [
@@ -168,7 +163,6 @@
 				(c) => (config = c),
 				() => undefined
 			);
-		setStepUpHandler((why = stepWhy, verb = stepVerb) => stepUp!.ask(why, verb));
 		ctx.extraRefresh = () => {
 			void loadBuilds();
 			void ciSteps?.load();
@@ -180,7 +174,6 @@
 		if (isAdmin()) void loadBuilders();
 		return () => {
 			ctx.extraRefresh = undefined;
-			setStepUpHandler(undefined);
 		};
 	});
 	onDestroy(() => ctrl?.abort());
@@ -211,9 +204,7 @@
 		saving = true;
 		try {
 			const was = !!git;
-			stepWhy = `to change the git source of ${ref}`;
-			stepVerb = 'Save source';
-			const out = await withStepUp(() => runAction<{ notice?: string }>('services.set_git_source', { service: ref, git: input }));
+			const out = await runAction<{ notice?: string }>('services.set_git_source', { service: ref, git: input });
 			if (ctx.ref !== ref) return undefined;
 			editing = false;
 			await ctx.load(false);
@@ -223,7 +214,6 @@
 			return undefined;
 		} catch (e) {
 			ctx.status = '';
-			if (e instanceof Cancelled) return 'Cancelled. The git source was not changed.';
 			if (!(e instanceof ApiError) || e.status === 401) {
 				if (ctx.ref === ref) await ctx.fail(e);
 				return undefined;
@@ -241,7 +231,7 @@
 		const end = ctx.begin('Build request sent, waiting for the answer…');
 		if (!end) return;
 		try {
-			const out = await withStepUp(() => runAction<StartedBuild>('builds.start', { service: ref }), `to build and deploy ${ref}`, 'Build and deploy');
+			const out = await runAction<StartedBuild>('builds.start', { service: ref });
 			if (ctx.ref !== ref) return;
 			await loadBuilds();
 			ctx.say(out.status === 'duplicate' ? `That commit was already built or queued: build #${out.build}.` : `Build #${out.build} queued. It runs in the background: its log is below.`);
@@ -298,14 +288,13 @@
 			},
 			async (image) => {
 				try {
-					await withStepUp(() => runAction('services.set_source', { service: ref, image_ref: image }), `to switch ${ref} to another image`, 'Switch');
+					await runAction('services.set_source', { service: ref, image_ref: image });
 					if (ctx.ref === ref) {
 						await ctx.load(false);
 						ctx.say(`${ref} now deploys ${image}. Use Deploy to run it.`);
 					}
 					return undefined;
 				} catch (e) {
-					if (e instanceof Cancelled) return { note: 'No code was entered, so nothing was switched.' };
 					if (!(e instanceof ApiError) || e.status === 401) {
 						if (ctx.ref === ref) await ctx.fail(e);
 						return undefined;
@@ -324,7 +313,6 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <FormDialog bind:this={formDialog} />
-<StepUpDialog bind:this={stepUp} />
 
 <div class="stack"><Card landmark={false} id="c-source" title="Source" subpage testid="card-source">
 	{#if editing}
@@ -402,7 +390,7 @@
 			<p class="note">Loading the steps…</p>
 		{:then { default: CiDeploy }}
 			{#key ctx.ref}
-				<CiDeploy bind:this={ciSteps} {ctx} focus={ciAsked} initial={hook} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} onhook={(exists) => (hook = hook && { ...hook, exists })} onclose={(build) => void closeSteps(build)} />
+				<CiDeploy bind:this={ciSteps} {ctx} focus={ciAsked} initial={hook} onhook={(exists) => (hook = hook && { ...hook, exists })} onclose={(build) => void closeSteps(build)} />
 			{/key}
 		{:catch}
 			<p class="note" role="alert">The steps could not be loaded. Reload the page.</p>
@@ -504,7 +492,7 @@
 		{/if}
 	</Card></div>
 
-	{#if git && isAdmin()}<div class="stack"><WebhookCard {ctx} step={(why, verb) => { stepWhy = why; stepVerb = verb; }} /></div>{/if}
+	{#if git && isAdmin()}<div class="stack"><WebhookCard {ctx} /></div>{/if}
 {/if}
 
 <style>

@@ -1,10 +1,12 @@
 // What was submitted is what is sent, also after the code dialog, and no late answer overwrites what a person typed.
 import { expect, nextCode, signIn, test, envBox } from './fixtures';
+import { PASSWORD } from './server';
 import { mockAction, seedService, serviceFixture } from './seed';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
 const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
+// Changing the password is one of the actions that still ask for a code (ADR 0052).
 const stepUp = json({ error: { code: 'mfa_required', message: 'a fresh code is needed' } }, 403);
 
 /** A request that waits until it is let go. */
@@ -17,26 +19,29 @@ test('the request after the code is the one that was submitted, and the form tak
 	allow5xx();
 	const first = gate();
 	const sent: unknown[] = [];
-	await page.route('**/api/v1/actions/tokens.create', async (r) => {
+	await page.route('**/api/v1/actions/auth.password_change', async (r) => {
 		sent.push(r.request().postDataJSON());
-		if (sent.length > 1) return r.fulfill(json({ data: { id: 1, token: 'sd_x_y', prefix: 'x', name: 'ci', scope: 'read', expires_at: '2027-01-01T00:00:00Z' } }));
+		if (sent.length > 1) return r.fulfill(json({ data: {} }));
 		await first.wait;
 		return r.fulfill(stepUp);
 	});
 	await page.route('**/api/v1/auth/reauth', (r) => r.fulfill(json({})));
 	await signIn(page, server, admin);
-	await page.goto(`${server.baseURL}/settings/security/tokens`);
-	await page.getByRole('button', { name: 'Create a token…' }).click();
-	const name = page.getByLabel('Name', { exact: true });
-	await name.fill('ci');
-	await name.press('Enter');
+	await page.goto(`${server.baseURL}/settings/security/sign-in`);
+	await page.getByRole('button', { name: 'Change password…' }).first().click();
+	const current = page.getByLabel('Current password');
+	await current.fill(PASSWORD);
+	const next = page.getByLabel('New password');
+	await next.fill('a few ordinary words');
+	await next.press('Enter');
+	await page.getByRole('button', { name: 'Change password and sign out' }).click();
 	await expect.poll(() => sent.length).toBe(1);
-	// Still focusable and readable, but it takes no typing and no choice.
-	await expect(name).toBeFocused();
+	// Still focusable and readable, but it takes no typing.
+	await next.focus();
 	await page.keyboard.type('-more');
-	await expect(name).toHaveValue('ci');
+	await expect(next).toHaveValue('a few ordinary words');
 	// Even a value that changed by another way is not what goes out.
-	await name.evaluate((e: HTMLInputElement) => {
+	await next.evaluate((e: HTMLInputElement) => {
 		e.form!.removeAttribute('data-hold');
 		e.value = 'another';
 		e.dispatchEvent(new Event('input'));

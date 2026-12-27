@@ -1,7 +1,7 @@
 package deploy
 
 // The actions of database access from outside (plan 0043, D). Opening is a signed-in
-// administrator's, with a fresh code; closing is safe for anyone who may administer.
+// signed-in administrator's; closing is safe for anyone who may administer.
 
 import (
 	"context"
@@ -118,7 +118,7 @@ func registerDatabaseAccess(r *actions.Registry, d *svcDeps) {
 		return fmt.Sprintf("%s tcp/%d ranges=%d", in.Service, in.PublicPort, len(in.Allow))
 	}
 	actions.Register(r, actions.Def[DatabaseOpenIn, PortChangeOut]{
-		Name: "databases.open_access", Summary: "Let a Postgres, MySQL, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator with fresh two-factor confirmation; API tokens are always denied. Run it dry first and accept its steps.",
+		Name: "databases.open_access", Summary: "Let a Postgres, MySQL, Redis, MongoDB or ClickHouse database be reached from outside over TLS, from a list of addresses; also changes the port, the addresses or the names. Needs a signed-in administrator; API tokens are always denied. Run it dry first and accept its steps.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: target,
 		DryRun: func(ctx context.Context, _ actions.Call, in DatabaseOpenIn) (actions.Plan, error) {
 			p, err := d.databaseReady(ctx, in)

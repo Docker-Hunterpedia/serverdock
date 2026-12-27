@@ -215,7 +215,7 @@ type RecoveryOut struct {
 type SessionInfoOut struct {
 	Username          string    `json:"username"`
 	PublicID          string    `json:"public_id"`
-	MFAFreshUntil     time.Time `json:"mfa_fresh_until"`
+	MFAFreshUntil     time.Time `json:"mfa_fresh_until" doc:"how long the last two-factor code counts: only changing how you sign in, who administers or the backup passphrase asks for a new one after it"`
 	IdleExpiresAt     time.Time `json:"idle_expires_at"`
 	AbsExpiresAt      time.Time `json:"abs_expires_at"`
 	Notice            Notice    `json:"notice"`
@@ -299,12 +299,13 @@ type PasskeyRemovedOut struct {
 
 // is SessionOnly: no API token, at any scope, can create, list or revoke tokens,
 // change the password or the authenticator, or look at sessions. The ones that
-// change a credential are Sensitive (fresh two-factor, audited intent first), and
+// change a credential are Sensitive (audited intent first) and RecentCode (a fresh
+// two-factor code), and
 // the ones that only remove access (tokens.revoke, auth.sessions_revoke) always
 // run even when the audit log is down.
 func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 	actions.Register(r, actions.Def[none, SessionInfoOut]{
-		Name: "auth.session_info", Summary: "The signed-in user, the session's expiry, the step-up window, the sign-in notice and the recovery codes left.",
+		Name: "auth.session_info", Summary: "The signed-in user, the session's expiry, how long the last two-factor code counts, the sign-in notice and the recovery codes left.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead, SessionOnly: true,
 		Execute: func(ctx context.Context, c actions.Call, _ none) (SessionInfoOut, error) {
 			uid, err := userID(c)
@@ -325,7 +326,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 
 	actions.Register(r, actions.Def[PasswordChangeIn, ChangedOut]{
 		Name: "auth.password_change", Summary: "Change the admin password. Ends every session and, unless keep_tokens, revokes every API token.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target: func(PasswordChangeIn) string { return "password" },
 		Execute: func(ctx context.Context, c actions.Call, in PasswordChangeIn) (ChangedOut, error) {
 			uid, err := userID(c)
@@ -376,7 +377,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 
 	actions.Register(r, actions.Def[none, ReenrollBeginOut]{
 		Name: "auth.totp_reenroll_begin", Summary: "Start replacing the authenticator: returns a new key and QR link (valid 10 minutes).",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target: func(none) string { return "totp" },
 		Execute: func(ctx context.Context, c actions.Call, _ none) (ReenrollBeginOut, error) {
 			uid, err := userID(c)
@@ -394,7 +395,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 
 	actions.Register(r, actions.Def[ReenrollConfirmIn, ChangedOut]{
 		Name: "auth.totp_reenroll_confirm", Summary: "Finish replacing the authenticator with a code from the new one. Ends every session and, unless keep_tokens, revokes every API token.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target: func(ReenrollConfirmIn) string { return "totp" },
 		// The audit row records the Host the confirmation came to (plan 0006 X5).
 		AuditActor: func(a actions.Actor) map[string]any {
@@ -418,7 +419,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 
 	actions.Register(r, actions.Def[none, RecoveryOut]{
 		Name: "auth.recovery_regenerate", Summary: "Replace all ten recovery codes; the new ones are returned once.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target: func(none) string { return "recovery_codes" },
 		Execute: func(ctx context.Context, c actions.Call, _ none) (RecoveryOut, error) {
 			uid, err := userID(c)
@@ -553,7 +554,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 }
 
 // registerPasskeyActions adds the Settings › Security passkey actions (plan 0013).
-// Adding and removing are Sensitive (fresh two-factor, audited intent first) and
+// Adding and removing are Sensitive (audited intent first), RecentCode and
 // SessionOnly; neither revokes anything else.
 func registerPasskeyActions(r *actions.Registry, s *Store, d ActionDeps) {
 	actions.Register(r, actions.Def[none, PasskeysOut]{
@@ -573,7 +574,7 @@ func registerPasskeyActions(r *actions.Registry, s *Store, d ActionDeps) {
 
 	actions.Register(r, actions.Def[none, PasskeyCreation]{
 		Name: "auth.passkey_register_begin", Summary: "Start adding a passkey on the panel domain: returns the challenge for the browser (valid 2 minutes, single use).",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target: func(none) string { return "passkeys" },
 		Execute: func(ctx context.Context, c actions.Call, _ none) (PasskeyCreation, error) {
 			uid, err := userID(c)
@@ -590,7 +591,7 @@ func registerPasskeyActions(r *actions.Registry, s *Store, d ActionDeps) {
 
 	actions.Register(r, actions.Def[PasskeyRegisterIn, PasskeyInfo]{
 		Name: "auth.passkey_register", Summary: "Finish adding a passkey with the browser's response. Revokes nothing.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target: func(i PasskeyRegisterIn) string { return "passkey:" + strings.TrimSpace(i.Name) },
 		AuditActor: func(a actions.Actor) map[string]any {
 			if a.Host() == "" {
@@ -613,7 +614,7 @@ func registerPasskeyActions(r *actions.Registry, s *Store, d ActionDeps) {
 
 	actions.Register(r, actions.Def[PasskeyRemoveIn, PasskeyRemovedOut]{
 		Name: "auth.passkey_remove", Summary: "Remove a passkey. Works on any address, including passkeys of an old panel domain. Revokes nothing else.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target: func(i PasskeyRemoveIn) string { return "passkey:" + strconv.FormatInt(i.ID, 10) },
 		Execute: func(ctx context.Context, c actions.Call, in PasskeyRemoveIn) (PasskeyRemovedOut, error) {
 			uid, err := userID(c)

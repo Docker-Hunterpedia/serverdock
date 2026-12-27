@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Settings > Updates (plan 0010, 0027): the running and newest versions, the daily check and Update now (fresh two-factor),
+	// Settings > Updates (plan 0010, 0027): the running and newest versions, the daily check and Update now,
 	// with what happens said first: apps keep running, the proxy and the panel are away for seconds, a failed trial rolls
 	// back by itself.
 	import { onDestroy, onMount } from 'svelte';
@@ -10,8 +10,7 @@
 	import Mark from '../../../../lib/Mark.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { runAction, setStepUpHandler } from '../../../../lib/api';
+	import { runAction } from '../../../../lib/api';
 	import { checkUpdate, releasePage, setTask, startUpdate } from '../../../../lib/maintenance';
 	import { MaintView } from '../../../../lib/maintview.svelte';
 	import { sentence } from '../../../../lib/services';
@@ -20,15 +19,12 @@
 	const view = new MaintView();
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	view.focusAlerts = () => alerts?.focus();
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(view.stepWhy, view.stepVerb));
 		void view.load();
 	});
 	onDestroy(() => {
 		view.abort();
-		setStepUpHandler(undefined);
 	});
 
 	const m = $derived(view.m);
@@ -43,8 +39,6 @@
 			async () => {
 				if (!m) return undefined;
 				const on = !m.update.check_on;
-				view.stepWhy = 'to change the daily update check';
-				view.stepVerb = 'Confirm';
 				await setTask('update_check', on);
 				await view.load();
 				return on ? 'The daily update check is on.' : 'The daily update check is off. ServerDock no longer contacts GitHub on its own.';
@@ -81,8 +75,6 @@
 			],
 			confirm: `Update to ${v}`
 		});
-		view.stepWhy = `to update ServerDock to ${v}`;
-		view.stepVerb = 'Confirm';
 		if (ok) await view.run('Starting the update…', async () => (await startUpdate(v), await view.load(), 'The update is queued. This page says when it has finished; use Refresh.'), 'The update was not started: ');
 	}
 </script>
@@ -90,7 +82,6 @@
 <SettingsSection section="Updates" description="The version running, the daily check and the last update." />
 <Alerts error={view.error} links={view.links} status={view.status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirmDialog} />
-<StepUpDialog bind:this={stepUp} />
 
 {#if !m}
 	{#if !view.error}<p class="note">Loading…</p>{:else}<div class="actions"><button type="button" onclick={() => view.load()}>Try again</button></div>{/if}
@@ -128,7 +119,7 @@
 			<button type="button" onclick={toggle} aria-disabled={view.busy ? 'true' : undefined}>Turn the daily check {m.update.check_on ? 'off' : 'on'}</button>
 		</div>
 	</Card>
-	<HostUpdates why={(t) => ((view.stepWhy = t), (view.stepVerb = 'Confirm'))} />
+	<HostUpdates />
 {/if}
 
 <style>

@@ -40,7 +40,9 @@ type HostCheck struct {
 	State  string `json:"state" doc:"ok, warning or unknown; unknown is never shown as ok"`
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
-	Source string `json:"source" doc:"service: read by the running server from files; doctor: from the last 'sudo serverdock doctor' (see checked_at)"`
+	// Command is what fixes it in a shell. It is not part of Detail: the panel leads with its own button.
+	Command string `json:"command,omitempty" doc:"the command that fixes it on the server, on a warning of the updates and restart-needed checks; where server updates from the panel are on, Settings › Updates does the same"`
+	Source  string `json:"source" doc:"service: read by the running server from files; doctor: from the last 'sudo serverdock doctor' (see checked_at)"`
 	// CheckedAt is when the doctor wrote the answer; empty for a service read.
 	CheckedAt string `json:"checked_at,omitempty" doc:"RFC 3339, only when source is doctor"`
 	Docs      string `json:"docs"`
@@ -177,8 +179,8 @@ func (h *HostChecks) updatesCheck() HostCheck {
 		c.State = "unknown"
 		c.Detail = "Could not read the pending updates: this server has no readable Ubuntu update-notifier file." + auto + " Check with: apt list --upgradable"
 	case u.Security > 0 && u.Automatic != checks.TriOn:
-		c.State = "warning"
-		c.Detail = fmt.Sprintf("%s pending, %s.%s Install them with: sudo apt upgrade", plural(u.Pending, "update"), plural(u.Security, "security update"), auto)
+		c.State, c.Command = "warning", "sudo apt upgrade"
+		c.Detail = fmt.Sprintf("%s pending, %s.%s", plural(u.Pending, "update"), plural(u.Security, "security update"), auto)
 	case u.Pending > 0:
 		c.State = "ok"
 		c.Detail = fmt.Sprintf("%s pending, %s.%s", plural(u.Pending, "update"), plural(u.Security, "security update"), auto)
@@ -197,7 +199,7 @@ func restartCheck(r checks.Reboot) HostCheck {
 	c := HostCheck{ID: CheckRestart, Title: "Restart needed", Source: "service"}
 	switch r.State {
 	case checks.TriOn:
-		c.State = "warning"
+		c.State, c.Command = "warning", "sudo reboot"
 		kernel := ""
 		if r.Newer != "" {
 			kernel = fmt.Sprintf("a newer kernel, %s, is installed", r.Newer)

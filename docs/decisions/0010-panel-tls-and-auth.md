@@ -1,5 +1,7 @@
 # 0010 — Panel TLS and authentication
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** sensitive actions, and making an API token, need the signed-in session, not a fresh code.
+
 **Status:** accepted · **Date:** 2026-11-20 (proposed), 2026-11-21 (accepted)
 
 **Context.** M2 exposes the first real attack surface: the panel, its first run, sign-in, sessions and API tokens. The maintainer decided (Q2) that the panel is reached over HTTPS on the server IP with a self-signed certificate whose fingerprint the console prints, that a panel domain can be added later, and that the IP redirects to the domain once the domain has a valid certificate. The maintainer also decided (Q8) that API tokens can't run destructive, sensitive or session-only actions, and can never manage tokens, auth settings or users. The threat model ([`docs/security.md`](../security.md) Draft 2) listed gaps G2–G10 for M2. ADR 0009 already separated the hub CA from the panel.

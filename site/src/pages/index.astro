@@ -3,7 +3,6 @@ import Base from '../layouts/Base.astro';
 import Shot from '../components/Shot.astro';
 import Cmd from '../components/Cmd.astro';
 import Code from '../components/Code.astro';
-import Next from '../components/Next.astro';
 import AppCard from '../components/AppCard.astro';
 import CompareTable from '../components/CompareTable.astro';
 import { IDLE_CPU, IDLE_RAM_MB, REPO } from '../config';
@@ -27,15 +26,15 @@ const stats = [
 ];
 
 const features = [
-	['Small footprint', 'One Go binary with SQLite inside. No Redis, no Swarm, no Kubernetes.', false],
-	['Automatic HTTPS', "Let's Encrypt for your domains, or upload a certificate of your own.", false],
-	['Rollback', 'Keep 1 to 10 versions of a service and go back to one of them.', false],
-	['More than one server', 'A new server connects out to the panel. No inbound port, no stored SSH key.', false],
-	['Passkeys and 2FA', 'Two-factor sign-in from the first run, passkeys, and API tokens that expire.', false],
-	['Audit log', 'Every action records who did it and when: people, tokens and the system.', false],
-	['Environments and members', 'Staging next to production, and people who deploy without being admins.', true],
-	['Web terminal', "A shell in an app's container, for administrators with a fresh two-factor code.", true],
-	['Previews', 'A copy of a project for each pull request, at its own address.', true],
+	['Small footprint', 'One Go binary with SQLite inside. No Redis, no Swarm, no Kubernetes.'],
+	['Automatic HTTPS', "Let's Encrypt for your domains, or upload a certificate of your own."],
+	['Rollback', 'Keep 1 to 10 versions of a service and go back to one of them.'],
+	['More than one server', 'A new server connects out to the panel. No inbound port, no stored SSH key.'],
+	['Passkeys and 2FA', 'Two-factor sign-in from the first run, passkeys, and API tokens that expire.'],
+	['Audit log', 'Every action records who did it and when: people, tokens and the system.'],
+	['Environments and members', 'Staging next to production, and people who deploy without being admins.'],
+	['Web terminal', "A shell in an app's container, for signed-in administrators."],
+	['Previews', 'A copy of a project for each pull request, at its own address.'],
 ] as const;
 
 const curl = `curl -X POST https://panel.example.com/api/v1/actions/services.deploy \\
@@ -89,7 +88,7 @@ const faq = [
 			<Cmd />
 			<p class="hero-note">Run it on a fresh server as a user who can use sudo. It checks a signed release before it runs anything.</p>
 			<Shot id="projects" eager sizes="(min-width: 72rem) 66rem, 100vw" />
-			<p class="demo-note">Demo data. The screenshots on this site show the dashboard of the next release.</p>
+			<p class="demo-note">Demo data, in the dashboard of the current release.</p>
 		</div>
 	</section>
 
@@ -103,9 +102,9 @@ const faq = [
 				</div>
 				<ul class="points" role="list">
 					<li><h3>Git, images, Compose</h3><p>A Dockerfile from GitHub, a registry image, or a Compose stack that passes the policy check.</p></li>
-					<li><h3>No Dockerfile <Next /></h3><p>Railpack can build from the source alone.</p></li>
+					<li><h3>No Dockerfile</h3><p>Railpack can build from the source alone.</p></li>
 					<li><h3>Automatic rollback</h3><p>If the new version is not healthy, the old one keeps serving.</p></li>
-					<li><h3>More Git hosts <Next /></h3><p>Push to deploy from GitLab, Gitea, Forgejo and Bitbucket Cloud.</p></li>
+					<li><h3>More Git hosts</h3><p>Push to deploy from GitLab, Gitea, Forgejo and Bitbucket Cloud.</p></li>
 				</ul>
 				<a class="more" href="/features/#deploy">All deploy features →</a>
 			</div>
@@ -129,7 +128,7 @@ const faq = [
 	<section class="sec" aria-labelledby="apps">
 		<div class="wrap">
 			<div class="head">
-				<p class="kicker">Templates <Next /></p>
+				<p class="kicker">Templates</p>
 				<h2 id="apps">Ready apps,<br />one click away.</h2>
 				<p>{all.length} templates. {own} are written in this repository with pinned images. The other {all.length - own} come from a public collection and are not tested by ServerDock.</p>
 			</div>
@@ -151,8 +150,8 @@ const faq = [
 				<ul class="list" role="list">
 					<li><p><b>Restore with a typed confirmation.</b> <span>Nothing is overwritten by accident.</span></p></li>
 					<li><p><b>ServerDock backs itself up</b> <span>every day, encrypted with your passphrase.</span></p></li>
-					<li><p><b>Restore tests</b> <Next /> <span>A backup is restored into a throwaway container and read back.</span></p></li>
-					<li><p><b>Volume backups, MongoDB, ClickHouse</b> <Next /> <span>Also SFTP and folder targets.</span></p></li>
+					<li><p><b>Restore tests</b> <span>A backup is restored into a throwaway container and read back.</span></p></li>
+					<li><p><b>Volume backups, MongoDB, ClickHouse</b> <span>Also SFTP and folder targets.</span></p></li>
 				</ul>
 			</div>
 			<Shot id="new-database" />
@@ -176,7 +175,7 @@ const faq = [
 						<li><span class="dot" aria-hidden="true"></span><p>Open ports<small>Only SSH, 80 and 443 answer.</small></p><em>OK</em></li>
 						<li><span class="dot" aria-hidden="true"></span><p>Firewall<small>A firewall is on.</small></p><em>OK</em></li>
 					</ul>
-					<p class="panel-foot"><Next /> Per-app protection: rate limits, address rules, timed bans and a request log.</p>
+					<p class="panel-foot">Per-app protection: rate limits, address rules, timed bans and a request log.</p>
 				</div>
 				<a class="more" href="/features/#shield">What ShieldDock does →</a>
 			</div>
@@ -232,15 +231,15 @@ const faq = [
 				</div>
 				<ul class="list" role="list">
 					<li><p><b>REST with OpenAPI.</b> <span>Tokens are read, write or admin, and they expire.</span></p></li>
-					<li><p><b>MCP, read-only.</b> <span>An AI client can look at services, deploys and checks. Secrets are removed.</span></p></li>
-					<li><p><b>CLI and GitHub Actions</b> <Next /> <span>Deploy from a terminal or a CI job.</span></p></li>
+					<li><p><b>MCP.</b> <span>An AI client can look at services, deploys and checks, with secrets removed. A change waits until you approve it.</span></p></li>
+					<li><p><b>CLI and GitHub Actions</b> <span>Deploy from a terminal or a CI job.</span></p></li>
 				</ul>
 			</div>
 			<div class="tabs" data-tabs="Ways to call ServerDock">
 				<Code id="api-rest" tab="REST" title="REST" code={curl} />
-				<Code id="api-cli" tab="CLI" title="Command line" code={cli} next />
+				<Code id="api-cli" tab="CLI" title="Command line" code={cli} />
 				<Code id="api-mcp" tab="MCP" title="MCP for Claude Code" code={mcp} />
-				<Code id="api-gha" tab="GitHub Actions" title="GitHub Actions" code={gha} next />
+				<Code id="api-gha" tab="GitHub Actions" title="GitHub Actions" code={gha} />
 			</div>
 		</div>
 	</section>
@@ -252,7 +251,7 @@ const faq = [
 				<h2 id="more">What a small team needs.<br />Little to look after.</h2>
 			</div>
 			<ul class="grid grid--3" role="list">
-				{features.map(([t, d, n]) => <li><h3>{t} {n && <Next />}</h3><p>{d}</p></li>)}
+				{features.map(([t, d]) => <li><h3>{t}</h3><p>{d}</p></li>)}
 			</ul>
 			<a class="more" href="/features/">See every feature →</a>
 		</div>

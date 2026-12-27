@@ -2,7 +2,7 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onMount, tick, onDestroy } from 'svelte';
-	import { logout, setStepUpFallback, signedOutReason } from '../../lib/api';
+	import { logout, signedOutReason } from '../../lib/api';
 	import ConfirmDialog from '../../lib/ConfirmDialog.svelte';
 	import { guard } from '../../lib/flow.svelte';
 	import AccountMenu from '../../lib/AccountMenu.svelte';
@@ -20,27 +20,10 @@
 	import { confirmThisBrowser, forgetConfirmation } from '../../lib/push';
 	import SelfStatus from '../../lib/SelfStatus.svelte';
 	import StateBadge from '../../lib/StateBadge.svelte';
-	import StepUpDialog from '../../lib/StepUpDialog.svelte';
 
 	let { children } = $props();
 
 	let confirmDialog: ConfirmDialog | undefined = $state();
-	// The code dialog of every page that has none of its own. It is there only while it asks: two on one page would share
-	// their ids.
-	let stepUp: StepUpDialog | undefined = $state();
-	let asking = $state(false);
-	onMount(() => {
-		setStepUpFallback(async (why, verb) => {
-			asking = true;
-			await tick();
-			try {
-				return await stepUp!.ask(why, verb);
-			} finally {
-				asking = false;
-			}
-		});
-		return () => setStepUpFallback(undefined);
-	});
 	// The shell is there right after a sign-in (plan 0047): a push subscription in this browser is tied to the new
 	// session, and another person's is deleted. A browser without one sends nothing.
 	onMount(() => void confirmThisBrowser().catch(() => {}));
@@ -197,7 +180,6 @@
 <a class="skip" href="#main" onclick={skip}>Skip to main content</a>
 
 <ConfirmDialog bind:this={confirmDialog} />
-{#if asking}<StepUpDialog bind:this={stepUp} />{/if}
 {#if Search}<Search bind:this={search} />{/if}
 
 <div class="shell">

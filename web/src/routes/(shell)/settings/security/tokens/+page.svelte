@@ -7,7 +7,7 @@
 	import Field from '../../../../../lib/Field.svelte';
 	import Mark from '../../../../../lib/Mark.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
-	import { ApiError, runAction, withStepUp, type TokenCreated, type TokenRow } from '../../../../../lib/api';
+	import { ApiError, runAction, type TokenCreated, type TokenRow } from '../../../../../lib/api';
 	import { isAdmin } from '../../../../../lib/me.svelte';
 	import { copyText } from '../../../../../lib/copy';
 	import { holdWhile } from '../../../../../lib/leave';
@@ -117,7 +117,7 @@
 		busyToken = true;
 		dlgStatus = 'Creating the token…';
 		try {
-			created = await withStepUp(() => runAction<TokenCreated>('tokens.create', { name: tokenName.trim(), scope: tokenScope, expires_in_days: days, ...(canAsk && tokenScope === 'read' ? { can_propose: true } : {}), ...(sendsLogs ? { can_read_logs: true, log_projects: logProjects } : {}), ...(upload_service ? { upload_service } : {}) }));
+			created = await runAction<TokenCreated>('tokens.create', { name: tokenName.trim(), scope: tokenScope, expires_in_days: days, ...(canAsk && tokenScope === 'read' ? { can_propose: true } : {}), ...(sendsLogs ? { can_read_logs: true, log_projects: logProjects } : {}), ...(upload_service ? { upload_service } : {}) });
 			dlgStatus = 'Token created. It is shown once.';
 			view.tokens = (await runAction<{ tokens: TokenRow[] }>('tokens.list')).tokens;
 			await tick();
@@ -148,7 +148,7 @@
 		});
 		if (!ok) return;
 		try {
-			await withStepUp(() => runAction('tokens.revoke', { id: t.id }));
+			await runAction('tokens.revoke', { id: t.id });
 			view.tokens = view.tokens.map((x) => (x.id === t.id ? { ...x, revoked: true } : x));
 			view.status = `Token "${t.name}" revoked.`;
 			if (!view.unrecorded) await focusAfterRemoval('tokens', index);

@@ -1,4 +1,4 @@
-import { expect, expectNoAxeViolations, nextCode, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
 import { mockAction } from './domains-helpers';
 import { seedService } from './seed';
 
@@ -247,14 +247,13 @@ test('image updates: an available update is said in words; Check now asks again'
 	expect(checks).toBe(1);
 });
 
-// Plan 0018 N-3, N-4: channel writes need a fresh two-factor code; a removal says it first announces itself.
-test('notifications: saving asks for a fresh code, says it may take 10 s, and a 409 reloads; digest and ShieldDock words', async ({ page, server, admin }) => {
-	let sets = 0;
+// Plan 0018 N-4: a removal says it first announces itself.
+test('notifications: saving asks for no code, and a 409 reloads; digest and ShieldDock words', async ({ page, server, admin }) => {
 	const at = { needs_action: false, handled: true, first_at: '2026-12-11T10:00:00Z', last_at: '2026-12-11T10:53:00Z', count: 1, suppressed: 0 };
 	await mockAction(page, 'notify.list', { channels: [CH] });
 	await mockAction(page, 'alerts.recent', { alerts: [{ ...at, kind: 'shield', title: 'ShieldDock: healed', send_state: 'digest' }] });
 	const refusal = (status: number, code: string, message: string) => ({ status, contentType: 'application/json', body: JSON.stringify({ error: { code, message } }) });
-	await page.route('**/api/v1/actions/notify.set', (r) => (++sets === 1 ? r.fulfill(refusal(403, 'mfa_required', 'A fresh code is needed.')) : r.fulfill(refusal(409, 'conflict', 'the channel was changed meanwhile: reload the page and try again'))));
+	await page.route('**/api/v1/actions/notify.set', (r) => r.fulfill(refusal(409, 'conflict', 'the channel was changed meanwhile: reload the page and try again')));
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/notifications`);
 	await expect(page.getByTestId('recent-alerts').getByText('Held for the daily digest').filter({ visible: true }).first()).toBeVisible();
@@ -262,34 +261,29 @@ test('notifications: saving asks for a fresh code, says it may take 10 s, and a 
 	const table = page.getByTestId('channels');
 	await table.getByRole('button', { name: 'Edit ops' }).filter({ visible: true }).first().click();
 	await page.getByRole('button', { name: 'Save changes' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(step).toContainText('to change the channel ops');
-	await expect(page.getByRole('status').filter({ hasText: '10 seconds' })).toBeVisible();
-	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Confirm' }).click();
 	const edit = page.getByRole('dialog', { name: 'Edit ops' });
 	await expect(edit.getByRole('alert')).toContainText('changed meanwhile');
 	await expect(edit.getByRole('alert')).toContainText('Nothing was changed.');
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 });
 
-test('notifications: deleting a channel asks for a fresh code and says it may take 10 s', async ({ page, server, admin }) => {
-	let deletes = 0;
+test('notifications: deleting a channel asks for no code and says it may take 10 s', async ({ page, server, admin }) => {
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
 	await mockAction(page, 'notify.list', { channels: [CH] });
 	await mockAction(page, 'alerts.recent', { alerts: [] });
-	await page.route('**/api/v1/actions/notify.delete', (r) => {
-		deletes++;
-		return deletes === 1 ? r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'A fresh code is needed.' } }) }) : r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { name: 'ops' } }) });
+	await page.route('**/api/v1/actions/notify.delete', async (r) => {
+		await held;
+		await r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { name: 'ops' } }) });
 	});
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/settings/notifications`);
 	const table = page.getByTestId('channels');
 	await table.getByRole('button', { name: 'Delete ops' }).filter({ visible: true }).first().click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Delete ops' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(step).toContainText('to delete the channel ops');
 	await expect(page.getByRole('status').filter({ hasText: '10 seconds' })).toBeVisible();
-	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Confirm' }).click();
+	release();
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 	await expect(page.getByRole('status').filter({ hasText: 'Deleted ops.' })).toBeVisible();
 	await expectNoAxeViolations(page, 'notifications, after a delete');
 	await noSideScroll(page);

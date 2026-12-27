@@ -441,13 +441,13 @@ func Register(r *actions.Registry, s *Store) {
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ListOut, error) { return s.list(ctx) },
 	})
 	actions.Register(r, actions.Def[SetIn, SetOut]{
-		Name: "notify.set", Summary: "Add or change a notification channel (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot, e-mail over SMTP with TLS required, Discord, Slack, ntfy, Gotify or Pushover, optionally for chosen projects only. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
+		Name: "notify.set", Summary: "Add or change a notification channel (needs a signed-in session; tokens and MCP clients cannot): a webhook (https, signed with HMAC-SHA256), a Telegram bot, e-mail over SMTP with TLS required, Discord, Slack, ntfy, Gotify or Pushover, optionally for chosen projects only. The host is checked against the network policy first. Secrets are sealed with the master key and never returned.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true,
 		Target:  func(in SetIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in SetIn) (SetOut, error) { return s.set(ctx, in) },
 	})
 	actions.Register(r, actions.Def[NameIn, NameIn]{
-		Name: "notify.delete", Summary: "Remove a notification channel and its sealed secret (needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot).",
+		Name: "notify.delete", Summary: "Remove a notification channel and its sealed secret (needs a signed-in session; tokens and MCP clients cannot).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true,
 		Target:  func(in NameIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in NameIn) (NameIn, error) { return s.delete(ctx, in) },

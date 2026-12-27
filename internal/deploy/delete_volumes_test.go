@@ -161,8 +161,8 @@ func TestDeleteVolumesIncludesDetachedOnes(t *testing.T) {
 	}
 }
 
-// delete_volumes is not remembered: a delete that was refused (the fresh window
-// ran out while the service stopped) and is asked for again, without the flag,
+// delete_volumes is not remembered: a delete that was refused (the sign-in
+// ended while the service stopped) and is asked for again, without the flag,
 // keeps the volumes.
 func TestDeleteAgainAsksForDeleteVolumesAgain(t *testing.T) {
 	v := newVolumeDelRigGate(t, true)
@@ -173,7 +173,7 @@ func TestDeleteAgainAsksForDeleteVolumesAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	offset.Store(int64(6 * time.Minute)) // the delete waited behind other work: its fresh window is over when it starts
+	offset.Store(int64(6 * time.Minute)) // the delete waited behind other work: the sign-in that queued it has ended when it starts
 	v.sched.OpenGate()
 	if s := v.wait(out.Job); s != jobs.StateFailed || v.jobError(out.Job) != ConfirmAgainMessage {
 		t.Fatalf("the first delete: %s %q", s, v.jobError(out.Job))

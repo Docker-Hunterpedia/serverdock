@@ -37,7 +37,7 @@ If a step fails, ServerDock starts the old version again on its old volume, whic
 
 If the new version already ran for a moment, what was written then is only in its own volume, and the panel says so.
 
-It needs a signed-in administrator, a fresh two-factor code and the typed name. An API token cannot do it.
+It needs a signed-in administrator and the typed name. An API token cannot do it.
 
 ## Go back
 

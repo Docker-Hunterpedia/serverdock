@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tabToElement, target, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, signIn, tabToElement, target, test } from './fixtures';
 import { mockAction, mockActionError, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -91,13 +91,6 @@ test('a rule that would refuse the person saving wants a tick, and removing it w
 	expireStepUp(server);
 	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Remove rule' }).click();
-	await page.getByRole('dialog', { name: /Confirm/ }).getByRole('button', { name: 'Cancel' }).click();
-	await expect(status(page)).toContainText('Cancelled. Nothing was changed.');
-	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
-	await page.getByRole('dialog').getByRole('button', { name: 'Remove rule' }).click();
-	const code = page.getByRole('dialog', { name: /Confirm/ });
-	await code.getByRole('textbox').fill(nextCode(admin));
-	await code.getByRole('button', { name: 'Save the rules' }).click();
 	await expect(status(page)).toContainText('Removed the rule office.');
 	await expect(status(page)).toBeFocused();
 });
@@ -295,12 +288,9 @@ test('removing a rule that others need asks and then removes it, loading once', 
 	await mockActionError(page, 'guard.rules_set', 409, 'needs_ack', 'the others would refuse you', 1);
 	await page.getByRole('button', { name: 'Remove rule office' }).filter({ visible: true }).click();
 	await page.getByRole('dialog', { name: 'Remove the rule office?' }).getByRole('button', { name: 'Remove rule' }).click();
-	// the code is asked again only once the answer is not needs_ack
 	await anyway.getByRole('button', { name: 'Remove anyway' }).click();
-	const code = page.getByRole('dialog', { name: /Confirm/ });
-	await code.getByRole('textbox').fill(nextCode(admin));
-	await code.getByRole('button', { name: 'Save the rules' }).click();
 	await expect(status(page)).toContainText('Removed the rule office.');
+	await expect(page.getByRole('dialog', { name: /Confirm/ })).toHaveCount(0);
 	expect(writes.at(-1)).toMatchObject({ ack_lockout: true, rules: [] });
 });
 

@@ -2,7 +2,7 @@
 	// One volume: its schedule, its copies and the volumes kept beside it (plan 0042, B). Every change is the server's answer:
 	// a restore or a switch is said as queued, never as done.
 	import { tick } from 'svelte';
-	import { giveUpAfter, runAction, withStepUp, type ActionInput } from './api';
+	import { giveUpAfter, runAction, type ActionInput } from './api';
 	import type { components } from './api-types';
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Field from './Field.svelte';
@@ -24,16 +24,16 @@
 		targets: Targets['targets'];
 		hasTarget: boolean;
 		busy: boolean;
-		act: (why: string, label: string, run: () => Promise<string>) => Promise<boolean>;
+		act: (label: string, run: () => Promise<string>) => Promise<boolean>;
 		say: (s: string) => void;
 		fail: (e: unknown) => Promise<void>;
 	};
 	let { service, preview = false, server = '', v, targets, hasTarget, busy, act: run, say, fail }: Props = $props();
 	const stopSays = $derived(server ? `${STOP_SAYS} From ${server} it passes through ServerDock: that can be long.` : STOP_SAYS);
 	/** An action of this volume: the notes of an earlier one no longer belong to what is shown. */
-	const act: Props['act'] = (why, label, work) => {
+	const act: Props['act'] = (label, work) => {
 		notes = [];
-		return run(why, label, work);
+		return run(label, work);
 	};
 
 	const uid = $derived(`vol-${v.name}`);
@@ -86,7 +86,7 @@
 			const last = v.last_backup?.mode === 'stop' && v.last_backup.hold_ms ? `Last time it was down ${howLong(v.last_backup.hold_ms)}.` : 'How long that takes is not known yet.';
 			if (!(await confirm?.ask({ title: `Stop ${service} and copy ${v.name}?`, lines: [stopSays, last], confirm: 'Stop and back up', danger: true }))) return say('Cancelled. Nothing was changed.');
 		}
-		const ok = await act(`to copy ${v.name}`, 'Queuing the copy…', async () => {
+		const ok = await act('Queuing the copy…', async () => {
 			const out = await runAction<components['schemas']['VolumesBackupOutput']>('volumes.backup', { service, volume: v.name, mode: how }, giveUpAfter(30_000));
 			return `Copy of ${v.name} queued (job ${out.job}). Choose Refresh to see it.`;
 		});
@@ -108,15 +108,15 @@
 			return;
 		}
 		const input: ActionInput<'volumes.schedule_set'> = { service, volume: v.name, schedule: cron.trim(), timezone: tz.trim() || 'UTC', mode, keep: Number(keep), max_minutes: Number(minutes), target: Number(target) };
-		await act(`to save how ${v.name} is copied`, 'Saving…', async () => {
-			await withStepUp(() => runAction('volumes.schedule_set', input, giveUpAfter(30_000)));
+		await act('Saving…', async () => {
+			await runAction('volumes.schedule_set', input, giveUpAfter(30_000));
 			panel = undefined;
 			return `Saved. ${input.schedule ? `${v.name} is copied on its schedule.` : `${v.name} is copied by hand only.`}`;
 		});
 	}
 
 	const accept = (b: Copy) =>
-		act(`to accept the new size of ${v.name}`, 'Saving…', async () => {
+		act('Saving…', async () => {
 			await runAction('volumes.accept_copy', { service, backup: b.id }, giveUpAfter(30_000));
 			return 'The new size is accepted: old copies are removed again by the retention rule.';
 		});
@@ -128,7 +128,7 @@
 			confirm: 'Restore into a new volume'
 		});
 		if (!yes) return say('Cancelled. Nothing was changed.');
-		await act(`to restore ${v.name}`, 'Queuing the restore…', async () => {
+		await act('Queuing the restore…', async () => {
 			const out = await runAction<components['schemas']['VolumesRestoreOutput']>('volumes.restore', { service, backup: b.id }, giveUpAfter(30_000));
 			// the status is the server's: it says that the job may still refuse for lack of space
 			return `Restore ${out.status} (job ${out.job}). Nothing new is in use: choose Refresh to see the new volume.`;
@@ -143,7 +143,7 @@
 				// for a database the server's own lines say what comes back with that volume
 				...(s.early_writes ? [s.early_writes] : []),
 				...(s.switch_notes?.length ? s.switch_notes : ['The volume in use now is kept. What was written to it since stays there and is not in the other one.']),
-				'Only a signed-in administrator can cancel or repeat a switch. Your next step is a fresh authenticator code.'
+				'Only a signed-in administrator can cancel or repeat a switch.'
 			],
 			label: `Type ${service} to confirm`,
 			value: '',
@@ -153,8 +153,8 @@
 			danger: true
 		});
 		if (!r?.ok) return say('Cancelled. Nothing was changed.');
-		await act(`to switch ${v.name}`, 'Queuing the switch…', async () => {
-			const out = await withStepUp(() => runAction<components['schemas']['VolumesSwitchOutput']>('volumes.switch', { service, volume: v.name, to: s.id }, giveUpAfter(30_000), service));
+		await act('Queuing the switch…', async () => {
+			const out = await runAction<components['schemas']['VolumesSwitchOutput']>('volumes.switch', { service, volume: v.name, to: s.id }, giveUpAfter(30_000), service);
 			queued = out.deploy;
 			notes = noteLines(out.note);
 			return `The switch is queued as deploy #${out.deploy}. It has not happened yet: follow that deploy.${notes.length ? ' Read the note below.' : ''}`;
@@ -167,7 +167,7 @@
 	async function remove(s: Spare) {
 		const r = await typed?.ask({
 			title: `Delete the volume beside ${v.name}?`,
-			lines: [`${spareKind(s)} ${sizeWords(s)}`, ...(s.early_writes ? [s.early_writes] : []), ...(otherVersion(s) ? ['It holds the other version of the database: deleting it ends the way back.'] : []), `The volume of ${absolute(s.since)} and everything in it is deleted. This cannot be undone. The volume in use is not touched.`, 'Your next step is a fresh authenticator code.'],
+			lines: [`${spareKind(s)} ${sizeWords(s)}`, ...(s.early_writes ? [s.early_writes] : []), ...(otherVersion(s) ? ['It holds the other version of the database: deleting it ends the way back.'] : []), `The volume of ${absolute(s.since)} and everything in it is deleted. This cannot be undone. The volume in use is not touched.`],
 			label: `Type ${service} to confirm`,
 			value: '',
 			confirm: 'Delete volume',
@@ -176,15 +176,15 @@
 			danger: true
 		});
 		if (!r?.ok) return say('Cancelled. Nothing was deleted.');
-		await act(`to delete a volume beside ${v.name}`, 'Deleting…', async () => {
-			await withStepUp(() => runAction('volumes.remove_kept', { service, spare: s.id }, giveUpAfter(120_000), service));
+		await act('Deleting…', async () => {
+			await runAction('volumes.remove_kept', { service, spare: s.id }, giveUpAfter(120_000), service);
 			return 'The volume is deleted.';
 		});
 	}
 
 	const keepCurrent = () =>
-		act(`to keep using the present ${v.name}`, 'Saving…', async () => {
-			await withStepUp(() => runAction('volumes.keep_current', { service, volume: v.name }, giveUpAfter(30_000)));
+		act('Saving…', async () => {
+			await runAction('volumes.keep_current', { service, volume: v.name }, giveUpAfter(30_000));
 			return `${v.name} stays as it is. What was found is now a kept volume.`;
 		});
 </script>
@@ -268,7 +268,6 @@
 			<Field id="{uid}-keep" label="Copies to keep" bind:value={keep} error={errors.keep} inputmode="numeric" autocomplete="off" />
 			<Field id="{uid}-minutes" label="Longest stop in minutes" bind:value={minutes} error={errors.minutes} inputmode="numeric" hint="A copy that takes longer is given up and the app starts again." autocomplete="off" />
 			{#if targets.length > 1}<TargetSelect id="{uid}-target" bind:value={target} {targets} keep={Number(keep) || undefined} />{/if}
-			<p class="hint">Your next step is a fresh authenticator code.</p>
 			<div class="actions"><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save schedule</button></div>
 		</form>
 	{/if}

@@ -11,10 +11,10 @@
 	import DnsResult from '../../../../../../../lib/DnsResult.svelte';
 	import Field from '../../../../../../../lib/Field.svelte';
 	import PageHeading from '../../../../../../../lib/PageHeading.svelte';
-	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, giveUpAfter, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
+	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
+	import { ApiError, Cancelled, giveUpAfter, runAction, signedOutReason } from '../../../../../../../lib/api';
 	import { checkDomain, checkFailure, dnsAnnouncement, domainPath, DNS_NOT_READY, domainsPath, listDomains, recordsHint, rememberAddrs, splitHeading, type DnsCheck, type Domain, type DomainChange } from '../../../../../../../lib/domains';
-	import { acceptingNames, DEEP_NAME, deepName, listZones, namesQuestion, proxyWarnings, enrolled, wildcardBase, zoneFor, type Schemas, type Zone } from '../../../../../../../lib/dns';
+	import { acceptingNames, addressEntered, addressPlace, DEEP_NAME, deepName, listZones, namesQuestion, proxyWarnings, enrolled, wildcardBase, zoneFor, type Schemas, type Zones } from '../../../../../../../lib/dns';
 	import { domainNotice } from '../../../../../../../lib/domainflow.svelte';
 	import { DEVICES_ONLY, privateName } from '../../../../../../../lib/internalca';
 	import { getService, notDone, servicePath } from '../../../../../../../lib/services';
@@ -38,10 +38,12 @@
 	let confirm: ConfirmDialog | undefined = $state();
 	let others: Domain[] = [];
 	let ctrl: AbortController | undefined;
-	let stepUp: StepUpDialog | undefined = $state();
-	let zones: Zone[] = $state([]);
+	let dnsInfo: Zones | undefined = $state();
+	const zones = $derived(dnsInfo?.zones ?? []);
 	/** The service's enrolled server; empty: this one. */
 	let server = $state('');
+	/** Which server the service is on has been read. */
+	let serverKnown = $state(false);
 	let createRecord = $state(false);
 	let proxied = $state(false);
 	let acceptDeep = $state(false);
@@ -50,7 +52,6 @@
 	let hasTunnel = $state(false);
 
 	onMount(() => {
-		setStepUpHandler((why, verb) => stepUp!.ask(why, verb));
 		ctrl = new AbortController();
 		// Only for the confirmation's note about another failing domain; the page works without it.
 		listDomains(undefined, ctrl.signal).then(
@@ -59,12 +60,13 @@
 		);
 		// Without these the page offers no DNS record; the domain can be added all the same.
 		listZones(ctrl.signal).then(
-			(z) => (zones = z.zones),
+			(z) => (dnsInfo = z),
 			() => {}
 		);
 		getService(ref, ctrl.signal).then(
 			(s) => {
 				server = enrolled(s.server);
+				serverKnown = true;
 				// Only an administrator is told; anyone else gets no tunnel choice.
 				runAction<Schemas['TunnelStatusOutput']>('tunnel.status', server ? { server } : {}, ctrl?.signal).then(
 					(t) => (hasTunnel = t.exists && t.state === 'on'),
@@ -76,7 +78,6 @@
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 	beforeNavigate(() => confirm?.close());
 
@@ -91,8 +92,10 @@
 	const canProxy = $derived(!wildcard && (!!zone || behindCloudflare));
 	const tunnelChoice = $derived(hasTunnel && !!zone);
 	const tunnel = $derived(tunnelChoice && via === 'tunnel');
+	/** No record can be made: the app's server has no public address entered. */
+	const noAddress = $derived(serverKnown && !!dnsInfo && !addressEntered(dnsInfo, server));
 	// A tunnel name gets its own record, and is behind Cloudflare by itself.
-	const create = $derived(!tunnel && createRecord && !!zone);
+	const create = $derived(!tunnel && createRecord && !!zone && !noAddress);
 	const mark = $derived(!tunnel && proxied && canProxy);
 	const deep = $derived((mark || tunnel) && !!zone && deepName(typed, zone.zone));
 	const byDns = $derived(!!zone && !server && source === 'automatic' && !priv);
@@ -170,13 +173,12 @@
 		// What was ticked for Cloudflare is named in the confirmation as well.
 		const dnsLines = [
 			...(create ? [`ServerDock also makes ${mark ? 'a proxied' : 'a'} DNS record of ${typed} in the Cloudflare zone ${zone?.zone}, with the address entered for ${server || 'this server'}${mark ? ", so visitors go through Cloudflare's proxy" : ''}.`] : []),
-			...(mark && !create ? [`ServerDock marks ${typed} as behind Cloudflare's proxy. It changes no DNS record.`] : []),
-			...(mark ? ['You will be asked for a fresh code from your authenticator app.'] : [])
+			...(mark && !create ? [`ServerDock marks ${typed} as behind Cloudflare's proxy. It changes no DNS record.`] : [])
 		];
 		const ok = await confirm?.ask({
 			title: `Add ${typed} to ${svcName}?`,
 			lines: tunnel
-				? [`ServerDock will add ${typed} to the service ${svcName}, reached through the Cloudflare tunnel of ${server || 'this server'}, and make its DNS record in the zone ${zone?.zone}.`, 'You will be asked for a fresh code from your authenticator app.']
+				? [`ServerDock will add ${typed} to the service ${svcName}, reached through the Cloudflare tunnel of ${server || 'this server'}, and make its DNS record in the zone ${zone?.zone}.`]
 				: priv
 				? [`ServerDock will add ${typed} to the service ${svcName}. No public authority certifies a private name.`, 'On the next screen the internal CA signs its certificate. Until then visitors see a certificate warning.']
 				: upload
@@ -190,7 +192,7 @@
 						'This takes a few minutes. The proxy loads the new configuration once; your other apps keep serving.',
 						...dnsLines
 					],
-			warnings: [...notes(), ...(deep ? [DEEP_NAME] : []), ...(wildcard ? ['A wildcard needs a fresh code from your authenticator app.'] : [])],
+			warnings: [...notes(), ...(deep ? [DEEP_NAME] : [])],
 			confirm: `Add ${typed}`
 		});
 		if (!ok) return;
@@ -200,9 +202,8 @@
 		try {
 			const input = { service: ref, name: typed, source: upload ? 'upload' : source, ...(!upload && test ? { test_certs: true } : {}), ...(tunnel ? { via: 'tunnel' } : {}), ...dns };
 			const slow = tunnel || 'dns' in dns;
-			const why = mark ? `to add ${typed} behind Cloudflare's proxy` : `to add ${typed}`;
 			const out = await acceptingNames(
-				(accept) => withStepUp(() => runAction<DomainChange>('domains.add', { ...input, ...accept }, slow ? giveUpAfter(90_000) : undefined), why, 'Add domain'),
+				(accept) => runAction<DomainChange>('domains.add', { ...input, ...accept }, slow ? giveUpAfter(90_000) : undefined),
 				async (names) => !!(await confirm?.ask(namesQuestion(names, `Accept and add ${typed}`)))
 			);
 			const added = out.domain.name;
@@ -247,7 +248,6 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={confirm} />
-<StepUpDialog bind:this={stepUp} />
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs" role="list">
@@ -314,12 +314,12 @@
 				<div class="choice">
 					<input type="radio" name="via" id="via-direct" value="direct" bind:group={via} aria-describedby="via-direct-h" />
 					<label for="via-direct">Directly</label>
-					<p class="hint" id="via-direct-h">DNS names the server's address. Ports 80 and 443 are open to the internet.</p>
+					<p class="hint" id="via-direct-h">{proxied && canProxy ? "The record holds the server's address, and Cloudflare's proxy passes visitors on to it." : "DNS names the server's address."} Ports 80 and 443 are open to the internet.</p>
 				</div>
 				<div class="choice">
 					<input type="radio" name="via" id="via-tunnel" value="tunnel" bind:group={via} aria-describedby="via-tunnel-h" />
 					<label for="via-tunnel">Through the Cloudflare tunnel</label>
-					<p class="hint" id="via-tunnel-h">ServerDock makes the record itself. No port has to be open. Needs a fresh code.</p>
+					<p class="hint" id="via-tunnel-h">ServerDock makes the record itself. No port has to be open.</p>
 				</div>
 			</div>
 		</fieldset>
@@ -327,7 +327,10 @@
 	{#if tunnel && deep}
 		<label class="chk"><input type="checkbox" id="f-deep" bind:checked={acceptDeep} /><span>I accept: {DEEP_NAME}</span></label>
 	{/if}
-	{#if zone && !tunnel}
+	{#if zone && !tunnel && noAddress}
+		{@const at = addressPlace(server)}
+		<p class="banner" data-testid="no-address"><StatusIcon name="warn" /> ServerDock cannot make the DNS record yet: no public address is entered for {server || 'this server'}. Enter it first at <a href={at.href}>{at.text}</a>, or add the domain and make the record yourself.</p>
+	{:else if zone && !tunnel}
 		<div class="field">
 			<label class="chk"><input type="checkbox" id="f-create" bind:checked={createRecord} aria-describedby="create-h" /><span>Create the DNS record for me</span></label>
 			<p class="hint indent" id="create-h">ServerDock makes the record in the Cloudflare zone {zone.zone}, with the address entered for {server || 'this server'} (<a href="/settings/dns">Settings › DNS</a>).</p>
@@ -336,7 +339,7 @@
 	{#if canProxy && !tunnel}
 		<div class="field">
 			<label class="chk"><input type="checkbox" id="f-proxied" bind:checked={proxied} aria-describedby="proxied-h" /><span>Behind Cloudflare's proxy</span></label>
-			<p class="hint indent" id="proxied-h">{zone ? 'With the record, ServerDock turns the proxy on for it. Needs a fresh code.' : 'Only marks the name as proxied: ServerDock changes no record. Needs a fresh code.'}</p>
+			<p class="hint indent" id="proxied-h">{zone && !noAddress ? 'With the record, ServerDock turns the proxy on for it.' : 'Only marks the name as proxied: ServerDock changes no record.'}</p>
 			{#if proxied}
 				<ul class="indent hint" data-testid="proxy-warnings">{#each proxyWarnings(zone, byDns, absolute) as w (w)}<li>{w}</li>{/each}</ul>
 				{#if deep}

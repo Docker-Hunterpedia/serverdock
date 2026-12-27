@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -102,9 +103,27 @@ func TestAgentWithoutIdentityExits78(t *testing.T) {
 	}
 }
 
+// lockedLog is a buffer that is read while something may still write to it.
+type lockedLog struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
 func TestRunAgentStopsOnCancelAndLogsNoSecret(t *testing.T) {
 	data, cert, env := enrolledAgentData(t, "web1")
-	var logs bytes.Buffer
+	var logs lockedLog // the clean-up of a builder may still write when Run has returned
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {

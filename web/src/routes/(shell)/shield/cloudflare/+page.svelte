@@ -63,7 +63,7 @@
 		busy = true;
 		await shell?.say('Checking the token with Cloudflare…');
 		try {
-			await guardChange('cf_analytics.zone_set', { label, zone_id: zoneID, token }, 'to store a Cloudflare token', 'Save');
+			await guardChange('cf_analytics.zone_set', { label, zone_id: zoneID, token });
 			const added = label;
 			label = zoneID = token = '';
 			await load();
@@ -80,7 +80,7 @@
 		const ok = await confirmDialog?.ask({ title: `Forget the zone ${z.label}?`, lines: ['The zone and its token are deleted here. The token stays valid at Cloudflare until you delete it there.'], confirm: 'Forget zone', danger: true });
 		if (!ok) return;
 		try {
-			await guardChange('cf_analytics.zone_remove', { id: z.id }, 'to forget a zone');
+			await guardChange('cf_analytics.zone_remove', { id: z.id });
 			await load();
 			await shell?.say(`Forgot the zone ${z.label}.`);
 		} catch (e) {

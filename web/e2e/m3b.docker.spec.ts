@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, test, waitForDeploy, envBox, secretLock } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, signIn, test, waitForDeploy, envBox, secretLock } from './fixtures';
 import { DOCKER_SOCKET, TEST_APP_IMAGE, startServer, uniqueProject, type TestServer } from './server';
 
 // Plan 0005 steps 13 and 14 with real containers: a saved variable reaches the app, a memory limit and a volume
@@ -90,24 +90,21 @@ test.describe('Variables, limits and storage with real Docker', () => {
 			await expect(page.getByTestId('deploy-memory')).toHaveText('64 MB');
 			await expect(page.getByTestId('deploy-cpus')).toHaveText('0.5 CPUs');
 
-			// A volume: saved with a fresh code, and the next deploy is stop-first.
+			// A volume: saved without a code although the last one is old, and the next deploy is stop-first.
 			await page.goto(`${server.baseURL}/services/${ref}/settings?part=storage`);
 			await page.getByLabel('Volume name').fill('data');
 			await page.getByLabel('Path in the container').first().fill('/data');
 			await page.getByRole('button', { name: 'Add volume' }).click();
 			expireStepUp(server);
 			await page.getByRole('button', { name: /Save storage/ }).click();
-			const step = dialog(page, 'Confirm it is you');
-			await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-			const usedWindow = Math.floor(Date.now() / 30_000);
-			await step.getByRole('button', { name: 'Confirm' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'the next deploy runs stop-first' })).toBeVisible();
 			await expect(page.locator('tr[data-mount="data"]')).toContainText('◆ Saved, applies at next deploy');
-			const settings = page.getByRole('navigation', { name: 'Settings of web' });
-			await settings.getByRole('link', { name: 'General' }).click();
-			await expect(page.getByRole('radio', { name: 'Blue-green' })).toHaveAttribute('aria-disabled', 'true');
-			await page.getByRole('button', { name: 'Deploy now' }).first().click();
+			await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
+			// Deploy now is offered beside what was saved.
+			await page.getByRole('button', { name: 'Deploy now' }).click();
 			await waitForDeploy(server, ref, 3);
+			await page.getByRole('navigation', { name: 'Settings of web' }).getByRole('link', { name: 'General' }).click();
+			await expect(page.getByRole('radio', { name: 'Blue-green' })).toHaveAttribute('aria-disabled', 'true');
 			await page.goto(`${server.baseURL}/services/${ref}/deploys/3`);
 			await expect(page.getByTestId('this-deploy')).toContainText('Stop-first (forced by a writable mount)');
 			await expect(page.getByTestId('deploy-mounts')).toContainText('data at /data, read-write');
@@ -119,16 +116,12 @@ test.describe('Variables, limits and storage with real Docker', () => {
 
 			// Delete with the box unticked keeps the volume, and the Services list says so.
 			expireStepUp(server);
-			// A code works once: wait for the next 30-second window before asking for another.
-			while (Math.floor(Date.now() / 30_000) === usedWindow) await page.waitForTimeout(1000);
 			await page.getByRole('navigation', { name: 'Settings of web' }).getByRole('link', { name: 'Move or delete' }).click();
 			await page.getByRole('button', { name: 'Delete service' }).click();
 			const d = dialog(page, `Delete ${ref}?`);
 			await expect(d).toContainText('data, at /data');
 			await d.getByLabel(`Type ${ref} to confirm`).fill(ref);
 			await d.getByRole('button', { name: `Delete ${ref}, keep volumes` }).click();
-			await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-			await step.getByRole('button', { name: 'Confirm' }).click();
 			await expect(page).toHaveURL(/\/services$/);
 			await expect.poll(() => server.query(`SELECT 1 FROM services WHERE name = 'web'`).length, { timeout: 90_000 }).toBe(0);
 			await expect(async () => {

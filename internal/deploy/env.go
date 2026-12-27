@@ -211,7 +211,7 @@ func RegisterEnvActions(r *actions.Registry, deps EnvDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[EnvRevealIn, EnvRevealOut]{
-		Name: "services.env_reveal", Summary: "Show one secret variable of the current version. Needs fresh two-factor confirmation; API tokens and MCP cannot run it; the intent is recorded before the value is read.",
+		Name: "services.env_reveal", Summary: "Show one secret variable of the current version. Needs a signed-in session; API tokens and MCP cannot run it; the intent is recorded before the value is read.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Sensitive: true,
 		Target: func(in EnvRevealIn) string { return in.Service + "#" + in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in EnvRevealIn) (EnvRevealOut, error) {

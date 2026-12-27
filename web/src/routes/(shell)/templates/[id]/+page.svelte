@@ -2,16 +2,17 @@
 	// Install one template (plan 0044, E). An app whose first account is nobody's yet gets a site login before its address.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../lib/api';
+	import { onMount, tick } from 'svelte';
+	import { ApiError, runAction } from '../../../../lib/api';
 	import AppIcon from '../../../../lib/AppIcon.svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import Field from '../../../../lib/Field.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import PasswordField from '../../../../lib/PasswordField.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
+	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	import { copyText } from '../../../../lib/copy';
+	import { listZones, zoneFor, type Zones } from '../../../../lib/dns';
 	import { listNotice } from '../../../../lib/flow.svelte';
 	import { ACCOUNT_WORDS, lines, newPassword, serviceWords, type InstallInput, type InstallOutput, type Template } from '../../../../lib/templates';
 
@@ -19,7 +20,6 @@
 	let alert: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
 	let alerts: Alerts | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let status = $state('');
 	// The project an install left unfinished.
 	let unfinished = $state('');
@@ -30,14 +30,22 @@
 	let user = $state('owner');
 	let password = $state('');
 	let deployNow = $state(true);
+	// The stored Cloudflare zones and this server's address; absent when they can't be read (not an administrator).
+	let zones: Zones | undefined = $state();
+	let createRecord = $state(true);
 	let errors: Record<string, string> = $state({});
 	// Such an app gets no address until ServerDock changed its password.
 	const later = $derived(template?.first_account.kind === 'default_password');
 	const closed = $derived(!later && template?.first_account.kind !== 'generated');
 	const needsLogin = $derived(closed && (template?.needs.https || domain.trim() !== ''));
+	const zone = $derived(later ? undefined : zoneFor(domain.trim().toLowerCase().replace(/\.$/, ''), zones?.zones ?? []));
+	const address = $derived(!!(zones?.address.ipv4 || zones?.address.ipv6));
+	const domainHint = $derived.by(() => {
+		if (template?.needs.https) return zone ? 'Its DNS record must point at this server.' : 'Point its DNS record at this server first.';
+		return `Without one the app has no public address yet; add one later on the service page.${zone ? '' : ' With one, its DNS record must point at this server.'}`;
+	});
 
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(`to install ${template?.name} as ${project.trim()}`, 'Install'));
 		runAction<Template>('templates.get', { template: page.params.id! }).then(
 			(t) => {
 				template = t;
@@ -45,8 +53,9 @@
 			},
 			(err) => (alert = err instanceof ApiError ? err.message : 'The template could not be read.')
 		);
+		// Without them the form is as it is for anyone who can't read the zones.
+		listZones().then((z) => (zones = z), () => {});
 	});
-	onDestroy(() => setStepUpHandler(undefined));
 
 	function generate() {
 		password = newPassword();
@@ -84,20 +93,20 @@
 		try {
 			const input: InstallInput = { template: template.id, project: project.trim(), deploy: deployNow };
 			if (domain.trim()) input.domain = domain.trim();
+			if (zone && address && createRecord) input.create_dns = true;
 			if (needsLogin) {
 				input.login_user = user.trim();
 				input.login_password = password;
 			}
-			const out = await withStepUp(() => runAction<InstallOutput>('templates.install', input));
+			const out = await runAction<InstallOutput>('templates.install', input);
 			password = '';
-			listNotice.message = [`${template.name} installed in ${out.project}. ${out.notice}`, ...out.services.map(serviceWords)].filter(Boolean).join(' ');
+			const record = out.record_result;
+			// Not done: the app is installed, and the record is not said to exist.
+			const dns = record && (record.done ? record.message : `The DNS record is not confirmed. ${record.message ?? ''}`);
+			listNotice.message = [`${template.name} installed in ${out.project}. ${out.notice}`, dns, ...out.services.map(serviceWords)].filter(Boolean).join(' ');
 			await goto(`/templates/installed/${out.project}`);
 		} catch (err) {
 			status = '';
-			if (err instanceof Cancelled) {
-				status = 'Cancelled. Nothing was installed.';
-				return;
-			}
 			alert = err instanceof ApiError ? err.message : 'The template could not be installed.';
 			if (err instanceof ApiError && err.code === 'install_unfinished') unfinished = project.trim();
 			await tick();
@@ -135,7 +144,15 @@
 		<Card id="install" title="Your new project">
 			<form onsubmit={install} novalidate>
 				<Field id="t-project" label="New project's name" bind:value={project} error={errors.project} autocomplete="off" />
-				{#if later}<p class="hint">Add a domain on the project's service after ServerDock has changed the default password.</p>{:else}<Field id="t-domain" label={template.needs.https ? 'Domain' : 'Domain (optional)'} bind:value={domain} error={errors.domain} autocomplete="off" hint={template.needs.https ? 'Point its DNS record at this server first.' : 'Without one the app has no public address yet; add one later on the service page.'} />{/if}
+				{#if later}<p class="hint">Add a domain on the project's service after ServerDock has changed the default password.</p>{:else}<Field id="t-domain" label={template.needs.https ? 'Domain' : 'Domain (optional)'} bind:value={domain} error={errors.domain} autocomplete="off" hint={domainHint} />{/if}
+				{#if zone && address}
+					<div class="record">
+						<label class="chk"><input type="checkbox" id="t-create" bind:checked={createRecord} aria-describedby="t-create-h" /> Create the DNS record for me</label>
+						<p class="hint" id="t-create-h">ServerDock makes the record in the Cloudflare zone {zone.zone}, with the address entered for this server (<a href="/settings/dns">Settings › DNS</a>).</p>
+					</div>
+				{:else if zone}
+					<p class="warn"><StatusIcon name="warn" /> No DNS record can be made yet: enter this server's public address in <a href="/settings/dns">Settings › DNS</a> first. Otherwise make the record at Cloudflare yourself.</p>
+				{/if}
 				{#if needsLogin}
 					<fieldset>
 						<legend>Site login in front of the app</legend>
@@ -150,7 +167,6 @@
 				{/if}
 				<label class="chk"><input type="checkbox" bind:checked={deployNow} /> Deploy now</label>
 				{#if needsLogin}<p class="hint" id="t-copy-first">Copy the password before you press Install; it is not shown again.</p>{/if}
-				<p class="hint">Your next step is a fresh authenticator code, because a template sets storage and variables.</p>
 				<div class="actions">
 					<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined} aria-describedby={needsLogin ? 't-copy-first' : undefined}>{busy ? 'Installing…' : `Install ${template.name}`}</button>
 					<a class="button" href="/templates">Cancel</a>
@@ -182,7 +198,6 @@
 	</div>
 {/if}
 
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	.t {
@@ -206,6 +221,12 @@
 	.chk input {
 		width: 1.25rem;
 		height: 1.25rem;
+		margin: 0;
+	}
+	.record {
+		margin: 0 0 1rem;
+	}
+	.record p {
 		margin: 0;
 	}
 	.srows {

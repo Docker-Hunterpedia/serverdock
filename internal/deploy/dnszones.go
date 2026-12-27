@@ -641,13 +641,13 @@ func registerZoneActions(r *actions.Registry, d *svcDeps) {
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (ZonesOut, error) { return d.zonesList(ctx) },
 	})
 	actions.Register(r, actions.Def[ZoneSetIn, ZoneSetOut]{
-		Name: "dns.zone_set", Summary: "Add a Cloudflare zone, or replace its token. The token is checked by using it (a test record is made and deleted) and stored encrypted. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "dns.zone_set", Summary: "Add a Cloudflare zone, or replace its token. The token is checked by using it (a test record is made and deleted) and stored encrypted. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target:  func(in ZoneSetIn) string { return in.Zone },
 		Execute: func(ctx context.Context, _ actions.Call, in ZoneSetIn) (ZoneSetOut, error) { return d.zoneSet(ctx, in) },
 	})
 	actions.Register(r, actions.Def[ZoneRemoveIn, ZoneRemoveOut]{
-		Name: "dns.zone_remove", Summary: "Remove a Cloudflare zone and its token. Refused while a domain uses it for its certificate or ServerDock's records are in it. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "dns.zone_remove", Summary: "Remove a Cloudflare zone and its token. Refused while a domain uses it for its certificate or ServerDock's records are in it. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in ZoneRemoveIn) string { return in.Zone },
 		Execute: func(ctx context.Context, _ actions.Call, in ZoneRemoveIn) (ZoneRemoveOut, error) {

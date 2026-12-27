@@ -4,7 +4,7 @@ A preview is a copy of a project made for one pull request (merge request on Git
 
 ## Switch them on
 
-On **Services**, open **Previews** under the project and fill in the settings. Saving asks for a fresh two-factor code. A project made from a template cannot have previews.
+On **Services**, open **Previews** under the project and fill in the settings. Saving needs a signed-in administrator. A project made from a template cannot have previews.
 
 1. **Repository and provider.** On GitHub the GitHub App is used (Settings > Builds). An app made earlier must be given **Pull requests: read** and the event **pull_request** on GitHub, and each installation has to accept the change. GitLab and Gitea need a stored git token that fetches, another one that writes commit statuses, and a webhook: the page shows its address and, once, its secret. Choose merge request (GitLab) or pull request (Gitea) events and keep certificate checks on.
 2. **Base domain**, such as `preview.example.com`, with a DNS wildcard record pointing at the server. Each preview's name gets its own certificate, which counts toward Let's Encrypt's weekly limit, or you use a stored wildcard certificate. If the base domain shares its registrable domain (`example.com`) with the panel or an app, code in a preview can read and set their cookies: use a separate domain, or accept it (not possible together with forks).
@@ -18,7 +18,7 @@ A preview runs on the panel's server or on a connected server you name. A projec
 
 Off by default. When on, they run only on a connected server that is kept for them: it must be a builder (`serverdock-agent builder on`, see [builds elsewhere](builds-elsewhere.md)), hold no other project, not be the default builder and not be the same machine as the panel or another server. ServerDock cannot see containers there that it did not start, so use a machine with nothing else on it.
 
-**Every commit needs an administrator's approval**, with a fresh two-factor code. The dialog links to the changes and says what the code can reach: the preview's plain variables, the internet, that server's local network and its metadata address, its processor and memory. It gets no secret variable, no git or registry credential and no copy of a database, and its build cache is thrown away. Look at the changes at your Git host before you approve: you also approve whatever the commit downloads while it builds and runs. A bot with an ordinary user name is not recognised as a bot on GitLab and Gitea.
+**Every commit needs an administrator's approval.** The dialog links to the changes and says what the code can reach: the preview's plain variables, the internet, that server's local network and its metadata address, its processor and memory. It gets no secret variable, no git or registry credential and no copy of a database, and its build cache is thrown away. Look at the changes at your Git host before you approve: you also approve whatever the commit downloads while it builds and runs. A bot with an ordinary user name is not recognised as a bot on GitLab and Gitea.
 
 ## Working with previews
 

@@ -1,7 +1,7 @@
 // The promote flow (plan 0038 F, plan 0039 D), shared by the service's Promote card and the Environments page:
 // name what the target lacks, confirm, and ask once more only when the server says it may be another program.
 import type ConfirmDialog from './ConfirmDialog.svelte';
-import { ApiError, changedSince, runAction, withStepUp } from './api';
+import { ApiError, changedSince, runAction } from './api';
 import { promotionLines } from './configfile';
 import type { components } from './api-types';
 import { missingLines, withoutApiHint } from './environments';
@@ -119,7 +119,7 @@ async function send(f: PromoteFlow, ack: boolean): Promise<string | null | undef
 	const end = f.begin('Promote request sent, waiting for the answer…');
 	if (!end) return;
 	try {
-		const r = await withStepUp(() => runAction<Promoted>('services.promote', { from: f.from, to: f.to, deploy: f.number, ack_other_image: ack }), `to promote to ${f.to}`, 'Promote');
+		const r = await runAction<Promoted>('services.promote', { from: f.from, to: f.to, deploy: f.number, ack_other_image: ack });
 		if (f.here()) f.done(r);
 	} catch (e) {
 		if (!f.here()) return;

@@ -1,6 +1,6 @@
 // Server (Linux) updates from the panel (plan 0030, ADR 0028): the action calls and the small decisions of the card.
-// Every string from the server is shown as text. The three request actions need a fresh two-factor code.
-import { runAction, withStepUp } from './api';
+// Every string from the server is shown as text.
+import { runAction } from './api';
 import type { components } from './api-types';
 import { DAY_MS } from './time';
 
@@ -12,11 +12,11 @@ export type HostLog = S['HostUpdatesLogOutput'];
 export const hostStatus = (signal?: AbortSignal) => runAction<HostStatus>('host.updates_status', {}, signal);
 export const hostPackages = () => runAction<HostPackages>('host.updates_packages', {});
 export const hostLog = (signal?: AbortSignal) => runAction<HostLog>('host.updates_log', {}, signal);
-export const hostCheck = () => withStepUp(() => runAction<{ job: number }>('host.updates_check', {}));
+export const hostCheck = () => runAction<{ job: number }>('host.updates_check', {});
 /** The typed server name is the confirmation the server compares. */
 /** The install carries the list that was shown (its hash): the server refuses when the last check no longer has it. */
-export const hostUpgrade = (host: string, listSha256: string) => withStepUp(() => runAction<{ job: number }>('host.updates_upgrade', { list_sha256: listSha256 }, undefined, host));
-export const hostReboot = (host: string) => withStepUp(() => runAction<{ job: number }>('host.reboot', {}, undefined, host));
+export const hostUpgrade = (host: string, listSha256: string) => runAction<{ job: number }>('host.updates_upgrade', { list_sha256: listSha256 }, undefined, host);
+export const hostReboot = (host: string) => runAction<{ job: number }>('host.reboot', {}, undefined, host);
 
 /** A run is under way: root is working, or the server is going down. */
 export const runLive = (s: HostStatus | undefined) => s?.run?.state === 'running' || (s?.run?.state === 'rebooting' && !s.run.interrupted);

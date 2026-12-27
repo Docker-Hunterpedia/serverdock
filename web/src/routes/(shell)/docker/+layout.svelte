@@ -1,11 +1,10 @@
 <script lang="ts">
 	import { screen } from '../../../lib/screen.svelte';
 	// The Docker page (plan 0022): what Docker holds on this server, ServerDock's or not. Four tabs share one read;
-	// the lists are read-only, and clean-up opens a preview dialog (PruneDialog) that needs a fresh two-factor code.
-	import { onDestroy, onMount, untrack, type Snippet } from 'svelte';
+	// the lists are read-only, and clean-up opens a preview dialog (PruneDialog).
+	import { onDestroy, untrack, type Snippet } from 'svelte';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { setStepUpHandler } from '../../../lib/api';
 	import AgentOld from '../../../lib/AgentOld.svelte';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import { DockerData, provideDocker } from '../../../lib/dockerdata.svelte';
@@ -13,19 +12,14 @@
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import ServerSelect from '../../../lib/ServerSelect.svelte';
 	import PruneDialog from '../../../lib/PruneDialog.svelte';
-	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
 
 	let { children }: { children: Snippet } = $props();
 	const data = new DockerData();
 	provideDocker(data);
 	let prune: PruneDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let alerts: Alerts | undefined = $state();
 
 	data.openPrune = (kind) => void prune?.open(kind);
-	onMount(() => {
-		setStepUpHandler((why, verb) => stepUp!.ask(why || 'to remove from Docker', verb || 'Remove'));
-	});
 	beforeNavigate(() => prune?.close());
 	const server = $derived(page.url.searchParams.get('server') ?? '');
 	const query = $derived(server ? `?server=${encodeURIComponent(server)}` : '');
@@ -36,7 +30,6 @@
 	const choose = (s: string) => goto(`${page.url.pathname}${s ? `?server=${encodeURIComponent(s)}` : ''}`, { reset: false });
 	onDestroy(() => {
 		data.stop();
-		setStepUpHandler(undefined);
 	});
 
 	const current = $derived(page.url.pathname.split('/')[2]);
@@ -75,7 +68,7 @@
 {#if !screen.wide}<ServerSelect id="docker-server" value={server} {choose} />{/if}
 {#if server && data.inv}<p class="note" data-testid="docker-mode"><span aria-hidden="true">◌</span> <span>{modeText(server, data.inv.mode)}</span></p>{/if}
 
-<p class="note"><span aria-hidden="true">◌</span> <span><b>Read-only.</b> ServerDock removes something here only when you review it, tick it, and confirm with a two-factor code. Its daily cleanup never touches what ServerDock did not create.</span></p>
+<p class="note"><span aria-hidden="true">◌</span> <span><b>Read-only.</b> ServerDock removes something here only when you review it, tick it and confirm. Its daily cleanup never touches what ServerDock did not create.</span></p>
 
 <Alerts error={data.loadError} status={data.status} bind:this={alerts} />
 {#if server && data.agentOld}<AgentOld {server} />{/if}
@@ -95,7 +88,6 @@
 {/if}
 
 <PruneDialog bind:this={prune} server={data.server} onDone={done} />
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	:global(.dk-fld) {

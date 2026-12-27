@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
-import { AXE_TAGS, callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, nextCode, signIn, target, test, expectDialogStart } from './fixtures';
+import { AXE_TAGS, callAction, expect, expectNoAxeViolations, expireStepUp, letTheAccountAge, signIn, target, test, expectDialogStart } from './fixtures';
 import { mockAction, mockActionError, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -106,11 +106,6 @@ test('Add an environment: the name is checked, the new project is named, and the
 	await expect(page.getByTestId('resulting-name')).toHaveText('The new project is called shop-staging.');
 	expireStepUp(server);
 	await page.getByRole('button', { name: 'Add environment…' }).click();
-	const code = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(code).toContainText('to add the staging environment of shop');
-	await code.getByRole('textbox').fill(nextCode(admin));
-	const go = code.getByRole('button', { name: 'Add' });
-	if (await go.isVisible()) await go.click();
 	await expect(page.getByRole('heading', { name: 'shop-staging was created' })).toBeFocused();
 	await expect(page.locator('main')).toContainText('It is the staging environment of shop.');
 	await expect(page.locator('main')).toContainText('public port 9000');
@@ -325,11 +320,6 @@ test('Delete an environment: the channels are named, the name is typed, and pres
 	await ask.getByLabel('Type shop-staging to confirm').fill('shop-staging');
 	expireStepUp(server);
 	await confirm.click();
-	const code = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(code).toContainText('to delete shop-staging');
-	await code.getByRole('textbox').fill(nextCode(admin));
-	const go = code.getByRole('button', { name: 'Delete' });
-	if (await go.isVisible()) await go.click();
 	await expect(status(page)).toContainText('Delete queued for shop-staging/', slow);
 	await expect(status(page)).toBeFocused();
 	expect(server.query("SELECT COUNT(*) AS n FROM jobs WHERE kind LIKE '%delete%'")).toEqual([{ n: 2 }]);

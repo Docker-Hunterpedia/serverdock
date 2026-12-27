@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, letTheAccountAge, nextCode, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, letTheAccountAge, signIn, test } from './fixtures';
 import { seedService } from './seed';
 import { DOCKER_SOCKET, TEST_APP_IMAGE, startServer, uniqueProject, type Admin, type TestServer } from './server';
 
@@ -43,14 +43,7 @@ async function setUp(page: Page, server: TestServer, admin: Admin, project: stri
 		await form.getByRole('combobox', { name: /server/i }).selectOption(forks);
 	}
 	await form.getByRole('button', { name: 'Save settings' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
 	const box = page.getByTestId('preview-secret');
-	await expect(step.or(box)).toBeVisible();
-	if (await step.isVisible()) {
-		server.sql('UPDATE users SET totp_last_counter = 0');
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Save settings' }).click();
-	}
 	const secret = (await box.locator('code').innerText()).trim();
 	const path = /\/api\/v1\/hooks\/[^\s?]+/.exec(await page.getByTestId('preview-hook').innerText())![0];
 	await box.getByRole('checkbox', { name: 'I have saved the secret' }).check();
@@ -146,15 +139,10 @@ test("a fork's commit is approved for the commit that was looked at, and a newer
 		for (const text of [sha('2'), 'the start commands of its services, copied from the project', 'the other previews on that server, which run beside it', 'the local network of the server forks1'])
 			await expect(dialog.getByTestId('approve-facts')).toContainText(text);
 		await send('synchronized', 2, sha('3'), true);
-		server.sql('UPDATE users SET totp_last_counter = 0');
-		const code = dialog.getByLabel('Code from your authenticator');
-		await code.fill(nextCode(admin));
 		await dialog.getByRole('button', { name: 'Approve this commit' }).click();
 		await expect(dialog).toContainText('There is a newer commit than the one you looked at.');
 		await expect(dialog).toContainText(sha('3'));
 		await expectNoAxeViolations(page, 'previews, a real newer commit');
-		server.sql('UPDATE users SET totp_last_counter = 0');
-		await code.fill(nextCode(admin));
 		await dialog.getByRole('button', { name: 'Approve this commit' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Approved 3333333 of pull request 2.' })).toBeVisible();
 		expect(server.query(`SELECT approved_sha FROM previews`)).toEqual([{ approved_sha: sha('3') }]);

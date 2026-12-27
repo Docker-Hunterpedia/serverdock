@@ -131,7 +131,7 @@ func UploadsInUse(db *store.Store) func(context.Context) (map[string]bool, error
 
 // uploadTarget is the service an upload may go to: not a database, on a server that takes
 // built images, and
-// with a bind mount only for a person with a fresh code (bindGate).
+// with a bind mount only for a signed-in administrator (bindGate).
 func (e *BuildEngine) uploadTarget(ctx context.Context, c actions.Call, ref string) (svcRow, error) {
 	d := e.svc
 	r, err := d.load(ctx, d.DB.R, ref)

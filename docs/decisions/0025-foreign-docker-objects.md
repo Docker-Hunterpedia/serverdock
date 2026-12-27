@@ -1,5 +1,7 @@
 # 0025 — Foreign Docker objects: shown always, removed only by an explicit, previewed human action
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** `docker.prune` needs the signed-in session and the typed confirmation, not a fresh code.
+
 **Status:** Accepted (plan 0022 approved 2026-12-11). · **Date:** 2026-12-11
 
 **Context.** A server that runs ServerDock also runs other things: containers, images, volumes and networks that ServerDock did not create. They fill the disk, and the admin has no view of them in the panel. Plan 0019 shows how much disk they use and says that cleanup touches only ServerDock's own data (its D3a). The maintainer wants one page that shows what Docker holds, and a way to free it on purpose. The danger is a rule that removes something a person still needs, or a path that removes it without a person: a prune is irreversible, and for a volume it deletes data with no backup.

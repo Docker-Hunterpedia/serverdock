@@ -5,7 +5,7 @@
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
 	import KeptVersions from '../../../../../../../lib/KeptVersions.svelte';
 	import PromoteCard from '../../../../../../../lib/PromoteCard.svelte';
-	import { runAction, withStepUp } from '../../../../../../../lib/api';
+	import { runAction } from '../../../../../../../lib/api';
 	import { FOLDER_REASON, isAdmin, me, usesServerFolder } from '../../../../../../../lib/me.svelte';
 	import { queuedMessage, useService } from '../../../../../../../lib/servicectx.svelte';
 	import { rollbackSpec } from '../../../../../../../lib/rollback';
@@ -41,11 +41,12 @@
 		const end = ctx.begin('Rollback request sent, waiting for the answer…');
 		if (!end) return;
 		try {
-			// The page's one code dialog belongs to KeptVersions below; a rollback asks for a code while the database is open from outside.
-			const q = await withStepUp(() => runAction<QueuedDeploy>('services.rollback', { service: ref, to: d.number }), `to roll back ${ref}`, 'Roll back');
+			const q = await runAction<QueuedDeploy>('services.rollback', { service: ref, to: d.number });
 			if (ctx.ref !== ref) return;
 			await ctx.load(false);
+			if (ctx.ref !== ref) return;
 			ctx.say([queuedMessage(`Rollback to #${d.number}`, q), q.warning].filter(Boolean).join(' '));
+			ctx.follow({ deploy: q.deploy });
 		} catch (e) {
 			if (ctx.ref === ref) await ctx.fail(e);
 		} finally {
@@ -61,7 +62,7 @@
 		<p class="note">No deploys yet. Use Deploy above to run this service for the first time.</p>
 	{:else if ctx.deploys}
 		{#if ctx.loadError}<p class="note"><span aria-hidden="true">◌</span> Status unknown: this list may be out of date.</p>{/if}
-		<p class="note">Newest first, times in UTC. Use Refresh to follow a running deploy, or open its Details.</p>
+		<p class="note">Newest first, times in UTC. {ctx.followStopped ? 'Use Refresh to follow a running deploy, or open its Details.' : 'The list follows a queued or running deploy; open its Details for each step.'}</p>
 		{#if folder}<p class="note">{FOLDER_REASON}</p>{/if}
 		<ResponsiveTable
 			hideCaption

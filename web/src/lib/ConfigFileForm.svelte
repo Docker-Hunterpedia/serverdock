@@ -1,14 +1,14 @@
 <script lang="ts">
 	// serverdock.toml (plan 0044, A): the switch, where the file is, and what the live version took from it.
 	import { tick } from 'svelte';
-	import { ApiError, runAction, withStepUp, Cancelled } from './api';
+	import { ApiError, runAction } from './api';
 	import Alerts from './Alerts.svelte';
 	import Field from './Field.svelte';
 	import { fromWords, keyLabel, loweredLines, notUsedLines, type ConfigFile } from './configfile';
 	import type { ServiceCtx } from './servicectx.svelte';
 	import { mutationMessage } from './services';
 
-	let { ctx, info = $bindable(), failed, reason }: { ctx: ServiceCtx; info: ConfigFile | undefined; failed: boolean; reason: (why: string) => void } = $props();
+	let { ctx, info = $bindable(), failed }: { ctx: ServiceCtx; info: ConfigFile | undefined; failed: boolean } = $props();
 
 	let enabled = $state(false);
 	let path = $state('');
@@ -29,13 +29,11 @@
 		error = null;
 		pathError = '';
 		status = '';
-		reason(`to change where ${ctx.ref} takes its settings from`);
 		try {
-			info = await withStepUp(() => runAction<ConfigFile>('services.set_config_file', { service: ctx.ref, enabled, path: path.trim() }));
+			info = await runAction<ConfigFile>('services.set_config_file', { service: ctx.ref, enabled, path: path.trim() });
 			status = 'Saved. It is used by the next build.';
 		} catch (err) {
-			if (err instanceof Cancelled) status = 'Cancelled. Nothing was changed.';
-			else if (!(err instanceof ApiError)) throw err;
+			if (!(err instanceof ApiError)) throw err;
 			else if (err.status === 401) await ctx.fail(err);
 			else {
 				error = mutationMessage(err);
@@ -45,7 +43,6 @@
 				alerts?.focus();
 			}
 		} finally {
-			reason('');
 			busy = false;
 		}
 	}

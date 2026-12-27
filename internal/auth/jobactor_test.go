@@ -257,7 +257,7 @@ func TestCredentialChangeDeniesAQueuedUserJob(t *testing.T) {
 				r.a.t.Fatal(err)
 			}
 			r.a.clk.Add(31 * time.Second)
-			actor := actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), r.a.public, actions.RoleAdmin, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute))
+			actor := actions.UserSessionActor(strconv.FormatInt(r.a.uid, 10), r.a.public, actions.RoleAdmin, actions.ScopeAdmin, r.a.clk.Now().Add(time.Minute)).WithCode(r.a.clk.Now().Add(time.Minute))
 			r.a.mustInv(actor, "auth.totp_reenroll_confirm", fmt.Sprintf(`{"enrollment_id":%q,"code":%q}`, begin.EnrollmentID, TOTPCode(seed, TOTPCounter(r.a.clk.Now()))))
 		},
 		"admin reset": func(r *jobRig) {
@@ -305,13 +305,19 @@ func TestDeletedUserJobIsDenied(t *testing.T) {
 	deniedWith(t, r.finish(id), "no longer exists")
 }
 
-// A destructive job keeps the fresh-2FA window it was queued with: past it, the
-// registry says the user must confirm again, and nothing is deleted. A wrong or
-// missing Confirm is refused the same way.
-func TestDestructiveJobPastTheFreshWindowIsRefusedAtRunTime(t *testing.T) {
+// A destructive job runs while the two-factor sign-in that queued it counts (ADR 0052): a
+// wait of six minutes does not matter. Past the session's end the registry says the user
+// must sign in again, and nothing is deleted. A wrong or missing Confirm is refused too.
+func TestDestructiveJobPastTheSessionsEndIsRefusedAtRunTime(t *testing.T) {
+	later := newJobRig(t)
+	id := later.queue(later.a.user(), "t.job_destroy", "svc")
+	later.a.clk.Add(6 * time.Minute)
+	if err := later.finish(id); err != nil || later.destroy.Load() != 1 {
+		t.Fatalf("after six minutes: %v destroy=%d", err, later.destroy.Load())
+	}
 	r := newJobRig(t)
-	id := r.queue(r.a.user(), "t.job_destroy", "svc")
-	r.a.clk.Add(6 * time.Minute) // the window is 5 minutes
+	id = r.queue(r.a.user(), "t.job_destroy", "svc")
+	r.a.clk.Add(SessionAbsolute + time.Minute)
 	err := r.finish(id)
 	var de *actions.DeniedError
 	if !errors.As(err, &de) || de.Code != "mfa_required" {
@@ -320,7 +326,7 @@ func TestDestructiveJobPastTheFreshWindowIsRefusedAtRunTime(t *testing.T) {
 	if r.destroy.Load() != 0 {
 		t.Fatal("the destructive action ran")
 	}
-	// Inside the window, with the exact Confirm, it runs; without it, it does not.
+	// With the exact Confirm, it runs; without it, it does not.
 	r2 := newJobRig(t)
 	if err := r2.finish(r2.queue(r2.a.user(), "t.job_destroy", "wrong")); !errors.As(err, &de) || de.Code != "confirm" {
 		t.Fatalf("wrong confirm: %v", err)

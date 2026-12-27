@@ -78,7 +78,7 @@ In the details, an administrator can press **Block this address…** or **Block 
 If Cloudflare stopped a request, it never reached your server and is not in your log. An administrator can ask Cloudflare from the panel.
 
 1. At Cloudflare, make an API token of its own with only **Zone, Analytics, Read** for the one zone. Do not use a token that can change anything: ServerDock cannot see what else a token may do.
-2. In **ShieldDock › Cloudflare lookups**, add the zone: a label, the zone ID (32 characters, on the zone's overview page at Cloudflare) and the token. It asks for a fresh code, checks the token with one question and stores it encrypted. Up to 8 zones.
+2. In **ShieldDock › Cloudflare lookups**, add the zone: a label, the zone ID (32 characters, on the zone's overview page at Cloudflare) and the token. It checks the token with one question and stores it encrypted. Up to 8 zones.
 3. Ask there by Ray ID, by visitor address, or for what was blocked for a domain. Or press **Ask Cloudflare** in the details of a line of the request log: it asks by the Ray ID, or by the address if there is none, from an hour before to five minutes after.
 
 What the answer means:

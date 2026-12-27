@@ -285,15 +285,15 @@ func RegisterActions(reg *actions.Registry, d ActionDeps) {
 		},
 	})
 	actions.Register(reg, actions.Def[SetPassphraseIn, SetPassphraseOut]{
-		Name: "state.set_passphrase", Summary: "Set or change the passphrase of the encrypted state archives. The server keeps only a public key; archives made before a change still need the passphrase they were made with.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Name: "state.set_passphrase", Summary: "Set or change the passphrase of the encrypted state archives. The server keeps only a public key; archives made before a change still need the passphrase they were made with. Asks for a two-factor code from the last 5 minutes.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target: func(SetPassphraseIn) string { return "state backup passphrase" },
 		Execute: func(ctx context.Context, _ actions.Call, in SetPassphraseIn) (SetPassphraseOut, error) {
 			return d.SetPassphrase(ctx, in)
 		},
 	})
 	actions.Register(reg, actions.Def[SetTaskIn, TaskOut]{
-		Name: "housekeeping.set_task", Summary: "Turn a daily housekeeping task (update_check, state_backup, shield_digest) or the copy of state backups to the S3 target (state_backup_upload) on or off. Needs a fresh two-factor code from a signed-in session; tokens and MCP clients cannot.",
+		Name: "housekeeping.set_task", Summary: "Turn a daily housekeeping task (update_check, state_backup, shield_digest) or the copy of state backups to the S3 target (state_backup_upload) on or off. Needs a signed-in session; tokens and MCP clients cannot.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true,
 		Target: func(in SetTaskIn) string { return in.Task },
 		Execute: func(ctx context.Context, _ actions.Call, in SetTaskIn) (TaskOut, error) {

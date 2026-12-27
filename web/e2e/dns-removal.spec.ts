@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expireStepUp, nextCode, signIn, test } from './fixtures';
+import { expect, expireStepUp, signIn, test } from './fixtures';
 import { dom, mockAction, mockDomains, refusal } from './domains-helpers';
 import { sound, zones } from './dns-helpers';
 import { seedService } from './seed';
@@ -64,7 +64,7 @@ test('Delete environment: the records are named; unread records still offer to k
 
 const SERVER = { name: 'web-2', kind: 'remote', state: 'enrolled', status: 'connected', connected: true, projects: 1, services: 1, agent_version: '0.3.0', hub_version: '0.3.0', caps: [], apps: [{ service: 'shop/api' }], created_at: '2026-12-13T09:00:00Z' };
 
-test("A server's page: its address, and Revoke lists its records and asks for a fresh code to delete them", async ({ page, server, admin }) => {
+test("A server's page: its address, and Revoke lists its records and deletes them without asking for a code", async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await mockAction(page, 'servers.get', SERVER);
 	await mockAction(page, 'services.list', { services: [{ service: 'shop/api', project: 'shop', name: 'api', server: 'web-2', state: 'running' }] });
@@ -75,7 +75,6 @@ test("A server's page: its address, and Revoke lists its records and asks for a 
 	const sent: Record<string, unknown>[] = [];
 	await page.route('**/api/v1/actions/servers.revoke', (r) => {
 		sent.push(r.request().postDataJSON());
-		if (sent.length === 1) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify(refusal('mfa_required', 'fresh two-factor confirmation required to delete DNS records')) });
 		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { name: 'web-2', disconnected: true, dns_records: ['A shop.example.com 93.184.216.50'], dns_notice: 'These records are being deleted.' } }) });
 	});
 	const revoke = page.getByRole('button', { name: 'Revoke web-2' });
@@ -86,15 +85,9 @@ test("A server's page: its address, and Revoke lists its records and asks for a 
 	await dialog.getByLabel('Also delete these DNS records at Cloudflare').check();
 	expireStepUp(server);
 	await dialog.getByRole('button', { name: 'Revoke web-2' }).click();
-	const code = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await code.getByRole('textbox').fill(nextCode(admin));
-	const go = code.getByRole('button', { name: 'Revoke web-2' });
-	if (await go.isVisible()) await go.click();
 	await expect(page.getByTestId('revoked-records')).toContainText('These records are being deleted.');
-	expect(sent).toEqual([
-		{ name: 'web-2', delete_dns: true },
-		{ name: 'web-2', delete_dns: true }
-	]);
+	expect(sent).toEqual([{ name: 'web-2', delete_dns: true }]);
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 });
 
 test('Revoke without records offers no choice; declining the code changes nothing', async ({ page, server, admin }) => {

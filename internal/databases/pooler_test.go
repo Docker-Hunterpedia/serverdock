@@ -218,7 +218,7 @@ func TestPoolerRefusals(t *testing.T) {
 		}
 	}
 	for name, a := range map[string]actions.Actor{"token": actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin),
-		"member": actions.UserActor("2", actions.RoleMember, actions.ScopeWrite, admin().MFAFreshUntil())} {
+		"member": actions.UserActor("2", actions.RoleMember, actions.ScopeWrite, admin().TwoFactorUntil())} {
 		if _, err := g.call(a, "databases.pooler_set", in); !errors.Is(err, actions.ErrDenied) {
 			t.Errorf("%s: %v", name, err)
 		}

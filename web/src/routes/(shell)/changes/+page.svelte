@@ -3,7 +3,7 @@
 	// would run and approves or rejects it. The client's own words are shown as a quote and never in a title, button or dialog.
 	import { plain } from '../../../lib/labels';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { Cancelled, runAction, setStepUpHandler, withStepUp, actionCall, type ActionInput } from '../../../lib/api';
+	import { runAction, actionCall, type ActionInput } from '../../../lib/api';
 	import type { components } from '../../../lib/api-types';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import Card from '../../../lib/Card.svelte';
@@ -15,7 +15,6 @@
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
 	import { MCP_DOCS_URL, loadErrorMessage } from '../../../lib/services';
 	import StatusIcon from '../../../lib/StatusIcon.svelte';
-	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
 	import { absolute } from '../../../lib/time';
 
 	type Request = components['schemas']['ChangesListOutput']['requests'][number];
@@ -28,8 +27,6 @@
 	let alerts: Alerts | undefined = $state();
 	let form: FormDialog | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
-	let why = '';
 	let ctrl: AbortController | undefined;
 
 	const open = $derived((requests ?? []).filter((r) => r.plan));
@@ -75,12 +72,10 @@
 		}
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(why, 'Approve'));
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 
 	// Such a client can have been steered by what a stranger wrote into a log (plan 0047).
@@ -96,12 +91,11 @@
 		let failed: string | null = null;
 		let done = '';
 		try {
-			const d = await withStepUp(() => runAction<Decision>(...actionCall(name, input)));
+			const d = await runAction<Decision>(...actionCall(name, input));
 			if (d.state === 'failed') failed = `Approved, but it did not work: ${d.result}`;
 			else done = said(d);
 		} catch (e) {
-			if (e instanceof Cancelled) done = 'Cancelled. Nothing was changed.';
-			else failed = (await loadErrorMessage(e)) ?? null;
+			failed = (await loadErrorMessage(e)) ?? null;
 		}
 		await load(); // also after a refusal: it may say that something changed
 		busy = false;
@@ -114,7 +108,6 @@
 	async function approve(r: Request) {
 		if (busy || !r.plan) return;
 		const title = r.plan.title;
-		why = `to approve “${title}”`;
 		const of = r.owner ? ` of ${r.owner}, ${r.owner_role === 'member' ? 'a member' : 'an administrator'}` : '';
 		const lines = [`Asked by API token “${plain(r.token)}”${of}, ${absolute(r.created_at)}.`, ...(r.reads_logs ? [`${READS_LOGS}.`] : []), ...r.plan.lines.map(line), 'It runs at once, as you.'];
 		const ok = r.confirm
@@ -210,7 +203,6 @@
 
 <ConfirmDialog bind:this={confirm} />
 <FormDialog bind:this={form} />
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	.head {

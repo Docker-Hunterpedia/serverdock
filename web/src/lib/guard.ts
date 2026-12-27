@@ -1,6 +1,6 @@
 // App protection and the request log (plan 0040, section G): the types, the words for a
 // state, and the settings form. The state shown is always the one the server confirmed.
-import { ApiError, actionCall, giveUpAfter, runAction, withStepUp, type ActionInput, type ActionName } from './api';
+import { ApiError, actionCall, giveUpAfter, runAction, type ActionInput, type ActionName } from './api';
 import type { components } from './api-types';
 import { focusStatus } from './focus';
 
@@ -15,9 +15,9 @@ export type Counters = NonNullable<Guard['counters']>;
 
 export const getGuard = (service: string, signal?: AbortSignal) => runAction<Guard>('guard.get', service ? { service } : {}, signal);
 
-/** A change: asks for a fresh code when the server wants one, and gives up on an answer that never comes. */
-type Change = { [N in ActionName]: [name: N, input: ActionInput<N>, why: string, verb?: string] }[ActionName];
-export const guardChange = <T>(...[name, input, why, verb = 'Confirm']: Change) => withStepUp(() => runAction<T>(...actionCall(name, input, giveUpAfter(60_000))), why, verb);
+/** A change: gives up on an answer that never comes. */
+type Change = { [N in ActionName]: [name: N, input: ActionInput<N>] }[ActionName];
+export const guardChange = <T>(...[name, input]: Change) => runAction<T>(...actionCall(name, input, giveUpAfter(60_000)));
 
 /** `serverdock shield off`: a save of the settings, or Under attack, switches the protection on again. */
 export const consoleOff = (s: Status) => s.state === 'off' && !!s.reason?.startsWith('switched off at the console');

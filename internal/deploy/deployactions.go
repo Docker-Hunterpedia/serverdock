@@ -600,7 +600,7 @@ func (d *svcDeps) rollback(ctx context.Context, c actions.Call, in RollbackIn) (
 		return DeployOut{}, err
 	}
 	// QM3b-11: a rollback to another repository is an image swap, also when it is the same
-	// program; for a service with a bind mount it needs fresh two-factor confirmation and no token.
+	// program; for a service with a bind mount it needs a signed-in session and no token.
 	swapGate := func(q queryer, imageRef string) error {
 		if policy.SameRepository(snap.ImageRef, imageRef) {
 			return nil
@@ -770,7 +770,7 @@ func registerDeployActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[ServiceDeleteIn, DeleteOut]{
-		Name: "services.delete", Summary: "Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default, except a preview's, which are always deleted. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Name: "services.delete", Summary: "Delete a service: cancel its queued work, stop and remove its containers, then (if delete_volumes is true) its named volumes, then its deploy logs and records (and its project if it was the last service). Volumes are kept by default, except a preview's, which are always deleted. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in ServiceDeleteIn) string { return in.Service },
 		AuditExtra: d.auditDelete,
 		Execute: func(ctx context.Context, c actions.Call, in ServiceDeleteIn) (DeleteOut, error) {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Settings > Certificates > one certificate (plan 0027 D13, mockup 06 §3): the facts, the domains that use it, Replace and
 	// Delete. Delete is refused while a domain uses the certificate: the button is aria-disabled and stays focusable, with the
-	// reason as its description. When it is unused it asks for confirmation, then a fresh two-factor code.
+	// reason as its description. When it is unused it asks for confirmation.
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
@@ -11,9 +11,8 @@
 	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
 	import SettingsSection from '../../../../../lib/SettingsSection.svelte';
 	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
-	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../lib/api';
-	import { certStatus, dateOnly, isWildcard, stepCtx, type Cert } from '../../../../../lib/certs';
+	import { ApiError, runAction, signedOutReason } from '../../../../../lib/api';
+	import { certStatus, dateOnly, isWildcard, type Cert } from '../../../../../lib/certs';
 	import { domainPath, stateMark, type Domain } from '../../../../../lib/domains';
 	import { loadErrorMessage, notDone } from '../../../../../lib/services';
 	import { absolute } from '../../../../../lib/time';
@@ -24,7 +23,6 @@
 	let error: string | null = $state(null);
 	let status = $state('');
 	let alerts: Alerts | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
 	let replace: CertDialog | undefined = $state();
 	let busy = $state(false);
@@ -51,12 +49,10 @@
 		}
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepCtx.why, stepCtx.verb));
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 
 	const signedOut = (e: ApiError) => void goto(`/signed-out?reason=${signedOutReason(e.code)}`);
@@ -82,13 +78,10 @@
 		});
 		if (!ok) return void (status = `Cancelled. ${cert.name} was not deleted.`);
 		busy = true;
-		stepCtx.why = `to delete the certificate ${cert.name}`;
-		stepCtx.verb = 'Delete certificate';
 		try {
-			await withStepUp(() => runAction('certificates.delete', { name: cert!.name }, undefined, cert!.name));
+			await runAction('certificates.delete', { name: cert!.name }, undefined, cert!.name);
 			await goto('/settings/certificates');
 		} catch (e) {
-			if (e instanceof Cancelled) return void (status = 'Cancelled. Nothing was deleted.');
 			if (!(e instanceof ApiError)) throw e;
 			if (e.status === 401) return signedOut(e);
 			error = notDone('Not deleted: ', e);
@@ -102,7 +95,6 @@
 
 <SettingsSection section="Certificates" sectionHref="/settings/certificates" sub={name} />
 <Alerts {error} {status} bind:this={alerts} />
-<StepUpDialog bind:this={stepUp} />
 <ConfirmDialog bind:this={confirm} />
 <CertDialog bind:this={replace} onsaved={saved} onsignedout={signedOut} />
 

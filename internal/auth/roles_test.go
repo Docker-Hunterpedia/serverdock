@@ -106,7 +106,7 @@ func TestAMembersReenrolmentIsNotReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	who := actions.UserSessionActor(strconv.FormatInt(id, 10), sess.PublicID, actions.RoleMember, actions.ScopeWrite, sess.MFAFreshUntil)
+	who := actions.UserSessionActor(strconv.FormatInt(id, 10), sess.PublicID, actions.RoleMember, actions.ScopeWrite, sess.AbsExpiresAt).WithCode(sess.MFAFreshUntil)
 	if _, err := reg.Invoke(ctx, who, "auth.totp_reenroll_begin", []byte(`{}`), actions.Options{}); err != nil {
 		t.Fatal(err)
 	}

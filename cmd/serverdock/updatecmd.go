@@ -12,7 +12,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
 
-// `serverdock update` (plan 0010 D8): the self-update needs fresh two-factor and runs
+// `serverdock update` (plan 0010 D8): the self-update needs a signed-in session and runs
 // as a job inside the server, so this console command only reports: the running
 // version, an update under way (DATA/update.json), the newest release the daily check
 // saw, the last update, and where to start one. It changes nothing.
@@ -57,7 +57,7 @@ func updateMain(args []string, stdout, stderr io.Writer) int {
 	if last, err := update.LatestArchived(*data); err == nil && last != nil {
 		fmt.Fprintf(stdout, "The last finished update: %s to %s, %s.\n", last.From, last.To, last.Phase)
 	}
-	fmt.Fprintln(stdout, "To update, open the panel's Updates page and choose Update now (it asks for your two-factor code).")
+	fmt.Fprintln(stdout, "To update, open the panel's Updates page and choose Update now.")
 	fmt.Fprintln(stdout, "It waits for running jobs, verifies the signed release, restarts into a trial, and rolls back by itself if the trial fails.")
 	return 0
 }
