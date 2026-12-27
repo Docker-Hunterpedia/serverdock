@@ -408,7 +408,7 @@ test.describe('presentation preferences', () => {
 		expect(prefs.scheme).toContain('dark');
 		if (info.project.name === 'dark') {
 			expect(prefs.dark).toBe(true);
-			expect(prefs.bg).toBe('rgb(10, 10, 11)'); // --bg of the dark variant, #0A0A0B
+			expect(prefs.bg).toBe('rgb(0, 0, 0)'); // --bg of the dark variant
 		}
 		if (prefs.reduce) expect(prefs.scroll).toBe('auto');
 		if (info.project.name === 'forced-colors') expect(prefs.forced).toBe(true);
@@ -861,9 +861,9 @@ test.describe('colour preferences of the shell (plan 0016 D1)', () => {
 			const bg = (e: Element) => getComputedStyle(e).backgroundColor;
 			return { body: bg(document.body), nav: bg(document.querySelector('nav[aria-label="Main"]')!.parentElement!), primary: bg(document.querySelector('main .primary')!), primaryText: getComputedStyle(document.querySelector('main .primary')!).color };
 		});
-		expect(c.body).toBe('rgb(10, 10, 11)'); // #0A0A0B
+		expect(c.body).toBe('rgb(0, 0, 0)');
 		expect(c.nav).toBe('rgba(0, 0, 0, 0)'); // the sidebar stands on the page's own background
-		expect(c.primary).toBe('rgb(232, 232, 234)'); // the near-white primary button, #E8E8EA
-		expect(c.primaryText).toBe('rgb(24, 24, 27)'); // --on-accent #18181B
+		expect(c.primary).toBe('rgb(250, 250, 250)'); // the near-white primary button, #FAFAFA
+		expect(c.primaryText).toBe('rgb(9, 9, 11)'); // --on-accent #09090B
 	});
 });

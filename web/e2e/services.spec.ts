@@ -951,8 +951,8 @@ test.describe('Services list, plan 0020 D1', () => {
 		await page.getByRole('button', { name: /^Needs attention/ }).click();
 		const on = page.getByRole('button', { name: /^Needs attention/ });
 		const off = page.getByRole('button', { name: /^Deploying/ });
-		await expect(on).toContainText('✓');
-		await expect(off).not.toContainText('✓');
+		await expect(on).toHaveAttribute('aria-pressed', 'true');
+		await expect(off).toHaveAttribute('aria-pressed', 'false');
 		const w = (l: typeof on) => l.evaluate((el) => parseFloat(getComputedStyle(el).borderTopWidth));
 		expect(await w(on)).toBeGreaterThan(await w(off));
 	});

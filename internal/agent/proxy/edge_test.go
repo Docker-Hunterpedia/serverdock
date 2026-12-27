@@ -284,7 +284,14 @@ func TestEdgeServesAPrivateNameOfTheInternalCA(t *testing.T) {
 	s.apply(t, Desired{TLS: part})
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM([]byte(ca.RootPEM))
-	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: host, RootCAs: roots})
+	// At the instant of a reload the configuration before it, which has no such name, may still answer (as in tlsDo).
+	var conn *tls.Conn
+	for i := 0; i < 30; i++ {
+		if conn, err = tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: host, RootCAs: roots}); err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

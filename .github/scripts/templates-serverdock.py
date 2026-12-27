@@ -193,9 +193,13 @@ def tested(name, meta, older):
 
 def as_tested(found, want, when):
     """Each running container has exactly a locked digest, and each digest runs."""
-    got = sorted(c["Config"]["Image"] for c in json.loads(docker("inspect", *[f[0] for f in found])))
-    digests = {image.rsplit("@", 1)[-1] for image in got}
-    must(digests == set(want.values()), f"{when}: the containers run {got}, images.lock has {sorted(want.values())}")
+    # A container names its image by ID. With Docker's containerd store that is the digest that was pulled; with the
+    # older store it is another number, and the image itself says which digest it came from.
+    locked, runs = set(want.values()), []
+    for c in json.loads(docker("inspect", *[f[0] for f in found])):
+        image = json.loads(docker("image", "inspect", c["Image"]))[0]
+        runs.append({image["Id"], *(d.rsplit("@", 1)[-1] for d in image.get("RepoDigests") or [])})
+    must(all(r & locked for r in runs) and locked <= set().union(*runs), f"{when}: the containers run {[sorted(r) for r in runs]}, images.lock has {sorted(locked)}")
 
 
 def volumes(found):

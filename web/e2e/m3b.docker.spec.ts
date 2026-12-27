@@ -103,11 +103,11 @@ test.describe('Variables, limits and storage with real Docker', () => {
 			await step.getByRole('button', { name: 'Confirm' }).click();
 			await expect(page.getByRole('status').filter({ hasText: 'the next deploy runs stop-first' })).toBeVisible();
 			await expect(page.locator('tr[data-mount="data"]')).toContainText('◆ Saved, applies at next deploy');
-			const settings = page.getByRole('navigation', { name: 'Settings of web' });
-			await settings.getByRole('link', { name: 'General' }).click();
-			await expect(page.getByRole('radio', { name: 'Blue-green' })).toHaveAttribute('aria-disabled', 'true');
-			await page.getByRole('button', { name: 'Deploy now' }).first().click();
+			// Deploy now is offered beside what was saved.
+			await page.getByRole('button', { name: 'Deploy now' }).click();
 			await waitForDeploy(server, ref, 3);
+			await page.getByRole('navigation', { name: 'Settings of web' }).getByRole('link', { name: 'General' }).click();
+			await expect(page.getByRole('radio', { name: 'Blue-green' })).toHaveAttribute('aria-disabled', 'true');
 			await page.goto(`${server.baseURL}/services/${ref}/deploys/3`);
 			await expect(page.getByTestId('this-deploy')).toContainText('Stop-first (forced by a writable mount)');
 			await expect(page.getByTestId('deploy-mounts')).toContainText('data at /data, read-write');
