@@ -184,7 +184,7 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 		await expect(ring(page, 'cpu').getByRole('img', { name: 'CPU: 89 percent used, average over 15 s' })).toBeVisible();
 	});
 
-	test('geometry: a nearly full bar stays inside its track, and the layout is 4, 2x2 or one column', async ({ page, server, admin }) => {
+	test('geometry: a nearly full bar stays inside its track, and the layout is 4 in a row or 2x2', async ({ page, server, admin }) => {
 		await healthy(page, { host: { ...HOST, cpu_used_pct: 99, mem_available_bytes: 0.1 * GIB, disk_free_bytes: 2 * GIB, swap_free_bytes: 0.01 * GIB } });
 		await signIn(page, server, admin);
 		await openMonitoring(page, server);
@@ -196,11 +196,11 @@ test.describe('Server usage rings (plan 0017 D6)', () => {
 		}
 		const tops = await Promise.all(['cpu', 'memory', 'disk', 'swap'].map(async (k) => (await ring(page, k).boundingBox())!));
 		const width = page.viewportSize()!.width;
-		if (width >= 900) expect(new Set(tops.map((b) => Math.round(b.y))).size).toBe(1);
-		else if (width >= 360) {
+		if (width >= 600) expect(new Set(tops.map((b) => Math.round(b.y))).size).toBe(1);
+		else {
 			expect(new Set(tops.map((b) => Math.round(b.y))).size).toBe(2);
 			expect(new Set(tops.map((b) => Math.round(b.x))).size).toBe(2);
-		} else expect(new Set(tops.map((b) => Math.round(b.x))).size).toBe(1);
+		}
 		expect(await overflow(page)).toBeLessThanOrEqual(0);
 		await expectNoAxeViolations(page, 'Overview, rings at High');
 	});
