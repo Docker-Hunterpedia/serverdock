@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test';
 import { expect, signIn, test } from './fixtures';
 import { dom, mockAction, mockDomains, msg, refusal } from './domains-helpers';
 import { atDoubleText, sound, zones } from './dns-helpers';
-import { seedService } from './seed';
+import { seedService, serviceFixture } from './seed';
 import type { Admin, TestServer } from './server';
 
 // Plan 0041, 41-F2: the record and the proxy on the domain pages. Cloudflare is faked at the action.
@@ -75,7 +75,7 @@ test("A domain's page: the record as last seen, Fix it, and what stayed", async 
 	await expect(alert(page)).toContainText('may or may not have gone through');
 });
 
-test('The proxy switch: warnings first, a fresh code, the server’s own reason when refused', async ({ page, server, admin }) => {
+test('The proxy switch: warnings first, no code, the server’s own reason when refused', async ({ page, server, admin }) => {
 	await open(page, server, admin, DETAIL, [SECURE]);
 	const on = page.getByRole('button', { name: "Turn on Cloudflare's proxy" });
 	await on.click();
@@ -197,7 +197,6 @@ test('Add a wildcard: it says what it serves and needs, and the server’s refus
 	await mockAction(page, 'domains.add', refusal('server_agent_old', why), 409);
 	await page.getByRole('button', { name: 'Add domain' }).click();
 	const dialog = page.getByRole('dialog');
-	await expect(dialog).toContainText('A wildcard needs a fresh code');
 	await dialog.getByRole('button', { name: 'Add *.example.com' }).click();
 	await expect(alert(page)).toContainText(why);
 	await expect(name).not.toHaveAttribute('aria-invalid', 'true');
@@ -277,4 +276,76 @@ test('On another server a DNS check is offered with the proxy, and only sent whe
 	await check.check();
 	await dialog.getByRole('button', { name: "Turn on Cloudflare's proxy" }).click();
 	await expect.poll(() => sent).toEqual([{ name: NAME, proxied: true }, { name: NAME, proxied: true, dns01: true }]);
+});
+
+test('A new name that does not exist yet is offered Create record', async ({ page, server, admin }) => {
+	const gone = msg('dns_nxdomain', "▲ Name doesn't exist", `DNS says ${NAME} does not exist.`, 'Add a record.');
+	await open(page, server, admin, DETAIL, [{ name: NAME, state: 'needs_action', zone: 'example.com', dns: { checked_at: '2026-12-20T10:00:00Z', code: 'dns_nxdomain', message: gone } }]);
+	await page.getByRole('button', { name: `Create record for ${NAME}` }).click();
+	await expect(page.getByRole('dialog', { name: `Create the DNS record of ${NAME}?` })).toBeVisible();
+});
+
+test('With no public address entered, both pages say so and offer no record that would fail', async ({ page, server, admin }) => {
+	seedService(server, { project: 'shop', name: 'api', containerPort: 80, deploys: [{ number: 1, live: true }] });
+	await signIn(page, server, admin);
+	await mockDomains(page, [dom({ name: NAME, state: 'needs_action', zone: 'example.com', dns: { checked_at: '2026-12-20T10:00:00Z', code: 'dns_none', message: NONE } })]);
+	await mockAction(page, 'dns.zones_list', zones({ address: {} }));
+	await page.goto(`${server.baseURL}${DETAIL}`);
+	const note = page.getByTestId('no-address');
+	await expect(note).toContainText('no public address is entered for this server');
+	await expect(note.getByRole('link', { name: 'Settings › DNS' })).toHaveAttribute('href', '/settings/dns');
+	await expect(page.getByRole('button', { name: /Create record|Fix it/ })).toHaveCount(0);
+	await sound(page, 'domain with no address entered');
+
+	await page.goto(`${server.baseURL}/services/shop/api/domains/new`);
+	await page.getByLabel('Domain name').fill('new.example.com');
+	await expect(note).toContainText('cannot make the DNS record yet');
+	await expect(note.getByRole('link', { name: 'Settings › DNS' })).toHaveAttribute('href', '/settings/dns');
+	await expect(page.getByLabel('Create the DNS record for me')).toHaveCount(0);
+	await sound(page, 'Add domain with no address entered');
+	await atDoubleText(page, 'Add domain with no address entered');
+});
+
+test("An app on another server: that server's address is what counts, entered on its page", async ({ page, server, admin }) => {
+	seedService(server, { project: 'shop', name: 'api', containerPort: 80, deploys: [{ number: 1, live: true }] });
+	await signIn(page, server, admin);
+	await mockDomains(page, []);
+	await mockAction(page, 'services.get', { ...serviceFixture({ project: 'shop', name: 'api' }), server: 'edge-1', server_status: 'connected' });
+	await mockAction(page, 'dns.zones_list', zones());
+	await page.goto(`${server.baseURL}/services/shop/api/domains/new`);
+	await page.getByLabel('Domain name').fill('new.example.com');
+	const link = page.getByTestId('no-address').getByRole('link', { name: 'Public address on the page of edge-1' });
+	await expect(link).toHaveAttribute('href', '/servers/edge-1');
+	await page.unroute('**/api/v1/actions/dns.zones_list');
+	await mockAction(page, 'dns.zones_list', zones({ address: {}, server_addresses: [{ server: 'edge-1', ipv4: '93.184.216.34' }] }));
+	await page.reload();
+	await page.getByLabel('Domain name').fill('new.example.com');
+	await expect(page.getByLabel('Create the DNS record for me')).toBeVisible();
+	await expect(page.getByTestId('no-address')).toHaveCount(0);
+});
+
+test("A proxied name is reached through Cloudflare's proxy, not directly", async ({ page, server, admin }) => {
+	await open(page, server, admin, DETAIL, [{ ...SECURE, proxied: true }]);
+	const main = page.locator('main');
+	await expect(main).toContainText(`Visitors reach ${NAME} through Cloudflare's proxy, which passes their requests to the server's address.`);
+	await expect(main).not.toContainText(`Visitors reach ${NAME} directly`);
+});
+
+test("Add domain: every checkbox is centred on its words' line, with a gap", async ({ page, server, admin }) => {
+	await open(page, server, admin, '/services/shop/api/domains/new');
+	await page.getByLabel('Domain name').fill('a.b.example.com');
+	await page.getByLabel("Behind Cloudflare's proxy").check();
+	const boxes = await page.locator('main label.chk').evaluateAll((labels) =>
+		labels.map((l) => {
+			const box = l.querySelector('input')!.getBoundingClientRect();
+			const words = l.querySelector('span')!.getBoundingClientRect();
+			return { off: Math.abs(box.y + box.height / 2 - (words.y + words.height / 2)), gap: words.x - box.right, height: l.getBoundingClientRect().height };
+		})
+	);
+	expect(boxes).toHaveLength(4);
+	for (const b of boxes) {
+		expect(b.off, 'box centred on the words').toBeLessThanOrEqual(1);
+		expect(b.gap, 'gap between box and words').toBeCloseTo(8, 0);
+		expect(b.height).toBeGreaterThanOrEqual(35.5);
+	}
 });

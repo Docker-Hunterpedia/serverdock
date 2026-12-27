@@ -35,12 +35,6 @@ async function serve(page: Page, cur: { s: St; log?: unknown; calls: Record<stri
 		return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: out }) });
 	});
 }
-/** The first call of `name` answers 403 mfa_required, so the step-up dialog is shown; the next ones go on. */
-async function needCode(page: Page) {
-	await page.route('**/api/v1/auth/reauth', (r) => r.fulfill({ contentType: 'application/json', body: '{}' }));
-	let n = 0;
-	await page.route('**/api/v1/actions/host.updates_check', (r) => (n++ === 0 ? r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify(refusal('mfa_required', 'A fresh code is needed.')) }) : r.fallback()));
-}
 async function open(page: Page, server: { baseURL: string }, admin: Parameters<typeof signIn>[2], srv: Parameters<typeof signIn>[1]) {
 	await signIn(page, srv, admin);
 	await page.goto(`${server.baseURL}/settings/updates`);
@@ -73,15 +67,12 @@ test.describe('Server (Linux) updates', () => {
 		await expectNoAxeViolations(page, 'Settings Updates, server updates on');
 	});
 
-	test('E2: Check asks for a code, shows the live log, says each state in words, stops polling at the end and while hidden', async ({ page, server, admin }) => {
+	test('E2: Check asks for no code, shows the live log, says each state in words, stops polling at the end and while hidden', async ({ page, server, admin }) => {
 		const cur = { s: base({ checked: false, pending: 0, last_check_at: undefined }) as St, log: { text: '', seq: 4, running: true, cut: false }, calls: {} as Record<string, number> };
 		await serve(page, cur);
-		await needCode(page);
 		const card = await open(page, server, admin, server);
 		await card.getByRole('button', { name: 'Check for server updates' }).click();
-		await expect(step(page)).toBeVisible();
-		await step(page).getByLabel('Code from your authenticator').fill('123456');
-		await step(page).getByRole('button', { name: 'Confirm' }).click();
+		await expect(step(page)).toHaveCount(0);
 		await expect(said(card)).toContainText('Requested. Waiting for the server to start it.');
 		cur.s = base({ job: job(1, 'running'), run: running('check'), checked: false, pending: 0, last_check_at: undefined });
 		cur.log = { text: 'Hit:1 https://archive.ubuntu.com/ubuntu noble InRelease\nReading package lists...', seq: 4, running: true, cut: false };

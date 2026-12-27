@@ -82,18 +82,17 @@ test('A lost answer to Add zone never says nothing changed', async ({ page, serv
 	await expect(dialog.getByRole('alert')).not.toContainText('Nothing was');
 });
 
-test('A fresh code is asked for above the dialog; declining changes nothing', async ({ page, server, admin }) => {
+test('Adding a zone does not ask for a code when the last one is old', async ({ page, server, admin }) => {
 	await open(page, server, admin, zones({ zones: [] }));
+	await mockAction(page, 'dns.zone_set', { zone: ZONE, warnings: [], resumed: [] });
 	await page.getByRole('button', { name: 'Add zone' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Add a zone' });
 	await dialog.getByLabel('Zone').fill('example.com');
 	await dialog.getByLabel('API token').fill(TOKEN);
 	await expireStepUp(server);
 	await dialog.getByRole('button', { name: 'Add zone' }).click();
-	const code = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(code).toBeVisible();
-	await page.keyboard.press('Escape');
-	await expect(dialog.getByRole('alert')).toHaveText('Cancelled. Nothing was changed.');
+	await expect(dialog).toBeHidden();
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 });
 
 test('Remove a zone with records: it says they stay, and names them after', async ({ page, server, admin }) => {

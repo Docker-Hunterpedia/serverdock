@@ -10,15 +10,13 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { ApiError, runAction, setStepUpHandler, signedOutReason } from '../../../../lib/api';
-	import { certStatus, dateOnly, dateOrUnknown, isWildcard, stepCtx, usedByCount, worstCert, type Cert } from '../../../../lib/certs';
+	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
+	import { certStatus, dateOnly, dateOrUnknown, isWildcard, usedByCount, worstCert, type Cert } from '../../../../lib/certs';
 	import { loadErrorMessage } from '../../../../lib/services';
 
 	let certs: Cert[] | undefined = $state();
 	let error: string | null = $state(null);
 	let status = $state('');
-	let stepUp: StepUpDialog | undefined = $state();
 	let add: CertDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
 
@@ -38,12 +36,10 @@
 		}
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepCtx.why, stepCtx.verb));
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 
 	const worst = $derived(certs ? worstCert(certs) : undefined);
@@ -67,7 +63,6 @@
 {#if caWaits}
 	<p class="strip"><StatusIcon name="warn" /> <a href="#ica-title" onclick={toCA}>The internal CA waits for your confirmation.</a></p>
 {/if}
-<StepUpDialog bind:this={stepUp} />
 <CertDialog bind:this={add} onsaved={saved} onsignedout={signedOut} />
 
 {#if error}

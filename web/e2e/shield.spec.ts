@@ -1,4 +1,4 @@
-import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test, target, homeLoaded } from './fixtures';
+import { countApiRequests, expect, expectNoAxeViolations, expireStepUp, signIn, test, target, homeLoaded } from './fixtures';
 import { attentionKind, mockAction, mockExposure, mockServices } from './seed';
 
 // ShieldDock (plan 0015 P1-4): the Overview card and the ShieldDock page. The card's states are
@@ -74,7 +74,7 @@ test.describe('ShieldDock', () => {
 		await expect(page.getByText('Status unknown: could not load ShieldDock.')).toBeVisible();
 	});
 
-	test('allowlist: put on trial, keep, turn off, with step-up and no idle requests', async ({ page, server, admin }) => {
+	test('allowlist: put on trial, keep, turn off, with no code asked and no idle requests', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		const calls = countApiRequests(page);
 		await page.goto(`${server.baseURL}/shield`);
@@ -102,10 +102,6 @@ test.describe('ShieldDock', () => {
 		await expectNoAxeViolations(page, 'ShieldDock, editing the list');
 		await expireStepUp(server);
 		await access.getByRole('button', { name: /Put on trial/ }).click();
-		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-		await expect(step).toContainText('to change who can reach the panel');
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Put on trial' }).click();
 		// The deadline is said politely, and focus goes to the button that keeps the list.
 		await expect(page.getByRole('status').filter({ hasText: 'The new list is on trial until' })).toBeVisible();
 		const keep = access.getByRole('button', { name: 'Keep the new list' });
@@ -135,7 +131,7 @@ test.describe('ShieldDock', () => {
 		expect(audited.sort()).toEqual(['access.confirm', 'access.disable', 'access.set']);
 	});
 
-	test('webhooks and the allowlist: off by default, turned on and off with step-up, audited', async ({ page, server, admin }) => {
+	test('webhooks and the allowlist: off by default, turned on and off without a code, audited', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/shield`);
 		const access = page.getByTestId('panel-access');
@@ -146,10 +142,6 @@ test.describe('ShieldDock', () => {
 		await expect(toggle).toHaveAccessibleDescription(/Signed webhooks \(GitHub, generic\) are accepted from any address because their signature is checked\. You can require the list for them too\. It has no effect while the list is off\./);
 		await expireStepUp(server);
 		await toggle.click();
-		const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-		await expect(step).toContainText('to make webhooks pass the allowlist too');
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Turn on' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'On: webhooks must also come from an address on the allowlist.' })).toBeVisible();
 		await expect(access.getByTestId('hooks-strict')).toHaveText('On');
 		await expect(toggle).toHaveText('Turn off for webhooks');

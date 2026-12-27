@@ -13,8 +13,7 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, giveUpAfter, runAction, setStepUpHandler, signedOutReason, unknownOutcome, withStepUp } from '../../../../lib/api';
+	import { ApiError, giveUpAfter, runAction, signedOutReason, unknownOutcome } from '../../../../lib/api';
 	import { dateOnly } from '../../../../lib/certs';
 	import { listZones, recordText, RESTRICT_PAGE, sslMode, TOKEN_PAGE, TOKEN_PERMISSIONS, zoneState, type DnsRecord, type RecordResultOut, type Schemas, type Zone, type Zones } from '../../../../lib/dns';
 	import { loadErrorMessage, mutationMessage } from '../../../../lib/services';
@@ -24,7 +23,6 @@
 	let error: string | null = $state(null);
 	let status = $state('');
 	let alerts: Alerts | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
 	let tokenDialog: Dialog | undefined = $state();
 	let holdDialog: Dialog | undefined = $state();
@@ -83,7 +81,6 @@
 	}
 	/** For an action asked from the page itself (no dialog holds the error). */
 	async function fail(e: unknown, check: string) {
-		if (e instanceof Cancelled) return done('Cancelled. Nothing was changed.');
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 		if (e.code !== 'network') return alert(mutationMessage(e));
@@ -92,7 +89,6 @@
 	}
 	/** For an action asked from a dialog: the error stays in it. */
 	async function dialogFail(e: unknown, check: string) {
-		if (e instanceof Cancelled) return void (dlgError = 'Cancelled. Nothing was changed.');
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 		dlgError = e.code === 'network' ? unknownOutcome(check) : mutationMessage(e);
@@ -100,12 +96,10 @@
 	}
 
 	onMount(() => {
-		setStepUpHandler((why, verb) => stepUp!.ask(why, verb));
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 
 	function openToken(z?: string) {
@@ -132,7 +126,7 @@
 		dlgError = '';
 		notes = [];
 		try {
-			const out = await withStepUp(() => runAction<Schemas['DnsZoneSetOutput']>('dns.zone_set', { zone: name, token: token.trim() }, giveUpAfter(60_000)), `to store a token for ${name}`, 'Store the token');
+			const out = await runAction<Schemas['DnsZoneSetOutput']>('dns.zone_set', { zone: name, token: token.trim() }, giveUpAfter(60_000));
 			tokenDialog?.close();
 			notes = [...out.warnings, ...(out.resumed.length ? [`Certificate checks resumed for ${out.resumed.join(', ')}.`] : []), ...(out.notice ? [out.notice] : [])];
 			await load();
@@ -161,11 +155,7 @@
 		notes = [];
 		left = [];
 		try {
-			const out = await withStepUp(
-				() => runAction<Schemas['DnsZoneRemoveOutput']>('dns.zone_remove', { zone: z.zone, ...(forget ? { forget_records: true } : {}) }, giveUpAfter(60_000)),
-				`to remove ${z.zone}`,
-				'Remove'
-			);
+			const out = await runAction<Schemas['DnsZoneRemoveOutput']>('dns.zone_remove', { zone: z.zone, ...(forget ? { forget_records: true } : {}) }, giveUpAfter(60_000));
 			left = out.left;
 			await load();
 			await done(out.left.length ? `Removed ${out.zone}. ${out.left.length} ${out.left.length === 1 ? 'record stays' : 'records stay'} at Cloudflare: see below.` : `Removed ${out.zone}.`);
@@ -186,11 +176,7 @@
 		busy = true;
 		dlgError = '';
 		try {
-			await withStepUp(
-				() => runAction<Schemas['DnsConfirmMachineOutput']>('dns.confirm_machine', { ipv4: v4.trim(), ipv6: v6.trim() }, giveUpAfter(60_000)),
-				'to let this machine change DNS records',
-				'Confirm'
-			);
+			await runAction<Schemas['DnsConfirmMachineOutput']>('dns.confirm_machine', { ipv4: v4.trim(), ipv6: v6.trim() }, giveUpAfter(60_000));
 			holdDialog?.close();
 			await load();
 			await done('This machine replaces the old one. ServerDock changes DNS records again.');
@@ -364,7 +350,6 @@
 </Dialog>
 
 <!-- Last, so that it opens above the dialogs that ask for the action. -->
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	section {

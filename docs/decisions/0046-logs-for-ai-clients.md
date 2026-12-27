@@ -1,5 +1,7 @@
 # 0046 — Logs for AI clients
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** switching log access on for a token needs the signed-in session, not a fresh code.
+
 **Status:** accepted for [plan 0047](../plans/0047-terminal-explorer-push-and-ai-access.md), track D. **Date:** 2026-12-25. **Follows:** [ADR 0036](0036-operator-tools.md) point 3, which left log lines for a decision of their own with a switch per token. **Builds on:** [ADR 0006](0006-mcp-first-ai.md).
 
 **Context.** Most questions about an app that misbehaves are answered by its logs. Log text can hold passwords and personal data, it is written by strangers, and an AI client usually sends what it reads to its provider.

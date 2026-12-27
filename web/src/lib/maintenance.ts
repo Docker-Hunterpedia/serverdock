@@ -12,12 +12,12 @@ export type SetPassphraseResult = Schemas['StateSetPassphraseOutput'];
 export const getMaintenance = (signal?: AbortSignal) => runAction<Maintenance>('system.maintenance', {}, signal);
 export const setPassphrase = (passphrase: string, acceptWeak: boolean) =>
 	withStepUp(() => runAction<SetPassphraseResult>('state.set_passphrase', acceptWeak ? { passphrase, accept_weak: true } : { passphrase }));
-export const setTask = (task: 'update_check' | 'state_backup' | 'state_backup_upload', on: boolean) => withStepUp(() => runAction<{ task: string; on: boolean }>('housekeeping.set_task', { task, on }));
+export const setTask = (task: 'update_check' | 'state_backup' | 'state_backup_upload', on: boolean) => runAction<{ task: string; on: boolean }>('housekeeping.set_task', { task, on });
 /** Shows every dismissed notice and the Getting started card again (plan 0020 D7). */
 export const showDismissed = () => runAction<{ dismissed: number }>('attention.dismiss', { clear: true });
 export const runNow = () => runAction<{ job_id: number }>('housekeeping.run_now', {});
 export const checkUpdate = () => runAction<Schemas['SystemUpdateCheckOutput']>('system.update_check', {});
-export const startUpdate = (version: string) => withStepUp(() => runAction<{ job_id: number }>('system.update', version ? { version } : {}));
+export const startUpdate = (version: string) => runAction<{ job_id: number }>('system.update', version ? { version } : {});
 
 /** The minimum the server enforces (plan 0010 D11); the page checks it first so the refusal is immediate. */
 export const MIN_PASSPHRASE = 12;

@@ -128,8 +128,8 @@ func registerMemberActions(r *actions.Registry, s *Store, d ActionDeps) {
 	})
 
 	actions.Register(r, actions.Def[MemberRoleIn, MemberChangedOut]{
-		Name: "members.set_role", Summary: "Make a person an administrator or a member. Their sessions and API tokens end and their queued jobs are cancelled.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Name: "members.set_role", Summary: "Make a person an administrator or a member. Their sessions and API tokens end and their queued jobs are cancelled. Asks for a two-factor code from the last 5 minutes.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target:     func(i MemberRoleIn) string { return person(i.ID) },
 		AuditExtra: func(i MemberRoleIn) map[string]any { return map[string]any{"role": i.Role} },
 		Execute: func(ctx context.Context, c actions.Call, in MemberRoleIn) (MemberChangedOut, error) {

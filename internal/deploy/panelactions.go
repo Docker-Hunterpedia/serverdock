@@ -10,6 +10,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 )
@@ -184,8 +185,8 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[PanelDomainIn, PanelDomainOut]{
-		Name: "panel.set_domain", Summary: "Set, change or clear the panel's own domain. The panel gets a Let's Encrypt certificate for it; once it is trusted, the IP address redirects to it and signing in on the IP address is switched off (except over an SSH tunnel). One proxy configuration load. Needs fresh two-factor confirmation; API tokens are always denied.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Name: "panel.set_domain", Summary: "Set, change or clear the panel's own domain. The panel gets a Let's Encrypt certificate for it; once it is trusted, the IP address redirects to it and signing in on the IP address is switched off (except over an SSH tunnel). One proxy configuration load. Needs a two-factor code from the last 5 minutes; API tokens are always denied.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target: func(in PanelDomainIn) string { return "panel" },
 		Execute: func(ctx context.Context, c actions.Call, in PanelDomainIn) (PanelDomainOut, error) {
 			if err := d.needDomains(); err != nil {
@@ -201,6 +202,11 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 			}
 			hosts := d.Routes.dom.cfg.PanelHosts()
 			changed, signedOut, keep, old := false, false, "", ""
+			var jc auth.JobCanceller
+			if d.Routes != nil {
+				jc = d.Routes.CancelJobs
+			}
+			afterEnd := func() {}
 			applied, notice, err := d.applyDomainChange(ctx, func() error {
 				return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
 					old = ""
@@ -234,7 +240,7 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 								return err
 							}
 						}
-						if err := endSessionsTx(ctx, tx, keep); err != nil {
+						if afterEnd, err = endSessionsTx(ctx, tx, keep, jc); err != nil {
 							return err
 						}
 						if err := setMetaTx(ctx, tx, metaPanelLeft, keep); err != nil {
@@ -249,6 +255,9 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 			}, "")
 			if err != nil {
 				return PanelDomainOut{}, err
+			}
+			if signedOut {
+				afterEnd()
 			}
 			if signedOut && d.Routes != nil {
 				d.Routes.sessionsEnded(keep)
@@ -279,7 +288,7 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[KeepIPIn, KeepIPOut]{
-		Name: "panel.set_keep_ip", Summary: "Turn the break-glass switch \"keep the panel working on the IP address\" on or off. While it is on, the IP address does not redirect to the panel domain and sign-in there stays open. A table change, no proxy load. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "panel.set_keep_ip", Summary: "Turn the break-glass switch \"keep the panel working on the IP address\" on or off. While it is on, the IP address does not redirect to the panel domain and sign-in there stays open. A table change, no proxy load. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(KeepIPIn) string { return "panel" },
 		Execute: func(ctx context.Context, _ actions.Call, in KeepIPIn) (KeepIPOut, error) {
@@ -310,7 +319,7 @@ func registerPanelActions(r *actions.Registry, d *svcDeps) {
 	})
 	actions.Register(r, actions.Def[actions.None, DismissOut]{
 		Name: "auth.totp_reenrol_dismiss", Summary: "Dismiss the re-secure checklist without doing it. Audited; needs fresh two-factor confirmation.",
-		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target: func(actions.None) string { return "checklist" },
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (DismissOut, error) {
 			ok, err := d.Routes.DismissChecklist(ctx)

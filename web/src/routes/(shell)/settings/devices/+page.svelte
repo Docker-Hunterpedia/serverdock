@@ -7,7 +7,7 @@
 	import Field from '../../../../lib/Field.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import { ApiError, Cancelled, runAction } from '../../../../lib/api';
+	import { ApiError, runAction } from '../../../../lib/api';
 	import { isAdmin } from '../../../../lib/me.svelte';
 	import { Blocked, NeedsCertificate, PROVIDERS, confirmThisBrowser, errorWords, forgetThisBrowser, guessLabel, support, switchOn, type Confirmed, type Device, type Devices, type Support } from '../../../../lib/push';
 	import { absolute } from '../../../../lib/time';
@@ -72,8 +72,7 @@
 			await load();
 			if (!error) status = done();
 		} catch (e) {
-			if (e instanceof Cancelled) status = 'Cancelled. Nothing was changed.';
-			else if (e instanceof Blocked) {
+			if (e instanceof Blocked) {
 				// A prompt that was only dismissed blocks nothing: the browser can ask again.
 				can = support();
 				await fail(can === 'possible' ? 'Notifications were not allowed. Nothing was changed. Press Switch on to be asked again.' : 'Your browser did not allow notifications. Nothing was changed.');

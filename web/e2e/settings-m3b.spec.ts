@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, nextCode, signIn, tabToElement, test, expectDialogStart, homeLoaded } from './fixtures';
+import { callAction, countApiRequests, expect, expectNoAxeViolations, expectSettingsCrumb, expireStepUp, signIn, tabToElement, test, expectDialogStart, homeLoaded } from './fixtures';
 import { attentionKind, deployFixture, deployGetFixture, mockAction, mockChecks, mockServiceDetail, mockServices, seedHistory, seedService, serviceFixture, stageRows } from './seed';
 import { startServer, type TestServer } from './server';
 
@@ -119,7 +119,7 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await expect(page.getByTestId('network-text')).toContainText('During a blue-green deploy, the name also answers from the new version until the old one stops.');
 	});
 
-	test('Storage empty; an added volume is "Added, not saved"; Save asks for a code; then it applies at the next deploy and stop-first is forced', async ({ page, server, admin }) => {
+	test('Storage empty; an added volume is "Added, not saved"; Save asks for no code; then it applies at the next deploy and stop-first is forced', async ({ page, server, admin }) => {
 		seedService(server, { project: 'shop', name: 'api', containerPort: 8080 }); // not deployed yet: a saved mount "applies at next deploy"
 		await signIn(page, server, admin);
 		await openSettings(page, server, 'storage');
@@ -144,22 +144,15 @@ test.describe('Settings: Network, Storage and Strategy', () => {
 		await page.getByLabel('Volume name').fill('data');
 		await page.getByLabel('Path in the container').first().fill('/var/lib/data');
 		await page.getByRole('button', { name: 'Add volume' }).click();
-		// Save: the step-up names the target; Cancel saves nothing.
+		// Save: no code, although the one of the sign-in is old.
 		expireStepUp(server);
-		await page.getByRole('button', { name: /Save storage/ }).click();
-		const step = dialog(page, 'Confirm it is you');
-		await expect(step).toContainText('to change the mounts of shop/api');
-		await step.getByRole('button', { name: 'Cancel' }).click();
-		await expect(page.getByRole('status').filter({ hasText: 'Cancelled. Nothing was saved.' })).toBeVisible();
-		await expect(r).toContainText('○ Added, not saved');
-		await page.getByRole('button', { name: /Save storage/ }).click();
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Confirm' }).click();
+		await page.getByRole('button', { name: 'Save storage' }).click();
 		await expect(page.getByRole('status').filter({ hasText: 'Saved. The new mounts apply at the next deploy.' })).toContainText('Because data is writable, the next deploy runs stop-first: the app is briefly down.');
 		await expect(r).toContainText('◆ Saved, applies at next deploy');
 		await expect(page.getByTestId('storage-forces')).toHaveText('◆ data is writable, so deploys run stop-first.');
 		await expect(page.getByRole('button', { name: 'Deploy now' })).toBeVisible();
 		await expect(page.getByTestId('storage-unsaved')).toHaveCount(0);
+		await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 		const settings = page.getByRole('navigation', { name: 'Settings of api' });
 		await settings.getByRole('link', { name: 'General' }).click();
 		// Strategy: blue-green is aria-disabled with its reason; a click or an arrow key that checks it is undone.

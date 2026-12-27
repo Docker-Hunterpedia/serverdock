@@ -11,7 +11,7 @@ What follows about digests, tested updates and the first account is about Server
 
 ## Install
 
-Open **Templates**, choose one, name a new project and, if you like, give a domain. Some apps need HTTPS and so need the domain.
+Open **Templates**, choose one, name a new project and, if you like, give a domain. Some apps need HTTPS and so need the domain. The domain's DNS record must point at this server. When the domain is in a stored [Cloudflare zone](dns-cloudflare.md) and the server's public address is entered in **Settings > DNS**, **Create the DNS record for me** makes the record (API: `create_dns`). If Cloudflare does not make it, the app is installed all the same, the page says so, and **Create record** on the domain's page tries again.
 
 Install and update deploy the images by the digests that were tested. A later **Deploy** pulls the tag, as for every app, and so does the first deploy when you install with "Deploy now" off or try again after a failed one. An update also deploys a tag that was built again since your app ran it.
 

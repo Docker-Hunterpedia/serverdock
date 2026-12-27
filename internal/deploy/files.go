@@ -185,7 +185,7 @@ func registerFileActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[FileRevealIn, FileRevealOut]{
-		Name: "services.file_reveal", Summary: "Show one secret config file of the current version. Needs fresh two-factor confirmation; API tokens and MCP cannot run it; the intent is recorded before the file is read.",
+		Name: "services.file_reveal", Summary: "Show one secret config file of the current version. Needs a signed-in session; API tokens and MCP cannot run it; the intent is recorded before the file is read.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Sensitive: true,
 		Target: func(in FileRevealIn) string { return in.Service + "#" + in.Path },
 		Execute: func(ctx context.Context, _ actions.Call, in FileRevealIn) (FileRevealOut, error) {

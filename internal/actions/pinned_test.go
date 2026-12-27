@@ -78,7 +78,7 @@ func TestPinnedReadScopes(t *testing.T) {
 }
 
 func pinnedDef(risk Risk, p pinned) Def[in, string] {
-	d := Def[in, string]{Risk: risk, Scope: p.scope, Sensitive: p.sensitive, SessionOnly: p.sessionOnly, AuditRead: p.auditRead, OwnCode: p.ownCode}
+	d := Def[in, string]{Risk: risk, Scope: p.scope, Sensitive: p.sensitive, SessionOnly: p.sessionOnly, AuditRead: p.auditRead, OwnCode: p.ownCode, RecentCode: p.recentCode}
 	if p.sensitive || risk != RiskRead { // such an action names what it is about
 		d.Target = func(i in) string { return i.Name }
 	}

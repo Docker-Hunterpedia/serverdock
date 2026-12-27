@@ -1247,7 +1247,7 @@ func RegisterHousekeepingActions(r *actions.Registry, h *Housekeeping) {
 		},
 	})
 	actions.Register(r, actions.Def[RemoveVersionsIn, RemoveVersionsOut]{
-		Name: "services.remove_versions", Summary: "Delete some of a service's kept versions (their images), or all that can be deleted (all_but_live). Never the live version, one a deploy is using, or one another service also has; never while any deploy, restart or delete is queued or running; images are never forced. A git-built version cannot be pulled again, so a rollback to it is then not possible. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Name: "services.remove_versions", Summary: "Delete some of a service's kept versions (their images), or all that can be deleted (all_but_live). Never the live version, one a deploy is using, or one another service also has; never while any deploy, restart or delete is queued or running; images are never forced. A git-built version cannot be pulled again, so a rollback to it is then not possible. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin,
 		Target: func(in RemoveVersionsIn) string { return in.Service },
 		DryRun: func(ctx context.Context, _ actions.Call, in RemoveVersionsIn) (actions.Plan, error) {

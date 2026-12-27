@@ -6,7 +6,7 @@
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import AgentOld from '../../../../lib/AgentOld.svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
@@ -16,7 +16,6 @@
 	import ServerSelect from '../../../../lib/ServerSelect.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { loadErrorMessage } from '../../../../lib/services';
 	import { clearBuildCache, WARN_PERCENT } from '../../../../lib/diskuse';
 	import { absolute } from '../../../../lib/time';
@@ -34,7 +33,6 @@
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let disk: DiskUse | undefined = $state();
 	let usedPct: number | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let busy = $state(false);
 	let autoCleanup = $state(true);
 	let updateCheck = $state(true);
@@ -96,12 +94,10 @@
 		if (announce && c === ctrl) status = preview ? `Updated. ${preview.summary}` : 'Updated.';
 	}
 	onMount(() => {
-		setStepUpHandler((why, verb) => stepUp!.ask(why || 'to clean up the disk', verb || 'Clean up'));
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 		formDialog?.close();
 		confirmDialog?.close();
 	});
@@ -114,10 +110,6 @@
 
 	async function failWith(err: unknown, what: string) {
 		status = '';
-		if (err instanceof Cancelled) {
-			status = `Cancelled. ${what} was not done.`;
-			return;
-		}
 		if (!(err instanceof ApiError)) throw err;
 		if (err.status === 401) {
 			await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
@@ -153,7 +145,6 @@
 			lines: [
 				`Removes ${n} old ${n === 1 ? 'image' : 'images'} (up to ${sizeText(preview.images_bytes)}).`,
 				'Kept: every live version, anything queued or running, the versions each service keeps (its Versions kept setting), and every image ServerDock did not pull. A removed version of a registry image can still be rolled back to: its image is pulled again.',
-				'This needs a fresh two-factor code.'
 			],
 			label: `Type ${words} to confirm`,
 			value: '',
@@ -170,7 +161,7 @@
 		alert = null;
 		status = 'Cleaning up…';
 		try {
-			const out = await withStepUp(() => runAction<Cleanup>('cleanup.run', input, undefined, words), `to clean up the disk${of ? ` of ${of}` : ''}`, 'Clean up');
+			const out = await runAction<Cleanup>('cleanup.run', input, undefined, words);
 			// Stopped early is not done; the summary says what was kept and why.
 			status = `${out.skipped ? 'Not finished' : 'Done'}${where(of)}: ${out.summary}`;
 			await readAgain();
@@ -179,13 +170,13 @@
 		} catch (err) {
 			await failWith(err, `The cleanup${where(of)}`);
 			// Something may have been removed before it failed: what is listed is read again.
-			if (!(err instanceof Cancelled)) await readAgain();
+			await readAgain();
 		} finally {
 			busy = false;
 		}
 	}
 
-	/** Empty ServerDock's own BuildKit cache: a regenerable cache, so a confirm dialog and no step-up (plan 0019 D10). */
+	/** Empty ServerDock's own BuildKit cache: a regenerable cache, so a confirm dialog and no typed words (plan 0019 D10). */
 	async function emptyCache(bytes: number | undefined) {
 		if (busy) return;
 		const ok = await confirmDialog?.ask({
@@ -260,7 +251,6 @@
 <Alerts error={alert} links={[]} {status} bind:this={alerts} />
 <FormDialog bind:this={formDialog} />
 <ConfirmDialog bind:this={confirmDialog} />
-<StepUpDialog bind:this={stepUp} />
 
 {#if loadError}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the housekeeping settings. {loadError}</p>
@@ -310,7 +300,7 @@
 				<p>
 					<button type="button" class="danger-confirm" onclick={cleanUp} aria-disabled={busy || preview.images.length === 0 ? 'true' : undefined} aria-describedby="cleanup-why">{busy ? 'Cleaning up…' : 'Clean up now'}</button>
 				</p>
-				<p id="cleanup-why" class="hint">You'll confirm with a fresh two-factor code and by typing {server ? `images on ${server}` : 'the word images'}. Every cleanup is recorded in the audit log.</p>
+				<p id="cleanup-why" class="hint">You'll confirm by typing {server ? `images on ${server}` : 'the word images'}. Every cleanup is recorded in the audit log.</p>
 			{/if}
 		</Card>
 

@@ -264,7 +264,7 @@ func (h *netdataHub) register(r *actions.Registry) {
 		},
 	})
 	actions.Register(r, actions.Def[NetdataKindIn, NetdataQueued]{
-		Name: "netdata.remove", Summary: "Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. Needs a fresh second factor.",
+		Name: "netdata.remove", Summary: "Delete a downloaded list or file here and, by a queued job, on the servers, and switch its download off. Rules that need it stop matching. Needs a signed-in session.",
 		// It switches protection data off, and forgets the size a new list is held against.
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, Sensitive: true,
 		Target: func(in NetdataKindIn) string { return in.Kind },
@@ -273,7 +273,7 @@ func (h *netdataHub) register(r *actions.Registry) {
 		},
 	})
 	actions.Register(r, actions.Def[NetdataAcceptIn, NetdataAccepted]{
-		Name: "netdata.tor_accept", Summary: "Accept the Tor exit list that was refused because it was much shorter than the one before. Needs a fresh second factor.",
+		Name: "netdata.tor_accept", Summary: "Accept the Tor exit list that was refused because it was much shorter than the one before. Needs a signed-in session.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, Sensitive: true,
 		Target: func(NetdataAcceptIn) string { return "tor" },
 		Execute: func(ctx context.Context, _ actions.Call, in NetdataAcceptIn) (NetdataAccepted, error) {

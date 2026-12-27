@@ -979,7 +979,7 @@ func Register(r *actions.Registry, d Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[SettingsIn, SettingsSetOut]{
-		Name: "previews.settings_set", Summary: "Set up previews of a project's pull requests, or switch them off. A preview runs the code of a branch: needs fresh two-factor confirmation.",
+		Name: "previews.settings_set", Summary: "Set up previews of a project's pull requests, or switch them off. A preview runs the code of a branch: needs a signed-in session.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in SettingsIn) string { return in.Project },
 		Execute: func(ctx context.Context, c actions.Call, in SettingsIn) (SettingsSetOut, error) {
@@ -1019,7 +1019,7 @@ func Register(r *actions.Registry, d Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[ApproveIn, PreviewOut]{
-		Name: "previews.approve", Summary: "Allow one commit of a fork's or bot's pull request to be built and run. Needs fresh two-factor confirmation.",
+		Name: "previews.approve", Summary: "Allow one commit of a fork's or bot's pull request to be built and run. Needs a signed-in session.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(in ApproveIn) string { return NumberIn{in.Project, in.Number}.name() },
 		Execute: func(ctx context.Context, c actions.Call, in ApproveIn) (PreviewOut, error) {

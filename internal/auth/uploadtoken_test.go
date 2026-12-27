@@ -84,7 +84,7 @@ func TestWhatAUploadTokenIsNotMadeFor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	member := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleMember, actions.ScopeWrite, sess.MFAFreshUntil)
+	member := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleMember, actions.ScopeWrite, sess.AbsExpiresAt)
 	if _, err := a.inv(member, "tokens.create", `{"name":"ci","scope":"write","upload_service":"p/web"}`); !errors.Is(err, actions.ErrDenied) {
 		t.Errorf("a member: %v", err)
 	}

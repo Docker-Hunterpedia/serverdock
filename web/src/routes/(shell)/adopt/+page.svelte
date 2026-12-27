@@ -1,10 +1,10 @@
 <script lang="ts">
 	// Adopt running containers (plan 0044, D6): choose what runs, read what would happen (adopt.plan changes nothing),
-	// answer its questions, and start with the project's name typed and a fresh code. The server judges everything;
+	// answer its questions, and start with the project's name typed. The server judges everything;
 	// this page only shows its words and sends answers that name places, never values.
 	import { goto } from '$app/navigation';
-	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, runAction, setStepUpHandler, withStepUp, Cancelled } from '../../../lib/api';
+	import { onMount, tick } from 'svelte';
+	import { ApiError, runAction } from '../../../lib/api';
 	import { fieldWord, COMMANDS_READABLE, size, type Adoption, type Plan, type PlanService, type StartInput } from '../../../lib/adopt';
 	import { readInventory, type Container } from '../../../lib/docker';
 	import { loadErrorMessage } from '../../../lib/services';
@@ -13,11 +13,9 @@
 	import Field from '../../../lib/Field.svelte';
 	import FormDialog from '../../../lib/FormDialog.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
-	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
 
 	let alerts: Alerts | undefined = $state();
 	let dialog: FormDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let alert: string | null = $state(null);
 	let links: { id: string; text: string }[] = $state([]);
 	let status = $state('');
@@ -49,7 +47,6 @@
 	}
 	// Two reads of their own: when Docker cannot be read, the adoptions still have their links.
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(`to adopt ${project.trim()}`, 'Adopt'));
 		runAction<{ adoptions: Adoption[] }>('adopt.list', {}).then((list) => (adoptions = list.adoptions), failed);
 		readInventory(true, '').then(
 			(inv) => {
@@ -59,7 +56,6 @@
 			(e) => ((unread = true), failed(e))
 		);
 	});
-	onDestroy(() => setStepUpHandler(undefined));
 
 	// One choice per Compose project (the server takes the whole project), and one per other container.
 	const groups = $derived.by(() => {
@@ -191,7 +187,7 @@
 		const name = plan.project;
 		const r = await dialog!.ask({
 			title: `Adopt ${name}?`,
-			lines: [`Adopting stops these containers: ${plan.services.filter(adopted).map((s) => s.container).join(', ')}.`, plan.downtime.text, 'The old containers are stopped and kept. Nothing is deleted. Commands are stored readable.', 'Your next step is a fresh authenticator code, if the last one is older than 5 minutes.'],
+			lines: [`Adopting stops these containers: ${plan.services.filter(adopted).map((s) => s.container).join(', ')}.`, plan.downtime.text, 'The old containers are stopped and kept. Nothing is deleted. Commands are stored readable.'],
 			label: `Type ${name} to confirm`,
 			value: '',
 			match: name,
@@ -207,14 +203,11 @@
 		busy = true;
 		status = 'Sending…';
 		try {
-			await withStepUp(() => runAction('adopt.start', { ...planInput(), project: name, digest: plan!.digest, ...out }, undefined, name));
+			await runAction('adopt.start', { ...planInput(), project: name, digest: plan!.digest, ...out }, undefined, name);
 			await goto(`/adopt/${encodeURIComponent(name)}`);
 		} catch (err) {
-			if (err instanceof Cancelled) status = 'Cancelled. Nothing was changed.';
-			else {
-				const msg = err instanceof ApiError ? err.message : 'It could not be started.';
-				await refuse(msg, /check again/i.test(msg) ? [{ id: 'check-again', text: 'Check again' }] : []);
-			}
+			const msg = err instanceof ApiError ? err.message : 'It could not be started.';
+			await refuse(msg, /check again/i.test(msg) ? [{ id: 'check-again', text: 'Check again' }] : []);
 		} finally {
 			busy = false;
 		}
@@ -379,7 +372,6 @@
 </div>
 
 <FormDialog bind:this={dialog} />
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	.pad {

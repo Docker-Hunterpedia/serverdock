@@ -1087,6 +1087,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	authStore.OnRevoked(func(r auth.Revoked) {
 		terminals.EndFor(terminal.Of{Session: r.Session, User: r.User, ExceptSession: r.Except}, terminal.SignedOut)
 	})
+	authStore.CancelsJobs(sched)
+	routes.CancelJobs = sched
 	routes.SessionsEnded = func(keep string) {
 		terminals.EndFor(terminal.Of{All: true, ExceptSession: keep}, terminal.SignedOut)
 	}

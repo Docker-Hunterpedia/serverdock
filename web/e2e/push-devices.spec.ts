@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectDialogStart, expectNoAxeViolations, expireStepUp, nextCode, signIn, tab, test } from './fixtures';
+import { expect, expectDialogStart, expectNoAxeViolations, expireStepUp, signIn, tab, test } from './fixtures';
 import type { Admin, TestServer } from './server';
 
 // Plan 0047 47-E4: Settings > Devices against the real server. The browser's push interfaces are stood in for, and no
@@ -62,7 +62,7 @@ const noHScroll = async (page: Page) => expect(await page.evaluate(() => documen
 const held = (page: Page) => page.evaluate(() => localStorage.getItem('stand-in') !== null);
 const rows = (server: TestServer) => server.query<{ label: string; show_names: number }>('SELECT label, show_names FROM push_subscriptions');
 
-test('switch on with a fresh code, show names, a test, remove', async ({ page, server, admin }) => {
+test('switch on without a code although the last one is old, show names, a test, remove', async ({ page, server, admin }) => {
 	await standIn(page);
 	await open(page, server, admin);
 	const here = page.getByTestId('card-this-device');
@@ -72,20 +72,11 @@ test('switch on with a fresh code, show names, a test, remove', async ({ page, s
 	await noHScroll(page);
 	await here.getByLabel('Name of this device').fill('My phone');
 
-	// Without the code nothing is stored, and the browser lets its subscription go.
 	await expireStepUp(server);
 	await here.getByRole('button', { name: 'Switch on' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await step.getByRole('button', { name: 'Cancel' }).click();
-	await expect(page.getByRole('status').filter({ hasText: 'Cancelled. Nothing was changed.' })).toBeVisible();
-	expect(await held(page)).toBe(false);
-	expect(rows(server)).toEqual([]);
-
-	await here.getByRole('button', { name: 'Switch on' }).click();
-	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Switch on' }).click();
 	await expect(here).toContainText('This device gets your alerts.');
 	await expect(list).toContainText('My phone (this device), through Google');
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 	expect(rows(server)).toEqual([{ label: 'My phone', show_names: 0 }]);
 	await expectNoAxeViolations(page, 'devices, one');
 	await noHScroll(page);
@@ -110,12 +101,6 @@ test('a browser whose device the server removed is told', async ({ page, server,
 	await open(page, server, admin);
 	const here = page.getByTestId('card-this-device');
 	await here.getByRole('button', { name: 'Switch on' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(here.getByText('This device gets your alerts.').or(step)).toBeVisible();
-	if (await step.isVisible()) {
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Switch on' }).click();
-	}
 	await expect(here).toContainText('This device gets your alerts.');
 	server.sql('DELETE FROM push_subscriptions');
 	await page.reload();
@@ -191,23 +176,17 @@ test('a browser whose state could not be checked is not said to be off', async (
 	await expect(page.getByTestId('card-this-device')).toContainText('Status unknown');
 });
 
-/** Presses "Switch on" and gives the fresh code when it is asked for. */
-async function switchOnHere(page: Page, admin: Admin) {
+/** Presses "Switch on" and waits until it is on. */
+async function switchOnHere(page: Page) {
 	const here = page.getByTestId('card-this-device');
 	await here.getByRole('button', { name: 'Switch on' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(here.getByText('This device gets your alerts.').or(step)).toBeVisible();
-	if (await step.isVisible()) {
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Switch on' }).click();
-	}
 	await expect(here).toContainText('This device gets your alerts.');
 }
 
 test('a refused change of "Show app names" puts the box back; this device can be switched off where it is', async ({ page, server, admin }) => {
 	await standIn(page);
 	await open(page, server, admin);
-	await switchOnHere(page, admin);
+	await switchOnHere(page);
 	await page.route('**/api/v1/actions/push.update', (route) =>
 		route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: { code: 'conflict', message: 'not now' } }) })
 	);
@@ -235,8 +214,7 @@ test('what was sent stays in the form while its request runs', async ({ page, se
 	await here.getByLabel('Name of this device').press('x');
 	await expect(here.getByLabel('Name of this device')).toHaveValue('My phone');
 	release();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(here.getByText('This device gets your alerts.').or(step)).toBeVisible();
+	await expect(here.getByText('This device gets your alerts.')).toBeVisible();
 });
 
 test('a refused name puts the focus on the name field', async ({ page, server, admin }) => {

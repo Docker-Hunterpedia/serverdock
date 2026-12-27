@@ -5,7 +5,7 @@
 	// again: Edit keeps them unless new ones are typed.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
@@ -14,7 +14,6 @@
 	import Field from '../../../../lib/Field.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
 	import { listProjects, listServices, loadErrorMessage } from '../../../../lib/services';
 	import { absolute } from '../../../../lib/time';
 	import { ALERT_WORDS, KIND_WORDS, channelTarget, type AlertRow, type Channel, type ChannelSet, type TestResult } from '../../../../lib/observe';
@@ -30,8 +29,6 @@
 	let dlgAlerts: Alerts | undefined = $state();
 	let savedFocus = false;
 	let confirmDialog: ConfirmDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
-	let stepWhy = '';
 	let ctrl: AbortController | undefined;
 
 	let mode = $state<'closed' | 'add' | 'edit'>('closed');
@@ -102,12 +99,10 @@
 		if (!picked.length && !pickedApps.length) emptied = true;
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepWhy, 'Confirm'));
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 	// A change that weakens alerts is announced first to every channel, which can take about 10 seconds.
 	const WAIT = ' If this weakens alerts, ServerDock first tells every channel, which can take about 10 seconds.';
@@ -280,9 +275,8 @@
 		alert = null;
 		links = [];
 		status = 'Saving…' + (mode === 'edit' ? WAIT : '');
-		stepWhy = `to ${mode === 'add' ? 'add' : 'change'} the channel ${input.name}`;
 		try {
-			const out = await withStepUp(() => runAction<{ channel: Channel; notice?: string }>('notify.set', input));
+			const out = await runAction<{ channel: Channel; notice?: string }>('notify.set', input);
 			const was = mode;
 			url = signingKey = botToken = password = token = userKey = topic = '';
 			savedFocus = true;
@@ -341,19 +335,14 @@
 			return;
 		}
 		status = `Deleting ${c.name}…${WAIT}`;
-		stepWhy = `to delete the channel ${c.name}`;
 		try {
-			await withStepUp(() => runAction('notify.delete', { name: c.name }));
+			await runAction('notify.delete', { name: c.name });
 			channels = (channels ?? []).filter((x) => x.name !== c.name);
 			status = `Deleted ${c.name}.`;
 			await tick();
 			alerts?.focusStatus();
 		} catch (err) {
 			status = '';
-			if (err instanceof Cancelled) {
-				status = `Cancelled. ${c.name} was not deleted.`;
-				return;
-			}
 			const m = await refused(err);
 			if (m === undefined) return;
 			alert = m;
@@ -404,7 +393,6 @@
 
 <Alerts error={mode === 'closed' ? alert : null} links={mode === 'closed' ? links : []} {status} bind:this={alerts} />
 <ConfirmDialog bind:this={confirmDialog} />
-<StepUpDialog bind:this={stepUp} />
 
 {#if loadError}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not load the notification settings. {loadError}</p>

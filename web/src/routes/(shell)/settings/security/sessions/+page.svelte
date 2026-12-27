@@ -2,7 +2,7 @@
 	// Settings > Security > Sessions (mockup 02): who is signed in. "Sign out all other sessions (N)" is above the table and
 	// keeps its ConfirmDialog; each row can sign out one session, this device included.
 	import { getContext, tick } from 'svelte';
-	import { runAction, withStepUp } from '../../../../../lib/api';
+	import { runAction } from '../../../../../lib/api';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
 	import { deviceName, focusAfterRemoval, type SecView } from '../../../../../lib/secview.svelte';
 	import { clockText } from '../../../../../lib/overview';
@@ -23,7 +23,7 @@
 		);
 		if (!ok) return;
 		try {
-			await withStepUp(() => runAction('auth.sessions_revoke', { public_id: s.public_id }));
+			await runAction('auth.sessions_revoke', { public_id: s.public_id });
 			if (s.current) return void (await view.endSession('signed_out'));
 			view.sessions = view.sessions.filter((x) => x.public_id !== s.public_id);
 			view.status = 'Session signed out.';
@@ -46,7 +46,7 @@
 		});
 		if (!ok) return;
 		try {
-			await withStepUp(() => runAction('auth.sessions_revoke', { all_others: true }));
+			await runAction('auth.sessions_revoke', { all_others: true });
 			view.sessions = view.sessions.filter((x) => x.current);
 			view.status = `${n} ${n === 1 ? 'session' : 'sessions'} signed out.`;
 			await tick();

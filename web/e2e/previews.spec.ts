@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import type { components } from '../src/lib/api-types';
-import { expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tab, test, isPhone } from './fixtures';
+import { expect, expectNoAxeViolations, expireStepUp, signIn, test, isPhone } from './fixtures';
 import { dom, mockDomains, msg } from './domains-helpers';
 import { seedService } from './seed';
 import type { Admin, TestServer } from './server';
@@ -111,9 +111,6 @@ test('empty state, set up through the real server, the webhook secret once, swit
 	await failList(page);
 	await expireStepUp(server);
 	await form.getByRole('button', { name: 'Save settings' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Save settings' }).click();
 
 	const box = page.getByTestId('preview-secret');
 	await expect(box.getByRole('heading', { name: 'Webhook secret' })).toBeFocused();
@@ -248,10 +245,7 @@ test('[mocked previews] approve: what the code can reach, the typed code, by key
 
 	await page.keyboard.press('Enter');
 	await expect(dialog).toBeVisible();
-	await dialog.getByLabel('Code from your authenticator').focus();
-	await page.keyboard.type(nextCode(admin));
-	await tab(page);
-	await tab(page);
+	await dialog.getByRole('button', { name: 'Approve this commit' }).focus();
 	await page.keyboard.press('Enter');
 	await expect(page.getByRole('status').filter({ hasText: 'Approved a1b2c3d of pull request 12.' })).toBeVisible();
 	expect(calls).toEqual([{ action: 'previews.approve', input: { project: 'shop', number: 12, sha: SHA }, confirm: undefined }]);
@@ -433,8 +427,8 @@ test('[mocked previews] the Compose changes in the approval dialog, before the c
 	await dialog.getByText('Changes of the older commit 9f8e7d6', { exact: true }).click();
 	await expect(dialog.getByTestId('compose-diff')).toContainText('New access to the server');
 	const summary = await dialog.getByText('What changes in the Compose file', { exact: true }).boundingBox();
-	const code = await dialog.getByLabel('Code from your authenticator').boundingBox();
-	expect(summary!.y).toBeLessThan(code!.y);
+	const approve = await dialog.getByRole('button', { name: 'Approve this commit' }).boundingBox();
+	expect(summary!.y).toBeLessThan(approve!.y);
 	await expectNoAxeViolations(page, 'previews, approval dialog with changes');
 	await noHScroll(page);
 	expect(asked).toEqual([12]);
@@ -500,43 +494,32 @@ test('[mocked previews] approve sends the commit that was shown; a newer one is 
 	await expect(dialog.locator('b')).toHaveCount(0);
 	// The list changes on the server while the dialog is open: what was shown is what is sent.
 	list = [{ ...hostile, commit: NEW }];
-	const code = dialog.getByLabel('Code from your authenticator');
-	await code.fill(nextCode(admin));
 	await dialog.getByRole('button', { name: 'Approve this commit' }).click();
 	await expect(dialog).toContainText('There is a newer commit than the one you looked at.');
 	await expect(dialog).toContainText(NEW);
-	await expect(code).toHaveValue('');
 	await expect(dialog.getByRole('link', { name: /Look at commit c0ffee1/ })).toHaveAttribute('href', `https://gitlab.example.com/acme/shop/-/commit/${NEW}`);
 	expect(sent).toEqual([SHA]);
 	await expectNoAxeViolations(page, 'previews, a newer commit');
-	// Each code works once, and there is no later one inside the window: forget the used one.
-	server.sql('UPDATE users SET totp_last_counter = 0');
-	await code.fill(nextCode(admin));
 	await dialog.getByRole('button', { name: 'Approve this commit' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Approved c0ffee1 of pull request 12.' })).toBeVisible();
 	expect(sent).toEqual([SHA, NEW]);
 });
 
-test('[mocked previews] a removal asks for a fresh code when the last one is old', async ({ page, server, admin }) => {
+test('[mocked previews] a removal does not ask for a code when the last one is old', async ({ page, server, admin }) => {
 	await open(page, server, admin);
 	await mock(page, STATES, SETTINGS);
-	let stale = true;
 	const sent: number[] = [];
 	await page.route('**/api/v1/actions/previews.remove', (route) => {
 		sent.push(route.request().postDataJSON().number);
-		if (!stale) return route.fulfill(json(STATES[0]));
-		stale = false;
-		return route.fulfill(refuse(403, 'mfa_required', 'fresh two-factor confirmation required'));
+		return route.fulfill(json(STATES[0]));
 	});
 	await goto(page, server);
+	await expireStepUp(server);
 	await page.getByTestId('card-previews').getByRole('button', { name: 'Remove pull request 14' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Remove preview' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(step).toContainText('to remove the preview of shop, pull request 14');
-	await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Remove preview' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Removal of the preview' })).toBeVisible();
-	expect(sent).toEqual([14, 14]);
+	expect(sent).toEqual([14]);
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 });
 
 test('[mocked previews] Remove all says how many were taken; an approval is reported when the list cannot be read after it', async ({ page, server, admin }) => {
@@ -552,7 +535,6 @@ test('[mocked previews] Remove all says how many were taken; an approval is repo
 	await failList(page);
 	await page.getByTestId('card-previews').getByRole('button', { name: 'Approve pull request 12' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Approve this commit' });
-	await dialog.getByLabel('Code from your authenticator').fill(nextCode(admin));
 	await dialog.getByRole('button', { name: 'Approve this commit' }).click();
 	await expect(page.getByRole('status').filter({ hasText: 'Approved a1b2c3d of pull request 12.' })).toContainText('The list could not be read again.');
 	await expect(page.getByTestId('card-previews')).toBeVisible();
@@ -688,7 +670,6 @@ test('[mocked previews] an approval refused after a change of project asks nothi
 	});
 	await page.getByTestId('card-previews').getByRole('button', { name: 'Approve pull request 12' }).click();
 	const dialog = page.getByRole('dialog', { name: 'Approve this commit' });
-	await dialog.getByLabel('Code from your authenticator').fill(nextCode(admin));
 	await dialog.getByRole('button', { name: 'Approve this commit' }).click();
 	await expect.poll(() => asked).toBe(1);
 	await jump(page);

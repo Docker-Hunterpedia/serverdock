@@ -64,7 +64,7 @@ func TestAddingAWildcard(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused("a token", domAdmin, in, "signed-in session")
-	refused("an old second factor", x.user(false), in, "fresh two-factor")
+	refused("an ended sign-in", x.user(false), in, "a signed-in session is required")
 	mustExec(t, x.st, `INSERT INTO meta(key, value) VALUES ('cloudflare_hold', '2026-01-01T00:00:00Z')`)
 	refused("the hold", x.user(true), in, "restored from a backup")
 	mustExec(t, x.st, `DELETE FROM meta WHERE key = 'cloudflare_hold'`)

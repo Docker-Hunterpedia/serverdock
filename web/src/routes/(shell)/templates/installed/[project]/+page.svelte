@@ -1,13 +1,12 @@
 <script lang="ts">
 	// A project that came from a template (plan 0044, E): claim its first account, and update it.
 	import { page } from '$app/state';
-	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, changedSince, runAction, setStepUpHandler, withStepUp } from '../../../../../lib/api';
+	import { onMount, tick } from 'svelte';
+	import { ApiError, changedSince, runAction } from '../../../../../lib/api';
 	import Alerts from '../../../../../lib/Alerts.svelte';
 	import Card from '../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
-	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
 	import { choiceWords, settingWords } from '../../../../../lib/databases';
 	import { takeListNotice } from '../../../../../lib/flow.svelte';
 	import { deployWords, lines, serviceWords, type TemplateStatus, type UpdateCheck, type UpdateOutput } from '../../../../../lib/templates';
@@ -19,11 +18,9 @@
 	let deployNow = $state(true);
 	let alert: string | null = $state(null);
 	let alerts: Alerts | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
 	let status = $state('');
 	let busy = $state(false);
-	let asking = '';
 
 	const web = $derived(info?.states.find((x) => x.service === info?.web));
 	const unclaimed = $derived(info?.account === 'unclaimed' || info?.account === 'closing');
@@ -33,11 +30,9 @@
 
 	const load = () => runAction<TemplateStatus>('templates.status', { project }).then((s) => (info = s));
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(asking, 'Confirm'));
 		status = takeListNotice().message;
 		load().catch((err) => (alert = err instanceof ApiError ? err.message : 'The project could not be read.'));
 	});
-	onDestroy(() => setStepUpHandler(undefined));
 
 	async function run(working: string, what: () => Promise<void>) {
 		if (busy) return;
@@ -48,10 +43,6 @@
 			await what();
 		} catch (err) {
 			status = '';
-			if (err instanceof Cancelled) {
-				status = 'Cancelled. Nothing was changed.';
-				return;
-			}
 			alert = err instanceof ApiError ? err.message : 'That did not work.';
 			await tick();
 			alerts?.focus();
@@ -72,8 +63,7 @@
 
 	const retry = () =>
 		run('Changing the password…', async () => {
-			asking = `to change the default password of ${project}`;
-			const out = await withStepUp(() => runAction<{ notice: string }>('templates.claimed', { project }));
+			const out = await runAction<{ notice: string }>('templates.claimed', { project });
 			await load();
 			status = out.notice;
 			await focus('account-title');
@@ -91,8 +81,7 @@
 		if (!yes) return;
 		let stale = '';
 		await run('Saving…', async () => {
-			asking = `to confirm that the first account of ${project} is yours`;
-			const out = await withStepUp(() => runAction<{ account: string; notice: string }>('templates.claimed', { project, address })).catch((e) => {
+			const out = await runAction<{ account: string; notice: string }>('templates.claimed', { project, address }).catch((e) => {
 				stale = changedSince(e);
 				throw e;
 			});
@@ -122,10 +111,7 @@
 				await focus(`u-${open.key}-${open.options![0]}`);
 				return;
 			}
-			asking = `to update ${project}`;
-			const out = await withStepUp(() =>
-				runAction<UpdateOutput>('templates.update', { project, digest: check!.digest, deploy: deployNow, choices: choosable.map((c) => ({ service: c.name, setting: c.setting, use: choices[c.key] })) })
-			);
+			const out = await runAction<UpdateOutput>('templates.update', { project, digest: check!.digest, deploy: deployNow, choices: choosable.map((c) => ({ service: c.name, setting: c.setting, use: choices[c.key] })) });
 			check = undefined;
 			await load();
 			status = [out.notice, ...out.services.map(serviceWords)].filter(Boolean).join(' ');
@@ -134,7 +120,7 @@
 
 	const backUp = (service: string) =>
 		run('Queueing the backup…', async () => {
-			const out = await withStepUp(() => runAction<{ job: number }>('backups.run', { service }));
+			const out = await runAction<{ job: number }>('backups.run', { service });
 			status = `Backup of ${service} queued (job ${out.job}). Wait until its page says Verified before you update.`;
 		});
 </script>
@@ -263,7 +249,6 @@
 	</div>
 {/if}
 
-<StepUpDialog bind:this={stepUp} />
 <ConfirmDialog bind:this={confirm} />
 
 <style>

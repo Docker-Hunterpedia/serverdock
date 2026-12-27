@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, tabToElement, target, test } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, signIn, tabToElement, target, test } from './fixtures';
 import { mockAction, mockActionError } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -119,10 +119,8 @@ test('a folder and a bucket: warnings, default, state archives, change and remov
 	await dialog.getByRole('textbox').fill('Disk');
 	expireStepUp(server);
 	await dialog.getByRole('button', { name: 'Remove target' }).click();
-	const code = page.getByRole('dialog', { name: /Confirm/ });
-	await code.getByRole('textbox').fill(nextCode(admin));
-	await code.getByRole('button', { name: 'Remove target' }).click();
 	await expect(status(page)).toContainText('Removed Disk.');
+	await expect(page.getByRole('dialog', { name: /Confirm/ })).toHaveCount(0);
 	await expect(status(page)).toBeFocused();
 	await expect(page.getByTestId('target')).toHaveCount(1);
 	await expect(page.getByRole('heading', { name: 'Change Disk' })).toHaveCount(0);

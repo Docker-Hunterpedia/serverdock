@@ -111,7 +111,7 @@ The passphrase is read from the terminal (or the first line of standard input). 
 
 ## Update
 
-ServerDock updates itself from v0.1.0 on: open Settings > Updates and choose **Update now** (it asks for a fresh two-factor code). The daily update check (on by default, one download of the signed release manifest; turn it off on the same page) shows when a release is available. `sudo serverdock update` on the server prints the update state and where to start one.
+ServerDock updates itself from v0.1.0 on: open Settings > Updates and choose **Update now** (as a signed-in administrator). The daily update check (on by default, one download of the signed release manifest; turn it off on the same page) shows when a release is available. `sudo serverdock update` on the server prints the update state and where to start one.
 
 What an update does:
 

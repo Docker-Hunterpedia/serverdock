@@ -6,7 +6,7 @@
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
 	import { goto, beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import AddressForm from '../../../../lib/AddressForm.svelte';
 	import { isAdmin } from '../../../../lib/me.svelte';
 	import TunnelCard from '../../../../lib/TunnelCard.svelte';
@@ -21,8 +21,7 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import ServerEnroll from '../../../../lib/ServerEnroll.svelte';
 	import StateBadge from '../../../../lib/StateBadge.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import { removalLines, DNS_CHECK_STAYS, listZones, recordText, type Schemas, type Zones } from '../../../../lib/dns';
 	import { cpusText } from '../../../../lib/builds';
 	import { agentShape, canUpgrade, certDaysLeft, certNote, getServer, lastUpgradeText, reasonLines, size, statusMark, syncText, type ServerDetail, type SyncResult } from '../../../../lib/servers';
@@ -45,7 +44,6 @@
 	let enroll: ServerEnroll | undefined = $state();
 	let ctrl: AbortController | undefined;
 	let loadedName = '';
-	let stepUp: StepUpDialog | undefined = $state();
 	/** The entered public addresses; absent: they could not be read. */
 	let zones: Zones | undefined = $state();
 	/** What the revoke said about the server's DNS records. */
@@ -97,10 +95,8 @@
 	});
 	// A confirmation that is open names this server: it goes when the page moves on.
 	beforeNavigate(() => confirmDialog?.close());
-	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 
 	const local = $derived(s?.kind === 'local');
@@ -113,10 +109,6 @@
 
 	/** `short` leads the hub's own message ("The agent on X was not upgraded"). */
 	async function fail(err: unknown, short: string) {
-		if (err instanceof Cancelled) {
-			status = 'Cancelled. Nothing was changed.';
-			return;
-		}
 		if (!(err instanceof ApiError)) throw err;
 		if (err.status === 401) {
 			await goto(`/signed-out?reason=${signedOutReason(err.code)}`);
@@ -168,7 +160,7 @@
 		alert = null;
 		status = `Asking the agent on ${n} to upgrade…`;
 		try {
-			const out = await withStepUp(() => runAction<{ name: string; from: string; to: string; upgrading_until: string; accepted: boolean }>('servers.upgrade_agent', { name: n }));
+			const out = await runAction<{ name: string; from: string; to: string; upgrading_until: string; accepted: boolean }>('servers.upgrade_agent', { name: n });
 			await load(false, true);
 			// What is known, in a few words; the details are in "Needs attention".
 			status = out.accepted ? `Upgrade accepted: ${out.from} to ${out.to}. Use Refresh to see how it went.` : `Upgrade sent to ${out.name}, but it did not answer, so the outcome is not known yet. Use Refresh to see how it went.`;
@@ -189,7 +181,7 @@
 		alert = null;
 		status = `Renewing the certificate of ${n}…`;
 		try {
-			const out = await withStepUp(() => runAction<{ name: string; installed: boolean }>('servers.renew', { name: n }));
+			const out = await runAction<{ name: string; installed: boolean }>('servers.renew', { name: n });
 			await load(false, true);
 			status = out.installed ? `A new certificate was installed on ${out.name}. It starts using it the next time it connects.` : `The certificate of ${out.name} was not renewed, and no reason was given. Use Refresh to see its status.`;
 			await tick();
@@ -262,8 +254,7 @@
 		}
 		try {
 			const del = !!confirmDialog?.checked();
-			// Deleting records needs a fresh code; the server refuses before it does anything, so the same call is sent again.
-			const out = await withStepUp(() => runAction<Schemas['ServersRevokeOutput']>('servers.revoke', { name: n, ...(del ? { delete_dns: true } : {}) }), `to revoke ${n} and delete its DNS records`, `Revoke ${n}`);
+			const out = await runAction<Schemas['ServersRevokeOutput']>('servers.revoke', { name: n, ...(del ? { delete_dns: true } : {}) });
 			revoked = out.dns_records?.length || out.dns_notice ? { records: out.dns_records ?? [], notice: out.dns_notice ?? '' } : undefined;
 			await load();
 			status = `Revoked ${out.name}.${out.disconnected ? ' Its connection was closed.' : ''}`;
@@ -285,7 +276,6 @@
 				`${n} is taken off the list of servers. Nothing is sent to that machine.`,
 				'Its containers, volumes and certificate keys stay on it. Remove them there.',
 				'ServerDock forgets its address, its registry permissions and its certificates. The history keeps its name.',
-				'Next, a fresh two-factor code.'
 			],
 			label: `Type ${n} to confirm`,
 			value: '',
@@ -303,7 +293,7 @@
 		alert = null;
 		status = `Removing ${n}…`;
 		try {
-			const out = await withStepUp(() => runAction<Schemas['ServersRemoveOutput']>('servers.remove', { name: n }, undefined, n), `to remove ${n}`, `Remove ${n}`);
+			const out = await runAction<Schemas['ServersRemoveOutput']>('servers.remove', { name: n }, undefined, n);
 			// Another server's page by now: the late answer is not about it.
 			if (name !== at) return;
 			ctrl?.abort();
@@ -338,7 +328,6 @@
 			lines: [
 				`ServerDock deletes the DNS records it made that point at ${n}. Records made by hand stay.`,
 				...removalLines(records ?? []),
-				'You will be asked for a fresh code from your authenticator app.'
 			],
 			confirm: 'Delete the records',
 			danger: true
@@ -352,7 +341,7 @@
 		revoked = undefined;
 		status = `Asking Cloudflare to delete the DNS records of ${n}…`;
 		try {
-			const out = await withStepUp(() => runAction<Schemas['ServersRevokeOutput']>('servers.revoke', { name: n, delete_dns: true, dns_only: true }), `to delete the DNS records of ${n}`, 'Delete the records');
+			const out = await runAction<Schemas['ServersRevokeOutput']>('servers.revoke', { name: n, delete_dns: true, dns_only: true });
 			revoked = out.dns_records?.length || out.dns_notice ? { records: out.dns_records ?? [], notice: out.dns_notice ?? '' } : undefined;
 			await load(false, true);
 			status = revoked ? `Asked Cloudflare to delete the DNS records of ${n}: see below.` : `No DNS record points at ${n}.`;
@@ -385,7 +374,6 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <FormDialog bind:this={formDialog} />
-<StepUpDialog bind:this={stepUp} />
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs" role="list">

@@ -6,12 +6,14 @@
 	// button that opened it.
 	import { closeOnLeave } from './leave';
 	import { currentOpener, trackOpener } from './opener';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, type Snippet } from 'svelte';
 	// `warnings` are lines that need an icon as well as words (the warning icon); `danger` styles the confirm button as the
 	// destructive one (never the primary style), and Cancel keeps the default focus either way.
 	// `closeOnly` is a dialog with nothing to confirm: its one button is Close, and it has the focus.
 	// `check` is one optional choice, off at first; the page reads it with checked() after a yes.
+	// `children` are facts to read first that are more than lines; they are inside the dialog's description.
 	type Spec = { title: string; lines: string[]; confirm: string; warnings?: string[]; danger?: boolean; closeOnly?: boolean; check?: { label: string; hint: string } };
+	let { children }: { children?: Snippet } = $props();
 	let dialog: HTMLDialogElement | undefined = $state();
 	let ticked = $state(false);
 	export const checked = () => ticked;
@@ -62,6 +64,7 @@
 <dialog bind:this={dialog} aria-labelledby="confirm-title-{uid}" aria-describedby="confirm-body-{uid}" oncancel={(e) => { e.preventDefault(); finish(false); }} onclose={() => !dialog?.open && finish(false)}>
 	<h2 id="confirm-title-{uid}" bind:this={heading} tabindex="-1">{spec.title}</h2>
 	<div id="confirm-body-{uid}">
+		{@render children?.()}
 		{#each spec.lines as line, i (i)}<p>{line}</p>{/each}
 		{#each spec.warnings ?? [] as w, i (i)}<p class="warn"><StatusIcon name="warn" /> {w}</p>{/each}
 	</div>

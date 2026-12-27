@@ -26,7 +26,7 @@ The zones cannot be changed afterwards. To change them, replace the CA.
 
 The app can run on the panel's server or on an enrolled one; an enrolled server needs a current agent.
 
-Making the CA and signing need a signed-in session with a fresh two-factor code. API tokens cannot do either.
+Making the CA and signing need a signed-in session. API tokens cannot do either.
 
 ## What a device or phone needs
 

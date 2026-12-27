@@ -69,7 +69,7 @@ test('a refused dry run says what blocks it, and offers no start', async ({ page
 	await shot(page, 'refused');
 });
 
-test('the dry run, its questions, the typed name, a fresh code and the progress', async ({ page, server, admin }) => {
+test('the dry run, its questions, the typed name, no code and the progress', async ({ page, server, admin }) => {
 	test.slow();
 	await mockServices(page, []);
 	await mockAction(page, 'docker.inventory', inventory);
@@ -116,12 +116,9 @@ test('the dry run, its questions, the typed name, a fresh code and the progress'
 		await expect(page.getByRole('status').filter({ hasText: 'It can be adopted. Read what would happen.' })).toBeVisible();
 	}
 
-	// The start: the name, then a fresh code.
-	let fresh = false;
+	// The start: the name, and no code.
 	const sent: { body: Record<string, unknown>; confirm?: string }[] = [];
-	await page.route('**/api/v1/auth/reauth', (r) => ((fresh = true), r.fulfill({ status: 200, contentType: 'application/json', body: '{}' })));
 	await page.route('**/api/v1/actions/adopt.start', (r) => {
-		if (!fresh) return r.fulfill({ status: 403, contentType: 'application/json', body: JSON.stringify({ error: { code: 'mfa_required', message: 'fresh two-factor confirmation required' } }) });
 		sent.push({ body: r.request().postDataJSON() as Record<string, unknown>, confirm: r.request().headers()['sd-confirm'] });
 		return r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ data: { adoption: 1, job: 2 } }) });
 	});
@@ -141,11 +138,9 @@ test('the dry run, its questions, the typed name, a fresh code and the progress'
 	await page.unroute('**/api/v1/actions/adopt.list');
 	await mockAction(page, 'adopt.list', { adoptions: [adoption('copying', 'Copying the data: 0 of 1 done')] });
 	await dialog.getByRole('button', { name: 'Stop the old app and adopt' }).click();
-	const code = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await code.getByLabel('Code from your authenticator').fill('123456');
-	await code.getByRole('button', { name: 'Adopt' }).click();
 
 	await expect(page).toHaveURL(`${server.baseURL}/adopt/shop`);
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 	expect(sent).toHaveLength(1);
 	expect(sent[0].confirm).toBe('shop');
 	expect(sent[0].body).toMatchObject({

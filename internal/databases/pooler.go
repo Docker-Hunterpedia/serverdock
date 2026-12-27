@@ -183,14 +183,14 @@ func RegisterPooler(r *actions.Registry, d PoolerDeps) *Pooler {
 		},
 	})
 	actions.Register(r, actions.Def[PoolerSetIn, PoolerSetOut]{
-		Name: "databases.pooler_set", Summary: "Add a PgBouncer connection pooler to a Postgres database, change its settings, or update it (after a new password, an upgrade or a ServerDock release). It signs in to the database with the current password first. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "databases.pooler_set", Summary: "Add a PgBouncer connection pooler to a Postgres database, change its settings, or update it (after a new password, an upgrade or a ServerDock release). It signs in to the database with the current password first. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in PoolerSetIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in PoolerSetIn) (PoolerSetOut, error) {
 			return p.set(ctx, c, in)
 		},
 	})
 	actions.Register(r, actions.Def[PoolerRef, PoolerRemoveOut]{
-		Name: "databases.pooler_remove", Summary: "Delete a database's connection pooler. Apps that use the pooled address stop working. Needs fresh two-factor confirmation and the exact <project>/<service> of the database as Confirm; API tokens are always denied.",
+		Name: "databases.pooler_remove", Summary: "Delete a database's connection pooler. Apps that use the pooled address stop working. Needs a signed-in session and the exact <project>/<service> of the database as Confirm; API tokens are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in PoolerRef) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in PoolerRef) (PoolerRemoveOut, error) {
 			return p.remove(ctx, c, in)

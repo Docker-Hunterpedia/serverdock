@@ -354,7 +354,7 @@ func registerCertificateActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[CertificateAddIn, CertificateChangeOut]{
-		Name: "certificates.add", Summary: "Store a certificate and its private key under a name, to be chosen by the domains it covers. The key is stored encrypted and never shown again. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "certificates.add", Summary: "Store a certificate and its private key under a name, to be chosen by the domains it covers. The key is stored encrypted and never shown again. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in CertificateAddIn) string { return in.Name },
 		AuditExtra: func(in CertificateAddIn) map[string]any { return certAuditExtra(in.ChainPEM) },
 		Execute: func(ctx context.Context, c actions.Call, in CertificateAddIn) (CertificateChangeOut, error) {
@@ -389,7 +389,7 @@ func registerCertificateActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[CertificateAddIn, CertificateChangeOut]{
-		Name: "certificates.replace", Summary: "Replace a stored certificate and its key with a new one that covers every domain using it. Every domain that uses it switches to the new one. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "certificates.replace", Summary: "Replace a stored certificate and its key with a new one that covers every domain using it. Every domain that uses it switches to the new one. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in CertificateAddIn) string { return in.Name },
 		AuditExtra: func(in CertificateAddIn) map[string]any { return certAuditExtra(in.ChainPEM) },
 		Execute: func(ctx context.Context, c actions.Call, in CertificateAddIn) (CertificateChangeOut, error) {
@@ -397,7 +397,7 @@ func registerCertificateActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[CertificateRefIn, CertificateDeleteOut]{
-		Name: "certificates.delete", Summary: "Delete a stored certificate and its key. Refused while a domain uses it. Needs the certificate's name as confirmation and fresh two-factor confirmation; API tokens are always denied.",
+		Name: "certificates.delete", Summary: "Delete a stored certificate and its key. Refused while a domain uses it. Needs a signed-in session and the certificate's name as confirmation; API tokens are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Sensitive: true, Target: nameTarget,
 		Execute: func(ctx context.Context, _ actions.Call, in CertificateRefIn) (CertificateDeleteOut, error) {
 			if err := d.needCerts(); err != nil {
@@ -415,7 +415,7 @@ func registerCertificateActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[DomainUseCertIn, DomainChangeOut]{
-		Name: "domains.use_certificate", Summary: "Make a domain use a stored certificate that covers it. The proxy loads it before the change is reported as applied. Needs fresh two-factor confirmation; API tokens are always denied. The panel domain stays on Let's Encrypt.",
+		Name: "domains.use_certificate", Summary: "Make a domain use a stored certificate that covers it. The proxy loads it before the change is reported as applied. Needs a signed-in session; API tokens are always denied. The panel domain stays on Let's Encrypt.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in DomainUseCertIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in DomainUseCertIn) (DomainChangeOut, error) {
 			return d.useCertificate(ctx, in)

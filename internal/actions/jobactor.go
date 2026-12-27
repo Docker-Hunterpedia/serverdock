@@ -25,14 +25,14 @@ type jobBlobV1 struct {
 	Kind   string `json:"k"`
 	ID     string `json:"id"`
 	Scope  int    `json:"s,omitempty"`
-	MFA    int64  `json:"m,omitempty"` // fresh-2FA window end, unix seconds
+	MFA    int64  `json:"m,omitempty"` // TwoFactorUntil, unix seconds; a recent code is never stored
 	Sess   string `json:"sess,omitempty"`
 	Host   string `json:"h,omitempty"`
 	Target string `json:"b,omitempty"` // a webhook's bound target
 }
 
-// JobBlob encodes the actor for a job row: kind, id, scope, the end of the
-// fresh-2FA window, the session public id and the host kind. It returns "" for the
+// JobBlob encodes the actor for a job row: kind, id, scope, how long its two-factor
+// sign-in counts, the session public id and the host kind. It returns "" for the
 // system actor and for an empty one, so an enqueue that stores the result is
 // refused (jobs.Actor needs a non-empty blob).
 func (a Actor) JobBlob() string {
@@ -40,8 +40,8 @@ func (a Actor) JobBlob() string {
 		return ""
 	}
 	b := jobBlobV1{V: 1, Kind: string(a.kind), ID: a.id, Scope: int(a.scope), Sess: a.session, Host: a.hostKind, Target: a.boundTarget}
-	if !a.mfaFreshUntil.IsZero() {
-		b.MFA = a.mfaFreshUntil.Unix()
+	if !a.twoFactorUntil.IsZero() {
+		b.MFA = a.twoFactorUntil.Unix()
 	}
 	out, err := json.Marshal(b)
 	if err != nil || len(out) > maxJobBlob {
@@ -91,7 +91,7 @@ func (s *SystemInvoker) ActorFromJob(blob string) (Actor, error) {
 	}
 	a = Actor{kind: kind, id: b.ID, scope: scope, session: b.Sess, hostKind: b.Host, boundTarget: b.Target}
 	if kind == KindUser && b.MFA > 0 {
-		a.mfaFreshUntil = time.Unix(b.MFA, 0).UTC()
+		a.twoFactorUntil = time.Unix(b.MFA, 0).UTC()
 	}
 	return a, nil
 }

@@ -22,6 +22,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/bundle"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -795,21 +796,32 @@ func (l *DeployLogs) read(service, deploy int64, getRD func() (*redact.Redactor,
 		return "", false, errors.New("the log file is damaged")
 	}
 	b := buf.Bytes()
+	// Whether more may exist is judged before the colour codes go, which makes the text shorter.
+	// They go before the redaction: one could stand between a key and its value.
+	hit := int64(len(b)) >= room
+	if bytes.IndexByte(b, 0x1b) >= 0 {
+		b = []byte(bundle.StripANSI(string(b)))
+	}
 	if rd != nil {
 		// Clean (wide cap), redact, then cut: the clean must not rebuild a secret and
 		// the cut must never fall inside one. The read hit its limit: more may exist.
-		hit := int64(len(b)) >= room
 		// 3*len: each lone invalid byte becomes a 3-byte U+FFFD, so the clean can never reach its cap
 		// and cut the tail before the redaction sees it.
 		red := rd.String(agent.CleanLogBytes(b, 3*len(b)))
 		truncated = hit || len(red) > LogMaxBytes
-		if len(red) <= LogMaxBytes {
+		// The text can end before the cap (colour codes gone, secrets masked, bytes cleaned),
+		// inside a secret the read cut.
+		if hit {
+			red = red[:max(0, len(red)-rd.MaxLen())]
+		}
+		if len(red) <= LogMaxBytes && !hit {
 			return red, truncated, nil // already clean: a second pass would only copy it
 		}
 		return agent.CleanLogText(red, LogMaxBytes), truncated, nil
 	}
+	truncated = hit
 	if len(b) > LogMaxBytes {
-		b, truncated = b[:LogMaxBytes], true
+		b = b[:LogMaxBytes]
 	}
 	return agent.CleanLogBytes(b, LogMaxBytes), truncated, nil
 }

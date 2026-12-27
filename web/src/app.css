@@ -589,10 +589,17 @@ button:disabled:hover {
 .field {
 	margin: 0 0 1rem;
 }
-.field label {
+.field label:not(.chk) {
 	display: block;
 	font-weight: 600;
 	margin-bottom: 0.25rem;
+}
+/* A checkbox and its words keep the .chk layout in a field too; each is a line of its own. */
+.field label.chk {
+	display: flex;
+	width: fit-content;
+	max-width: 100%;
+	overflow-wrap: anywhere;
 }
 .field input:not([type='checkbox'], [type='radio'], [type='file']),
 .field select,

@@ -15,7 +15,7 @@ const GUIDE = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/g
 const check = (id: string, state: string, title: string, detail: string, guide = false) => ({ id, state, title, detail, source: 'service', docs: `${DOCS}#${id}`, ...(guide ? { guide: GUIDE } : {}) });
 const RESTART = 'Updates were installed that need a restart of the server to finish: linux-image-6.8.0-51-generic, libc6, systemd and 2 more. Restart when it suits you: your apps stop, usually for a minute or two, then Docker and ServerDock start them again and ServerDock checks them.';
 
-const status = (restart: ReturnType<typeof check>, updates = check('updates', 'ok', 'System updates', 'No pending updates. Install them with: sudo apt upgrade', true)) => ({
+const status = (restart: ReturnType<typeof check>, updates = check('updates', 'ok', 'System updates', 'No pending updates.', true)) => ({
 	checks: [check('ssh-password', 'ok', 'SSH password sign-in', 'SSH accepts keys only.'), updates, restart, check('open-ports', 'ok', 'Open ports', 'Only the expected ports.'), check('firewall', 'ok', 'Firewall', 'ufw is active.')],
 	access: { enabled: false, entries: 0, pending: false, unreadable: false },
 	alerts_delivered: true,
@@ -32,7 +32,8 @@ async function setup(page: import('@playwright/test').Page, s: unknown) {
 test.describe('Restart needed', () => {
 	test('E1, E3: the row has its word, glyph and detail, a guide link that is told apart, and commands as code', async ({ page, server, admin }) => {
 		// Only a row that needs something carries its links: the updates row is a warning here, so it has its guide.
-		await setup(page, status(check('restart-needed', 'warning', 'Restart needed', RESTART, true), check('updates', 'warning', 'System updates', '3 updates are pending. Install them with: sudo apt upgrade', true)));
+		await setup(page, status(check('restart-needed', 'warning', 'Restart needed', RESTART, true), check('updates', 'warning', 'System updates', '3 updates pending, 1 security update. Automatic security updates are off.', true)));
+		await mockAction(page, 'host.updates_status', { state: 'off', hostname: 'vps-1' });
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/shield`);
 		const card = page.getByTestId('host-checks');
@@ -42,8 +43,9 @@ test.describe('Restart needed', () => {
 		await expect(row.locator('.st')).toHaveText('Warning');
 		await expectNoHorizontalScroll(page);
 		await expect(row).toContainText('linux-image-6.8.0-51-generic, libc6, systemd and 2 more');
-		await expect(row.locator('code')).toHaveText('sudo reboot');
-		await expect(row).toContainText('Restart with: sudo reboot');
+		// Server updates are off here: no button, the reason and both commands.
+		await expect(row.locator('code')).toHaveText(['sudo serverdock host-updates enable', 'sudo reboot']);
+		await expect(row).toContainText('Server updates from the panel are turned off.');
 		const guide = row.getByRole('link', { name: GUIDE_NAME, exact: true });
 		await expect(guide).toHaveAttribute('href', GUIDE);
 		await expect(guide).toHaveAttribute('target', '_blank');
@@ -54,7 +56,7 @@ test.describe('Restart needed', () => {
 		// The System updates row has its own guide link, and its command is code.
 		const upd = card.locator('li[data-shield-check="updates"]');
 		await expect(upd.getByRole('link', { name: 'How to update the server safely (opens GitHub) : System updates', exact: true })).toHaveAttribute('href', GUIDE);
-		await expect(upd.locator('code')).toHaveText('sudo apt upgrade');
+		await expect(upd.locator('code')).toHaveText(['sudo serverdock host-updates enable', 'sudo apt upgrade']);
 		// The other rows have no guide link.
 		await expect(card.locator('li[data-shield-check="firewall"]').getByRole('link', { name: /How to update/ })).toHaveCount(0);
 		await expectNoAxeViolations(page, 'ShieldDock, Restart needed warning');
@@ -72,8 +74,9 @@ test.describe('Restart needed', () => {
 		await expectNoAxeViolations(page, 'ShieldDock, Restart needed unknown');
 	});
 
-	test('E4: the Overview lists the entry with the package text and two links, and no Dismiss; it is absent when ok or unknown', async ({ page, server, admin }) => {
+	test('E4: the Overview lists the entry with the package text, its button and the guide, and no Dismiss; it is absent when ok or unknown', async ({ page, server, admin }) => {
 		await setup(page, status(check('restart-needed', 'warning', 'Restart needed', RESTART, true)));
+		await mockAction(page, 'host.updates_status', { state: 'on', hostname: 'vps-1' });
 		await mockActivity(page, []);
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/`);
@@ -84,7 +87,9 @@ test.describe('Restart needed', () => {
 		const shown = await entry.innerText();
 		expect(shown).toContain('…'); // the detail is cut
 		expect(shown).not.toContain('start them again');
-		await expect(entry.getByRole('link', { name: 'Open ShieldDock' })).toHaveAttribute('href', '/shield');
+		await expect(entry.getByRole('link', { name: 'Restart server', exact: true })).toHaveAttribute('href', '/settings/updates#server-updates');
+		await expect(entry.getByRole('link')).toHaveCount(2);
+		await expect(entry.locator('code')).toHaveCount(0);
 		const guide = entry.getByRole('link', { name: GUIDE_NAME, exact: true });
 		await expect(guide).toHaveAttribute('href', GUIDE);
 		await expect(guide).toHaveAttribute('rel', 'noopener noreferrer');
@@ -152,7 +157,6 @@ test.describe('Restart needed', () => {
 		const entry = attentionKind(page, 'shield');
 		await expect(entry).toHaveCount(1);
 		await expect(entry.getByRole('link', { name: /How to update/ })).toHaveCount(0);
-		await expect(entry.getByRole('link', { name: 'Open ShieldDock' })).toBeVisible();
 	});
 
 	test('E6: the alerts list labels host_restart as "Restart check"', async ({ page, server, admin }) => {

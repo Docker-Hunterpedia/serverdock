@@ -1,8 +1,8 @@
 <script lang="ts">
 	// Service > Environment, the config files (plan 0038 E). Read once with the page; every save sends the whole list and the version it
-	// was made from. A secret file's text is in the page only while its dialog is open, and only after a fresh code or while it is typed.
+	// was made from. A secret file's text is in the page only while its dialog is open, and only after Show or while it is typed.
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, withStepUp, type ActionInput } from './api';
+	import { ApiError, runAction, type ActionInput } from './api';
 	import { can } from './me.svelte';
 	const may = can('services.files_set');
 	import type { components } from './api-types';
@@ -62,12 +62,11 @@
 	}
 	async function reveal(f: File) {
 		try {
-			const out = await withStepUp(() => runAction<{ content: string }>('services.file_reveal', { service: ctx.ref, path: f.path }), `to show ${f.path}`);
+			const out = await runAction<{ content: string }>('services.file_reveal', { service: ctx.ref, path: f.path });
 			// Another file was opened meanwhile: what is being edited stays.
 			if (!ctrl.signal.aborted && !dialog?.opened()) open(f, out.content);
 		} catch (e) {
-			if (e instanceof Cancelled) ctx.say('Cancelled. Nothing was shown.');
-			else await ctx.fail(e);
+			await ctx.fail(e);
 		}
 	}
 
@@ -83,7 +82,7 @@
 		if (!end) return false;
 		const files = data!.files.filter((f) => f.path !== gone).map((f) => ({ path: f.path, mode: f.mode, secret: f.secret, ...(f.secret ? { keep: true } : { content: f.content ?? '' }) }));
 		try {
-			const out = await withStepUp(() => runAction<{ version: number; applied: boolean }>('services.files_set', { service: ctx.ref, base_version: data!.version, files: next ? [...files, next] : files }), 'to change the config files of an app that uses folders of the server', 'Save');
+			const out = await runAction<{ version: number; applied: boolean }>('services.files_set', { service: ctx.ref, base_version: data!.version, files: next ? [...files, next] : files });
 			dialog?.close();
 			await Promise.all([load(), ctx.load(false)]);
 			ctx.say(`${done} ${out.applied ? 'The live deploy already runs with these files.' : 'Deploy to apply.'}`);
@@ -156,7 +155,7 @@
 		{#if error && !bad}<p id="file-error" class="error" role="alert" tabindex="-1">{error}</p>{/if}
 		{#if !old}<Field id="file-path" label="Path in the container" bind:value={path} maxlength={255} autocomplete="off" hint="For example /etc/app/config.yml. Not inside a volume or a bind mount." error={bad === 'path' ? error : undefined} />{/if}
 		<label class="chk"><input type="checkbox" bind:checked={secret} aria-describedby="file-secret-hint" /> Secret</label>
-		<p id="file-secret-hint" class="hint">Its text is hidden after you save, and shown only with a fresh code.</p>
+		<p id="file-secret-hint" class="hint">Its text is hidden after you save.</p>
 		<div class="field">
 			<label for="file-mode">Who can read it</label>
 			<select id="file-mode" bind:value={mode}>{#each Object.entries(MODES) as [m, text] (m)}<option value={m}>{text} ({m})</option>{/each}</select>

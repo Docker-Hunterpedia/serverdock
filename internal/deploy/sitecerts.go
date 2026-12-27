@@ -86,14 +86,14 @@ type SiteCertOut struct {
 
 func registerSiteCertActions(r *actions.Registry, d *svcDeps) {
 	actions.Register(r, actions.Def[SiteCertRequestIn, SiteCertRequestOut]{
-		Name: "certificates.site_request", Summary: "Use a certificate of your own authority for a domain: its server makes a new key, which never leaves it, and answers with a signing request. The present certificate serves until the signed one is installed. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "certificates.site_request", Summary: "Use a certificate of your own authority for a domain: its server makes a new key, which never leaves it, and answers with a signing request. The present certificate serves until the signed one is installed. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: func(in SiteCertRequestIn) string { return in.Name },
 		Execute: func(ctx context.Context, _ actions.Call, in SiteCertRequestIn) (SiteCertRequestOut, error) {
 			return d.siteRequest(ctx, in)
 		},
 	})
 	actions.Register(r, actions.Def[SiteCertInstallIn, DomainChangeOut]{
-		Name: "certificates.site_install", Summary: "Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "certificates.site_install", Summary: "Install the signed certificate on the domain's server and serve the domain with it. With remove instead: delete the certificate and its key from the server. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: func(in SiteCertInstallIn) string { return in.Name },
 		AuditExtra: func(in SiteCertInstallIn) map[string]any {
 			if in.Remove {

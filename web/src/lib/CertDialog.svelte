@@ -1,16 +1,15 @@
 <script lang="ts">
-	// Add or Replace a stored certificate (plan 0027 D13, mockup 06). The chain is read with certificates.inspect (no key, no
-	// step-up) 400 ms after it stops changing, and only when it did change. The private key is never sent until Save, lives
-	// only in this component's memory and is wiped when the dialog closes, when the page hides and after every Save. A fresh
-	// two-factor code is needed to save.
+	// Add or Replace a stored certificate (plan 0027 D13, mockup 06). The chain is read with certificates.inspect (no key)
+	// 400 ms after it stops changing, and only when it did change. The private key is never sent until Save, lives
+	// only in this component's memory and is wiped when the dialog closes, when the page hides and after every Save.
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from './Alerts.svelte';
 	import Dialog from './Dialog.svelte';
 	import Field from './Field.svelte';
 	import PemField from './PemField.svelte';
 	import StatusIcon from './StatusIcon.svelte';
-	import { ApiError, Cancelled, runAction, withStepUp } from './api';
-	import { MAX_CHAIN, MAX_KEY, NAME_RE, dateOnly, dropped, isWildcard, stepCtx, type Cert, type CertInspect, type CertSaved } from './certs';
+	import { ApiError, runAction } from './api';
+	import { MAX_CHAIN, MAX_KEY, NAME_RE, dateOnly, dropped, isWildcard, type Cert, type CertInspect, type CertSaved } from './certs';
 	import { mutationMessage } from './services';
 
 	type Props = { onsaved: (out: CertSaved, mode: 'add' | 'replace') => void; onsignedout?: (e: ApiError) => void };
@@ -162,10 +161,8 @@
 		busy = true;
 		const target = mode === 'add' ? name.trim() : (cert?.name ?? '');
 		status = `Saving ${target}…`;
-		stepCtx.why = mode === 'add' ? `to store the certificate ${target}` : `to replace the certificate ${target}`;
-		stepCtx.verb = mode === 'add' ? 'Save certificate' : 'Replace certificate';
 		try {
-			const out = await withStepUp(() => runAction<CertSaved>(mode === 'add' ? 'certificates.add' : 'certificates.replace', { name: target, chain_pem: chain, key_pem: key }));
+			const out = await runAction<CertSaved>(mode === 'add' ? 'certificates.add' : 'certificates.replace', { name: target, chain_pem: chain, key_pem: key });
 			// Success: the key and the chain are gone from memory before anything else is said.
 			wipeKey();
 			chain = '';
@@ -174,10 +171,6 @@
 		} catch (err) {
 			// Whatever happened, the key text goes before anything else is said or thrown.
 			wipeKey();
-			if (err instanceof Cancelled) {
-				keyError = 'Add the private key again.';
-				return void (status = 'Cancelled. Nothing was saved. The private key box was emptied for safety: add the key again.');
-			}
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) return void onsignedout?.(err);
 			keyError = 'Add the private key again.';

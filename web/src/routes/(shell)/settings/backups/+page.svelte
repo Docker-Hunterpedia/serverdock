@@ -86,8 +86,6 @@
 			async () => {
 				if (!m) return undefined;
 				const on = !m.backup.daily_on;
-				view.stepWhy = 'to change the daily backup';
-				view.stepVerb = 'Confirm';
 				await setTask('state_backup', on);
 				await view.load();
 				return on ? 'The daily backup is on.' : 'The daily backup is off. The Projects page says so once the newest archive is more than 48 hours old.';
@@ -100,8 +98,6 @@
 			async () => {
 				if (!m?.backup.remote) return undefined;
 				const on = !m.backup.remote.enabled;
-				view.stepWhy = 'to change off-site copies of state backups';
-				view.stepVerb = 'Confirm';
 				await setTask('state_backup_upload', on);
 				await view.load();
 				return on ? 'Off-site copies are on. The next state backup is copied to the target chosen under Storage.' : 'Off-site copies are off. State backups stay on this server only.';

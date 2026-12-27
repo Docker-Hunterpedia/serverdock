@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test } from './fixtures';
+import { expect, expectNoAxeViolations, expireStepUp, signIn, test } from './fixtures';
 import { mockAction, mockActivity, seedService } from './seed';
 import type { Admin, TestServer } from './server';
 
@@ -133,27 +133,19 @@ test('access from outside is checked first, every running command is accepted by
 	await card.getByLabel('Addresses that may connect').fill('203.0.113.7');
 
 	const sent: Record<string, unknown>[] = [];
-	let code = true;
 	await page.route('**/api/v1/actions/databases.open_access', (route) => {
 		const body = route.request().postDataJSON() as Record<string, unknown>;
 		// A dry run is asked for by its header, and answers a plan.
 		const dry = route.request().headers()['sd-dry-run'] === '1';
 		sent.push(body);
 		const json = (status: number, b: object) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
-		if (code) {
-			code = false;
-			return json(403, { error: { code: 'mfa_required', message: 'fresh two-factor confirmation required' } });
-		}
 		if (dry) return json(200, { plan: { summary: 'Open shop/db to 1 range.', steps: ['cron job nightly: pg_dump'] } });
 		return json(200, { audit: 'recorded', data: { port: { ...opened, state: 'checking', reason: 'the database is being checked before the port opens' }, applied: true } });
 	});
 	expireStepUp(server);
 	await card.getByRole('button', { name: 'Check' }).click();
-	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(step).toContainText('to open shop/db to outside');
-	await step.getByRole('textbox').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Check' }).click();
 	await expect(card.getByRole('heading', { name: 'Before it opens' })).toBeFocused();
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
 	await expect(card.getByRole('checkbox', { name: 'cron job nightly: pg_dump' })).not.toBeChecked();
 	await card.getByRole('button', { name: 'Open access' }).click();
 	await expect(page.locator('main .alerts [role="alert"]').first()).toContainText('Tick every line');

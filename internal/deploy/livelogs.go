@@ -273,10 +273,10 @@ func (l *LiveLogs) Open(ctx context.Context, ref, instance string, tail int) (rc
 	return rc, func(line string) string { return cleanLogLine(rd, line) }, nil
 }
 
-// cleanLogLine makes one line of output fit to show: cleaned, the secrets removed, and only
-// then cut, so that a cut never leaves the start of a secret.
+// cleanLogLine makes one line of output fit to show: colour codes removed, cleaned, the
+// secrets removed, and only then cut, so that a cut never leaves the start of a secret.
 func cleanLogLine(rd *redact.Redactor, line string) string {
-	return agent.CleanLogText(rd.String(agent.CleanLogText(line, wideCap(len(line)))), MaxLogLine)
+	return agent.CleanLogText(rd.String(cleanRaw(line)), MaxLogLine)
 }
 
 // releasingCloser ends a lease with the stream that used it.

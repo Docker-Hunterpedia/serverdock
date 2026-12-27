@@ -108,7 +108,7 @@ func (d Deps) registerUpdate(r *actions.Registry) {
 		},
 	})
 	actions.Register(r, actions.Def[UpdateIn, UpdateOut]{
-		Name: "templates.update", Summary: "Update a project to the template of this ServerDock, with the images that were tested for it. Settings changed by hand stay unless you choose the template's. A database never moves to a new major version this way: use databases.upgrade. Needs the digest of templates.update_check and fresh two-factor confirmation; API tokens are always denied.",
+		Name: "templates.update", Summary: "Update a project to the template of this ServerDock, with the images that were tested for it. Settings changed by hand stay unless you choose the template's. A database never moves to a new major version this way: use databases.upgrade. Needs the digest of templates.update_check and a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in UpdateIn) string { return in.Project },
 		Execute: d.update,
 	})

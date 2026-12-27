@@ -77,7 +77,7 @@ func actorFor(r *http.Request, p *Principal) (actions.Actor, bool) {
 		if p.Session.Role == actions.RoleAdmin {
 			scope = actions.ScopeAdmin
 		}
-		a := actions.UserSessionActor(strconv.FormatInt(p.Session.UserID, 10), p.Session.PublicID, p.Session.Role, scope, p.Session.MFAFreshUntil)
+		a := actions.UserSessionActor(strconv.FormatInt(p.Session.UserID, 10), p.Session.PublicID, p.Session.Role, scope, p.Session.AbsExpiresAt).WithCode(p.Session.MFAFreshUntil)
 		a = a.WithHostKind(hostKind(r.Host)) // host_kind comes from r.Host, never from the body
 		if h, ok := domains.NormaliseHost(r.Host); ok {
 			a = a.WithHost(h).WithRequestHost(r.Host)

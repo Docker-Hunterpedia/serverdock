@@ -4,7 +4,7 @@
 	// registry. A saved password is never shown or returned: Edit keeps it unless Replace is chosen.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import { listServers, type ServerRow } from '../../../../lib/servers';
 	import { byteLength } from '../../../../lib/env';
 	import Alerts from '../../../../lib/Alerts.svelte';
@@ -100,15 +100,13 @@
 		const host = srvHost;
 		const names = srvNames.filter((n) => srvTicked.includes(n));
 		try {
-			const out = await withStepUp(() => runAction<{ host: string; servers: string[] }>('registries.set_servers', { host, servers: names }), `to change where the credentials for ${host} may be sent`, 'Save');
+			const out = await runAction<{ host: string; servers: string[] }>('registries.set_servers', { host, servers: names });
 			registries = (registries ?? []).map((r) => (r.host === host ? { ...r, servers: out.servers ?? [] } : r));
 			status = out.servers?.length ? `Saved. The credentials for ${host} may be sent to this server and ${out.servers.join(', ')}. It applies from the next pull there.` : `Saved. The credentials for ${host} go to this server only.`;
 			srvSaved = true;
 			srvDlg?.close();
 		} catch (err) {
-			if (err instanceof Cancelled) {
-				srvError = 'Cancelled. Nothing was changed.';
-			} else {
+			{
 				if (!(err instanceof ApiError)) throw err;
 				if (err.status === 401) {
 					await goto(`/signed-out?reason=${signedOutReason(err.code)}`);

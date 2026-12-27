@@ -2,7 +2,7 @@
 	// Project › Previews (plan 0045 F1, F2): the previews of one project's pull requests, what can be done with each,
 	// and their settings. Loaded on navigation and by Refresh; nothing polls.
 	import { page } from '$app/state';
-	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
@@ -12,8 +12,7 @@
 	import PreviewSettingsForm from '../../../../lib/PreviewSettings.svelte';
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { listBuilds } from '../../../../lib/builds';
 	import { can, isAdmin } from '../../../../lib/me.svelte';
@@ -37,28 +36,24 @@
 	let rebuilt: { number: number; refused: boolean; text: string } | undefined = $state();
 	let busy = $state(false);
 	let settingUp = $state(false);
-	/** The preview whose approval is asked for: the dialog says what its code can reach. */
+	/** The preview whose approval is asked for: the dialog says what its commit can reach. */
 	let asked: Preview | undefined = $state();
 	/** The commit changed while the dialog was open. */
 	let moved = $state(false);
 	let alerts: Alerts | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
-	let approveDialog: StepUpDialog | undefined = $state();
+	let approveDialog: ConfirmDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
 	let shown = '';
 
-	onMount(() => setStepUpHandler((why, verb) => stepUp!.ask(why, verb)));
 	onDestroy(() => {
 		ctrl?.abort();
 		shown = '';
 		confirmDialog?.close();
-		setStepUpHandler(undefined);
 	});
 	// A question about one project must not stay over the page of another.
 	beforeNavigate(() => {
 		confirmDialog?.close();
-		stepUp?.close();
 		approveDialog?.close();
 	});
 	$effect(() => {
@@ -145,7 +140,6 @@
 		alerts?.focus();
 	}
 	async function failure(e: unknown, nothing = 'Nothing was changed.', field?: { id: string; label: string; message: string }) {
-		if (e instanceof Cancelled) return say(`Cancelled. ${nothing}`);
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 		if (field) return void (await fail(`${field.label}: ${field.message}`, [{ id: field.id, text: `Go to ${field.label}` }]));
@@ -181,7 +175,7 @@
 	const named = (p: Preview) => `${p.project}, ${name(p)}`;
 	const typed = (p: Preview) => `${p.project}-pr-${p.number}`;
 
-	/** Approves the commit the dialog shows, never a newer one: when the server has a newer one, it is shown and a new code asked for. */
+	/** Approves the commit the dialog shows, never a newer one: when the server has a newer one, it is shown and asked about again. */
 	async function approve(p: Preview) {
 		if (busy) return;
 		let next = p;
@@ -191,7 +185,7 @@
 			const shownPreview = (asked = { ...next });
 			const sha = shownPreview.commit;
 			await tick();
-			const yes = await approveDialog?.ask(`to approve commit ${sha.slice(0, 7)} of ${named(p)}`, 'Approve this commit');
+			const yes = await approveDialog?.ask({ title: 'Approve this commit', lines: [], confirm: 'Approve this commit' });
 			if (shown !== at) return;
 			if (!yes) return say('Cancelled. Nothing was approved.');
 			let refused = false;
@@ -230,9 +224,8 @@
 		// Seen, not said: the status line or the alert has said it.
 		if (shown === at) rebuilt = { number: p.number, refused, text: refused ? `Not rebuilt: ${error}` : status };
 	}
-	/** A removal needs a fresh code: asked for when the last one is old. */
 	const ask = (p: Preview) =>
-		withStepUp(() => runAction('previews.remove', { project: p.project, number: p.number }, undefined, typed(p)), `to remove the preview of ${named(p)}`, 'Remove preview');
+		runAction('previews.remove', { project: p.project, number: p.number }, undefined, typed(p));
 	const numbers = (n: number[]) => `pull request${n.length === 1 ? '' : 's'} ${n.join(', ')}`;
 	const removeLines = 'Its services are deleted with their volumes and data. This cannot be undone. A push does not bring it back: only reopening the pull request, or Rebuild.';
 	async function remove(p: Preview) {
@@ -273,11 +266,11 @@
 					await ask(p);
 					taken.push(p.number);
 				} catch (e) {
-					if (!(e instanceof Cancelled || e instanceof ApiError)) throw e;
+					if (!(e instanceof ApiError)) throw e;
 					if (e instanceof ApiError && e.status === 401) signedOut = e;
-					// No code, no session or no connection: the rest would end the same way.
-					if (e instanceof Cancelled || e.status === 401 || e.status === 0) {
-						keep(e instanceof Cancelled ? 'cancelled' : mutationMessage(e), ...list.slice(i).map((x) => x.number));
+					// No session or no connection: the rest would end the same way.
+					if (e.status === 401 || e.status === 0) {
+						keep(mutationMessage(e), ...list.slice(i).map((x) => x.number));
 						break;
 					}
 					keep(mutationMessage(e), p.number);
@@ -316,11 +309,10 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={confirmDialog} />
-<StepUpDialog bind:this={stepUp} />
-<StepUpDialog bind:this={approveDialog} title="Approve this commit">
+<ConfirmDialog bind:this={approveDialog}>
 	{#if asked}
 		<div data-testid="approve-facts">
-			{#if moved}<p class="warn">There is a newer commit than the one you looked at. Nothing was approved. Look at this one, then enter a new code.</p>{/if}
+			{#if moved}<p class="warn">There is a newer commit than the one you looked at. Nothing was approved. Look at this one before you approve it.</p>{/if}
 			<p>Commit <code class="brk">{asked.commit}</code> of {named(asked)}, from a fork or a bot.</p>
 			<p>Branch, named by the author: <bdi class="brk">{asked.branch}</bdi></p>
 			{#if askedCommit}<p><a href={askedCommit} target="_blank" rel="noopener noreferrer">Look at commit {asked.commit.slice(0, 7)} (opens another site)</a>. That page shows this commit's own changes; earlier commits of the pull request are part of what you approve.</p>{/if}
@@ -346,7 +338,7 @@
 			{/if}
 		</div>
 	{/if}
-</StepUpDialog>
+</ConfirmDialog>
 
 <nav aria-label="Breadcrumb">
 	<ol class="crumbs onbar" role="list">

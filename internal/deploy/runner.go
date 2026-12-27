@@ -458,7 +458,7 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 	_, err = r.cfg.Inv.InvokeAs(ctx, actor, action, in, actions.Options{Confirm: j.Confirm, RequestID: reqID})
 	var de *actions.DeniedError
 	if j.Kind == jobs.KindServiceDelete && errors.As(err, &de) && de.Code == "mfa_required" {
-		// The 5-minute fresh-2FA window passed while the service was stopping: nothing
+		// The sign-in that queued it ended while the service was stopping: nothing
 		// was deleted, and the user is told to confirm again (the service page reads it
 		// from needs_attention: the job's error is not visible to the SPA).
 		r.flagConfirmAgain(deleteService)
@@ -470,7 +470,7 @@ func (r *Runner) Run(ctx context.Context, j jobs.Job) error {
 // RegisterJobActions registers the JobOnly actions the runner invokes.
 func RegisterJobActions(reg *actions.Registry, r *Runner) {
 	actions.Register(reg, actions.Def[RunDeleteIn, RunDeleteOut]{
-		Name: "jobs.run_service_delete", Summary: "Run a queued service delete (only the job runner can invoke this, as the actor that queued it; fresh two-factor confirmation is checked again).",
+		Name: "jobs.run_service_delete", Summary: "Run a queued service delete (only the job runner can invoke this, as the actor that queued it; its rights are checked again).",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, JobOnly: true,
 		Target: func(in RunDeleteIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in RunDeleteIn) (RunDeleteOut, error) {

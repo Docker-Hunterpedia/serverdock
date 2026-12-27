@@ -3,7 +3,7 @@
 	// and a command run once (plan 0038).
 	// Loaded on navigation and by Refresh; asked again every 3 s only while a job runs and the page is visible.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp, actionCall, type ActionInput, type ActionName } from '../../../../../../../lib/api';
+	import { ApiError, runAction, actionCall, type ActionInput, type ActionName } from '../../../../../../../lib/api';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import CommandField from '../../../../../../../lib/CommandField.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
@@ -11,7 +11,6 @@
 	import Field from '../../../../../../../lib/Field.svelte';
 	import Mark from '../../../../../../../lib/Mark.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
-	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import RunOutput from '../../../../../../../lib/RunOutput.svelte';
 	import { intField, loadErrorMessage, notDone, type ServiceChange } from '../../../../../../../lib/services';
 	import { getConfigFile, mark, overriddenNotice, type ConfigFile } from '../../../../../../../lib/configfile';
@@ -27,14 +26,11 @@
 	let loadError = $state('');
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	let output: RunOutput | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
-	/** A command in an app that uses folders of the server needs a fresh code. */
 	// A member runs and stops the jobs that exist; adding them, the deploy commands and one-off commands (any program with
 	// the app's secrets, and their text) are an administrator's.
 	const may = isAdmin();
-	const WHY = 'to set or run a command in an app that uses folders of the server';
 	type Sure = { [N in ActionName]: [name: N, input: ActionInput<N>] }[ActionName];
-	const sure = <T,>(...[name, input]: Sure) => withStepUp(() => runAction<T>(...actionCall(name, input)), WHY);
+	const sure = <T,>(...[name, input]: Sure) => runAction<T>(...actionCall(name, input));
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let ctrl: AbortController | undefined;
 
@@ -82,12 +78,10 @@
 				(c) => (config = c),
 				() => undefined
 			);
-		setStepUpHandler((why, verb) => stepUp!.ask(why, verb));
 		ctx.extraRefresh = () => void load();
 		document.addEventListener('visibilitychange', seen);
 	});
 	onDestroy(() => {
-		setStepUpHandler(undefined);
 		ctx.extraRefresh = undefined;
 		document.removeEventListener('visibilitychange', seen);
 		clearTimeout(timer);
@@ -172,7 +166,6 @@
 			await load();
 			ctx.say(`${n} is saved.`);
 		} catch (err) {
-			if (err instanceof Cancelled) return; // the form is still open with what was typed
 			if (!(err instanceof ApiError)) throw err;
 			if (err.status === 401) await ctx.fail(err);
 			else errs = { form: notDone('Not saved: ', err) };
@@ -246,7 +239,6 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 <RunOutput bind:this={output} />
-<StepUpDialog bind:this={stepUp} />
 
 {#snippet result(r: TaskRun)}
 	{@const m = runMark(r)}

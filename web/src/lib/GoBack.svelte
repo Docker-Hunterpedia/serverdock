@@ -2,15 +2,14 @@
 	// The way back of a switched move (plan 0046): what would be left behind is read first, each
 	// tick the server asks for is answered, and the app's name is typed.
 	import { beforeNavigate } from '$app/navigation';
-	import { onDestroy, onMount, tick } from 'svelte';
+	import { onDestroy, tick } from 'svelte';
 	import Alerts from './Alerts.svelte';
-	import { ApiError, Cancelled, setStepUpHandler } from './api';
+	import { ApiError } from './api';
 	import Card from './Card.svelte';
 	import FormDialog from './FormDialog.svelte';
 	import { COVERED, coveredText, goBack, planBack, serverWord, type BackPlan } from './moves';
 	import MoveDomains from './MoveDomains.svelte';
 	import { mutationMessage } from './services';
-	import StepUpDialog from './StepUpDialog.svelte';
 
 	let { move, service, started }: { move: number; service: string; started: (move: number, notice: string) => void | Promise<void> } = $props();
 
@@ -25,23 +24,16 @@
 	let tickError = $state('');
 	let alerts: Alerts | undefined = $state();
 	let dialog: FormDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	const ctrl = new AbortController();
 
-	onMount(() => setStepUpHandler(() => stepUp!.ask(`to give ${plan?.service ?? service} back`, 'Go back')));
 	beforeNavigate(() => dialog?.close());
 	onDestroy(() => {
 		ctrl.abort();
-		setStepUpHandler(undefined);
 		dialog?.close();
 	});
 
 	async function fail(e: unknown, prefix: string) {
 		status = '';
-		if (e instanceof Cancelled) {
-			status = 'Cancelled. Nothing was changed.';
-			return;
-		}
 		if (!(e instanceof ApiError)) throw e;
 		const msg = await mutationMessage(e);
 		if (msg === undefined) return;
@@ -102,7 +94,7 @@
 		const sent = { service: shown.service!, plan: shown.plan, accept: shown.ticks.map((t) => t.key), ...(covered.length ? { accept_names: covered } : {}) };
 		const asked = await dialog?.ask({
 			title: `Give ${sent.service} back to ${serverWord(shown.to ?? '')}?`,
-			lines: [`The old version is started on ${serverWord(shown.to ?? '')} on the data it kept, and takes the traffic back when it is healthy.`, ...shown.notes, 'This needs a fresh two-factor code.'],
+			lines: [`The old version is started on ${serverWord(shown.to ?? '')} on the data it kept, and takes the traffic back when it is healthy.`, ...shown.notes],
 			label: `Type ${sent.service} to confirm`,
 			value: '',
 			match: sent.service,
@@ -140,7 +132,6 @@
 
 <Alerts error={alert} links={[]} {status} bind:this={alerts} />
 <FormDialog bind:this={dialog} />
-<StepUpDialog bind:this={stepUp} />
 
 <Card id="back" title="Go back" testid="go-back">
 	<p>{plan?.ready ? `The app can be given back to ${serverWord(plan.to ?? '')}.` : 'Going back would give the app to the server it came from.'} What was changed on the new server since the move stays there.</p>
