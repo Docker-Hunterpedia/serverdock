@@ -30,7 +30,7 @@ curl -fsSL --proto '=https' https://serverdock.oday-bakkour.com/install.sh | sud
 Open the address it prints, enter the setup token, and deploy your first app. The [first deploy guide](docs/guides/first-deploy.md) goes through it step by step. If you prefer to check the installer before you run it, follow [Verify first](docs/install.md#verify-first-recommended).
 
 > [!NOTE]
-> ServerDock is young: the latest release is v0.1.1. This page describes v0.2.0, which comes next. Use it for apps whose data is also backed up elsewhere.
+> ServerDock is young: the latest release is v0.2.0. Use it for apps whose data is also backed up elsewhere.
 
 ## ✨ Features
 
