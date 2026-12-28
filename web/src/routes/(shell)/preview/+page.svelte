@@ -52,9 +52,19 @@
 				{ id: 'I5', title: 'Switch', text: 'Move the domains one app at a time, with a way back.', href: '/preview/import/switch' },
 				{ id: 'I6', title: 'Finish', text: 'Hand over the ports and clean up.', href: '/preview/import/finish', links: [['Banner while moving', '/preview/import/banner']] }
 			]
+		},
+		{
+			name: 'Security',
+			screens: [
+				{ id: 'P0', title: 'Overview', text: 'What needs attention first, each with the way to fix it.', href: '/preview/security' },
+				{ id: 'P1', title: 'Vulnerabilities', text: 'Known problems in system packages, the ones used in attacks first.', href: '/preview/security/vulnerabilities' },
+				{ id: 'P2', title: 'End of support', text: 'What no longer gets security fixes, and when.', href: '/preview/security/end-of-support' },
+				{ id: 'P4', title: 'SSH protection', text: 'Keys only, failed sign-ins, and a change that undoes itself.', href: '/preview/security/ssh' },
+				{ id: 'P5', title: 'App dependencies', text: 'Unsafe packages inside your apps, off until you turn it on.', href: '/preview/security/dependencies' }
+			]
 		}
 	];
-	const EMPTY = ['Security', 'Many servers'];
+	const EMPTY = ['Many servers'];
 </script>
 
 <svelte:head><title>Phase 3 preview · ServerDock</title></svelte:head>

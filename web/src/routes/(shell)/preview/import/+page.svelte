@@ -144,6 +144,7 @@
 		padding: 0;
 		border: 0;
 		min-width: 0;
+		background: none;
 	}
 	legend {
 		margin: 0 0 0.5rem;
