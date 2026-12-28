@@ -9,6 +9,9 @@
 	import Icon from '../../lib/Icon.svelte';
 	import InfraServers from '../../lib/InfraServers.svelte';
 	import ProjectBar from '../../lib/ProjectBar.svelte';
+	import UpdateDialog from '../../lib/preview/UpdateDialog.svelte';
+	import { update } from '../../lib/preview/update.svelte';
+	import { isAdmin } from '../../lib/me.svelte';
 	import type QuickSearch from '../../lib/QuickSearch.svelte';
 	import { areaOf, areas, currentItem, type NavItem } from '../../lib/nav';
 	import { screen, setSidebar, sidebar } from '../../lib/screen.svelte';
@@ -22,6 +25,9 @@
 	import StateBadge from '../../lib/StateBadge.svelte';
 
 	let { children } = $props();
+
+	// PREVIEW (phase 3, U1): the pill for a newer ServerDock.
+	let updateDialog: UpdateDialog | undefined = $state();
 
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	// The shell is there right after a sign-in (plan 0047): a push subscription in this browser is tied to the new
@@ -180,6 +186,7 @@
 <a class="skip" href="#main" onclick={skip}>Skip to main content</a>
 
 <ConfirmDialog bind:this={confirmDialog} />
+<UpdateDialog bind:this={updateDialog} />
 {#if Search}<Search bind:this={search} />{/if}
 
 <div class="shell">
@@ -192,7 +199,10 @@
 					{#each all as a (a.id)}<a href={a.href} aria-current={a.id === area ? (path === a.href ? 'page' : 'true') : undefined}>{a.title}</a>{/each}
 				</nav>
 			{/if}
-			<button type="button" class="find" onclick={openSearch}><Icon name="search" /><span>Search or jump to…</span><kbd aria-hidden="true">{mac ? '⌘' : 'Ctrl '}K</kbd></button>
+			{#if update.available && isAdmin()}
+				<button type="button" class="update" onclick={() => updateDialog?.open()}><span class="dot" aria-hidden="true"></span><Icon name="download" /><span>Update</span><span class="sr"> ServerDock: version 0.3.0 is ready</span></button>
+			{/if}
+			<button type="button" class="find" class:after={update.available && isAdmin()} onclick={openSearch}><Icon name="search" /><span>Search or jump to…</span><kbd aria-hidden="true">{mac ? '⌘' : 'Ctrl '}K</kbd></button>
 			<AccountMenu {signOut} {path} />
 		{:else}
 			{#if bar.title}
@@ -214,6 +224,12 @@
 					<button type="button" onclick={openSearch}><Icon name="search" /> Search</button>
 					<button type="button" onclick={() => closeMenu(true)}><Icon name="close" /> Close navigation</button>
 				</div>
+				<ul class="extra">
+					{#if update.available && isAdmin()}
+						<li><button type="button" class="update" onclick={() => { menuOpen = false; menuButton?.focus(); updateDialog?.open(); }}><span class="dot" aria-hidden="true"></span><Icon name="download" /><span>Update ServerDock to 0.3.0</span></button></li>
+					{/if}
+					<li><a href="/preview" aria-current={path === '/preview' ? 'page' : undefined} onclick={() => closeMenu(false)}><Icon name="eye" /><span>Phase 3 preview</span></a></li>
+				</ul>
 				{#each all as a (a.id)}
 					<p class="group" id="g-{a.id}">{a.title}</p>
 					<ul aria-labelledby="g-{a.id}">
@@ -321,6 +337,44 @@
 		background: var(--surface);
 		color: var(--muted);
 		font-weight: 400;
+	}
+	.update {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin-left: auto;
+		border-radius: 999px;
+	}
+	.update :global(.icon) {
+		width: 1rem;
+		height: 1rem;
+	}
+	.dot {
+		width: 0.5rem;
+		height: 0.5rem;
+		flex: none;
+		/* a border, so the colour is kept by the icon-and-border rule of the status colours */
+		border: 0.25rem solid var(--ok);
+		border-radius: 50%;
+	}
+	.find.after {
+		margin-left: -0.75rem;
+	}
+	.extra {
+		margin-top: 0.75rem;
+	}
+	.extra .update {
+		width: 100%;
+		margin: 0 0 0.25rem;
+		justify-content: flex-start;
+		border-radius: 0.5rem;
+		padding: 0 0.625rem;
+		gap: 0.625rem;
+	}
+	@media (forced-colors: active) {
+		.dot {
+			border-color: CanvasText;
+		}
 	}
 	.find span {
 		overflow: hidden;

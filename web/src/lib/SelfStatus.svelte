@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { version } from './preview/update.svelte';
 	// ServerDock's own memory and CPU at the bottom of every page (plan 0016 D7). Mounted once, so there is one poller (R5). It polls system.info every 15 s while
 	// the page is visible (status.ts) and is not a live region: it updates every 15 s and must not interrupt anyone.
 	import { onMount } from 'svelte';
@@ -20,7 +21,7 @@
 			{#if status.rssMB === null}RAM <span aria-hidden="true">◌</span> unknown{:else}{status.rssMB.toFixed(0)} MB RAM{/if} ·
 			{#if status.cpuPercent === null}CPU <span aria-hidden="true">—</span><span class="sr">not measured yet</span>{:else}{status.cpuPercent.toFixed(1)}% CPU{/if}
 		</p>
-		<p class="version">{status.version}</p>
+		<p class="version">{version()}<!-- PREVIEW --></p>
 	{:else}
 		<p class="figures"><span aria-hidden="true">◌</span> unknown</p>
 	{/if}

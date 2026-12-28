@@ -1,0 +1,128 @@
+<script lang="ts">
+	// PREVIEW (phase 3): every preview screen, by part.
+	import Card from '../../../lib/Card.svelte';
+	import PageHeading from '../../../lib/PageHeading.svelte';
+	import GuideLink from '../../../lib/preview/GuideLink.svelte';
+	import PreviewNote from '../../../lib/preview/PreviewNote.svelte';
+	import { update } from '../../../lib/preview/update.svelte';
+
+	type Screen = { id: string; title: string; text: string; href?: string; links?: [string, string][] };
+	const PARTS: { name: string; screens: Screen[] }[] = [
+		{
+			name: 'Everywhere',
+			screens: [{ id: 'U1', title: 'Update ServerDock', text: 'The Update button in the top bar, or in the menu on a phone.' }]
+		},
+		{
+			name: 'No SSH and guides',
+			screens: [
+				{ id: 'S1', title: 'Server page', text: 'Tabs, the Server and Free space menus, and what needs attention.', href: '/servers/local', links: [['Other server', '/servers/web1']] },
+				{ id: 'S2', title: 'Services', text: 'Start, stop and restart system services.', href: '/servers/local/services' },
+				{ id: 'S3', title: 'Logs', text: 'Read, follow and download the server’s logs.', href: '/servers/local/logs' },
+				{ id: 'S4', title: 'Check everything', text: 'What is wrong, with a Fix button and the two repairs.', href: '/servers/local/check' },
+				{ id: 'S5', title: 'Server settings', text: 'Updates, terminal, SSH keys, time zone, swap and more.', href: '/servers/local/settings', links: [['With Remove server', '/servers/web1/settings']] },
+				{ id: 'S5', title: 'Firewall', text: 'What the internet can reach, with a change that undoes itself.', href: '/servers/local/firewall' },
+				{ id: 'S5', title: 'System updates', text: 'Install updates, restart and repair.', href: '/servers/local/updates' },
+				{ id: 'S5', title: 'Disk', text: 'What fills the disk and what can be freed.', href: '/servers/local/disk' },
+				{ id: 'S5', title: 'Terminal', text: 'Off until you turn it on.', href: '/servers/local/terminal' },
+				{ id: 'S6', title: 'Restore ServerDock', text: 'Try a backup first, restore it, and go back.', href: '/settings/backups/restore' },
+				{ id: 'S7', title: 'Risky action dialog', text: 'Seen on Restart server in the Server menu.', href: '/servers/local' },
+				{ id: 'S8', title: 'Guide link', text: 'At the top of every new page.' },
+				{ id: 'S9', title: 'Failed deploy', text: 'Why it failed, the fix, and a question for your AI.', href: '/preview/failed-deploy' }
+			]
+		}
+	];
+	const EMPTY = ['New project page', 'Import', 'Security', 'Many servers'];
+</script>
+
+<svelte:head><title>Phase 3 preview · ServerDock</title></svelte:head>
+
+<div class="head">
+	<div>
+		<PageHeading>Phase 3 preview</PageHeading>
+		<p class="sub">Click through each screen, then approve it or say what to change.</p>
+	</div>
+	<div class="actions">
+		<button type="button" onclick={() => location.reload()}>Start over</button>
+		<GuideLink />
+	</div>
+</div>
+<PreviewNote failure={false} />
+
+{#each PARTS as part (part.name)}
+	<div class="stack">
+		<Card id="part-{part.name}" title={part.name} landmark={false}>
+			<ul class="list" role="list">
+				{#each part.screens as s (s.title)}
+					<li>
+						<code>{s.id}</code>
+						<span class="what">{#if s.href}<a href={s.href}>{s.title}</a>{:else}<b>{s.title}</b>{/if}<span class="small">{s.text}{#if s.id === 'U1' && !update.available}{' '}The update is done; press Start over to see it again.{/if}</span></span>
+						{#if s.links}<span class="more">{#each s.links as [label, href] (href)}<a {href}>{label}</a>{/each}</span>{/if}
+					</li>
+				{/each}
+			</ul>
+		</Card>
+	</div>
+{/each}
+
+<div class="duo">
+	{#each EMPTY as name (name)}
+		<section class="empty" aria-label={name}>
+			<h2>{name}</h2>
+			<p>No screens here yet.</p>
+		</section>
+	{/each}
+</div>
+
+<style>
+	.list {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.list li {
+		display: grid;
+		grid-template-columns: 2rem minmax(0, 1fr) auto;
+		align-items: center;
+		gap: 0.875rem;
+		padding: 0.5rem 0;
+		border-bottom: 1px solid var(--line);
+	}
+	.list li:first-child {
+		padding-top: 0;
+	}
+	.list li:last-child {
+		padding-bottom: 0;
+		border-bottom: 0;
+	}
+	code {
+		color: var(--faint);
+	}
+	.what a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 1.75rem;
+		font-weight: 600;
+	}
+	.what .small {
+		display: block;
+	}
+	.more a {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
+		font-size: 0.8125rem;
+	}
+	.empty {
+		padding: 1rem 1.25rem;
+		border: 1px dashed var(--faint);
+		border-radius: 0.75rem;
+	}
+	.empty h2 {
+		margin: 0;
+		font-size: 0.9375rem;
+	}
+	.empty p {
+		margin: 0.25rem 0 0;
+		color: var(--muted);
+	}
+</style>

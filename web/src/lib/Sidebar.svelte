@@ -24,6 +24,9 @@
 			<p class="eyebrow">Menu</p>
 			<button type="button" id="sidebar-close" onclick={onclose} title="Close sidebar"><Icon name="collapse" /><span class="sr">Close sidebar</span></button>
 		</div>
+		<ul role="list" class="preview-link">
+			<li><a href="/preview" aria-current={path === '/preview' ? 'page' : undefined}><Icon name="eye" />Phase 3 preview</a></li>
+		</ul>
 		{#each areas as a (a.id)}
 			{@const now = currentItem(a.items, path)}
 			<p class="eyebrow group" id="s-{a.id}">{a.title}</p>
@@ -87,6 +90,9 @@
 		padding: 0 0.625rem;
 		color: var(--muted);
 		font-size: 0.8125rem;
+	}
+	.preview-link {
+		margin-top: 0.5rem;
 	}
 	ul {
 		display: grid;
