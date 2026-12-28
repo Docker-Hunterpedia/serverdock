@@ -140,6 +140,8 @@ An older version or database may not know which apps are "Only these" or "Only t
 
 An older database does not know what was made since. At the next start ServerDock removes the containers and networks of those apps, on enrolled servers too, but keeps their volumes. An older version can also give a new app the id of one of them, so that it starts on that volume. Before you create anything, look at `docker volume ls --filter dangling=true --filter label=serverdock.service` on each server, and copy or remove those volumes. The list can also hold the volume of an app that is only stopped.
 
+A version from before the server buttons does not know them: their sockets stay and every connection fails. Before going back to one, remove ServerDock's swap file on the server's Disk page and run `sudo serverdock host-jobs disable`.
+
 ## Master key recovery
 
 Every secret in the database is sealed with `DATA/keys/master.key`. Keep a copy in your state backup (it is included, encrypted).

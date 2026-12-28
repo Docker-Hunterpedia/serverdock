@@ -55,7 +55,7 @@ An administrator looks after the panel's server from the browser: services, logs
   | anything else, or no record | **unknown** |
 
   It never says "done" from silence. `deploy.ResolveInterrupted` skips `host_job`, as it skips the other two.
-- Full disk: the root helper runs `disk.clean` even when its record cannot be written, and refuses every other job then. That is not a promise from the panel: on a completely full disk the panel cannot write the activity log or the job, and the root wrapper cannot copy its files to `/var/lib/serverdock-cli`, so the helper does not start. The job's error then says to run `sudo journalctl --vacuum-time=14d` and `sudo apt-get clean` on the server.
+- Full disk: the root helper runs `disk.clean` even when its record cannot be written, and refuses every other job then. The panel cannot promise it: it writes the activity log before the job, and the root wrapper needs room in `/var/lib/serverdock-cli`. So when free space is near zero (under 100 MB) the Disk page shows `sudo journalctl --vacuum-time=14d` and `sudo apt-get clean` as fixed text (S6). `host.server_settings` gives `disk_full`, `disk_free_bytes` and `clean_commands`, also when the server cannot be asked.
 - **Locks.** A job takes `instLock` without waiting and calls the inner functions that expect it held. `repair.serverdock` does not take it: the installer it starts does.
 - Each job, with its request id and values (never a key's text), goes to the server's journal (ADR 0054, point 8).
 - Reads are not jobs. They run in the request, with a limit of 10 seconds.
@@ -70,7 +70,7 @@ An administrator looks after the panel's server from the browser: services, logs
 | `check.run` | none | `doctor` without the parts that open the database or read keys in the data folder; the service checks those itself | no |
 | `repair.serverdock` | none | `serverdock upgrade --reinstall --yes --version` with **the installed version**; never another address, never below the floor | yes |
 | `repair.packages` | none | `dpkg --configure -a` with the options and locks of ADR 0028 | yes |
-| `updates.set` | on, off | the inner part of `host-updates enable` and `disable`; see D13 for markers | yes |
+| `updates.set` | on, off | the inner part of `host-updates enable` and `disable`. Both use `host-updates.off`; its first line says who wrote it, and the dashboard turns on only what it turned off (D13) | yes |
 | `autoupdates.set` | on, day (list), hour (list), restart yes or no | D6 | yes |
 | `timezone.set` | a zone | must be in `timedatectl list-timezones` | no |
 | `swap.make`, `swap.remove` | 1, 2 or 4 GB | D7 | yes |
@@ -78,6 +78,8 @@ An administrator looks after the panel's server from the browser: services, logs
 | `terminal.set` | on with an account, off | D9 | on: **own code**, off: yes |
 | `folder.allow`, `folder.remove` | a path | D10 | yes |
 | `disk.clean` | `logs`, `packages` | `journalctl --vacuum-time=14d`, `apt-get clean` | logs yes (it removes evidence), packages no |
+
+ServerDock's own schedules (backups, scheduled tasks, update windows) each name their own time zone, UTC unless another is chosen, and do not follow the server's zone: the page must not say that they do (S6).
 
 Restarting the server and installing updates stay with ADR 0028's units. The approved dialogs ask for a code there, so `host.reboot` and `host.updates_upgrade` get `RecentCode` as well (amends ADR 0052, point 2). `firewall.*` and `restore.*` are added by their own plans. **A job is added only with a `security` review**; a test pins the list.
 
@@ -89,13 +91,18 @@ Restarting the server and installing updates stay with ADR 0028's units. The app
 - **Never touched at all:** `nftables`, `netfilter-persistent`, `iptables`, `ufw`, `firewalld` (they can remove Docker's rules and ours, research 10); D-Bus, `systemd-logind`, the network services, `user@`; the units of ServerDock except a restart of `serverdock.service`.
 - **Never stopped:** Docker, containerd, SSH, VPNs (`tailscaled`, `wg-quick@`, `openvpn*`, `zerotier-one`), `getty@`, `serial-getty@`, `systemd-*` except `timesyncd`.
 - `apt-daily*` and `unattended-upgrades` are not stopped or restarted while dpkg is locked.
+- **What needs a unit counts with it** (`RequiredBy`, `BoundBy`, `ConsistsOf`, `RequisiteOf`, through any number of units, at most 200). A restart or stop of such a unit asks for what its holders ask for: the code, and D3's "other jobs running". Stopping it is refused when a holder is never stopped. More holders than 200: not touched.
+- **A code is asked for:** Docker, containerd, ServerDock, SSH, the VPNs, `cloudflared`, `netbird`, `strongswan`, `fail2ban`, `rsyslog`, `unattended-upgrades` and `apt-daily*`.
+- A start or restart is a success only when the unit is not `failed` or in `auto-restart` about 3 seconds later.
 - SSH: `sshd -t` must pass first, tested where `ssh.socket` starts it on demand and `/run/sshd` may be missing. Docker and ServerDock: a code, and D3.
 - Descriptions of well-known services are ours. Others show the unit's own, cleaned.
 
 ### D6 — Automatic security updates
 
 - Two files of our own. `/etc/apt/apt.conf.d/52serverdock-auto-upgrades` turns the two periodic settings on, **clears `Allowed-Origins` and `Origins-Pattern` with `#clear`** and then names only the security sources: apt adds lists together, so naming them alone would change nothing. A drop-in for `apt-daily-upgrade.timer` empties `OnCalendar=` and sets day and hour in the server's time zone, `RandomizedDelaySec=0`, `Persistent=true`. The timer is restarted.
-- The result is read back from `apt-config dump`. If it is not what was asked, both files are removed and the job failed.
+- The result is read back from `apt-config dump`. If it is not what was asked, or a step fails, what was there before is put back (the old bytes of ServerDock's files and the timers, or no file) and the job failed. A package the job installed stays, and the job says so.
+- A masked `apt-daily.timer` or `apt-daily-upgrade.timer` refuses turning on before anything changes, with the `systemctl unmask` command; the settings read names it.
+- Our file sets `APT::Periodic::Enable "1"` too. When a file read after ours still wins, the failure names the setting and, when found, the file.
 - Installs `unattended-upgrades` if it is missing. The page says so before.
 - Files that somebody wrote by hand are never changed. Where they set the same things the page says "Set by hand on the server" and shows what is in force; taking over is a choice of its own.
 - Docker's own repository is not a security source. **The distribution's `docker.io` is**, and an update of it restarts every app: the page says so where it is installed.
@@ -141,6 +148,8 @@ The only job that takes a path. It is narrow on purpose:
 
 - Sources: ServerDock, Docker, sign-ins, kernel, one service. Time range, level, and a plain text search. The search is ours, not `journalctl --grep`, which takes a pattern that can be made slow.
 - At most 500 lines a page and 20,000 lines read, 5 seconds; when it stops early it says so.
+- **The helper never gets the search text.** It does not know the secrets, so what it matched could tell them. For a search it gives up to 20,000 lines or 4 MB; the panel hides secrets, then searches, then cuts lines at 4 KB. The cursor does not depend on the search.
+- Hidden are the key files, everything the database keeps sealed, and each project's secrets with their parts. They are read at every opening; following uses what was read at most a minute ago.
 - **Follow** asks again from the last position every 3 seconds, only while the page is visible. No connection stays open, so closed pages cannot use up the four places. A fifth reader is told that the server is busy.
 - **Download** saves the lines that are on the page. It is no request of its own.
 - Shown as text, never as HTML. Known secrets are hidden with `internal/redact`. Session only: **never for API tokens, AI clients, alerts or the activity log.** Opening a source is audited once, without the search text.
@@ -160,7 +169,7 @@ The only job that takes a path. It is narrow on purpose:
   - It happens after the lock is taken and before the checks for apt, so a refused check does not prevent it. The outcome is recorded and shown.
 - Once they exist, every root run rewrites our units when their text differs. A self-update alone cannot do this, so a later fix would not arrive otherwise.
 - Where updates from the dashboard are off or were never set up, the page shows the one command to run.
-- **What the console turns off, only the console turns on.** `sudo serverdock host-jobs disable`, `host-updates disable` and `host-shell disable` leave a marker of root (`host-jobs.off`, `host-updates.off`, `host-shell.off`) that no job removes. What the panel turned off is kept apart, and the panel may turn it on again. `--no-host-jobs` does the same at install and is passed on by `upgrade`.
+- **What the console turns off, only the console turns on.** `sudo serverdock host-jobs disable`, `host-updates disable` and `host-shell disable` leave a marker of root (`host-jobs.off`, `host-updates.off`, `host-shell.off`) that no job removes. What the panel turned off says so in the marker's first line, and the panel may turn it on again. `--no-host-jobs` does the same at install and is passed on by `upgrade`.
 - **Going back to an older version:** the older program does not know the helper. Its sockets stay and every connection fails; nothing else happens. The guide says to run `host-jobs disable` first and to remove the swap file.
 - Uninstall lists and removes units, drop-ins, the swap file, the automatic-update files and the user. If swap cannot be turned off for lack of memory, the file stays, it says so and goes on.
 - After restoring ServerDock on another server, the folder, swap and terminal settings are not there. The pages show what is really set, never what was saved.
@@ -195,7 +204,7 @@ The agent has 0.2 MB left under its size ceiling and no root wrapper. In 3A the 
 |---|---|---|
 | **S1** | `internal/hostjob`: protocol, caller check, table, record, `host_job` with settling; units, user, install, upgrade, uninstall, markers, D13. One real job: restart ServerDock | It ends with a true outcome, also when it is killed at each step; a v0.2.0 server gets the units without SSH; the refusals of D3 and D13 are tested |
 | **S2** | `serverdock-host-read`: services and logs (D5 list, D11) | The journal is read by a process that is not root |
-| **S3** | Service jobs, time zone, disk, swap, automatic updates (D5 to D7) | |
+| **S3** | Service jobs, time zone, disk, swap, automatic updates (D5 to D7), and `updates.set` with its state in the settings read | |
 | **S4** | SSH keys, terminal, folder (D8 to D10) | The link tests pass as an unprivileged account that tries to win |
 | **S5** | Full check and repair (D12) | A changed file is found and put back |
 | **S6** | The pages of the approved preview, with real data, the code dialog and the menus | They match the approved screens; keyboard, 390 px and dark mode checked |
