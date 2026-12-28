@@ -123,40 +123,50 @@ Big features added by the maintainer on 2026-12-11 ("record all the features for
 
 **Exit:** 3 servers (one behind NAT) managed from one panel; remote node ≤ 100 MB with proxy (tripwire 50 MB, ADR 0011); template CI green.
 
-## Phase 3 — Switch, protect, many servers
+## Phase 3 — No SSH, move in, protect, many servers
 
-Set by the maintainer on 2026-12-28. Three parts, each released by itself and each item with its own plan. AI works through MCP only: no API key and no chat in the panel ([ADR 0053](decisions/0053-ai-through-mcp-only.md)). Details of the server care items are in [features.md §15](features.md#15-server-care-and-shielddock-maintainer-2026-12-28).
+Set by the maintainer on 2026-12-28, in four parts, each released by itself: [plan 0048](plans/0048-phase-3.md). AI works through MCP only: no API key and no chat in the panel ([ADR 0053](decisions/0053-ai-through-mcp-only.md)). Everything new ships with its guide on the website. Details of the server care items are in [features.md §15](features.md#15-server-care-and-shielddock-maintainer-2026-12-28).
 
-### 3A — Switch and learn
+### 3A — No SSH, project page, guides
 
-- [ ] **Import from Dokploy, then Coolify** (moved from Phase 5): projects, apps, databases, domains, variables, then volumes and data. A report comes first and says what moves and what does not. It reads from the old server, which keeps running until a person switches over. CapRover only if people ask
+- [ ] **Every server command as a button** ([ADR 0054](decisions/0054-root-helper-for-buttons.md)): a page for each server with system services, logs, check and repair, firewall, updates, disk, terminal and settings. Risky ones ask for a 2FA code. Only the first install and resetting a lost login stay commands
+- [ ] **Restore ServerDock from a backup** in the panel, with a try first
+- [ ] Update button in the top bar when a new version is out
+- [ ] **New project page:** canvas and grid, one menu for each service, a service page with sections and a filter
+- [ ] **Shared variables** for a project and for an environment
+- [ ] **Networks** ([ADR 0056](decisions/0056-networks-of-ones-own.md)): the automatic ones shown, own ones in a project, shared ones between projects
+- [ ] **Plain explanations without AI** for common failures, such as "stopped because it reached its 512 MB limit", and **"Ask your AI"**, which copies a ready question for the MCP client a person already uses
+- [ ] **Guides on the website** for every topic, and a link from each panel page to its guide *(31 guides are live since 2026-12-28)*
+
+**Exit:** a new server cared for during a week without SSH after the install; a firewall change that locks the browser out goes back by itself.
+
+### 3B — Moving in
+
+- [ ] **Import from Dokploy, then Coolify** (moved from Phase 5), to a new server or on the same one ([ADR 0055](decisions/0055-moving-in-beside-the-old-panel.md)): a check step first that says what was found and what can move, then copy and test, switch app by app with a way back, and the ports last. CapRover only if people ask
+- [ ] Load a database dump, and files into a volume
 - [ ] Project export/import between ServerDock installs
-- [ ] **Find what already runs:** list system services that are not in Docker (read only), and adopt containers on connected servers. Adopting on the panel's own server is built ([plan 0044](plans/0044-config-file-adopt-up-and-templates.md) D)
-- [ ] **Guides on the website** for every topic, and links from each panel page to its guide
-- [ ] **"Ask your AI"** on failed deploys, logs and alerts: copies a ready question for the MCP client a person already uses
-- [ ] **Plain explanations without AI** for common failures, such as "stopped because it reached its 512 MB limit"
-- [ ] MCP with real AI clients, and a prompt-injection review
 
-**Exit:** a real Dokploy server moved to ServerDock on another server, with every domain answering; the `security` agent has reviewed the MCP tools.
+**Exit:** a real Dokploy moved on the same server and to another one, with every domain answering, and one app moved back.
 
-### 3B — ShieldDock security
+### 3C — ShieldDock security
 
 - [ ] **Known vulnerabilities:** the CVEs in the server's packages, with the ones used in attacks first, and which of them a waiting update fixes
 - [ ] **End of support:** a warning before the system, a database or a runtime stops getting security fixes
 - [ ] **Vulnerable app dependencies:** read an app's lock files when it is built from Git (opt-in), beside image vulnerability scanning (opt-in, on the builder)
-- [ ] ShieldDock host: firewall (`inet serverdock` table) and SSH hardening, each with a confirm-or-revert deadman; fail2ban and CrowdSec add-ons ([plan 0015](plans/0015-abuse-and-host-protection.md) P3-0 to P3-8)
-- [ ] Alerts for failed SSH sign-ins
+- [ ] SSH hardening and alerts for failed SSH sign-ins; fail2ban and CrowdSec add-ons ([plan 0015](plans/0015-abuse-and-host-protection.md) P3-0 to P3-8; its firewall is in 3A)
+- [ ] MCP with real AI clients, and a prompt-injection review
 
 Built earlier: the server security checks (pending updates, restart needed, SSH password login, open ports, firewall) are ShieldDock's host checks since Phase 1.
 
 **Exit:** on a server with a known old package, ShieldDock names the problem and the update that fixes it; without a connection to its source it says unknown.
 
-### 3C — Many servers
+### 3D — Many servers
 
 - [ ] **System updates of connected servers:** the host checks and the update page for every server, and a rollout to a few servers at a time that stops at the first failure. Today both cover the panel's own server only ([plan 0030](plans/0030-host-updates-from-the-panel.md))
-- [ ] **Uptime checks & status pages** (moved from Phase 5), run from another connected server
+- [ ] **Uptime checks & status pages** (moved from Phase 5), run from another connected server. A page is private until it is published
 - [ ] Copy a project to staging with its real data
 - [ ] Database health: connections, slow queries and latency
+- [ ] **Find what already runs:** list system services that are not in Docker (read only), and adopt containers on connected servers. Adopting on the panel's own server is built ([plan 0044](plans/0044-config-file-adopt-up-and-templates.md) D)
 
 **Exit:** three servers updated in a rollout; one that fails stops it, and the others are left as they were.
 
@@ -185,7 +195,7 @@ Teams:
 - [ ] Optional Postgres backend / HA control plane
 - [ ] WireGuard private mesh between servers; registry-less layer push
 - [ ] Proxy security (WAF, SSO forward-auth) — rate limits and IP rules moved to Phase 2 (ShieldDock app protection, QSEC-2); country rules moved to Phase 2 with the proxy firewall (maintainer, 2026-12-11)
-- [ ] Cloud provisioning (Hetzner) (importers moved to Phase 3A by the maintainer, 2026-12-28)
+- [ ] Cloud provisioning (Hetzner) (importers moved to Phase 3B by the maintainer, 2026-12-28)
 - [ ] Plugins; desktop/laptop control-plane mode (uptime checks and status pages moved to Phase 3 by the maintainer, 2026-12-28)
 - [ ] Scripted multi-step actions (procedures) on the action registry
 - [ ] One app across several servers with load balancing

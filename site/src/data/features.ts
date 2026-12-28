@@ -153,9 +153,10 @@ export const GROUPS: Group[] = [
 
 /** From docs/roadmap.md and docs/features.md: none of this is built. */
 export const PLANNED: { phase: string; items: string }[] = [
-	{ phase: 'Phase 3A: switch and learn', items: 'Import from Dokploy and Coolify, a list of what already runs on a server, guides for every topic, and a ready question for the AI client you already use.' },
-	{ phase: 'Phase 3B: ShieldDock security', items: 'Known vulnerabilities and end of support, unsafe app dependencies and images, a firewall and SSH hardening.' },
-	{ phase: 'Phase 3C: many servers', items: 'System updates for connected servers, a few at a time, uptime checks and status pages, and staging with real data.' },
+	{ phase: 'Phase 3A: no SSH, new project page', items: 'Every server command as a button, a canvas for each project, shared variables and networks, and a guide for every topic.' },
+	{ phase: 'Phase 3B: moving in', items: 'Import from Dokploy and Coolify, to a new server or beside the old panel, with a check first and a way back.' },
+	{ phase: 'Phase 3C: ShieldDock security', items: 'Known vulnerabilities, end of support, unsafe app dependencies and SSH protection.' },
+	{ phase: 'Phase 3D: many servers', items: 'System updates a few servers at a time, uptime checks and status pages, and staging with real data.' },
 	{ phase: 'Phase 4: daily comfort and teams', items: 'Idle apps that sleep, Postgres recovery to a point in time, a file browser for volumes, roles per project, single sign-on and audit export.' },
 	{ phase: 'Phase 5: company and scale', items: 'An optional Postgres backend for high availability and a private network between servers.' },
 ];

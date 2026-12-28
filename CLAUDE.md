@@ -28,3 +28,4 @@ Lasting decisions go in `docs/decisions/NNNN-title.md` (ADR format: context, dec
 - Never log, return, or send secrets to an AI provider.
 - Report state honestly in UI and CLI — never claim success before the work finishes.
 - Private or internal projects mentioned in conversation are for ideas only; never name or copy them in this repo.
+- Everything new ships with its guide on the website (`docs/guides/`, `site/src/data/guides.ts`, with pictures) and a Guide link on its page in the dashboard, in the same PR. Without its guide a feature is not finished.
