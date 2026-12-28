@@ -33,6 +33,10 @@ type hostJobEnv struct {
 	Getegid func() int
 	// Statfs says the type of the file system at path and the bytes free for anyone.
 	Statfs func(path string) (fsType int64, free uint64, err error)
+	// AsUser does a task in an account's home as that account (nil: a child process).
+	AsUser func(ctx context.Context, t keysTask) (keysAnswer, error)
+	// Chown gives a backup folder its owner (nil: fchown).
+	Chown func(f *os.File, uid, gid int) error
 	// Pause waits (nil: a timer).
 	Pause func(ctx context.Context, d time.Duration)
 	// GiB is the unit of a swap file's size (0: a GiB; a test makes small files).
@@ -109,6 +113,52 @@ var jobRuns = map[string]jobFunc{
 	hostjob.JobSwapRemove:  runSwapRemove,
 	hostjob.JobAutoUpdates: runAutoUpdates,
 	hostjob.JobUpdatesSet:  runUpdatesSet,
+	hostjob.JobKeyAdd:      runKeyAdd,
+	hostjob.JobKeyRemove:   runKeyRemove,
+	hostjob.JobTerminalSet: runTerminalSet,
+	hostjob.JobFolderAdd:   runFolderAllow,
+	hostjob.JobFolderDrop:  runFolderRemove,
+}
+
+// rootReads is what each read of the job socket does; a test holds it to hostjob's table.
+var rootReads = map[string]func(context.Context, *hostJobEnv) (any, string){
+	hostjob.RootReadKeys: sshKeys,
+}
+
+// checkRootRequest decides about a request of the job socket: a job, or a read.
+func checkRootRequest(r hostjob.Request) (hostjob.Job, map[string]string, error) {
+	if slices.Contains(hostjob.RootReads(), r.Job) {
+		return hostjob.CheckRootRead(r)
+	}
+	return hostjob.CheckJob(r)
+}
+
+// answerRootRead answers a read: nothing is recorded, nothing changes and nothing of what it
+// found is written to the journal.
+func (h *hostJobEnv) answerRootRead(ctx context.Context, job hostjob.Job, answer *hostjob.Answer) int {
+	e := h.Install
+	ctx, cancel := context.WithTimeout(ctx, job.Timeout)
+	defer cancel()
+	read := rootReads[job.Name]
+	if read == nil {
+		answer.Result(hostjob.Result{State: hostjob.StateRefused, Reason: hostjob.ReasonUnknownJob})
+		return 1
+	}
+	data, reason := read(ctx, h)
+	var b []byte
+	if reason == "" {
+		var err error
+		if b, err = json.Marshal(data); err != nil {
+			reason = hostjob.ReasonCommand
+		}
+	}
+	if reason != "" {
+		e.say("host-job: %s failed (%s)", job.Name, reason)
+		answer.Result(hostjob.Result{State: hostjob.StateFailed, Reason: reason})
+		return 1
+	}
+	answer.Result(hostjob.Result{State: hostjob.StateSucceeded, Data: b})
+	return 0
 }
 
 func valuesText(v map[string]string) string {
@@ -132,7 +182,7 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 	if !ok {
 		return 1
 	}
-	req, job, values, ok := h.request(conn, hostjob.CheckJob)
+	req, job, values, ok := h.request(conn, checkRootRequest)
 	if !ok {
 		return 1
 	}
@@ -141,6 +191,12 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 		e.say("host-job: %s request %s refused (%s) %v", job.Name, req.ID, reason, err)
 		answer.Result(hostjob.Result{State: hostjob.StateRefused, Reason: reason})
 		return 1
+	}
+	if slices.Contains(hostjob.RootReads(), job.Name) {
+		if e.hostJobsMarker() {
+			return refuse(hostjob.ReasonConsoleOff, nil)
+		}
+		return h.answerRootRead(context.WithoutCancel(ctx), job, answer)
 	}
 	run := jobRuns[job.Name]
 	if run == nil {
@@ -191,7 +247,8 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 		e.say("host-job: the units could not be written again: %v", err)
 	}
 
-	e.say("host-job: %s %s request %s: started", job.Name, valuesText(values), req.ID)
+	// A key to add is named by its fingerprint: its text and name stay out of the journal.
+	e.say("host-job: %s %s request %s: started", job.Name, valuesText(hostjob.Recorded(job.Name, values)), req.ID)
 	answer.Step(hostjob.StepChecking)
 	var out hostjob.Output
 	jctx, cancel := context.WithTimeout(ctx, job.Timeout)

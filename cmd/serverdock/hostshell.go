@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
 
 // The shell on the server (plan 0047, track B). It exists only after root has turned it on
@@ -102,14 +103,7 @@ func yesNo(b bool) string {
 }
 
 // validAccountName is a name as useradd makes it; it goes into root's file and sudo's argv.
-func validAccountName(s string) bool {
-	if s == "" || len(s) > 32 || s[0] == '-' || s[0] == '.' {
-		return false
-	}
-	return !strings.ContainsFunc(s, func(r rune) bool {
-		return !(r == '_' || r == '-' || r == '.' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
-	})
-}
+func validAccountName(s string) bool { return hostjob.ValidAccount(s) }
 
 var errShellOff = errors.New("the shell on the server is off")
 

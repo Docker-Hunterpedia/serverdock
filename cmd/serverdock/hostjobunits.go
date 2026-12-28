@@ -490,6 +490,9 @@ func (e *installEnv) removeHostJobs(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := e.removeFolders(ctx); err != nil {
+		return err
+	}
 	for _, m := range []string{checks.HostJobsOffMarker, checks.HostShellOffMarker} {
 		if err := removeIfExists(e.p(m)); err != nil {
 			return err
@@ -528,7 +531,7 @@ func (e *installEnv) hostJobsLeft() bool {
 			return true
 		}
 	}
-	return ours || e.swapLeft() || e.autoLeft() || e.journalUserOurs()
+	return ours || e.swapLeft() || e.autoLeft() || e.foldersLeft() || e.journalUserOurs()
 }
 
 // ---- serverdock host-jobs enable | disable ----

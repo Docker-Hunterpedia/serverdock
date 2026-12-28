@@ -78,6 +78,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return hostJobsMain(args[1:], stdout, stderr)
 	case "host-job", "host-read":
 		return hostHelperMain(args[0], args[1:], stderr)
+	case hostKeysChildArg:
+		return hostKeysChildMain(os.Stdin, stdout)
 	case "host-shell", "host-shell-session":
 		return hostShellMain(args, stdout, stderr)
 	case "verify-manifest":

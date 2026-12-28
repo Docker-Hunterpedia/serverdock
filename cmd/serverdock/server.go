@@ -131,6 +131,9 @@ type serverConfig struct {
 	// BackupRoots are the --backup-root directories: the only places, besides the default
 	// one, a local backup target may be.
 	BackupRoots []string
+	// AllowedFolders are root's list of the backup folders allowed in the dashboard (plan
+	// 0049 D10): backup roots that never stop a start.
+	AllowedFolders []string
 	// ProjectPool is --project-pool: where a project's network range (a /25) is chosen
 	// for projects that have none yet. Empty means the first free /25 of 10.250.0.0/16.
 	ProjectPool string
@@ -797,6 +800,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	tr := newTracks()               // plan 0042; wired below, before the scheduler runs
 	// The S3 dialer of the backups (plan 0008): the outbound-URL rule on every dial.
 	s3Dial := s3Dialer(st, docker)
+	if cfg.AllowedFolders, err = checks.ReadHostFolders(checks.OSFS{}, 0); err != nil {
+		log.Warn("the backup folders allowed in the dashboard are left out", "err", err.Error())
+	}
 	dirs, err := backupDirs(cfg, docker, binds)
 	if err != nil {
 		return err
@@ -1239,7 +1245,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	hostJobs = &hostjob.Deps{FS: checks.OSFS{}, GID: uint32(os.Getegid()), Queue: sched, Jobs: jobStore, Paused: sched.Paused,
 		SelfUpdating: maint.selfUpdating, BootID: sched.BootID, Alive: hostupdate.RunnerAlive(checks.HostJobAlivePath),
 		EnableUpdates: hostUpd.EnableServerButtons, Act: inv, Log: log, Hide: journalHider(st.R, secrets, cfg.Data),
-		DiskFree: func() (uint64, error) { _, free, err := statfs(cfg.Data); return free, err }}
+		DiskFree: func() (uint64, error) { _, free, err := statfs(cfg.Data); return free, err },
+		Codes:    authStore, Alert: alertEngine.ServerAccess, FolderInUse: folderInUse(st), FolderProblem: folderProblem(dirs)}
+	wireHostAccess(hostJobs)
 	hostUpd.EnableOutcome = hostJobs.EnableOutcome
 	hostjob.Register(reg, hostJobs)
 	if n := hostJobs.SettleInterrupted(ctx, jobStore, sched.BootID()); n > 0 {

@@ -183,7 +183,9 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 	var p uninstallPlan
 	p.Unit = st.UnitKind == "file" && st.UnitOurs
 	k, _, _ := lstatKind(e.p(instDropIns))
-	p.DropIns = k != ""
+	// Ours (the backup folders') is removed; only somebody else's is named as left.
+	_, ours := e.foldersDropInOurs()
+	p.DropIns = k != "" && !(ours && len(e.listNames(instDropIns)) == 1)
 	if st.DataKind == "dir" {
 		if st.BinKind == "dir" {
 			for _, n := range e.listNames(instData + "/bin") {

@@ -37,6 +37,36 @@ var hostReads = map[string]readFunc{
 	hostjob.ReadServices: readServices,
 	hostjob.ReadJournal:  readJournal,
 	hostjob.ReadSettings: readSettings,
+	hostjob.ReadKeyUses:  readKeyUses,
+}
+
+// maxKeyUses bounds the keys whose last sign-in is reported.
+const maxKeyUses = 1000
+
+// readKeyUses is D8's "last used": the newest sign-in of each key that sshd accepted, from
+// its own lines only. _UID and _COMM are set by journald: another account cannot write them.
+func readKeyUses(ctx context.Context, h *hostJobEnv, _ map[string]string) (any, string) {
+	out := hostjob.KeyUses{Uses: map[string]int64{}}
+	exit, err := h.Prog.RunProg(ctx, []string{"journalctl", "--no-pager", "--quiet", "--output=json", "--output-fields=MESSAGE",
+		"--reverse", "--lines=" + strconv.Itoa(hostjob.MaxLogRead), "_UID=0", "_COMM=sshd", "_COMM=sshd-session"}, readProgEnv,
+		func(raw, cutSum string) {
+			l, _, ok := hostjob.ParseJournalLine([]byte(raw))
+			if !ok || cutSum != "" {
+				return
+			}
+			fp := hostjob.SignInKey(l.Text)
+			if fp == "" || out.Uses[fp] != 0 || len(out.Uses) == maxKeyUses {
+				return
+			}
+			if t, err := time.Parse(time.RFC3339Nano, l.Time); err == nil {
+				out.Uses[fp] = t.Unix()
+			}
+		})
+	// Out of time is not an error: what was found holds, the rest is "not known".
+	if ctx.Err() == nil && (err != nil || exit != 0) {
+		return nil, hostjob.ReasonCommand
+	}
+	return out, ""
 }
 
 // The descriptions of well-known services are ours.

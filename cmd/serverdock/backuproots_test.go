@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
 func TestBackupAndBindRootsDoNotNest(t *testing.T) {
@@ -196,5 +198,80 @@ func TestAnUnusableBackupRootNeedsAttention(t *testing.T) {
 	}
 	if got := backupRootAttention(nil); len(got) != 0 {
 		t.Fatal(got)
+	}
+}
+
+// A folder allowed in the dashboard never stops a start (plan 0049 D10): one that cannot be
+// used is left out with its reason.
+func TestAllowedFoldersNeverStopTheStart(t *testing.T) {
+	// A backup root may not be in /tmp: its own directory below the home, as above.
+	above := "/srv"
+	if os.Geteuid() != 0 {
+		var err error
+		if above, err = os.UserHomeDir(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base, err := os.MkdirTemp(above, "sd-folders-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	if base, err = filepath.EvalSymlinks(base); err != nil {
+		t.Fatal(err)
+	}
+	sock, _ := startFakeEngine(t, `[]`)
+	docker := dockerapi.New(sock)
+	defer docker.Close()
+	good, more := filepath.Join(base, "good"), filepath.Join(base, "more")
+	bound, gone := filepath.Join(base, "bound"), filepath.Join(base, "gone")
+	for _, d := range []string{good, more, bound, filepath.Join(good, "in")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binds, err := policy.NewBindRules(bindConfigFor([]string{bound}, t.TempDir(), sock, "", "", docker))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := serverConfig{Data: t.TempDir(), DockerSocket: sock, AllowedFolders: []string{gone, good, bound, more}}
+	d, err := backupDirs(cfg, docker, binds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	why := folderProblem(d)
+	if !slices.Equal(d.Roots(), []string{good, more}) || why(good) != "" || why(gone) == "" || !strings.Contains(why(bound), "used otherwise") {
+		t.Errorf("%v %+v", d.Roots(), d.Unusable)
+	}
+	if why(filepath.Join(base, "new")) == "" {
+		t.Error("a folder allowed after the start is said to be used")
+	}
+	// One that a --backup-root holds is used through it, and one that holds a --backup-root is left out.
+	cfg.BackupRoots, cfg.AllowedFolders = []string{good}, []string{filepath.Join(good, "in"), base}
+	if d, err = backupDirs(cfg, docker, binds); err != nil || !slices.Equal(d.Roots(), []string{good}) || len(d.Unusable) != 1 {
+		t.Errorf("%v %+v %v", d.Roots(), d.Unusable, err)
+	}
+}
+
+// A folder with a backup target in it or below it is in use; a removed target's is not.
+func TestFolderInUse(t *testing.T) {
+	st := storetest.Open(t)
+	for i, row := range []struct{ kind, settings, removed string }{
+		{"local", `{"dir":"/srv/a/copies"}`, ""},
+		{"local", `{"dir":"/mnt/disk"}`, ""},
+		{"local", `{"dir":"/srv/gone"}`, "2026-01-01T00:00:00Z"},
+		{"s3", `{"dir":"/srv/s3"}`, ""},
+		{"local", `{}`, ""},
+	} {
+		if _, err := st.W.Exec(`INSERT INTO backup_targets (name, kind, settings_json, marker, place_since, removed_at, created_at, updated_at)
+			VALUES (?, ?, ?, 'm', 't', NULLIF(?, ''), 't', 't')`, fmt.Sprint("t", i), row.kind, row.settings, row.removed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	use := folderInUse(st)
+	for folder, want := range map[string]bool{"/srv/a": true, "/mnt/disk": true, "/mnt/dis": false, "/srv/gone": false, "/srv/s3": false, "/srv/a/copies/deeper": false} {
+		if got, err := use(context.Background(), folder); err != nil || got != want {
+			t.Errorf("%s: %v %v", folder, got, err)
+		}
 	}
 }

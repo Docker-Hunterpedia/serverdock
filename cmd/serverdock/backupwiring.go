@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -28,7 +30,7 @@ import (
 // and one that contains a bind root or lies in one (a container could then reach the copies).
 func backupDirs(cfg serverConfig, docker *dockerapi.Client, binds *policy.BindRules) (targets.Dirs, error) {
 	d := targets.Dirs{Data: cfg.Data}
-	if len(cfg.BackupRoots) == 0 {
+	if len(cfg.BackupRoots) == 0 && len(cfg.AllowedFolders) == 0 {
 		return d, nil
 	}
 	judge := func(roots ...string) (*policy.BindRules, error) {
@@ -69,7 +71,83 @@ func backupDirs(cfg serverConfig, docker *dockerapi.Client, binds *policy.BindRu
 			}
 		}
 	}
+	// The folders allowed in the dashboard (plan 0049 D10) join them. None of them ever
+	// refuses the start: one that fails a check is left out, with the reason.
+	for _, f := range cfg.AllowedFolders {
+		if slices.ContainsFunc(all, func(a string) bool { return inside(f, a) }) {
+			continue // a --backup-root holds it already
+		}
+		reason := ""
+		for _, other := range append(slices.Clone(all), binds.AllRoots()...) {
+			if inside(f, other) || inside(other, f) {
+				reason = "it holds or lies in " + other + ", which is used otherwise"
+				break
+			}
+		}
+		if reason == "" {
+			if _, err := judge(f); err != nil {
+				reason = err.Error()
+				if inner := errors.Unwrap(err); inner != nil {
+					reason = inner.Error()
+				}
+			}
+		}
+		if reason != "" {
+			d.Unusable = append(d.Unusable, targets.UnusableRoot{Root: f, Reason: reason})
+			continue
+		}
+		good, all = append(good, f), append(all, f)
+		rules, err := judge(good...)
+		if err != nil { // it was judged alone a moment ago
+			good = good[:len(good)-1]
+			d.Unusable = append(d.Unusable, targets.UnusableRoot{Root: f, Reason: err.Error()})
+			continue
+		}
+		d.Rules = rules
+	}
 	return d, nil
+}
+
+// folderProblem is why an allowed folder is not used since the start, or "".
+func folderProblem(d targets.Dirs) func(string) string {
+	return func(folder string) string {
+		for _, u := range d.Unusable {
+			if u.Root == folder {
+				return agent.CleanText(u.Reason, 400)
+			}
+		}
+		if slices.ContainsFunc(d.Roots(), func(r string) bool { return inside(folder, r) }) {
+			return ""
+		}
+		return "ServerDock was not restarted since the folder was allowed."
+	}
+}
+
+// folderInUse says a backup target that is not removed is in the folder or below it.
+func folderInUse(st *store.Store) func(context.Context, string) (bool, error) {
+	return func(ctx context.Context, folder string) (bool, error) {
+		rows, err := st.R.QueryContext(ctx, `SELECT settings_json FROM backup_targets WHERE kind = 'local' AND removed_at IS NULL`)
+		if err != nil {
+			return false, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var raw string
+			var set struct {
+				Dir string `json:"dir"`
+			}
+			if err := rows.Scan(&raw); err != nil {
+				return false, err
+			}
+			if err := json.Unmarshal([]byte(raw), &set); err != nil {
+				return false, err
+			}
+			if set.Dir != "" && inside(set.Dir, folder) {
+				return true, nil
+			}
+		}
+		return false, rows.Err()
+	}
 }
 
 // backupRootAttention is the Overview's line for the backup roots that are left out: one for
