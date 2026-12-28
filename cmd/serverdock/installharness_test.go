@@ -160,6 +160,9 @@ func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte
 	}
 	switch name {
 	case "useradd":
+		if args[len(args)-1] == checks.JournalUser {
+			return nil, h.addJournalUser(args)
+		}
 		home := ""
 		for i, a := range args {
 			if a == "--home-dir" && i+1 < len(args) {
@@ -169,6 +172,10 @@ func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte
 		h.users[serviceUser] = userInfo{UID: os.Getuid(), GID: os.Getgid(), Home: home}
 		return nil, nil
 	case "systemctl":
+		// The server buttons' sockets are not the service.
+		if strings.HasSuffix(args[len(args)-1], ".socket") {
+			return nil, nil
+		}
 		switch args[0] {
 		case "show":
 			return h.show(args), nil
@@ -237,6 +244,29 @@ func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte
 		return nil, nil
 	}
 	return nil, fmt.Errorf("unexpected program %s", name)
+}
+
+// addJournalUser is useradd for the read helper's user; h.mu is held.
+func (h *fakeHost) addJournalUser(args []string) error {
+	val := func(flag string) string {
+		for i, a := range args {
+			if a == flag && i+1 < len(args) {
+				return args[i+1]
+			}
+		}
+		return ""
+	}
+	h.users[checks.JournalUser] = userInfo{UID: os.Getuid() + 1, GID: 190, Home: val("--home-dir")}
+	if err := os.MkdirAll(h.p("/etc"), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(h.p("/etc/passwd"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = fmt.Fprintf(f, "%s:x:989:190:%s:%s:%s\n", checks.JournalUser, val("--comment"), val("--home-dir"), val("--shell"))
+	return err
 }
 
 // exec is the fake wrapper: it only answers `version --json`, from the installed fake binary.
@@ -372,6 +402,7 @@ func (h *fakeHost) snapshot() string {
 		us = append(us, fmt.Sprintf("user %s %s", n, u.Home))
 	}
 	h.mu.Unlock()
+	sort.Strings(us)
 	return strings.Join(append(lines, us...), "\n")
 }
 

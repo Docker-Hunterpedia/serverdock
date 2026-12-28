@@ -59,6 +59,7 @@ type upgradeOpts struct {
 	DowngradeTo     string
 	AllowBelowFloor bool
 	NoHostUpdates   bool
+	NoHostJobs      bool
 	BaseURL         string
 	Yes             bool
 }
@@ -72,6 +73,7 @@ func upgradeMain(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.DowngradeTo, "downgrade-to", "", "consent to install this older version over a newer one")
 	fs.BoolVar(&o.AllowBelowFloor, "allow-below-floor", false, "accept a version below the security floor (recorded)")
 	fs.BoolVar(&o.NoHostUpdates, "no-host-updates", false, "do not set up server (Linux) updates from the panel, and turn them off if they are on")
+	fs.BoolVar(&o.NoHostJobs, "no-host-jobs", false, "do not set up the server buttons of the panel, and turn them off if they are on")
 	fs.StringVar(&o.BaseURL, "base-url", "", "the releases URL to download from (https; http only for localhost); default: GitHub")
 	fs.BoolVar(&o.Yes, "yes", false, "answer the questions of an update with yes (the jobs and DATA-copy questions)")
 	if err := fs.Parse(args); err != nil {
@@ -459,6 +461,9 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 	}
 	if o.NoHostUpdates {
 		args = append(args, "--no-host-updates")
+	}
+	if o.NoHostJobs {
+		args = append(args, "--no-host-jobs")
 	}
 	e.logf("run new install")
 	e.say("The program matches the manifest. Handing over to it: it verifies the release again and does the install.")

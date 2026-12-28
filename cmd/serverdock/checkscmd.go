@@ -113,6 +113,7 @@ func installMain(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&io_.DowngradeTo, "downgrade-to", "", "consent to install this older version over a newer one")
 	fs.BoolVar(&io_.AllowBelowFloor, "allow-below-floor", false, "accept a version below the security floor (recorded)")
 	fs.BoolVar(&io_.NoHostUpdates, "no-host-updates", false, "do not set up server (Linux) updates from the panel, and turn them off if they are on")
+	fs.BoolVar(&io_.NoHostJobs, "no-host-jobs", false, "do not set up the server buttons of the panel, and turn them off if they are on")
 	fs.Var(&skip, "skip-check", "skip a check that refuses (repeatable; recorded). One of: "+strings.Join(checks.SkippableNames(), ", "))
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

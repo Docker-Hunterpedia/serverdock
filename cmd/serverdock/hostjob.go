@@ -1,0 +1,286 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+)
+
+// `serverdock host-job` and `serverdock host-read` (plan 0049 D1 to D3, ADR 0054): one
+// process for each connection, started by systemd as root. Both check the caller before a
+// byte is read. host-job does one job of a compiled-in list and records it; host-read gives
+// up root to the user serverdock-journal before it reads the request.
+
+// hostJobEnv is everything the two helpers touch. A test fakes it.
+type hostJobEnv struct {
+	// Install gives the root prefix, the users, the lock and systemd.
+	Install *installEnv
+	Prog    hostProgRunner
+	PeerUID func() (int, error)
+	// Drop gives up root for good (host-read).
+	Drop func(uid, gid int) error
+	Geteuid,
+	Getegid func() int
+	// Hook is called after each step of a job; an error ends the process there (a test's kill).
+	Hook func(step string) error
+}
+
+func (h *hostJobEnv) hook(step string) error {
+	if h.Hook == nil {
+		return nil
+	}
+	return h.Hook(step)
+}
+
+// bootID is this boot's id, "" when it cannot be read.
+func (h *hostJobEnv) bootID() string {
+	b, err := readCapped(h.Install.p("/proc/sys/kernel/random/boot_id"), 64)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// caller is the peer check: only the user serverdock, never root. Nothing is read and not a
+// byte goes back to anyone else.
+func (h *hostJobEnv) caller() (userInfo, bool) {
+	svc, ok, err := h.Install.LookupUser(serviceUser)
+	peer, perr := h.PeerUID()
+	if err != nil || !ok || perr != nil || peer != svc.UID || svc.UID == 0 {
+		h.Install.say("refused a caller that is not the user %s (uid %d)", serviceUser, peer)
+		return svc, false
+	}
+	return svc, true
+}
+
+// request reads and decodes one request. A refusal is answered, after the request was read.
+func (h *hostJobEnv) request(conn net.Conn, check func(hostjob.Request) (hostjob.Job, map[string]string, error)) (hostjob.Request, hostjob.Job, map[string]string, bool) {
+	b, err := hostjob.ReadRequest(conn)
+	var (
+		req    hostjob.Request
+		job    hostjob.Job
+		values map[string]string
+	)
+	if err == nil {
+		req, err = hostjob.DecodeRequest(b)
+	}
+	if err == nil {
+		job, values, err = check(req)
+	}
+	if err != nil {
+		reason := hostjob.ReasonBadRequest
+		if r := (*hostjob.Refusal)(nil); errors.As(err, &r) {
+			reason = r.Reason
+		}
+		h.Install.say("refused a request (%s)", reason)
+		hostjob.NewAnswer(conn).Result(hostjob.Result{State: hostjob.StateRefused, Reason: reason})
+		return req, job, values, false
+	}
+	return req, job, values, true
+}
+
+// jobFunc does one job: it reports its steps and returns a reason when it failed.
+type jobFunc func(ctx context.Context, h *hostJobEnv, values map[string]string, step func(string), out *hostjob.Output) string
+
+// jobRuns is what each job of hostjob's table does; a test holds the two together.
+var jobRuns = map[string]jobFunc{hostjob.JobUnitRestart: runUnitRestart}
+
+func runUnitRestart(ctx context.Context, h *hostJobEnv, v map[string]string, step func(string), out *hostjob.Output) string {
+	step(hostjob.StepRestarting)
+	exit, err := h.Prog.RunProg(ctx, []string{"systemctl", "restart", "--", v["unit"]}, hostProgEnv, func(raw, _ string) { out.Add(raw) })
+	switch {
+	case ctx.Err() != nil:
+		return hostjob.ReasonStopped
+	case err != nil || exit != 0:
+		return hostjob.ReasonCommand
+	}
+	return ""
+}
+
+func valuesText(v map[string]string) string {
+	var s []string
+	for k, x := range v {
+		s = append(s, k+"="+x)
+	}
+	return strings.Join(s, " ")
+}
+
+// runHostJob serves one connection of the job socket and returns the exit status. It goes on
+// when the caller goes away: restarting ServerDock ends the caller.
+func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
+	defer conn.Close()
+	e := h.Install
+	if e.EUID != e.RootUID {
+		e.say("host-job: it must be started by systemd as root")
+		return 1
+	}
+	svc, ok := h.caller()
+	if !ok {
+		return 1
+	}
+	req, job, values, ok := h.request(conn, hostjob.CheckJob)
+	if !ok {
+		return 1
+	}
+	answer := hostjob.NewAnswer(conn)
+	refuse := func(reason string, err error) int {
+		e.say("host-job: %s request %s refused (%s) %v", job.Name, req.ID, reason, err)
+		answer.Result(hostjob.Result{State: hostjob.StateRefused, Reason: reason})
+		return 1
+	}
+	run := jobRuns[job.Name]
+	if run == nil {
+		return refuse(hostjob.ReasonUnknownJob, nil)
+	}
+	unlock, ref := e.acquireLock()
+	if ref != nil {
+		return refuse(hostjob.ReasonBusy, nil)
+	}
+	defer unlock()
+	dropAlive, err := holdAlive(e.p(checks.HostJobAlivePath), e.RootUID, svc.GID)
+	if err != nil {
+		return refuse(hostjob.ReasonBusy, err)
+	}
+	defer dropAlive()
+	if h.hook("locked") != nil {
+		return 1
+	}
+	ctx = context.WithoutCancel(ctx)
+
+	// The record first: "running" is on disk before anything changes.
+	rec := hostjob.Writer{Dir: e.p(checks.HostJobsDir), UID: e.RootUID, GID: svc.GID}
+	boot := h.bootID()
+	if boot == "" {
+		return refuse(hostjob.ReasonUnsupported, errors.New("no boot id"))
+	}
+	if rec.Has(req.ID) {
+		return refuse(hostjob.ReasonBadRequest, errors.New("that request id was used"))
+	}
+	err = rec.Begin(hostjob.Entry{ID: req.ID, Job: job.Name, BootID: boot, StartedAt: e.now().UTC()})
+	if err != nil && !job.WithoutRecord {
+		return refuse(hostjob.ReasonNoRecord, err)
+	}
+	if h.hook("recorded") != nil {
+		return 1
+	}
+	// Every program that could run here keeps our units as this version writes them.
+	if err := e.refreshHostJobUnits(ctx); err != nil {
+		e.say("host-job: the units could not be written again: %v", err)
+	}
+
+	e.say("host-job: %s %s request %s: started", job.Name, valuesText(values), req.ID)
+	answer.Step(hostjob.StepChecking)
+	var out hostjob.Output
+	jctx, cancel := context.WithTimeout(ctx, job.Timeout)
+	defer cancel()
+	reason := run(jctx, h, values, answer.Step, &out)
+	if h.hook("ran") != nil {
+		return 1
+	}
+	state := hostjob.StateSucceeded
+	if reason != "" {
+		state = hostjob.StateFailed
+	}
+	if err := rec.End(req.ID, state, reason, e.now().UTC()); err != nil {
+		e.say("host-job: %s request %s: the end could not be recorded: %v", job.Name, req.ID, err)
+	}
+	if h.hook("ended") != nil {
+		return 1
+	}
+	e.say("host-job: %s request %s: %s %s", job.Name, req.ID, state, reason)
+	answer.Result(hostjob.Result{State: state, Reason: reason, Output: out.Lines})
+	return 0
+}
+
+// journalIDs are the user and the only group the read helper becomes.
+func (h *hostJobEnv) journalIDs() (uid, gid int, err error) {
+	u, ok, err := h.Install.LookupUser(checks.JournalUser)
+	if err != nil || !ok {
+		return 0, 0, errors.New("the user " + checks.JournalUser + " does not exist")
+	}
+	groups, err := h.Install.groups()
+	if err != nil {
+		return 0, 0, err
+	}
+	g, ok := groups[checks.JournalGroup]
+	svc, sok, serr := h.Install.LookupUser(serviceUser)
+	if !ok || g.gid == 0 || u.UID == 0 || serr != nil || !sok || u.UID == svc.UID {
+		return 0, 0, errors.New("the user " + checks.JournalUser + " or the group " + checks.JournalGroup + " is not what the helper needs")
+	}
+	return u.UID, g.gid, nil
+}
+
+// runHostRead serves one connection of the read socket. Root is given up before the first
+// byte is read: the journal and the request are parsed by a user that can do nothing else.
+func runHostRead(h *hostJobEnv, conn net.Conn) int {
+	defer conn.Close()
+	e := h.Install
+	if e.EUID != e.RootUID {
+		e.say("host-read: it must be started by systemd as root")
+		return 1
+	}
+	if _, ok := h.caller(); !ok {
+		return 1
+	}
+	uid, gid, err := h.journalIDs()
+	if err == nil {
+		err = h.Drop(uid, gid)
+	}
+	if err == nil && (h.Geteuid() != uid || h.Getegid() != gid) {
+		err = errors.New("root was not given up")
+	}
+	if err != nil {
+		// Nothing is read as root: the caller gets no answer.
+		e.say("host-read: %v", err)
+		return 1
+	}
+	_, job, _, ok := h.request(conn, hostjob.CheckRead)
+	if !ok {
+		return 1
+	}
+	answer := hostjob.NewAnswer(conn)
+	switch job.Name {
+	case hostjob.ReadPing:
+		answer.Result(hostjob.Result{State: hostjob.StateSucceeded, Data: []byte(`{"uid":` + strconv.Itoa(h.Geteuid()) + `}`)})
+		return 0
+	}
+	answer.Result(hostjob.Result{State: hostjob.StateRefused, Reason: hostjob.ReasonUnknownJob})
+	return 1
+}
+
+// hostHelperMain serves "host-job" and "host-read"; only their units call them.
+func hostHelperMain(name string, args []string, stderr io.Writer) int {
+	say := func(s string) { _, _ = io.WriteString(stderr, "serverdock "+name+": "+s+"\n") }
+	if len(args) != 0 {
+		say("usage: serverdock " + name + " (only systemd runs it)")
+		return 2
+	}
+	nc, err := net.FileConn(os.NewFile(0, name+" socket"))
+	conn, ok := nc.(*net.UnixConn)
+	if err != nil || !ok {
+		say("standard input is not the socket; only systemd runs this")
+		return 2
+	}
+	env, err := realInstallEnv(stderr, installOpts{})
+	if err != nil {
+		say(err.Error())
+		return 1
+	}
+	h := &hostJobEnv{Install: env, Prog: execHostProg{}, PeerUID: func() (int, error) { return peerUID(conn) }, Drop: dropToUser,
+		Geteuid: os.Geteuid, Getegid: os.Getegid}
+	// The helper's own time limit; the unit's RuntimeMaxSec is the same or less.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+	defer cancel()
+	if name == "host-read" {
+		return runHostRead(h, conn)
+	}
+	return runHostJob(ctx, h, conn)
+}

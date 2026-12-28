@@ -111,9 +111,10 @@ func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) 
 
 // uninstallPlan is what exists now and will be removed.
 type uninstallPlan struct {
-	Unit      bool     // our unit file
-	HostUnits bool     // our server update units or the opt-out marker (plan 0030 D6)
-	HostShell bool     // the server shell's permission file or units (plan 0047 B)
+	Unit      bool // our unit file
+	HostUnits bool // our server update units or the opt-out marker (plan 0030 D6)
+	HostShell bool // the server shell's permission file or units (plan 0047 B)
+	HostJobs  bool
 	DropIns   bool     // left alone, only named
 	Bin       []string // names in DATA/bin to remove
 	Wrapper   bool
@@ -208,6 +209,7 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 		defer cancel()
 		p.HostShell = e.shellLeft(ctx)
 	}
+	p.HostJobs = e.hostJobsLeft()
 	p.Wrapper = e.ourWrapper()
 	p.AppArmor = e.ourAppArmorProfile()
 	ck, _, _ := lstatKind(e.p(instCLI))
@@ -245,6 +247,9 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	if p.HostShell {
 		e.say("  - the shell on the server: it is turned off, open shells end, and its two units are removed")
 	}
+	if p.HostJobs {
+		e.say("  - the server buttons (serverdock-host-read and serverdock-host-job): their sockets are stopped, the four unit files, the user %s and the \"turned off\" markers in %s are removed", checks.JournalUser, instEtc)
+	}
 	if len(p.Bin) > 0 && !p.Data {
 		e.say("  - the program and its signed manifests in %s/bin (%s)", instData, strings.Join(p.Bin, ", "))
 	}
@@ -278,6 +283,9 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	}
 	if k, _, _ := lstatKind(e.p(checks.HostUpdatesDir)); k != "" {
 		e.say("  - the server update status and output in %s (root's own files, outside what uninstall removes). Remove them with: sudo rm -rf -- %s", checks.HostUpdatesDir, shQuote(checks.HostUpdatesDir))
+	}
+	if k, _, _ := lstatKind(e.p(checks.HostJobsDir)); k != "" {
+		e.say("  - the record of the server's jobs in %s (root's own files, outside what uninstall removes). Remove them with: sudo rm -rf -- %s", checks.HostJobsDir, shQuote(checks.HostJobsDir))
 	}
 	if p.DropIns {
 		e.say("  - the drop-ins in %s (they are never touched)", instDropIns)
@@ -670,6 +678,9 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 			}
 			return removeIfExists(e.p(checks.HostUpdatesOffMarker))
 		}})
+	}
+	if p.HostJobs {
+		steps = append(steps, step{name: "host-jobs", fn: func() error { return e.removeHostJobs(ctx) }})
 	}
 	if p.AppArmor {
 		steps = append(steps, step{name: "apparmor", fn: func() error {

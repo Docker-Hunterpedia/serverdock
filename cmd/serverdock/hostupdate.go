@@ -75,6 +75,34 @@ type hostUpdateEnv struct {
 	StatusLockWait time.Duration
 	Armed          func() bool
 	Out            io.Writer
+	// The server buttons (plan 0049 D13), both called with the install lock held (nil:
+	// nothing). RefreshJobUnits keeps their units as this version writes them; EnableJobs
+	// turns them on when the panel asked.
+	RefreshJobUnits func(ctx context.Context)
+	EnableJobs      func(ctx context.Context)
+}
+
+// hostEnableRequest is the request file beside a check that asks for the server buttons.
+const hostEnableRequest = "enable-jobs"
+
+// hostJobs looks after the server buttons before anything of apt is asked, so a refused
+// check does not prevent it. Only a check takes the request, removed without being read, and
+// only a fresh one counts: an old file is not turned into units by a later plain check.
+func (e *hostUpdateEnv) hostJobs(ctx context.Context, kind string) {
+	ctx = context.WithoutCancel(ctx)
+	if e.RefreshJobUnits != nil {
+		e.RefreshJobUnits(ctx)
+	}
+	if kind != checks.UpdateCheck {
+		return
+	}
+	res, ctime, _ := consumeRequest(e.p(instData), hostEnableRequest, e.OwnerUID)
+	if age := e.now().Sub(ctime); res != reqFile || age > hostStaleAge || -age > hostStaleFuture {
+		return
+	}
+	if e.EnableJobs != nil {
+		e.EnableJobs(ctx)
+	}
 }
 
 func (e *hostUpdateEnv) p(abs string) string { return filepath.Join(e.Root, abs) }
@@ -301,6 +329,7 @@ func runHostUpdate(ctx context.Context, e *hostUpdateEnv, kind string) int {
 		return e.refuse(kind, checks.ReasonBusy, ctime)
 	}
 	defer dropAlive()
+	e.hostJobs(ctx, kind)
 
 	now := e.now().UTC()
 	h, err := e.load()
@@ -569,7 +598,24 @@ func realHostUpdateEnv(out io.Writer) (*hostUpdateEnv, error) {
 		return nil, errors.New("the service user " + serviceUser + " does not exist")
 	}
 	fsys := checks.OSFS{}
-	return &hostUpdateEnv{EUID: os.Geteuid(), OwnerUID: uint32(u.UID), UID: 0, GID: u.GID, FS: fsys, Prog: execHostProg{}, Out: out}, nil
+	e := &hostUpdateEnv{EUID: os.Geteuid(), OwnerUID: uint32(u.UID), UID: 0, GID: u.GID, FS: fsys, Prog: execHostProg{}, Out: out}
+	install := func(f func(ie *installEnv)) {
+		ie, err := realInstallEnv(out, installOpts{})
+		if err != nil {
+			e.say("serverdock host-update: the server buttons were not looked at: %v", err)
+			return
+		}
+		f(ie)
+	}
+	e.RefreshJobUnits = func(ctx context.Context) {
+		install(func(ie *installEnv) {
+			if err := ie.refreshHostJobUnits(ctx); err != nil {
+				e.say("serverdock host-update: the units of the server buttons could not be written again: %v", err)
+			}
+		})
+	}
+	e.EnableJobs = func(ctx context.Context) { install(func(ie *installEnv) { ie.hostJobsFromPanel(ctx) }) }
+	return e, nil
 }
 
 // hostUpdateMain is `serverdock host-update run <kind>`; the units are its only caller.

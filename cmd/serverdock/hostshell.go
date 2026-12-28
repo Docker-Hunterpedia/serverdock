@@ -575,6 +575,10 @@ func runHostShellCmd(ctx context.Context, e *installEnv, action string, o hostSh
 	ctx = context.WithoutCancel(ctx)
 
 	if action == "disable" {
+		// The marker first: what the console turns off, only the console turns on (plan 0049 D13).
+		if err := e.writeMarker(checks.HostShellOffMarker, hostShellOffText); err != nil {
+			e.say("Note: the marker %s could not be written: %v", checks.HostShellOffMarker, err)
+		}
 		if err := e.hostShellOff(ctx); err != nil {
 			return fail("the shell on the server is NOT fully off: %v", err)
 		}
@@ -628,6 +632,9 @@ func runHostShellCmd(ctx context.Context, e *installEnv, action string, o hostSh
 			e.say("Note: the shell could not be turned off again: %v", err)
 		}
 		return fail(format, a...)
+	}
+	if err := removeIfExists(e.p(checks.HostShellOffMarker)); err != nil {
+		return fail("the marker %s could not be removed: %v. Nothing was changed.", checks.HostShellOffMarker, err)
 	}
 	for abs, text := range hostShellUnits() {
 		if err := e.writeSystemFile(abs, []byte(text), 0o644); err != nil {

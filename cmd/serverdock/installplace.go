@@ -489,7 +489,10 @@ func (e *installEnv) place(ctx, sig context.Context, st hostState, pl plan, o in
 			if err := e.refreshHostShellUnits(); err != nil {
 				return err
 			}
-			return e.placeHostUnits(u, o)
+			if err := e.placeHostUnits(u, o); err != nil {
+				return err
+			}
+			return e.placeHostJobUnits(ctx, o)
 		}},
 		{"apparmor", func() error { return e.ensureBuildKitProfile(ctx) }},
 		{"floor", func() error { return e.writeFloor(st, o, m) }},

@@ -276,6 +276,8 @@ func (e *installEnv) start(ctx, sig context.Context, pl plan, tgt target) int {
 	// Server updates from the panel (plan 0030 D6): the path units are turned on (or off, with the
 	// opt-out marker) here, after the daemon-reload above; the Place step only wrote files.
 	e.hostUnitsStart(ctx)
+	// The server buttons' sockets likewise (plan 0049 D13).
+	e.hostJobsStart(ctx)
 	if sig.Err() != nil {
 		e.say("%s", rerunNote)
 		return 1
