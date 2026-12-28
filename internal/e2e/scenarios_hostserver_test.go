@@ -3,6 +3,7 @@ package e2e
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,6 +26,7 @@ const (
 )
 
 func TestE2EHostServer(t *testing.T) {
+	parent := t
 	h := newHost(t)
 	h.fresh(relset.New)
 	h.useSocketClient()
@@ -131,18 +133,19 @@ systemctl daemon-reload && systemctl enable --now `+testUnit), "the test unit")
 		if strings.ContainsAny(all, "\x1b\u202e") || strings.Contains(all, "sd-e2e-pass") || d.Cursor == "" {
 			h.t.Errorf("not cleaned: %q (cursor %q)", all, d.Cursor)
 		}
+		// The search is the panel's: the helper takes no search text, only "a wide read".
 		values["search"] = "HOSTILE"
+		if a, _ := ask(readSocket, "journal", values, true); a.State == "succeeded" {
+			h.t.Error("the helper took a search text")
+		}
+		delete(values, "search")
+		values["wide"] = "yes"
 		read("journal", values, &d)
 		if len(d.Lines) == 0 {
-			h.t.Error("the search found nothing")
+			h.t.Error("the wide read found nothing")
 		}
-		values["search"] = "no such words"
-		read("journal", values, &d)
-		if len(d.Lines) != 0 {
-			h.t.Errorf("the search did not filter: %d lines", len(d.Lines))
-		}
+		delete(values, "wide")
 		// Following: only what came after.
-		delete(values, "search")
 		read("journal", values, &d)
 		seen := d.Cursor
 		h.must(h.rootSh("systemctl restart "+testUnit), "restarting the test unit")
@@ -195,14 +198,77 @@ systemctl daemon-reload && systemctl enable --now `+testUnit), "the test unit")
 		}
 	})
 
+	// A unit of the test's own, gone again at the end of its step.
+	unit := func(name, text string) {
+		h.t.Helper()
+		h.must(h.rootSh("printf '"+text+"' > "+unitDir+name+" && systemctl daemon-reload && systemctl enable --now "+name), "the unit "+name)
+	}
+	drop := func(names ...string) {
+		for _, n := range names {
+			h.rootSh("systemctl disable --now " + n + "; rm -f " + unitDir + n + "; systemctl daemon-reload; systemctl reset-failed " + n)
+		}
+	}
+	h.sub("started-and-stopped-again", func() {
+		const crash, once = "sd-e2e-crash.service", "sd-e2e-once.service"
+		defer drop(crash, once)
+		unit(crash, `[Service]\nExecStart=/bin/sh -c "sleep 1; exit 1"\nRestart=always\nRestartSec=10\n[Install]\nWantedBy=multi-user.target\n`)
+		unit(once, `[Service]\nType=oneshot\nExecStart=/bin/true\n[Install]\nWantedBy=multi-user.target\n`)
+		run("unit.restart", on(crash), "stopped_again")
+		run("unit.restart", on(once), "")
+	})
+	h.sub("a-unit-that-another-needs", func() {
+		// The name of a VPN, which is important and never stopped, for a unit of the test.
+		const base, mid, top = "sd-e2e-base.service", "sd-e2e-mid.service", "zerotier-one.service"
+		if h.rootSh("systemctl cat "+top).Code == 0 {
+			h.t.Log("NOT CHECKED: this machine has " + top)
+			return
+		}
+		defer drop(top, mid, base)
+		sleeper := `ExecStart=/bin/sleep 3600\n[Install]\nWantedBy=multi-user.target\n`
+		unit(base, `[Service]\n`+sleeper)
+		unit(mid, `[Unit]\nRequires=`+base+`\nAfter=`+base+`\n[Service]\n`+sleeper)
+		unit(top, `[Unit]\nRequires=`+mid+`\nAfter=`+mid+`\n[Service]\n`+sleeper)
+		if s := services()[base]; !s.Important || s.CanStop || !s.CanRestart {
+			h.t.Errorf("%s: %+v", base, s)
+		}
+		run("unit.restart", on(base), "needs_code")
+		run("unit.stop", map[string]string{"unit": base, "allow": "important"}, "protected")
+		run("unit.restart", map[string]string{"unit": base, "allow": "important"}, "")
+	})
+
+	h.sub("updates-from-the-dashboard", func() {
+		const marker = etcDir + "/host-updates.off"
+		enabled := func() bool {
+			return h.rootSh("systemctl is-enabled serverdock-host-update-check.path").Code == 0
+		}
+		set := func(state, reason string) { run("updates.set", map[string]string{"state": state}, reason) }
+		set("off", "")
+		if enabled() || !strings.HasPrefix(h.readRoot(marker), "# Turned off in the ServerDock dashboard.") {
+			h.t.Errorf("off: %v %q", enabled(), h.readRoot(marker))
+		}
+		set("on", "")
+		if !enabled() || h.exists(marker) {
+			h.t.Error("not on again")
+		}
+		h.expectCode(h.sd("host-updates", "disable"), 0, "disable at the console")
+		set("on", "updates_console_off")
+		set("off", "")
+		set("on", "updates_console_off")
+		if enabled() {
+			h.t.Error("on after the console turned it off")
+		}
+		h.expectCode(h.sd("host-updates", "enable"), 0, "enable at the console")
+	})
+
 	type settings struct {
 		TimeZone string `json:"time_zone"`
 		Swap     struct {
 			Active bool `json:"active"`
 		} `json:"swap"`
 		AutoUpdates struct {
-			On   bool `json:"on"`
-			Ours bool `json:"ours"`
+			On     bool     `json:"on"`
+			Ours   bool     `json:"ours"`
+			Masked []string `json:"masked_timers"`
 		} `json:"auto_updates"`
 	}
 	current := func() settings {
@@ -296,8 +362,16 @@ systemctl daemon-reload && systemctl enable --now `+testUnit), "the test unit")
 			autoOnValues["take_over"] = "yes"
 			a, out = ask(jobSocket, "autoupdates.set", autoOnValues, false)
 		}
+		// Some images turn apt's periodic work off in a file that is read after ours. The
+		// failure must name it; it is then moved aside and put back at the end.
+		if file, ok := strings.CutPrefix(a.Detail, "APT::Periodic::Enable in "); ok && a.Reason == "not_as_asked" {
+			h.t.Log("this image turns periodic work off in " + file + "; moving it aside")
+			h.must(h.rootSh("mv "+shq(file)+" /root/sd-e2e-apt-override"), "moving "+file+" aside")
+			parent.Cleanup(func() { h.rootSh("mv /root/sd-e2e-apt-override " + shq(file)) })
+			a, out = ask(jobSocket, "autoupdates.set", autoOnValues, false)
+		}
 		if a.State != "succeeded" {
-			h.t.Fatalf("on: %s %s\n%s", a.State, a.Reason, tail(out, 3000))
+			h.t.Fatalf("on: %s %s %s\n%s", a.State, a.Reason, a.Detail, tail(out, 3000))
 		}
 	}
 	h.sub("automatic-updates", func() {
@@ -321,6 +395,16 @@ systemctl daemon-reload && systemctl enable --now `+testUnit), "the test unit")
 				}
 			}
 		}
+		// A masked timer is refused before anything changes, and the page can know before.
+		const mask = "apt-daily-upgrade.timer"
+		if !h.exists(autoApt) && h.rootSh("systemctl is-enabled "+mask).Out != "masked\n" {
+			h.must(h.rootSh("systemctl mask "+mask), "masking the timer")
+			run("autoupdates.set", autoOnValues, "timer_masked")
+			if h.exists(autoApt) || h.exists(autoTimer) || !slices.Contains(current().AutoUpdates.Masked, mask) {
+				h.t.Errorf("masked: %+v", current().AutoUpdates)
+			}
+			h.must(h.rootSh("systemctl unmask "+mask), "unmasking the timer")
+		}
 		turnOn()
 		if s := current().AutoUpdates; !s.On || !s.Ours {
 			h.t.Errorf("after on: %+v", s)
@@ -329,6 +413,18 @@ systemctl daemon-reload && systemctl enable --now `+testUnit), "the test unit")
 			h.t.Errorf("the timer:\n%s", got)
 		}
 		unchanged("on")
+		// A file on the server that overrides: what was there before comes back as it was.
+		const override = "/etc/apt/apt.conf.d/99zz-sd-e2e"
+		apt, timer := h.readRoot(autoApt), h.readRoot(autoTimer)
+		h.must(h.rootSh(`printf 'Unattended-Upgrade::Origins-Pattern:: "origin=sd-e2e";\n' > `+override), "the override")
+		run("autoupdates.set", map[string]string{"state": "on", "day": "daily", "hour": "05", "reboot": "no", "take_over": "yes"}, "not_as_asked")
+		if h.readRoot(autoApt) != apt || h.readRoot(autoTimer) != timer {
+			h.t.Errorf("not put back:\n%s\n%s", h.readRoot(autoApt), h.readRoot(autoTimer))
+		}
+		if got := h.rootSh("systemctl is-enabled apt-daily-upgrade.timer; systemctl is-active apt-daily-upgrade.timer").Out; strings.Contains(got, "disabled") || strings.Contains(got, "inactive") {
+			h.t.Errorf("the timer: %s", got)
+		}
+		h.must(h.rootSh("rm -f "+override), "removing the override")
 		turnOn()
 		off := map[string]string{"state": "off", "take_over": autoOnValues["take_over"]}
 		run("autoupdates.set", off, "")

@@ -33,6 +33,7 @@ var jobUnits = []string{"serverdock-host-read.socket", "serverdock-host-job.sock
 
 // helperAnswer is the last line a helper sent; the zero value says there was none.
 type helperAnswer struct {
+	Detail string          `json:"detail"`
 	State  string          `json:"state"`
 	Reason string          `json:"reason"`
 	Output []string        `json:"output"`
