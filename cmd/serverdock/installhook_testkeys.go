@@ -52,6 +52,15 @@ func readKillAfter(path string) (string, bool) {
 	return step, step != ""
 }
 
+// repairBaseFile names another releases URL for the repair of the panel, for the end-to-end
+// job's local release server. It is read as killAfterFile is: root's alone, in this build only.
+var repairBaseFile = "/etc/serverdock-e2e/repair-base-url"
+
+func repairBaseURL() string {
+	u, _ := readKillAfter(repairBaseFile)
+	return u
+}
+
 // testNoSelfUpdate is stamped "1" (-X main.testNoSelfUpdate=1) into the releases of the install end-to-end job:
 // `serverdock upgrade` refuses to upgrade a program that can update itself (plan 0010), and those scenarios are
 // about the upgrade command. The self-update path has its own preflight on real release files.

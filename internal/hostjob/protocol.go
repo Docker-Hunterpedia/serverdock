@@ -119,6 +119,15 @@ const (
 	// ReasonRestartLeft: it did not come back, and taking the change back failed too.
 	ReasonRestartLeft = "restart_not_restored"
 
+	// Check and repair (D12). ReasonDownload: the release could not be fetched or checked,
+	// so nothing was changed. ReasonUnfinished: the installer started and did not finish.
+	// ReasonStillDiffers: it finished and something still differs.
+	ReasonDownload       = "release_unavailable"
+	ReasonUnfinished     = "repair_unfinished"
+	ReasonStillDiffers   = "repair_incomplete"
+	ReasonPackagesBroken = "packages_broken"
+	ReasonNoCompare      = "not_compared"
+
 	// DetailNoDocker goes with ReasonDockerRoot: there is no docker command on root's PATH.
 	DetailNoDocker = "docker-command-missing"
 )
@@ -132,7 +141,8 @@ var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, Reas
 	ReasonAccount, ReasonSSHUnknown, ReasonKeysElsewhere, ReasonPubkeyOff, ReasonKeyFile, ReasonKeyModes, ReasonKeyThere,
 	ReasonNoKey, ReasonKeyTwice, ReasonKeyFixed, ReasonLastKey, ReasonUnsureKey, ReasonShellConsole, ReasonNeedsRoot,
 	ReasonShellLeft, ReasonFolderPath, ReasonFolderTaken, ReasonFolderOwner, ReasonFolderFull, ReasonNoFolder,
-	ReasonDockerRoot, ReasonRestart, ReasonRestartLeft}
+	ReasonDockerRoot, ReasonRestart, ReasonRestartLeft,
+	ReasonDownload, ReasonUnfinished, ReasonStillDiffers, ReasonPackagesBroken, ReasonNoCompare}
 
 // Request is the one JSON object a caller sends.
 type Request struct {

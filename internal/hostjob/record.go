@@ -30,12 +30,14 @@ const (
 
 // Entry is one job in the record.
 type Entry struct {
-	ID         string    `json:"id"`
-	Job        string    `json:"job"`
-	BootID     string    `json:"boot_id"`
-	State      string    `json:"state"`
-	Reason     string    `json:"reason,omitempty"`
-	Detail     string    `json:"detail,omitempty"`
+	ID     string `json:"id"`
+	Job    string `json:"job"`
+	BootID string `json:"boot_id"`
+	State  string `json:"state"`
+	Reason string `json:"reason,omitempty"`
+	Detail string `json:"detail,omitempty"`
+	// Found are the parts a repair found different, written before it changes them.
+	Found      []string  `json:"found,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at,omitzero"`
 }
@@ -77,6 +79,9 @@ func (r *Record) valid() error {
 		}
 		if !ValidID(e.ID) || !slices.Contains(reasons, e.Reason) || e.Detail != "" && !ValidDetail(e.Detail) || e.StartedAt.IsZero() {
 			return errors.New("an entry is not complete")
+		}
+		if len(e.Found) > len(parts) || slices.ContainsFunc(e.Found, func(id string) bool { return !ValidPart(id) }) {
+			return errors.New("an entry names no part of the install")
 		}
 	}
 	return nil
@@ -237,6 +242,19 @@ func (w Writer) End(id, state, reason string, at time.Time, detail ...string) er
 			if len(detail) > 0 && ValidDetail(detail[0]) {
 				r.Jobs[i].Detail = detail[0]
 			}
+			return w.write(RecordFile, r)
+		}
+	}
+	return errors.New("the job is not in the record")
+}
+
+// Found records what a repair is about to put right, so that it is known also when the job
+// does not end.
+func (w Writer) Found(id string, found []string) error {
+	r := w.load()
+	for i := range r.Jobs {
+		if r.Jobs[i].ID == id {
+			r.Jobs[i].Found = found
 			return w.write(RecordFile, r)
 		}
 	}

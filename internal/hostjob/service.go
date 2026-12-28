@@ -87,6 +87,16 @@ func reasonText(job, reason string) string {
 		return "The server is busy: an install, an upgrade, a server update or another job is running."
 	case ReasonNoRecord:
 		return "The server could not write its record of the job, so it did nothing. Check that the disk is not full and that " + checks.HostJobsDir + " is a directory of root."
+	case ReasonDownload:
+		return "The signed release of the installed version could not be downloaded or checked, so nothing was changed. See `journalctl -u 'serverdock-host-job@*'`."
+	case ReasonUnfinished:
+		return "The repair did not finish. Some files may have been put back already. Repair again, or run `sudo serverdock upgrade --reinstall` on the server."
+	case ReasonStillDiffers:
+		return "The release was installed again and something still differs. On the server run `sudo serverdock doctor`."
+	case ReasonNoCompare:
+		return "ServerDock's files could not be compared with the signed release, so nothing was changed. On the server run `sudo serverdock upgrade --reinstall`."
+	case ReasonPackagesBroken:
+		return "The packages could not all be finished. On the server run `sudo apt-get -f install`."
 	case ReasonCommand:
 		return "The command failed on the server. See `journalctl -u 'serverdock-host-job@*'`."
 	case ReasonStopped:
@@ -95,7 +105,9 @@ func reasonText(job, reason string) string {
 			return "Reading the accounts and their keys took too long on the server, so nothing is shown. Try again."
 		case JobUnitStart, JobUnitStop, JobUnitRestart:
 			return "The job ran out of time. It may still be running on the server: check the service's state."
-		case JobAutoUpdates, JobDiskClean:
+		case JobRepair:
+			return "The job ran out of time. It may still be running on the server: check ServerDock again in a few minutes."
+		case JobAutoUpdates, JobDiskClean, JobPackages:
 			return "The job ran out of time. It may still be running on the server: check its state. If packages were being installed they may be half configured: run `sudo dpkg --configure -a` there."
 		}
 		return "The job ran out of time. It may still be running on the server: check its state."
@@ -112,6 +124,9 @@ func reasonText(job, reason string) string {
 	case ReasonNeedsCode:
 		return "This service needs a two-factor code, under whatever name it is asked for."
 	case ReasonPackages:
+		if job == JobPackages {
+			return "Packages are being installed right now, so nothing was done. Try again when that has finished."
+		}
 		return "Packages are being installed, so this service was left running. Try again when that has finished."
 	case ReasonSSHConfig:
 		return "The SSH configuration does not pass `sshd -t`, so SSH was not touched. Check it on the server."
@@ -201,6 +216,14 @@ func failureText(job, reason, detail string) string {
 	if reason == ReasonDockerRoot && detail == DetailNoDocker {
 		return "The `docker` command was not found on the server (root looks in /usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin and /bin), so the folder could not be judged. Nothing was changed."
 	}
+	if job == JobRepair && PartText(detail) != "" {
+		switch reason {
+		case ReasonForeignFile:
+			return "ServerDock did not write " + PartText(detail) + " (or it is a link), so nothing was repaired. Move it away on the server, then repair again."
+		case ReasonStillDiffers:
+			return "The release was installed again and " + PartText(detail) + " still differs. On the server run `sudo serverdock doctor`."
+		}
+	}
 	text := reasonText(job, reason)
 	if ValidDetail(detail) {
 		text += " What differs: " + detail + "."
@@ -239,6 +262,11 @@ type Deps struct {
 	// production paths).
 	Dir    string
 	Socket string
+	// Own are the checks the service makes itself: those that read its own data.
+	Own func(ctx context.Context) []checks.Result
+	// UpdatesDir is where root writes the state of server updates (the default is the
+	// production path).
+	UpdatesDir string
 	// ReadSocket is the read helper's socket (the default is the production path).
 	ReadSocket string
 	// Hide replaces ServerDock's known secrets in lines of the journal, keeping their number.
@@ -299,6 +327,13 @@ func (d *Deps) dir() string {
 		return d.Dir
 	}
 	return checks.HostJobsDir
+}
+
+func (d *Deps) updatesDir() string {
+	if d.UpdatesDir != "" {
+		return d.UpdatesDir
+	}
+	return checks.HostUpdatesDir
 }
 
 func (d *Deps) socket() string {
@@ -427,9 +462,12 @@ func (d *Deps) Refuse(ctx context.Context, job string, values map[string]string,
 			return TextFolderInUse
 		}
 		return d.cutOff(ctx, UnitServerDock, jobID)
-	case JobFolderAdd:
-		// Both restart ServerDock.
+	case JobFolderAdd, JobRepair:
+		// They restart ServerDock.
 		return d.cutOff(ctx, UnitServerDock, jobID)
+	case JobPackages:
+		// A package's own script may restart Docker.
+		return d.cutOff(ctx, "docker.service", jobID)
 	}
 	// Restarting Docker or ServerDock, or what they need, cuts off what runs, as restarting
 	// the server does.
@@ -729,6 +767,9 @@ type JobOut struct {
 	Outcome    string `json:"outcome" doc:"running, succeeded, failed, interrupted or unknown: what the server recorded"`
 	StartedAt  string `json:"started_at,omitempty" doc:"RFC 3339: when the server started it"`
 	FinishedAt string `json:"finished_at,omitempty" doc:"RFC 3339"`
+	// Repaired is what a repair found different. A repair that succeeded with none had
+	// nothing to repair.
+	Repaired []Part `json:"repaired,omitempty" doc:"for a repair: what was found different; succeeded with none: there was nothing to repair"`
 }
 
 // SetupOut is the outcome of turning the buttons on from the panel.
@@ -789,6 +830,9 @@ func (d *Deps) status(ctx context.Context) StatusOut {
 	}
 	j := &JobOut{ID: row.ID, Job: p.Job, Unit: p.Values["unit"], Values: Recorded(p.Job, p.Values), State: row.State, Error: row.Error}
 	state, e := d.lookup(p.RequestID)
+	if len(e.Found) > 0 {
+		j.Repaired = namedParts(e.Found)
+	}
 	j.Outcome, j.StartedAt, j.FinishedAt = state, iso(e.StartedAt), iso(e.FinishedAt)
 	// Before the job has asked, there is nothing to say yet: not "unknown".
 	if row.State == jobs.StateQueued && state == StateUnknown {

@@ -6,5 +6,9 @@ package main
 // nothing here.
 func installTestHook(*installEnv) {}
 
+// repairBaseURL is where a repair downloads from: "" is the release page, and a release
+// build knows no other.
+func repairBaseURL() string { return "" }
+
 // ownCapabilities is what this binary says it can do. A test build may leave one out.
 func ownCapabilities() []string { return append([]string(nil), capabilities...) }

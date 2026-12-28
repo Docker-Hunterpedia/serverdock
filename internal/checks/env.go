@@ -124,6 +124,9 @@ type Env struct {
 	Data        string   // DATA, "/var/lib/serverdock"
 	DockerGroup string   // --docker-group
 	Skip        []string // --skip-check
+	// Omit leaves whole checks out, by their ids: the dashboard's run by root leaves out those
+	// that read ServerDock's data, which the service makes itself (plan 0049 D4).
+	Omit []string
 
 	// The fields below are used by status, start, stop and bench only.
 	Status    func(dir string, since time.Time) (StatusDB, error) // a read-only look at the database

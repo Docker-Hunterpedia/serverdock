@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 
@@ -397,6 +398,8 @@ func Run(ctx context.Context, env Env) *Report {
 		steps = append(steps, step{[]string{IDUnit}, r.checkUnitOverrides})
 	}
 
+	omit := func(s step) bool { return slices.Contains(env.Omit, s.ids[0]) }
+	steps = slices.DeleteFunc(steps, omit)
 	for _, s := range steps {
 		allSkipped := true
 		for _, id := range s.ids {

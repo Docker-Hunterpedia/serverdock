@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
@@ -41,6 +42,13 @@ type hostJobEnv struct {
 	Pause func(ctx context.Context, d time.Duration)
 	// GiB is the unit of a swap file's size (0: a GiB; a test makes small files).
 	GiB uint64
+	// Doctor is `doctor` as root without the parts that read ServerDock's data (nil: the
+	// real host). BaseURL and HTTP stay empty: a repair downloads from the release page only.
+	Doctor func(ctx context.Context) *checks.Report
+	// releaseLock gives up the install lock of the job, for the installer a repair starts.
+	releaseLock func()
+	// note records what a repair found, before it changes it.
+	note func(found []string)
 	// Hook is called after each step of a job; an error ends the process there (a test's kill).
 	Hook func(step string) error
 }
@@ -118,11 +126,14 @@ var jobRuns = map[string]jobFunc{
 	hostjob.JobTerminalSet: runTerminalSet,
 	hostjob.JobFolderAdd:   runFolderAllow,
 	hostjob.JobFolderDrop:  runFolderRemove,
+	hostjob.JobRepair:      runRepair,
+	hostjob.JobPackages:    runRepairPackages,
 }
 
 // rootReads is what each read of the job socket does; a test holds it to hostjob's table.
 var rootReads = map[string]func(context.Context, *hostJobEnv) (any, string){
-	hostjob.RootReadKeys: sshKeys,
+	hostjob.RootReadKeys:  sshKeys,
+	hostjob.RootReadCheck: rootCheck,
 }
 
 // checkRootRequest decides about a request of the job socket: a job, or a read.
@@ -206,6 +217,8 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 	if ref != nil {
 		return refuse(hostjob.ReasonBusy, nil)
 	}
+	unlock = sync.OnceFunc(unlock)
+	h.releaseLock = unlock
 	defer unlock()
 	// Root reads the marker itself: a socket that could not be closed does nothing.
 	if e.hostJobsMarker() {
@@ -242,9 +255,17 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 	if h.hook("recorded") != nil {
 		return 1
 	}
-	// Every program that could run here keeps our units as this version writes them.
-	if err := e.refreshHostJobUnits(ctx); err != nil {
-		e.say("host-job: the units could not be written again: %v", err)
+	// Every program that could run here keeps our units as this version writes them. A repair
+	// does not: it says what differs first, and the installer writes them.
+	if job.Name != hostjob.JobRepair {
+		if err := e.refreshHostJobUnits(ctx); err != nil {
+			e.say("host-job: the units could not be written again: %v", err)
+		}
+	}
+	h.note = func(found []string) {
+		if err := rec.Found(req.ID, found); err != nil {
+			e.say("host-job: %s request %s: what was found could not be recorded: %v", job.Name, req.ID, err)
+		}
 	}
 
 	// A key to add is named by its fingerprint: its text and name stay out of the journal.

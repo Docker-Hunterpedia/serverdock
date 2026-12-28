@@ -26,6 +26,11 @@ const (
 	JobTerminalSet = "terminal.set"
 	JobFolderAdd   = "folder.allow"
 	JobFolderDrop  = "folder.remove"
+	JobRepair      = "repair.serverdock"
+	JobPackages    = "repair.packages"
+
+	// RootReadCheck is root's part of "Check everything": a read, though it takes a moment.
+	RootReadCheck = "check.run"
 
 	// RootReadKeys is a read that only root can answer: it is asked of the job socket, and
 	// is no job: nothing is recorded and nothing changes.
@@ -88,10 +93,14 @@ var jobTable = []Job{
 	{Name: JobTerminalSet, Timeout: 5 * time.Minute, values: terminalValues},
 	{Name: JobFolderAdd, Timeout: 10 * time.Minute, values: folderValues},
 	{Name: JobFolderDrop, Timeout: 10 * time.Minute, values: folderValues},
+	{Name: JobRepair, Timeout: 30 * time.Minute, values: noValues},
+	// Long: stopping dpkg half way is worse than waiting.
+	{Name: JobPackages, Timeout: 90 * time.Minute, values: noValues},
 }
 
 var rootReadTable = []Job{
 	{Name: RootReadKeys, Timeout: 8 * time.Second, values: noValues},
+	{Name: RootReadCheck, Timeout: 8 * time.Second, values: noValues},
 }
 
 var readTable = []Job{
