@@ -72,7 +72,8 @@ Root finds them itself. Nothing about a port of SSH or ServerDock comes from the
 
 | What is there | What happens | Why |
 |---|---|---|
-| ufw or firewalld active | Turning on is refused; the page names it and the command (ufw: also D9) | A packet must pass both, so "Open" would be untrue (0015 D12) |
+| ufw active | A plain turn-on is refused; the page offers "Turn ufw off and use this firewall" (D9) | A packet must pass both, so "Open" would be untrue (0015 D12) |
+| firewalld active | Turning on is refused; the page names it and the command | The same |
 | `nftables.service` enabled | Allowed, with a warning: a reload removes the table | Our boot unit runs after it (research 10, trap 2) |
 | Another input chain whose policy is drop | A warning: a port shown open may still be blocked | Root cannot judge other rules. `iptables-legacy` is not looked at; the guide says so |
 | A cloud provider's firewall | Not visible; the page and guide say so | |
@@ -205,7 +206,7 @@ New steps: `saving`, `applying`, `verifying`.
 - **Restore ServerDock elsewhere:** the firewall is not carried over; the page shows the server's real state.
 - **ShieldDock page:** its firewall check reads `settings.json` and says "ServerDock's firewall is on". `status.json` gets no new value, so older readers keep working.
 
-### D9 — Turn ufw off and use this firewall (decision pending; step S8, can be dropped alone)
+### D9 — Turn ufw off and use this firewall (approved by the maintainer 2026-12-29; step S8)
 
 - `firewall.set` takes `replace_ufw` and `ufw_seen`, a digest of the rules the person saw; root refuses when they have changed. ufw **stays on during the trial** and is disabled (`ufw disable`) only after Keep. Going back needs no ufw step, and a restart in the middle leaves ufw on.
 - The page reads `ufw show added`. Allowed to everybody, on no particular interface, and listening: ticked under "Keep open". A source rule for SSH fills the address list. Allowed ports with nothing listening are named as closing.
@@ -271,7 +272,7 @@ Each is one implementer session.
 | **S5** (M) | Actions, the connection handler, `firewall.sync` and its callers, ShieldDock check | Pin tests; Keep refused on an old connection; a port added with the firewall on answers from outside |
 | **S6** (M) | The page with the changes above; guide, website, Guide link, `docs/security.md`, ADR that amends 0019 (points 3 and 4), sizes | Screens match; keyboard, 390 px, dark mode; guide with pictures |
 | **S7** (S) | Real systems and browsers | The list below passes |
-| **S8** (M) | D9, only if the maintainer wants it | Its tests below |
+| **S8** (M) | D9: the ufw button | Its tests below |
 
 Review S1 to S2 together, S3 to S4 together, S5 to S6 together. S3 is the risky one.
 
@@ -295,4 +296,4 @@ Review S1 to S2 together, S3 to S4 together, S5 to S6 together. S3 is the risky 
 ## Questions for the maintainer
 
 1. **The screen loses "Local only" and gains buttons for other programs' ports.** Recommended: yes. The first cannot be true; without the second a mail or game server cannot run with the firewall on.
-2. **"Turn ufw off and use this firewall" (D9):** asked, answer pending.
+2. **"Turn ufw off and use this firewall" (D9):** approved on 2026-12-29. ufw stays on until Keep.
