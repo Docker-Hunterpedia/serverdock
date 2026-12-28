@@ -29,9 +29,32 @@
 				{ id: 'S8', title: 'Guide link', text: 'At the top of every new page.' },
 				{ id: 'S9', title: 'Failed deploy', text: 'Why it failed, the fix, and a question for your AI.', href: '/preview/failed-deploy' }
 			]
+		},
+		{
+			name: 'New project page',
+			screens: [
+				{ id: 'C1', title: 'Canvas', text: 'Services as cards you can move, with their connections and networks.', href: '/preview/project' },
+				{ id: 'C2', title: 'Grid', text: 'The same services as a list of cards, with search and filters.', href: '/preview/project/grid' },
+				{ id: 'C3', title: 'Service page', text: 'Sections, a filter for settings, and what can reach it.', href: '/preview/project/service?name=api' },
+				{ id: 'C4', title: 'Shared variables', text: 'Values that several services use.', href: '/preview/project/variables' },
+				{ id: 'C5', title: 'Previews', text: 'A copy for each pull request.', href: '/preview/project/previews' },
+				{ id: 'C6', title: 'Project settings', text: 'Environments, people and the delete zone.', href: '/preview/project/settings' },
+				{ id: 'N1', title: 'Networks', text: 'Who can reach whom, own networks and shared ones.', href: '/preview/project/networks', links: [['All on the server', '/preview/project/docker-networks']] }
+			]
+		},
+		{
+			name: 'Import from Dokploy or Coolify',
+			screens: [
+				{ id: 'I1', title: 'Start', text: 'Where from, and to this server or a new one.', href: '/preview/import' },
+				{ id: 'I2', title: 'Check', text: 'What was found, by name, and what can move.', href: '/preview/import/check' },
+				{ id: 'I3', title: 'Choose', text: 'What to move, and what needs your answer.', href: '/preview/import/choose' },
+				{ id: 'I4', title: 'Copy and test', text: 'Start each app beside the old one.', href: '/preview/import/copy' },
+				{ id: 'I5', title: 'Switch', text: 'Move the domains one app at a time, with a way back.', href: '/preview/import/switch' },
+				{ id: 'I6', title: 'Finish', text: 'Hand over the ports and clean up.', href: '/preview/import/finish', links: [['Banner while moving', '/preview/import/banner']] }
+			]
 		}
 	];
-	const EMPTY = ['New project page', 'Import', 'Security', 'Many servers'];
+	const EMPTY = ['Security', 'Many servers'];
 </script>
 
 <svelte:head><title>Phase 3 preview · ServerDock</title></svelte:head>
