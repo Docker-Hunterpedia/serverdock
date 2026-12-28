@@ -12,6 +12,10 @@
 4. **The old proxy stays in front.** For each switched app ServerDock adds one route file to it. Go back means removing the file.
 5. **One hand-over at the end:** take over the certificates, stop the old panel and its proxy, take the ports, check every domain, or put everything back.
 6. ServerDock deletes nothing of the old panel by itself.
+7. **At the end only ServerDock is left, and no domain goes off by surprise** (added by the maintainer on 2026-12-28):
+   - A database that ServerDock does not offer as a managed one, such as MariaDB, moves as an ordinary app: the old one is stopped, its volume copied, the same version started. It has no table browser and no dumps; its volume can be backed up.
+   - An app that really cannot move (it needs rights that ServerDock refuses) keeps running in its old container. ServerDock's proxy serves its domain and certificate and sends the visitors there. The panel lists it as "Runs outside ServerDock": no deploys, no backups, no logs promised.
+   - A domain stops only when a person ticks that it may.
 
 **Consequences.**
 
@@ -20,3 +24,5 @@
 - ServerDock writes into a folder of the old proxy, and trusts the visitor's address from that proxy only.
 - A move needs room for a second copy of the data.
 - The reader has to follow new versions of the old panels.
+- Sending a domain to a container that ServerDock did not make is new. Dokploy's applications are Swarm services on an overlay network, which the proxy on the host may not reach. If the test (plan 0048, B0) fails, the Finish page says that this domain will stop, before anything is changed.
+- An app that runs outside depends on Docker's Swarm mode staying on. Removing the old panel must not leave the Swarm while one is left.
