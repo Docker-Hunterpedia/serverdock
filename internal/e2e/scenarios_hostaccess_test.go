@@ -102,6 +102,11 @@ func TestE2EHostAccess(t *testing.T) {
 		return job("sshkeys.remove", map[string]string{"account": account, "fingerprint": fp})
 	}
 
+	// OpenSSH 9.8 and later shut a source out for a while after a failed log-in, and this
+	// scenario fails some on purpose.
+	h.must(h.rootSh("mkdir -p /run/sshd && if sshd -T | grep -qi '^persourcepenalties'; then echo 'PerSourcePenalties no' >> "+sshdDropIn+
+		" && { systemctl reset-failed ssh sshd 2>/dev/null || true; } && { systemctl restart ssh || systemctl restart sshd; }; fi"), "no penalties for failed log-ins")
+
 	h.sub("a-key-is-added-and-logs-in", func() {
 		if login("one") {
 			h.t.Fatal("the key works before it is added")
@@ -193,9 +198,10 @@ func TestE2EHostAccess(t *testing.T) {
 			h.t.Helper()
 			return job(name, map[string]string{"path": path})
 		}
-		// Writable for the service: tried inside its own view of the file system.
-		inService := func(script string) result {
-			return h.rootSh("nsenter -t $(systemctl show -p MainPID --value serverdock) -m -- " + script)
+		// Writable for the service: tried from outside through its own view of the file system
+		// (the unit lets nothing run inside it).
+		inService := func(path string) result {
+			return h.rootSh("touch /proc/$(systemctl show -p MainPID --value serverdock)/root" + path)
 		}
 		want("outside the places", folder("folder.allow", "/etc"), "bad_value")
 		h.must(h.rootSh("install -d -m 0777 /srv/sd-e2e-open"), "a folder others write")
@@ -203,10 +209,8 @@ func TestE2EHostAccess(t *testing.T) {
 		want("allow", folder("folder.allow", e2eFolder), "")
 		h.waitReady(2 * time.Minute)
 		h.expectText(h.rootSh("cat "+foldersDropIn+"; stat -c '%U %a' "+e2eFolder), "drop-in and folder", "ReadWritePaths=-"+e2eFolder+"\n", "serverdock 700")
-		h.must(inService("runuser -u serverdock -- touch "+e2eFolder+"/written"), "writing as the service")
-		if inService("touch /srv/sd-e2e-not-allowed").Code == 0 {
-			h.t.Error("the rest of /srv is writable for the service")
-		}
+		h.must(inService(e2eFolder+"/written"), "writing in the service's view")
+		h.expectText(inService("/srv/sd-e2e-not-allowed"), "the rest of /srv", "Read-only file system")
 		if r := h.sd("doctor"); strings.Contains(r.All(), "ReadWritePaths") {
 			h.t.Error("doctor takes the folder for a change of the unit:\n", r.All())
 		}
