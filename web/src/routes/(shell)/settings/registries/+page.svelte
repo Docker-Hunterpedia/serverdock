@@ -351,7 +351,7 @@
 					<Field id={idOf('pw')} label={mode === 'edit' ? 'New password or token' : 'Password or token'} bind:value={pw} type="password" autocomplete="new-password" error={errors.pw} hint="Use a pull-only, least-privilege token, not an account password. Stored encrypted. It is never shown again." />
 				{/if}
 				<label class="chk"><input type="checkbox" id="g-priv" bind:checked={allowPrivate} aria-describedby="g-priv-w" /> Allow private addresses</label>
-				<p id="g-priv-w" class="hint" class:strong={allowPrivate}>
+				<p id="g-priv-w" class={['hint', { strong: allowPrivate }]}>
 					{#if allowPrivate}
 						<StatusIcon name="warn" /> On: this host may resolve to a private address. Tick this only for a registry you run yourself on your own network: the password is sent to whatever answers there.
 					{:else}

@@ -1,5 +1,5 @@
 name     = "Umami"
-version  = "1"
+version  = "2"
 summary  = "Website statistics without cookies"
 category = "Analytics"
 homepage = "https://umami.is"

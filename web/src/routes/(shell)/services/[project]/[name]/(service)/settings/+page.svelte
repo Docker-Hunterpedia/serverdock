@@ -540,7 +540,7 @@
 					<div class="choices">
 						<div class="choice">
 							<input type="radio" id="st-radio-bg" name="strategy" value="blue_green" aria-describedby={forced ? 'st-bg st-why' : 'st-bg'} aria-disabled={forced ? 'true' : undefined} checked={shownStrategy === 'blue_green'} onchange={() => pickStrategy('blue_green')} onclick={(e) => { if (forced) { e.preventDefault(); pickStrategy('blue_green'); } }} />
-							<label for="st-radio-bg" class:disabled={forced}>Blue-green</label>
+							<label for="st-radio-bg" class={{ disabled: forced }}>Blue-green</label>
 							<p id="st-bg" class="hint">Starts the new version beside the old one and switches when it is healthy. The app stays up.</p>
 						</div>
 						<div class="choice">

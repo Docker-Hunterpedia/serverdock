@@ -33,7 +33,7 @@
 
 <Dialog bind:this={dialog} {title} wide onclose={forget}>
 	{#if out}
-		{@const m = runMark(out.run)}
+		{const m = $derived(runMark(out.run))}
 		<p><Mark symbol={m.symbol} icon={m.icon} /> {m.word}{typeof out.run.exit_code === 'number' ? `, exit code ${out.run.exit_code}` : ''} · {absolute(out.run.started_at)}{took(out.run) && ` · took ${took(out.run)}`}</p>
 		{#if out.run.reason}<p>{out.run.reason}</p>{/if}
 		{#if out.cut}<p class="hint">Only the end is kept.</p>{/if}

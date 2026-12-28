@@ -329,7 +329,7 @@
 					{:else if l.id === 'panel'}
 						{#if pending}<a class="primary" href="#access">Keep or undo it</a>
 						{:else if access.behind_cdn || access.unreadable}<a class="button" href="#access">See why</a>
-						{:else}<button type="button" class:primary={!enabled} onclick={setUp}>{enabled ? 'Change the list' : 'Set up an allowlist'}</button>{/if}
+						{:else}<button type="button" class={{ primary: !enabled }} onclick={setUp}>{enabled ? 'Change the list' : 'Set up an allowlist'}</button>{/if}
 					{:else}
 						<a class="button" href="#host">{wrong ? 'See what to fix' : 'See the checks'}</a>
 					{/if}
@@ -342,7 +342,7 @@
 	{/if}
 
 	{#snippet check(title: string, detail: string, state: string, split: typeof withCommands)}
-		{@const w = checkState(state)}
+		{const w = $derived(checkState(state))}
 		{#if state === 'ok'}<StatusIcon name="ok" />{:else}<Mark symbol={w.symbol} icon={w.icon} />{/if}
 		<span>{title}<span class="small">{@render cmdText(detail, split)}</span></span>
 	{/snippet}
@@ -351,7 +351,7 @@
 		<Card id="host" title="Server checks" testid="host-checks">
 			<ul class="rows" role="list">
 				{#each hostRows as c (c.id)}
-					{@const fix = hostFix(c, host)}
+					{const fix = $derived(hostFix(c, host))}
 					<li data-shield-check={c.id} data-state={c.state}>
 						{@render check(c.title, c.detail, c.state, withCommands)}
 						<span class="st">{checkState(c.state).word}</span>
@@ -374,7 +374,7 @@
 				{#if checksFailed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the server checks. Use Refresh to try again.</p>{/if}
 				<ul class="rows" role="list">
 					{#each ownRows as c (c.id)}
-						{@const fix = diskFix(c)}
+						{const fix = $derived(diskFix(c))}
 						<li id="check-{c.id}" data-check={c.id}>
 							{@render check(c.title, c.detail, c.state, serverCommands)}
 							<span class="st">{serverState(c.state).word}</span>
@@ -513,7 +513,7 @@
 				</p>
 			{:else if !access.behind_cdn && !access.unreadable}
 				<p class="acts">
-					<button type="button" class:primary={!enabled && !pending} onclick={startEdit}>{enabled ? 'Change the list' : 'Set up an allowlist'}</button>
+					<button type="button" class={{ primary: !enabled && !pending }} onclick={startEdit}>{enabled ? 'Change the list' : 'Set up an allowlist'}</button>
 					{#if enabled || pending}<button type="button" onclick={turnOff} aria-disabled={busy ? 'true' : undefined}>Turn off</button>{/if}
 				</p>
 			{/if}

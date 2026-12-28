@@ -234,7 +234,7 @@
 				<button type="button" id="add-var" onclick={addVar}>Add variable</button>
 			</fieldset>
 			{#each check?.env_files ?? [] as f, n (f.path)}
-				{@const unread = read(f.path).problems.length > 0}
+				{const unread = $derived(read(f.path).problems.length > 0)}
 				<div class="field">
 					<label for="env-{n}">Paste the lines of <code>{f.path}</code> (used by {f.services.join(', ')}{f.required ? '' : ', optional'})</label>
 					<p id="env-{n}-hint" class="hint">ServerDock reads nothing from your computer or the server's disk. One NAME=value per line.</p>
@@ -269,7 +269,7 @@
 				{:else}
 					<ul class="rows" role="list">
 						{#each check.services as s, si (s.service)}
-							{@const name = short(s.service)}
+							{const name = $derived(short(s.service))}
 							<li>
 								<strong>{s.service}</strong> ({stateWords(s)}): <code>{s.image}</code>{#if s.container_port}, port {s.container_port}{/if}{#if s.public_port}, published on {s.public_port}{/if}{#if s.volumes?.length}, volumes {s.volumes.join(', ')}{/if}{#if s.env?.length}, variables {s.env.join(', ')}{/if}{#if s.command?.length}, command <code>{JSON.stringify(s.command)}</code>{/if}{#if s.entrypoint?.length}, entrypoint <code>{JSON.stringify(s.entrypoint)}</code>{/if}{#if s.user}, user {s.user}{/if}{#if s.working_dir}, in {s.working_dir}{/if}{#if s.init}, with an init process{/if}{#if s.shm_mb}, shared memory {s.shm_mb} MB{/if}{#if s.replicas}, {s.replicas} copies{/if}{#if s.healthcheck}, waits for the health check <code>{s.healthcheck}</code>{/if}
 								{#if s.published && s.published.length > 1}
@@ -283,7 +283,7 @@
 								{#if s.changes.length}
 									<ul>
 										{#each s.changes as c, ci (c.setting)}
-											{@const key = `${name}-${c.setting}`}
+											{const key = $derived(`${name}-${c.setting}`)}
 											<li>
 												{#snippet values()}
 													{#if c.secret}{c.note}{c.note === 'the value differs' ? ' (not shown)' : ''}{:else if c.setting !== 'service' && c.setting !== 'source'}on the app: <code>{c.app || 'not set'}</code>, in the file: <code>{c.file || 'not set'}</code>{/if}
@@ -329,7 +329,7 @@
 							{#each check.notes.filter((n) => n.path !== '(view)') as n, i (i)}<li><code>{n.path}</code>: {n.text}</li>{/each}
 						</ul>
 					{/if}
-					{@const unread = check.notes.find((n) => n.path === '(view)')}
+					{const unread = $derived(check.notes.find((n) => n.path === '(view)'))}
 					{#if check.diff}
 						<details class="more">
 							<summary>What changes in the Compose file</summary>

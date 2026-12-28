@@ -516,7 +516,7 @@
 				{/if}
 				{#if d.records?.length}<RecordList records={d.records} />{/if}
 				{#if may && fixable && noAddress}
-					{@const at = addressPlace(enrolled(svc?.server))}
+					{const at = $derived(addressPlace(enrolled(svc?.server)))}
 					<p class="banner" data-testid="no-address"><StatusIcon name="warn" /> ServerDock cannot {d.records?.length ? 'fix' : 'make'} this record yet: no public address is entered for {enrolled(svc?.server) || 'this server'}. Enter it first at <a href={at.href}>{at.text}</a>.</p>
 				{:else if may && fixable}
 					<div class="actions"><button type="button" onclick={fixRecords} aria-disabled={busy ? 'true' : undefined}>{d.records?.length ? 'Fix it' : 'Create record'}<span class="sr"> for {d.name}</span></button></div>

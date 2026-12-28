@@ -64,7 +64,7 @@
 	}
 </script>
 
-<dialog bind:this={dialog} class="formdlg" class:wide aria-labelledby="dlg-{uid}" aria-describedby={describedby} closedby={dismissable ? undefined : 'none'} onclose={closed} oncancel={(e) => !dismissable && (e.preventDefault(), onrefuse?.())} onkeydown={refuseEscape}>
+<dialog bind:this={dialog} class={['formdlg', { wide }]} aria-labelledby="dlg-{uid}" aria-describedby={describedby} closedby={dismissable ? undefined : 'none'} onclose={closed} oncancel={(e) => !dismissable && (e.preventDefault(), onrefuse?.())} onkeydown={refuseEscape}>
 	{#if isOpen}
 		<h2 id="dlg-{uid}" tabindex="-1">{title}</h2>
 		{@render children()}

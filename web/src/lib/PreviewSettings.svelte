@@ -394,8 +394,8 @@
 			<p class="hint">No value of the project is copied. A variable left empty is not set. A secret is never given to a fork. Write {'{{db.NAME}}'} for a variable of the preview's own database service db.</p>
 			<p>Commands are copied: put no secret in them.</p>
 			{#each variables as v (`${v.service}\n${v.name}`)}
-				{@const vid = `pv-v-${v.service}-${v.name}`}
-				{@const locked = v.storedSecret && v.stored && !v.value}
+				{const vid = $derived(`pv-v-${v.service}-${v.name}`)}
+				{const locked = $derived(v.storedSecret && v.stored && !v.value)}
 				<div class="field" role="group" aria-label="{v.name} of {v.service}">
 					<p class="brk"><strong>{v.name}</strong> of {v.service}{#if v.lost}: <StatusIcon name="warn" /> the stored value was lost with the master key, give it again{:else if v.stored}: a value is stored{/if}</p>
 					<label for="pv-v-{v.service}-{v.name}">Value of {v.name} ({v.service})</label>

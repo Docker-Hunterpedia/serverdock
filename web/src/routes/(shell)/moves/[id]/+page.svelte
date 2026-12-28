@@ -207,8 +207,8 @@
 	</Card>
 	{#if (move.state === 'switched' || move.state === 'returned') && move.waiting_names?.length}
 		<!-- After going back, the traffic went the other way round. -->
-		{@const went = serverWord(move.state === 'switched' ? move.to_server : move.from_server)}
-		{@const left = serverWord(move.state === 'switched' ? move.from_server : move.to_server)}
+		{const went = $derived(serverWord(move.state === 'switched' ? move.to_server : move.from_server))}
+		{const left = $derived(serverWord(move.state === 'switched' ? move.from_server : move.to_server))}
 		<Card id="waiting" title="Still open: DNS" testid="move-waiting">
 			<p>ServerDock has not seen these domains lead to {went} yet:</p>
 			<ul>{#each move.waiting_names as n (n)}<li><code>{n}</code></li>{/each}</ul>

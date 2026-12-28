@@ -29,18 +29,18 @@
 	const on = (s: ServerRow) => (s.kind === 'local' ? 'local' : s.name) === server;
 </script>
 
-<nav class="servers" class:inside aria-label="Servers">
+<nav class={['servers', { inside }]} aria-label="Servers">
 	<div class="top"><p class="eyebrow">Servers</p><a href="/servers" title="Add or manage servers"><Icon name="plus" /><span class="sr">Add or manage servers</span></a></div>
 	{#if failed}
 		<p class="none"><span aria-hidden="true">◌</span> Could not be read</p>
 	{:else}
 		<ul role="list">
 			{#each rows ?? [] as s (s.name)}
-				{@const m = statusMark(s.status)}
+				{const m = $derived(statusMark(s.status))}
 				<li>
 					<a class="srv" href={to(s)} aria-current={on(s) ? 'true' : undefined}>
 						<b>{s.kind === 'local' ? 'This server' : s.name}</b>
-						<span class="st"><span class="mk" class:icon-ok={m.symbol === '●'}><Mark symbol={m.symbol} icon={m.icon} /></span> {m.word} · {s.services} {s.services === 1 ? 'service' : 'services'}</span>
+						<span class="st"><span class={['mk', { 'icon-ok': m.symbol === '●' }]}><Mark symbol={m.symbol} icon={m.icon} /></span> {m.word} · {s.services} {s.services === 1 ? 'service' : 'services'}</span>
 					</a>
 				</li>
 			{/each}

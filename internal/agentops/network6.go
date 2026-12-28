@@ -79,7 +79,7 @@ func (osFiles) Changed(name string) (time.Time, error) {
 		if !ok {
 			return time.Time{}, fs.ErrInvalid
 		}
-		if t := time.Unix(int64(sys.Ctim.Sec), int64(sys.Ctim.Nsec)); t.After(last) {
+		if t := changeTime(sys); t.After(last) {
 			last = t
 		}
 	}

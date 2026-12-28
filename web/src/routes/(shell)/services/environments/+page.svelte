@@ -439,7 +439,7 @@
 	{/if}
 
 	{#if promoted}
-		{@const [pp, pn] = promoted.to.split('/')}
+		{const [pp, pn] = $derived(promoted.to.split('/'))}
 		<p class="banner" data-testid="promoted"><a href={deployPath(pp, pn, promoted.deploy)}>Follow deploy #{promoted.deploy} of {promoted.to}</a>{#if promoted.notice}. {promoted.notice}{/if}</p>
 	{/if}
 	{#if adopted}
@@ -449,7 +449,7 @@
 				<p>Open each app to redeploy it:</p>
 				<ul>
 					{#each adopted.services as ref (ref)}
-						{@const [ap, an] = ref.split('/')}
+						{const [ap, an] = $derived(ref.split('/'))}
 						<li><a href={servicePath({ project: ap, name: an })}>{ref}</a></li>
 					{/each}
 				</ul>
@@ -472,13 +472,13 @@
 				{#if key === 'service'}
 					<span class="wrap">{name}</span>
 				{:else}
-					{@const c = cellOf(key, name)}
+					{const c = $derived(cellOf(key, name))}
 					{#if !c.svc}
 						<span class="muted">Not in {c.env.environment}</span>
 					{:else}
-						{@const ref = `${c.env.project}/${name}`}
-						{@const row = byRef.get(ref)}
-						{@const to = promoteTarget(c.env, c.svc)}
+						{const ref = $derived(`${c.env.project}/${name}`)}
+						{const row = $derived(byRef.get(ref))}
+						{const to = $derived(promoteTarget(c.env, c.svc))}
 						<span class="line"><a href={servicePath({ project: c.env.project, name })}><span class="sr">{ref}: </span>{c.svc.deploy == null ? 'Not live' : `Deploy #${c.svc.deploy}`}</a> <StateBadge state={c.svc.state} /></span>
 						<span class="small wrap"><code>{c.svc.image}</code>{#if c.svc.commit}{' '}commit <code>{c.svc.commit.slice(0, 7)}</code>{/if}</span>
 						{#if row?.database}<span class="small">Database: not promoted</span>{/if}

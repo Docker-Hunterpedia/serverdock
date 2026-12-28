@@ -332,7 +332,7 @@
 		</div>
 	{/if}
 	<div data-testid="trace">
-		<p id="trace-out" role="status" tabindex="-1" class:error={!!traceError}>{tracing ? 'Following the request…' : traceError || (trace ? `Trace ready: ${trace.output.length} ${trace.output.length === 1 ? 'line' : 'lines'} of output.` : '')}</p>
+		<p id="trace-out" role="status" tabindex="-1" class={{ error: !!traceError }}>{tracing ? 'Following the request…' : traceError || (trace ? `Trace ready: ${trace.output.length} ${trace.output.length === 1 ? 'line' : 'lines'} of output.` : '')}</p>
 		{#if trace}
 			<h3>Trace of {trace.id}</h3>
 			<p>Came in at {absolute(trace.at)}.</p>

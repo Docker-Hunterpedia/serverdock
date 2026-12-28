@@ -112,7 +112,7 @@
 			{:else}
 				<ul role="list">
 					{#each (info.environments ?? []).filter((e) => !isPreview(e.environment)) as env (env.project)}
-						{@const r = rowOf(env)}
+						{const r = $derived(rowOf(env))}
 						<li>
 							<!-- A database page is not loaded again for another address of its own route. -->
 							<a href={r.href} data-sveltekit-reload={database && r.has ? '' : undefined} aria-current={env.project === project ? 'true' : undefined} onclick={(e) => pick(e, env.project)}>

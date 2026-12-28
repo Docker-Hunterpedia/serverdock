@@ -407,7 +407,7 @@
 		<section aria-labelledby="h-stages" class="stack">
 			<h2 id="h-stages" class="sr">Stages</h2>
 			{#if d.status === 'queued' && watch.data.waits_for_build}
-				{@const ahead = watch.data.waits_for_build}
+				{const ahead = $derived(watch.data.waits_for_build)}
 				<p data-testid="waits-for-build">Waits for <a href="/services/{ahead.service.split('/').map(encodeURIComponent).join('/')}/builds">build #{ahead.build} of {ahead.service}</a>, which can be cancelled there.</p>
 			{/if}
 			{#if watch.data.stages.length === 0}
@@ -415,8 +415,8 @@
 			{:else}
 				<ol class="stagegrid" role="list" data-testid="stages">
 					{#each watch.data.stages as s, i (s.stage)}
-						{@const v = stageView(s, !unfinished)}
-						<li data-testid="stage-{s.stage}" data-state={s.state} class:skip={v.word === 'Skipped'} aria-current={unfinished && s.stage === stage ? 'step' : undefined}>
+						{const v = $derived(stageView(s, !unfinished))}
+						<li data-testid="stage-{s.stage}" data-state={s.state} class={{ skip: v.word === 'Skipped' }} aria-current={unfinished && s.stage === stage ? 'step' : undefined}>
 							<span class="small">{i + 1} · {stageLabel(s.stage)}<span class="sr">: </span></span>
 							<strong><Mark symbol={v.symbol} icon={v.icon} /> {v.word}</strong>
 							{#if s.detail}<span class="small">{s.detail}</span>{/if}
@@ -430,12 +430,12 @@
 			{/if}
 
 			{#if pulling && !retrying}
-				{@const p = watch.data.progress}
-				{@const known = !!p && p.bytes_total > 0}
+				{const p = $derived(watch.data.progress)}
+				{const known = $derived(!!p && p.bytes_total > 0)}
 				<div class="pull" data-testid="pull-progress">
 					{#if known}
 						<label for="pull-bar">Image pull progress</label>
-						<progress id="pull-bar" aria-describedby="pull-text" max={p.bytes_total} value={p.bytes}></progress>
+						<progress id="pull-bar" aria-describedby="pull-text" max={p?.bytes_total} value={p?.bytes}></progress>
 					{:else}
 						<!-- No bar without a size: an animated indeterminate bar cannot be paused (WCAG 2.2.2); the text says it. -->
 						<p id="pull-label" class="label">Image pull progress</p>
@@ -468,8 +468,8 @@
 				<Card id="cmds" title="Commands" testid="deploy-commands">
 					<ul class="rows act" role="list">
 						{#each watch.data.commands as r (r.id)}
-							{@const m = runMark(r)}
-							{@const what = stageLabel(r.kind)}
+							{const m = $derived(runMark(r))}
+							{const what = $derived(stageLabel(r.kind))}
 							<li>
 								<span><Mark symbol={m.symbol} icon={m.icon} /> {what}: {m.word}<span class="small">{[r.reason, took(r) && `took ${took(r)}`].filter(Boolean).join(' · ')}</span></span>
 								{#if r.has_output}<button type="button" onclick={() => output?.show(ref, r, what.toLowerCase())}>Show output<span class="sr"> of {what.toLowerCase()}</span></button>{/if}
@@ -492,7 +492,7 @@
 				<p class="note" data-testid="log-message">{watch.log.message}</p>
 				<p data-vanishes><button type="button" data-testid="log-retry" onclick={() => void watch.loadLog()}>Try again</button></p>
 			{:else if logParts}
-				{@const out = fullLog ? logParts.output : tailLines(logParts.output, 40)}
+				{const out = $derived(fullLog ? logParts.output : tailLines(logParts.output, 40))}
 				<p class="hint">Container output is shown as plain text, exactly as the container printed it. It can contain secrets: do not share it.</p>
 				{#if watch.log.log.truncated}<p class="note" data-testid="log-truncated">The log file holds more than 1 MiB: only the first 1 MiB is shown.</p>{/if}
 				<div class="logbox">

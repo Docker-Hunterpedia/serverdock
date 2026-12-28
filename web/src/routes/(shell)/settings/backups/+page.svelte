@@ -153,7 +153,7 @@
 		</Card>
 
 		{#if m.backup.remote}
-			{@const r = m.backup.remote}
+			{const r = $derived(m.backup.remote)}
 			<Card id="offsite" title="Copies off this server">
 				<p class="txt">Each copy holds everything needed to rebuild this server, including its master key and every secret, encrypted with your backup passphrase. Anyone who can read the bucket and knows the passphrase can open it.</p>
 				<dl class="kv" data-testid="offsite">

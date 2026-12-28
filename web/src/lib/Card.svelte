@@ -19,7 +19,7 @@
 	let { id, title, srTitle, testid, landmark = true, subpage, wide, actions, children }: Props = $props();
 </script>
 
-<svelte:element this={landmark ? 'section' : 'div'} class="panel" class:wide role={landmark ? undefined : 'group'} aria-labelledby="{id}-title" data-testid={testid}>
+<svelte:element this={landmark ? 'section' : 'div'} class={['panel', { wide }]} role={landmark ? undefined : 'group'} aria-labelledby="{id}-title" data-testid={testid}>
 	<div class="panel-head">
 		<!-- svelte-ignore a11y_no_noninteractive_tabindex (tabindex -1 only: programmatic focus after a route change, never a tab stop) -->
 		<h2 id="{id}-title" tabindex={subpage ? -1 : undefined} data-subpage={subpage ? '' : undefined}>{#if srTitle}<span class="sr">{srTitle} </span>{/if}{title}</h2>

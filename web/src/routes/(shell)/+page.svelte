@@ -391,14 +391,14 @@
 	<p class="note">Loading the projects…</p>
 {:else}
 	{#if steps}
-		{@const doneN = steps.filter((x) => x.done).length}
+		{const doneN = $derived(steps.filter((x) => x.done).length)}
 		<div class="stack">
 			<Card id="gs" title="Getting started: {doneN} of {steps.length} done" testid="getting-started">
 				{#snippet actions()}<button type="button" class="quiet" onclick={hideSetup} aria-disabled={dismissBusy ? 'true' : undefined}>Hide this checklist</button>{/snippet}
 				<meter class="gsbar" aria-hidden="true" min="0" max={steps.length} value={doneN}></meter>
 				<ol class="steps" role="list">
 					{#each steps as st (st.id)}
-						<li class:done={st.done}>
+						<li class={{ done: st.done }}>
 							<span class="st"><span aria-hidden="true">{st.done ? '✓' : '○'}</span> {st.done ? 'Done' : 'To do'}</span>
 							<b>{st.title}</b>
 							{#if st.why}<span class="why">{st.why}</span>{/if}
@@ -454,7 +454,7 @@
 									{e.text}
 									<div class="acts"><button type="button" onclick={acknowledge} aria-disabled={ackBusy ? 'true' : undefined}>Acknowledge Docker version change ({docker.engine})</button></div>
 								{:else if e.kind === 'domain' && e.domain}
-									{@const d = e.domain}
+									{const d = $derived(e.domain)}
 									{e.text}
 									<div class="acts">
 										<a href={domainPath(d.service, d.name)}>Open details<span class="sr"> for {d.name}</span></a>

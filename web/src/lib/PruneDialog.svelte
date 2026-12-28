@@ -242,7 +242,7 @@
 					{#if agentOld}<AgentOld server={at} />{/if}
 				</div>
 			{:else if result}
-				<div class="result" class:strong={stoppedOrUnsure} role={stoppedOrUnsure ? 'alert' : 'status'}>
+				<div class={['result', { strong: stoppedOrUnsure }]} role={stoppedOrUnsure ? 'alert' : 'status'}>
 					<h3>{#if stoppedOrUnsure}<StatusIcon name="warn" />{:else}<span aria-hidden="true">✓</span>{/if} {result.summary}</h3>
 					{#if result.stopped || result.unknown}<p>Docker or the agent stopped answering. Use Refresh to see what is there now.</p>{/if}
 					<ul>

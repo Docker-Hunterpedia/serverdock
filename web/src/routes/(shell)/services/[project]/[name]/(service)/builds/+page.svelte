@@ -422,12 +422,12 @@
 					{#if key === 'number'}
 						<button type="button" class="linklike" aria-pressed={selected === b.number} onclick={() => void select(b.number)}>{#if selected === b.number}<span class="mark" aria-hidden="true">▸</span>{/if}Build #{b.number}<span class="sr"> (show its log)</span>{#if selected === b.number}<!-- the pressed state already says it to a screen reader; the word says it to the eye, also in forced colours --><span aria-hidden="true" class="open">(open)</span>{/if}</button>
 					{:else if key === 'state'}
-						{@const s = buildState(b.status)}
+						{const s = $derived(buildState(b.status))}
 						<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={tone(b.status)} class="build-state" />
 					{:else if key === 'commit' && b.source === 'upload'}
 						Uploaded folder
 					{:else if key === 'commit'}
-						{@const href = commitURL(git?.repo_url, b.commit)}
+						{const href = $derived(commitURL(git?.repo_url, b.commit))}
 						{#if href}<a {href} target="_blank" rel="noopener noreferrer"><code>{shortCommit(b.commit)}</code><span class="sr"> (opens GitHub)</span></a>{:else if shortCommit(b.commit)}<code>{shortCommit(b.commit)}</code>{:else}<span class="muted"><span aria-hidden="true">◌</span> Not fetched</span>{/if}
 					{:else if key === 'trigger'}
 						{triggerWord(b.trigger)}
@@ -447,8 +447,8 @@
 				{#if !detail}
 					<p class="note">Loading the build…</p>
 				{:else}
-					{@const b = detail.build}
-					{@const s = buildState(b.status)}
+					{const b = $derived(detail.build)}
+					{const s = $derived(buildState(b.status))}
 					<dl class="kv wide">
 						<dt>State</dt>
 						<dd><Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={tone(b.status)} class="build-state" />{#if buildUnfinished(b.status) && stageWord(b.stage)}{' '}<span class="muted">· {stageWord(b.stage)}</span>{/if}</dd>
@@ -475,7 +475,7 @@
 						<dd>{b.finished_at ? absolute(b.finished_at) : buildUnfinished(b.status) ? 'Not finished' : 'Unknown'}</dd>
 					</dl>
 					{#if b.status === 'queued' && detail.waits_for_build}
-						{@const ahead = detail.waits_for_build}
+						{const ahead = $derived(detail.waits_for_build)}
 						<p data-testid="waits-for-build">Waits for <a href="/services/{ahead.service.split('/').map(encodeURIComponent).join('/')}/builds">build #{ahead.build} of {ahead.service}</a>, which can be cancelled there.</p>
 					{/if}
 					{#if b.status === 'failed' || b.status === 'cancelled' || b.status === 'superseded'}

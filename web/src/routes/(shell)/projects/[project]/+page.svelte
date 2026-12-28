@@ -169,7 +169,7 @@
 			<div class="scroll">
 				<div class="map" bind:this={map} data-testid="project-map">
 					<svg aria-hidden="true" focusable="false">
-						{#each lines as l (l.key)}<g class:hot={hot === l.from || hot === l.to}><path d={l.d} /><circle cx={l.x} cy={l.y} r="4" /></g>{/each}
+						{#each lines as l (l.key)}<g class={{ hot: hot === l.from || hot === l.to }}><path d={l.d} /><circle cx={l.x} cy={l.y} r="4" /></g>{/each}
 					</svg>
 					{#each plan.columns as col, i (i)}
 						<ul role="list">{#each col as n (n)}{@render card(byName.get(n)!)}{/each}</ul>

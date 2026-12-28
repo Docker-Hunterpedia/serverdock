@@ -26,7 +26,7 @@
 </script>
 
 <!-- The page is the same element on every width: a form keeps what was typed when the window is made narrower. -->
-<div class:two={beside}>
+<div class={{ two: beside }}>
 	{#if beside}
 		<div class="side">
 			<label class="sr" for="set-q">Search settings</label>

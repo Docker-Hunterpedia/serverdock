@@ -456,7 +456,7 @@
 					{:else if key === 'when'}{absolute(a.last_at)}
 					{:else if key === 'count'}{a.count}
 					{:else if key === 'sent'}
-						{@const d = delivery(a)}
+						{const d = $derived(delivery(a))}
 						<span class="wrap">{#if d.failed}<StatusIcon name="error" />{" "}{/if}{d.text}</span>{#if d.earlier}<span class="small wrap">{d.earlier}</span>{/if}{#if a.suppressed > 0}<span class="small">{a.suppressed} more not sent (at most one an hour)</span>{/if}
 					{:else if key === 'state'}
 						{#if a.resolved_at}<Badge icon="ok" word="Cleared" />{:else}<Badge icon="warn" word="Open" tone="strong" />{/if}

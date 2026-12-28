@@ -386,12 +386,12 @@
 			<ResponsiveTable caption="Previews, open ones first" hideCaption cardsWhenTight {columns} rows={previews} rowKey={(p: Preview) => p.number} rowLabel={(p: Preview) => `Pull request ${p.number}`} empty="No preview yet.">
 				{#snippet cell(p: Preview, key: string)}
 					{#if key === 'number'}
-						{@const link = pullLink(settings, p.number)}
+						{const link = $derived(pullLink(settings, p.number))}
 						{#if link}<a href={link} target="_blank" rel="noopener noreferrer">#{p.number}<span class="sr"> (opens another site)</span></a>{:else}#{p.number}{/if}
 						<br /><span class="brk">Branch, named by the author: <bdi>{p.branch}</bdi></span>
 						{#if p.fork}<br />From a fork or a bot{/if}
 					{:else if key === 'state'}
-						{@const s = previewState(p.state)}
+						{const s = $derived(previewState(p.state))}
 						<Badge symbol={s.symbol} icon={s.icon} word={s.word} />
 						{#each previewNotes(p, settings?.enabled !== false) as note (note)}<br /><span class="brk">{note}</span>{/each}
 						{#if p.reason}<br /><span class="brk">Reason, which may quote the author: <bdi>{p.reason}</bdi></span>{/if}

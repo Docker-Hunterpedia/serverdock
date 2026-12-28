@@ -48,9 +48,9 @@
 {/snippet}
 
 {#snippet service(s: DiffService)}
-	{@const variables = s.fields.filter((f) => f.field === 'env')}
-	{@const others = s.fields.filter((f) => f.field !== 'env')}
-	{@const built = s.fields.some((f) => f.field === 'source')}
+	{const variables = $derived(s.fields.filter((f) => f.field === 'env'))}
+	{const others = $derived(s.fields.filter((f) => f.field !== 'env'))}
+	{const built = $derived(s.fields.some((f) => f.field === 'source'))}
 	<li>
 		<p class="brk"><strong><bdi>{s.service}</bdi></strong>: {serviceWords(s)}</p>
 		{#if others.length || (variables.length && variables.length <= VARIABLES)}

@@ -295,7 +295,7 @@
 	<p class="showing" role="status" data-testid="showing">{showing}{#if filtering && visible.length === 0}{' '}<button type="button" class="lnk" onclick={clearFilter}>Clear the filter</button>{/if}</p>
 
 	{#each shown as [project, rows] (project)}
-		{@const all = groups.find(([p]) => p === project)?.[1] ?? rows}
+		{const all = $derived(groups.find(([p]) => p === project)?.[1] ?? rows)}
 		<details class="proj" open={isOpen(project)} ontoggle={(e) => toggled(project, e)} data-project={project}>
 			<summary>
 				<svg class="chev" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
@@ -303,7 +303,7 @@
 				{#if all[0]?.environment_of}<span class="envof">{all[0].environment} of {all[0].environment_of}</span>{/if}
 				<span class="pcount">{all.length} {all.length === 1 ? 'service' : 'services'}{#if all[0]?.server && all[0].server !== 'local'}{' · '}on {all[0].server}{/if}</span>
 				<span class="psum">
-					{#each projectPills(all) as p (p.key)}<span class="pill" class:bad={p.bad}>{#if p.symbol}<Mark symbol={p.symbol} icon={p.icon} /> {/if}{p.text}</span>{/each}
+					{#each projectPills(all) as p (p.key)}<span class={['pill', { bad: p.bad }]}>{#if p.symbol}<Mark symbol={p.symbol} icon={p.icon} /> {/if}{p.text}</span>{/each}
 				</span>
 			</summary>
 			<div class="tw svc">
@@ -319,7 +319,7 @@
 				>
 					{#snippet cell(r: Service, key: string, mode: 'table' | 'cards')}
 						{#if key === 'name'}
-							<a href={servicePath(r)} class:long-name={r.name.length > 16}>{r.name}</a>
+							<a href={servicePath(r)} class={{ 'long-name': r.name.length > 16 }}>{r.name}</a>
 							<span class="sl ell">{#if builtHere(r.image_ref)}{r.git ? 'Built from Git' : 'Uploaded folder'}{:else}<code>{r.image_ref}</code>{/if}</span>
 						{:else if key === 'state'}
 							<StateBadge state={r.state} instances={r.instances} />
@@ -327,9 +327,9 @@
 							{#if r.oom}<span class="sl oom"><b>Out of memory {timeOfDay(r.oom.at)}</b></span>{/if}
 							{#if r.server && r.server !== 'local'}<span class="sl" data-testid="svc-server">on <a href={serverPath(r.server)}>{r.server}</a>{#if r.server_status && r.server_status !== 'connected'}{' · '}<span class="nw">{statusMark(r.server_status).word}</span>: its state may be out of date{/if}</span>{/if}
 						{:else if key === 'address'}
-							{@const ds = r.domains ?? []}
+							{const ds = $derived(r.domains ?? [])}
 							{#if ds.length > 0}
-								{@const p = ds.find((x) => x.primary) ?? ds[0]}
+								{const p = $derived(ds.find((x) => x.primary) ?? ds[0])}
 								<code class="ell">{p.unicode || p.name}</code>
 								<span class="sl"><DomainState domain={p} />{#if ds.length > 1}{' · '}and {ds.length - 1} more{/if}{#if p.state === 'needs_action' && p.message}{' · '}{splitHeading(p.message.heading).word}{/if}</span>
 							{:else if r.public_port}
@@ -340,13 +340,13 @@
 							{/if}
 						{:else if key === 'last'}
 							{#if r.last_deploy}
-								{@const l = r.last_deploy}
-								{@const st = deployStatusInfo(l.status)}
-								{@const at = l.finished_at ?? l.created_at}
+								{const l = $derived(r.last_deploy)}
+								{const st = $derived(deployStatusInfo(l.status))}
+								{const at = $derived(l.finished_at ?? l.created_at)}
 								{#if l.status === 'running' || l.status === 'queued'}
 									<span class="res"><a href={deployPath(r.project, r.name, l.number)} class="badge-link"><Mark symbol={st.symbol} icon={st.icon} /> {l.status === 'queued' ? 'Queued' : 'Deploying'} #{l.number}</a></span>
 								{:else}
-									<span class="res"><a href={deployPath(r.project, r.name, l.number)}>#{l.number}</a> <span class="nw" class:bad-word={l.status === 'failed'}><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span></span>
+									<span class="res"><a href={deployPath(r.project, r.name, l.number)}>#{l.number}</a> <span class={['nw', { 'bad-word': l.status === 'failed' }]}><Mark symbol={st.symbol} icon={st.icon} /> {st.word}</span></span>
 								{/if}
 								<span class="sl">
 									<time datetime={at}>{relative(at, loadedAt)}</time>{#if mode === 'cards'}{' · '}{absolute(at)}{:else}<span class="sr">, {l.finished_at ? 'finished' : l.status === 'queued' ? 'queued' : 'started'} {absolute(at)}</span>{/if}{#if l.status === 'failed' && l.app_safe === 'yes' && r.active_deploy && r.active_deploy !== l.number}{' · '}#{r.active_deploy} still serving{/if}

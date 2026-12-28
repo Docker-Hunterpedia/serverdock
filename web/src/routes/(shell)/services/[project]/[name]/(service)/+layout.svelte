@@ -486,7 +486,7 @@
 		{#if svc.needs_attention === 'versions_kept'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A deploy or an upgrade was left unfinished: two versions may be running, or a database helper could not be removed. ServerDock settles this by itself; try again once the service has settled.</p></div>
 		{:else if svc.needs_attention === 'previous_version_down'}
-			{@const partly = partlyBack(svc.instances)}
+			{const partly = $derived(partlyBack(svc.instances))}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name={partly ? 'warn' : 'error'} /> {partly ?? 'A stop-first deploy failed and the previous version did not come back. Deploy again or roll back to a version that was live.'}</p></div>
 		{:else if svc.needs_attention === 'delete_confirm_again'}
 			<div class="banner" data-testid="needs-attention"><p><StatusIcon name="warn" /> A delete of this service did not run: the sign-in that queued it had ended. Nothing was deleted and the service was left as it was. Deploys and restarts that were queued were cancelled, and a deploy that was running was stopped or, if it had already switched, finished early. {isAdmin() ? 'Open Settings and use Delete again.' : 'An administrator has to delete it again.'}</p></div>
@@ -513,8 +513,8 @@
 		<!-- On every tab: Environment and Settings are where a change is saved. -->
 		{#if pending && !kept}<p class="hint" data-testid="pending-changes"><span aria-hidden="true">○</span> {pending}</p>{/if}
 
-		<div class:split={!!setItems}>
-			<div class:two={!!setItems}>
+		<div class={{ split: !!setItems }}>
+			<div class={{ two: !!setItems }}>
 				{#if setItems}<SideMenu label="Settings of {ctx.name}" items={setItems} current={section === 'jobs' ? sectionHref('jobs') : `${sectionHref('settings')}?part=${partOf(page.url, partsOf(svc))}`} />{/if}
 				<div class="pagebody">{#if !goneHere}{@render children()}{/if}</div>
 			</div>

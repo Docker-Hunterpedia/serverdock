@@ -8,7 +8,7 @@
 <nav aria-label={label}>
 	<ol class="steps" role="list">
 		{#each steps as s, i (s.label)}
-			<li class:done={i < current} class:opt={s.optional} aria-current={i === current ? 'step' : undefined}>
+			<li class={{ done: i < current, opt: s.optional }} aria-current={i === current ? 'step' : undefined}>
 				<span class="n" aria-hidden="true">{i < current ? '✓' : i + 1}</span>
 				<span class="t">{s.label}{#if s.optional}{' '}<span class="opt-word">(optional)</span>{/if}<span class="sr">{i < current ? ', done' : i === current ? ', current step' : ''}</span></span>
 			</li>

@@ -208,7 +208,7 @@
 	</header>
 
 	{#if !screen.wide}
-		<div id="main-nav" class="drawer" class:open={menuOpen} bind:this={navEl}>
+		<div id="main-nav" class={['drawer', { open: menuOpen }]} bind:this={navEl}>
 			<nav aria-label="Main">
 				<div class="drawer-top">
 					<button type="button" onclick={openSearch}><Icon name="search" /> Search</button>
@@ -226,7 +226,7 @@
 
 	<div class="body">
 		{#if screen.wide && sidebar.open}<Sidebar areas={all} {area} {path} {server} onclose={() => toggleSidebar(false)} />{/if}
-		<div class="col" class:beside={screen.wide && sidebar.open}>
+		<div class={['col', { beside: screen.wide && sidebar.open }]}>
 			{#if screen.wide && project}
 				<div class="sub"><ProjectBar {project} app={page.params.name} database={path.startsWith('/databases/')} {path} /></div>
 			{:else if screen.wide && !sidebar.open && here && area !== 'settings' && here.items.length > 1}
@@ -234,7 +234,7 @@
 					{#each here.items as it (it.href)}<a href={it.href} aria-current={currentItem(here.items, path) === it ? (path === it.href ? 'page' : 'true') : undefined}>{it.label}</a>{/each}
 				</nav>
 			{/if}
-			<div class="page" class:infra={screen.wide && !sidebar.open && server}>
+			<div class={['page', { infra: screen.wide && !sidebar.open && server }]}>
 				{#if screen.wide && !sidebar.open && server}<InfraServers {path} {server} />{/if}
 				<main id="main" tabindex="-1" bind:this={mainEl}>
 					{#if closed(path)}<NeedsAdmin />{:else}

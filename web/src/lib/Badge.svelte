@@ -8,7 +8,7 @@
 	let { symbol, icon, word, tone = 'normal', class: extra = '' }: Props = $props();
 </script>
 
-<span class="badge {word === 'Running' ? 'normal' : tone} {extra}"><span class="mk" class:icon-ok={word === 'Running' && symbol === '●'} aria-hidden="true"><Mark {symbol} {icon} /></span> {word}</span>
+<span class="badge {word === 'Running' ? 'normal' : tone} {extra}"><span class={['mk', { 'icon-ok': word === 'Running' && symbol === '●' }]} aria-hidden="true"><Mark {symbol} {icon} /></span> {word}</span>
 
 <style>
 	.badge {

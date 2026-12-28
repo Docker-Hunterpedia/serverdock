@@ -220,8 +220,8 @@
 </svelte:head>
 
 {#snippet told(at: Place)}
-	{#if waiting?.at === at}<p class="word" use:inSight>{waiting.text}</p>{/if}
-	{#if problem?.at === at}<p class="banner" use:inSight><StatusIcon name="warn" /> {problem.text}</p>{/if}
+	{#if waiting?.at === at}<p class="word" {@attach inSight}>{waiting.text}</p>{/if}
+	{#if problem?.at === at}<p class="banner" {@attach inSight}><StatusIcon name="warn" /> {problem.text}</p>{/if}
 {/snippet}
 
 {#if !isAdmin()}
@@ -231,7 +231,7 @@
 	<PageHeading>Data of {ref}</PageHeading>
 	<p class="sr" role="status">{status}</p>
 
-	{#if problem?.at === 'page'}<p class="banner" use:inSight><StatusIcon name="warn" /> {problem.text}</p>{/if}
+	{#if problem?.at === 'page'}<p class="banner" {@attach inSight}><StatusIcon name="warn" /> {problem.text}</p>{/if}
 	{#if view?.old_account_kept && (!view.enabled || view.account_missing)}<p class="banner" data-testid="old-account"><StatusIcon name="warn" /> The old read-only account was not removed, because it owns something or has rights in a database that takes no connections. It cannot sign in. Turning the explorer on names what it owns.</p>{/if}
 
 	{#if !view}
@@ -333,12 +333,12 @@
 								<caption tabindex="-1" bind:this={caption}>
 									{rows.rows.length ? `Rows ${rows.offset + 1} to ${rows.offset + rows.rows.length}` : 'No rows to show'}{rows.estimate >= 0 ? `, ${about(rows.estimate)} in all` : ''}
 								</caption>
-								<thead><tr>{#each rows.columns as c, i (i)}<th scope="col" class:pin={i === pinned}><bdi dir="auto">{c.name}</bdi> <span class="word">{c.type}{c.key ? ', key' : ''}</span></th>{/each}</tr></thead>
+								<thead><tr>{#each rows.columns as c, i (i)}<th scope="col" class={{ pin: i === pinned }}><bdi dir="auto">{c.name}</bdi> <span class="word">{c.type}{c.key ? ', key' : ''}</span></th>{/each}</tr></thead>
 								<tbody>
 									{#each rows.rows as row, r (r)}
 										<tr>
 											{#each row ?? [] as cell, i (i)}
-												{#if rows.columns[i]?.key}<th scope="row" class:pin={i === pinned}><ExplorerCell {cell} /></th>{:else}<td><ExplorerCell {cell} /></td>{/if}
+												{#if rows.columns[i]?.key}<th scope="row" class={{ pin: i === pinned }}><ExplorerCell {cell} /></th>{:else}<td><ExplorerCell {cell} /></td>{/if}
 											{/each}
 										</tr>
 									{/each}

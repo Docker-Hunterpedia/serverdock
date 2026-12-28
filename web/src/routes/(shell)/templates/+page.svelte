@@ -77,8 +77,8 @@
 		{#if category === INSTALLED}
 		<ul class="grid" role="list">
 			{#each installed as i (i.project)}
-				{@const t = of(i.template)}
-				{@const newer = Number(t?.version) > Number(i.version)}
+				{const t = $derived(of(i.template))}
+				{const newer = $derived(Number(t?.version) > Number(i.version))}
 				<li class="tile">
 					<h3><AppIcon id={i.template} name={t?.name ?? i.template} logo={t?.logo} /><span><a href="/templates/installed/{i.project}">{i.project}</a><small>{t?.name ?? i.template}</small></span></h3>
 					<p class="state">

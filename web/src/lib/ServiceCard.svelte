@@ -19,9 +19,9 @@
 	});
 </script>
 
-<div class="sc" class:bad>
+<div class={['sc', { bad }]}>
 	<div class="top">
-		<span class="sq" class:db={s.database} aria-hidden="true"><Icon name={s.database ? 'databases' : s.static ? 'globe' : 'services'} /></span>
+		<span class={['sq', { db: s.database }]} aria-hidden="true"><Icon name={s.database ? 'databases' : s.static ? 'globe' : 'services'} /></span>
 		<div class="nm">
 			<h2><a href={servicePath(s)}>{s.name}</a></h2>
 			<span class="kind">{kind}</span>
@@ -32,10 +32,10 @@
 	{#if uses.length}<p class="uses">Uses {#each uses as u, i (u.to)}{i ? ', ' : ''}<b title={u.names.join(', ')}>{u.to}</b>{/each}</p>{/if}
 	<p class="last">
 		{#if l}
-			{@const m = deployStatusInfo(l.status)}
-			{@const at = l.finished_at ?? l.created_at}
+			{const m = $derived(deployStatusInfo(l.status))}
+			{const at = $derived(l.finished_at ?? l.created_at)}
 			<a href={deployPath(s.project, s.name, l.number)}>Deploy #{l.number}<span class="sr"> of {s.name}</span></a>
-			<span class:wrong={l.status === 'failed'}><Mark symbol={m.symbol} icon={m.icon} /> {l.status === 'running' ? 'Deploying' : m.word}</span>
+			<span class={{ wrong: l.status === 'failed' }}><Mark symbol={m.symbol} icon={m.icon} /> {l.status === 'running' ? 'Deploying' : m.word}</span>
 			<time datetime={at} title={absolute(at)}>{relative(at, now)}</time>
 		{:else}Never deployed{/if}
 	</p>

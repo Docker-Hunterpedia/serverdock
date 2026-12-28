@@ -78,7 +78,7 @@
 		</section>
 	{:else}
 		{#if worst}
-			{@const w = certStatus(worst)}
+			{const w = $derived(certStatus(worst))}
 			<p class="strip" data-testid="cert-strip">
 				<StatusIcon name={w.icon} />
 				<span><strong>{worst.name}</strong> {worst.state === 'expired' ? 'has expired' : `expires in ${worst.days_left} ${worst.days_left === 1 ? 'day' : 'days'}`} and is used by {usedByCount(worst.used_by.length).toLowerCase()}.{#if worst.cloudflare_origin}{' '}Cloudflare doesn't remind you.{/if} <a href="/settings/certificates/{encodeURIComponent(worst.name)}">Open {worst.name}</a> to replace it.</span>
@@ -105,7 +105,7 @@
 				{:else if key === 'issuer'}{c.issuer}
 				{:else if key === 'expires'}<span class="nw">{dateOrUnknown(c.not_after)}</span>
 				{:else if key === 'used'}{#if c.used_by.length === 0}No domain{:else if c.used_by.length <= 3}{c.used_by.join(', ')}{:else}{usedByCount(c.used_by.length)}{/if}
-				{:else}{@const s = certStatus(c)}<span class="nowrap"><StatusIcon name={s.icon} /> {s.text}</span>
+				{:else}{const s = $derived(certStatus(c))}<span class="nowrap"><StatusIcon name={s.icon} /> {s.text}</span>
 				{/if}
 			{/snippet}
 		</ResponsiveTable>

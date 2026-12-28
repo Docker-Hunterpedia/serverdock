@@ -328,7 +328,7 @@
 		<label class="chk"><input type="checkbox" id="f-deep" bind:checked={acceptDeep} /><span>I accept: {DEEP_NAME}</span></label>
 	{/if}
 	{#if zone && !tunnel && noAddress}
-		{@const at = addressPlace(server)}
+		{const at = $derived(addressPlace(server))}
 		<p class="banner" data-testid="no-address"><StatusIcon name="warn" /> ServerDock cannot make the DNS record yet: no public address is entered for {server || 'this server'}. Enter it first at <a href={at.href}>{at.text}</a>, or add the domain and make the record yourself.</p>
 	{:else if zone && !tunnel}
 		<div class="field">

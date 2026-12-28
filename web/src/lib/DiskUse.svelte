@@ -190,7 +190,7 @@
 		{#snippet row(l: Line)}
 			<li class="r" data-row={l.spec.key}>
 				<span class="n">{l.spec.name}</span>
-				<span class="z" class:unk={typeof l.row?.bytes !== 'number'}>{sizeWords(l.row)}</span>
+				<span class={['z', { unk: typeof l.row?.bytes !== 'number' }]}>{sizeWords(l.row)}</span>
 				<span class="a">
 					{#if l.spec.action === 'cleanup' && canClean}
 						<button type="button" onclick={oncleanup} aria-disabled={busy ? 'true' : undefined}>Clean up now<span class="sr">{' '}(old images)</span></button>
@@ -222,7 +222,7 @@
 				{#if other}
 					<li class="r" data-row="other">
 						<span class="n">Other</span>
-						<span class="z" class:unk={typeof other.bytes !== 'number'}>{sizeWords(other)}</span>
+						<span class={['z', { unk: typeof other.bytes !== 'number' }]}>{sizeWords(other)}</span>
 						<span class="a"></span>
 						<span class="d">{otherDetail} · check: <code>{OTHER_CHECK}</code></span>
 					</li>

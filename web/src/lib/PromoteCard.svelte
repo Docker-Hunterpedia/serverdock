@@ -101,7 +101,7 @@
 			</form>
 			{#if targets.length < able.length}<p class="hint">Apps that use a folder of the server are not listed: promoting to them needs an administrator.</p>{/if}
 			{#if result}
-				{@const [p, n] = result.to.split('/')}
+				{const [p, n] = $derived(result.to.split('/'))}
 				<p class="note" data-testid="promoted"><a href={deployPath(p, n, result.deploy)}>Follow deploy #{result.deploy} of {result.to}</a>{#if result.notice}. {result.notice}{/if}</p>
 			{/if}
 		{/if}

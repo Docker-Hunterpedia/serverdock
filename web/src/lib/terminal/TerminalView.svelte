@@ -153,12 +153,10 @@
 		node.addEventListener('paste', onPaste, true);
 		node.addEventListener('drop', onDrop, true);
 		node.addEventListener('beforeinput', onInput, true);
-		return {
-			destroy() {
-				node.removeEventListener('paste', onPaste, true);
-				node.removeEventListener('drop', onDrop, true);
-				node.removeEventListener('beforeinput', onInput, true);
-			}
+		return () => {
+			node.removeEventListener('paste', onPaste, true);
+			node.removeEventListener('drop', onDrop, true);
+			node.removeEventListener('beforeinput', onInput, true);
 		};
 	}
 
@@ -459,7 +457,7 @@
 		<a class="skip" href="#after-terminal">Skip the terminal</a>
 		<figure class="frame">
 			<figcaption>{target}</figcaption>
-			<div class="screen" data-testid="terminal-screen" bind:this={box} use:guardText></div>
+			<div class="screen" data-testid="terminal-screen" bind:this={box} {@attach guardText}></div>
 		</figure>
 		<span id="after-terminal" tabindex="-1"></span>
 	{:else if ended}

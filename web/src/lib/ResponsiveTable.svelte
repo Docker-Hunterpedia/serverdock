@@ -86,17 +86,17 @@
 {#if rows.length === 0}
 	<p class="empty-note">{empty}</p>
 {:else}
-	<div class="tables" class:tight class:dense={cardsWhenTight} class:fixed={!!colClasses}>
+	<div class={['tables', { tight, dense: cardsWhenTight, fixed: !!colClasses }]}>
 	<p class="scroll-cue" id={cueId} hidden={!overflows || cardsWhenTight}>Scroll sideways for more columns</p>
 	<!-- A focusable, named group: a keyboard user can scroll it with the arrow keys even when no cell holds a link
 	     (the Settings tables). role="group", not "region", so many tables do not each become a landmark. -->
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 	<div class="table-wrap" {@attach watchOverflow} tabindex="0" role="group" aria-labelledby={captionId} aria-describedby={overflows && !cardsWhenTight ? cueId : undefined}>
 	<table>
-		<caption id={captionId} class:sr={hideCaption}>{caption}</caption>
+		<caption id={captionId} class={{ sr: hideCaption }}>{caption}</caption>
 		{#if colClasses}<colgroup>{#each colClasses as c, i (i)}<col class={c} />{/each}</colgroup>{/if}
 		<thead>
-			<tr>{#each columns as c, i (c.key)}<th scope="col" class:first={i === 0}>{c.label}</th>{/each}</tr>
+			<tr>{#each columns as c, i (c.key)}<th scope="col" class={{ first: i === 0 }}>{c.label}</th>{/each}</tr>
 		</thead>
 		<tbody>
 			{#each rows as r (rowKey(r))}

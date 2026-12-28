@@ -23,7 +23,7 @@
 </script>
 
 <div class="alerts">
-	<div role="alert" tabindex="-1" bind:this={box} class="alert" class:shown={!!error}>
+	<div role="alert" tabindex="-1" bind:this={box} class={['alert', { shown: !!error }]}>
 		{#if error}
 			<p><StatusIcon name="error" /> {error}{#if links.length === 1}{' '}<a href="#{links[0].id}" onclick={(e) => toField(e, links[0].id)}>{links[0].text}</a>{/if}</p>
 			{#if links.length > 1}

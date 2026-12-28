@@ -19,6 +19,9 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - API: `shield.status` checks and `system.checks` give the command in a new `command` field; it is no longer part of `detail`.
 - Help links in the panel that opened a guide, the install page or the Compose page on GitHub now open the same page on https://serverdock.oday-bakkour.com.
 
+### Templates
+- Umami and listmonk start with PostgreSQL 17.11 instead of 17.6. Installed ones are offered the update on their project's page.
+
 ## v0.2.0 — 2026-12-26
 
 A new dashboard, 441 app templates, and the rest of Phase 2: builds and previews, moving apps between servers, app protection, environments and members, volume backups, and a web terminal.

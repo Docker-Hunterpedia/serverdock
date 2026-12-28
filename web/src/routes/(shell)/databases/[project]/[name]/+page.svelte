@@ -378,7 +378,7 @@
 
 	<Card id="backups" title="Backups" wide>
 		{#if list}
-			{@const t = list.restore_test}
+			{const t = $derived(list.restore_test)}
 			<p class="tested"><StatusIcon name={t?.state === 'failed' ? 'error' : t?.state === 'passed' ? 'ok' : 'info'} /> <span>{testWords(t, loadedAt)}</span></p>
 			{#if may && !preview}
 				<div class="actions">
@@ -405,7 +405,7 @@
 					{#if key === 'id'}
 						{b.id}
 					{:else if key === 'state'}
-						{@const s = backupState(b.state)}
+						{const s = $derived(backupState(b.state))}
 						{#if b.state === 'missing'}
 							<span class="gone"
 								><svg class="goneicon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.75" /><path d="M3.3 12.7 12.7 3.3" /></svg>{s.word}</span
@@ -437,7 +437,7 @@
 		<Card id="restores" title="Restores">
 			<ul class="rows restores">
 				{#each list.restores as r (r.id)}
-					{@const s = backupState(r.state)}
+					{const s = $derived(backupState(r.state))}
 					<li>
 						<Badge symbol={s.symbol} icon={s.icon} word={s.word} tone={s.tone} /> From backup {r.backup}, {absolute(r.started_at)}{#if r.pre_backup}; backup {r.pre_backup} was taken just before{/if}.
 						{#if r.error}<p class="small">{r.error}</p>{/if}

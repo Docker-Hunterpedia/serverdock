@@ -161,7 +161,7 @@
 <Card id="live" title="Live output" subpage testid="live-logs">
 	{#snippet actions()}
 		<!-- One button whose words switch, so focus stays on it when the stream starts or stops. -->
-		<button type="button" class:primary={!running} data-testid="live-toggle" onclick={() => (running ? stop() : void start())}>{running ? 'Stop live output' : phase === 'ended' ? 'Start live output again' : 'Start live output'}</button>
+		<button type="button" class={{ primary: !running }} data-testid="live-toggle" onclick={() => (running ? stop() : void start())}>{running ? 'Stop live output' : phase === 'ended' ? 'Start live output again' : 'Start live output'}</button>
 	{/snippet}
 	<p class="note">Nothing is read until you start the live output. Times come from the app's own lines; the output of the live version is shown, the newest last.</p>
 	{#if containers.length > 1}

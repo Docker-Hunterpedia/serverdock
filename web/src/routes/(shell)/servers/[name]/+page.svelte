@@ -477,7 +477,7 @@
 					<dt>Certificate</dt>
 					<dd>
 						{#if s.cert_not_after}
-							{@const note = certNote(s)}
+							{const note = $derived(certNote(s))}
 							<span>Expires {absolute(s.cert_not_after)}.</span>
 							{#if s.renewed_at}<span class="sl">Last renewed {absolute(s.renewed_at)}.</span>{/if}
 							{#if note}
@@ -521,7 +521,7 @@
 				{#if local}
 					<AddressForm ipv4={zones.address.ipv4} ipv6={zones.address.ipv6} known={{ addrs: serverAddrs.list, from: 'what the last Check DNS saw' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
 				{:else}
-					{@const a = zones.server_addresses.find((x) => x.server === s?.name)}
+					{const a = $derived(zones.server_addresses.find((x) => x.server === s?.name))}
 					<AddressForm server={s.name} ipv4={a?.ipv4} ipv6={a?.ipv6} known={{ addrs: s.enrolled_from ? [s.enrolled_from] : [], from: 'the address it enrolled from' }} onsay={(t) => void said(t)} onsaved={() => load(false, true)} />
 				{/if}
 			</Card>

@@ -4,7 +4,7 @@
 	let failed = $state(false);
 </script>
 
-<span class="ico" class:logo={logo && !failed} aria-hidden="true">
+<span class={['ico', { logo: logo && !failed }]} aria-hidden="true">
 	{#if logo && !failed}<img src="/api/v1/templates/{encodeURIComponent(id)}/logo" alt="" width="40" height="40" loading="lazy" decoding="async" onerror={() => (failed = true)} />{:else}{name.slice(0, 2)}{/if}
 </span>
 

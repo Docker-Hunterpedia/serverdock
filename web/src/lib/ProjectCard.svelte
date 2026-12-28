@@ -22,7 +22,7 @@
 	const several = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 </script>
 
-<div class="pc" class:bad={p.bad > 0} data-project={p.name}>
+<div class={['pc', { bad: p.bad > 0 }]} data-project={p.name}>
 	<div class="top">
 		<span class="sq" aria-hidden="true">{p.name.replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase()}</span>
 		<h2><a href={projectPath(p.name)}>{p.name}</a></h2>
@@ -31,8 +31,8 @@
 	</div>
 	<ul class="svcs" role="list">
 		{#each p.services.slice(0, MAX) as s (s.service)}
-			{@const m = isDeploying(s) ? { symbol: '…', word: 'Deploying' } : stateInfo(s.state)}
-			<li title={m.word}><span class:icon-ok={m.symbol === '●'}><Mark symbol={m.symbol} icon={m.icon} /></span> {s.name}<span class="sr">: {m.word}</span></li>
+			{const m = $derived(isDeploying(s) ? { symbol: '…', word: 'Deploying' } : stateInfo(s.state))}
+			<li title={m.word}><span class={{ 'icon-ok': m.symbol === '●' }}><Mark symbol={m.symbol} icon={m.icon} /></span> {s.name}<span class="sr">: {m.word}</span></li>
 		{/each}
 		{#if p.services.length > MAX}<li>+{p.services.length - MAX} more</li>{/if}
 	</ul>

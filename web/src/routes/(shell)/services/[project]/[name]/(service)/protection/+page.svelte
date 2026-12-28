@@ -103,7 +103,7 @@
 			{#if guard.probes_watch_until}<p>The probe pack only watches until {absolute(guard.probes_watch_until)}, then it refuses.</p>{/if}
 			{#if guard.bans_watch_until}<p>Bans only watch until {absolute(guard.bans_watch_until)}, then they apply.</p>{/if}
 			{#if guard.counters}
-				{@const c = guard.counters}
+				{const c = $derived(guard.counters)}
 				<h3>Since the server's proxy started</h3>
 				{#if !counted(c.refused).length && !counted(c.watched).length}<p>Nothing refused.</p>{/if}
 				{#if counted(c.refused).length}<p data-testid="refused">Refused or slowed: {counted(c.refused).map(([k, n]) => `${reasonWord(k)} ${n}`).join(', ')}.</p>{/if}
