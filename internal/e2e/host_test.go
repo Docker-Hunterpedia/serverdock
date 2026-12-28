@@ -269,6 +269,9 @@ if command -v docker >/dev/null 2>&1; then
 fi
 rm -rf /var/lib/serverdock /var/lib/serverdock-cli /etc/serverdock /var/lib/.serverdock-install.* /usr/local/bin/serverdock /run/serverdock-e2e
 rm -f /etc/serverdock-e2e/kill-after
+systemctl disable --now serverdock-host-read.socket serverdock-host-job.socket 2>/dev/null
+rm -rf /etc/systemd/system/serverdock-host-read* /etc/systemd/system/serverdock-host-job* /var/lib/serverdock-host
+userdel serverdock-journal 2>/dev/null
 userdel serverdock 2>/dev/null
 getent group serverdock >/dev/null && groupdel serverdock 2>/dev/null
 exit 0`
