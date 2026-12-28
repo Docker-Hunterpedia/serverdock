@@ -29,6 +29,12 @@
 	"(shell)/servers/[name]/settings": {"group": "server", "at": "/servers/local/settings"},
 	"(shell)/servers/[name]/terminal": {"group": "server", "at": "/servers/local/terminal"},
 	"(shell)/servers/[name]/updates": {"group": "server", "at": "/servers/local/updates"},
+	"(shell)/preview/fleet": {"group": "server", "at": "/preview/fleet"},
+	"(shell)/preview/fleet/databases": {"group": "server", "at": "/preview/fleet/databases"},
+	"(shell)/preview/fleet/staging": {"group": "server", "at": "/preview/fleet/staging"},
+	"(shell)/preview/fleet/status": {"group": "server", "at": "/preview/fleet/status"},
+	"(shell)/preview/fleet/updates": {"group": "server", "at": "/preview/fleet/updates"},
+	"(shell)/preview/fleet/uptime": {"group": "server", "at": "/preview/fleet/uptime"},
 	"(shell)/preview/security": {"group": "server", "at": "/preview/security"},
 	"(shell)/preview/security/dependencies": {"group": "server", "at": "/preview/security/dependencies"},
 	"(shell)/preview/security/end-of-support": {"group": "server", "at": "/preview/security/end-of-support"},
@@ -105,5 +111,6 @@
 	"(shell)/templates": {"group": "create", "at": "/templates"},
 	"(shell)/templates/[id]": {"group": "create", "at": "/templates/vaultwarden"},
 	"(shell)/templates/installed/[project]": {"group": "create", "at": "/templates/installed/shop"},
+	"preview-status": {"group": "out", "at": "/preview-status"},
 	"signed-out": {"group": "out", "at": "/signed-out"}
 }
