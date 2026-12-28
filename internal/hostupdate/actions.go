@@ -229,7 +229,7 @@ func Register(r *actions.Registry, d *Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[actions.None, EnqueueOut]{
-		Name: ActionCheck, Summary: "Check for server (Linux) updates: root refreshes the package lists and simulates an upgrade. It installs nothing. Needs fresh two-factor sign-in.",
+		Name: ActionCheck, Summary: "Check for server (Linux) updates: root refreshes the package lists and simulates an upgrade. It installs nothing. Needs a signed-in session.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target: func(actions.None) string { return d.Hostname },
 		Execute: func(ctx context.Context, c actions.Call, _ actions.None) (EnqueueOut, error) {
@@ -237,14 +237,14 @@ func Register(r *actions.Registry, d *Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[UpgradeIn, EnqueueOut]{
-		Name: ActionUpgrade, Summary: "Install the server's pending (Linux) updates with apt upgrade. Root refreshes the lists first and stops when the list changed since the last check. Needs fresh two-factor sign-in and the server's name as the confirmation.",
+		Name: ActionUpgrade, Summary: "Install the server's pending (Linux) updates with apt upgrade. Root refreshes the lists first and stops when the list changed since the last check. Needs a signed-in session and the server's name as the confirmation.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: func(UpgradeIn) string { return d.Hostname },
 		Execute: func(ctx context.Context, c actions.Call, in UpgradeIn) (EnqueueOut, error) {
 			return d.enqueue(ctx, c, checks.UpdateUpgrade, in.ListSHA256)
 		},
 	})
 	actions.Register(r, actions.Def[ConfirmedIn, EnqueueOut]{
-		Name: ActionReboot, Summary: "Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs fresh two-factor sign-in and the server's name as the confirmation.",
+		Name: ActionReboot, Summary: "Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs a signed-in session and the server's name as the confirmation.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, Target: target,
 		Execute: func(ctx context.Context, c actions.Call, _ ConfirmedIn) (EnqueueOut, error) {
 			return d.enqueue(ctx, c, checks.UpdateReboot, "")

@@ -151,17 +151,17 @@ test.describe('Settings > Panel address', () => {
 		await expectNoAxeViolations(page, 'Panel address, keep-IP by flag');
 	});
 
-	test('keep-IP switch needs a code and snaps back when refused', async ({ page, server, admin }) => {
+	test('keep-IP switch asks for no code and snaps back when refused', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await mockAction(page, 'panel.status', { ...PANEL_IDLE, domain: 'panel.example.com', state: 'secure', trusted: true, trusted_for_redirects: true });
 		const seen: unknown[] = [];
-		await stepUpThen(page, 'panel.set_keep_ip', { applied: true, keep_ip: true, keep_ip_source: 'switch' }, seen);
+		await page.route('**/api/v1/actions/panel.set_keep_ip', (r) => (seen.push(r.request().postDataJSON()), r.fulfill({ contentType: 'application/json', body: JSON.stringify({ data: { applied: true, keep_ip: true, keep_ip_source: 'switch' } }) })));
 		await page.goto(`${server.baseURL}/settings/panel`);
 		const sw = page.getByRole('switch', { name: /Keep the panel working on the IP address/ });
 		await sw.click();
-		await typeCode(page, 'Keep the IP address working');
 		await expect(status(page)).toContainText('The IP address keeps working.');
-		expect(seen).toEqual([{ on: true }, { on: true }]);
+		await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toHaveCount(0);
+		expect(seen).toEqual([{ on: true }]);
 		// A refusal puts the switch back to what the server has.
 		await page.unroute('**/api/v1/actions/panel.set_keep_ip');
 		await mockAction(page, 'panel.set_keep_ip', refusal('conflict', 'Not now.'), 409);

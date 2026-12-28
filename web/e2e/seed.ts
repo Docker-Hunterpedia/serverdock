@@ -394,7 +394,7 @@ export const mockDeployLog = (page: Page, log: { text?: string; truncated?: bool
 export const CHECKS_DOCS = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/install.md#server-checks';
 const CLOCK_UNKNOWN =
 	'systemd-timesyncd does not report a synchronised clock. Either the clock is not synchronised, or another time service is used, which ServerDock does not read. A wrong clock breaks HTTPS certificates and sign-in codes. Check with: timedatectl';
-const DISK_FIX = 'Free some disk space (remove unused images with docker image prune, old logs and backups), or use a bigger disk.';
+const DISK_FIX = 'Free some disk space (unused images, old logs and backups), or use a bigger disk.';
 export type CheckKind = 'ok' | 'not_supervised' | 'disk_warning' | 'disk_problem' | 'disk_unknown' | 'clock_unknown';
 
 /** The system.checks answer: all three checks, the ones named in `kinds` in their failing state. */
@@ -406,9 +406,9 @@ export function checksFixture(...kinds: CheckKind[]) {
 				? { id: 'supervised', state: 'warning', title: 'ServerDock does not look supervised', docs: CHECKS_DOCS, detail: 'It does not look like ServerDock runs under systemd, so nothing may restart it after a crash or a reboot. Check with: sudo serverdock status' }
 				: { id: 'supervised', state: 'ok', title: 'ServerDock runs under a service manager', docs: CHECKS_DOCS, detail: 'ServerDock looks like it runs under systemd.' },
 			has('disk_problem')
-				? { id: 'disk-data', state: 'problem', title: "Free disk space for ServerDock's data", docs: CHECKS_DOCS, detail: `0.7 GiB free. ServerDock reports a problem below 1.0 GiB. ${DISK_FIX}` }
+				? { id: 'disk-data', state: 'problem', title: "Free disk space for ServerDock's data", docs: CHECKS_DOCS, detail: `0.7 GiB free. ServerDock reports a problem below 1.0 GiB. ${DISK_FIX}`, command: 'docker image prune' }
 				: has('disk_warning')
-					? { id: 'disk-data', state: 'warning', title: "Free disk space for ServerDock's data", docs: CHECKS_DOCS, detail: `2.4 GiB free. ServerDock warns below 3.0 GiB. ${DISK_FIX}` }
+					? { id: 'disk-data', state: 'warning', title: "Free disk space for ServerDock's data", docs: CHECKS_DOCS, detail: `2.4 GiB free. ServerDock warns below 3.0 GiB. ${DISK_FIX}`, command: 'docker image prune' }
 					: has('disk_unknown')
 						? { id: 'disk-data', state: 'unknown', title: "Free disk space for ServerDock's data", docs: CHECKS_DOCS, detail: 'Could not read the free space.' }
 						: { id: 'disk-data', state: 'ok', title: "Free disk space for ServerDock's data", docs: CHECKS_DOCS, detail: '12.0 GiB free.' },

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, countApiRequests, envBox, expect, expectNoAxeViolations, expireStepUp, KEPT, nextCode, secretLock, signIn, tabToElement, test } from './fixtures';
+import { callAction, countApiRequests, envBox, expect, expectNoAxeViolations, expireStepUp, KEPT, secretLock, signIn, tabToElement, test } from './fixtures';
 import { seedService } from './seed';
 import type { TestServer } from './server';
 
@@ -219,30 +219,27 @@ test.describe('Environment: each screen state', () => {
 });
 
 test.describe('Environment: save, conflict, replace', () => {
-	// An app that uses a folder of the server: a variable that runs code needs a fresh code.
+	// An app that uses a folder of the server: a variable that runs code is saved on the sign-in's two-factor alone.
 	function seedBound(server: TestServer) {
 		seedLive(server);
 		server.sql("INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES ((SELECT id FROM services), 'bind', '/srv/data', '/data', 'x')");
 	}
 	const savedVersion = async (page: Page, server: TestServer) => (await callAction<{ version: number }>(page, server, 'services.env_get', { service: REF })).version;
 
-	test('a typed variable that runs code asks for the code and is saved', async ({ page, server, admin }) => {
+	test('a typed variable that runs code is saved without asking for a code, although the last one is old', async ({ page, server, admin }) => {
 		seedBound(server);
 		await signIn(page, server, admin);
 		await openEnv(page, server);
 		expireStepUp(server);
 		await envBox(page).fill('NODE_OPTIONS=--max-old-space-size=256');
 		await page.getByRole('button', { name: 'Save variables' }).click();
-		const step = dialog(page, 'Confirm it is you');
-		await expect(step).toContainText(`to save the variables of ${REF}`);
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Save variables' }).click();
-		await expect(step).toBeHidden();
+		await expect.poll(() => savedVersion(page, server)).toBe(1);
+		await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 		await expect.poll(() => savedVersion(page, server)).toBe(1);
 		await expect(envBox(page)).toHaveValue('NODE_OPTIONS=--max-old-space-size=256');
 	});
 
-	test('an imported variable that runs code asks for the code; cancelling saves nothing', async ({ page, server, admin }) => {
+	test('an imported variable that runs code is saved by Save, without asking for a code', async ({ page, server, admin }) => {
 		seedBound(server);
 		await signIn(page, server, admin);
 		await openEnv(page, server);
@@ -251,16 +248,11 @@ test.describe('Environment: save, conflict, replace', () => {
 		await page.getByLabel('Paste the file here').fill('LD_PRELOAD=/data/x.so\n');
 		await page.getByRole('button', { name: 'Add to the text' }).click();
 		const save = page.getByRole('button', { name: 'Save variables' });
+		await expect(envBox(page)).toHaveValue('LD_PRELOAD=/data/x.so');
+		expect(await savedVersion(page, server)).toBe(0); // the import alone saves nothing
 		await save.click();
-		const step = dialog(page, 'Confirm it is you');
-		await step.getByRole('button', { name: 'Cancel' }).click();
-		await expect(envBox(page)).toHaveValue('LD_PRELOAD=/data/x.so'); // kept in the text
-		expect(await savedVersion(page, server)).toBe(0);
-		await save.click();
-		await step.getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Save variables' }).click();
-		await expect(step).toBeHidden();
 		await expect.poll(() => savedVersion(page, server)).toBe(1);
+		await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 	});
 
 	test('a plain variable is saved; the version and Deploy now follow; Deploy now says what it does', async ({ page, server, admin }) => {
@@ -383,7 +375,7 @@ test.describe('Environment: save, conflict, replace', () => {
 });
 
 test.describe('Environment: Show a saved secret', () => {
-	test('Show needs a fresh code, never moves focus, announces once, and Hide returns focus to Show', async ({ page, server, admin }) => {
+	test('Show does not ask for a code when the last one is old, never moves focus, announces once, and Hide returns focus to Show', async ({ page, server, admin }) => {
 		seedLive(server);
 		await signIn(page, server, admin);
 		await stubClipboard(page);
@@ -396,26 +388,7 @@ test.describe('Environment: Show a saved secret', () => {
 		await expect(live).toHaveAttribute('role', 'status');
 		expireStepUp(server);
 		await reveal.click();
-		const step = dialog(page, 'Confirm it is you');
-		await expect(step).toContainText('to show DATABASE_URL');
-		// A wrong code keeps what was typed, marks the field and links the error.
-		const code = step.getByLabel('Code from your authenticator');
-		await code.fill('000000');
-		await step.getByRole('button', { name: 'Confirm' }).click();
-		await expect(code).toHaveAttribute('aria-invalid', 'true');
-		await expect(code).toHaveValue('000000');
-		await expect(code).toBeFocused();
-		expect(await everythingOnThePage(page)).not.toContain(SECRET);
-		// Cancel: focus returns to Show and nothing was shown.
-		await step.getByRole('button', { name: 'Cancel' }).click();
-		await expect(reveal).toBeFocused();
-		await expect(live).toHaveText('Cancelled. Nothing was shown.');
-		expect(await everythingOnThePage(page)).not.toContain(SECRET);
-		// The right code: the value is shown read-only, focus stays on the button (now Hide), and "Value shown" is said once.
-		await reveal.click();
-		await code.fill(nextCode(admin));
-		await step.getByRole('button', { name: 'Confirm' }).click();
-		await expect(step).toBeHidden();
+		await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 		const shown = shownValue(page, 'DATABASE_URL');
 		await expect(shown).toHaveValue(SECRET);
 		await expect(shown).toHaveJSProperty('readOnly', true);
@@ -444,10 +417,6 @@ test.describe('Environment: Show a saved secret', () => {
 		expireStepUp(server);
 		await tabToElement(page, show(page), 'Show');
 		await page.keyboard.press('Enter');
-		const step = dialog(page, 'Confirm it is you');
-		await expect(step.getByLabel('Code from your authenticator')).toBeFocused();
-		await page.keyboard.type(nextCode(admin));
-		await page.keyboard.press('Enter');
 		await expect(shownValue(page, 'DATABASE_URL')).toHaveValue(SECRET);
 		await expect(hide(page)).toBeFocused();
 		await page.keyboard.press('Enter'); // Hide
@@ -462,8 +431,6 @@ test.describe('Environment: Show a saved secret', () => {
 		await openEnv(page, server);
 		expireStepUp(server);
 		await show(page).click();
-		await dialog(page, 'Confirm it is you').getByLabel('Code from your authenticator').fill(nextCode(admin));
-		await page.keyboard.press('Enter');
 		await expect(shownValue(page, 'DATABASE_URL')).toHaveValue(SECRET);
 		await page.getByRole('navigation', { name: 'Service sections' }).getByRole('link', { name: 'Deploys' }).click();
 		await expect(page.getByRole('heading', { name: 'Deploys', level: 2 })).toBeVisible();
@@ -584,7 +551,7 @@ test.describe('New service: environment variables', () => {
 });
 
 // A server with no Docker is also the place to check the reveal's audit trail needs no extra requests.
-test('Reveal sends exactly one reveal request per code', async ({ page, server, admin }) => {
+test('Reveal sends exactly one reveal request and asks for no code', async ({ page, server, admin }) => {
 	seedLive(server);
 	await signIn(page, server, admin);
 	await setVars(page, server, 0, [{ name: 'DATABASE_URL', secret: true, value: SECRET }]);
@@ -592,10 +559,9 @@ test('Reveal sends exactly one reveal request per code', async ({ page, server, 
 	const reqs = countApiRequests(page);
 	expireStepUp(server);
 	await show(page).click();
-	await dialog(page, 'Confirm it is you').getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await page.keyboard.press('Enter');
 	await expect(shownValue(page, 'DATABASE_URL')).toHaveValue(SECRET);
-	expect(reqs.seen.filter((p) => p.endsWith('services.env_reveal')).length).toBe(2); // the first is refused (403) and asks for the code; the second shows the value
+	expect(reqs.seen.filter((p) => p.endsWith('services.env_reveal')).length).toBe(1);
+	await expect(dialog(page, 'Confirm it is you')).toHaveCount(0);
 });
 
 test('a shown value and a typed secret are forgotten when the page is hidden; Show carries a clipboard-history hint', async ({ page, server, admin }) => {
@@ -606,8 +572,6 @@ test('a shown value and a typed secret are forgotten when the page is hidden; Sh
 	await envBox(page).fill(`DATABASE_URL=${KEPT}\nTYPED_TOKEN=typed-secret-0000`);
 	expireStepUp(server);
 	await show(page).click();
-	await dialog(page, 'Confirm it is you').getByLabel('Code from your authenticator').fill(nextCode(admin));
-	await page.keyboard.press('Enter');
 	await expect(shownValue(page, 'DATABASE_URL')).toHaveValue(SECRET);
 	await expect(page.getByText('Clipboard history apps may keep a copy')).toBeVisible();
 	await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));

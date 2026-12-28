@@ -310,21 +310,21 @@ type AutoUpdateChangeOut struct {
 func (d *svcDeps) registerAutoUpdate(r *actions.Registry) {
 	refTarget := func(in ServiceRefIn) string { return in.Service }
 	actions.Register(r, actions.Def[AutoUpdateIn, AutoUpdateChangeOut]{
-		Name: "services.auto_update_set", Summary: "Turn on or change a service's auto-update policy: patch (default) or minor updates of the same major version, an optional time window, backup first, pull by digest, the health gate with automatic rollback, and a pause after any failure. For a registry image on a version tag (not git, no bind mount). Needs fresh two-factor confirmation; API tokens, MCP clients and webhooks are always denied: it lets code nobody reviewed run unattended.",
+		Name: "services.auto_update_set", Summary: "Turn on or change a service's auto-update policy: patch (default) or minor updates of the same major version, an optional time window, backup first, pull by digest, the health gate with automatic rollback, and a pause after any failure. For a registry image on a version tag (not git, no bind mount). Needs a signed-in session; API tokens, MCP clients and webhooks are always denied: it lets code nobody reviewed run unattended.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in AutoUpdateIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in AutoUpdateIn) (AutoUpdateChangeOut, error) {
 			return d.autoUpdateSet(ctx, c, in)
 		},
 	})
 	actions.Register(r, actions.Def[ServiceRefIn, AutoUpdateChangeOut]{
-		Name: "services.auto_update_off", Summary: "Turn off a service's auto-update policy. An update already running finishes; one that is queued is cancelled. Turning it off only removes unattended change, so it needs write scope and no fresh two-factor code.",
+		Name: "services.auto_update_off", Summary: "Turn off a service's auto-update policy. An update already running finishes; one that is queued is cancelled. Turning it off only removes unattended change, so it needs only write scope.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: refTarget,
 		Execute: func(ctx context.Context, c actions.Call, in ServiceRefIn) (AutoUpdateChangeOut, error) {
 			return d.autoUpdateOff(ctx, c, in)
 		},
 	})
 	actions.Register(r, actions.Def[AutoUpdateResumeIn, AutoUpdateChangeOut]{
-		Name: "services.auto_update_resume", Summary: "Acknowledge a paused policy so updates are applied again. By default the failed version is put on the skip list (only newer versions are tried). Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "services.auto_update_resume", Summary: "Acknowledge a paused policy so updates are applied again. By default the failed version is put on the skip list (only newer versions are tried). Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in AutoUpdateResumeIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in AutoUpdateResumeIn) (AutoUpdateChangeOut, error) {
 			return d.autoUpdateResume(ctx, c, in)

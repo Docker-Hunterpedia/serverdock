@@ -170,7 +170,7 @@ func whoOf(c actions.Call) Who {
 }
 
 // Register registers shield.status and the access actions (plan 0015, Actions). The
-// access writes are Sensitive and SessionOnly: they need fresh two-factor, and API tokens
+// access writes are Sensitive and SessionOnly: they need a signed-in session, and API tokens
 // and MCP clients can never run them. access.get is SessionOnly too: it carries the
 // requester's address and the allowed ranges, which an AI client has no need to see.
 func Register(r *actions.Registry, d Deps) {

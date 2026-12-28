@@ -56,7 +56,7 @@ func projectName(s string) error {
 
 func registerAfter(r *actions.Registry, x *Runner) {
 	actions.Register(r, actions.Def[GoBackIn, GoBackOut]{
-		Name: "adopt.go_back", Summary: "Go back to the old app: the new app's containers are stopped and removed and the old containers started again, with their data as it was when they were stopped; what was written since stays in the new volumes. Needs a signed-in admin, fresh two-factor confirmation and the project's name typed.",
+		Name: "adopt.go_back", Summary: "Go back to the old app: the new app's containers are stopped and removed and the old containers started again, with their data as it was when they were stopped; what was written since stays in the new volumes. Needs a signed-in admin and the project's name typed.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target: func(in GoBackIn) string { return in.Project },
 		Execute: func(ctx context.Context, c actions.Call, in GoBackIn) (GoBackOut, error) {
@@ -64,7 +64,7 @@ func registerAfter(r *actions.Registry, x *Runner) {
 		},
 	})
 	actions.Register(r, actions.Def[CloseIn, CloseOut]{
-		Name: "adopt.close", Summary: "Finish an adoption: its record ends and nothing is deleted. The old containers stay stopped and are yours to remove. For one that needs attention the new apps become ordinary apps, and one may then start beside the old one: delete what should not run. For an old app that is back without some containers it only ends the alert. Needs a signed-in admin, fresh two-factor confirmation and the project's name typed.",
+		Name: "adopt.close", Summary: "Finish an adoption: its record ends and nothing is deleted. The old containers stay stopped and are yours to remove. For one that needs attention the new apps become ordinary apps, and one may then start beside the old one: delete what should not run. For an old app that is back without some containers it only ends the alert. Needs a signed-in admin and the project's name typed.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target: func(in CloseIn) string { return in.Project },
 		Execute: func(ctx context.Context, _ actions.Call, in CloseIn) (CloseOut, error) {

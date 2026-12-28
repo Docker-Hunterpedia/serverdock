@@ -4,6 +4,8 @@
 import { runAction } from './api';
 import type { components } from './api-types';
 import { domainPath, splitHeading, type Domain, type DomainList, type PanelStatus } from './domains';
+import { diskFix, hostFix, type Fix } from './fixes';
+import type { HostStatus } from './hostupdates';
 import { checkState, byLabel, deployWord, kindLabel, reasonLabel, statusWord } from './labels';
 import { currentHref } from './settings';
 import { attentionLinkText, attentionIcon, type Maintenance } from './maintenance';
@@ -51,6 +53,8 @@ export type Entry = {
 	replace?: boolean;
 	/** The link leaves the panel (opens in a new tab). */
 	external?: boolean;
+	/** The button of the panel page that fixes it, or why there is none (lib/fixes.ts). */
+	fix?: Fix;
 	/** A how-to guide (https) shown after the link. */
 	guide?: string;
 	/** The symbol is hidden from a screen reader, so a "Warning" is said for it. */
@@ -105,6 +109,8 @@ export type AttentionInput = {
 	maintenance?: Maintenance;
 	/** ShieldDock's checks and open alerts (plan 0017 D7). */
 	shield?: ShieldStatus;
+	/** host.updates_status, read only when an updates or restart warning shows; undefined when it could not be read. */
+	host?: HostStatus;
 	/** The servers (plan 0031): one entry per server that needs attention. */
 	servers?: ServerRow[];
 	/** How many change requests of AI clients wait for a decision (plan 0038). */
@@ -126,18 +132,24 @@ export function attentionEntries(i: AttentionInput): Entry[] {
 	}
 	for (const c of attentionChecks(i.checks)) {
 		const w = checkState(c.state);
-		out.push({ key: `check:${c.id}`, kind: 'check', symbol: w.symbol, icon: w.icon, text: `${w.word}: ${c.title}.`, check: c, href: `/shield#check-${c.id}`, hrefText: 'See the check on ShieldDock' });
+		const fix = diskFix(c);
+		out.push({ key: `check:${c.id}`, kind: 'check', symbol: w.symbol, icon: w.icon, text: `${w.word}: ${c.title}.`, check: c, fix, ...(fix ? {} : { href: `/shield#check-${c.id}`, hrefText: 'See the check on ShieldDock' }) });
 	}
 	if (i.docker?.pre_28) {
 		out.push({ key: 'pre28', kind: 'engine', symbol: '◆', text: `Docker${i.docker.engine ? ` ${i.docker.engine}` : ''} is older than 28: other machines on your network may reach app ports directly.`, href: DOCKER_N13_URL, hrefText: 'Read about this (opens GitHub)', external: true });
 	}
+	const listedChecks = new Set<string>();
 	for (const c of i.shield?.checks ?? []) {
 		if (c.state !== 'warning' && c.state !== 'problem') continue;
+		listedChecks.add(c.id);
 		const w = checkState(c.state);
-		const restart = c.id === 'restart-needed';
-		out.push({ key: `shield:${c.id}`, kind: 'shield', symbol: w.symbol, icon: w.icon, text: restart ? `${c.title}: ${shorten(c.detail, 160)}` : `${w.word}: ${c.title}.`, warning: restart, href: '/shield', hrefText: 'Open ShieldDock', guide: restart && c.guide?.startsWith('https://') ? c.guide : undefined });
+		const fix = hostFix(c, i.host);
+		// A warning with its own fix says what is wrong; the others point at ShieldDock.
+		const said = fix || c.id === 'restart-needed';
+		out.push({ key: `shield:${c.id}`, kind: 'shield', symbol: w.symbol, icon: w.icon, text: said ? `${c.title}: ${shorten(c.detail, 160)}` : `${w.word}: ${c.title}.`, warning: !!said, fix, ...(fix ? {} : { href: '/shield', hrefText: 'Open ShieldDock' }), guide: said && c.guide?.startsWith('https://') ? c.guide : undefined });
 	}
-	const open = i.shield?.alerts.filter((a) => a.needs_action).length ?? 0;
+	// The alert of a check that is listed here is the same problem: it is not counted again.
+	const open = i.shield?.alerts.filter((a) => a.needs_action && !(a.source === 'host_check' && listedChecks.has(a.key))).length ?? 0;
 	if (open > 0) out.push({ key: 'shield-alerts', kind: 'shield', icon: 'warn', text: `${open} open ShieldDock ${open === 1 ? 'alert' : 'alerts'}.`, href: '/shield', hrefText: 'Open ShieldDock' });
 	if (i.requests) out.push({ key: 'requests', kind: 'panel', symbol: '◆', text: `${i.requests} change ${i.requests === 1 ? 'request' : 'requests'} from an AI client ${i.requests === 1 ? 'waits' : 'wait'} for your decision.`, href: '/changes', hrefText: 'Open Change requests' });
 	if ((i.exposed ?? 0) > 0) {

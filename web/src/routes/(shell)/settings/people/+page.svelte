@@ -105,14 +105,12 @@
 	}
 
 	/** One change to a person or an invitation, then the list again. */
-	async function change<N extends ActionName>(why: string, verb: string, action: N, input: ActionInput<N>, done: string, confirm?: string) {
+	async function change<N extends ActionName>(action: N, input: ActionInput<N>, done: string, confirm?: string) {
 		if (busy) return;
 		busy = true;
 		error = null;
 		unrecorded = false;
 		status = 'Sending…';
-		stepWhy = why;
-		stepVerb = verb;
 		try {
 			await withStepUp(() => runAction(...actionCall(action, input, undefined, confirm)));
 			const read = await load(true);
@@ -145,7 +143,10 @@
 			warnings: up ? [] : [KNOWN],
 			confirm: up ? 'Make administrator' : 'Make member'
 		});
-		if (ok) await change(`to change the role of ${p.username}`, up ? 'Make administrator' : 'Make member', 'members.set_role', { id: p.id, role: up ? 'admin' : 'member' }, `${p.username} is now ${up ? 'an administrator' : 'a member'} and has to sign in again.`);
+		if (!ok) return;
+		stepWhy = `to change the role of ${p.username}`;
+		stepVerb = up ? 'Make administrator' : 'Make member';
+		await change('members.set_role', { id: p.id, role: up ? 'admin' : 'member' }, `${p.username} is now ${up ? 'an administrator' : 'a member'} and has to sign in again.`);
 	}
 	async function signOutPerson(p: Person) {
 		quiet();
@@ -154,7 +155,7 @@
 			lines: ['Every session and API token of theirs ends, the jobs they queued or are running are cancelled, and the invitations they made are deleted.', 'Their password and authenticator stay: they can sign in again.'],
 			confirm: 'Sign out everywhere'
 		});
-		if (ok) await change(`to sign ${p.username} out`, 'Sign out everywhere', 'members.sign_out', { id: p.id }, `${p.username} is signed out everywhere.`);
+		if (ok) await change('members.sign_out', { id: p.id }, `${p.username} is signed out everywhere.`);
 	}
 	async function remove(p: Person) {
 		quiet();
@@ -163,8 +164,7 @@
 			lines: [
 				'Their sign-in, sessions, tokens, jobs and invitations end. A one-off command that is running goes on.',
 				...updates(p),
-				KNOWN,
-				'You may be asked for a fresh two-factor code.'
+				KNOWN
 			],
 			label: `Type ${p.username} to confirm`,
 			value: '',
@@ -176,12 +176,12 @@
 		});
 		// Focus stays on the button that opened the dialog, as with every other cancel.
 		if (!r?.ok) return void (status = 'Cancelled. Nobody was removed.');
-		await change(`to remove ${p.username}`, 'Remove person', 'members.remove', { id: p.id, username: p.username }, `${p.username} was removed.`, p.username);
+		await change('members.remove', { id: p.id, username: p.username }, `${p.username} was removed.`, p.username);
 	}
 	async function cancelInvite(i: Invite) {
 		quiet();
 		const ok = await confirmDialog?.ask({ title: `Cancel the invitation of ${i.username}?`, lines: ['The link stops working. You can invite the name again.'], confirm: 'Cancel invitation', danger: true });
-		if (ok) await change(`to cancel the invitation of ${i.username}`, 'Cancel invitation', 'members.invite_cancel', { id: i.id }, `The invitation of ${i.username} was cancelled.`);
+		if (ok) await change('members.invite_cancel', { id: i.id }, `The invitation of ${i.username} was cancelled.`);
 	}
 
 	/** Which opening of the dialog an answer belongs to: a link is never shown under another invitation. */
@@ -222,10 +222,8 @@
 		busy = true;
 		unrecorded = false;
 		dlgStatus = 'Creating the invitation…';
-		stepWhy = `to invite ${who}`;
-		stepVerb = 'Create link';
 		try {
-			const out = await withStepUp(() => runAction<Made>('members.invite', { username: who }, giveUpAfter(30_000)));
+			const out = await runAction<Made>('members.invite', { username: who }, giveUpAfter(30_000));
 			if (mine !== opening) return;
 			made = out;
 			dlgStatus = unrecorded ? WARNING : 'Invitation created. The link is shown once.';
@@ -235,8 +233,7 @@
 		} catch (err) {
 			if (mine !== opening) return;
 			dlgStatus = '';
-			if (err instanceof Cancelled) dlgStatus = 'Cancelled. Nobody was invited.';
-			else if (err instanceof ApiError && err.status !== 401) {
+			if (err instanceof ApiError && err.status !== 401) {
 				if (err.status === 409 && /already (called|invited)/.test(err.message)) {
 					nameError = err.message;
 					await tick();

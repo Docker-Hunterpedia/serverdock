@@ -137,7 +137,7 @@ func register(r *actions.Registry, s *Service) {
 		},
 	})
 	actions.Register(r, actions.Def[ZoneSetIn, Zone]{
-		Name: "cf_analytics.zone_set", Summary: "Set up a Cloudflare zone for lookups with a read-only token of its own. The token is checked with one query and stored encrypted. Needs a fresh second factor.",
+		Name: "cf_analytics.zone_set", Summary: "Set up a Cloudflare zone for lookups with a read-only token of its own. The token is checked with one query and stored encrypted. Needs a signed-in session.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, Sensitive: true,
 		Target: func(in ZoneSetIn) string { return in.zone().ZoneID },
 		Execute: func(ctx context.Context, _ actions.Call, in ZoneSetIn) (Zone, error) {

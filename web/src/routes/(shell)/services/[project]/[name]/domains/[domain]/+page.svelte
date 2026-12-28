@@ -5,7 +5,7 @@
 	// only while this domain is "Setting up" and the page is visible (DomainWatch).
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { onDestroy, onMount, tick, untrack } from 'svelte';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import Alerts from '../../../../../../../lib/Alerts.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
@@ -16,8 +16,8 @@
 	import RecordList from '../../../../../../../lib/RecordList.svelte';
 	import RecordResult from '../../../../../../../lib/RecordResult.svelte';
 	import RouteCard from '../../../../../../../lib/RouteCard.svelte';
-	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, giveUpAfter, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../../../../lib/api';
+	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
+	import { ApiError, Cancelled, giveUpAfter, runAction, signedOutReason } from '../../../../../../../lib/api';
 	import { isAdmin } from '../../../../../../../lib/me.svelte';
 	import { DomainWatch } from '../../../../../../../lib/domainwatch.svelte';
 	import {
@@ -36,7 +36,7 @@
 		type Domain,
 		type DomainChange
 	} from '../../../../../../../lib/domains';
-	import { acceptingNames, DNS_CHECK_STAYS, namesQuestion, wildcardBase, DEEP_NAME, deepName, FIXABLE, listZones, proxyWarnings, enrolled, removalLines, type RecordResultOut, type Schemas, type Zone } from '../../../../../../../lib/dns';
+	import { acceptingNames, addressEntered, addressPlace, DNS_CHECK_STAYS, namesQuestion, wildcardBase, DEEP_NAME, deepName, FIXABLE, listZones, proxyWarnings, enrolled, removalLines, type RecordResultOut, type Schemas, type Zones } from '../../../../../../../lib/dns';
 	import { domainNotice, takeDomainNotice, takeRecordResult } from '../../../../../../../lib/domainflow.svelte';
 	import { privateName, REVOKE_BEFORE, REVOKE_BOLD } from '../../../../../../../lib/internalca';
 	import { getService, notDone, servicePath, type Service } from '../../../../../../../lib/services';
@@ -55,9 +55,6 @@
 	let links: { id: string; text: string }[] = $state([]);
 	let alerts: Alerts | undefined = $state();
 	let confirm: ConfirmDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
-	let stepWhy = '';
-	let stepVerb = 'Confirm';
 	let busy = $state(false);
 	let checked: DnsCheck | undefined = $state();
 	let checking = $state(false);
@@ -67,8 +64,8 @@
 	/** What the last change did to the records, and what else the server said about it. */
 	let result: RecordResultOut | undefined = $state();
 	let warnings: string[] = $state([]);
-	/** The stored zones (an administrator's page only): the SSL mode a proxy warning names. */
-	let zones: Zone[] = [];
+	/** The stored zones and server addresses (an administrator's page only): the SSL mode a proxy warning names, and whether a record can be made. */
+	let dnsInfo: Zones | undefined = $state();
 
 	const d = $derived(watch.domains.find((x) => x.name === domainName));
 	const notFound = $derived(!!watch.list && !d);
@@ -128,10 +125,8 @@
 		void speak('Status is up to date.');
 	};
 	watch.onStopped = () => void speak('Not checking any more. This domain is still setting up. Use Refresh to check again.');
-	onMount(() => setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb)));
 	onDestroy(() => {
 		watch.destroy();
-		setStepUpHandler(undefined);
 	});
 	beforeNavigate(() => confirm?.close());
 	$effect(() => {
@@ -148,7 +143,7 @@
 			warnings = [];
 			if (may)
 				listZones().then(
-					(z) => (zones = z.zones),
+					(z) => (dnsInfo = z),
 					() => {}
 				);
 			getService(ref).then(
@@ -198,6 +193,9 @@
 	const dnsCode = $derived(checked?.code ?? d?.dns?.code ?? '');
 	const fixable = $derived(!!d?.zone && !d.via && (FIXABLE.includes(dnsCode) || (d.records ?? []).some((r) => r.state === 'missing' || r.state === 'creating')));
 
+	/** The app's server has no public address entered, so making or fixing its record would only fail. */
+	const noAddress = $derived(!!svc && !!dnsInfo && !addressEntered(dnsInfo, enrolled(svc.server)));
+
 	/** A result, said and focused: the button that asked may be gone. */
 	async function done(t: string) {
 		await say(t);
@@ -246,12 +244,12 @@
 		const lines = on
 			? [
 					zone && own ? `ServerDock marks ${name} as proxied and then switches its own DNS record to proxied.` : `ServerDock only marks ${name} as proxied. It changes no DNS record, and first looks up that DNS answers with Cloudflare's addresses.`,
-					...proxyWarnings(zones.find((z) => z.zone === zone), byDns, absoluteUTC)
+					...proxyWarnings(dnsInfo?.zones.find((z) => z.zone === zone), byDns, absoluteUTC)
 				]
 			: [zone && own ? `ServerDock switches its own DNS record of ${name} to DNS only, then removes the mark.` : `ServerDock only removes the mark. Turn the proxy off in Cloudflare as well.`, `The certificate of ${name} is checked over HTTP again.`];
 		const ok = await confirm?.ask({
 			title: `${verb} for ${name}?`,
-			lines: [...lines, 'You will be asked for a fresh code from your authenticator app.'],
+			lines: [...lines],
 			warnings: deep ? [`${DEEP_NAME} By going on you accept that.`] : [],
 			confirm: deep ? `${verb} and accept the warning` : verb,
 			...(offerDns ? { check: { label: `Get the certificate by a DNS check on ${server}`, hint: `${server} can then get certificates for ${name} and every name below it. ${DNS_CHECK_STAYS(server)}` } } : {})
@@ -262,11 +260,9 @@
 		result = undefined;
 		warnings = [];
 		await say('Saving…');
-		stepWhy = `to change the proxy setting of ${name}`;
-		stepVerb = 'Confirm';
 		try {
 			const out = await acceptingNames(
-				(accept) => withStepUp(() => runAction<Schemas['DomainsDnsSetOutput']>('domains.dns_set', { name, proxied: on, ...(dns01 ? { dns01: true } : {}), ...(deep ? { accept_deep_name: true } : {}), ...accept }, giveUpAfter(60_000))),
+				(accept) => runAction<Schemas['DomainsDnsSetOutput']>('domains.dns_set', { name, proxied: on, ...(dns01 ? { dns01: true } : {}), ...(deep ? { accept_deep_name: true } : {}), ...accept }, giveUpAfter(60_000)),
 				async (names) => !!(await confirm?.ask(namesQuestion(names, `Accept and ${verb.toLowerCase()}`)))
 			);
 			result = out.record_result ?? undefined;
@@ -341,10 +337,8 @@
 		const keep = !!confirm?.checked();
 		busy = true;
 		await say(`Removing ${name}…`);
-		stepWhy = `to remove ${name}`;
-		stepVerb = `Remove ${name}`;
 		try {
-			const out = await withStepUp(() => runAction<DomainChange>('domains.remove', { name, ...(keep ? { keep_dns: true } : {}) }));
+			const out = await runAction<DomainChange>('domains.remove', { name, ...(keep ? { keep_dns: true } : {}) });
 			const rr = out.record_result;
 			if (rr && (!rr.done || rr.left?.length || rr.kept?.length)) domainNotice.records = rr;
 			domainNotice.message = out.applied ? `${name} was removed.` : `${name} was removed. ${out.notice ?? ''}`.trim();
@@ -396,17 +390,14 @@
 				`ServerDock will ask Let's Encrypt for a free certificate for ${name}. Until it arrives, visitors see a certificate warning.`,
 				...(d.site_certificate?.installed ? [`The certificate of ${d.site_certificate.internal_ca ? 'the internal CA' : 'your own authority'} and its key stay on the server of the app.`] : []),
 				...(stored ? [`The stored certificate ${stored} is kept in Settings › Certificates, for other domains to use.`] : []),
-				'You will be asked for a fresh code from your authenticator app.'
 			],
 			confirm: `Switch ${name} to automatic`
 		});
 		if (!ok) return;
 		busy = true;
 		await say(`Switching ${name} to automatic HTTPS…`);
-		stepWhy = `to switch ${name} to automatic HTTPS`;
-		stepVerb = `Switch ${name} to automatic`;
 		try {
-			const out = await withStepUp(() => runAction<DomainChange>('domains.use_automatic', { name }));
+			const out = await runAction<DomainChange>('domains.use_automatic', { name });
 			await watch.changed();
 			await say(out.applied ? `${name} now uses automatic HTTPS. It shows Setting up HTTPS until Let's Encrypt answers.` : out.notice || `Saved, but not applied yet for ${name}.`);
 		} catch (e) {
@@ -435,7 +426,6 @@
 </svelte:head>
 
 <ConfirmDialog bind:this={confirm} />
-<StepUpDialog bind:this={stepUp} />
 
 {#if notFound}
 	<PageHeading>Domain not found</PageHeading>
@@ -525,7 +515,10 @@
 					<p class="hint">Not checked yet.{may ? ' A lookup is only made when you press Check again.' : ''}</p>
 				{/if}
 				{#if d.records?.length}<RecordList records={d.records} />{/if}
-				{#if may && fixable}
+				{#if may && fixable && noAddress}
+					{@const at = addressPlace(enrolled(svc?.server))}
+					<p class="banner" data-testid="no-address"><StatusIcon name="warn" /> ServerDock cannot {d.records?.length ? 'fix' : 'make'} this record yet: no public address is entered for {enrolled(svc?.server) || 'this server'}. Enter it first at <a href={at.href}>{at.text}</a>.</p>
+				{:else if may && fixable}
 					<div class="actions"><button type="button" onclick={fixRecords} aria-disabled={busy ? 'true' : undefined}>{d.records?.length ? 'Fix it' : 'Create record'}<span class="sr"> for {d.name}</span></button></div>
 				{/if}
 			</Card>

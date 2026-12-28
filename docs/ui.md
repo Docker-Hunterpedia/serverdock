@@ -25,7 +25,7 @@ The wireframes show the target product across all phases (e.g. Overview shows 3 
 | 11 | First run | Setup token → admin + 2FA → server checks → connect GitHub → first deploy |
 | 12 | Updates | ServerDock update (channel, release notes, signature, safe handover); Docker engine versions; app updates with policy and safe steps |
 | 13 | Settings | General (timezone, builds, cache), users, security & tokens (expiry, key backup), backup storage, notifications, update policy, privacy (no telemetry), danger zone (backup, restore, uninstall) |
-| 14 | Docker | Everything Docker runs here, ServerDock's or not (Containers, Images, Volumes, Networks); read-only, with clean-up previews that need a typed confirmation and fresh 2FA (plan 0022; mockups in `docs/design/docker-page/`) |
+| 14 | Docker | Everything Docker runs here, ServerDock's or not (Containers, Images, Volumes, Networks); read-only, with clean-up previews that need a typed confirmation in a signed-in session (plan 0022; mockups in `docs/design/docker-page/`) |
 
 Gap-check features shown in the wireframes: local-folder source, registry login, volumes, web + worker processes, MongoDB/ClickHouse (New service); Docker resources view, disk cleanup preview, Cloudflare Tunnel, security checks (Servers); vulnerability scan and project export (Service detail); tunnel exposure (Domains); disk alert (Overview).
 
@@ -34,7 +34,7 @@ Gap-check features shown in the wireframes: local-folder source, registry login,
 - State is the product: show host, version, SHA, time; say `unknown` when unknown.
 - State uses a word plus a symbol, never colour alone. The status symbols are the five icons of `StatusIcon.svelte` (plan 0025), one meaning each: error (`--red`), warning and high (`--amber`), info (`--info`) and ok (`--ok`). Other glyphs (● ◆ ◇ ◌ …) stay until a follow-up. Field errors use no icon: red text (`--red`, semibold), a red 2 px border, `aria-invalid` and `aria-describedby`. Only `--red` may colour text; amber, info and ok colour icons and borders only (`web/scripts/contrast-check.mjs` enforces it), and a triangle glyph may not appear in `web/src` (`scripts/no-triangle.test.mjs`). A badge is an outlined pill that keeps the symbol and the word; a strong state has a 2 px border, an unknown one a dashed border. Background-painted dots are not used (forced colours drop them).
 - Failures always come with evidence and a next step.
-- Destructive actions name the exact target; restore/terminal/secret reveal need fresh 2FA.
+- Destructive actions name the exact target; restore, terminal and secret reveal need a signed-in session (ADR 0052).
 - The sidebar always shows ServerDock's own RAM, CPU and version ("ServerDock itself") at its bottom, on every page; on a phone they are the last item of the menu. They say "unknown" when a figure cannot be read.
 - Works on a phone; 44 px touch targets; WCAG 2.2 AA.
 

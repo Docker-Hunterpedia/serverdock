@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domains"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
 
@@ -25,17 +27,54 @@ const (
 )
 
 // endSessionsTx signs people out. The cookies are the session and the pending second step; API
-// tokens are never sent by a browser on its own. The session keep stays ("": none does).
-func endSessionsTx(ctx context.Context, tx *sql.Tx, keep string) error {
+// tokens are never sent by a browser on its own. The session keep stays ("": none does). The
+// jobs those sessions queued are cancelled (jc may be nil); run after once the commit is done.
+func endSessionsTx(ctx context.Context, tx *sql.Tx, keep string, jc auth.JobCanceller) (after func(), err error) {
+	var runs []func()
+	after = func() {
+		for _, f := range runs {
+			f()
+		}
+	}
+	if jc != nil {
+		ids, err := sessionsButTx(ctx, tx, keep)
+		if err != nil {
+			return after, err
+		}
+		for chunk := range slices.Chunk(ids, jobs.MaxSessionsPerCancel) {
+			f, err := jc.CancelSessionJobsTx(ctx, tx, chunk, auth.SessionRevokedJobReason)
+			if err != nil {
+				return after, err
+			}
+			runs = append(runs, f)
+		}
+	}
 	// Plan 0047: their browsers get no more push messages.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE session_ref IN (SELECT public_id FROM sessions WHERE public_id <> ?)`, keep); err != nil {
-		return err
+		return after, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE public_id <> ?`, keep); err != nil {
-		return err
+		return after, err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM auth_pending`)
-	return err
+	_, err = tx.ExecContext(ctx, `DELETE FROM auth_pending`)
+	return after, err
+}
+
+func sessionsButTx(ctx context.Context, tx *sql.Tx, keep string) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT public_id FROM sessions WHERE public_id <> ?`, keep)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // dropDevicesTx deletes every push subscription made on a name the panel has left, whatever its
@@ -66,7 +105,7 @@ func setMetaTx(ctx context.Context, tx *sql.Tx, key, value string) error {
 // endLateSessions runs once the proxy has committed the stored panel name: the sessions made
 // while it may still have answered the old one end now. No time is compared (a clock that was
 // set back would hide them): all go but the one that was kept.
-func endLateSessions(ctx context.Context, db *store.Store) (kept string, ended bool, err error) {
+func endLateSessions(ctx context.Context, db *store.Store, jc auth.JobCanceller) (kept string, ended bool, err error) {
 	var keep string
 	err = db.R.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, metaPanelLeft).Scan(&keep)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -75,24 +114,28 @@ func endLateSessions(ctx context.Context, db *store.Store) (kept string, ended b
 	if err != nil {
 		return "", false, err
 	}
+	after := func() {}
 	err = db.WriteTx(ctx, func(tx *sql.Tx) error {
 		keep, ok, err := metaTx(ctx, tx, metaPanelLeft)
 		if err != nil || !ok {
 			return err
 		}
-		if err := endSessionsTx(ctx, tx, keep); err != nil {
+		if after, err = endSessionsTx(ctx, tx, keep, jc); err != nil {
 			return err
 		}
 		kept, ended = keep, true
 		_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ?`, metaPanelLeft)
 		return err
 	})
+	if err == nil {
+		after()
+	}
 	return kept, ended && err == nil, err
 }
 
 // endSessionsForDroppedHosts is the same rule for a --panel-host that is gone since the last
 // start. An IP address is left out: no app can be given it.
-func endSessionsForDroppedHosts(ctx context.Context, db *store.Store, hosts []string) (ended bool, err error) {
+func endSessionsForDroppedHosts(ctx context.Context, db *store.Store, hosts []string, jc auth.JobCanceller) (ended bool, err error) {
 	var now []string
 	for _, h := range hosts {
 		k, ok := domains.NormaliseHost(h)
@@ -105,6 +148,7 @@ func endSessionsForDroppedHosts(ctx context.Context, db *store.Store, hosts []st
 		}
 	}
 	slices.Sort(now)
+	after := func() {}
 	err = db.WriteTx(ctx, func(tx *sql.Tx) error {
 		before, _, err := metaTx(ctx, tx, metaPanelHosts)
 		if err != nil {
@@ -123,12 +167,15 @@ func endSessionsForDroppedHosts(ctx context.Context, db *store.Store, hosts []st
 			}
 		}
 		if ended {
-			if err := endSessionsTx(ctx, tx, ""); err != nil {
+			if after, err = endSessionsTx(ctx, tx, "", jc); err != nil {
 				return err
 			}
 		}
 		return setMetaTx(ctx, tx, metaPanelHosts, strings.Join(now, ","))
 	})
+	if err == nil {
+		after()
+	}
 	return ended && err == nil, err
 }
 
@@ -141,7 +188,7 @@ func (r *Routes) sessionsEnded(keep string) {
 }
 
 func (r *Routes) endLateSessions(ctx context.Context) {
-	keep, ended, err := endLateSessions(ctx, r.db)
+	keep, ended, err := endLateSessions(ctx, r.db, r.CancelJobs)
 	if err != nil {
 		r.log.Warn("the sessions of the old panel name could not be ended", "err", err.Error())
 	}

@@ -1,12 +1,12 @@
 <script lang="ts">
 	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
 	// One database (plan 0008): how to connect, the backup schedule, the backups and restores. A restore is
-	// destructive: it needs the typed <project>/<service> and a fresh authenticator code, and a verified backup is
+	// destructive: it needs the typed <project>/<service>, and a verified backup is
 	// taken first. States are a glyph and a word; a size that was not recorded says unknown.
 	import { isAdmin } from '../../../../../lib/me.svelte';
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, giveUpAfter, runAction, setStepUpHandler, unknownOutcome, withStepUp } from '../../../../../lib/api';
+	import { ApiError, giveUpAfter, runAction, unknownOutcome } from '../../../../../lib/api';
 	import Alerts from '../../../../../lib/Alerts.svelte';
 	import Badge from '../../../../../lib/Badge.svelte';
 	import Card from '../../../../../lib/Card.svelte';
@@ -22,7 +22,6 @@
 	import PoolerCard from '../../../../../lib/PoolerCard.svelte';
 	import PageHeading from '../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
-	import StepUpDialog from '../../../../../lib/StepUpDialog.svelte';
 	import { upgradeNews } from '../../../../../lib/upgrades';
 	import { previewNumber } from '../../../../../lib/previews';
 	import { PRESETS, backupState, engineLabel, kindWord, listDatabases, presetOf, scheduleWords, size, testWords, type Backup, type BackupList, type Database, type Queued, type ScheduleOutput } from '../../../../../lib/databases';
@@ -43,10 +42,7 @@
 	let status = $state('');
 	let alert: string | null = $state(null);
 	let alerts: Alerts | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let formDialog: FormDialog | undefined = $state();
-	let stepWhy = $state('');
-	let stepVerb = 'Restore';
 	let targets: Target[] = $state([]);
 	let targetChoice = $state('0');
 	let pooler: PoolerCard | undefined = $state();
@@ -110,14 +106,12 @@
 		}
 	}
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb));
 		const made = takeDbCreated(ref);
 		if (made) status = `${ref} created. ${made}`;
 		void load();
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 
 	/** A card's refused or failed action: said and focused. */
@@ -175,12 +169,10 @@
 		busy = true;
 		alert = null;
 		links = [];
-		stepWhy = `to choose where ${ref} is backed up`;
-		stepVerb = 'Save';
 		status = 'Saving the target…';
 		const sent = targetChoice;
 		try {
-			const out = await withStepUp(() => runAction<TargetUse>('backups.target_use', { service: ref, id: Number(targetChoice) }, giveUpAfter(30_000)));
+			const out = await runAction<TargetUse>('backups.target_use', { service: ref, id: Number(targetChoice) }, giveUpAfter(30_000));
 			busy = false;
 			targetFilled = sent;
 			targetStale = !(await load());
@@ -188,11 +180,6 @@
 			await focusStatus();
 		} catch (err) {
 			status = '';
-			if (err instanceof Cancelled) {
-				busy = false;
-				status = 'Cancelled. Nothing was changed.';
-				return;
-			}
 			if (!(err instanceof ApiError)) {
 				busy = false;
 				throw err;
@@ -233,7 +220,7 @@
 			lines: [
 				`The database's current data is replaced by the backup from ${absolute(b.started_at)}. A new backup of the current data is taken first and verified; if that fails, nothing is restored.`,
 				...(db?.engine === 'postgres' ? ['The backup is loaded with all rights: code in it that another database user wrote runs with them too. Restore only backups you trust.'] : []),
-				'Connections may fail while the restore runs. Your next step is a fresh authenticator code.'
+				'Connections may fail while the restore runs.'
 			],
 			label: `Type ${ref} to confirm`,
 			value: '',
@@ -247,19 +234,13 @@
 			status = 'Cancelled. Nothing was restored.';
 			return;
 		}
-		stepWhy = `to restore ${ref}`;
-		stepVerb = 'Restore';
 		status = 'Queuing the restore…';
 		try {
-			const out = await withStepUp(() => runAction<Queued>('backups.restore', { service: ref, backup: b.id }, undefined, ref));
+			const out = await runAction<Queued>('backups.restore', { service: ref, backup: b.id }, undefined, ref);
 			status = `Restore queued (job ${out.job}). A backup of the current data runs first. Choose Refresh to follow it.${out.note ? ` ${out.note}` : ''}`;
 			await load();
 		} catch (err) {
 			status = '';
-			if (err instanceof Cancelled) {
-				status = 'Cancelled. Nothing was restored.';
-				return;
-			}
 			alert = err instanceof ApiError ? err.message : 'The restore could not be queued.';
 			await tick();
 			alerts?.focus();
@@ -325,7 +306,6 @@
 			{db}
 			onstatus={(s) => ((alert = null), (links = []), (status = s))}
 			onalert={showAlert}
-			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
 			onchanged={async () => void (await load())}
 		/>
 	{/if}
@@ -337,7 +317,6 @@
 			engine={db.engine}
 			onstatus={(s) => ((alert = null), (links = []), (status = s))}
 			onalert={showAlert}
-			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
 		/>
 	{/if}
 
@@ -347,7 +326,6 @@
 			database={ref}
 			onstatus={(s) => ((alert = null), (links = []), (status = s))}
 			onalert={showAlert}
-			onstep={(why, verb) => ((stepWhy = why), (stepVerb = verb))}
 		/>
 	{/if}
 
@@ -471,7 +449,6 @@
 </div>
 
 <FormDialog bind:this={formDialog} />
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	.when {

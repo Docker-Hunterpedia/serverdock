@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,7 +110,8 @@ func TestAdoptCopyRefusesAHostileACutAndAStalledArchive(t *testing.T) {
 		if !agentops.IsCode(err, c.code) || !strings.Contains(err.Error(), c.says) {
 			t.Errorf("%s: %v", name, err)
 		}
-		if got := f.seen(); got[len(got)-1] != "remove" {
+		// The upload that was given up may be noted after the removal.
+		if got := f.seen(); !slices.Contains(got, "remove") {
 			t.Errorf("%s: the helper stays: %v", name, got)
 		}
 	}

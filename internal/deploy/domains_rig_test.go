@@ -291,7 +291,7 @@ func (g *domRig) user(fresh bool) actions.Actor {
 	if fresh {
 		until = g.clock().Add(5 * time.Minute)
 	}
-	return actions.UserSessionActor("1", "sess-1", actions.RoleAdmin, actions.ScopeAdmin, until)
+	return actions.UserSessionActor("1", "sess-1", actions.RoleAdmin, actions.ScopeAdmin, until).WithCode(until)
 }
 
 func newDomRig(t *testing.T) *domRig { return newDomRigCfg(t, nil) }

@@ -1,5 +1,7 @@
 # 0028 — Server (Linux) updates from the panel: three fixed root operations behind dormant path units
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** installing updates and restarting need the signed-in session and the typed name, not a fresh code.
+
 **Status:** Accepted (implemented in the M10a PR), Revision 2 (plan [0030](../plans/0030-host-updates-from-the-panel.md), review rounds 1 and 2 resolved). Amends [ADR 0019](0019-abuse-and-host-protection.md) decision 3 for this case only. · **Date:** 2026-12-13
 
 **Context.**

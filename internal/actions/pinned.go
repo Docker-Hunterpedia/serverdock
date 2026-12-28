@@ -10,8 +10,8 @@ var pinnedReads = map[string]pinned{
 	"volumes.list":            {scope: ScopeRead},  // no addresses, no raw error text
 	"volumes.backups":         {scope: ScopeRead},
 	// Plan 0047, all for a signed-in person only: who had a shell; a database's tables; and
-	// its rows and keys, which are secrets and other people's data, so they need a fresh
-	// second factor too. What is read of a database is in the audit log.
+	// its rows and keys, which are secrets and other people's data, so they are
+	// Sensitive too. What is read of a database is in the audit log.
 	"terminal.list":   {scope: ScopeAdmin, sessionOnly: true},
 	"explorer.tables": {scope: ScopeAdmin, sessionOnly: true, auditRead: true},
 	"explorer.rows":   {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
@@ -36,7 +36,29 @@ type pinned struct {
 	sessionOnly bool
 	auditRead   bool
 	ownCode     bool
+	recentCode  bool
 }
+
+// pinnedRecentCode are the actions that change how a person signs in, who administers, or who
+// can read the server's keys (ADR 0052): what would hand an open session the account or the
+// server for good. They are the ones that still ask for a code after sign-in, and a test lists
+// them. Members may run only the sign-in ones, on their own account, except
+// totp_reenrol_dismiss.
+var pinnedRecentCode = map[string]pinned{
+	"auth.password_change":        handOver,
+	"auth.passkey_register_begin": handOver,
+	"auth.passkey_register":       handOver,
+	"auth.passkey_remove":         handOver,
+	"auth.recovery_regenerate":    handOver,
+	"auth.totp_reenroll_begin":    handOver,
+	"auth.totp_reenroll_confirm":  handOver,
+	"auth.totp_reenrol_dismiss":   handOver,
+	"members.set_role":            handOver,
+	"panel.set_domain":            handOver,
+	"state.set_passphrase":        handOver,
+}
+
+var handOver = pinned{risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, recentCode: true}
 
 // pinnedOf is what name is pinned to; a read's risk is Read.
 func pinnedOf(name string) (pinned, bool) {
@@ -44,6 +66,9 @@ func pinnedOf(name string) (pinned, bool) {
 		p.risk = RiskRead
 		return p, true
 	}
-	p, ok := pinnedChanges[name]
+	if p, ok := pinnedChanges[name]; ok {
+		return p, true
+	}
+	p, ok := pinnedRecentCode[name]
 	return p, ok
 }

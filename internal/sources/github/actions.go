@@ -97,7 +97,7 @@ func RegisterActions(r *actions.Registry, a *App) {
 		},
 	})
 	actions.Register(r, actions.Def[actions.None, Status]{
-		Name: "github.disconnect", Summary: "Forget the GitHub App's key and secrets: pushes stop building and GitHub builds fail until an app is connected again. Delete the app on GitHub too. Needs fresh two-factor confirmation.",
+		Name: "github.disconnect", Summary: "Forget the GitHub App's key and secrets: pushes stop building and GitHub builds fail until an app is connected again. Delete the app on GitHub too. Needs a signed-in session.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(actions.None) string { return "github_app" },
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (Status, error) {
 			if err := a.Disconnect(ctx); err != nil {

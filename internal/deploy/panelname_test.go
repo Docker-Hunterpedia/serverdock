@@ -32,7 +32,7 @@ func TestLeavingAPanelNameEndsTheSessions(t *testing.T) {
 	valid := func(secret string) bool { _, err := sessions.LookupSession(ctx, secret); return err == nil }
 	change := func(host, name string) PanelDomainOut {
 		t.Helper()
-		a := actions.UserSessionActor("1", "mine", actions.RoleAdmin, actions.ScopeAdmin, g.clock().Add(5*time.Minute)).WithHost(host)
+		a := actions.UserSessionActor("1", "mine", actions.RoleAdmin, actions.ScopeAdmin, g.clock().Add(5*time.Minute)).WithHost(host).WithCode(g.clock().Add(5 * time.Minute))
 		return g.must(a, "panel.set_domain", PanelDomainIn{Domain: name}).(PanelDomainOut)
 	}
 	reset := func() {
@@ -104,7 +104,7 @@ func TestSessionsMadeWhileTheChangeFailedEndWhenItLoads(t *testing.T) {
 			mustExec(t, g.st, `INSERT INTO sessions(id_hash, public_id, user_id, created_at, last_seen_at, idle_expires_at, abs_expires_at, mfa_fresh_until, reauth_failures, ip_key, user_agent)
 				VALUES (?, ?, 1, 1, 1, 4000000000, 4000000000, 0, 0, 'k', 'ua')`, []byte(public), public) // made "before" the change: a clock set back
 		}
-		a := actions.UserSessionActor("1", "mine", actions.RoleAdmin, actions.ScopeAdmin, g.clock().Add(time.Hour)).WithHost("203.0.113.5")
+		a := actions.UserSessionActor("1", "mine", actions.RoleAdmin, actions.ScopeAdmin, g.clock().Add(time.Hour)).WithHost("203.0.113.5").WithCode(g.clock().Add(5 * time.Minute))
 		g.must(a, "panel.set_domain", PanelDomainIn{Domain: "admin.example.com"})
 		signIn("mine")
 		device := func(n int, session string) { // plan 0047: a browser gets no messages once its session is ended
@@ -177,7 +177,7 @@ func TestADroppedPanelHostEndsTheSessions(t *testing.T) {
 func TestACallerOnTheStillRunningNameIsSignedOut(t *testing.T) {
 	g := newDomRig(t)
 	mustExec(t, g.st, `INSERT INTO users(id, username, password_hash, totp_confirmed_at, created_at) VALUES (1, 'ada', 'x', 1, 1)`)
-	a := actions.UserSessionActor("1", "mine", actions.RoleAdmin, actions.ScopeAdmin, g.clock().Add(time.Hour))
+	a := actions.UserSessionActor("1", "mine", actions.RoleAdmin, actions.ScopeAdmin, g.clock().Add(time.Hour)).WithCode(g.clock().Add(5 * time.Minute))
 	g.must(a.WithHost("203.0.113.5"), "panel.set_domain", PanelDomainIn{Domain: "a.example.com"})
 	g.px.failWith = errors.New("lost")
 	_, _ = g.invoke(a.WithHost("203.0.113.5"), "panel.set_domain", PanelDomainIn{Domain: "b.example.com"})

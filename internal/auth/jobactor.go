@@ -53,8 +53,9 @@ func jobDenied(reason string) error { return &actions.DeniedError{Reason: reason
 //     changed since the job was queued (a change, a re-enrolment or `admin reset`
 //     stops work queued before it). Signing out or letting the session expire does
 //     not: an explicit revoke cancels the session's jobs at the moment it happens
-//     (auth.sessions_revoke). The fresh-2FA window is the one the job was queued
-//     with, so a destructive job that waited past it is refused by the registry.
+//     (auth.sessions_revoke). How long the two-factor sign-in counts is what
+//     the job was queued with (the session's end), so a destructive job that waited
+//     past it is refused by the registry. A job never carries a recent code.
 //   - Webhook (plan 0007): a generic webhook ("hook:<public id>") must still exist and
 //     belong to the service it is bound to, as must a CI deploy hook ("imagehook:<public id>"); GitHub ("github:<app id>") needs that app
 //     to still be connected and the bound service to still build from GitHub. A
@@ -127,7 +128,7 @@ func (s *Store) RefreshJobActor(ctx context.Context, a actions.Actor, enqueuedAt
 		if sc == 0 || role == 0 {
 			return actions.Actor{}, jobDenied("the user's scope is not valid")
 		}
-		return actions.UserSessionActor(a.ID(), a.SessionID(), role, sc, a.MFAFreshUntil()).WithHostKind(a.HostKind()), nil
+		return actions.UserSessionActor(a.ID(), a.SessionID(), role, sc, a.TwoFactorUntil()).WithHostKind(a.HostKind()), nil
 	}
 	return actions.Actor{}, jobDenied("this kind of caller cannot own a job")
 }

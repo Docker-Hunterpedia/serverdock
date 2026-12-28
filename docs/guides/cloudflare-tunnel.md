@@ -12,7 +12,7 @@ A tunnel serves sites from a server with no public IP or no open port: `cloudfla
 
 ## Create it
 
-Under **Servers**, open the server (this server included). In the **Cloudflare tunnel** card, read the warning, paste the token and create. It needs a fresh two-factor code; API tokens are refused. If Cloudflare does not answer, the tunnel may have been made: the error gives its name, and the next create lists tunnels left over. ServerDock does not delete them.
+Under **Servers**, open the server (this server included). In the **Cloudflare tunnel** card, read the warning, paste the token and create. It needs a signed-in administrator; API tokens are refused. If Cloudflare does not answer, the tunnel may have been made: the error gives its name, and the next create lists tunnels left over. ServerDock does not delete them.
 
 ## What it costs
 
@@ -30,7 +30,7 @@ Move every domain out of the tunnel first: removal is refused while one uses it.
 
 ## Moving a domain into the tunnel and back
 
-Once a server has a tunnel, a domain can be added through it, or moved (the action is `domains.set_via`). This needs a signed-in session with two-factor confirmation, and the zone must be in the same Cloudflare account as the tunnel. It works the same for this server and for an enrolled one.
+Once a server has a tunnel, a domain can be added through it, or moved (the action is `domains.set_via`). This needs a signed-in session, and the zone must be in the same Cloudflare account as the tunnel. It works the same for this server and for an enrolled one.
 
 You move a domain on its page, under **How visitors reach it**, or choose **Through the Cloudflare tunnel** on Add domain. The panel's own domain cannot use a tunnel, and a wildcard can move only with a certificate by DNS check.
 

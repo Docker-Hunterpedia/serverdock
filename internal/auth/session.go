@@ -32,13 +32,14 @@ type Session struct {
 	UserAgent      string
 	Notice         Notice
 	Role           actions.Role // the person's role as it is now (plan 0039); 0: none
+	ended          func()       // run after the commit that made this session; see createSession
 }
 
 // createSession inserts a new session inside tx. A session id is only ever made
 // here, by the server. Before inserting it prunes up to 100 expired sessions and
 // 100 expired pending rows (lazy cleanup: no timer); after inserting it keeps the
 // user's 20 most recently seen sessions. step, if not nil, is called after each
-// statement (a test hook).
+// statement (a test hook). The jobs of a session that goes for the cap are cancelled.
 func (s *Store) createSession(ctx context.Context, tx *sql.Tx, userID int64, ipKey, userAgent, noticeJSON string, step func() error) (secret string, sess Session, err error) {
 	secret, idHash, err := newSecret()
 	if err != nil {
@@ -77,10 +78,30 @@ func (s *Store) createSession(ctx context.Context, tx *sql.Tx, userID int64, ipK
 		return "", sess, err
 	}
 	// A session that goes here for being the 21st is told to nobody: what runs for it looks at
-	// its session again within 30 seconds (plan 0047).
+	// its session again within 30 seconds (plan 0047). Its jobs are cancelled here (ADR 0052).
 	// Keep the 20 most recently seen (oldest last_seen_at beyond 20 go).
-	if err := exec(`DELETE FROM sessions WHERE user_id = ? AND rowid NOT IN
-		(SELECT rowid FROM sessions WHERE user_id = ? ORDER BY last_seen_at DESC, rowid DESC LIMIT ?)`, userID, userID, MaxSessionsPerUser); err != nil {
+	const beyond = `user_id = ? AND rowid NOT IN
+		(SELECT rowid FROM sessions WHERE user_id = ? ORDER BY last_seen_at DESC, rowid DESC LIMIT ?)`
+	rows, err := tx.QueryContext(ctx, `SELECT public_id FROM sessions WHERE `+beyond, userID, userID, MaxSessionsPerUser)
+	if err != nil {
+		return "", sess, err
+	}
+	var over []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return "", sess, err
+		}
+		over = append(over, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return "", sess, err
+	}
+	rows.Close()
+	sess.ended = s.endedJobsTx(ctx, tx, over...)
+	if err := exec(`DELETE FROM sessions WHERE `+beyond, userID, userID, MaxSessionsPerUser); err != nil {
 		return "", sess, err
 	}
 	return secret, sess, nil
@@ -624,7 +645,9 @@ func (s *Store) checkCode(ctx context.Context, column string, key any, code stri
 	if !ok {
 		var revoked bool
 		var left int
+		var after func()
 		err := s.write(ctx, func(tx *sql.Tx) error {
+			revoked, after = false, nil // the transaction may be retried
 			now := s.now().Unix()
 			res, err := tx.ExecContext(ctx, `UPDATE sessions SET reauth_failures = reauth_failures + 1 WHERE `+column+` = ?`, key)
 			if err != nil {
@@ -646,6 +669,7 @@ func (s *Store) checkCode(ctx context.Context, column string, key any, code stri
 				if err := dropDevices(ctx, tx, dropSessionDevices, userID, public); err != nil {
 					return err
 				}
+				after = s.endedJobsTx(ctx, tx, public)
 				_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE `+column+` = ?`, key)
 			}
 			return err
@@ -654,6 +678,9 @@ func (s *Store) checkCode(ctx context.Context, column string, key any, code stri
 			return err
 		}
 		if revoked {
+			if after != nil {
+				after()
+			}
 			s.revoked(Revoked{Session: public})
 			return &ReauthError{Err: ErrSessionRevoked, UserID: userID}
 		}

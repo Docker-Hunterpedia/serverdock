@@ -32,8 +32,8 @@ func TestEveryKindUserComparisonIsKnown(t *testing.T) {
 		}
 	}
 	want := map[string]int{
-		"internal/actions/jobactor.go":         1, // the fresh window travels only with a user
-		"internal/actions/policy.go":           4, // Admin, session-only, the own-account list, the fresh window
+		"internal/actions/jobactor.go":         1, // the two-factor time travels only with a user
+		"internal/actions/policy.go":           5, // Admin, WithCode, session-only, the own-account list, the two-factor gates
 		"internal/auth/authactions.go":         1, // own-account actions act on the person's own rows
 		"internal/deploy/accessgate.go":        1, // while a database is open: asks Admin too
 		"internal/deploy/deployactions.go":     1, // cancel of a data deploy: asks Admin too

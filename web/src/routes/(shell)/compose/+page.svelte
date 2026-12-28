@@ -4,15 +4,14 @@
 	// Deploy a Compose stack (plan 0008): paste or upload a file, check it (every refused key is listed with its
 	// reason), then apply it. Values come only from the variables below; secret ones become secret variables.
 	import { goto } from '$app/navigation';
-	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../lib/api';
+	import { tick } from 'svelte';
+	import { ApiError, runAction } from '../../../lib/api';
 	import Alerts from '../../../lib/Alerts.svelte';
 	import Card from '../../../lib/Card.svelte';
 	import ComposeDiff from '../../../lib/ComposeDiff.svelte';
 	import Field from '../../../lib/Field.svelte';
 	import NewKinds from '../../../lib/NewKinds.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
-	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
 	import { choiceWords, COMPOSE_DOCS_URL, FOLDER_DATA_DOCS_URL, settingWords, type StackCheck, type StackDeploy } from '../../../lib/databases';
 	import { looksSecret, parseDotenv } from '../../../lib/dotenv';
 	import { listNotice } from '../../../lib/flow.svelte';
@@ -28,7 +27,6 @@
 	let status = $state('');
 	let alert: string | null = $state(null);
 	let alerts: Alerts | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let busy = $state(false);
 	let projectError = $state('');
 	// The answers to the conflicts of the last check, and the web ports chosen for services that publish several.
@@ -50,8 +48,6 @@
 		pasted[path] = { text, secret: pasted[path]?.secret ?? {} };
 	}
 
-	onMount(() => setStepUpHandler(() => stepUp!.ask(`to deploy the stack ${project.trim()}`, 'Deploy')));
-	onDestroy(() => setStepUpHandler(undefined));
 
 	const input = () => ({ project: project.trim(), file, variables: vars.filter((v) => v.name.trim()).map((v) => ({ name: v.name.trim(), value: v.value, secret: v.secret })), env_files: envFiles(), web_ports: Object.entries(portsOf === file ? webPorts : {}).map(([service, container_port]) => ({ service, container_port })) });
 	const fingerprint = () => {
@@ -160,16 +156,12 @@
 		alert = null;
 		status = 'Deploying…';
 		try {
-			const out = await withStepUp(() => runAction<StackDeploy>('compose.deploy', { ...input(), deploy: deployNow, digest: check!.digest, choices: choosable.filter((c) => choices[c.key]).map((c) => ({ service: c.service, setting: c.setting, use: choices[c.key] })) }));
+			const out = await runAction<StackDeploy>('compose.deploy', { ...input(), deploy: deployNow, digest: check!.digest, choices: choosable.filter((c) => choices[c.key]).map((c) => ({ service: c.service, setting: c.setting, use: choices[c.key] })) });
 			const notes = out.services.filter((s) => s.note).map((s) => `${s.service}: ${s.note}.`);
 			listNotice.message = [`Stack ${project.trim()}: ${out.notice}`, ...notes].join(' ');
 			await goto('/services');
 		} catch (err) {
 			status = '';
-			if (err instanceof Cancelled) {
-				status = 'Cancelled. Nothing was changed.';
-				return;
-			}
 			alert = err instanceof ApiError ? err.message : 'The stack could not be deployed.';
 			await tick();
 			alerts?.focus();
@@ -252,7 +244,7 @@
 					</ul>
 					<ul class="rows" role="list">
 						{#each read(f.path).vars as v (v.name)}
-							<li><label class="chk"><input type="checkbox" checked={isSecret(f.path, v)} onchange={(e) => (pasted[f.path].secret[v.name] = e.currentTarget.checked)} /> <code>{v.name}</code> is secret</label></li>
+							<li><label class="chk"><input type="checkbox" checked={isSecret(f.path, v)} onchange={(e) => (pasted[f.path].secret[v.name] = e.currentTarget.checked)} /> <span><code>{v.name}</code> is secret</span></label></li>
 						{/each}
 					</ul>
 				</div>
@@ -347,7 +339,6 @@
 						<p><StatusIcon name="warn" /> What changes in the Compose file is not shown: {unread.text}</p>
 					{/if}
 					<label class="chk"><input type="checkbox" bind:checked={deployNow} /> Queue a deploy of every service</label>
-					<p class="hint">You may be asked for a code from your authenticator app, because the stack sets storage.</p>
 					{#if stale}<p><StatusIcon name="warn" /> The stack changed since this check. Check it again before deploying.</p>{/if}
 					<div class="actions">
 						<button type="button" class="primary" onclick={deploy} aria-disabled={busy || stale ? 'true' : undefined}>Deploy the stack</button>
@@ -358,7 +349,6 @@
 	{/if}
 </div>
 
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	textarea {

@@ -57,7 +57,7 @@ func RegisterRegistration(r *actions.Registry, d Deps) {
 	// What databases.register refuses cannot be added afterwards either.
 	r.SetGuard(d.keepRunOptions)
 	actions.Register(r, actions.Def[RegisterIn, RegisterOut]{
-		Name: "databases.register", Summary: "Record a service that already runs Postgres, MySQL or Redis as a database, so that it gets backups, restore tests and upgrades. It needs an official image with a version tag, one named volume at the image's data folder, its password variable and no open port, extra copy or own entrypoint. Nothing of the service changes. Needs fresh two-factor confirmation; API tokens are always denied.",
+		Name: "databases.register", Summary: "Record a service that already runs Postgres, MySQL or Redis as a database, so that it gets backups, restore tests and upgrades. It needs an official image with a version tag, one named volume at the image's data folder, its password variable and no open port, extra copy or own entrypoint. Nothing of the service changes. Needs a signed-in session; API tokens are always denied.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in RegisterIn) string { return in.Service },
 		Execute: d.register,
 	})

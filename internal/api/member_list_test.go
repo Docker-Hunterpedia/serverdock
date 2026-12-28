@@ -34,7 +34,7 @@ func TestMemberListAgainstTheRegistry(t *testing.T) {
 	}
 	ctx := context.Background()
 	fresh := f.clk.Now().Add(5 * time.Minute)
-	session := actions.UserSessionActor("1", "pub", actions.RoleMember, actions.ScopeWrite, fresh)
+	session := actions.UserSessionActor("1", "pub", actions.RoleMember, actions.ScopeWrite, fresh).WithCode(fresh)
 	token := actions.TokenActor("1", actions.RoleMember, actions.ScopeWrite)
 
 	apps, own := actions.MemberActions()

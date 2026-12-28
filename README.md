@@ -4,7 +4,7 @@
   </a>
   <br><br>
 
-  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/latest"><img src="https://img.shields.io/github/v/release/Docker-Hunterpedia/serverdock?label=release&labelColor=18181b&color=fafafa" alt="Latest release"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-fafafa?labelColor=18181b" alt="License: AGPL-3.0"></a> <img src="https://img.shields.io/badge/Debian%20%C2%B7%20Ubuntu-amd64%20%C2%B7%20arm64-fafafa?labelColor=18181b" alt="Debian and Ubuntu, amd64 and arm64">
+  <a href="https://github.com/Docker-Hunterpedia/serverdock/releases/latest"><img src="https://img.shields.io/badge/release-v0.2.0-fafafa?labelColor=18181b" alt="Latest release: v0.2.0"></a> <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-fafafa?labelColor=18181b" alt="License: AGPL-3.0"></a> <img src="https://img.shields.io/badge/Debian%20%C2%B7%20Ubuntu-amd64%20%C2%B7%20arm64-fafafa?labelColor=18181b" alt="Debian and Ubuntu, amd64 and arm64">
 
   <p>
     <a href="https://serverdock.oday-bakkour.com"><b>Website</b></a> ·
@@ -30,11 +30,11 @@ curl -fsSL --proto '=https' https://serverdock.oday-bakkour.com/install.sh | sud
 Open the address it prints, enter the setup token, and deploy your first app. The [first deploy guide](docs/guides/first-deploy.md) goes through it step by step. If you prefer to check the installer before you run it, follow [Verify first](docs/install.md#verify-first-recommended).
 
 > [!NOTE]
-> ServerDock is young: the latest release is v0.1.1. This page describes v0.2.0, which comes next. Use it for apps whose data is also backed up elsewhere.
+> ServerDock is young: the latest release is v0.2.0. Use it for apps whose data is also backed up elsewhere.
 
 ## ✨ Features
 
-- **Applications**: deploy an image, a Git repository, a Compose file or a folder from your computer. A new version gets traffic only when it is healthy, and you can go back to an old one in one click.
+- **Applications**: deploy an image, a Git repository, a Compose file or a folder from your computer (Linux for now). A new version gets traffic only when it is healthy, and you can go back to an old one in one click.
 - **Builds**: a Dockerfile, or no Dockerfile with Railpack. Build on this server, on a builder server or in GitHub Actions.
 - **Push to deploy**: GitHub, GitLab, Gitea, Forgejo and Bitbucket Cloud, with a commit status for each deploy.
 - **Preview deployments**: a copy of a project for each pull request, removed when it is closed.
@@ -58,7 +58,7 @@ Open the address it prints, enter the setup token, and deploy your first app. Th
 
 These parts are built and tested in CI, but not yet against the real service or device:
 
-- Cloudflare DNS, wildcards and Tunnel with a real Cloudflare account, and backups to a real S3 service.
+- Cloudflare wildcards and Tunnel with a real Cloudflare account, and backups to a real S3 service. Making a DNS record and getting its certificate has worked with a real one.
 - GitLab, Gitea and Bitbucket pushes, and the GitHub Actions workflow in a real repository.
 - Moving an app between two real machines.
 - Most community templates. They are not tested by ServerDock, and each starts behind a login until you open it.
@@ -102,7 +102,7 @@ Popular panels idle at 0.7 to 1.2 GB ([research](docs/research/01-coolify-dokplo
 | `sudo serverdock status` | Is it running, and what is queued |
 | `sudo serverdock doctor` | Checks the server and says how to fix each problem |
 | `serverdock up` | Sends the folder you are in, builds it on the server and deploys it |
-| `serverdock app deploy shop/web` | Deploys an app from your computer or a CI job |
+| `serverdock app deploy shop/web` | Deploys an app from a Linux computer or a CI job |
 | `sudo serverdock uninstall` | Removes ServerDock and keeps its data; your apps keep running, without their domains |
 
 Updates are in **Settings › Updates**. Each one is verified, runs as a trial and rolls back by itself if it fails. More in [Install, update and recover](docs/install.md).

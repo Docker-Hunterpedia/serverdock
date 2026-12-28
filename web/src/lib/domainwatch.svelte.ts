@@ -39,7 +39,9 @@ export class Poller {
 		private run: (announce: boolean, auto: boolean) => Promise<void>,
 		private want: () => boolean,
 		private empty: () => boolean,
-		private onStopped?: () => void
+		private onStopped?: () => void,
+		/** The wait before the next load, by the time used up; undefined: stop. */
+		private delay: (elapsedMs: number) => number | undefined = pollDelay
 	) {}
 	isVisible = () => this.visible;
 	isDestroyed = () => this.destroyed;
@@ -82,7 +84,7 @@ export class Poller {
 	schedule() {
 		this.clear();
 		if (this.destroyed || !this.visible || !this.want() || this.stopped) return;
-		const wait = pollDelay(Date.now() - this.since);
+		const wait = this.delay(Date.now() - this.since);
 		if (wait === undefined) {
 			this.stopped = true;
 			this.onStopped?.();

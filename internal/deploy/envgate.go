@@ -3,7 +3,7 @@ package deploy
 // A variable can run code: the loader, a shell or a language runtime reads some names at the
 // start, and a saved command can hold a variable's value. Beside a bind mount whoever chooses
 // what runs can read the host's files (bindGate), so such a variable is added or given
-// another value only by a person with a fresh code.
+// another value only by a signed-in person.
 
 import (
 	"context"
@@ -75,9 +75,9 @@ func envGate(ctx context.Context, q queryer, c actions.Call, service int64, was,
 	if err := person(c); !errors.As(err, &de) {
 		return err
 	}
-	reason := "this service has a bind mount, and " + why + ", so adding the variable " + name + " or changing its value needs an administrator's signed-in session with fresh two-factor confirmation: save it in the panel. API tokens cannot do it"
+	reason := "this service has a bind mount, and " + why + ", so adding the variable " + name + " or changing its value needs an administrator's signed-in session: save it in the panel. API tokens cannot do it"
 	if de.Code == "mfa_required" {
-		reason = "fresh two-factor confirmation required: " + reason
+		reason = "a signed-in session is required: " + reason
 	}
 	return &actions.DeniedError{Reason: reason, Code: de.Code}
 }

@@ -95,7 +95,7 @@ test.describe('Auto-update on Service > Settings', () => {
 		expect(sent[0]).not.toHaveProperty('window');
 	});
 
-	test('the step-up path: a missing code is said and the form stays with its values', async ({ page, server, admin }) => {
+	test('a refused save is said and the form stays with its values', async ({ page, server, admin }) => {
 		await signIn(page, server, admin);
 		await open(page, server.baseURL, OFF);
 		await page.route('**/api/v1/actions/services.auto_update_set', (r) =>

@@ -1,5 +1,7 @@
 # 0026 — Stored certificates: a named table, a one-way move at start, the key re-sealed under the row's id
 
+**Changed by [0052](0052-two-factor-at-sign-in-counts-for-the-session.md):** the certificate actions need the signed-in session, not a fresh code.
+
 **Status:** Accepted (plan 0027 approved 2026-12-11). · **Date:** 2026-12-12
 
 **Context.** Until now an uploaded certificate belonged to one domain. The table `domain_certificates` (migration 0006) is keyed by `domain_id`, and its private key is sealed with the AAD `domain_certificates/<domain name>/key`. The AAD holds the domain's name, so a trigger (`domains_name_immutable`) forbids renaming a domain. A wildcard certificate or a Cloudflare Origin certificate, which several domains want, had to be uploaded once per domain. The maintainer asked for certificates to be uploaded once, given a name, and chosen by the domains they cover. The panel domain stays on Let's Encrypt.

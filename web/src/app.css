@@ -230,6 +230,12 @@ html {
 	-webkit-text-size-adjust: 100%;
 	text-size-adjust: 100%;
 }
+/* What is scrolled to is not under the status bar, which stays in view here ((shell)/+layout.svelte). */
+@media (min-width: 56.25rem) and (min-height: 37.5rem) {
+	html {
+		scroll-padding-bottom: 4rem;
+	}
+}
 
 body {
 	margin: 0;
@@ -583,10 +589,17 @@ button:disabled:hover {
 .field {
 	margin: 0 0 1rem;
 }
-.field label {
+.field label:not(.chk) {
 	display: block;
 	font-weight: 600;
 	margin-bottom: 0.25rem;
+}
+/* A checkbox and its words keep the .chk layout in a field too; each is a line of its own. */
+.field label.chk {
+	display: flex;
+	width: fit-content;
+	max-width: 100%;
+	overflow-wrap: anywhere;
 }
 .field input:not([type='checkbox'], [type='radio'], [type='file']),
 .field select,

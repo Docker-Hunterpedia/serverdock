@@ -1,11 +1,11 @@
 <script lang="ts">
 	import StatusIcon from '../../../../../../../lib/StatusIcon.svelte';
 	// Service > Environment (plan 0005 step 13). The rows are loaded once when the page opens (services.env_get);
-	// nothing polls. The variables are one text, NAME=value on each line. A saved secret's value is never in it: Show asks for a
-	// fresh code, shows the value in this page's memory only, and Hide, a save, a reload or leaving the page forgets it.
+	// nothing polls. The variables are one text, NAME=value on each line. A saved secret's value is never in it: Show
+	// puts the value in this page's memory only, and Hide, a save, a reload or leaving the page forgets it.
 	import { beforeNavigate } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../../lib/api';
+	import { ApiError, runAction } from '../../../../../../../lib/api';
 	import Badge from '../../../../../../../lib/Badge.svelte';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfigFiles from '../../../../../../../lib/ConfigFiles.svelte';
@@ -14,7 +14,6 @@
 	import EnvText from '../../../../../../../lib/EnvText.svelte';
 	import Icon from '../../../../../../../lib/Icon.svelte';
 	import ResponsiveTable from '../../../../../../../lib/ResponsiveTable.svelte';
-	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import { copyText } from '../../../../../../../lib/copy';
 	import {
 		contextVars,
@@ -45,9 +44,7 @@
 	const svc = $derived(ctx.service!);
 
 	let importer: EnvImport | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
-	let stepUpFor = '';
 
 	let env: EnvGet | undefined = $state();
 	let loadError: string | null = $state(null);
@@ -109,10 +106,8 @@
 				(c) => (config = c),
 				() => undefined
 			);
-		setStepUpHandler((why = stepUpFor, verb) => stepUp!.ask(why, verb));
 		ctrl = new AbortController();
 		void load(ctrl.signal);
-		return () => setStepUpHandler(undefined);
 	});
 	/** Nothing a secret was shown in, or typed into, outlives the page: not through a Back that restores it, nor a reload. */
 	function forget() {
@@ -150,22 +145,16 @@
 			return;
 		}
 		const name = secrets.includes(pick) ? pick : secrets[0];
-		stepUpFor = `to show ${name}`;
 		const ref = ctx.ref;
 		try {
-			const out = await withStepUp(() => runAction<EnvRevealOutput>('services.env_reveal', { service: ref, name }));
+			const out = await runAction<EnvRevealOutput>('services.env_reveal', { service: ref, name });
 			if (ref !== ctx.ref) return;
 			shown = { name, value: out.value };
 			// Focus is where it was: the button is the same node, now labelled Hide.
 			say(out.version !== base ? `Value shown, from version ${out.version}, which is newer than the version you opened.` : 'Value shown');
 		} catch (e) {
-			if (e instanceof Cancelled) {
-				say('Cancelled. Nothing was shown.');
-				return;
-			}
 			await ctx.fail(e);
 		} finally {
-			stepUpFor = '';
 		}
 	}
 	async function copyValue() {
@@ -189,7 +178,7 @@
 		const sentVersion = base;
 		ctx.say('Saving the variables…');
 		try {
-			const out = await withStepUp(() => runAction<EnvSetOutput>('services.env_set', { service: ref, base_version: sentVersion, vars: varsFor(rows) }), `to save the variables of ${ref}`, 'Save variables');
+			const out = await runAction<EnvSetOutput>('services.env_set', { service: ref, base_version: sentVersion, vars: varsFor(rows) });
 			if (ref !== ctx.ref) return;
 			await ctx.load(false);
 			await load();
@@ -211,7 +200,6 @@
 	}
 
 	async function failSave(err: unknown) {
-		if (err instanceof Cancelled) return ctx.say('Cancelled. Nothing was saved. What you typed is still here.');
 		if (!(err instanceof ApiError)) throw err;
 		if (err.status === 401) {
 			await ctx.fail(err);
@@ -298,7 +286,6 @@
 </script>
 
 <ConfirmDialog bind:this={confirmDialog} />
-<StepUpDialog bind:this={stepUp} />
 <EnvImport
 	bind:this={importer}
 	{rows}
@@ -359,7 +346,7 @@
 					<div class="reveal" data-testid="env-secrets">
 						<div class="txt">
 							<b>Saved secrets</b>
-							<span class="hint" id="env-secret-hint">Dots in the text stand for a saved value: leave them to keep it, or type over them to replace it. Showing one asks for a fresh code.</span>
+							<span class="hint" id="env-secret-hint">Dots in the text stand for a saved value: leave them to keep it, or type over them to replace it.</span>
 						</div>
 						<div class="acts">
 							<label class="sr" for="env-secret">Saved secret</label>

@@ -2,7 +2,7 @@
 	// Upgrading a database to the next major version, and going back (plan 0042, D). Nothing is assumed: the check is asked
 	// for, a change is said as queued, and the deploy it queues tells how it went.
 	import { tick } from 'svelte';
-	import { ApiError, Cancelled, changedSince, giveUpAfter, runAction, unknownOutcome, withStepUp } from './api';
+	import { ApiError, changedSince, giveUpAfter, runAction, unknownOutcome } from './api';
 	import type { components } from './api-types';
 	import Card from './Card.svelte';
 	import { engineLabel, type Database } from './databases';
@@ -20,12 +20,10 @@
 		/** A status line of the page; '' clears it. */
 		onstatus: (s: string) => void;
 		onalert: (s: string, links?: { id: string; text: string }[]) => Promise<void>;
-		/** Words for the authenticator dialog. */
-		onstep: (why: string, verb: string) => void;
 		/** Reads the database again. */
 		onchanged: () => Promise<void>;
 	};
-	let { db, onstatus, onalert, onstep, onchanged }: Props = $props();
+	let { db, onstatus, onalert, onchanged }: Props = $props();
 
 	let check: Check | undefined = $state();
 	/** By position in check.losses: nothing is ticked for the person. */
@@ -64,7 +62,6 @@
 			onstatus(await run());
 			await to();
 		} catch (e) {
-			if (e instanceof Cancelled) return onstatus('Cancelled. Nothing was changed.');
 			if (!(e instanceof ApiError)) throw e;
 			await onalert(e.code === 'network' ? unknownOutcome(unknown) : e.message);
 		} finally {
@@ -124,7 +121,6 @@
 				...c.facts,
 				c.tried_at ? `A try of version ${c.to} passed on ${absolute(c.tried_at)}.` : `No try of version ${c.to} has passed in the last 7 days. Whether it works, and how long it takes, is not known.`,
 				...(c.losses.length ? [`${c.losses.length === 1 ? 'The 1 thing' : `The ${c.losses.length} things`} you ticked will not come along.`] : []),
-				'Your next step is a fresh authenticator code.'
 			],
 			label: `Type ${ref} to confirm`,
 			value: '',
@@ -134,11 +130,10 @@
 			danger: true
 		});
 		if (!r?.ok) return onstatus('Cancelled. Nothing was changed.');
-		onstep(`to upgrade ${ref}`, 'Upgrade');
 		await act(
 			'Queuing the upgrade…',
 			async () => {
-				const out = await withStepUp(() => runAction<Queued>('databases.upgrade', { service: ref, skip_try: !c.tried_at && skipTry, accept: c.losses }, giveUpAfter(30_000), ref));
+				const out = await runAction<Queued>('databases.upgrade', { service: ref, skip_try: !c.tried_at && skipTry, accept: c.losses }, giveUpAfter(30_000), ref);
 				queued = out.deploy;
 				check = undefined;
 				notesOf = 'change';
@@ -155,7 +150,7 @@
 		const to = db.undo_to;
 		const r = await dialog?.ask({
 			title: `Go to version ${to} of ${ref}?`,
-			lines: [...(why ? [why] : []), ...(db.undo_notes ?? []), 'No backup is made first. The database is down while it changes over. Your next step is a fresh authenticator code.'],
+			lines: [...(why ? [why] : []), ...(db.undo_notes ?? []), 'No backup is made first. The database is down while it changes over.'],
 			label: `Type ${ref} to confirm`,
 			value: '',
 			confirm: `Go to version ${to}`,
@@ -164,12 +159,11 @@
 			danger: true
 		});
 		if (!r?.ok) return onstatus('Cancelled. Nothing was changed.');
-		onstep(`to change the version of ${ref}`, `Go to version ${to}`);
 		let stale = '';
 		await act(
 			'Queuing the change of version…',
 			async () => {
-				const out = await withStepUp(() => runAction<components['schemas']['DatabasesUpgradeUndoOutput']>('databases.upgrade_undo', { service: ref, to }, giveUpAfter(30_000), ref)).catch((e) => {
+				const out = await runAction<components['schemas']['DatabasesUpgradeUndoOutput']>('databases.upgrade_undo', { service: ref, to }, giveUpAfter(30_000), ref).catch((e) => {
 					stale = changedSince(e);
 					throw e;
 				});

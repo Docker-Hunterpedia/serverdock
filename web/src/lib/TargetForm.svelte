@@ -2,7 +2,7 @@
 	// Add or change one backup target (plan 0042, A). SFTP is read first (the host key, before any sign-in), its fingerprint is
 	// compared by a person, and only then anything is saved. Secrets leave the fields after every attempt.
 	import { onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, giveUpAfter, runAction, unknownOutcome, withStepUp } from './api';
+	import { ApiError, giveUpAfter, runAction, unknownOutcome } from './api';
 	import Field from './Field.svelte';
 	import { focusStatus } from './focus';
 	import type { MaintView } from './maintview.svelte';
@@ -39,7 +39,6 @@
 	const CHANGED_KEY = 'The server may have been reinstalled, or someone may be answering in its place. Ask your provider before you trust it.';
 
 	async function failed(e: unknown, prefix: string, check: string, after = '') {
-		if (e instanceof Cancelled) return view.say(`Cancelled. Nothing was changed.${after}`);
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return view.fail(e, prefix);
 		if (e.code === 'network') {
@@ -59,11 +58,9 @@
 		confirmed = false;
 		confirmError = '';
 		const q = asked;
-		view.stepWhy = 'to connect to the SFTP server';
-		view.stepVerb = 'Connect';
 		view.say('Reading the server’s key…');
 		try {
-			const out = await withStepUp(() => runAction<Probe>('backups.target_probe_host', { host: d.host.trim(), port: Number(d.port), allow_private: d.allow_private }, giveUpAfter(30_000)));
+			const out = await runAction<Probe>('backups.target_probe_host', { host: d.host.trim(), port: Number(d.port), allow_private: d.allow_private }, giveUpAfter(30_000));
 			probe = { ...out, asked: q };
 			await tick();
 			found?.focus();
@@ -93,13 +90,11 @@
 		const links = [...ids(errs), ...(confirmError ? [{ id: 'bt-confirm', text: 'The fingerprint' }] : [])];
 		if (links.length) return view.stop(`${count(links.length)} Nothing was saved.`, links);
 		busy = true;
-		view.stepWhy = 'to save the backup target';
-		view.stepVerb = 'Save';
 		view.say('Saving…');
 		const input = toInput(d, edit?.id, keeps, key?.host_key ?? '');
 		const cleared = input.secret_key ? ' The secret key field was cleared: type it again.' : input.password ? ' The password field was cleared: type it again.' : '';
 		try {
-			const out = await withStepUp(() => runAction<Target>('backups.target_set', input, giveUpAfter(60_000)));
+			const out = await runAction<Target>('backups.target_set', input, giveUpAfter(60_000));
 			const line = out.kind === 'sftp' && out.auth === 'key' && (!keeps || !edit) ? ' Add its public key, shown below, to the server, then choose Test.' : ' Choose Test to check it.';
 			const read = await onsaved();
 			onclose();

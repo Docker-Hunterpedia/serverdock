@@ -59,16 +59,16 @@ type deletePayload struct {
 	Move int64 `json:"move,omitempty"`
 }
 
-// ConfirmAgainMessage is why a delete job fails when its fresh-2FA window passed
+// ConfirmAgainMessage is why a delete job fails when the sign-in that queued it ended
 // while it waited (a long stop grace plus queueing behind other work).
-const ConfirmAgainMessage = "Confirming again is needed: the 5-minute window passed while the service was stopping"
+const ConfirmAgainMessage = "Confirming again is needed: the sign-in that queued the delete ended while the service was stopping"
 
 // AttentionDeleteInterrupted is services.needs_attention of a service whose delete
 // did not finish.
 const AttentionDeleteInterrupted = "delete_interrupted"
 
 // AttentionDeleteConfirmAgain is services.needs_attention of a service whose delete
-// job was refused at run time for want of fresh two-factor confirmation. The refusal
+// job was refused at run time because the sign-in that queued it had ended. The refusal
 // comes before the job ran, so nothing was deleted and the service was left as it
 // was; the deploys and restarts that were queued, and a deploy that was running,
 // were cancelled or told to stop when the delete was queued.
@@ -274,8 +274,8 @@ type deletingError struct{ error }
 
 func (e deletingError) Unwrap() []error { return []error{e.error, jobs.ErrServiceDeleting} }
 
-// confirmAgainError is the error of a delete job that the policy refused for want
-// of fresh two-factor confirmation: it reads as the plain sentence and is a denial.
+// confirmAgainError is the error of a delete job that the policy refused because
+// its sign-in had ended: it reads as the plain sentence and is a denial.
 type confirmAgainError struct{}
 
 func (confirmAgainError) Error() string        { return ConfirmAgainMessage }

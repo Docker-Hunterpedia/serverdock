@@ -295,17 +295,15 @@
 		const own = !!st.records?.length;
 		const ok = await confirm?.ask({
 			title: own ? `Fix the DNS record of ${n}?` : `Create the DNS record of ${n}?`,
-			lines: [`ServerDock ${own ? 'creates or corrects its own' : 'creates'} A and AAAA records of ${n} in the zone ${zone.zone}, with this server's entered address. The panel's record is always DNS only, never through Cloudflare's proxy. Records it did not make are not changed.`, 'You will be asked for a fresh code from your authenticator app.'],
+			lines: [`ServerDock ${own ? 'creates or corrects its own' : 'creates'} A and AAAA records of ${n} in the zone ${zone.zone}, with this server's entered address. The panel's record is always DNS only, never through Cloudflare's proxy. Records it did not make are not changed.`],
 			confirm: own ? 'Fix the record' : 'Create the record'
 		});
 		if (!ok) return;
 		busy = true;
 		record = undefined;
 		await say(`Asking Cloudflare about the record of ${n}…`);
-		stepWhy = `to change the DNS record of ${n}`;
-		stepVerb = 'Confirm';
 		try {
-			const out = await withStepUp(() => runAction<Schemas['PanelDnsSetOutput']>('panel.dns_set', {}, giveUpAfter(60_000)));
+			const out = await runAction<Schemas['PanelDnsSetOutput']>('panel.dns_set', {}, giveUpAfter(60_000));
 			record = out.record_result;
 			if (out.check) result = out.check;
 			await load(false);
@@ -324,11 +322,9 @@
 		const saved = st?.keep_ip ?? false;
 		busy = true;
 		keepOn = want;
-		stepWhy = want ? 'to keep the panel working on the IP address' : 'to turn off keeping the panel on the IP address';
-		stepVerb = want ? 'Keep the IP address working' : 'Turn off IP address access';
 		await say('Applying…');
 		try {
-			const out = await withStepUp(() => runAction<KeepIPSet>('panel.set_keep_ip', { on: want }));
+			const out = await runAction<KeepIPSet>('panel.set_keep_ip', { on: want });
 			await load(false);
 			await say(out.notice || (out.keep_ip ? 'The IP address keeps working.' : 'The IP address now follows the panel domain once it works.'));
 		} catch (err) {
@@ -432,7 +428,7 @@
 		<p class="hint" id="keep-h2">
 			{#if flag}On, set by the server flag <code>--panel-keep-ip</code>. The switch can't be changed here. Remove the flag and restart ServerDock to change it.
 			{:else if keepOn}The IP address still opens the panel and still accepts sign-in, with its self-signed certificate. Turn it off to send the IP address to the domain.
-			{:else}Off: once the domain works, the IP address sends you to it and signing in there is switched off, except over an SSH tunnel. Turn it on if you want a way in that does not depend on the domain. Needs a fresh code.{/if}
+			{:else}Off: once the domain works, the IP address sends you to it and signing in there is switched off, except over an SSH tunnel. Turn it on if you want a way in that does not depend on the domain.{/if}
 		</p>
 	</section>
 {/if}

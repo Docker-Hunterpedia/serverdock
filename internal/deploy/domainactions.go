@@ -223,11 +223,11 @@ type CertEventOut struct {
 }
 
 // UploadGateMessage is why removing or replacing an uploaded certificate is refused to
-// a token or without fresh two-factor confirmation.
-const UploadGateMessage = "this domain uses a stored certificate, so changing it needs a signed-in session with fresh two-factor confirmation; API tokens cannot do it"
+// a token or without a signed-in session.
+const UploadGateMessage = "this domain uses a stored certificate, so changing it needs a signed-in session; API tokens cannot do it"
 
 // uploadGate is the inside-the-action check (QM3b-11's pattern): when an upload
-// exists, a user with fresh two-factor, and no token or MCP client.
+// exists, a signed-in user, and no token or MCP client.
 func (d *svcDeps) uploadGate(ctx context.Context, c actions.Call, name string) error {
 	has, err := d.DomainStore.HasUpload(ctx, name)
 	if err != nil {
@@ -239,16 +239,16 @@ func (d *svcDeps) uploadGate(ctx context.Context, c actions.Call, name string) e
 	if c.Actor.Kind() != actions.KindUser {
 		return &actions.DeniedError{Reason: UploadGateMessage}
 	}
-	if !c.Actor.MFAFreshUntil().After(d.Now()) {
-		return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + UploadGateMessage, Code: "mfa_required"}
+	if !c.Actor.TwoFactorUntil().After(d.Now()) {
+		return &actions.DeniedError{Reason: "a signed-in session is required: " + UploadGateMessage, Code: "mfa_required"}
 	}
 	return nil
 }
 
-// WildcardGateMessage refuses a wildcard without a signed-in person's fresh second factor.
-const WildcardGateMessage = "adding a wildcard domain needs a signed-in session with a fresh two-factor confirmation; API tokens cannot"
+// WildcardGateMessage refuses a wildcard without a signed-in person.
+const WildcardGateMessage = "adding a wildcard domain needs a signed-in session; API tokens cannot"
 
-// wildcardGate is what adding a wildcard needs (plan 0041): a person's fresh second factor,
+// wildcardGate is what adding a wildcard needs (plan 0041): a signed-in person,
 // an app on this server, and for an automatic certificate a stored Cloudflare zone, whose id
 // it returns. wild is false for any other name, which needs none of this.
 func (d *svcDeps) wildcardGate(ctx context.Context, c actions.Call, name, source string) (wild bool, zone int64, err error) {
@@ -934,7 +934,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[DomainRemoveIn, DomainChangeOut]{
-		Name: "domains.remove", Summary: "Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept, and so is a stored certificate the domain used (delete it on the Certificates page). Removing a domain that uses a stored certificate needs fresh two-factor confirmation (tokens cannot).",
+		Name: "domains.remove", Summary: "Remove a domain. One proxy configuration load. The stored certificate files of an automatic domain are kept, and so is a stored certificate the domain used (delete it on the Certificates page). Removing a domain that uses a stored certificate needs a signed-in session (tokens cannot).",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: func(in DomainRemoveIn) string { return in.Name },
 		Execute: func(ctx context.Context, c actions.Call, in DomainRemoveIn) (DomainChangeOut, error) {
 			if err := d.needDomains(); err != nil {
@@ -1096,7 +1096,7 @@ func registerDomainActions(r *actions.Registry, d *svcDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[DomainRefIn, DomainChangeOut]{
-		Name: "domains.use_automatic", Summary: "Switch a domain from a stored certificate to an automatic one. The stored certificate is kept (the proxy keeps serving it until the new configuration loads); delete it in Certificates when nothing uses it. Needs fresh two-factor confirmation; API tokens cannot.",
+		Name: "domains.use_automatic", Summary: "Switch a domain from a stored certificate to an automatic one. The stored certificate is kept (the proxy keeps serving it until the new configuration loads); delete it in Certificates when nothing uses it. Needs a signed-in session; API tokens cannot.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: nameTarget,
 		Execute: func(ctx context.Context, c actions.Call, in DomainRefIn) (DomainChangeOut, error) {
 			if err := d.needDomains(); err != nil {
@@ -1628,15 +1628,15 @@ func hadFailures(js string) bool {
 }
 
 // CoveredGateMessage is why a name that another server's DNS check covers needs more.
-const CoveredGateMessage = "a DNS check of another server covers this name, so adding it needs a signed-in session with fresh two-factor confirmation; API tokens cannot do it"
+const CoveredGateMessage = "a DNS check of another server covers this name, so adding it needs a signed-in session; API tokens cannot do it"
 
-// freshGate lets only a person with a fresh second factor through.
+// freshGate lets only a signed-in person through (two-factor at sign-in).
 func (d *svcDeps) freshGate(c actions.Call, message string) error {
 	if c.Actor.Kind() != actions.KindUser {
 		return &actions.DeniedError{Reason: message}
 	}
-	if !c.Actor.MFAFreshUntil().After(d.Now()) {
-		return &actions.DeniedError{Reason: "fresh two-factor confirmation required: " + message, Code: "mfa_required"}
+	if !c.Actor.TwoFactorUntil().After(d.Now()) {
+		return &actions.DeniedError{Reason: "a signed-in session is required: " + message, Code: "mfa_required"}
 	}
 	return nil
 }

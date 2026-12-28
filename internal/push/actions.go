@@ -160,7 +160,7 @@ func noDevice() error { return actions.NotFound("you have no such device") }
 // RegisterActions adds push.subscribe, devices, confirm, update, remove and test.
 func RegisterActions(r *actions.Registry, n *Notifier) {
 	actions.Register(r, actions.Def[SubscribeIn, DeviceOut]{
-		Name: "push.subscribe", Summary: "Send your alerts to this browser. Needs a fresh code: the subscription outlives the session.",
+		Name: "push.subscribe", Summary: "Send your alerts to this browser. Needs a signed-in session; the subscription outlives it.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true,
 		Target:  func(in SubscribeIn) string { return in.Label },
 		Execute: n.subscribe,

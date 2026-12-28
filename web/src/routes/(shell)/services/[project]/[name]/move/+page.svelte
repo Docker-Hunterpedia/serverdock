@@ -5,7 +5,7 @@
 	import { page } from '$app/state';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import Alerts from '../../../../../../lib/Alerts.svelte';
-	import { ApiError, Cancelled, setStepUpHandler } from '../../../../../../lib/api';
+	import { ApiError } from '../../../../../../lib/api';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import Card from '../../../../../../lib/Card.svelte';
 	import { bytes } from '../../../../../../lib/docker';
@@ -16,7 +16,6 @@
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import { listServers } from '../../../../../../lib/servers';
 	import { getService, loadErrorMessage, mutationMessage, servicePath } from '../../../../../../lib/services';
-	import StepUpDialog from '../../../../../../lib/StepUpDialog.svelte';
 
 	const project = $derived(page.params.project!);
 	const name = $derived(page.params.name!);
@@ -57,11 +56,9 @@
 	let tickError = $state('');
 	let alerts: Alerts | undefined = $state();
 	let dialog: FormDialog | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	const ctrl = new AbortController();
 
 	onMount(async () => {
-		setStepUpHandler(() => stepUp!.ask(`to ${sending} ${ref}`, sending === 'copy' ? 'Copy' : 'Move'));
 		try {
 			const [app, servers] = await Promise.all([getService(ref), listServers(ctrl.signal)]);
 			const here = app.server || 'local';
@@ -78,7 +75,6 @@
 	onDestroy(() => {
 		gone = true;
 		ctrl.abort();
-		setStepUpHandler(undefined);
 		dialog?.close();
 	});
 
@@ -104,10 +100,6 @@
 
 	async function fail(e: unknown, prefix: string, what: 'move' | 'copy' = mode) {
 		status = '';
-		if (e instanceof Cancelled) {
-			status = `Cancelled. Nothing was ${what === 'copy' ? 'copied' : 'moved'}.`;
-			return;
-		}
 		if (!(e instanceof ApiError)) throw e;
 		const msg = await mutationMessage(e);
 		if (msg === undefined) return;
@@ -192,7 +184,6 @@
 					plan.outage,
 					`A new app ${plan.project}/${name} is made on ${to}.`,
 					sent.secrets === 'names' ? `Secret variables and files are left out.${plan.volumes.length ? ' What the volumes hold goes along, secrets included.' : ''}` : `Secret variables and files are copied to ${to}.`,
-					'This needs a fresh two-factor code.'
 				],
 				confirm: 'Copy'
 			});
@@ -205,7 +196,7 @@
 			const sent = { ...planned, plan: plan.plan, accept, ...(covered.length ? { accept_names: covered } : {}) };
 			const asked = await dialog?.ask({
 				title: `Move ${sent.service} to ${to}?`,
-				lines: [plan.outage, `${namesAfter(!!sent.keep_name, plan)} ${startWord(serverWord(plan.from))} keeps its data, variables and files.`, 'This needs a fresh two-factor code.'],
+				lines: [plan.outage, `${namesAfter(!!sent.keep_name, plan)} ${startWord(serverWord(plan.from))} keeps its data, variables and files.`],
 				label: `Type ${sent.service} to confirm`,
 				value: '',
 				match: sent.service,
@@ -264,7 +255,6 @@
 <Alerts error={alert} links={[]} {status} bind:this={alerts} />
 <FormDialog bind:this={dialog} />
 <ConfirmDialog bind:this={ask} />
-<StepUpDialog bind:this={stepUp} />
 
 {#if loadError}
 	<p class="note"><span aria-hidden="true">◌</span> Status unknown: {loadError}</p>

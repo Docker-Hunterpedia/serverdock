@@ -1,11 +1,11 @@
 <script lang="ts">
 	import StatusIcon from './StatusIcon.svelte';
 	// The prune dialogs of the Docker page (plan 0022 D8, ADR 0025). One dialog for the five kinds: it reads the
-	// preview when it opens, lists exactly what would go, and sends only what is ticked after a typed confirmation
-	// and a fresh two-factor code (the page's step-up handler). The result is said once it is known, item by item;
+	// preview when it opens, lists exactly what would go, and sends only what is ticked after a typed confirmation.
+	// The result is said once it is known, item by item;
 	// nothing here claims success before the answer. Volumes start with nothing ticked and have no Select all.
 	import { tick } from 'svelte';
-	import { ApiError, Cancelled, runAction, withStepUp, type ActionInput } from './api';
+	import { ApiError, runAction, type ActionInput } from './api';
 	import { bytes, confirmText, on, outcomeWord, readPreview, utcDate, utcTime, type Kind, type Preview, type PreviewItem, type PruneResult } from './docker';
 	import AgentOld from './AgentOld.svelte';
 	import Field from './Field.svelte';
@@ -136,18 +136,11 @@
 		const input: ActionInput<'docker.prune'> = { kind, items: sendItems, ...on(at) };
 		if (kind === 'build_cache') input.cutoff = preview!.build_cache!.cutoff;
 		try {
-			const out = await withStepUp(() => runAction<PruneResult>('docker.prune', input, undefined, want), `to remove from Docker${at ? ` on ${at}` : ''}`, 'Remove');
+			const out = await runAction<PruneResult>('docker.prune', input, undefined, want);
 			result = out;
 			changed = true;
 			status = out.summary;
 		} catch (err) {
-			if (err instanceof Cancelled) {
-				phase = 'ready';
-				status = 'Cancelled. Nothing was removed.';
-				await tick();
-				field?.focus();
-				return;
-			}
 			agentOld = tooOld(err);
 			if (err instanceof ApiError && err.code === 'network') {
 				unsure = true;
@@ -237,7 +230,7 @@
 					label={kind === 'volumes' && sendItems.length === 1 && !at ? `Type the volume's name, ${want}, to confirm` : `Type ${want} to confirm`}
 					bind:value={typed}
 					bind:el={field}
-					hint="The number follows what you tick. Then you confirm with a two-factor code. Recorded in the audit log."
+					hint="The number follows what you tick. Recorded in the audit log."
 					autocomplete="off"
 				/>
 			{/if}

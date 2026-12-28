@@ -64,14 +64,14 @@ type dataQueue interface {
 
 func registerUpgrade(r *actions.Registry, d *Deps) {
 	actions.Register(r, actions.Def[UpgradeIn, UpgradeOut]{
-		Name: "databases.upgrade", Summary: "Move a database to its next major version. It is down from the start to the end: its data is copied into a new volume of the new version, and the old volume is kept. A failure leaves the old version running. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Name: "databases.upgrade", Summary: "Move a database to its next major version. It is down from the start to the end: its data is copied into a new volume of the new version, and the old volume is kept. A failure leaves the old version running. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in UpgradeIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in UpgradeIn) (UpgradeOut, error) {
 			return d.queueUpgrade(ctx, c, in)
 		},
 	})
 	actions.Register(r, actions.Def[UpgradeUndoIn, UpgradeOut]{
-		Name: "databases.upgrade_undo", Summary: "Go back to the version before the last upgrade, on the volume kept from then; the same again goes forward. No backup is made first. What was written since stays in the other volume. Needs fresh two-factor confirmation and the exact <project>/<service> as Confirm; API tokens are always denied.",
+		Name: "databases.upgrade_undo", Summary: "Go back to the version before the last upgrade, on the volume kept from then; the same again goes forward. No backup is made first. What was written since stays in the other volume. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in UpgradeUndoIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in UpgradeUndoIn) (UpgradeOut, error) {
 			return d.queueUndo(ctx, c, in)

@@ -3,13 +3,11 @@
 	// and the rules. Loaded when opened and by Refresh; nothing polls. A member reads and changes nothing.
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { setStepUpHandler } from '../../../../../../../lib/api';
 	import Card from '../../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../../lib/ConfirmDialog.svelte';
 	import GuardAttack from '../../../../../../../lib/GuardAttack.svelte';
 	import GuardRules from '../../../../../../../lib/GuardRules.svelte';
 	import GuardStatus from '../../../../../../../lib/GuardStatus.svelte';
-	import StepUpDialog from '../../../../../../../lib/StepUpDialog.svelte';
 	import { consoleOff, OFF_SENTENCE, CHECK_SENTENCE, FIELD_LABELS, PERMISSIONS, PROBE_PATHS, RESTART_SENTENCE, SIGN_IN_PATHS, reasonWord, type Form } from '../../../../../../../lib/guard';
 	import { can } from '../../../../../../../lib/me.svelte';
 	import { useService } from '../../../../../../../lib/servicectx.svelte';
@@ -26,7 +24,6 @@
 	const base = $derived(g.base);
 	const bad = $derived(g.bad);
 	let skipWatch = $state(false);
-	let stepUp: StepUpDialog | undefined = $state();
 	let confirmDialog: ConfirmDialog | undefined = $state();
 	g.askSwitchOn = () => Promise.resolve( confirmDialog?.ask({ title: 'Switch the protection on again?', lines: [OFF_SENTENCE, 'Saving switches it on again, with all its settings and rules.'], confirm: 'Save and switch on' }));
 
@@ -38,7 +35,6 @@
 		});
 	});
 	onMount(() => {
-		setStepUpHandler((why, verb) => stepUp!.ask(why, verb));
 		ctx.extraRefresh = () => {
 			g.changes = [];
 			void g.load();
@@ -46,7 +42,6 @@
 	});
 	onDestroy(() => {
 		g.abort();
-		setStepUpHandler(undefined);
 		ctx.extraRefresh = undefined;
 	});
 
@@ -72,7 +67,6 @@
 	const invalid = (k: keyof Form) => (bad?.field === k ? 'true' : undefined);
 </script>
 
-<StepUpDialog bind:this={stepUp} />
 <ConfirmDialog bind:this={confirmDialog} />
 
 {#snippet box(k: keyof Form, label: string)}

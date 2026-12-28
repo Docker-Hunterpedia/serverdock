@@ -6,11 +6,11 @@ import { RELEASE } from '../../lib/status';
 
 const rules = [
 	['Light, and measured', 'One binary with SQLite inside: no Redis, no Swarm, no Kubernetes. Idle memory and CPU are measured in CI, against published ceilings.'],
-	['Safe by design', 'No shell strings. ServerDock talks to Docker through typed API calls, so there is no command to inject. Dangerous actions need fresh two-factor, actions are audited and releases are signed.'],
+	['Safe by design', 'No shell strings. ServerDock talks to Docker through typed API calls, so there is no command to inject. Every sign-in needs two factors, API tokens cannot run dangerous actions, actions are audited and releases are signed.'],
 	['Honest about state', 'The panel shows what is happening. It says “unknown” when it does not know, and it does not report success before the work is done.'],
 	['Simple to start and to leave', 'One command installs it. Your apps are plain Docker containers, so uninstalling leaves them running, though nothing manages them and their domains stop answering until you put another proxy in front. No account and no telemetry.'],
 	['Open, with no paid tier', 'AGPL-3.0, all of it. Features teams need later, like roles and single sign-on, are planned for the open project.'],
-	['AI with guardrails', 'AI clients can read through MCP with secrets removed. In the next release a client can also ask for a change, which waits until you approve it.'],
+	['AI with guardrails', 'AI clients can read through MCP with secrets removed. A client can also ask for a change, which waits until you approve it.'],
 ];
 const wont = [
 	['Kubernetes management.', 'Other tools do it well.'],

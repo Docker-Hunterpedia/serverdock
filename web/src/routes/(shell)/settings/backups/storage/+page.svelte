@@ -2,7 +2,7 @@
 	// Settings > Backups > Storage (plan 0042, A): where backups are kept. Several targets, one default, and the one that takes
 	// ServerDock's own state archives. What the server says about a target (a warning, a problem) is shown as it is.
 	import { getContext, onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, Cancelled, giveUpAfter, runAction, unknownOutcome, withStepUp } from '../../../../../lib/api';
+	import { ApiError, giveUpAfter, runAction, unknownOutcome } from '../../../../../lib/api';
 	import Card from '../../../../../lib/Card.svelte';
 	import { copyText } from '../../../../../lib/copy';
 	import { DATABASES_DOCS_URL } from '../../../../../lib/databases';
@@ -78,23 +78,17 @@
 		document.getElementById(was ? `edit-${was.id}` : 'add-target')?.focus();
 	}
 
-	/** One change to the list: asks for a code when the server wants one, then shows what it has now. */
-	async function change(why: string, verb: string, run: () => Promise<string>) {
+	/** One change to the list, then shows what it has now. */
+	async function change(run: () => Promise<string>) {
 		if (await blocked()) return;
 		busy = true;
-		view.stepWhy = why;
-		view.stepVerb = verb;
 		view.say('Sending…');
 		try {
-			const done = await withStepUp(run);
+			const done = await run();
 			const read = await reread();
 			view.say(read ? done : `${done} The list could not be read again: use Refresh.`);
 			await focusStatus();
 		} catch (e) {
-			if (e instanceof Cancelled) {
-				view.say('Cancelled. Nothing was changed.');
-				return;
-			}
 			if (!(e instanceof ApiError)) throw e;
 			if (e.status === 401) return void (await view.fail(e, ''));
 			await reread();
@@ -105,12 +99,12 @@
 	}
 
 	const makeDefault = (t: Target) =>
-		change(`to make ${nameOf(t)} the default`, 'Make default', async () => {
+		change(async () => {
 			await runAction('backups.target_default', { id: t.id! }, giveUpAfter(30_000));
 			return `${nameOf(t)} is now the default. Databases that follow the default send their next backup there; their earlier copies stay at the old place and are not cleaned up by themselves.`;
 		});
 	const useForArchives = (t: Target | undefined) =>
-		change(t ? `to copy state archives to ${nameOf(t)}` : 'to stop copying state archives', 'Save', async () => {
+		change(async () => {
 			await runAction('backups.target_default', { id: t?.id ?? 0, state_archives: true }, giveUpAfter(30_000));
 			return t ? `State archives are now copied to ${nameOf(t)}.` : 'State archives are no longer copied to a target. They stay on this server.';
 		});
@@ -143,7 +137,7 @@
 			title: `Remove the target ${name}?`,
 			lines: [
 				n ? `${copiesWords(n)} kept there can no longer be restored from ServerDock. No copy is deleted: they stay where they are.` : 'No copies are kept there.',
-				'Its saved credentials are forgotten. Your next step is a fresh authenticator code.'
+				'Its saved credentials are forgotten.'
 			],
 			label: `Type ${name} to confirm`,
 			value: '',
@@ -153,7 +147,7 @@
 			danger: true
 		});
 		if (!r?.ok) return view.say('Cancelled. Nothing was removed.');
-		await change(`to remove ${name}`, 'Remove target', async () => {
+		await change(async () => {
 			const out = await runAction<{ unreachable: number }>('backups.target_remove', { id: t.id!, name }, giveUpAfter(30_000), name);
 			if (editing?.id === t.id) editing = undefined;
 			return `Removed ${name}.${out.unreachable ? ` ${copiesWords(out.unreachable)} there can no longer be restored from ServerDock.` : ''}`;

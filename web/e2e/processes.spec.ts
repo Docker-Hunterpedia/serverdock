@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { callAction, expect, expectNoAxeViolations, expireStepUp, nextCode, signIn, test, isPhone } from './fixtures';
+import { callAction, expect, expectNoAxeViolations, expireStepUp, signIn, test, isPhone } from './fixtures';
 import { deployFixture, mockAction, mockActionError, mockActivity, mockServiceDetail, mockServices, seedService, serviceFixture } from './seed';
 import type { TestServer } from './server';
 
@@ -238,9 +238,9 @@ test('Recent activity names a change of copies and workers', async ({ page, serv
 	await expect(page.locator('main')).toContainText('processes changed');
 });
 
-test('A command that needs a fresh code: asked with the reason, what was typed stays, and it is sent again', async ({ page, server, admin }) => {
+test('A command of an app with a folder of the server is saved without asking for a code, although the last one is old', async ({ page, server, admin }) => {
 	const id = seeded(server, 'shop');
-	// A folder of the server: a new or changed command there needs a fresh code.
+	// A folder of the server: a new or changed command there is an administrator's.
 	server.sql("INSERT INTO service_volumes(service_id, kind, host_path, target, created_at) VALUES (?, 'bind', '/srv/data', '/data', 'x')", id);
 	await signIn(page, server, admin);
 	await open(page, server, '/settings?part=resources');
@@ -252,18 +252,11 @@ test('A command that needs a fresh code: asked with the reason, what was typed s
 	const save = card.getByRole('button', { name: 'Save copies and workers' });
 	await save.click();
 	const step = page.getByRole('dialog', { name: 'Confirm it is you' });
-	await expect(step).toContainText("to change a worker's command: shop/api uses a folder of the server");
-	await step.getByRole('button', { name: 'Cancel' }).click();
-	await expect(card.getByRole('status')).toHaveText('Cancelled. Nothing was saved.');
-	await expect(card.getByLabel('Command', { exact: true })).toHaveValue('run jobs');
-	expect(server.query('SELECT processes_json FROM services')).toEqual([{ processes_json: null }]);
 	await save.click();
-	await step.getByRole('textbox').fill(nextCode(admin));
-	await step.getByRole('button', { name: 'Confirm' }).click();
 	await expect(card.getByRole('status')).toContainText('Saved.');
+	await expect(step).toHaveCount(0);
 	expect(server.query('SELECT processes_json FROM services')).toEqual([{ processes_json: expect.stringContaining('"run jobs"') }]);
-	// Only the copies change: no code is asked, although the last one has expired.
-	expireStepUp(server);
+	// Only the copies change.
 	await card.getByLabel('Copies of the app (web)').fill('1');
 	await card.locator('fieldset').getByLabel('Copies').fill('1');
 	await save.click();

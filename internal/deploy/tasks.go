@@ -457,7 +457,7 @@ func taskOutput(res agentops.TaskWaitResult, s taskSpec) (string, bool) {
 	if s.Withhold {
 		return outputWithheld, false
 	}
-	text := agent.CleanLogText(res.Output, 3*len(res.Output)+16)
+	text := cleanRaw(res.Output) // colour codes go first: one could stand between a key and its value
 	cut := res.Truncated
 	if s.Redact != nil {
 		text = s.Redact.String(text)

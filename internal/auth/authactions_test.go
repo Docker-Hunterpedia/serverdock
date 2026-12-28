@@ -76,12 +76,12 @@ func newAEnvJobs(t *testing.T, mkJobs func(*env) JobCanceller) *aenv {
 	return a
 }
 
-func (a *aenv) user() actions.Actor { // the signed-in admin session, with the fresh-2FA window it has now
+func (a *aenv) user() actions.Actor { // the signed-in admin session as rest.go builds it, with the code it has now
 	sess, err := a.s.LookupSession(ctx, a.secret)
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	return actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, sess.MFAFreshUntil)
+	return actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, sess.AbsExpiresAt).WithCode(sess.MFAFreshUntil)
 }
 
 func (a *aenv) inv(actor actions.Actor, name, in string) (actions.Result, error) {
@@ -107,25 +107,29 @@ func (a *aenv) createToken(scope string, days int) TokenCreateOut {
 
 // ---- tokens ------------------------------------------------------------------------
 
-func TestTokensCreateNeedsASessionWithFreshTwoFactor(t *testing.T) {
+func TestTokensCreateNeedsASignedInSession(t *testing.T) {
 	a := newAEnv(t)
 	in := `{"name":"ci","scope":"read"}`
 	if _, err := a.inv(a.user(), "tokens.create", in); err != nil {
 		t.Fatalf("fresh session: %v", err)
 	}
-	// After the 5 minute window: refused, nothing created.
+	// Later in the same session it still runs (ADR 0052): the two-factor sign-in counts.
 	a.clk.Add(10 * time.Minute)
+	if _, err := a.inv(a.user(), "tokens.create", `{"name":"later","scope":"read"}`); err != nil {
+		t.Fatalf("ten minutes after sign-in: %v", err)
+	}
+	// Once the sign-in no longer counts: refused, nothing created.
 	sess, _ := a.s.LookupSession(ctx, a.secret)
-	stale := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, sess.MFAFreshUntil)
+	ended := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now())
 	before := a.count(`SELECT count(*) FROM api_tokens`)
-	if _, err := a.inv(stale, "tokens.create", in); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "two-factor") {
-		t.Fatalf("stale session: %v", err)
+	if _, err := a.inv(ended, "tokens.create", in); !errors.Is(err, actions.ErrDenied) || !strings.Contains(err.Error(), "two-factor") {
+		t.Fatalf("ended sign-in: %v", err)
 	}
 	if a.count(`SELECT count(*) FROM api_tokens`) != before {
-		t.Fatal("a token was created without fresh 2FA")
+		t.Fatal("a token was created without a two-factor sign-in")
 	}
 	// A lower scope is refused too, and so is every non-user actor.
-	low := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeWrite, sess.MFAFreshUntil.Add(time.Hour))
+	low := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeWrite, sess.AbsExpiresAt)
 	for name, actor := range map[string]actions.Actor{"user with write scope": low, "token admin": actions.TokenActor("1", actions.RoleAdmin, actions.ScopeAdmin),
 		"mcp": actions.MCPActor("m", actions.RoleAdmin), "webhook": actions.WebhookActor("h", "ci")} {
 		if _, err := a.inv(actor, "tokens.create", in); !errors.Is(err, actions.ErrDenied) {
@@ -354,14 +358,14 @@ func TestAuthActionsPolicyForTheSignedInUser(t *testing.T) {
 		return actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, scope, fresh)
 	}
 	stale := sess.MFAFreshUntil.Add(-time.Hour)
-	for _, name := range []string{"auth.password_change", "auth.totp_reenroll_begin", "auth.totp_reenroll_confirm", "auth.recovery_regenerate", "tokens.create"} {
-		// Sensitive: fresh 2FA and admin scope.
+	for _, name := range []string{"auth.password_change", "auth.totp_reenroll_begin", "auth.totp_reenroll_confirm", "auth.recovery_regenerate"} {
+		// They change how one signs in: a recent code, which mk's actors do not hold.
 		_, err := a.inv(mk(actions.ScopeAdmin, stale), name, policyInputs()[name])
 		if !errors.Is(err, actions.ErrDenied) {
-			t.Errorf("%s without fresh 2FA: %v", name, err)
+			t.Errorf("%s without a recent code: %v", name, err)
 		}
 	}
-	// Reads and revokes do not need the fresh window.
+	// Reads and revokes need no recent code.
 	for _, name := range []string{"auth.session_info", "auth.sessions_list", "tokens.list"} {
 		if _, err := a.inv(mk(actions.ScopeAdmin, stale), name, ""); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -583,7 +587,7 @@ func TestReenrolmentSwapsTheSeedAndRevokesEverything(t *testing.T) {
 	}
 	a.clk.Add(31 * time.Second)
 	sess, _ := a.s.LookupSession(ctx, a.secret)
-	actor := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Minute))
+	actor := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Minute)).WithCode(a.clk.Now().Add(time.Minute))
 	_ = sess
 	code := TOTPCode(newSeed, TOTPCounter(a.clk.Now()))
 	// A code from the OLD seed does not confirm (and costs a try).
@@ -627,7 +631,7 @@ func TestReenrolmentKeepTokensReplacedAndTries(t *testing.T) {
 	first := a.mustInv(a.user(), "auth.totp_reenroll_begin", "").Out.(ReenrollBeginOut)
 	second := a.mustInv(a.user(), "auth.totp_reenroll_begin", "").Out.(ReenrollBeginOut) // replaces the first
 	a.clk.Add(31 * time.Second)
-	actor := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Minute))
+	actor := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Minute)).WithCode(a.clk.Now().Add(time.Minute))
 	seed1, _ := b32().DecodeString(first.Secret)
 	seed2, _ := b32().DecodeString(second.Secret)
 	if _, err := a.inv(actor, "auth.totp_reenroll_confirm", fmt.Sprintf(`{"enrollment_id":%q,"code":%q}`, first.EnrollmentID, TOTPCode(seed1, TOTPCounter(a.clk.Now())))); !errors.Is(err, ErrEnrollmentReplaced) {
@@ -655,10 +659,10 @@ func TestReenrolmentKeepTokensReplacedAndTries(t *testing.T) {
 		t.Errorf("keep_tokens did not keep the token: %v", err)
 	}
 	// Expiry: ten minutes.
-	fourth := a.mustInv(actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Hour)), "auth.totp_reenroll_begin", "").Out.(ReenrollBeginOut)
+	fourth := a.mustInv(actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Hour)).WithCode(a.clk.Now().Add(time.Hour)), "auth.totp_reenroll_begin", "").Out.(ReenrollBeginOut)
 	seed4, _ := b32().DecodeString(fourth.Secret)
 	a.clk.Add(11 * time.Minute)
-	if _, err := a.inv(actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Hour)), "auth.totp_reenroll_confirm",
+	if _, err := a.inv(actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Hour)).WithCode(a.clk.Now().Add(time.Hour)), "auth.totp_reenroll_confirm",
 		fmt.Sprintf(`{"enrollment_id":%q,"code":%q}`, fourth.EnrollmentID, TOTPCode(seed4, TOTPCounter(a.clk.Now())))); !errors.Is(err, ErrPendingInvalid) {
 		t.Fatalf("an expired enrolment: %v", err)
 	}
@@ -717,7 +721,7 @@ func TestReenrolmentHostKindIsNeverClientInput(t *testing.T) {
 	begin := a.mustInv(a.user(), "auth.totp_reenroll_begin", "").Out.(ReenrollBeginOut)
 	seed, _ := b32().DecodeString(begin.Secret)
 	a.clk.Add(31 * time.Second)
-	actor := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Minute))
+	actor := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Minute)).WithCode(a.clk.Now().Add(time.Minute))
 	code := TOTPCode(seed, TOTPCounter(a.clk.Now()))
 	// A client cannot send it.
 	if _, err := a.inv(actor, "auth.totp_reenroll_confirm", fmt.Sprintf(`{"enrollment_id":%q,"code":%q,"host_kind":"localhost"}`, begin.EnrollmentID, code)); !errors.Is(err, actions.ErrInvalidInput) {
@@ -739,7 +743,7 @@ func TestReenrolmentTyposAreNotSignInFailures(t *testing.T) {
 	a := newAEnv(t)
 	begin := a.mustInv(a.user(), "auth.totp_reenroll_begin", "").Out.(ReenrollBeginOut)
 	a.clk.Add(31 * time.Second)
-	actor := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Minute))
+	actor := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, a.clk.Now().Add(time.Minute)).WithCode(a.clk.Now().Add(time.Minute))
 	for i := 0; i < 3; i++ {
 		a.inv(actor, "auth.totp_reenroll_confirm", fmt.Sprintf(`{"enrollment_id":%q,"code":"000000"}`, begin.EnrollmentID))
 	}
@@ -805,7 +809,7 @@ func TestReenrollConfirmAuditRowRecordsTheHostAndTellsTheChecklist(t *testing.T)
 	a.clk.Add(31 * time.Second)
 	code := TOTPCode(newSeed, TOTPCounter(a.clk.Now()))
 	sess, _ := a.s.LookupSession(ctx, a.secret)
-	actor := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, sess.MFAFreshUntil).WithHostKind("name").WithHost("panel.example.com")
+	actor := actions.UserSessionActor(strconv.FormatInt(a.uid, 10), a.public, actions.RoleAdmin, actions.ScopeAdmin, sess.AbsExpiresAt).WithCode(sess.MFAFreshUntil).WithHostKind("name").WithHost("panel.example.com")
 	// A wrong code is not reported to the hook.
 	if _, err := a.inv(actor, "auth.totp_reenroll_confirm", fmt.Sprintf(`{"enrollment_id":%q,"code":"000000"}`, begin.EnrollmentID)); err == nil {
 		t.Fatal("a wrong code confirmed")

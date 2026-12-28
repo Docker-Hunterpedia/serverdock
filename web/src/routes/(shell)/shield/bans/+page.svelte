@@ -64,7 +64,7 @@
 		const ok = await confirmDialog?.ask({ title: `Unban ${visible(b.address)}?`, lines: [`${b.service}, ${scope(b)}. ${banReason(b.reason)}, until ${absolute(b.until)}.`, 'It can be banned again for new strikes.'], confirm: 'Unban' });
 		if (!ok) return;
 		try {
-			await guardChange('guard.unban', { service: b.service, domain: b.domain, address: b.address }, `to unban ${b.address}`, 'Unban');
+			await guardChange('guard.unban', { service: b.service, domain: b.domain, address: b.address });
 			const again = await load();
 			await shell?.say(again ? `The server took the request to unban ${b.address}. The list shows what it has now.` : `The server took the request to unban ${b.address}. The list could not be read again.`);
 			await tick();

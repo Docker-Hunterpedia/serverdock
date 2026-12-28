@@ -8,9 +8,9 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Mark from './Mark.svelte';
 	import PemField from './PemField.svelte';
-	import { ApiError, runAction, withStepUp } from './api';
+	import { ApiError, runAction } from './api';
 	import { heldText, holdsPrivateKey, pastedCerts } from './certnames';
-	import { dateOnly, stepCtx } from './certs';
+	import { dateOnly } from './certs';
 	import type { Domain, DomainChange } from './domains';
 
 	type Request = { server?: string; csr: string; name: string };
@@ -81,11 +81,9 @@
 			});
 			if (!ok) return undefined;
 		}
-		stepCtx.why = `to make a signing request for ${name}`;
-		stepCtx.verb = 'Make the request';
 		say(`Asking ${on} for a signing request…`);
 		try {
-			return await withStepUp(() => runAction<Request>('certificates.site_request', { name, ...(replace ? { replace: true } : {}) }));
+			return await runAction<Request>('certificates.site_request', { name, ...(replace ? { replace: true } : {}) });
 		} catch (e) {
 			// A request is waiting that the page did not know of.
 			if (!replace && e instanceof ApiError && e.code === 'site_request_waiting') return ask(true, name, on);
@@ -153,11 +151,9 @@
 		});
 		if (!ok) return;
 		busy = true;
-		stepCtx.why = `to install the certificate for ${name}`;
-		stepCtx.verb = 'Install';
 		say(`Installing the certificate on ${on}…`);
 		try {
-			const out = await withStepUp(() => runAction<DomainChange>('certificates.site_install', { name, chain_pem: sent }));
+			const out = await runAction<DomainChange>('certificates.site_install', { name, chain_pem: sent });
 			field?.clear();
 			chain = '';
 			request = undefined;
@@ -184,11 +180,9 @@
 		});
 		if (!ok) return;
 		busy = true;
-		stepCtx.why = `to remove the certificate of ${name}`;
-		stepCtx.verb = 'Remove';
 		say(`Removing the certificate from ${on}…`);
 		try {
-			await withStepUp(() => runAction<DomainChange>('certificates.site_install', { name, remove: true }));
+			await runAction<DomainChange>('certificates.site_install', { name, remove: true });
 			request = undefined;
 			await changed();
 			say(`The certificate and its key were removed from ${on}.`);

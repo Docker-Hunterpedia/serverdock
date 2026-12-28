@@ -100,7 +100,7 @@ var memberOwnAccount = map[string]bool{
 }
 
 // MemberMay reports whether the action is in one of the member's lists. It says nothing
-// about the other rules (scope, fresh two-factor, confirmation).
+// about the other rules (scope, two-factor, confirmation).
 func MemberMay(name string) bool { return memberApps[name] || memberOwnAccount[name] }
 
 // MemberActions returns the two lists, sorted.

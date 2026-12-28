@@ -2,7 +2,7 @@
 	// Database > Access from outside (plan 0043 D). Off unless an administrator opens it, to named addresses, after the
 	// server has checked the database. "Open" is said only when the server says it.
 	import { onDestroy, onMount, tick, untrack } from 'svelte';
-	import { ApiError, Cancelled, giveUpAfter, planAction, runAction, unknownOutcome, withStepUp } from './api';
+	import { ApiError, giveUpAfter, planAction, runAction, unknownOutcome } from './api';
 	import type { components } from './api-types';
 	import Card from './Card.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -19,9 +19,8 @@
 		engine: string;
 		onstatus: (s: string) => void;
 		onalert: (s: string, links?: { id: string; text: string }[]) => Promise<void>;
-		onstep: (why: string, verb: string) => void;
 	};
-	let { database, engine, onstatus, onalert, onstep }: Props = $props();
+	let { database, engine, onstatus, onalert }: Props = $props();
 	const ref = untrack(() => database);
 	/** MySQL brings its own certificate authority, and its clients check that, not the server's name. */
 	const own = $derived(engine === 'mysql');
@@ -76,7 +75,6 @@
 	});
 
 	async function fail(e: unknown, unknown: string) {
-		if (e instanceof Cancelled) return onstatus('Cancelled. Nothing was changed.');
 		if (!(e instanceof ApiError)) throw e;
 		await onalert(e.code === 'network' ? unknownOutcome(unknown) : e.message);
 	}
@@ -118,9 +116,8 @@
 		if (links.length) return onalert('Nothing was changed. Check what is marked.', links);
 		busy = true;
 		onstatus('Checking what runs with the password…');
-		onstep(`to open ${ref} to outside`, 'Check');
 		try {
-			const out = await withStepUp(() => planAction('databases.open_access', { ...input(), accept: [] }, giveUpAfter(30_000)));
+			const out = await planAction('databases.open_access', { ...input(), accept: [] }, giveUpAfter(30_000));
 			steps = { summary: out.summary, list: out.steps ?? [] };
 			ticked = steps.list.map(() => false);
 			onstatus('Checked. Read what is listed, then open access.');
@@ -142,9 +139,8 @@
 		if (!(await confirm?.ask({ title: `Open ${ref} to outside?`, lines: [`Port ${sent.public_port} of this server, for these addresses only: ${sent.allow.join(', ')}.`], warnings: ['While it is open, anyone at those addresses can try to sign in.'], confirm: 'Open access' }))) return onstatus('Cancelled. Nothing was changed.');
 		busy = true;
 		onstatus('Checking the database. This can take 30 seconds.');
-		onstep(`to open ${ref} to outside`, 'Open access');
 		try {
-			const out = await withStepUp(() => runAction<components['schemas']['DatabasesOpenAccessOutput']>('databases.open_access', { ...sent, accept }, giveUpAfter(90_000)));
+			const out = await runAction<components['schemas']['DatabasesOpenAccessOutput']>('databases.open_access', { ...sent, accept }, giveUpAfter(90_000));
 			steps = undefined;
 			editing = false;
 			// The state the answer says is the one the next read is compared with: a check that ended meanwhile is still said.
@@ -229,7 +225,7 @@
 				<button type="button" onclick={close} aria-disabled={busy ? 'true' : undefined}>Close access</button>
 				<PortActivity service={ref} proto="tcp" port={port.public_port} />
 			</div>
-			<p class="hint">While it is open, changes that run something with the password need a fresh code, and API tokens cannot make them. Upgrades and volume switches need it closed. Not checked: users you made inside the database, and what an app does with its password.</p>
+			<p class="hint">While it is open, changes that run something with the password can be made only in the panel: API tokens cannot make them. Upgrades and volume switches need it closed. Not checked: users you made inside the database, and what an app does with its password.</p>
 		{/if}
 		{#if !port && !editing}
 			<div class="actions"><button type="button" id="access-setup" onclick={edit}>Set up access</button></div>

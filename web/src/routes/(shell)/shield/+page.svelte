@@ -12,9 +12,9 @@
 	import Card from '../../../lib/Card.svelte';
 	import PageHeading from '../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../lib/ResponsiveTable.svelte';
-	import StepUpDialog from '../../../lib/StepUpDialog.svelte';
-	import { hostStatus } from '../../../lib/hostupdates';
-	import { ApiError, changedSince, Cancelled, setStepUpHandler, signedOutReason, withStepUp } from '../../../lib/api';
+	import { diskFix, hostFix } from '../../../lib/fixes';
+	import { hostStatus, type HostStatus } from '../../../lib/hostupdates';
+	import { ApiError, changedSince, signedOutReason } from '../../../lib/api';
 	import { SEC6_DOCS_URL, DOCKER_N13_URL, getChecks, getDocker, getExposure, mutationMessage, withCommands as serverCommands, type DockerInfo, type Exposure, type SystemChecks } from '../../../lib/services';
 	import { checkState as serverState } from '../../../lib/labels';
 	import {
@@ -48,7 +48,8 @@
 	let exposure: Exposure | undefined = $state();
 	let docker: DockerInfo | undefined = $state();
 	let checksFailed = $state(false);
-	let hostUpdatesOn = $state(false); // plan 0030: the updates row points at Settings > Updates when the panel can install them
+	/** Undefined when it could not be read. */
+	let host: HostStatus | undefined = $state();
 	let exposureFailed = $state(false);
 	let exposureOpen = $state(false);
 	let loadFailed = $state(false);
@@ -62,18 +63,13 @@
 	let warnings: Warning[] = $state([]);
 	let ack = $state(false);
 	let alerts: Alerts | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
-	let stepWhy = '';
-	let stepVerb = 'Confirm';
 	let ctrl: AbortController | undefined;
 
 	onMount(() => {
-		setStepUpHandler(() => stepUp!.ask(stepWhy, stepVerb));
 		void load(false);
 	});
 	onDestroy(() => {
 		ctrl?.abort();
-		setStepUpHandler(undefined);
 	});
 
 	async function say(t: string) {
@@ -91,7 +87,6 @@
 		alerts?.focus();
 	}
 	async function fail(e: unknown) {
-		if (e instanceof Cancelled) return say('Cancelled. Nothing was changed.');
 		if (!(e instanceof ApiError)) throw e;
 		if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 		await stop(mutationMessage(e));
@@ -119,7 +114,7 @@
 			exposure = exp.x;
 			exposureFailed = !exp.ok;
 			docker = dock.x;
-			hostUpdatesOn = hu.x?.state === 'on';
+			host = hu.x;
 			void openAnchor();
 			loadFailed = false;
 			if (announce) await say('Updated.');
@@ -185,15 +180,13 @@
 		fieldError = '';
 		busy = true;
 		const checked = text;
-		stepWhy = 'to change who can reach the panel';
-		stepVerb = 'Put on trial';
 		try {
 			if (!warnings.length) {
 				const c = await checkAccess(parsed.entries);
 				if (text !== checked) return await stop('The list changed while it was checked. Nothing was saved: save again.');
 				if (c.warnings.length) return await warn(c.warnings);
 			}
-			const out = await withStepUp(() => setAccess(parsed.entries, warnings.length > 0 && ack));
+			const out = await setAccess(parsed.entries, warnings.length > 0 && ack);
 			editing = false;
 			warnings = [];
 			await load(false);
@@ -217,11 +210,9 @@
 		if (busy) return;
 		if (!access?.allowed_pending) return stop('Keep the new list from an address on it: that proves the list lets you in.');
 		busy = true;
-		stepWhy = 'to keep the new allowlist';
-		stepVerb = 'Keep the list';
 		try {
 			const seen = access.pending.map((e) => e.cidr);
-			const out = await withStepUp(() => confirmAccess(seen));
+			const out = await confirmAccess(seen);
 			await load(false);
 			await say(`Kept. ${out.active.length} ${out.active.length === 1 ? 'address range' : 'address ranges'} may reach the panel.`);
 			await tick();
@@ -238,10 +229,8 @@
 	async function turnOff() {
 		if (busy) return;
 		busy = true;
-		stepWhy = 'to turn the allowlist off';
-		stepVerb = 'Turn off';
 		try {
-			await withStepUp(() => disableAccess());
+			await disableAccess();
 			editing = false;
 			await load(false);
 			await say('The allowlist is off: any address can reach the sign-in page.');
@@ -258,10 +247,8 @@
 		if (busy || !access) return;
 		const strict = !access.hooks_strict;
 		busy = true;
-		stepWhy = strict ? 'to make webhooks pass the allowlist too' : 'to let signed webhooks in from any address';
-		stepVerb = strict ? 'Turn on' : 'Turn off';
 		try {
-			const out = await withStepUp(() => setHooksStrict(strict));
+			const out = await setHooksStrict(strict);
 			await load(false);
 			await say(out.hooks_strict ? 'On: webhooks must also come from an address on the allowlist.' : 'Off: signed webhooks are accepted from any address.');
 		} catch (e) {
@@ -307,7 +294,6 @@
 	<title>ShieldDock · ServerDock</title>
 </svelte:head>
 
-<StepUpDialog bind:this={stepUp} />
 
 <div class="head">
 	<div>
@@ -365,17 +351,18 @@
 		<Card id="host" title="Server checks" testid="host-checks">
 			<ul class="rows" role="list">
 				{#each hostRows as c (c.id)}
+					{@const fix = hostFix(c, host)}
 					<li data-shield-check={c.id} data-state={c.state}>
 						{@render check(c.title, c.detail, c.state, withCommands)}
 						<span class="st">{checkState(c.state).word}</span>
 						{#if c.source === 'doctor' || bad(c.state)}
 							<div class="fix">
-								{#if c.id === 'restart-needed' && c.state === 'warning'}<span class="small">Restart with: <code>sudo reboot</code></span>{/if}
+								{#if fix?.note}<span class="small" data-testid="fix-note">{@render cmdText(fix.note, withCommands)}</span>{/if}
 								{#if c.source === 'doctor'}<span class="small">{sourceText(c)}.</span>{/if}
 								{#if bad(c.state)}
-									{#if c.id === 'updates' && hostUpdatesOn}<a class="button" href="/settings/updates#server-updates">Install updates</a>{/if}
-									{#if safeDocs(c.guide)}<a class="button" href={safeDocs(c.guide)} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: {c.title}</span></a>
-									{:else if safeDocs(c.docs)}<a class="button" href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer"><span>How to fix it<span class="sr">: {c.title}</span> (opens GitHub)</span></a>{/if}
+									{#if fix?.button}<a class="button" href={fix.button.href}>{fix.button.label}</a>{/if}
+									{#if safeDocs(c.guide)}<a class={fix ? 'guide' : 'button'} href={safeDocs(c.guide)} target="_blank" rel="noopener noreferrer">{GUIDE_TEXT}<span class="sr">: {c.title}</span></a>
+									{:else if safeDocs(c.docs) && !fix}<a class="button" href={safeDocs(c.docs)} target="_blank" rel="noopener noreferrer"><span>How to fix it<span class="sr">: {c.title}</span> (opens GitHub)</span></a>{/if}
 								{/if}
 							</div>
 						{/if}
@@ -387,9 +374,13 @@
 				{#if checksFailed}<p class="note"><span aria-hidden="true">◌</span> Status unknown: could not read the server checks. Use Refresh to try again.</p>{/if}
 				<ul class="rows" role="list">
 					{#each ownRows as c (c.id)}
+						{@const fix = diskFix(c)}
 						<li id="check-{c.id}" data-check={c.id}>
 							{@render check(c.title, c.detail, c.state, serverCommands)}
 							<span class="st">{serverState(c.state).word}</span>
+							{#if fix?.button}
+								<div class="fix"><a class="button" href={fix.button.href}>{fix.button.label}<span class="sr">{fix.button.sr}</span></a></div>
+							{/if}
 						</li>
 					{/each}
 					{#if exposed > 0}
@@ -617,6 +608,11 @@
 	}
 	.fix .small {
 		flex-basis: 100%;
+	}
+	.guide {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--target);
 	}
 	.steps {
 		display: grid;

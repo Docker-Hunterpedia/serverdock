@@ -9,8 +9,7 @@
 	import Field from '../../../../lib/Field.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import StatusIcon from '../../../../lib/StatusIcon.svelte';
-	import StepUpDialog from '../../../../lib/StepUpDialog.svelte';
-	import { ApiError, Cancelled, runAction, setStepUpHandler, signedOutReason, withStepUp } from '../../../../lib/api';
+	import { ApiError, runAction, signedOutReason } from '../../../../lib/api';
 	import type { components } from '../../../../lib/api-types';
 	import { PRODUCTION, QUICK_NAMES, environmentNameError, isPreview, projectNameError, type ProjectRef } from '../../../../lib/environments';
 	import { mutationMessage, servicePath } from '../../../../lib/services';
@@ -38,13 +37,11 @@
 	let busy = $state(false);
 	let done: Created | undefined = $state();
 	let alerts: Alerts | undefined = $state();
-	let stepUp: StepUpDialog | undefined = $state();
 	const derivedName = $derived(envName.trim() ? `${from}-${envName.trim()}` : '');
 	// The server refuses a derived name over 30 characters and asks for one: the field appears then.
 	const tooLong = $derived(derivedName.length > 30);
 	const ctrl = new AbortController();
 	onMount(async () => {
-		setStepUpHandler((why, verb) => stepUp!.ask(why, verb));
 		if (!asEnv) return;
 		try {
 			const r = await runAction<{ projects: ProjectRef[] }>('projects.list', {}, ctrl.signal);
@@ -60,7 +57,6 @@
 	});
 	onDestroy(() => {
 		ctrl.abort();
-		setStepUpHandler(undefined);
 	});
 
 	const notesOf = (service: string) => (done?.notes ?? []).filter((n) => n.service === service);
@@ -98,18 +94,13 @@
 		status = asEnv ? 'Adding the environment…' : 'Cloning the project…';
 		try {
 			done = asEnv
-				? await withStepUp(
-						() => runAction<Created>('environments.create', { project: from, name: env, secrets, ...(tooLong ? { project_name: name } : {}), ...(source !== PRODUCTION ? { from: source } : {}) }),
-						`to add the ${env} environment of ${from}`,
-						'Add'
-					)
-				: await withStepUp(() => runAction<Cloned>('projects.clone', { from, to: name, secrets }), `to clone the project ${from}`, 'Clone');
+				? await runAction<Created>('environments.create', { project: from, name: env, secrets, ...(tooLong ? { project_name: name } : {}), ...(source !== PRODUCTION ? { from: source } : {}) })
+				: await runAction<Cloned>('projects.clone', { from, to: name, secrets });
 			status = `The project ${done.project} was created. Nothing is deployed yet.`;
 			await tick();
 			document.getElementById('cloned-title')?.focus();
 		} catch (e) {
-			status = e instanceof Cancelled ? 'Cancelled. Nothing was created.' : '';
-			if (e instanceof Cancelled) return;
+			status = '';
 			if (!(e instanceof ApiError)) throw e;
 			if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
 			const field = asEnv && !tooLong ? { id: 'f-env', text: 'Go to the name of the environment' } : { id: 'f-to', text: 'Go to the name' };
@@ -205,7 +196,6 @@
 					</div>
 				</div>
 			</fieldset>
-			<p class="hint">You may be asked for a fresh authenticator code.</p>
 			<div class="actions">
 				<button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>{#if asEnv}{busy ? 'Adding…' : 'Add environment…'}{:else}{busy ? 'Cloning…' : 'Clone…'}{/if}</button>
 				<a class="button" href={asEnv ? `/services/environments?project=${encodeURIComponent(from)}` : '/services'}>Cancel</a>
@@ -214,7 +204,6 @@
 	</form>
 {/if}
 
-<StepUpDialog bind:this={stepUp} />
 
 <style>
 	/* A name of 30 characters has no place to break: the heading and the form's text may break anywhere at 320 px. */

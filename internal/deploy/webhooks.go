@@ -13,7 +13,7 @@ import (
 
 // A service's generic webhook (plan 0007): webhooks.get, webhooks.create (also a
 // rotation) and webhooks.delete. The secret is sealed with the master key and is
-// shown once, by webhooks.create, which needs fresh two-factor confirmation
+// shown once, by webhooks.create, which needs a signed-in session
 // (Sensitive): the same reveal rule as a secret variable (M3b).
 
 // WebhookOut is a service's webhook, without its secret.
@@ -144,7 +144,7 @@ func registerWebhookActions(r *actions.Registry, d *svcDeps, e *BuildEngine) {
 		},
 	})
 	actions.Register(r, actions.Def[WebhookCreateIn, WebhookCreateOut]{
-		Name: "webhooks.create", Summary: "Create (or replace) a service's build webhook and show its secret once. It accepts one provider's deliveries: your own signed calls, or GitLab, Gitea, Forgejo or Bitbucket pushes. Replacing it stops the old URL and secret at once. Needs fresh two-factor confirmation; API tokens cannot run it.",
+		Name: "webhooks.create", Summary: "Create (or replace) a service's build webhook and show its secret once. It accepts one provider's deliveries: your own signed calls, or GitLab, Gitea, Forgejo or Bitbucket pushes. Replacing it stops the old URL and secret at once. Needs a signed-in session; API tokens cannot run it.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, Target: func(in WebhookCreateIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in WebhookCreateIn) (WebhookCreateOut, error) {
 			return e.webhookCreate(ctx, d, in)
