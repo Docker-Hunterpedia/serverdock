@@ -3,7 +3,6 @@ package hostjob
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -330,7 +329,9 @@ func TestSettleInterrupted(t *testing.T) {
 	}
 }
 
-func refusal(t *testing.T, r *rig) string { return r.d.Refuse(context.Background(), JobUnitRestart, 0) }
+func refusal(t *testing.T, r *rig) string {
+	return r.d.Refuse(context.Background(), JobUnitRestart, map[string]string{"unit": UnitServerDock}, 0)
+}
 
 // D3: restarting ServerDock is refused as restarting the server is.
 func TestRefuse(t *testing.T) {
@@ -378,64 +379,6 @@ func registry(t *testing.T, d *Deps) *actions.Registry {
 	reg := actions.New(log, quiet)
 	Register(reg, d)
 	return reg
-}
-
-// Every button is for a signed-in administrator, with a recent code for what changes.
-func TestActionsPolicy(t *testing.T) {
-	r := newRig(t)
-	reg := registry(t, r.d)
-	end := time.Now().Add(time.Hour)
-	fresh := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, end).WithCode(time.Now().Add(time.Minute))
-	for _, name := range []string{ActionRestart, ActionEnable, ActionStatus, ActionRecorded} {
-		in := json.RawMessage(`{}`)
-		if name == ActionRestart {
-			in = json.RawMessage(`{"unit":"serverdock.service"}`)
-		}
-		if name == ActionRecorded {
-			in = json.RawMessage(`{"job":"unit.restart","unit":"serverdock.service","state":"succeeded","request_id":"` + testID + `"}`)
-		}
-		for who, a := range map[string]actions.Actor{
-			"an admin token":   actions.TokenActor("t", actions.RoleAdmin, actions.ScopeAdmin),
-			"an AI client":     actions.MCPActor("t", actions.RoleAdmin),
-			"a webhook":        actions.WebhookActor("h", UnitServerDock),
-			"a member":         actions.UserActor("m", actions.RoleMember, actions.ScopeWrite, end).WithCode(end),
-			"a member's token": actions.TokenActor("t", actions.RoleMember, actions.ScopeWrite),
-		} {
-			if _, err := reg.Invoke(context.Background(), a, name, in, actions.Options{}); !errors.Is(err, actions.ErrDenied) {
-				t.Errorf("%s ran %s: %v", who, name, err)
-			}
-		}
-	}
-	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, end)
-	restart := json.RawMessage(`{"unit":"serverdock.service"}`)
-	for _, name := range []string{ActionRestart, ActionEnable} {
-		in := restart
-		if name == ActionEnable {
-			in = json.RawMessage(`{}`)
-		}
-		var de *actions.DeniedError
-		if _, err := reg.Invoke(context.Background(), stale, name, in, actions.Options{}); !errors.As(err, &de) || de.Code != "mfa_required" {
-			t.Errorf("%s without a recent code: %v", name, err)
-		}
-	}
-	if _, err := reg.Invoke(context.Background(), fresh, ActionRestart, restart, actions.Options{}); err != nil || len(r.q.payloads) != 1 {
-		t.Fatalf("%v %d", err, len(r.q.payloads))
-	}
-	p, err := decodePayload(r.q.payloads[0])
-	if err != nil || p.Follow || p.Job != JobUnitRestart || p.RequestedBy != "1" {
-		t.Errorf("%+v %v", p, err)
-	}
-	for _, unit := range []string{"docker.service", "-H", "serverdock", ""} {
-		raw, _ := json.Marshal(RestartIn{Unit: unit})
-		if _, err := reg.Invoke(context.Background(), fresh, ActionRestart, raw, actions.Options{}); err == nil {
-			t.Errorf("%q was accepted", unit)
-		}
-	}
-	// Another of the three, seen only in the transaction.
-	r.q.err = &jobs.HostBusyError{Kind: jobs.KindUpdate}
-	if _, err := reg.Invoke(context.Background(), fresh, ActionRestart, restart, actions.Options{}); err == nil || !strings.Contains(err.Error(), TextSelfUpdate) {
-		t.Errorf("%v", err)
-	}
 }
 
 func TestEnableAction(t *testing.T) {

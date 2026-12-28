@@ -463,10 +463,30 @@ func (e *installEnv) hostJobsFromPanel(ctx context.Context) {
 	}
 }
 
-// removeHostJobs is uninstall's part: the units, the markers and the user.
+// removeHostJobs is uninstall's part: the units, the swap file, the files of the automatic
+// updates, the markers and the user.
 func (e *installEnv) removeHostJobs(ctx context.Context) error {
 	if err := e.hostJobsOff(ctx); err != nil {
 		return err
+	}
+	run := func(ctx context.Context, argv ...string) error {
+		e.logf("%s", strings.Join(argv, " "))
+		out, err := e.run(ctx, limitProgram, argv[0], argv[1:]...)
+		if err != nil {
+			return fmt.Errorf("%s failed (%v %s)", strings.Join(argv, " "), err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	if e.swapLeft() {
+		// Swap that cannot be turned off stays, and the uninstall goes on (D13).
+		if reason := e.swapOff(ctx, run); reason != "" {
+			e.say("Note: the swap file %s was left in place (%s). After a restart of the server, remove it with: sudo rm -- %s", swapFile, reason, swapFile)
+		}
+	}
+	if e.autoLeft() {
+		if err := e.autoRemove(ctx, run); err != nil {
+			return err
+		}
 	}
 	for _, m := range []string{checks.HostJobsOffMarker, checks.HostShellOffMarker} {
 		if err := removeIfExists(e.p(m)); err != nil {
@@ -493,7 +513,7 @@ func (e *installEnv) hostJobsLeft() bool {
 			return true
 		}
 	}
-	return ours || e.journalUserOurs()
+	return ours || e.swapLeft() || e.autoLeft() || e.journalUserOurs()
 }
 
 // ---- serverdock host-jobs enable | disable ----

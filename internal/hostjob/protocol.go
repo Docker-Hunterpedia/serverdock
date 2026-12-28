@@ -36,9 +36,10 @@ const (
 const (
 	StepChecking   = "checking"
 	StepRestarting = "restarting"
+	StepWorking    = "working"
 )
 
-var steps = []string{StepChecking, StepRestarting}
+var steps = []string{StepChecking, StepRestarting, StepWorking}
 
 // The states. A record holds running, succeeded, failed or interrupted; an answer ends with
 // succeeded, failed or refused (nothing was changed); unknown is only the service's.
@@ -64,10 +65,30 @@ const (
 	ReasonStopped     = "stopped"
 	ReasonUnsupported = "unsupported"
 	ReasonConsoleOff  = "console_off"
+	// Why a check of root refused to go on (nothing, or nothing more, was changed).
+	ReasonProtected    = "protected"
+	ReasonNoUnit       = "no_unit"
+	ReasonNotStartable = "not_startable"
+	ReasonNeedsCode    = "needs_code"
+	ReasonPackages     = "packages_busy"
+	ReasonSSHConfig    = "ssh_config"
+	ReasonZone         = "unknown_zone"
+	ReasonSwapExists   = "swap_exists"
+	ReasonSwapOurs     = "swap_other_size"
+	ReasonSwapFS       = "swap_filesystem"
+	ReasonSwapSpace    = "swap_space"
+	ReasonSwapMemory   = "swap_memory"
+	ReasonForeignFile  = "foreign_file"
+	ReasonByHand       = "set_by_hand"
+	ReasonNotAsAsked   = "not_as_asked"
+	ReasonInstall      = "install_failed"
 )
 
 var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, ReasonUnknownJob, ReasonBadValue,
-	ReasonBusy, ReasonNoRecord, ReasonCommand, ReasonStopped, ReasonUnsupported, ReasonConsoleOff}
+	ReasonBusy, ReasonNoRecord, ReasonCommand, ReasonStopped, ReasonUnsupported, ReasonConsoleOff,
+	ReasonProtected, ReasonNoUnit, ReasonNotStartable, ReasonNeedsCode, ReasonPackages, ReasonSSHConfig, ReasonZone,
+	ReasonSwapExists, ReasonSwapOurs, ReasonSwapFS, ReasonSwapSpace, ReasonSwapMemory, ReasonForeignFile, ReasonByHand,
+	ReasonNotAsAsked, ReasonInstall}
 
 // Request is the one JSON object a caller sends.
 type Request struct {

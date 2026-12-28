@@ -20,7 +20,9 @@ const (
 	jobID      = "0123456789abcdef0123456789abcdef"
 	jobSvcUID  = 4242
 	jobReadUID = 4243
-	restartReq = `{"id":"` + jobID + `","job":"unit.restart","values":{"unit":"serverdock.service"}}`
+	restartReq = `{"id":"` + jobID + `","job":"unit.restart","values":{"unit":"serverdock.service","allow":"important"}}`
+	showCmd    = "systemctl show --no-pager --property=" + hostjob.ShowProperties + " -- serverdock.service"
+	failedCmd  = "systemctl is-failed -- serverdock.service"
 	restartCmd = "systemctl restart -- serverdock.service"
 	resetCmd   = "systemctl reset-failed -- serverdock.service"
 )
@@ -52,6 +54,7 @@ func newJobRig(t *testing.T) *jobRig {
 	r := &jobRig{fakeHost: h, prog: &fakeProg{out: map[string][]string{}, exit: map[string]int{}}, peer: jobSvcUID}
 	r.env = &hostJobEnv{Install: h.env, Prog: r.prog, PeerUID: func() (int, error) { return r.peer, nil },
 		Geteuid: os.Geteuid, Getegid: os.Getegid}
+	r.unit("serverdock.service", "active", "enabled")
 	return r
 }
 
@@ -142,7 +145,7 @@ func TestHostJobRunsAndRecords(t *testing.T) {
 		t.Fatalf("%d %+v %v\n%s", code, res, err, r.out.String())
 	}
 	// The start limit is cleared before the restart.
-	if got := r.prog.joined(); !slices.Equal(got, []string{resetCmd, restartCmd}) {
+	if got := r.prog.joined(); !slices.Equal(got, []string{showCmd, resetCmd, restartCmd, failedCmd}) {
 		t.Errorf("ran %v", got)
 	}
 	if !slices.Equal(r.prog.calls[0].env, hostProgEnv) {
@@ -151,7 +154,7 @@ func TestHostJobRunsAndRecords(t *testing.T) {
 	if st, e := hostjob.Decide(r.record(), jobID, rigBoot, false); st != hostjob.StateSucceeded || e.FinishedAt.IsZero() {
 		t.Errorf("%s %+v", st, e)
 	}
-	if out := r.out.String(); !strings.Contains(out, "unit.restart unit=serverdock.service request "+jobID+": started") {
+	if out := r.out.String(); !strings.Contains(out, "unit.restart allow=important unit=serverdock.service request "+jobID+": started") {
 		t.Errorf("the journal:\n%s", out)
 	}
 	// The same id again does nothing.
@@ -180,10 +183,10 @@ func TestHostJobRefusals(t *testing.T) {
 		req    string
 		reason string
 	}{
-		"unknown job":  {func(*jobRig) {}, `{"id":"` + jobID + `","job":"unit.stop"}`, hostjob.ReasonUnknownJob},
-		"another unit": {func(*jobRig) {}, strings.Replace(restartReq, "serverdock.service", "docker.service", 1), hostjob.ReasonBadValue},
-		"two objects":  {func(*jobRig) {}, restartReq + restartReq, hostjob.ReasonBadRequest},
-		"too large":    {func(*jobRig) {}, strings.Repeat("x", 20000), hostjob.ReasonTooLarge},
+		"unknown job": {func(*jobRig) {}, `{"id":"` + jobID + `","job":"unit.kill"}`, hostjob.ReasonUnknownJob},
+		"not a unit":  {func(*jobRig) {}, strings.Replace(restartReq, "serverdock.service", "reboot.target", 1), hostjob.ReasonBadValue},
+		"two objects": {func(*jobRig) {}, restartReq + restartReq, hostjob.ReasonBadRequest},
+		"too large":   {func(*jobRig) {}, strings.Repeat("x", 20000), hostjob.ReasonTooLarge},
 		"an install runs": {func(r *jobRig) {
 			unlock, ref := r.env.Install.acquireLock()
 			if ref != nil {

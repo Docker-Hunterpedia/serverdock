@@ -36,7 +36,12 @@ const (
 // never blocks on a full pipe. A read error ends the loop and is returned after the drain
 // was tried.
 func ReadAptLines(r io.Reader, fn func(line, cutSum string)) error {
-	br := bufio.NewReaderSize(r, MaxAptLine)
+	return ReadLines(r, MaxAptLine, fn)
+}
+
+// ReadLines is ReadAptLines with another bound for one line.
+func ReadLines(r io.Reader, max int, fn func(line, cutSum string)) error {
+	br := bufio.NewReaderSize(r, max)
 	for {
 		b, err := br.ReadSlice('\n')
 		switch {

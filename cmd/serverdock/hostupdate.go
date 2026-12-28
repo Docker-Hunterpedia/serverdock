@@ -537,11 +537,18 @@ func (e *hostUpdateEnv) end(seq int64, state, reason string, exit int, cut bool,
 
 // ---- the real host ----
 
-type execHostProg struct{}
+type execHostProg struct {
+	// maxLine bounds one line (0: as apt's output).
+	maxLine int
+}
 
 // RunProg starts the program by its absolute path in the fixed PATH, with stdin /dev/null,
 // one pipe for stdout and stderr, and the pipe always drained.
-func (execHostProg) RunProg(ctx context.Context, argv, env []string, line func(raw, cutSum string)) (int, error) {
+func (p execHostProg) RunProg(ctx context.Context, argv, env []string, line func(raw, cutSum string)) (int, error) {
+	max := p.maxLine
+	if max == 0 {
+		max = checks.MaxAptLine
+	}
 	var path string
 	for _, d := range strings.Split(hostEnvPath, ":") {
 		p := d + "/" + argv[0]
@@ -572,7 +579,7 @@ func (execHostProg) RunProg(ctx context.Context, argv, env []string, line func(r
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = checks.ReadAptLines(pr, line)
+		_ = checks.ReadLines(pr, max, line)
 	}()
 	werr := cmd.Wait()
 	select {

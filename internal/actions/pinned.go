@@ -17,8 +17,14 @@ var pinnedReads = map[string]pinned{
 	"explorer.rows":   {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
 	"explorer.keys":   {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
 	"explorer.key":    {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
-	// Plan 0049: what the server buttons show, for a signed-in person only.
-	"host.jobs_status": {scope: ScopeAdmin, sessionOnly: true},
+	// Plan 0049: what the server buttons and pages show, for a signed-in person only. The
+	// journal holds other programs' secrets: opening it is in the activity log; following
+	// it needs the token of an opening.
+	"host.jobs_status":     {scope: ScopeAdmin, sessionOnly: true},
+	"host.services":        {scope: ScopeAdmin, sessionOnly: true},
+	"host.logs":            {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
+	"host.logs_follow":     {scope: ScopeAdmin, sessionOnly: true},
+	"host.server_settings": {scope: ScopeAdmin, sessionOnly: true},
 }
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
@@ -29,6 +35,10 @@ var pinnedChanges = map[string]pinned{
 	"terminal.end":       {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
 	"explorer.enable":    {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	"explorer.disable":   {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	// Plan 0049: the server jobs that D4 marks with no code. Audited before they run.
+	"host.service_control":     {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"host.timezone_set":        {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"host.disk_clean_packages": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 }
 
 type pinned struct {
@@ -42,24 +52,29 @@ type pinned struct {
 }
 
 // pinnedRecentCode are the actions that change how a person signs in, who administers, or who
-// can read the server's keys (ADR 0052), and the server buttons that run as root (ADR 0054):
+// can read the server's keys (ADR 0052), and the server buttons that run as root (ADR 0054,
+// plan 0049 D4):
 // what would hand an open session the account or the server. They are the ones that still ask
 // for a code after sign-in, and a test lists them. Members may run only the sign-in ones, on their own account, except
 // totp_reenrol_dismiss.
 var pinnedRecentCode = map[string]pinned{
-	"auth.password_change":        handOver,
-	"auth.passkey_register_begin": handOver,
-	"auth.passkey_register":       handOver,
-	"auth.passkey_remove":         handOver,
-	"auth.recovery_regenerate":    handOver,
-	"auth.totp_reenroll_begin":    handOver,
-	"auth.totp_reenroll_confirm":  handOver,
-	"auth.totp_reenrol_dismiss":   handOver,
-	"members.set_role":            handOver,
-	"panel.set_domain":            handOver,
-	"state.set_passphrase":        handOver,
-	"host.jobs_enable":            handOver,
-	"host.service_restart":        handOver,
+	"auth.password_change":           handOver,
+	"auth.passkey_register_begin":    handOver,
+	"auth.passkey_register":          handOver,
+	"auth.passkey_remove":            handOver,
+	"auth.recovery_regenerate":       handOver,
+	"auth.totp_reenroll_begin":       handOver,
+	"auth.totp_reenroll_confirm":     handOver,
+	"auth.totp_reenrol_dismiss":      handOver,
+	"members.set_role":               handOver,
+	"panel.set_domain":               handOver,
+	"state.set_passphrase":           handOver,
+	"host.jobs_enable":               handOver,
+	"host.service_control_important": handOver,
+	"host.disk_clean_logs":           handOver,
+	"host.swap_make":                 handOver,
+	"host.swap_remove":               handOver,
+	"host.autoupdates_set":           handOver,
 	// Restarting the server and installing updates (plan 0049 D4, amends ADR 0052).
 	"host.reboot":          destroy,
 	"host.updates_upgrade": destroy,

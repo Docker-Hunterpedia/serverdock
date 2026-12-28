@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"os"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +31,10 @@ type hostJobEnv struct {
 	Drop func(uid, gid int) error
 	Geteuid,
 	Getegid func() int
+	// Statfs says the type of the file system at path and the bytes free for anyone.
+	Statfs func(path string) (fsType int64, free uint64, err error)
+	// GiB is the unit of a swap file's size (0: a GiB; a test makes small files).
+	GiB uint64
 	// Hook is called after each step of a job; an error ends the process there (a test's kill).
 	Hook func(step string) error
 }
@@ -91,27 +97,21 @@ func (h *hostJobEnv) request(conn net.Conn, check func(hostjob.Request) (hostjob
 type jobFunc func(ctx context.Context, h *hostJobEnv, values map[string]string, step func(string), out *hostjob.Output) string
 
 // jobRuns is what each job of hostjob's table does; a test holds the two together.
-var jobRuns = map[string]jobFunc{hostjob.JobUnitRestart: runUnitRestart}
-
-func runUnitRestart(ctx context.Context, h *hostJobEnv, v map[string]string, step func(string), out *hostjob.Output) string {
-	step(hostjob.StepRestarting)
-	// Five starts in ten minutes would leave the unit failed and stopped, with nobody to
-	// start it: the counter is cleared first. That it fails changes nothing.
-	_, _ = h.Prog.RunProg(ctx, []string{"systemctl", "reset-failed", "--", v["unit"]}, hostProgEnv, func(string, string) {})
-	exit, err := h.Prog.RunProg(ctx, []string{"systemctl", "restart", "--", v["unit"]}, hostProgEnv, func(raw, _ string) { out.Add(raw) })
-	switch {
-	case ctx.Err() != nil:
-		return hostjob.ReasonStopped
-	case err != nil || exit != 0:
-		return hostjob.ReasonCommand
-	}
-	return ""
+var jobRuns = map[string]jobFunc{
+	hostjob.JobUnitStart:   unitJob(hostjob.OpStart),
+	hostjob.JobUnitStop:    unitJob(hostjob.OpStop),
+	hostjob.JobUnitRestart: unitJob(hostjob.OpRestart),
+	hostjob.JobTimeZone:    runTimeZone,
+	hostjob.JobDiskClean:   runDiskClean,
+	hostjob.JobSwapMake:    runSwapMake,
+	hostjob.JobSwapRemove:  runSwapRemove,
+	hostjob.JobAutoUpdates: runAutoUpdates,
 }
 
 func valuesText(v map[string]string) string {
 	var s []string
-	for k, x := range v {
-		s = append(s, k+"="+x)
+	for _, k := range slices.Sorted(maps.Keys(v)) {
+		s = append(s, k+"="+v[k])
 	}
 	return strings.Join(s, " ")
 }
@@ -172,8 +172,13 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 		return refuse(hostjob.ReasonBadRequest, errors.New("that request id was used"))
 	}
 	err = rec.Begin(hostjob.Entry{ID: req.ID, Job: job.Name, BootID: boot, StartedAt: e.now().UTC()})
-	if err != nil {
+	switch {
+	case err != nil && job.Name != hostjob.JobDiskClean:
 		return refuse(hostjob.ReasonNoRecord, err)
+	case err != nil:
+		// Cleaning is the way out of a full disk, so it runs without its record (D3). The
+		// caller gets the result; a caller that is gone finds nothing and says "unknown".
+		e.say("host-job: %s request %s: no record could be written, going on: %v", job.Name, req.ID, err)
 	}
 	if h.hook("recorded") != nil {
 		return 1
@@ -254,7 +259,7 @@ func runHostRead(h *hostJobEnv, conn net.Conn) int {
 		e.say("host-read: %v", err)
 		return 1
 	}
-	_, job, _, ok := h.request(conn, hostjob.CheckRead)
+	_, job, values, ok := h.request(conn, hostjob.CheckRead)
 	if !ok {
 		return 1
 	}
@@ -264,13 +269,28 @@ func runHostRead(h *hostJobEnv, conn net.Conn) int {
 		answer.Result(hostjob.Result{State: hostjob.StateRefused, Reason: hostjob.ReasonConsoleOff})
 		return 1
 	}
-	switch job.Name {
-	case hostjob.ReadPing:
-		answer.Result(hostjob.Result{State: hostjob.StateSucceeded, Data: []byte(`{"uid":` + strconv.Itoa(h.Geteuid()) + `}`)})
-		return 0
+	read := hostReads[job.Name]
+	if read == nil {
+		answer.Result(hostjob.Result{State: hostjob.StateRefused, Reason: hostjob.ReasonUnknownJob})
+		return 1
 	}
-	answer.Result(hostjob.Result{State: hostjob.StateRefused, Reason: hostjob.ReasonUnknownJob})
-	return 1
+	ctx, cancel := context.WithTimeout(context.Background(), job.Timeout)
+	defer cancel()
+	data, reason := read(ctx, h, values)
+	var b []byte
+	if reason == "" {
+		if b, err = json.Marshal(data); err != nil {
+			reason = hostjob.ReasonCommand
+		}
+	}
+	if reason != "" {
+		// The reason only: never a value of the request, never a line of the journal.
+		e.say("host-read: %s failed (%s)", job.Name, reason)
+		answer.Result(hostjob.Result{State: hostjob.StateFailed, Reason: reason})
+		return 1
+	}
+	answer.Result(hostjob.Result{State: hostjob.StateSucceeded, Data: b})
+	return 0
 }
 
 // hostHelperMain serves "host-job" and "host-read"; only their units call them.
@@ -292,7 +312,11 @@ func hostHelperMain(name string, args []string, stderr io.Writer) int {
 		return 1
 	}
 	h := &hostJobEnv{Install: env, Prog: execHostProg{}, PeerUID: func() (int, error) { return peerUID(conn) }, Drop: dropToUser,
-		Geteuid: os.Geteuid, Getegid: os.Getegid}
+		Geteuid: os.Geteuid, Getegid: os.Getegid, Statfs: statfs}
+	if name == "host-read" {
+		// A line of `journalctl -o json` is longer than one of apt.
+		h.Prog = execHostProg{maxLine: maxJournalLine}
+	}
 	// The helper's own time limit; the unit's RuntimeMaxSec is the same or less.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()

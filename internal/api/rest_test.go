@@ -416,10 +416,22 @@ func validInput(name string) string {
 		return `{"containers":["` + strings.Repeat("0", 64) + `"],"digest":"` + strings.Repeat("0", 64) + `","project":"p"}`
 	case "jobs.run_adopt":
 		return `{"job":1,"project":"p"}`
-	case "host.service_restart":
-		return `{"unit":"serverdock.service"}`
+	case "host.service_control":
+		return `{"unit":"nginx.service","op":"restart"}`
+	case "host.service_control_important":
+		return `{"unit":"docker.service","op":"restart"}`
+	case "host.logs":
+		return `{"source":"docker"}`
+	case "host.logs_follow":
+		return `{"token":"x.y"}`
+	case "host.timezone_set":
+		return `{"zone":"Europe/Berlin"}`
+	case "host.swap_make":
+		return `{"size_gb":2}`
+	case "host.autoupdates_set":
+		return `{"on":true,"day":"sun","hour":4}`
 	case "host.job_recorded":
-		return `{"job":"unit.restart","unit":"serverdock.service","state":"succeeded","request_id":"0123456789abcdef0123456789abcdef"}`
+		return `{"job":"unit.restart","values":{"unit":"serverdock.service"},"state":"succeeded","request_id":"0123456789abcdef0123456789abcdef"}`
 	case "host.updates_upgrade":
 		return `{"list_sha256":"` + strings.Repeat("ab", 32) + `"}`
 	case "attention.dismiss":
@@ -775,6 +787,10 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 409 // the fixture's service is a database: no CI job deploys it
 					case "moves.get":
 						want = 404 // the fixture has no move
+					case "host.services", "host.logs", "host.server_settings":
+						want = 409 // the server buttons are not on in the fixture
+					case "host.logs_follow":
+						want = 409 // the fixture's token is not of an opening
 					}
 				}
 				if info.Name == "builds.upload_info" && cred == "token write" {

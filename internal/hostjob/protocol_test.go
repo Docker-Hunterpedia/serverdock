@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -59,7 +60,8 @@ func wrongRequests() map[string]string {
 		"a field in capitals":    `{"ID":"` + testID + `","job":"unit.restart","values":{"unit":"serverdock.service"}}`,
 		"unknown value":          restart(`{"unit":"serverdock.service","force":"yes"}`),
 		"no value":               restart(`{}`),
-		"another unit":           restart(`{"unit":"docker.service"}`),
+		"another kind of unit":   restart(`{"unit":"reboot.target"}`),
+		"an allowance of ours":   restart(`{"unit":"docker.service","allow":"everything"}`),
 		"shell text as a name":   restart(`{"unit":"serverdock.service; reboot"}`),
 		"a substitution":         restart(`{"unit":"$(reboot).service"}`),
 		"options as a name":      restart(`{"unit":"-H evil serverdock.service"}`),
@@ -119,8 +121,12 @@ func FuzzRequest(f *testing.F) {
 		}
 		if job, v, err := CheckJob(r); err == nil {
 			// Whatever was sent, what a job gets is one of the compiled-in words.
-			if job.Name != JobUnitRestart || len(v) != 1 || v["unit"] != UnitServerDock {
-				t.Fatalf("%q gave %s %v", b, job.Name, v)
+			// Whatever was sent, a job's values are of a fixed list or a narrow alphabet.
+			narrow := regexp.MustCompile(`^[A-Za-z0-9@_.:\\/+-]{1,200}$`)
+			for k, x := range v {
+				if !narrow.MatchString(x) || strings.HasPrefix(x, "-") {
+					t.Fatalf("%q gave %s %s=%q", b, job.Name, k, x)
+				}
 			}
 		}
 	})
@@ -128,10 +134,11 @@ func FuzzRequest(f *testing.F) {
 
 // The list is pinned: a job is added only with a security review.
 func TestListsArePinned(t *testing.T) {
-	if got := Jobs(); !slices.Equal(got, []string{"unit.restart"}) {
+	if got := Jobs(); !slices.Equal(got, []string{"unit.start", "unit.stop", "unit.restart", "timezone.set", "disk.clean",
+		"swap.make", "swap.remove", "autoupdates.set"}) {
 		t.Errorf("jobs %v", got)
 	}
-	if got := Reads(); !slices.Equal(got, []string{"ping"}) {
+	if got := Reads(); !slices.Equal(got, []string{"ping", "services", "journal", "settings"}) {
 		t.Errorf("reads %v", got)
 	}
 	for _, j := range jobTable {

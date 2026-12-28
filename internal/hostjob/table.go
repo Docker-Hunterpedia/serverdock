@@ -2,17 +2,55 @@ package hostjob
 
 import (
 	"encoding/json"
+	"regexp"
+	"slices"
+	"sync"
 	"time"
 )
 
 // The list of jobs (D4). A job is added only with a security review, and a test pins the list.
 
-// The job and the unit it may name today. The other units and the rules of D5 come later.
+// The jobs of D4 built so far, and the reads.
 const (
+	JobUnitStart   = "unit.start"
+	JobUnitStop    = "unit.stop"
 	JobUnitRestart = "unit.restart"
+	JobTimeZone    = "timezone.set"
+	JobDiskClean   = "disk.clean"
+	JobSwapMake    = "swap.make"
+	JobSwapRemove  = "swap.remove"
+	JobAutoUpdates = "autoupdates.set"
+
 	UnitServerDock = "serverdock.service"
-	// ReadPing is the one read job so far: it says which user read the request.
-	ReadPing = "ping"
+
+	// ReadPing says which user read the request; the others are what the pages show.
+	ReadPing     = "ping"
+	ReadServices = "services"
+	ReadJournal  = "journal"
+	ReadSettings = "settings"
+)
+
+// The values of the jobs.
+const (
+	// AllowImportant says the panel asked for a code before it sent the job: without it root
+	// refuses a unit that needs one, under whatever name it was asked for.
+	AllowImportant = "important"
+
+	CleanLogs     = "logs"
+	CleanPackages = "packages"
+
+	On  = "on"
+	Off = "off"
+	Yes = "yes"
+	No  = "no"
+
+	DayDaily = "daily"
+)
+
+// SwapSizes are the sizes of a swap file in GiB, and Days the days of automatic updates.
+var (
+	SwapSizes = []string{"1", "2", "4"}
+	Days      = []string{DayDaily, "mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 )
 
 // Job is one entry of the table.
@@ -25,11 +63,81 @@ type Job struct {
 }
 
 var jobTable = []Job{
-	{Name: JobUnitRestart, Timeout: 5 * time.Minute, values: oneOf("unit", UnitServerDock)},
+	{Name: JobUnitStart, Timeout: 5 * time.Minute, values: unitValues},
+	{Name: JobUnitStop, Timeout: 5 * time.Minute, values: unitValues},
+	{Name: JobUnitRestart, Timeout: 5 * time.Minute, values: unitValues},
+	{Name: JobTimeZone, Timeout: time.Minute, values: zoneValues},
+	{Name: JobDiskClean, Timeout: 30 * time.Minute, values: oneOf("what", CleanLogs, CleanPackages)},
+	{Name: JobSwapMake, Timeout: 30 * time.Minute, values: oneOf("size", SwapSizes...)},
+	{Name: JobSwapRemove, Timeout: 30 * time.Minute, values: noValues},
+	{Name: JobAutoUpdates, Timeout: 40 * time.Minute, values: autoValues},
 }
 
 var readTable = []Job{
 	{Name: ReadPing, Timeout: 10 * time.Second, values: noValues},
+	{Name: ReadServices, Timeout: 8 * time.Second, values: noValues},
+	// D11: 5 seconds of reading; it says when it stopped early.
+	{Name: ReadJournal, Timeout: 5 * time.Second, values: journalValues},
+	{Name: ReadSettings, Timeout: 8 * time.Second, values: noValues},
+}
+
+// strs reads every value as a text, and accepts no key that is not listed.
+func strs(v map[string]json.RawMessage, keys ...string) (map[string]string, bool) {
+	out := map[string]string{}
+	for k, raw := range v {
+		var s string
+		if !slices.Contains(keys, k) || string(raw) == "null" || json.Unmarshal(raw, &s) != nil {
+			return nil, false
+		}
+		out[k] = s
+	}
+	return out, true
+}
+
+func unitValues(v map[string]json.RawMessage) (map[string]string, bool) {
+	out, ok := strs(v, "unit", "allow")
+	if !ok || !ValidUnit(out["unit"]) {
+		return nil, false
+	}
+	if a, has := out["allow"]; has && a != AllowImportant {
+		return nil, false
+	}
+	return out, true
+}
+
+// ValidZone says z has the shape of a time zone's name; root also asks systemd for its list.
+func ValidZone(z string) bool { return len(z) <= 64 && zoneName().MatchString(z) }
+
+var zoneName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$`)
+})
+
+func zoneValues(v map[string]json.RawMessage) (map[string]string, bool) {
+	out, ok := strs(v, "zone")
+	if !ok || !ValidZone(out["zone"]) {
+		return nil, false
+	}
+	return out, true
+}
+
+// ValidHour says h is 00 to 23.
+func ValidHour(h string) bool {
+	return len(h) == 2 && h[0] >= '0' && h[0] <= '2' && h[1] >= '0' && h[1] <= '9' && h <= "23"
+}
+
+func autoValues(v map[string]json.RawMessage) (map[string]string, bool) {
+	out, ok := strs(v, "state", "day", "hour", "reboot", "take_over")
+	if !ok || out["take_over"] != Yes && out["take_over"] != No {
+		return nil, false
+	}
+	switch out["state"] {
+	case Off:
+		return out, len(out) == 2
+	case On:
+		return out, len(out) == 5 && slices.Contains(Days, out["day"]) && ValidHour(out["hour"]) &&
+			(out["reboot"] == Yes || out["reboot"] == No)
+	}
+	return nil, false
 }
 
 // Jobs and Reads are the names of the two tables.
