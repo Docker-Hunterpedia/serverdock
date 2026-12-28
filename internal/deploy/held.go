@@ -96,7 +96,7 @@ var heldRules = map[string]heldRef{
 	"host.reboot": heldNone, "host.jobs_enable": heldNone, "host.job_recorded": heldNone,
 	"host.autoupdates_set": heldNone, "host.disk_clean_logs": heldNone, "host.disk_clean_packages": heldNone,
 	"host.service_control": heldNone, "host.service_control_important": heldNone, "host.swap_make": heldNone,
-	"host.swap_remove": heldNone, "host.timezone_set": heldNone,
+	"host.swap_remove": heldNone, "host.timezone_set": heldNone, "host.updates_set": heldNone,
 	"host.update_recorded": heldNone, "host.updates_check": heldNone, "host.updates_upgrade": heldNone,
 	"housekeeping.run_now": heldNone, "housekeeping.set": heldNone, "housekeeping.set_task": heldNone,
 	"members.invite": heldNone, "members.invite_cancel": heldNone, "members.remove": heldNone,

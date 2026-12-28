@@ -33,19 +33,28 @@ const (
 	MaxLogRead  = 20000
 	MaxSearch   = 200
 	MaxServices = 1000
+	// MaxJournalText bounds one entry's text before the panel hides and cuts it.
+	MaxJournalText = 64 << 10
+	// wideOutput is the text of a wide read, which the panel then searches.
+	wideOutput = 4 * MaxOutput
 )
 
-// journalValues takes source, range and level, the unit of the source "service", a search
-// text, and for following a cursor or a time in seconds.
+// WideOutput is the most text a read asked to be wide gives.
+const WideOutput = wideOutput
+
+// journalValues takes source, range and level, the unit of the source "service", and for
+// following a cursor or a time in seconds. The helper is never given the search text: it
+// does not know the secrets, so what it matched could tell them. With wide it gives up to
+// MaxLogRead lines, and the panel searches them after hiding.
 func journalValues(v map[string]json.RawMessage) (map[string]string, bool) {
-	out, ok := strs(v, "source", "unit", "range", "level", "search", "after", "since")
+	out, ok := strs(v, "source", "unit", "range", "level", "wide", "after", "since")
 	if !ok || !slices.Contains(sources, out["source"]) || !slices.Contains(LogRanges, out["range"]) || !slices.Contains(LogLevels, out["level"]) {
 		return nil, false
 	}
 	if unit, has := out["unit"]; has != (out["source"] == SourceService) || has && !ValidUnit(unit) {
 		return nil, false
 	}
-	if !ValidSearch(out["search"]) {
+	if w, has := out["wide"]; has && w != Yes {
 		return nil, false
 	}
 	if c, has := out["after"]; has && !ValidCursor(c) {
@@ -83,6 +92,7 @@ type ServiceInfo struct {
 	CanStart    bool   `json:"can_start"`
 	CanStop     bool   `json:"can_stop"`
 	CanRestart  bool   `json:"can_restart"`
+	CutsOff     bool   `json:"cuts_off" doc:"Docker or ServerDock is this unit or needs it: restarting it is refused while other jobs run"`
 }
 
 // ServicesData is the answer of the read "services".
@@ -126,6 +136,7 @@ type AutoState struct {
 	SecurityOnly bool     `json:"security_only" doc:"only the sources ServerDock names are used"`
 	ByHand       bool     `json:"by_hand" doc:"set by hand on the server: changing it needs take_over"`
 	Ours         bool     `json:"ours" doc:"ServerDock's files are there"`
+	Masked       []string `json:"masked_timers" doc:"timers of apt that are masked: turning on is refused until systemctl unmask ran for them on the server"`
 	Origins      []string `json:"origins" doc:"the sources in force"`
 	Day          string   `json:"day,omitempty"`
 	Hour         string   `json:"hour,omitempty"`
@@ -133,7 +144,8 @@ type AutoState struct {
 	DockerDistro bool     `json:"docker_from_distribution" doc:"the distribution's docker.io is installed: its security updates restart every app"`
 }
 
-// Settings is the answer of the read "settings".
+// Settings is the answer of the read "settings", and of host.server_settings, which adds
+// what the panel knows itself.
 type Settings struct {
 	TimeZone     string    `json:"time_zone"`
 	TimeZones    []string  `json:"time_zones"`
@@ -141,4 +153,10 @@ type Settings struct {
 	AutoUpdates  AutoState `json:"auto_updates"`
 	JournalBytes uint64    `json:"journal_bytes" doc:"what the journal takes on the disk, 0 when unknown"`
 	CacheBytes   uint64    `json:"package_cache_bytes" doc:"the downloaded packages apt keeps"`
+	// What follows the panel fills in.
+	Read          bool     `json:"read" doc:"false: the server could not be asked, so only the fields of the disk and of updates are set"`
+	Updates       string   `json:"updates" doc:"server updates from the dashboard: on, off, off_console (only the console turns them on), not_set_up or unavailable"`
+	DiskFreeBytes uint64   `json:"disk_free_bytes" doc:"free space where ServerDock keeps its data"`
+	DiskFull      bool     `json:"disk_full" doc:"less than 100 MB is free: cleaning from the panel may not work, show clean_commands"`
+	CleanCommands []string `json:"clean_commands" doc:"what to run on the server to free space"`
 }

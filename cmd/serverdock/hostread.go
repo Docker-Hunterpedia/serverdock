@@ -69,19 +69,30 @@ func readServices(ctx context.Context, h *hostJobEnv, _ map[string]string) (any,
 	if err != nil {
 		return nil, failedReason(ctx)
 	}
+	listed := hostjob.ParseShow(lines)
+	known := map[string]hostjob.Unit{}
+	for _, u := range listed {
+		addUnit(known, u)
+	}
+	if err := h.askHolders(ctx, readProgEnv, known); err != nil {
+		return nil, failedReason(ctx)
+	}
 	seen := map[string]bool{}
-	for _, u := range hostjob.ParseShow(lines) {
+	for _, u := range listed {
 		if u.Load != "loaded" || u.Fragment == "" || seen[u.ID] {
 			continue
 		}
 		seen[u.ID] = true
+		all, ok := holders(known, u)
+		u.Holds = all
 		on := u.Active == "active" || u.Active == "activating" || u.Active == "reloading"
 		s := hostjob.ServiceInfo{Name: u.ID, Description: u.Description, Active: u.Active, Sub: u.Sub, FileState: u.FileState,
-			Important: hostjob.Important(append([]string{u.ID}, u.Names...)...),
+			Important: !ok || hostjob.Needs(hostjob.OpRestart, u),
+			CutsOff:   !ok || hostjob.RestartCutsOff(u),
 			CanStart:  !on && hostjob.Judge(u, u.ID, hostjob.OpStart) == "",
-			CanStop:   on && hostjob.Judge(u, u.ID, hostjob.OpStop) == "",
+			CanStop:   ok && on && hostjob.Judge(u, u.ID, hostjob.OpStop) == "",
 			// Restart starts a unit that is not running, under the same rule.
-			CanRestart: hostjob.Judge(u, u.ID, hostjob.OpRestart) == ""}
+			CanRestart: ok && hostjob.Judge(u, u.ID, hostjob.OpRestart) == ""}
 		if d, ok := serviceNames[u.ID]; ok {
 			s.Description = d
 		}
@@ -138,7 +149,11 @@ func readJournal(ctx context.Context, h *hostJobEnv, v map[string]string) (any, 
 	now := h.Install.now()
 	argv, forward := journalArgv(v, now)
 	out := hostjob.JournalData{Lines: []hostjob.LogLine{}, Persistent: h.Install.persistentJournal()}
-	search := strings.ToLower(v["search"])
+	// A wide read is one the panel searches: more lines, for it to choose from.
+	maxLines, budget := hostjob.MaxLogLines, hostjob.MaxOutput
+	if v["wide"] == hostjob.Yes {
+		maxLines, budget = hostjob.MaxLogRead, hostjob.WideOutput
+	}
 
 	// The program is stopped as soon as the page is full.
 	rctx, stop := context.WithCancel(ctx)
@@ -154,13 +169,9 @@ func readJournal(ctx context.Context, h *hostJobEnv, v map[string]string) (any, 
 		if !ok {
 			return
 		}
-		match := search == "" || strings.Contains(strings.ToLower(l.Text), search) || strings.Contains(strings.ToLower(l.Source), search)
 		// The size as it is sent: what JSON escapes grows.
-		n := 0
-		if match {
-			n = 100 + len(l.Source) + len(l.Text)
-		}
-		if match && (len(out.Lines) == hostjob.MaxLogLines || size+n > hostjob.MaxOutput) || read == hostjob.MaxLogRead {
+		n := 100 + len(l.Source) + len(l.Text)
+		if len(out.Lines) == maxLines || size+n > budget || read == hostjob.MaxLogRead {
 			full, out.Truncated = true, true
 			stop()
 			return
@@ -170,10 +181,8 @@ func readJournal(ctx context.Context, h *hostJobEnv, v map[string]string) (any, 
 			newest = cursor
 		}
 		last = cursor
-		if match {
-			size += n
-			out.Lines = append(out.Lines, l)
-		}
+		size += n
+		out.Lines = append(out.Lines, l)
 	})
 	switch {
 	case ctx.Err() != nil:
@@ -212,9 +221,10 @@ func (e *installEnv) cacheBytes() (n uint64) {
 }
 
 func readSettings(ctx context.Context, h *hostJobEnv, _ map[string]string) (any, string) {
+	// Without D-Bus timedatectl answers nothing: the zones are then empty, the rest stays.
 	zones, err := h.zones(ctx)
 	if err != nil {
-		return nil, failedReason(ctx)
+		zones = []string{}
 	}
 	auto, err := h.autoSettings(ctx)
 	if err != nil {

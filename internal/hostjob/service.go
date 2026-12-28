@@ -36,6 +36,7 @@ const (
 	ActionSwapMake         = "host.swap_make"
 	ActionSwapRemove       = "host.swap_remove"
 	ActionAutoUpdates      = "host.autoupdates_set"
+	ActionUpdatesSet       = "host.updates_set"
 
 	bootIDPath = "/proc/sys/kernel/random/boot_id"
 
@@ -69,9 +70,7 @@ const (
 	textSetupError  = "The server could not turn the buttons on. See `journalctl -u serverdock-host-update-check`."
 	textSetupNone   = "The server did not turn the buttons on."
 
-	// TextDiskFull: cleaning runs on a full disk as far as root is concerned, but the panel
-	// has to write the job first and the helper has to start, so it is not promised.
-	TextDiskFull = "The cleaning could not be started from the panel. On a completely full disk it cannot be: run `sudo journalctl --vacuum-time=14d` and `sudo apt-get clean` on the server."
+	TextUpdatesConsole = "Server updates were turned off at the console. Only the console turns them on: sudo serverdock host-updates enable"
 
 	TextImportant     = "This service needs a two-factor code: use host.service_control_important."
 	TextReadBusy      = "The server gave no answer: it may be busy with other readers. Try again in a moment."
@@ -80,8 +79,8 @@ const (
 	TextFollowExpired = "These logs have not been followed for a while. Open them again."
 )
 
-// reasonText is the fixed text of a refusal or a failure.
-func reasonText(reason string) string {
+// reasonText is the fixed text of a refusal or a failure of job ("" for a read).
+func reasonText(job, reason string) string {
 	switch reason {
 	case ReasonBusy:
 		return "The server is busy: an install, an upgrade, a server update or another job is running."
@@ -90,7 +89,13 @@ func reasonText(reason string) string {
 	case ReasonCommand:
 		return "The command failed on the server. See `journalctl -u 'serverdock-host-job@*'`."
 	case ReasonStopped:
-		return "The job was stopped before it finished."
+		switch job {
+		case JobUnitStart, JobUnitStop, JobUnitRestart:
+			return "The job ran out of time. It may still be running on the server: check the service's state."
+		case JobAutoUpdates, JobDiskClean:
+			return "The job ran out of time. It may still be running on the server: check its state. If packages were being installed they may be half configured: run `sudo dpkg --configure -a` there."
+		}
+		return "The job ran out of time. It may still be running on the server: check its state."
 	case ReasonConsoleOff:
 		return "The server buttons are turned off at the console."
 	case ReasonUnsupported:
@@ -124,11 +129,28 @@ func reasonText(reason string) string {
 	case ReasonByHand:
 		return "Automatic updates are set by hand on the server. Choose to take them over, or change them there."
 	case ReasonNotAsAsked:
-		return "apt did not report the settings that were asked for, so ServerDock removed what it had written. A file on the server overrides them."
+		return "apt did not report the settings that were asked for, so ServerDock put back what was there before. A file on the server overrides them."
+	case ReasonInstalled:
+		return "The settings could not be applied, and ServerDock's own are as before. unattended-upgrades was installed by this job and stays installed: its own settings apply, which may already install updates by themselves. See `journalctl -u 'serverdock-host-job@*'`."
+	case ReasonCrashed:
+		return "It started and stopped again. Read its logs to see why."
+	case ReasonUpdatesConsole:
+		return TextUpdatesConsole
+	case ReasonTimerMasked:
+		return "A timer that installs updates is masked on this server, so nothing was changed. On the server run: `sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer`"
 	case ReasonInstall:
 		return "unattended-upgrades could not be installed. See `journalctl -u 'serverdock-host-job@*'`."
 	}
 	return "The server refused the request. ServerDock and its helper may be of different versions: run `sudo serverdock upgrade`."
+}
+
+// failureText is reasonText, with what the server named.
+func failureText(job, reason, detail string) string {
+	text := reasonText(job, reason)
+	if ValidDetail(detail) {
+		text += " What differs: " + detail + "."
+	}
+	return text
 }
 
 // failure is a fixed text a job ends with.
@@ -166,9 +188,11 @@ type Deps struct {
 	ReadSocket string
 	// Hide replaces ServerDock's known secrets in lines of the journal, keeping their number.
 	// Nil or an error: no line is shown.
-	Hide func(ctx context.Context, lines []string) ([]string, error)
+	Hide func(ctx context.Context, lines []string, follow bool) ([]string, error)
 	// followKey signs where a follow of the logs goes on; Register makes it.
 	followKey []byte
+	// DiskFree says the free space where ServerDock keeps its data.
+	DiskFree func() (uint64, error)
 	// UID and GID are the owner the record must have (root and the service's group).
 	UID, GID uint32
 	Queue    Queue
@@ -321,19 +345,46 @@ func (d *Deps) Refuse(ctx context.Context, job string, values map[string]string,
 	if text := d.busy(ctx, jobID); text != "" {
 		return text
 	}
-	// Restarting Docker or ServerDock cuts off what runs, as restarting the server does.
-	if job == JobUnitRestart && CutsOff(values["unit"]) {
-		if d.Jobs == nil || d.BootID == nil {
-			return TextOtherJobs
-		}
-		if adopting, err := d.Jobs.AdoptionUnderWay(ctx); err != nil || adopting {
-			return TextAdopting
-		}
-		if others, err := d.Jobs.OtherRunning(ctx, d.BootID(), jobID); err != nil || len(others) > 0 {
-			return TextOtherJobs
-		}
+	// Restarting Docker or ServerDock, or what they need, cuts off what runs, as restarting
+	// the server does.
+	if job == JobUnitRestart || job == JobUnitStop {
+		return d.cutOff(ctx, values["unit"], jobID)
 	}
 	return ""
+}
+
+// cutOff refuses a restart or a stop that would cut off what runs while something runs.
+func (d *Deps) cutOff(ctx context.Context, unit string, jobID int64) string {
+	if d.Jobs == nil || d.BootID == nil {
+		return TextOtherJobs
+	}
+	text := ""
+	if adopting, err := d.Jobs.AdoptionUnderWay(ctx); err != nil || adopting {
+		text = TextAdopting
+	} else if others, err := d.Jobs.OtherRunning(ctx, d.BootID(), jobID); err != nil || len(others) > 0 {
+		text = TextOtherJobs
+	}
+	if text == "" || CutsOff(unit) {
+		return text
+	}
+	// Something runs: the server says whether Docker or ServerDock needs this unit. No
+	// answer refuses.
+	var list ServicesData
+	if d.ask(ctx, ReadServices, nil, &list) != nil {
+		return text
+	}
+	for _, s := range list.Services {
+		if s.Name == unit {
+			if s.CutsOff {
+				return text
+			}
+			return ""
+		}
+	}
+	if list.More {
+		return text
+	}
+	return "" // not a unit systemd has loaded: root refuses it
 }
 
 // busy is what stops every job: a self-update, a pause, an armed deadman, another job on the
@@ -374,10 +425,6 @@ func (d *Deps) enqueue(ctx context.Context, c actions.Call, job string, values m
 	if other := (*jobs.HostBusyError)(nil); errors.As(err, &other) {
 		return EnqueueOut{}, actions.Conflict("%s", busyText(other.Kind))
 	}
-	if err != nil && job == JobDiskClean {
-		d.log().Warn("the cleaning could not be queued", "err", err.Error())
-		return EnqueueOut{}, actions.Conflict("%s", TextDiskFull)
-	}
 	if err != nil {
 		return EnqueueOut{}, err
 	}
@@ -409,9 +456,6 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 	cctx, cancel := context.WithTimeout(ctx, followFor)
 	defer cancel()
 	res, err := Call(cctx, d.socket(), Request{ID: p.RequestID, Job: p.Job, Values: Values(p.Values)}, nil)
-	if p.Job == JobDiskClean && errors.Is(err, ErrNotReached) {
-		return d.end(ctx, j, p, failure{TextDiskFull})
-	}
 	switch {
 	case errors.Is(err, ErrNotReached):
 		return d.end(ctx, j, p, failure{TextNotReached})
@@ -424,7 +468,7 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 	case res.State == StateSucceeded:
 		return d.end(ctx, j, p, nil)
 	}
-	return d.end(ctx, j, p, failure{reasonText(res.Reason)})
+	return d.end(ctx, j, p, failure{failureText(p.Job, res.Reason, res.Detail)})
 }
 
 // follow reads the record until it says how the job ended, or that nobody can say.
@@ -436,7 +480,7 @@ func (d *Deps) follow(ctx context.Context, p Payload) error {
 		case StateSucceeded:
 			return nil
 		case StateFailed:
-			return failure{reasonText(e.Reason)}
+			return failure{failureText(p.Job, e.Reason, e.Detail)}
 		case StateInterrupted:
 			return failure{TextInterrupted}
 		case StateRunning:
@@ -528,7 +572,7 @@ func (d *Deps) SettleInterrupted(ctx context.Context, s Settler, bootID string) 
 		case StateSucceeded:
 			jobState, text = jobs.StateSucceeded, ""
 		case StateFailed:
-			text = reasonText(e.Reason)
+			text = failureText(p.Job, e.Reason, e.Detail)
 		case StateInterrupted:
 			text = TextInterrupted
 		}

@@ -10,8 +10,11 @@ import (
 const (
 	// HostJobsOffMarker and HostShellOffMarker are written at the console (host-jobs disable,
 	// --no-host-jobs, host-shell disable). No job removes them.
-	HostJobsOffMarker  = "/etc/serverdock/host-jobs.off"
-	HostShellOffMarker = "/etc/serverdock/host-shell.off"
+	HostJobsOffMarker = "/etc/serverdock/host-jobs.off"
+	// HostUpdatesPanelOff is the first line of the marker of server updates when the
+	// dashboard turned them off: the dashboard may then turn them on again.
+	HostUpdatesPanelOff = "# Turned off in the ServerDock dashboard."
+	HostShellOffMarker  = "/etc/serverdock/host-shell.off"
 	// JournalUser is the account the read helper gives up root to; JournalGroup is its only group.
 	JournalUser  = "serverdock-journal"
 	JournalGroup = "systemd-journal"

@@ -67,6 +67,82 @@ func failedReason(ctx context.Context) string {
 	return hostjob.ReasonCommand
 }
 
+// settle is how long a started unit is given to fail before the job says it works.
+const settle = 3 * time.Second
+
+func (h *hostJobEnv) pause(ctx context.Context, d time.Duration) {
+	if h.Pause != nil {
+		h.Pause(ctx, d)
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
+	}
+}
+
+// maxWalk bounds the units asked about on the way up from the holders.
+const maxWalk = 3000
+
+// askHolders adds to known what systemd says of the units that need those in known, and of
+// their holders, until there is nobody new. known is by every name of a unit.
+func (h *hostJobEnv) askHolders(ctx context.Context, env []string, known map[string]hostjob.Unit) error {
+	asked := map[string]bool{}
+	for {
+		var ask []string
+		for _, u := range known {
+			for _, n := range u.Holds {
+				if _, ok := known[n]; !ok && !asked[n] && hostjob.UnitLike(n) {
+					asked[n], ask = true, append(ask, n)
+				}
+			}
+		}
+		if len(ask) == 0 {
+			return nil
+		}
+		if len(asked) > maxWalk {
+			return errors.New("too many units need one another")
+		}
+		slices.Sort(ask)
+		lines, err := h.lines(ctx, env, append([]string{"systemctl", "show", "--no-pager", "--property=" + hostjob.ShowProperties, "--"}, ask...)...)
+		if err != nil {
+			return err
+		}
+		for _, u := range hostjob.ParseShow(lines) {
+			addUnit(known, u)
+		}
+	}
+}
+
+func addUnit(known map[string]hostjob.Unit, u hostjob.Unit) {
+	known[u.ID] = u
+	for _, n := range u.Names {
+		known[n] = u
+	}
+}
+
+// holders is every unit that needs u, directly or through others. ok is false when there
+// are more than can be judged.
+func holders(known map[string]hostjob.Unit, u hostjob.Unit) (all []string, ok bool) {
+	seen := map[string]bool{u.ID: true}
+	next := u.Holds
+	for len(next) > 0 {
+		n := next[0]
+		next = next[1:]
+		if seen[n] {
+			continue
+		}
+		if len(all) == hostjob.MaxHolders {
+			return all, false
+		}
+		seen[n], all = true, append(all, n)
+		next = append(slices.Clip(next), known[n].Holds...)
+	}
+	return all, true
+}
+
 // showUnit asks systemd about one unit. A unit it does not know is not an error.
 func (h *hostJobEnv) showUnit(ctx context.Context, name string) (hostjob.Unit, error) {
 	lines, err := h.lines(ctx, hostProgEnv, "systemctl", "show", "--no-pager", "--property="+hostjob.ShowProperties, "--", name)
@@ -88,15 +164,30 @@ func unitJob(op string) jobFunc {
 		if err != nil {
 			return failedReason(ctx)
 		}
+		// A stop or a restart reaches what needs the unit: that is judged with it.
+		if op != hostjob.OpStart && u.ID != "" {
+			known := map[string]hostjob.Unit{}
+			addUnit(known, u)
+			if err := h.askHolders(ctx, hostProgEnv, known); err != nil {
+				return failedReason(ctx)
+			}
+			all, ok := holders(known, u)
+			if !ok {
+				return hostjob.ReasonProtected
+			}
+			u.Holds = all
+		}
 		if r := hostjob.Judge(u, name, op); r != "" {
 			return r
 		}
-		if v["allow"] != hostjob.AllowImportant && hostjob.Important(append([]string{u.ID, name}, u.Names...)...) {
+		if v["allow"] != hostjob.AllowImportant && hostjob.Needs(op, u, name) {
 			return hostjob.ReasonNeedsCode
 		}
 		if op != hostjob.OpStop && hostjob.SSHUnit(u) {
 			// sshd started by its socket may not have made this yet, and then refuses its test.
+			// The job's umask would close it, and sshd refuses a directory it did not expect.
 			_ = os.MkdirAll(e.p("/run/sshd"), 0o755)
+			_ = os.Chmod(e.p("/run/sshd"), 0o755)
 			if err := h.do(ctx, out, "sshd", "-t"); err != nil {
 				return hostjob.ReasonSSHConfig
 			}
@@ -125,15 +216,22 @@ func unitJob(op string) jobFunc {
 		if err := h.do(ctx, out, "systemctl", op, "--", name); err != nil {
 			return failedReason(ctx)
 		}
-		// What systemd says afterwards: is-active and is-failed exit non-zero for most
-		// states, so only the word counts.
-		question, bad := "is-failed", "failed"
 		if op == hostjob.OpStop {
-			question, bad = "is-active", "active"
+			// is-active exits non-zero for most states, so only the word counts.
+			state, _ := h.lines(ctx, hostProgEnv, "systemctl", "is-active", "--", name)
+			if len(state) > 0 && strings.TrimSpace(state[0]) == "active" {
+				return hostjob.ReasonCommand
+			}
+			return ""
 		}
-		state, _ := h.lines(ctx, hostProgEnv, "systemctl", question, "--", name)
-		if len(state) > 0 && strings.TrimSpace(state[0]) == bad {
-			return hostjob.ReasonCommand
+		// systemctl is satisfied once a service is started: one that dies at once is not.
+		h.pause(ctx, settle)
+		after, err := h.showUnit(ctx, name)
+		if err != nil {
+			return failedReason(ctx)
+		}
+		if after.Active == "failed" || after.Sub == "auto-restart" {
+			return hostjob.ReasonCrashed
 		}
 		return ""
 	}

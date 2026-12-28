@@ -64,6 +64,9 @@ func TestJudge(t *testing.T) {
 		{"stopping the clock", unit("systemd-timesyncd.service"), "", OpStop, ""},
 		{"what SSH needs", func() Unit { u := unit("x.service"); u.Holds = []string{"ssh.service"}; return u }(), "", OpStop, ReasonProtected},
 		{"another verb", unit("x.service"), "", "kill", ReasonProtected},
+		{"what ServerDock needs", func() Unit { u := unit("x.service"); u.Holds = []string{"serverdock.service"}; return u }(), "", OpStop, ReasonProtected},
+		{"what the firewall needs", func() Unit { u := unit("x.service"); u.Holds = []string{"a.target", "ufw.service"}; return u }(), "", OpStop, ReasonProtected},
+		{"restarting what Docker needs", func() Unit { u := unit("x.service"); u.Holds = []string{"docker.service"}; return u }(), "", OpRestart, ""},
 	} {
 		ask := c.ask
 		if ask == "" {
@@ -77,7 +80,9 @@ func TestJudge(t *testing.T) {
 
 func TestImportant(t *testing.T) {
 	for _, n := range []string{"docker.service", "containerd.service", "serverdock.service", "ssh.service", "sshd.service", "ssh@1.service",
-		"tailscaled.service", "wg-quick@wg0.service", "openvpn.service", "zerotier-one.service", "fail2ban.service", "unattended-upgrades.service"} {
+		"tailscaled.service", "wg-quick@wg0.service", "openvpn.service", "zerotier-one.service", "fail2ban.service", "unattended-upgrades.service",
+		"apt-daily.service", "apt-daily.timer", "apt-daily-upgrade.service", "apt-daily-upgrade.timer",
+		"cloudflared.service", "cloudflared@x.service", "netbird.service", "strongswan.service", "strongswan-starter.service", "rsyslog.service"} {
 		if !Important(n) || !Important("alias.service", n) {
 			t.Errorf("%s is not important", n)
 		}
@@ -133,5 +138,19 @@ func TestJobValues(t *testing.T) {
 		if check(c.job, c.values) != c.ok {
 			t.Errorf("%s %s: %v", c.job, c.values, !c.ok)
 		}
+	}
+}
+
+func TestNeedsFollowsTheHolders(t *testing.T) {
+	u := Unit{ID: "x.service", Holds: []string{"y.service", "docker.service"}}
+	if !Needs(OpRestart, u) || !Needs(OpStop, u) || Needs(OpStart, u) || !RestartCutsOff(u) {
+		t.Error("a unit that Docker needs")
+	}
+	u.Holds = []string{"ssh.service"}
+	if !Needs(OpRestart, u) || RestartCutsOff(u) {
+		t.Error("a unit that SSH needs")
+	}
+	if Needs(OpRestart, Unit{ID: "x.service"}, "x.service") || !Needs(OpStart, Unit{ID: "x.service"}, "sshd.service") {
+		t.Error("the unit's own names")
 	}
 }

@@ -19359,6 +19359,13 @@
                 "description": "unattended-upgrades is installed; turning this on installs it",
                 "type": "boolean"
               },
+              "masked_timers": {
+                "description": "timers of apt that are masked: turning on is refused until systemctl unmask ran for them on the server",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
               "on": {
                 "type": "boolean"
               },
@@ -19388,11 +19395,28 @@
               "security_only",
               "by_hand",
               "ours",
+              "masked_timers",
               "origins",
               "reboot",
               "docker_from_distribution"
             ],
             "type": "object"
+          },
+          "clean_commands": {
+            "description": "what to run on the server to free space",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "disk_free_bytes": {
+            "description": "free space where ServerDock keeps its data",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "disk_full": {
+            "description": "less than 100 MB is free: cleaning from the panel may not work, show clean_commands",
+            "type": "boolean"
           },
           "journal_bytes": {
             "description": "what the journal takes on the disk, 0 when unknown",
@@ -19403,6 +19427,10 @@
             "description": "the downloaded packages apt keeps",
             "minimum": 0,
             "type": "integer"
+          },
+          "read": {
+            "description": "false: the server could not be asked, so only the fields of the disk and of updates are set",
+            "type": "boolean"
           },
           "swap": {
             "additionalProperties": false,
@@ -19471,6 +19499,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "updates": {
+            "description": "server updates from the dashboard: on, off, off_console (only the console turns them on), not_set_up or unavailable",
+            "type": "string"
           }
         },
         "required": [
@@ -19479,7 +19511,12 @@
           "swap",
           "auto_updates",
           "journal_bytes",
-          "package_cache_bytes"
+          "package_cache_bytes",
+          "read",
+          "updates",
+          "disk_free_bytes",
+          "disk_full",
+          "clean_commands"
         ],
         "type": "object"
       },
@@ -19582,6 +19619,10 @@
                 "can_stop": {
                   "type": "boolean"
                 },
+                "cuts_off": {
+                  "description": "Docker or ServerDock is this unit or needs it: restarting it is refused while other jobs run",
+                  "type": "boolean"
+                },
                 "description": {
                   "description": "ours for well-known services, the unit's own, cleaned, for the others",
                   "type": "string"
@@ -19610,7 +19651,8 @@
                 "important",
                 "can_start",
                 "can_stop",
-                "can_restart"
+                "can_restart",
+                "cuts_off"
               ],
               "type": "object"
             },
@@ -19818,6 +19860,36 @@
           "security",
           "packages",
           "more"
+        ],
+        "type": "object"
+      },
+      "HostUpdatesSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "description": "let administrators install server updates and restart the server from the dashboard",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
+      "HostUpdatesSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "status": {
+            "description": "queued: the server has not done it yet; follow host.jobs_status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "status"
         ],
         "type": "object"
       },
@@ -84099,7 +84171,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Set the server's time zone. Needs a signed-in session.",
+        "summary": "Set the server's time zone. The server's clock and automatic updates follow it; ServerDock's own schedules (backups, scheduled tasks, update windows) each name their own time zone and do not. Needs a signed-in session.",
         "tags": [
           "host"
         ],
@@ -84644,6 +84716,185 @@
         "x-sd-risk": "read",
         "x-sd-scope": "admin",
         "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/host.updates_set": {
+      "post": {
+        "operationId": "host.updates_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostUpdatesSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/HostUpdatesSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Turn server updates and restarting from the dashboard on or off. What was turned off at the console only the console turns on. Needs a signed-in session and a recent two-factor code.",
+        "tags": [
+          "host"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
         "x-sd-session-only": true
       }
     },

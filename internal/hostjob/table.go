@@ -20,6 +20,7 @@ const (
 	JobSwapMake    = "swap.make"
 	JobSwapRemove  = "swap.remove"
 	JobAutoUpdates = "autoupdates.set"
+	JobUpdatesSet  = "updates.set"
 
 	UnitServerDock = "serverdock.service"
 
@@ -71,6 +72,7 @@ var jobTable = []Job{
 	{Name: JobSwapMake, Timeout: 30 * time.Minute, values: oneOf("size", SwapSizes...)},
 	{Name: JobSwapRemove, Timeout: 30 * time.Minute, values: noValues},
 	{Name: JobAutoUpdates, Timeout: 40 * time.Minute, values: autoValues},
+	{Name: JobUpdatesSet, Timeout: 5 * time.Minute, values: oneOf("state", On, Off)},
 }
 
 var readTable = []Job{

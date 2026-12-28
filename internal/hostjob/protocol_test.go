@@ -135,7 +135,7 @@ func FuzzRequest(f *testing.F) {
 // The list is pinned: a job is added only with a security review.
 func TestListsArePinned(t *testing.T) {
 	if got := Jobs(); !slices.Equal(got, []string{"unit.start", "unit.stop", "unit.restart", "timezone.set", "disk.clean",
-		"swap.make", "swap.remove", "autoupdates.set"}) {
+		"swap.make", "swap.remove", "autoupdates.set", "updates.set"}) {
 		t.Errorf("jobs %v", got)
 	}
 	if got := Reads(); !slices.Equal(got, []string{"ping", "services", "journal", "settings"}) {

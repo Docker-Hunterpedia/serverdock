@@ -192,9 +192,9 @@ func (r *rig) record(state, boot string) {
 func TestRunJobAnswered(t *testing.T) {
 	for res, want := range map[string]string{
 		`{"result":{"state":"succeeded"}}`:                        "",
-		`{"result":{"state":"failed","reason":"command_failed"}}`: reasonText(ReasonCommand),
-		`{"result":{"state":"refused","reason":"busy"}}`:          reasonText(ReasonBusy),
-		`{"result":{"state":"refused","reason":"record"}}`:        reasonText(ReasonNoRecord),
+		`{"result":{"state":"failed","reason":"command_failed"}}`: reasonText("", ReasonCommand),
+		`{"result":{"state":"refused","reason":"busy"}}`:          reasonText("", ReasonBusy),
+		`{"result":{"state":"refused","reason":"record"}}`:        reasonText("", ReasonNoRecord),
 	} {
 		r := newRig(t)
 		var got Request
@@ -223,7 +223,7 @@ func TestRunJobNoResult(t *testing.T) {
 		"killed while running":     {func(r *rig) { r.record(StateRunning, bootA) }, TextUnknown},
 		"the server restarted":     {func(r *rig) { r.record(StateRunning, bootB) }, TextInterrupted},
 		"recorded done":            {func(r *rig) { r.record(StateSucceeded, bootA) }, ""},
-		"recorded failed":          {func(r *rig) { r.record(StateFailed, bootA) }, reasonText("")},
+		"recorded failed":          {func(r *rig) { r.record(StateFailed, bootA) }, reasonText("", "")},
 		"a cut record": {func(r *rig) {
 			r.record(StateSucceeded, bootA)
 			p := filepath.Join(r.w.Dir, RecordFile)
@@ -304,7 +304,7 @@ func TestSettleInterrupted(t *testing.T) {
 	}{
 		"still working": {func(r *rig) { r.record(StateRunning, bootA) }, true, ""},
 		"done":          {func(r *rig) { r.record(StateSucceeded, bootA) }, false, "succeeded: "},
-		"failed":        {func(r *rig) { r.record(StateFailed, bootA) }, false, "failed: " + reasonText("")},
+		"failed":        {func(r *rig) { r.record(StateFailed, bootA) }, false, "failed: " + reasonText("", "")},
 		"rebooted":      {func(r *rig) { r.record(StateRunning, bootB) }, true, "failed: " + TextInterrupted},
 		"helper killed": {func(r *rig) { r.record(StateRunning, bootA) }, false, "failed: " + TextUnknown},
 		"no record":     {func(*rig) {}, true, "failed: " + TextUnknown},

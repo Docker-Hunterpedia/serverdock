@@ -87,8 +87,9 @@ func (e *installEnv) swapOff(ctx context.Context, run func(context.Context, ...s
 		if active.Used > 0 && (!ok || active.Used+swapMargin > available) {
 			return hostjob.ReasonSwapMemory
 		}
+		// Stopped, not disabled: swap that stays on must come back after a restart.
 		if ours {
-			_ = run(ctx, "systemctl", "disable", "--now", "--", swapUnit)
+			_ = run(ctx, "systemctl", "stop", "--", swapUnit)
 		}
 		if still, _, err := e.swaps(); err != nil || still != nil {
 			_ = run(ctx, "swapoff", "--", swapFile)

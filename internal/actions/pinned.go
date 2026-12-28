@@ -75,6 +75,7 @@ var pinnedRecentCode = map[string]pinned{
 	"host.swap_make":                 handOver,
 	"host.swap_remove":               handOver,
 	"host.autoupdates_set":           handOver,
+	"host.updates_set":               handOver,
 	// Restarting the server and installing updates (plan 0049 D4, amends ADR 0052).
 	"host.reboot":          destroy,
 	"host.updates_upgrade": destroy,

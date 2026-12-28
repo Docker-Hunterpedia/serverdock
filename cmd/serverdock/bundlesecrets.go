@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -285,7 +286,12 @@ func appSecretValues(data string) ([]string, error) {
 	defer ro.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	return sealedSecretValues(ctx, ro.DB, data)
+}
 
+// sealedSecretValues is appSecretValues on a database that is open already: the running
+// server hides these values in the journal it shows.
+func sealedSecretValues(ctx context.Context, db *sql.DB, data string) ([]string, error) {
 	type sealed struct {
 		column, aad string
 		blob        []byte
@@ -293,7 +299,7 @@ func appSecretValues(data string) ([]string, error) {
 	var found []sealed
 	collect := func(col secretbox.Column) error {
 		var n int
-		if err := ro.DB.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, col.Table, col.Column).Scan(&n); err != nil {
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info(?) WHERE name = ?`, col.Table, col.Column).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 {
@@ -310,7 +316,7 @@ func appSecretValues(data string) ([]string, error) {
 				q += " AND " + w
 			}
 		}
-		rows, err := ro.DB.QueryContext(ctx, q)
+		rows, err := db.QueryContext(ctx, q)
 		if err != nil {
 			return err
 		}

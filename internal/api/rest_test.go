@@ -424,6 +424,8 @@ func validInput(name string) string {
 		return `{"source":"docker"}`
 	case "host.logs_follow":
 		return `{"token":"x.y"}`
+	case "host.updates_set":
+		return `{"on":false}`
 	case "host.timezone_set":
 		return `{"zone":"Europe/Berlin"}`
 	case "host.swap_make":

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,7 +57,7 @@ func (d *Deps) ask(ctx context.Context, read string, values map[string]string, i
 	case err != nil:
 		return actions.RateLimited(TextReadBusy)
 	case res.State != StateSucceeded:
-		return actions.Conflict("%s", reasonText(res.Reason))
+		return actions.Conflict("%s", reasonText("", res.Reason))
 	}
 	if json.Unmarshal(res.Data, into) != nil {
 		return actions.Unavailable(TextReadFailed)
@@ -88,7 +89,7 @@ func (in LogsIn) values() map[string]string {
 		v["unit"] = in.Unit
 	}
 	if in.Search != "" {
-		v["search"] = in.Search
+		v["wide"] = Yes
 	}
 	return v
 }
@@ -100,7 +101,7 @@ func validRead(read string, v map[string]string) bool {
 
 // Validate implements actions.Validator.
 func (in LogsIn) Validate() error {
-	if !validRead(ReadJournal, in.values()) {
+	if !validRead(ReadJournal, in.values()) || !ValidSearch(in.Search) {
 		return errors.New("not a source, range, level or search of the logs")
 	}
 	return nil
@@ -175,13 +176,15 @@ func (d *Deps) openToken(c actions.Call, token string) (followState, bool) {
 	return f, f.Session == session(c) && age < followAge && age > -time.Minute
 }
 
-// logs reads a page and hides the known secrets in it.
-func (d *Deps) logs(ctx context.Context, c actions.Call, values map[string]string) (LogsOut, error) {
+// logs reads a page, hides the known secrets in it, and only then searches it and cuts its
+// lines. The helper never sees the search, so the cursor and truncated cannot tell what a
+// hidden text holds.
+func (d *Deps) logs(ctx context.Context, c actions.Call, values map[string]string, search string, follow bool) (LogsOut, error) {
 	var data JournalData
 	if err := d.ask(ctx, ReadJournal, values, &data); err != nil {
 		return LogsOut{}, err
 	}
-	if len(data.Lines) > MaxLogLines || data.Cursor != "" && !ValidCursor(data.Cursor) {
+	if len(data.Lines) > MaxLogRead || data.Cursor != "" && !ValidCursor(data.Cursor) {
 		return LogsOut{}, actions.Unavailable(TextReadFailed)
 	}
 	out := LogsOut{Lines: []LogLine{}, Truncated: data.Truncated, Persistent: data.Persistent}
@@ -193,14 +196,26 @@ func (d *Deps) logs(ctx context.Context, c actions.Call, values map[string]strin
 		if d.Hide == nil {
 			return LogsOut{}, actions.Unavailable(TextNoSecrets)
 		}
-		hidden, err := d.Hide(ctx, text)
+		hidden, err := d.Hide(ctx, text, follow)
 		if err != nil || len(hidden) != len(text) {
 			return LogsOut{}, actions.Unavailable(TextNoSecrets)
 		}
-		for i, l := range data.Lines {
-			l.Text = hidden[i]
+		needle := strings.ToLower(search)
+		size := 0
+		// From the newest back: the page holds the newest that match.
+		for i := len(data.Lines) - 1; i >= 0; i-- {
+			l := data.Lines[i]
+			l.Text = cut(hidden[i], MaxLine)
+			if needle != "" && !strings.Contains(strings.ToLower(l.Text), needle) && !strings.Contains(strings.ToLower(l.Source), needle) {
+				continue
+			}
+			if size += len(l.Text) + len(l.Source); len(out.Lines) == MaxLogLines || size > MaxOutput {
+				out.Truncated = true
+				break
+			}
 			out.Lines = append(out.Lines, l)
 		}
+		slices.Reverse(out.Lines)
 	}
 	out.Token = d.token(followState{Session: session(c), Source: values["source"], Unit: values["unit"],
 		Cursor: data.Cursor, Since: data.Since, Issued: d.now().Unix()})
@@ -218,7 +233,7 @@ func (d *Deps) followLogs(ctx context.Context, c actions.Call, in FollowIn) (Log
 	} else {
 		v["since"] = strconv.FormatUint(f.Since, 10)
 	}
-	return d.logs(ctx, c, v)
+	return d.logs(ctx, c, v, in.Search, true)
 }
 
 // ---- the changes ----
@@ -241,7 +256,7 @@ func (in ServiceIn) Validate() error {
 
 func (d *Deps) service(ctx context.Context, c actions.Call, in ServiceIn, coded bool) (EnqueueOut, error) {
 	if r := Protected(in.Op, in.Unit); r != "" {
-		return EnqueueOut{}, actions.Conflict("%s", reasonText(r))
+		return EnqueueOut{}, actions.Conflict("%s", reasonText("", r))
 	}
 	v := map[string]string{"unit": in.Unit}
 	switch {
@@ -354,7 +369,7 @@ func Register(r *actions.Registry, d *Deps) {
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Sensitive: true, AuditRead: true, SessionOnly: true,
 		Target: LogsIn.target,
 		Execute: func(ctx context.Context, c actions.Call, in LogsIn) (LogsOut, error) {
-			return d.logs(ctx, c, in.values())
+			return d.logs(ctx, c, in.values(), in.Search, false)
 		},
 	})
 	actions.Register(r, actions.Def[FollowIn, LogsOut]{
@@ -366,9 +381,7 @@ func Register(r *actions.Registry, d *Deps) {
 		Name: ActionSettings, Summary: "The server's time zone, swap, automatic updates and what cleaning the disk could free. Session only.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (Settings, error) {
-			var out Settings
-			err := d.ask(ctx, ReadSettings, nil, &out)
-			return out, err
+			return d.settings(ctx)
 		},
 	})
 
@@ -381,7 +394,7 @@ func Register(r *actions.Registry, d *Deps) {
 		func(ctx context.Context, c actions.Call, in ServiceIn) (EnqueueOut, error) {
 			return d.service(ctx, c, in, true)
 		})
-	change(r, ActionTimeZone, "Set the server's time zone.", false, func(in TimeZoneIn) string { return in.Zone },
+	change(r, ActionTimeZone, "Set the server's time zone. The server's clock and automatic updates follow it; ServerDock's own schedules (backups, scheduled tasks, update windows) each name their own time zone and do not.", false, func(in TimeZoneIn) string { return in.Zone },
 		func(ctx context.Context, c actions.Call, in TimeZoneIn) (EnqueueOut, error) {
 			return d.enqueue(ctx, c, JobTimeZone, map[string]string{"zone": in.Zone})
 		})
@@ -407,6 +420,14 @@ func Register(r *actions.Registry, d *Deps) {
 		func(in AutoIn) string { return "automatic updates " + in.values()["state"] },
 		func(ctx context.Context, c actions.Call, in AutoIn) (EnqueueOut, error) {
 			return d.enqueue(ctx, c, JobAutoUpdates, in.values())
+		})
+	change(r, ActionUpdatesSet, "Turn server updates and restarting from the dashboard on or off. What was turned off at the console only the console turns on.", true,
+		func(in UpdatesIn) string { return "server updates from the dashboard " + in.state() },
+		func(ctx context.Context, c actions.Call, in UpdatesIn) (EnqueueOut, error) {
+			if in.On && d.updatesState() == updatesOffConsole {
+				return EnqueueOut{}, actions.Conflict("%s", TextUpdatesConsole)
+			}
+			return d.enqueue(ctx, c, JobUpdatesSet, map[string]string{"state": in.state()})
 		})
 	change(r, ActionEnable, "Turn on the server buttons: the next check for updates adds two sockets that systemd holds (one runs a short list of jobs as root, one reads services and logs as a user of its own, serverdock-journal). Nothing of them uses memory while idle.", true,
 		func(actions.None) string { return "server buttons" },
@@ -443,4 +464,64 @@ func (d *Deps) enable(ctx context.Context, c actions.Call) (EnqueueOut, error) {
 		return EnqueueOut{}, err
 	}
 	return EnqueueOut{Job: id, Status: "queued"}, nil
+}
+
+// UpdatesIn is the input of host.updates_set.
+type UpdatesIn struct {
+	On bool `json:"on" doc:"let administrators install server updates and restart the server from the dashboard"`
+}
+
+// Validate implements actions.Validator.
+func (in UpdatesIn) Validate() error { return nil }
+
+func (in UpdatesIn) state() string {
+	if in.On {
+		return On
+	}
+	return Off
+}
+
+const (
+	updatesOffConsole = "off_console"
+	// diskFull is the free space under which the panel may not be able to clean.
+	diskFull = 100 << 20
+)
+
+// cleanCommands are shown as they are when the disk is nearly full: nothing may be able to
+// run from the panel then.
+var cleanCommands = []string{"sudo journalctl --vacuum-time=14d", "sudo apt-get clean"}
+
+// updatesState is checks.HostUpdatesAvailability, and who turned it off.
+func (d *Deps) updatesState() string {
+	state := checks.HostUpdatesAvailability(d.FS)
+	if state != checks.HostUpdatesOff {
+		return state
+	}
+	b, err := d.FS.ReadFile(checks.HostUpdatesOffMarker, 4<<10)
+	if err == nil && strings.HasPrefix(string(b), checks.HostUpdatesPanelOff+"\n") {
+		return state
+	}
+	return updatesOffConsole
+}
+
+// settings is what the server says, and what the panel knows itself. On a nearly full disk
+// the helper may not start: the page still gets what it needs to say what to run.
+func (d *Deps) settings(ctx context.Context) (Settings, error) {
+	var out Settings
+	err := d.ask(ctx, ReadSettings, nil, &out)
+	read := err == nil
+	if !read {
+		out = Settings{TimeZones: []string{}, AutoUpdates: AutoState{Origins: []string{}, Masked: []string{}}}
+	}
+	out.Read, out.Updates, out.CleanCommands = read, d.updatesState(), cleanCommands
+	out.DiskFreeBytes, out.DiskFull = 0, false
+	if d.DiskFree != nil {
+		if free, ferr := d.DiskFree(); ferr == nil {
+			out.DiskFreeBytes, out.DiskFull = free, free < diskFull
+		}
+	}
+	if !read && !out.DiskFull {
+		return Settings{}, err
+	}
+	return out, nil
 }

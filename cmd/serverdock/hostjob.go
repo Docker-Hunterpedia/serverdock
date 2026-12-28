@@ -33,6 +33,8 @@ type hostJobEnv struct {
 	Getegid func() int
 	// Statfs says the type of the file system at path and the bytes free for anyone.
 	Statfs func(path string) (fsType int64, free uint64, err error)
+	// Pause waits (nil: a timer).
+	Pause func(ctx context.Context, d time.Duration)
 	// GiB is the unit of a swap file's size (0: a GiB; a test makes small files).
 	GiB uint64
 	// Hook is called after each step of a job; an error ends the process there (a test's kill).
@@ -106,6 +108,7 @@ var jobRuns = map[string]jobFunc{
 	hostjob.JobSwapMake:    runSwapMake,
 	hostjob.JobSwapRemove:  runSwapRemove,
 	hostjob.JobAutoUpdates: runAutoUpdates,
+	hostjob.JobUpdatesSet:  runUpdatesSet,
 }
 
 func valuesText(v map[string]string) string {
@@ -201,14 +204,14 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 	if reason != "" {
 		state = hostjob.StateFailed
 	}
-	if err := rec.End(req.ID, state, reason, e.now().UTC()); err != nil {
+	if err := rec.End(req.ID, state, reason, e.now().UTC(), out.Detail); err != nil {
 		e.say("host-job: %s request %s: the end could not be recorded: %v", job.Name, req.ID, err)
 	}
 	if h.hook("ended") != nil {
 		return 1
 	}
 	e.say("host-job: %s request %s: %s %s", job.Name, req.ID, state, reason)
-	answer.Result(hostjob.Result{State: state, Reason: reason, Output: out.Lines})
+	answer.Result(hostjob.Result{State: state, Reason: reason, Detail: out.Detail, Output: out.Lines})
 	return 0
 }
 

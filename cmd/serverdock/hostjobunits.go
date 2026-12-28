@@ -79,8 +79,10 @@ func hostJobUnits() map[string]string {
 	return map[string]string{
 		checks.HostReadSocketName: hostSocketText("reading the server's services and logs", checks.HostReadSocket, "4"),
 		checks.HostJobSocketName:  hostSocketText("jobs on the server", checks.HostJobSocket, "2"),
+		// A followed log is read every few seconds: systemd's lines about each start would
+		// fill the journal that is being read. Our own lines, only failures, are notices.
 		hostReadService: hostHelperText("one read of the server", "host-read",
-			"Environment=HOME=/nonexistent\nRuntimeMaxSec=1min\nMemoryMax=128M\n"),
+			"Environment=HOME=/nonexistent\nRuntimeMaxSec=1min\nMemoryMax=128M\nSyslogLevel=notice\nLogLevelMax=notice\n"),
 		// No memory limit: killing dpkg or the installer halfway is worse than waiting.
 		hostJobService: hostHelperText("one job on the server", "host-job",
 			"Environment=HOME=/root LC_ALL=C PATH="+hostEnvPath+"\nRuntimeMaxSec=2h\nPrivateTmp=yes\nUMask=0077\n"),
@@ -378,7 +380,7 @@ func (e *installEnv) unitsOnComplete(ctx context.Context, o upgradeOpts) (change
 	if !e.hostSupported() {
 		return false, nil
 	}
-	if o.NoHostUpdates && !e.hostMarker() {
+	if o.NoHostUpdates && (!e.hostMarker() || e.hostMarkerByPanel()) {
 		if err := e.writeHostMarker(); err != nil {
 			return false, err
 		}
@@ -480,7 +482,7 @@ func (e *installEnv) removeHostJobs(ctx context.Context) error {
 	if e.swapLeft() {
 		// Swap that cannot be turned off stays, and the uninstall goes on (D13).
 		if reason := e.swapOff(ctx, run); reason != "" {
-			e.say("Note: the swap file %s was left in place (%s). After a restart of the server, remove it with: sudo rm -- %s", swapFile, reason, swapFile)
+			e.sayKeptSwap(reason)
 		}
 	}
 	if e.autoLeft() {
@@ -503,6 +505,19 @@ func (e *installEnv) removeHostJobs(ctx context.Context) error {
 		return fmt.Errorf("userdel %s failed (%v %s)", checks.JournalUser, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// sayKeptSwap says what to run for a swap file the uninstall could not take away.
+func (e *installEnv) sayKeptSwap(reason string) {
+	lines := []string{"sudo swapoff " + swapFile}
+	if _, ours := e.ourUnitFile(swapUnitPath); ours {
+		lines = append(lines, "sudo systemctl disable '"+swapUnit+"'",
+			"sudo rm -- "+swapFile+" '"+swapUnitPath+"'", "sudo systemctl daemon-reload")
+	} else {
+		lines = append(lines, "sudo rm -- "+swapFile)
+	}
+	e.say("Note: the swap file %s was left in place (%s). To remove it, free some memory or restart the server, then run:\n  %s",
+		swapFile, reason, strings.Join(lines, "\n  "))
 }
 
 // hostJobsLeft says whether uninstall has something of the server buttons to remove.

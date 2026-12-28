@@ -82,13 +82,22 @@ const (
 	ReasonByHand       = "set_by_hand"
 	ReasonNotAsAsked   = "not_as_asked"
 	ReasonInstall      = "install_failed"
+	// ReasonInstalled: the job installed a package and failed later: the package stays.
+	ReasonInstalled = "installed_then_failed"
+	// ReasonCrashed: it started and stopped again.
+	ReasonCrashed = "stopped_again"
+	// ReasonUpdatesConsole: server updates were turned off at the console.
+	ReasonUpdatesConsole = "updates_console_off"
+	// ReasonTimerMasked: a timer of apt is masked, so nothing was changed.
+	ReasonTimerMasked = "timer_masked"
 )
 
 var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, ReasonUnknownJob, ReasonBadValue,
 	ReasonBusy, ReasonNoRecord, ReasonCommand, ReasonStopped, ReasonUnsupported, ReasonConsoleOff,
 	ReasonProtected, ReasonNoUnit, ReasonNotStartable, ReasonNeedsCode, ReasonPackages, ReasonSSHConfig, ReasonZone,
 	ReasonSwapExists, ReasonSwapOurs, ReasonSwapFS, ReasonSwapSpace, ReasonSwapMemory, ReasonForeignFile, ReasonByHand,
-	ReasonNotAsAsked, ReasonInstall}
+	ReasonNotAsAsked, ReasonInstall,
+	ReasonInstalled, ReasonCrashed, ReasonUpdatesConsole, ReasonTimerMasked}
 
 // Request is the one JSON object a caller sends.
 type Request struct {
@@ -171,6 +180,8 @@ func DecodeRequest(b []byte) (Request, error) {
 type Result struct {
 	State  string `json:"state"`
 	Reason string `json:"reason,omitempty"`
+	// Detail names what a failure is about (ValidDetail).
+	Detail string `json:"detail,omitempty"`
 	// Output is other programs' text, cleaned (D2).
 	Output []string `json:"output,omitempty"`
 	// Data is what a read job found.
@@ -182,10 +193,20 @@ type answerLine struct {
 	Result *Result `json:"result,omitempty"`
 }
 
+var detailShape = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z][A-Za-z:-]{0,79}( in /etc/apt/[A-Za-z0-9_./-]{1,150})?$`)
+})
+
+// ValidDetail says d is a setting's name, with the file of apt that names it or without. No
+// other text of a failure reaches the panel.
+func ValidDetail(d string) bool { return detailShape().MatchString(d) }
+
 // Output collects other programs' lines, cleaned: at most MaxLine a line and MaxOutput in all.
 type Output struct {
 	Lines []string
-	n     int
+	// Detail is the job's Result.Detail.
+	Detail string
+	n      int
 }
 
 // Add takes one raw line.
@@ -241,7 +262,7 @@ func (a *Answer) Step(s string) { a.write(answerLine{Step: s}) }
 func (a *Answer) Result(r Result) { a.write(answerLine{Result: &r}) }
 
 // maxAnswer bounds what the service reads of one answer (the output, escaped, and the rest).
-const maxAnswer = 8 * MaxOutput
+const maxAnswer = 8 * wideOutput
 
 // ReadAnswer reads an answer to its result. An error means there is none.
 func ReadAnswer(r io.Reader, onStep func(string)) (Result, error) {
@@ -260,6 +281,9 @@ func ReadAnswer(r io.Reader, onStep func(string)) (Result, error) {
 			}
 			if !slices.Contains(reasons, res.Reason) {
 				res.Reason = ""
+			}
+			if !ValidDetail(res.Detail) {
+				res.Detail = ""
 			}
 			return *res, nil
 		}

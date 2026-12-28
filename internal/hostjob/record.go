@@ -35,6 +35,7 @@ type Entry struct {
 	BootID     string    `json:"boot_id"`
 	State      string    `json:"state"`
 	Reason     string    `json:"reason,omitempty"`
+	Detail     string    `json:"detail,omitempty"`
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at,omitzero"`
 }
@@ -74,7 +75,7 @@ func (r *Record) valid() error {
 		default:
 			return errors.New("an entry with another state")
 		}
-		if !ValidID(e.ID) || !slices.Contains(reasons, e.Reason) || e.StartedAt.IsZero() {
+		if !ValidID(e.ID) || !slices.Contains(reasons, e.Reason) || e.Detail != "" && !ValidDetail(e.Detail) || e.StartedAt.IsZero() {
 			return errors.New("an entry is not complete")
 		}
 	}
@@ -228,11 +229,14 @@ func (w Writer) Begin(e Entry) error {
 }
 
 // End writes a job's end state.
-func (w Writer) End(id, state, reason string, at time.Time) error {
+func (w Writer) End(id, state, reason string, at time.Time, detail ...string) error {
 	r := w.load()
 	for i := range r.Jobs {
 		if r.Jobs[i].ID == id {
 			r.Jobs[i].State, r.Jobs[i].Reason, r.Jobs[i].FinishedAt = state, reason, at
+			if len(detail) > 0 && ValidDetail(detail[0]) {
+				r.Jobs[i].Detail = detail[0]
+			}
 			return w.write(RecordFile, r)
 		}
 	}

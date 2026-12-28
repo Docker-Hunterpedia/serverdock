@@ -28,7 +28,8 @@ type Unit struct {
 	Sub         string
 	FileState   string
 	Fragment    string
-	// Holds are the units that stop when this one is stopped: RequiredBy, BoundBy, ConsistsOf.
+	// Holds are the units that stop or restart with this one: RequiredBy, BoundBy, ConsistsOf,
+	// RequisiteOf. Root and the read helper add the holders of the holders before they judge.
 	Holds []string
 }
 
@@ -82,9 +83,24 @@ var (
 	sshUnits   = []string{"ssh", "sshd", "ssh@", "sshd@"}
 	aptUnits   = []string{"apt-daily", "apt-daily-upgrade", "unattended-upgrades"}
 	alwaysRun  = []string{"fail2ban.service", "unattended-upgrades.service", "cron.service", "systemd-timesyncd.service"}
-	protection = []string{"fail2ban", "unattended-upgrades"}
-	dockerd    = []string{"docker", "containerd", "serverdock"}
+	protection = []string{"fail2ban", "unattended-upgrades", "rsyslog"}
+	// Other ways a person reaches a server: a code is asked for them too.
+	ways    = []string{"cloudflared*", "netbird*", "strongswan*"}
+	dockerd = []string{"docker", "containerd", "serverdock"}
 )
+
+// MaxHolders bounds the walk over the units that need a unit. A unit with more is judged as
+// one that must not be touched.
+const MaxHolders = 200
+
+var anyUnit = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9@_.:\\-]+\.(service|timer|socket|target|mount|automount|swap|path|slice|scope|device)$`)
+})
+
+// UnitLike says name is a unit of any kind that can be asked about.
+func UnitLike(name string) bool {
+	return len(name) <= maxName && !strings.HasPrefix(name, "-") && anyUnit().MatchString(name)
+}
 
 func (u Unit) names() []string {
 	return append([]string{u.ID}, u.Names...)
@@ -97,11 +113,26 @@ func anyName(names, list []string) bool {
 // Important says a job on a unit of these names asks for a code (D4): what runs the apps and
 // the panel, what the person signs in through, and what protects the server.
 func Important(names ...string) bool {
-	return anyName(names, lifelines) || anyName(names, dockerd) || anyName(names, protection)
+	return anyName(names, lifelines) || anyName(names, dockerd) || anyName(names, protection) || anyName(names, aptUnits) || anyName(names, ways)
 }
 
 // CutsOff says restarting a unit of this name cuts off what runs, as restarting the server does.
 func CutsOff(name string) bool { return matches(base(name), dockerd) }
+
+// Needs says a job of op on u asks for a code: the unit's own names, and for a restart or a
+// stop the names of everything that needs it.
+func Needs(op string, u Unit, asked ...string) bool {
+	names := append(u.names(), asked...)
+	if op != OpStart {
+		names = append(names, u.Holds...)
+	}
+	return Important(names...)
+}
+
+// RestartCutsOff says restarting u cuts off what runs: it is, or is needed by, what CutsOff names.
+func RestartCutsOff(u Unit) bool {
+	return slices.ContainsFunc(append(u.names(), u.Holds...), CutsOff)
+}
 
 // SSHUnit and AptUnit say which checks a unit needs before it is touched.
 func SSHUnit(u Unit) bool { return anyName(u.names(), sshUnits) }
@@ -139,8 +170,8 @@ func Judge(u Unit, name, op string) string {
 	}
 	switch op {
 	case OpStop:
-		// Stopping a unit stops what needs it.
-		if anyName(u.Holds, lifelines) {
+		// Stopping a unit stops what needs it: nothing that is never stopped may hang on it.
+		if Protected(OpStop, u.Holds...) != "" {
 			return ReasonProtected
 		}
 		return ""

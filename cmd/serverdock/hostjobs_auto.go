@@ -61,6 +61,7 @@ func securityOrigins(ubuntu bool) []string {
 func autoAptText(ubuntu, reboot bool) string {
 	var b strings.Builder
 	b.WriteString(autoAptHeader + `
+APT::Periodic::Enable "1";
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
 // apt adds lists together, so what other files name is cleared first.
@@ -158,6 +159,66 @@ func (e *installEnv) autoByHand() bool {
 	return false
 }
 
+// maskedTimers are the timers of apt that are masked: a link to /dev/null.
+func (e *installEnv) maskedTimers() []string {
+	masked := []string{}
+	for _, t := range []string{autoListUnit, autoTimerUnit} {
+		for _, dir := range []string{"/etc/systemd/system/", "/run/systemd/system/"} {
+			if to, err := os.Readlink(e.p(dir + t)); err == nil && to == "/dev/null" {
+				masked = append(masked, t)
+				break
+			}
+		}
+	}
+	return masked
+}
+
+// autoDiffers names the first setting apt reports other than what was asked, "" for none.
+func autoDiffers(c hostjob.AptConfig, ubuntu, reboot bool) string {
+	switch {
+	case c.Enable != "1":
+		return "APT::Periodic::Enable"
+	case c.Lists != "1":
+		return "APT::Periodic::Update-Package-Lists"
+	case c.Unattended != "1":
+		return "APT::Periodic::Unattended-Upgrade"
+	case len(c.Allowed) != 0:
+		return "Unattended-Upgrade::Allowed-Origins"
+	case !securityOnly(c, ubuntu):
+		return "Unattended-Upgrade::Origins-Pattern"
+	case c.Reboot != strconv.FormatBool(reboot):
+		return "Unattended-Upgrade::Automatic-Reboot"
+	}
+	return ""
+}
+
+// autoOverride is the file apt reads after ours that names the setting, "" when none is
+// found: apt.conf is read last, then the files of apt.conf.d by name.
+func (e *installEnv) autoOverride(setting string) string {
+	leaf := setting[strings.LastIndex(setting, ":")+1:]
+	names := e.listNames(autoAptDir)
+	slices.Sort(names)
+	slices.Reverse(names)
+	files := []string{"/etc/apt/apt.conf"}
+	for _, n := range names {
+		if ext := filepath.Ext(n); n > filepath.Base(autoAptFile) && !strings.HasPrefix(n, ".") && (ext == "" || ext == ".conf") {
+			files = append(files, autoAptDir+"/"+n)
+		}
+	}
+	for _, abs := range files {
+		b, err := readCapped(e.p(abs), 64<<10)
+		if err != nil {
+			continue
+		}
+		for l := range strings.Lines(string(b)) {
+			if !strings.HasPrefix(strings.TrimSpace(l), "//") && strings.Contains(l, leaf) {
+				return abs
+			}
+		}
+	}
+	return ""
+}
+
 // autoTouchStamp makes the timer count from now.
 func (e *installEnv) autoTouchStamp() error {
 	p := e.p(autoStamp)
@@ -202,6 +263,9 @@ func (e *installEnv) autoRemove(ctx context.Context, run func(context.Context, .
 	_ = os.Remove(e.p(autoTimerDir)) // only when nothing else is in it
 	if err := run(ctx, "systemctl", "daemon-reload"); err != nil {
 		return err
+	}
+	if slices.Contains(e.maskedTimers(), autoTimerUnit) {
+		return nil // there is nothing to start again
 	}
 	return run(ctx, "systemctl", "try-restart", "--", autoTimerUnit)
 }
@@ -268,6 +332,10 @@ func runAutoUpdates(ctx context.Context, h *hostJobEnv, v map[string]string, ste
 			return hostjob.ReasonForeignFile
 		}
 	}
+	// Before anything, and before "set by hand": a masked timer never runs.
+	if v["state"] == hostjob.On && len(e.maskedTimers()) > 0 {
+		return hostjob.ReasonTimerMasked
+	}
 	if v["take_over"] != hostjob.Yes && e.autoByHand() {
 		return hostjob.ReasonByHand
 	}
@@ -276,16 +344,24 @@ func runAutoUpdates(ctx context.Context, h *hostJobEnv, v map[string]string, ste
 		return h.autoOff(ctx, out)
 	}
 	step(hostjob.StepWorking)
-	if !h.autoInstalled() && !h.installAuto(ctx, out) {
-		if ctx.Err() != nil {
-			return hostjob.ReasonStopped
+	installed := false
+	if !h.autoInstalled() {
+		if !h.installAuto(ctx, out) {
+			if ctx.Err() != nil {
+				return hostjob.ReasonStopped
+			}
+			return hostjob.ReasonInstall
 		}
-		return hostjob.ReasonInstall
+		installed = true
+	}
+	before, err := h.autoRemember(ctx)
+	if err != nil {
+		return failedAfter(ctx, installed)
 	}
 	ubuntu, reboot := e.ubuntuLike(), v["reboot"] == hostjob.Yes
 	// The schedule first, the settings last: a job cut short in between has not turned
 	// anything on that was not asked.
-	err := e.autoTouchStamp()
+	err = e.autoTouchStamp()
 	if err == nil {
 		err = e.writeAutoFile(autoTimerFile, autoTimerText(v["day"], v["hour"]))
 	}
@@ -304,9 +380,13 @@ func runAutoUpdates(ctx context.Context, h *hostJobEnv, v map[string]string, ste
 	var reason string
 	if err == nil {
 		var c hostjob.AptConfig
-		if c, err = h.aptConfig(ctx); err == nil && (c.Lists != "1" || c.Unattended != "1" || !c.Updates() ||
-			!securityOnly(c, ubuntu) || c.Reboot != strconv.FormatBool(reboot)) {
-			reason = hostjob.ReasonNotAsAsked
+		if c, err = h.aptConfig(ctx); err == nil {
+			if setting := autoDiffers(c, ubuntu, reboot); setting != "" {
+				reason, out.Detail = hostjob.ReasonNotAsAsked, setting
+				if file := e.autoOverride(setting); file != "" && hostjob.ValidDetail(setting+" in "+file) {
+					out.Detail = setting + " in " + file
+				}
+			}
 		}
 	}
 	if err == nil && reason == "" {
@@ -315,12 +395,88 @@ func runAutoUpdates(ctx context.Context, h *hostJobEnv, v map[string]string, ste
 	if reason == "" {
 		reason = failedReason(ctx)
 	}
+	if installed {
+		reason = hostjob.ReasonInstalled
+	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupLimit)
 	defer cancel()
-	if rerr := e.autoRemove(cctx, h.runner(out)); rerr != nil {
-		e.say("host-job: ServerDock's files of the automatic updates could not all be removed: %v", rerr)
+	if rerr := h.autoRestore(cctx, out, before); rerr != nil {
+		e.say("host-job: the settings of the automatic updates could not all be put back: %v", rerr)
 	}
 	return reason
+}
+
+// failedAfter is the reason of a job that failed, after installing the package or not.
+func failedAfter(ctx context.Context, installed bool) string {
+	if installed {
+		return hostjob.ReasonInstalled
+	}
+	return failedReason(ctx)
+}
+
+// autoBefore is what turning automatic updates on may change: our files and the timers.
+type autoBefore struct {
+	files   map[string][]byte // ours that were there
+	enabled []string          // the timers that were enabled
+	active  bool              // the upgrade timer ran
+}
+
+func (h *hostJobEnv) autoRemember(ctx context.Context) (autoBefore, error) {
+	e := h.Install
+	b := autoBefore{files: map[string][]byte{}}
+	for abs, header := range map[string]string{autoAptFile: autoAptHeader, autoTimerFile: autoTimerHeader} {
+		if _, ours := e.autoOurs(abs, header); ours {
+			data, err := readCapped(e.p(abs), 16<<10)
+			if err != nil {
+				return b, err
+			}
+			b.files[abs] = data
+		}
+	}
+	for _, t := range []string{autoListUnit, autoTimerUnit} {
+		if _, err := os.Lstat(e.p("/etc/systemd/system/timers.target.wants/" + t)); err == nil {
+			b.enabled = append(b.enabled, t)
+		}
+	}
+	// is-active exits non-zero when it is not.
+	state, _ := h.lines(ctx, hostProgEnv, "systemctl", "is-active", "--", autoTimerUnit)
+	b.active = len(state) > 0 && strings.TrimSpace(state[0]) == "active"
+	return b, ctx.Err()
+}
+
+// autoRestore puts back what autoRemember saw: the old bytes, or no file where there was
+// none, and the timers as they were.
+func (h *hostJobEnv) autoRestore(ctx context.Context, out *hostjob.Output, b autoBefore) error {
+	e := h.Install
+	var first error
+	keep := func(err error) {
+		if first == nil {
+			first = err
+		}
+	}
+	for _, abs := range []string{autoAptFile, autoTimerFile} {
+		if data, had := b.files[abs]; had {
+			keep(e.writeAutoFile(abs, string(data)))
+		} else {
+			keep(removeIfExists(e.p(abs)))
+		}
+	}
+	if _, had := b.files[autoTimerFile]; !had {
+		_ = os.Remove(e.p(autoTimerDir)) // only when nothing else is in it
+	}
+	keep(e.autoTouchStamp())
+	keep(h.do(ctx, out, "systemctl", "daemon-reload"))
+	for _, t := range []string{autoListUnit, autoTimerUnit} {
+		if !slices.Contains(b.enabled, t) {
+			keep(h.do(ctx, out, "systemctl", "disable", "--", t))
+		}
+	}
+	op := "stop"
+	if b.active {
+		op = "restart"
+	}
+	keep(h.do(ctx, out, "systemctl", op, "--", autoTimerUnit))
+	return first
 }
 
 // autoOff removes our files. Where the server would upgrade by itself without them, one
@@ -356,13 +512,13 @@ func (h *hostJobEnv) autoOff(ctx context.Context, out *hostjob.Output) string {
 // autoSettings is what updates by itself, as the pages show it.
 func (h *hostJobEnv) autoSettings(ctx context.Context) (hostjob.AutoState, error) {
 	e := h.Install
-	s := hostjob.AutoState{Installed: h.autoInstalled(), ByHand: e.autoByHand(), Ours: e.autoLeft(), Origins: []string{}}
+	s := hostjob.AutoState{Installed: h.autoInstalled(), ByHand: e.autoByHand(), Ours: e.autoLeft(), Origins: []string{}, Masked: e.maskedTimers()}
 	c, err := h.aptConfig(ctx)
 	if err != nil {
 		return s, err
 	}
 	_, werr := os.Lstat(e.p("/etc/systemd/system/timers.target.wants/" + autoTimerUnit))
-	s.On = s.Installed && c.Updates() && werr == nil
+	s.On = s.Installed && c.Updates() && werr == nil && len(s.Masked) == 0
 	s.SecurityOnly = securityOnly(c, e.ubuntuLike())
 	s.Origins = append(append(s.Origins, c.Allowed...), c.Origins...)
 	s.Reboot = c.Reboot == "true"

@@ -55,7 +55,7 @@ func ParseUnitList(lines []string, max int) (names []string, more bool) {
 }
 
 // ShowProperties is what ParseShow reads, as the value of --property.
-const ShowProperties = "Id,Names,Description,LoadState,ActiveState,SubState,UnitFileState,FragmentPath,RequiredBy,BoundBy,ConsistsOf"
+const ShowProperties = "Id,Names,Description,LoadState,ActiveState,SubState,UnitFileState,FragmentPath,RequiredBy,BoundBy,ConsistsOf,RequisiteOf"
 
 // ParseShow reads `systemctl show` of one or more units: blocks of Key=Value lines, one
 // empty line between two units. A block without a valid Id is left out.
@@ -63,7 +63,7 @@ func ParseShow(lines []string) []Unit {
 	var out []Unit
 	var u Unit
 	end := func() {
-		if ValidUnit(u.ID) {
+		if UnitLike(u.ID) {
 			out = append(out, u)
 		}
 		u = Unit{}
@@ -71,7 +71,8 @@ func ParseShow(lines []string) []Unit {
 	names := func(v string) []string {
 		var n []string
 		for _, f := range strings.Fields(v) {
-			if len(f) <= maxName && len(n) < 64 {
+			// Past the bound of the walk over holders, which then refuses.
+			if len(f) <= maxName && len(n) <= MaxHolders {
 				n = append(n, f)
 			}
 		}
@@ -103,7 +104,7 @@ func ParseShow(lines []string) []Unit {
 			u.FileState = Clean(v, 32)
 		case "FragmentPath":
 			u.Fragment = v
-		case "RequiredBy", "BoundBy", "ConsistsOf":
+		case "RequiredBy", "BoundBy", "ConsistsOf", "RequisiteOf":
 			u.Holds = append(u.Holds, names(v)...)
 		}
 	}
@@ -291,7 +292,9 @@ func ParseJournalLine(b []byte) (l LogLine, cursor string, ok bool) {
 	if string(f["MESSAGE"]) == "null" {
 		l.Text = "(a line too long to show)"
 	} else {
-		l.Text = Clean(journalText(f["MESSAGE"]), MaxLine)
+		// Not cut at MaxLine here: the panel hides secrets first and cuts after, so that no
+		// beginning of one stays behind a cut.
+		l.Text = Clean(journalText(f["MESSAGE"]), MaxJournalText)
 	}
 	return l, cursor, true
 }

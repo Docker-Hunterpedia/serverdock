@@ -25,7 +25,7 @@ func TestParseUnits(t *testing.T) {
 	units := ParseShow([]string{
 		"Id=ssh.service", "Names=ssh.service sshd.service", "Description=OpenBSD Secure Shell server\x1b]0;x\x07", "LoadState=loaded",
 		"ActiveState=active", "SubState=running", "UnitFileState=enabled", "FragmentPath=/lib/systemd/system/ssh.service",
-		"RequiredBy=a.service", "BoundBy=", "ConsistsOf=b.service",
+		"RequiredBy=a.service", "BoundBy=", "ConsistsOf=b.service", "RequisiteOf=c.target",
 		"",
 		"Id=not a unit", "LoadState=loaded",
 		"",
@@ -36,7 +36,7 @@ func TestParseUnits(t *testing.T) {
 	}
 	u := units[0]
 	if u.ID != "ssh.service" || !slices.Equal(u.Names, []string{"ssh.service", "sshd.service"}) || u.Description != "OpenBSD Secure Shell server" ||
-		u.Load != "loaded" || u.Active != "active" || u.Sub != "running" || u.FileState != "enabled" || !slices.Equal(u.Holds, []string{"a.service", "b.service"}) {
+		u.Load != "loaded" || u.Active != "active" || u.Sub != "running" || u.FileState != "enabled" || !slices.Equal(u.Holds, []string{"a.service", "b.service", "c.target"}) {
 		t.Errorf("%+v", u)
 	}
 }
@@ -104,7 +104,7 @@ func TestParseJournalLine(t *testing.T) {
 	if l, _, ok := ParseJournalLine(journalJSON(nil)); !ok || l.Text != "(a line too long to show)" {
 		t.Errorf("null: %+v", l)
 	}
-	if l, _, _ := ParseJournalLine(journalJSON(strings.Repeat("é", MaxLine))); len(l.Text) > MaxLine || !utf8.ValidString(l.Text) {
+	if l, _, _ := ParseJournalLine(journalJSON(strings.Repeat("é", MaxLine))); len(l.Text) != 2*MaxLine || !utf8.ValidString(l.Text) {
 		t.Errorf("%d bytes", len(l.Text))
 	}
 	for _, bad := range []string{"", "-- No entries --", "{}", "[1]", `{"__CURSOR":"--x","__REALTIME_TIMESTAMP":"1"}`,
@@ -133,7 +133,7 @@ func FuzzParseJournalLine(f *testing.F) {
 	f.Add([]byte(`{"__CURSOR":"s=1","__REALTIME_TIMESTAMP":"1","MESSAGE":["a","b"]}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		l, cursor, ok := ParseJournalLine(b)
-		if ok && (!ValidCursor(cursor) || !plain(l.Text) || !plain(l.Source) || len(l.Text) > MaxLine || len(l.Source) > maxName || l.Priority < -1 || l.Priority > 7) {
+		if ok && (!ValidCursor(cursor) || !plain(l.Text) || !plain(l.Source) || len(l.Text) > MaxJournalText || len(l.Source) > maxName || l.Priority < -1 || l.Priority > 7) {
 			t.Fatalf("%q gave %+v %q", b, l, cursor)
 		}
 	})
@@ -143,7 +143,7 @@ func FuzzParseShow(f *testing.F) {
 	f.Add("Id=a.service\nNames=a.service b.service\nDescription=x\x1b[1m\nRequiredBy=c.service\n\nId=-x.service")
 	f.Fuzz(func(t *testing.T, s string) {
 		for _, u := range ParseShow(strings.Split(s, "\n")) {
-			if !ValidUnit(u.ID) || !plain(u.Description) || !plain(u.Active) || !plain(u.FileState) || len(u.Description) > maxName {
+			if !UnitLike(u.ID) || !plain(u.Description) || !plain(u.Active) || !plain(u.FileState) || len(u.Description) > maxName {
 				t.Fatalf("%q gave %+v", s, u)
 			}
 		}

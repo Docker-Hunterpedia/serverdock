@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
@@ -22,7 +23,6 @@ const (
 	jobReadUID = 4243
 	restartReq = `{"id":"` + jobID + `","job":"unit.restart","values":{"unit":"serverdock.service","allow":"important"}}`
 	showCmd    = "systemctl show --no-pager --property=" + hostjob.ShowProperties + " -- serverdock.service"
-	failedCmd  = "systemctl is-failed -- serverdock.service"
 	restartCmd = "systemctl restart -- serverdock.service"
 	resetCmd   = "systemctl reset-failed -- serverdock.service"
 )
@@ -53,7 +53,7 @@ func newJobRig(t *testing.T) *jobRig {
 	}
 	r := &jobRig{fakeHost: h, prog: &fakeProg{out: map[string][]string{}, exit: map[string]int{}}, peer: jobSvcUID}
 	r.env = &hostJobEnv{Install: h.env, Prog: r.prog, PeerUID: func() (int, error) { return r.peer, nil },
-		Geteuid: os.Geteuid, Getegid: os.Getegid}
+		Geteuid: os.Geteuid, Getegid: os.Getegid, Pause: func(context.Context, time.Duration) {}}
 	r.unit("serverdock.service", "active", "enabled")
 	return r
 }
@@ -145,7 +145,7 @@ func TestHostJobRunsAndRecords(t *testing.T) {
 		t.Fatalf("%d %+v %v\n%s", code, res, err, r.out.String())
 	}
 	// The start limit is cleared before the restart.
-	if got := r.prog.joined(); !slices.Equal(got, []string{showCmd, resetCmd, restartCmd, failedCmd}) {
+	if got := r.prog.joined(); !slices.Equal(got, []string{showCmd, resetCmd, restartCmd, showCmd}) {
 		t.Errorf("ran %v", got)
 	}
 	if !slices.Equal(r.prog.calls[0].env, hostProgEnv) {
