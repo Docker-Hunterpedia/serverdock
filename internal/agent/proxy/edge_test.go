@@ -199,12 +199,19 @@ func TestEdgeServesACertificateOfThisServer(t *testing.T) {
 	part.Uploaded = []string{host}
 	served := func() string {
 		t.Helper()
-		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: host, InsecureSkipVerify: true})
-		if err != nil {
-			t.Fatal(err)
+		// As tlsDo: a connection that arrives while the listener is swapped can be reset.
+		var last error
+		for i := 0; i < 30; i++ {
+			conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", s.tlsAddr, &tls.Config{ServerName: host, InsecureSkipVerify: true})
+			if err == nil {
+				defer conn.Close()
+				return conn.ConnectionState().PeerCertificates[0].SerialNumber.String()
+			}
+			last = err
+			time.Sleep(50 * time.Millisecond)
 		}
-		defer conn.Close()
-		return conn.ConnectionState().PeerCertificates[0].SerialNumber.String()
+		t.Fatal(last)
+		return ""
 	}
 	s.apply(t, Desired{TLS: part})
 	first := served()
