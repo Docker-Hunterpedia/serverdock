@@ -21,7 +21,8 @@ func TestTheActionsThatAskForARecentCode(t *testing.T) {
 	want := []string{
 		"auth.passkey_register", "auth.passkey_register_begin", "auth.passkey_remove", "auth.password_change",
 		"auth.recovery_regenerate", "auth.totp_reenrol_dismiss", "auth.totp_reenroll_begin", "auth.totp_reenroll_confirm",
-		"host.jobs_enable", "host.service_restart", "members.set_role", "panel.set_domain", "state.set_passphrase",
+		"host.jobs_enable", "host.reboot", "host.service_restart",
+		"host.updates_upgrade", "members.set_role", "panel.set_domain", "state.set_passphrase",
 	}
 	// Packages this fixture may leave out register these.
 	for _, n := range []string{"auth.totp_reenrol_dismiss", "panel.set_domain", "state.set_passphrase"} {

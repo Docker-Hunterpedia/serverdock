@@ -50,11 +50,12 @@ func TestHostActionsPolicy(t *testing.T) {
 		t.Errorf("host.update_recorded over REST: %d, want 404", r.Code)
 	}
 
-	// ADR 0052: a session whose code is not recent is not asked for another one.
+	// ADR 0052 as plan 0049 D4 changes it: installing and restarting ask for a recent code,
+	// a check does not.
 	stale := restCred{session: f.staleSession()}
 	for _, name := range []string{"host.updates_check", "host.updates_upgrade", "host.reboot"} {
 		r := f.rest("POST", actionPath(name), hostBody(name), stale)
-		if strings.Contains(r.Raw, "mfa_required") {
+		if asked := strings.Contains(r.Raw, "mfa_required"); asked != (name != "host.updates_check") {
 			t.Errorf("%s with a stale session: %d %s", name, r.Code, r.Raw)
 		}
 	}

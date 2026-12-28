@@ -60,9 +60,15 @@ var pinnedRecentCode = map[string]pinned{
 	"state.set_passphrase":        handOver,
 	"host.jobs_enable":            handOver,
 	"host.service_restart":        handOver,
+	// Restarting the server and installing updates (plan 0049 D4, amends ADR 0052).
+	"host.reboot":          destroy,
+	"host.updates_upgrade": destroy,
 }
 
-var handOver = pinned{risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, recentCode: true}
+var (
+	handOver = pinned{risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, recentCode: true}
+	destroy  = pinned{risk: RiskDestructive, scope: ScopeAdmin, sensitive: true, sessionOnly: true, recentCode: true}
+)
 
 // pinnedOf is what name is pinned to; a read's risk is Read.
 func pinnedOf(name string) (pinned, bool) {

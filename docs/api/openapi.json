@@ -81345,7 +81345,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs a signed-in session and the server's name as the confirmation.",
+        "summary": "Restart the server. Every app stops, usually for a minute or two, and this panel goes away and comes back by itself. Refused while other jobs run. A MongoDB 8 database does not start on Linux 6.19 to 7.0.13. Needs a signed-in session, a recent two-factor code and the server's name as the confirmation.",
         "tags": [
           "host"
         ],
@@ -82431,7 +82431,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Install the server's pending (Linux) updates with apt upgrade. Root refreshes the lists first and stops when the list changed since the last check. Needs a signed-in session and the server's name as the confirmation.",
+        "summary": "Install the server's pending (Linux) updates with apt upgrade. Root refreshes the lists first and stops when the list changed since the last check. Needs a signed-in session, a recent two-factor code and the server's name as the confirmation.",
         "tags": [
           "host"
         ],
