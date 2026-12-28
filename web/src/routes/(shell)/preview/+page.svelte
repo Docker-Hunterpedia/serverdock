@@ -62,9 +62,18 @@
 				{ id: 'P4', title: 'SSH protection', text: 'Keys only, failed sign-ins, and a change that undoes itself.', href: '/preview/security/ssh' },
 				{ id: 'P5', title: 'App dependencies', text: 'Unsafe packages inside your apps, off until you turn it on.', href: '/preview/security/dependencies' }
 			]
+		},
+		{
+			name: 'Many servers',
+			screens: [
+				{ id: 'M1', title: 'Update several servers', text: 'One first, then a few at a time. It stops at the first failure.', href: '/preview/fleet/updates' },
+				{ id: 'M2', title: 'Uptime checks', text: 'Know when a website stops answering.', href: '/preview/fleet/uptime' },
+				{ id: 'M3', title: 'Status pages', text: 'Private, or public on your own domain.', href: '/preview/fleet/status', links: [['The public page', '/preview-status']] },
+				{ id: 'M4', title: 'Copy to staging', text: 'A project with its data, and care for real secrets.', href: '/preview/fleet/staging' },
+				{ id: 'M5', title: 'Database health', text: 'Connections, slow queries and memory.', href: '/preview/fleet/databases' }
+			]
 		}
 	];
-	const EMPTY = ['Many servers'];
 </script>
 
 <svelte:head><title>Phase 3 preview · ServerDock</title></svelte:head>
@@ -96,15 +105,6 @@
 		</Card>
 	</div>
 {/each}
-
-<div class="duo">
-	{#each EMPTY as name (name)}
-		<section class="empty" aria-label={name}>
-			<h2>{name}</h2>
-			<p>No screens here yet.</p>
-		</section>
-	{/each}
-</div>
 
 <style>
 	.list {
@@ -144,18 +144,5 @@
 		align-items: center;
 		min-height: var(--target);
 		font-size: 0.8125rem;
-	}
-	.empty {
-		padding: 1rem 1.25rem;
-		border: 1px dashed var(--faint);
-		border-radius: 0.75rem;
-	}
-	.empty h2 {
-		margin: 0;
-		font-size: 0.9375rem;
-	}
-	.empty p {
-		margin: 0.25rem 0 0;
-		color: var(--muted);
 	}
 </style>
