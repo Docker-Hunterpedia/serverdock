@@ -4,7 +4,7 @@
 	import Field from '../../../../../lib/Field.svelte';
 	import PIcon from '../../../../../lib/preview/project/PIcon.svelte';
 	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
-	import { APPS, PROJECTS, SERVICES, gb, plural, type App } from '../../../../../lib/preview/import/data';
+	import { APPS, OUTSIDE, PROJECTS, SERVICES, gb, plural, type App } from '../../../../../lib/preview/import/data';
 	import Head from '../../../../../lib/preview/import/Head.svelte';
 	import Verdict from '../../../../../lib/preview/import/Verdict.svelte';
 	import { answerAll, answered, chosenApps, chosenGroups, move, needs, product, save, type Need } from '../../../../../lib/preview/import/move.svelte';
@@ -71,7 +71,7 @@
 <div class="cols">
 	<div class="col">
 		<Card id="pick" title="Projects and services">
-			{#each PROJECTS as p (p)}
+			{#each PROJECTS.filter((p) => appsIn(p).length) as p (p)}
 				<fieldset>
 					<legend class="sr">Project {p}</legend>
 					<label class="project">
@@ -94,13 +94,23 @@
 						{/each}
 						{#each SERVICES.filter((s) => s.project === p && s.kind === 'database' && p !== 'blog') as db (db.id)}
 							<li>
-								<label><input type="checkbox" disabled checked={db.verdict !== 'cannot' && some(p)} /> <span class="nm">{db.name}<small>{db.verdict === 'cannot' ? 'MariaDB stays where it is' : 'Goes with the apps that use it'}</small></span></label>
+								<label><input type="checkbox" disabled checked={some(p)} /> <span class="nm">{db.name}<small>{db.id === 'crm/db' ? 'MariaDB, moves as an app: no table browser' : 'Goes with the apps that use it'}</small></span></label>
 								<Verdict verdict={db.verdict} />
 							</li>
 						{/each}
 					</ul>
 				</fieldset>
 			{/each}
+			<fieldset class="out" aria-describedby="out-why">
+				<legend>monitor</legend>
+				<div class="row"><span class="nm">{OUTSIDE.id.split('/')[1]}<small id="out-why">It needs full rights on the server, so it cannot be ticked.</small></span> <Verdict verdict="outside" /></div>
+				{#if move.where === 'here'}
+					<label><input type="radio" name="outside" value="serve" bind:group={move.outside} onchange={save} /> <span>Keep it running, ServerDock serves {OUTSIDE.domain}</span></label>
+					<label><input type="radio" name="outside" value="stop" bind:group={move.outside} onchange={save} /> <span>Its domain may stop</span></label>
+				{:else}
+					<p class="small">It stays on the old server, and {OUTSIDE.domain} keeps pointing there. Turning that server off stops it.</p>
+				{/if}
+			</fieldset>
 		</Card>
 	</div>
 
@@ -126,7 +136,7 @@
 								<p class="small">Without the “strip-prefix” rule, addresses under /files may answer differently. Check it on the test link.</p>
 								<label class="chk"><input type="checkbox" bind:checked={move.stripOk} onchange={save} /> Move it without the rule</label>
 							{:else}
-								<p class="small">registry.example.com asks for a login. Its database stays in MariaDB, so test that the app can still reach it.</p>
+								<p class="small">registry.example.com asks for a login before ServerDock can fetch the image.</p>
 								{#if move.registry}<p>Login saved. <button type="button" class="link" onclick={() => { move.registry = false; save(); }}>Remove</button></p>
 								{:else}<button type="button" onclick={() => { move.registry = true; save(); }}><PIcon name="key" /> Add registry login</button>{/if}
 							{/if}
@@ -230,7 +240,8 @@
 		gap: 0.625rem;
 		min-height: var(--target);
 	}
-	label input[type='checkbox'] {
+	label input[type='checkbox'],
+	label input[type='radio'] {
 		width: 1rem;
 		height: 1rem;
 		flex: none;
@@ -253,6 +264,34 @@
 	fieldset li label {
 		flex: 1 1 9rem;
 		min-width: 0;
+	}
+	.out {
+		margin-top: 0.75rem;
+		border-bottom: 0;
+		padding-bottom: 0;
+	}
+	.out legend {
+		float: left;
+		width: 100%;
+		padding: 0;
+		font-weight: 700;
+	}
+	.out > :not(legend) {
+		clear: both;
+	}
+	.out .row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0 0.75rem;
+		min-height: var(--target);
+		padding-left: 1.625rem;
+	}
+	.out label,
+	.out p {
+		margin: 0;
+		padding-left: 1.625rem;
 	}
 	small {
 		display: block;

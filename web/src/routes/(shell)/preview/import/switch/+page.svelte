@@ -4,11 +4,11 @@
 	import RunDialog from '../../../../../lib/preview/RunDialog.svelte';
 	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
 	import PIcon from '../../../../../lib/preview/project/PIcon.svelte';
-	import type { Group } from '../../../../../lib/preview/import/data';
+	import { OUTSIDE, type Group } from '../../../../../lib/preview/import/data';
 	import Head from '../../../../../lib/preview/import/Head.svelte';
 	import Note from '../../../../../lib/preview/import/Note.svelte';
 	import Way from '../../../../../lib/preview/import/Way.svelte';
-	import { allCopied, allSwitched, appsOf, chosenApps, chosenDomains, chosenGroups, move, onDock, product, save, served, switchedCount } from '../../../../../lib/preview/import/move.svelte';
+	import { allCopied, allSwitched, appsOf, chosenApps, chosenDomains, chosenGroups, move, onDock, product, save, served, servesOutside, switchedCount } from '../../../../../lib/preview/import/move.svelte';
 
 	const here = $derived(move.where === 'here');
 	const next = $derived(chosenGroups().find((g) => !onDock(g.id)));
@@ -23,7 +23,7 @@
 	async function doSwitch(g: Group) {
 		const domains = domainsIn(g);
 		const list = domains.join(', ');
-		const many = appsOf(g.id).length > 1 || g.id === 'blog';
+		const many = appsOf(g.id).length > 1 || g.id === 'blog' || g.id === 'crm';
 		const old = many ? 'The old apps stop' : 'The old app stops';
 		const first = running(g) ? `${old}, the last data is copied` : 'The last data is copied';
 		const ok = await risk?.ask({
@@ -102,13 +102,13 @@
 	{#if note}<Note tone={note.tone} title={note.title}>{note.text}</Note>{/if}
 </div>
 
-{#if here}
+{#if here && !move.handed}
 	<div class="stack">
 		<Card id="way" title="The way of a visitor">
 			<Way moved={switchedCount()} total={chosenApps().length} />
 		</Card>
 	</div>
-{:else}
+{:else if !here}
 	<Note title="The switch is a DNS change">
 		<p>Press Switch, then move the domain from 198.51.100.7 (old server) to 203.0.113.10 (this server). Lower its TTL a day before, so the change is quick.</p>
 	</Note>
@@ -169,9 +169,27 @@
 			</li>
 		{/each}
 	</ul>
+
+	<section class="outside" aria-labelledby="outside-title">
+		<h3 id="outside-title">Stays outside</h3>
+		<div class="row">
+			<div class="what">
+				<p><b>{OUTSIDE.id}</b></p>
+				<p class="small">
+					{#if !here}It stays on the old server. Its domain keeps pointing there.
+					{:else if move.handed}{servesOutside() ? 'Runs in its old container. ServerDock serves its domain.' : 'Runs in its old container. Its domain is not served.'}
+					{:else if move.outside === 'serve'}No switch. At Finish, ServerDock serves its domain from the old container.
+					{:else}No switch. You chose that its domain may stop at Finish.{/if}
+				</p>
+			</div>
+			<div class="who">
+				<p><code>{OUTSIDE.domain}</code> <span>{#if here && move.handed}{#if servesOutside()}served by <b>ServerDock</b>{:else}<b>not served</b>{/if}{:else}served by <b>{product()}</b>{/if}</span></p>
+			</div>
+		</div>
+	</section>
 </Card>
 
-<p class="foot">Going back starts the old app with its data as it was at the switch. Anything written since is not copied back. {chosenDomains().length} domains are part of this move.</p>
+<p class="foot">Going back starts the old app with its data as it was at the switch. Anything written since is not copied back. {chosenDomains().length} domains are switched here; {OUTSIDE.domain} is not switched.</p>
 
 <style>
 	ul {
@@ -274,6 +292,32 @@
 		td .small {
 			margin: 0.25rem 0 0;
 			display: block;
+		}
+	}
+	.outside {
+		margin-top: 1rem;
+		padding-top: 0.875rem;
+		border-top: 1px solid var(--line-2);
+	}
+	.outside h3 {
+		margin: 0 0 0.375rem;
+		color: var(--faint);
+		font-size: 0.6875rem;
+		letter-spacing: 0.09em;
+		text-transform: uppercase;
+	}
+	.outside .row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 12rem;
+		align-items: center;
+		gap: 0.5rem 1.25rem;
+	}
+	.outside p {
+		margin: 0;
+	}
+	@media (max-width: 56.24rem) {
+		.outside .row {
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 	.foot {

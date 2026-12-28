@@ -16,7 +16,7 @@
 			<span class="box new">ServerDock<small>{moved} of {total} apps</small></span>
 		</span>
 	</div>
-	<figcaption>A visitor reaches {product()}’s proxy, which sends each domain to the old app or to ServerDock. {moved} of {total} apps are on ServerDock.</figcaption>
+	<figcaption>A visitor reaches {product()}’s proxy, which sends each domain to the old app or to ServerDock. {moved} of {total} apps are on ServerDock. monitor/agent stays outside and is served by {product()} until Finish.</figcaption>
 </figure>
 
 <style>

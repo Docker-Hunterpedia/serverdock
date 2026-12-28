@@ -31,6 +31,7 @@
 		['Switch, another server', '/preview/import/switch?where=other&state=copied'],
 		['Finish, not yet', '/preview/import/finish?where=here&state=half'],
 		['Finish, ports', '/preview/import/finish?where=here&state=switched'],
+		['Finish, old container unreachable', '/preview/import/finish?where=here&state=switched&old=unreachable'],
 		['Finish, done', '/preview/import/finish?where=here&state=done'],
 		['Banner on the project list', '/preview/import/banner']
 	];

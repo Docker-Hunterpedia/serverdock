@@ -38,7 +38,8 @@
 			blog: ['Posts and pictures show', 'Signing in to the editor works'],
 			'docs/site': ['It asks for the password', 'Pages open'],
 			'tools/files': ['A file under /files opens', 'Signing in works'],
-			'status/page': ['The monitors are listed', 'History shows']
+			'status/page': ['The monitors are listed', 'History shows'],
+			'crm/app': ['Signing in works', 'A customer you know is there']
 		})[a.id] ?? ['It opens and shows its data'];
 
 	const log = (a: App) => {
@@ -47,7 +48,8 @@
 		const lines = [`create  ${a.id}: made in ServerDock, schedules off`];
 		if (c.step >= 2 || (c.step >= 1 && !a.running)) lines.push(`data    ${dataOf(a) ? `${gb(dataOf(a))} copied from a copy of the volume` : 'no data to copy'}`);
 		if (a.id.startsWith('shop/') && c.step >= 2) lines.push('data    database db: dumped (6.4 GB) and restored');
-		if (c.step >= 3) lines.push('start   containers are running');
+		if (a.id === 'crm/app' && c.step >= 2) lines.push('data    database db: old one stopped, volume copied (1.1 GB), old one started again');
+		if (c.step >= 3) lines.push(a.id === 'crm/app' ? 'start   containers are running, database is mariadb:11 as before' : 'start   containers are running');
 		if (c.failed) lines.push('check   GET /files/ answered 404, expected 200');
 		else if (c.step >= 4) lines.push(a.running ? 'check   answered 200' : 'start   left stopped, as it was');
 		return lines.join('\n');
@@ -66,7 +68,7 @@
 
 <svelte:head><title>Copy and test · ServerDock</title></svelte:head>
 
-<Head step={3} title="Copy and test" sub="Copies start beside the old apps. Old apps keep serving your visitors.">
+<Head step={3} title="Copy and test" sub={move.chosen['crm/app'] ? 'Copies start beside the old apps. Old apps keep serving your visitors; crm pauses for about a minute.' : 'Copies start beside the old apps. Old apps keep serving your visitors.'}>
 	{#snippet actions()}
 		{#if !started}<button type="button" class="primary" onclick={startCopy}>Start copying</button>
 		{:else if allCopied()}<a class="primary" href="/preview/import/switch">Continue to switch</a>{/if}
@@ -107,6 +109,9 @@
 					</li>
 				{/each}
 			</ol>
+			{#if a.id === 'crm/app' && !copied(a)}
+				<p class="pause"><StatusIcon name="warn" /> <span>The old MariaDB is stopped while its volume is copied, so crm.example.com may not work for about a minute.</span></p>
+			{/if}
 			{#if c?.failed}
 				<div class="problem">
 					<p><b>The check failed: /files/ answers 404.</b> The “strip-prefix” rule did not move, so the app gets an address it does not know. The old app is not affected.</p>
@@ -234,6 +239,11 @@
 		ol {
 			grid-template-columns: repeat(2, minmax(0, 1fr));
 		}
+	}
+	.pause {
+		display: flex;
+		gap: 0.5rem;
+		margin: 0.625rem 0 0;
 	}
 	.problem {
 		margin-top: 0.875rem;

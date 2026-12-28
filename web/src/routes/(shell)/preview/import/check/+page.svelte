@@ -45,8 +45,8 @@
 
 	const ROOM = $derived(
 		move.smallServer
-			? { ram: 4, used: 3, need: 2.1, disk: 80, diskUsed: 60, diskNeed: 37 }
-			: { ram: 8, used: 3.2, need: 2.1, disk: 160, diskUsed: 74, diskNeed: 37 }
+			? { ram: 4, used: 3, need: 2.2, disk: 80, diskUsed: 60, diskNeed: 40 }
+			: { ram: 8, used: 3.2, need: 2.2, disk: 160, diskUsed: 74, diskNeed: 40 }
 	);
 	const ramFree = $derived(+(ROOM.ram - ROOM.used).toFixed(1));
 	const diskFree = $derived(ROOM.disk - ROOM.diskUsed);
@@ -144,7 +144,7 @@
 	</div>
 	<div class="chips" role="group" aria-label="Show">
 		<button type="button" aria-pressed={filter === ''} onclick={() => (filter = '')}>All {SERVICES.length}</button>
-		{#each ['auto', 'need', 'cannot'] as const as v (v)}
+		{#each ['auto', 'need', 'outside'] as const as v (v)}
 			<button type="button" aria-pressed={filter === v} onclick={() => (filter = filter === v ? '' : v)}>{VERDICT_WORD[v]} {count(SERVICES, v)}</button>
 		{/each}
 	</div>
@@ -158,7 +158,7 @@
 				<span class="pn">{g.name}</span>
 				<span class="meta">{plural(g.all.length, 'service')}{size(g.all) ? `, ${gb(+size(g.all).toFixed(1))}` : ''}</span>
 				<span class="marks">
-					{#each ['cannot', 'need', 'auto'] as const as v (v)}
+					{#each ['outside', 'need', 'auto'] as const as v (v)}
 						{#if count(g.all, v)}<VerdictMark verdict={v} count={count(g.all, v)} />{/if}
 					{/each}
 				</span>

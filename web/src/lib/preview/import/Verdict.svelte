@@ -3,12 +3,12 @@
 	import StatusIcon from '../../StatusIcon.svelte';
 	import { VERDICT_WORD, type Verdict } from './data';
 	let { verdict, count }: { verdict: Verdict; count?: number } = $props();
-	const SEVERAL: Record<Verdict, string> = { auto: 'move by themselves', need: 'need you', cannot: 'cannot move' };
+	const SEVERAL: Record<Verdict, string> = { auto: 'move by themselves', need: 'need you', outside: 'stay outside' };
 	const text = $derived(count === undefined ? VERDICT_WORD[verdict] : `${count} ${count === 1 ? VERDICT_WORD[verdict].toLowerCase() : SEVERAL[verdict]}`);
 </script>
 
 <span class="v">
-	<StatusIcon name={verdict === 'auto' ? 'ok' : verdict === 'need' ? 'warn' : 'error'} />
+	<StatusIcon name={verdict === 'auto' ? 'ok' : verdict === 'need' ? 'warn' : 'info'} />
 	{text}
 </span>
 

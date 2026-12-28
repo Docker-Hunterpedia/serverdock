@@ -1,7 +1,7 @@
 // Preview only (import, phase 3): the one example move that the pages of /preview/import share. It is kept in the
 // browser session, so a reload or a later visit finds it again. Nothing calls the API.
 import { preview } from '../flags.svelte';
-import { APPS, GROUPS, SERVICES, type App } from './data';
+import { APPS, GROUPS, OUTSIDE, SERVICES, type App } from './data';
 
 export type Copy = { step: number; failed: boolean; tried: boolean };
 
@@ -11,7 +11,11 @@ const fresh = () => ({
 	records: false,
 	unknownVersion: false,
 	smallServer: false,
-	chosen: Object.fromEntries(APPS.map((a) => [a.id, a.group !== 'crm'])) as Record<string, boolean>,
+	chosen: Object.fromEntries(APPS.map((a) => [a.id, true])) as Record<string, boolean>,
+	/** The domain of the service that stays outside: ServerDock serves it, or it may stop. */
+	outside: 'serve' as 'serve' | 'stop',
+	/** Preview: the old container does not answer ServerDock. */
+	unreachable: false,
 	order: GROUPS.map((g) => g.id),
 	env: 'production',
 	names: {} as Record<string, string>,
@@ -62,6 +66,10 @@ export const switchedCount = () => chosenApps().filter((a) => onDock(a.group)).l
 export const allSwitched = () => chosenApps().length > 0 && switchedCount() === chosenApps().length;
 export const chosenDomains = () => chosenApps().flatMap((a) => a.domains);
 export const leftDomains = () => APPS.filter((a) => !move.chosen[a.id]).flatMap((a) => a.domains);
+/** Domains the person lets stop: apps left unticked, and the outside one if they said so. */
+export const droppedDomains = () => (move.where === 'here' ? [...leftDomains(), ...(move.outside === 'stop' ? [OUTSIDE.domain] : [])] : []);
+/** ServerDock serves the outside domain from the old container. */
+export const servesOutside = () => move.where === 'here' && move.outside === 'serve' && !move.unreachable;
 export const copied = (a: App) => (move.copy[a.id]?.step ?? 0) >= 4;
 export const allCopied = () => chosenApps().every(copied);
 export const domainsOf = (ids: string[]) => SERVICES.filter((s) => ids.includes(s.id)).flatMap((s) => s.domains);
@@ -130,7 +138,7 @@ export function startOver() {
 	save();
 }
 const done = (): Copy => ({ step: 4, failed: false, tried: true });
-/** ?from= &where= &records= &version= &server= &state= on any page of the move. */
+/** ?from= &where= &records= &version= &server= &old= &state= on any page of the move. */
 export function preset(q: Pick<URLSearchParams, 'get' | 'has'>) {
 	const state = q.get('state');
 	if (state) {
@@ -160,6 +168,7 @@ export function preset(q: Pick<URLSearchParams, 'get' | 'has'>) {
 		move.unknownVersion = q.get('version') === 'unknown';
 		if (move.unknownVersion) move.records = false;
 	}
+	if (q.has('old')) move.unreachable = q.get('old') === 'unreachable';
 	if (q.has('server')) move.smallServer = q.get('server') === 'small';
 	save();
 }

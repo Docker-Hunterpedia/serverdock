@@ -4,43 +4,67 @@
 	import RiskDialog from '../../../../../lib/preview/RiskDialog.svelte';
 	import RunDialog from '../../../../../lib/preview/RunDialog.svelte';
 	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
-	import { SERVICES, gb, plural } from '../../../../../lib/preview/import/data';
+	import { OUTSIDE, SERVICES, gb, plural } from '../../../../../lib/preview/import/data';
 	import Head from '../../../../../lib/preview/import/Head.svelte';
 	import Note from '../../../../../lib/preview/import/Note.svelte';
-	import { allSwitched, chosenApps, chosenDomains, chosenGroups, leftDomains, move, product, save, switchedCount } from '../../../../../lib/preview/import/move.svelte';
+	import { allSwitched, chosenApps, chosenDomains, chosenGroups, droppedDomains, move, product, save, servesOutside, switchedCount } from '../../../../../lib/preview/import/move.svelte';
 
 	const here = $derived(move.where === 'here');
 	const domains = $derived(chosenDomains());
-	const left = $derived(leftDomains());
+	const left = $derived(droppedDomains());
+	const outside = $derived(servesOutside());
+	/** Asked to keep it, but the old container does not answer. */
+	const cutOff = $derived(here && move.outside === 'serve' && move.unreachable);
+	const checkedDomains = $derived(outside ? [...domains, OUTSIDE.domain] : domains);
 	const moved = $derived(chosenApps());
-	const databases = $derived(SERVICES.filter((s) => s.kind === 'database' && s.verdict !== 'cannot' && moved.some((a) => a.services.includes(s.id) || (a.group === 'shop' && s.project === 'shop'))).length);
+	const databases = $derived(SERVICES.filter((s) => s.kind === 'database' && moved.some((a) => a.services.includes(s.id) || (a.group === s.project && s.project !== 'blog'))).length);
 	const data = $derived(+chosenGroups().reduce((n, g) => n + g.gb, 0).toFixed(1));
-	const stayed = $derived(SERVICES.map((s) => s.project).includes('crm') && !move.chosen['crm/app']);
-
 	let accept = $state(false);
+	let acceptCut = $state(false);
 	let message = $state('');
+	let cutMessage = $state('');
+	let looking = $state(false);
+	let looked = $state('');
+	function lookAgain() {
+		if (looking) return;
+		looking = true;
+		looked = '';
+		setTimeout(() => {
+			looking = false;
+			move.unreachable = false;
+			acceptCut = false;
+			cutMessage = '';
+			looked = `ServerDock reaches the old container now. ${OUTSIDE.domain} stays up.`;
+			save();
+		}, 900);
+	}
 	let failedOnce = $state(false);
 	let risk: RiskDialog | undefined = $state();
 	let runner: RunDialog | undefined = $state();
 
 	async function handOver() {
+		message = cutMessage = '';
+		if (cutOff && !acceptCut) {
+			cutMessage = `Tick the box first, or check again: ${OUTSIDE.domain} will stop answering.`;
+			return void document.getElementById('accept-cut')?.focus();
+		}
 		if (left.length && !accept) {
 			message = `Tick the box first: ${left.join(', ')} will stop answering.`;
 			return void document.getElementById('accept')?.focus();
 		}
-		message = '';
+		const stopping = [...left, ...(cutOff ? [OUTSIDE.domain] : [])];
 		const ok = await risk?.ask({
 			title: 'Hand over ports 80 and 443 of this server?',
-			happens: `ServerDock takes over the certificates, stops ${product()} and its proxy, takes ports 80 and 443 and checks every domain. Visitors are interrupted for a few seconds.`,
-			keeps: `If a domain does not answer, ${product()} gets the ports back by itself.${left.length ? ` ${left.join(', ')} will stop answering, because its app did not move.` : ''}`,
+			happens: `ServerDock takes over the certificates, stops ${product()} and its proxy, takes ports 80 and 443 and checks every domain.${outside ? ` ${OUTSIDE.domain} is sent to the old container, which keeps running.` : ''} Visitors are interrupted for a few seconds.`,
+			keeps: `If a domain does not answer, ${product()} gets the ports back by itself.${stopping.length ? ` ${stopping.join(', ')} will stop answering.` : ''}`,
 			confirm: 'Hand over ports 80 and 443'
 		});
 		if (!ok) return;
 		failedOnce = false;
 		runner?.run({
 			title: 'Handing over ports 80 and 443',
-			steps: ['Take over the certificates', `Stop ${product()} and its proxy`, 'ServerDock takes ports 80 and 443', `Check ${plural(domains.length, 'domain')}`, `Keep ${product()} stopped`],
-			done: `ServerDock has ports 80 and 443. All ${domains.length} domains answered.`,
+			steps: ['Take over the certificates', `Stop ${product()} and its proxy`, 'ServerDock takes ports 80 and 443', `Check ${plural(checkedDomains.length, 'domain')}`, `Keep ${product()} stopped`],
+			done: `ServerDock has ports 80 and 443. All ${checkedDomains.length} domains answered.`,
 			failed: `${domains.at(-1)} did not answer. ServerDock gave ports 80 and 443 back and started ${product()} and its proxy again.`,
 			onDone: () => {
 				move.handed = true;
@@ -50,6 +74,7 @@
 		});
 	}
 
+	let rebuild = $state(false);
 	let removeText = $state('');
 	const PHRASE = $derived(`remove ${product()}`);
 	let removed = $state(false);
@@ -58,7 +83,7 @@
 		const ok = await risk?.ask({
 			title: `Remove ${product()} from this server now?`,
 			happens: `${product()}, its proxy, its own database and its settings are deleted. This cannot be undone, and you can no longer go back to it.`,
-			keeps: `Apps that did not move, such as crm, keep running. The old data of moved apps stays until you delete it in Docker, Volumes.`,
+			keeps: `${OUTSIDE.id} keeps running, and Docker’s Swarm mode stays on because it still uses it. The old data of moved apps stays until you delete it in Docker, Volumes.`,
 			confirm: `Remove ${product()}`,
 			danger: true
 		});
@@ -90,19 +115,30 @@
 			</Note>
 		{/if}
 	</div>
+	{#if cutOff}
+		<div class="left first">
+			<p><StatusIcon name="error" /> <b>The old container cannot be reached</b></p>
+			<p>ServerDock cannot reach monitor/agent, so {OUTSIDE.domain} would stop answering. Nothing has been changed yet. Check that monitor/agent is running, then check again.</p>
+			<button type="button" onclick={lookAgain}>{looking ? 'Checking…' : 'Check again'}</button>
+			<label class="chk"><input id="accept-cut" type="checkbox" bind:checked={acceptCut} aria-describedby="cut-msg" /> Continue anyway: I accept that {OUTSIDE.domain} stops answering</label>
+			<p id="cut-msg" class="error" role="status">{acceptCut ? '' : cutMessage}</p>
+		</div>
+	{/if}
+	<p class="looked" role="status">{#if looked}<StatusIcon name="ok" /> {looked}{/if}</p>
 	<Card id="hand" title="What happens">
 		<ol>
 			<li>ServerDock takes over the certificates {product()} has, so there is no gap.</li>
 			<li>{product()} and its proxy stop. They are not deleted.</li>
 			<li>ServerDock takes ports 80 and 443.</li>
-			<li>Every domain is checked: {domains.join(', ')}.</li>
+			{#if outside}<li>{OUTSIDE.domain} is sent to the old container, which keeps running.</li>{/if}
+			<li>Every domain is checked: {checkedDomains.join(', ')}.</li>
 		</ol>
 		<p>Visitors are interrupted for a few seconds. If a domain does not answer, it all goes back by itself.</p>
 	</Card>
 	{#if left.length}
 		<div class="left">
 			<p><StatusIcon name="warn" /> <b>{left.join(', ')} will stop answering</b></p>
-			<p>Its app did not move, and {product()}’s proxy will no longer serve it. The app itself keeps running.</p>
+			<p>You chose this. {product()}’s proxy will no longer serve it, and ServerDock does not. What runs behind it keeps running.</p>
 			<label class="chk"><input id="accept" type="checkbox" bind:checked={accept} aria-describedby="accept-msg" /> I accept that {left.join(', ')} stops answering</label>
 			<p id="accept-msg" class="error" role="status">{accept ? '' : message}</p>
 		</div>
@@ -113,7 +149,8 @@
 			<Card id="result" title="Domains on ServerDock">
 				<ul class="result" role="list">
 					{#each domains as d (d)}<li><code>{d}</code><span><StatusIcon name="ok" /> Answers</span></li>{/each}
-					{#each left as d (d)}<li><code>{d}</code><span><StatusIcon name="warn" /> Not served, its app did not move</span></li>{/each}
+					{#if outside}<li><code>{OUTSIDE.domain}</code><span><StatusIcon name="ok" /> Answers, from the old container</span></li>{/if}
+					{#each [...left, ...(cutOff ? [OUTSIDE.domain] : [])] as d (d)}<li><code>{d}</code><span><StatusIcon name="warn" /> Not served</span></li>{/each}
 				</ul>
 			</Card>
 		</div>
@@ -127,7 +164,6 @@
 				<div><dt>Domains</dt><dd>{domains.length}</dd></div>
 				<div><dt>Data</dt><dd>{gb(data)}</dd></div>
 			</dl>
-			{#if stayed}<p class="note">crm stayed: MariaDB cannot move yet.</p>{/if}
 		</Card>
 		<Card id="again" title="Set up again">
 			<ul class="todo">
@@ -139,13 +175,27 @@
 		</Card>
 	</div>
 
+	<div class="stack after">
+		<Card id="outside" title="Runs outside ServerDock">
+			<p><b>{OUTSIDE.id}</b> <code>{OUTSIDE.domain}</code></p>
+			<p>
+				{#if !here}Runs on the old server. No deploys and no backups here.
+				{:else if outside}Served by ServerDock. No deploys and no backups here.
+				{:else}Still running, but its domain is not served. No deploys and no backups here.{/if}
+			</p>
+			<button type="button" class="link" onclick={() => (rebuild = true)}>Rebuild it in ServerDock</button>
+			<p class="note" role="status">{rebuild ? 'Preview: this opens a new app with its image and variables. It gets no full rights on the server.' : ''}</p>
+		</Card>
+	</div>
+
 	{#if here}
 		<div class="stack after">
 			<Card id="old" title={removed ? `${product()} is removed` : `${product()} is stopped, not deleted`}>
 				{#if removed}
-					<p>Its containers, database and settings are gone. Apps that did not move keep running.</p>
+					<p>Its containers, database and settings are gone. {OUTSIDE.id} keeps running, and Docker’s Swarm mode stays on because it still uses it.</p>
 				{:else}
 					<p>It still uses about 1.4 GB of disk for its images, database and settings. The old data of moved apps uses another {gb(data)}.</p>
+					<p>If you remove it, Docker’s Swarm mode stays on because {OUTSIDE.id} still uses it.</p>
 					<div class="remove">
 						<p><b>Remove {product()} later</b></p>
 						<p class="note">The button opens in 7 days, after you have seen that all is well. To remove it now, type {PHRASE}.</p>
@@ -158,7 +208,7 @@
 	{:else}
 		<div class="stack after">
 			<Card id="old" title="The old server is not changed">
-				<p>Its apps are stopped, not deleted. Keep it for a while, then turn it off yourself when all is well.</p>
+				<p>The moved apps are stopped, not deleted. Keep this server on: {OUTSIDE.id} and {OUTSIDE.domain} still run there.</p>
 			</Card>
 		</div>
 	{/if}
@@ -180,6 +230,19 @@
 		padding: 0.875rem 1.25rem;
 		border: 1px solid var(--amber);
 		border-radius: 0.75rem;
+	}
+	.left.first {
+		margin: 0 0 1.125rem;
+		border-color: var(--red);
+	}
+	.looked {
+		display: flex;
+		gap: 0.5rem;
+		margin: 0;
+		font-weight: 600;
+	}
+	.looked:not(:empty) {
+		margin: 0 0 1.125rem;
 	}
 	.left p {
 		margin: 0 0 0.375rem;

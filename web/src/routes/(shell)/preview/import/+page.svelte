@@ -123,7 +123,7 @@
 			</form>
 			<div role="status">
 				{#if result === 'ok'}
-					<Note tone="ok" title="Connected: {product()} {version()}">6 projects found. Nothing was changed.</Note>
+					<Note tone="ok" title="Connected: {product()} {version()}">7 projects found. Nothing was changed.</Note>
 				{:else if result === 'unreachable'}
 					<Note tone="error" title="No answer from that address">Check the address and that this server can reach it. Nothing was changed.</Note>
 				{:else if result === 'refused'}

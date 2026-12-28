@@ -1,7 +1,7 @@
 // Preview only (import, phase 3): what was "found" on the example server. Nothing calls the API.
 
-export type Verdict = 'auto' | 'need' | 'cannot';
-export const VERDICT_WORD: Record<Verdict, string> = { auto: 'Moves by itself', need: 'Needs you', cannot: 'Cannot move' };
+export type Verdict = 'auto' | 'need' | 'outside';
+export const VERDICT_WORD: Record<Verdict, string> = { auto: 'Moves by itself', need: 'Needs you', outside: 'Stays outside' };
 
 export type Service = {
 	id: string;
@@ -91,13 +91,14 @@ export const SERVICES: Service[] = [
 	},
 	{
 		id: 'crm/app', project: 'crm', name: 'app', kind: 'image', running: true, verdict: 'need',
-		reason: 'Its image is private and needs a registry login. Its database cannot move, so leave crm where it is for now.',
+		reason: 'Its image is private and needs a registry login.',
 		image: 'registry.example.com/crm/app:4.1', domains: ['crm.example.com'], volumes: [{ name: 'crm-files', gb: 0.5 }], ports: '8000, inside only', job: 'None', networks: PROXY
 	},
 	{
-		id: 'crm/db', project: 'crm', name: 'db', kind: 'database', running: true, verdict: 'cannot',
-		reason: 'ServerDock has no managed MariaDB yet. It stays where it is and is not touched.',
-		image: 'mariadb:11', domains: [], volumes: [{ name: 'crm-db', gb: 1.1 }], ports: '3306, inside only', job: 'None', backup: 'Every night, on this server', networks: PROXY
+		id: 'crm/db', project: 'crm', name: 'db', kind: 'database', running: true, verdict: 'auto',
+		reason: 'Moves as an app: no table browser. Its volume can be backed up.',
+		image: 'mariadb:11', domains: [], volumes: [{ name: 'crm-db', gb: 1.1 }], ports: '3306, inside only', job: 'None', backup: 'Every night, on this server', networks: PROXY,
+		extra: [{ word: 'Set up again', text: 'The nightly database backup. ServerDock backs up its volume instead.' }]
 	},
 	{
 		id: 'status/page', project: 'status', name: 'page', kind: 'image', running: true, verdict: 'auto',
@@ -108,10 +109,18 @@ export const SERVICES: Service[] = [
 		id: 'status/checker', project: 'status', name: 'checker', kind: 'worker', running: false, verdict: 'auto',
 		reason: 'It is stopped, and it stays stopped after the move.',
 		image: 'ghcr.io/example/checker:0.9', domains: [], volumes: [], ports: 'None', job: 'None', networks: PROXY
+	},
+	{
+		id: 'monitor/agent', project: 'monitor', name: 'agent', kind: 'worker', running: true, verdict: 'outside',
+		reason: 'It needs full rights on the server, which ServerDock does not give to apps.',
+		image: 'ghcr.io/example/agent:2.1', domains: ['monitor.example.com'], volumes: [], ports: '9100, inside only', job: 'None', networks: PROXY
 	}
 ];
 
-export const PROJECTS = ['shop', 'blog', 'docs', 'tools', 'crm', 'status'];
+export const PROJECTS = ['shop', 'blog', 'docs', 'tools', 'crm', 'status', 'monitor'];
+
+/** The service that cannot move: it keeps running where it is. */
+export const OUTSIDE = { id: 'monitor/agent', domain: 'monitor.example.com' };
 
 /** What is switched: an app, or a whole Compose stack. */
 export type App = { id: string; label: string; group: string; services: string[]; domains: string[]; running: boolean };
@@ -130,6 +139,7 @@ export const APPS: App[] = [
 	app('status/page', 'status'),
 	app('status/checker', 'checker'),
 	app('crm/app', 'crm')
+	// monitor/agent is not here: it is never copied or switched.
 ];
 
 /** Apps of one group share data, so they are switched at the same moment. */
@@ -142,8 +152,9 @@ export const GROUPS: Group[] = [
 	{ id: 'old-admin', name: 'tools/old-admin', gb: 0, stop: 'none, it is stopped' },
 	{ id: 'status', name: 'status/page', gb: 0.3, stop: 'under a minute' },
 	{ id: 'checker', name: 'status/checker', gb: 0, stop: 'none, it is stopped' },
-	{ id: 'crm', name: 'crm/app', gb: 1.6, stop: 'about 1 minute' }
+	{ id: 'crm', name: 'crm', gb: 1.6, stop: 'about 1 minute', with: 'The app and its database db move together.' }
 ];
 
-export const gb = (n: number) => `${Number.isInteger(n) ? n : n.toFixed(1)} GB`;
+// One decimal at most, so a sum such as 18.000000000000004 reads as 18.
+export const gb = (n: number) => `${Math.round(n * 10) / 10} GB`;
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

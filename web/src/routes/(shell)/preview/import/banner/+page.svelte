@@ -23,7 +23,7 @@
 		<li>
 			<b>{p}</b>
 			<span>{plural(SERVICES.filter((s) => s.project === p).length, 'service')}</span>
-			<span>{onDock(p) ? 'Runs on ServerDock' : `Still in ${product()}`}</span>
+			<span>{p === 'monitor' ? 'Stays outside ServerDock' : onDock(p) ? 'Runs on ServerDock' : `Still in ${product()}`}</span>
 		</li>
 	{/each}
 </ul>
