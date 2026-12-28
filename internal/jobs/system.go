@@ -44,6 +44,13 @@ const (
 	// HostUpdateTimeoutS is the recorded budget of the longest kind (an upgrade, 130 minutes).
 	HostUpdateTimeoutS = 130 * 60
 
+	// Plan 0049: one job of the root helper. One row of this kind, of host_update and of
+	// update together is queued or running at a time.
+	KindHostJob    = "host_job"
+	HostJobLockKey = "install:host_job"
+	// HostJobTimeoutS is the helper's own limit (2 hours) and a margin.
+	HostJobTimeoutS = 130 * 60
+
 	// Plan 0031 D6: the check, five minutes after an enrolled server's session ended, that
 	// it is still disconnected. At most one row is queued per server.
 	KindServerOffline    = "server_offline_check"
@@ -68,7 +75,7 @@ const AutoUpdateTimeoutS = 5*BackupJobTimeoutS + 3600
 // IsSystemKind reports whether kind is a system job kind.
 func IsSystemKind(kind string) bool {
 	switch kind {
-	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindServerOffline, KindNetdataRefresh:
+	case KindDomainsPause, KindDomainsResume, KindHousekeeping, KindUpdate, KindAutoUpdate, KindRestartCheck, KindHostUpdate, KindHostJob, KindServerOffline, KindNetdataRefresh:
 		return true
 	}
 	return false
@@ -87,6 +94,8 @@ func systemLockKey(kind string) string {
 		return RestartCheckLockKey
 	case KindHostUpdate:
 		return HostUpdateLockKey
+	case KindHostJob:
+		return HostJobLockKey
 	case KindServerOffline:
 		return ServerOfflineLockKey
 	case KindNetdataRefresh:
@@ -109,6 +118,8 @@ func systemTimeout(kind string) int {
 		return 150
 	case KindHostUpdate:
 		return HostUpdateTimeoutS
+	case KindHostJob:
+		return HostJobTimeoutS
 	case KindServerOffline:
 		return 60
 	case KindNetdataRefresh:
@@ -244,7 +255,8 @@ func EnqueueSystemTx(ctx context.Context, tx *sql.Tx, kind string, runAfter, now
 
 // EnqueueUpdate queues the self-update job with its payload (the target version). At
 // most one update is queued; a second request while one is queued returns the
-// queued id and false.
+// queued id and false. While a server job or a server update is queued or running it
+// returns a *HostBusyError.
 func (s *Scheduler) EnqueueUpdate(ctx context.Context, payload json.RawMessage) (int64, bool, error) {
 	if len(payload) > 1024 || !json.Valid(payload) {
 		return 0, false, invalid("the update payload is not valid")
@@ -253,6 +265,9 @@ func (s *Scheduler) EnqueueUpdate(ctx context.Context, payload json.RawMessage) 
 	var id int64
 	var ins bool
 	err := s.cfg.Store.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		if e := hostOpTx(ctx, tx, KindHostJob, KindHostUpdate); e != nil {
+			return e
+		}
 		var e error
 		id, ins, e = enqueueSystemTx(ctx, tx, KindUpdate, now, now, string(payload))
 		return e

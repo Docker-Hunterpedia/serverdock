@@ -36,6 +36,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/explorer"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -196,6 +197,7 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 	shield.Register(reg, shield.Deps{Checks: shield.NewHostChecks(shield.HostChecksDeps{FS: checks.OSFS{Root: os.TempDir()}, Now: now}),
 		Access: shield.NewAccess(context.Background(), shield.AccessDeps{Store: st, Now: now}), Surge: &shield.Surge{}, Now: now})
 	hostupdate.Register(reg, &hostupdate.Deps{FS: checks.OSFS{Root: os.TempDir()}, GID: 1, Hostname: "testhost"})
+	hostjob.Register(reg, &hostjob.Deps{FS: checks.OSFS{Root: os.TempDir()}, GID: 1})
 	box, err := secretbox.New(bytes.Repeat([]byte{7}, 32))
 	if err != nil {
 		panic(err)
@@ -414,6 +416,10 @@ func validInput(name string) string {
 		return `{"containers":["` + strings.Repeat("0", 64) + `"],"digest":"` + strings.Repeat("0", 64) + `","project":"p"}`
 	case "jobs.run_adopt":
 		return `{"job":1,"project":"p"}`
+	case "host.service_restart":
+		return `{"unit":"serverdock.service"}`
+	case "host.job_recorded":
+		return `{"job":"unit.restart","unit":"serverdock.service","state":"succeeded","request_id":"0123456789abcdef0123456789abcdef"}`
 	case "host.updates_upgrade":
 		return `{"list_sha256":"` + strings.Repeat("ab", 32) + `"}`
 	case "attention.dismiss":

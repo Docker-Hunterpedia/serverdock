@@ -47,6 +47,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/guardops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hub"
@@ -785,6 +786,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var maint *maintenance                // set below, before the scheduler runs
 	var restartWatch *deploy.RestartWatch // set below, before the scheduler runs (plan 0023)
 	var hostUpd *hostupdate.Deps          // set below, before the scheduler runs (plan 0030)
+	var hostJobs *hostjob.Deps            // set below, before the scheduler runs (plan 0049)
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
@@ -823,6 +825,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return restartWatch.RunJob(ctx, j)
 		case jobs.KindHostUpdate:
 			return hostUpd.RunJob(ctx, j)
+		case jobs.KindHostJob:
+			return hostJobs.RunJob(ctx, j)
 		case jobs.KindServerOffline:
 			return serverSync.Load().RunOfflineCheck(ctx, j)
 		}
@@ -1229,6 +1233,16 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	hostUpd.CleanLeftovers()
 	if n := hostUpd.SettleInterrupted(ctx, jobStore, sched.BootID()); n > 0 {
 		log.Warn("server updates interrupted by the last stop were settled", "jobs", n)
+	}
+	// The server buttons (plan 0049): the actions and the job's dependencies. A restart of
+	// ServerDock ends here: its job is queued again and follows what root records.
+	hostJobs = &hostjob.Deps{FS: checks.OSFS{}, GID: uint32(os.Getegid()), Queue: sched, Jobs: jobStore, Paused: sched.Paused,
+		SelfUpdating: maint.selfUpdating, BootID: sched.BootID, Alive: hostupdate.RunnerAlive(checks.HostJobAlivePath),
+		EnableUpdates: hostUpd.EnableServerButtons, Act: inv, Log: log}
+	hostUpd.EnableOutcome = hostJobs.EnableOutcome
+	hostjob.Register(reg, hostJobs)
+	if n := hostJobs.SettleInterrupted(ctx, jobStore, sched.BootID()); n > 0 {
+		log.Warn("server jobs interrupted by the last stop were looked after", "jobs", n)
 	}
 	// A trial closes writes until it has passed (plan 0010 D7): the API stays readable,
 	// but no action, webhook or MCP call changes anything that a rollback would throw

@@ -75,3 +75,16 @@ func TestADeployQueuedAfterAnother(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A server job is settled from root's record, not by the boot pass (plan 0049 D3).
+func TestBootLeavesAServerJobRunning(t *testing.T) {
+	g := newRRig(t)
+	_, id := g.deploy(g.svc)
+	mustExec(t, g.st, `UPDATE jobs SET kind = ?, state = 'running', boot_id = 'old' WHERE id = ?`, jobs.KindHostJob, id)
+	if _, err := ResolveInterrupted(context.Background(), g.st, "new", time.Now(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.jobState(id); got != jobs.StateRunning {
+		t.Fatal(got)
+	}
+}

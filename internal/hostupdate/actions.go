@@ -175,7 +175,7 @@ func (d *Deps) enqueue(ctx context.Context, c actions.Call, kind, listSHA string
 	}
 	h, err := d.Status()
 	if err != nil {
-		return EnqueueOut{}, actions.Conflict("The status file of server updates is not what root writes, so its answers cannot be trusted. Run `sudo serverdock upgrade` on the server.")
+		return EnqueueOut{}, actions.Conflict("%s", textBadStatus)
 	}
 	if kind == checks.UpdateUpgrade && (h.LastCheck == nil || h.LastCheck.ListSHA256 != listSHA) {
 		return EnqueueOut{}, actions.Conflict("The list of updates changed since you looked at it. Check again, review the list and install again.")
@@ -183,7 +183,7 @@ func (d *Deps) enqueue(ctx context.Context, c actions.Call, kind, listSHA string
 	raw, _ := json.Marshal(Payload{Kind: kind, SeqBefore: h.Seq, BootID: d.CurrentBootID(), RequestedBy: c.Actor.ID()})
 	id, inserted, err := d.Queue.EnqueueHostUpdate(ctx, raw)
 	if err != nil {
-		return EnqueueOut{}, err
+		return EnqueueOut{}, busyError(err)
 	}
 	if !inserted {
 		return EnqueueOut{}, actions.Conflict("%s", TextAlreadyActive)

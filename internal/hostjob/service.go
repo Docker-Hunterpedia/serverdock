@@ -1,0 +1,659 @@
+package hostjob
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+)
+
+// The service's side (D3): an action queues one host_job; the job asks the helper, follows
+// it, and settles by the request id. A file is read when an action is called or while a job
+// follows; nothing runs otherwise.
+
+// Action names.
+const (
+	ActionStatus   = "host.jobs_status"
+	ActionRestart  = "host.service_restart"
+	ActionEnable   = "host.jobs_enable"
+	ActionRecorded = "host.job_recorded"
+
+	bootIDPath = "/proc/sys/kernel/random/boot_id"
+
+	// EnableCommand is the command the page shows where the panel cannot turn the buttons on.
+	EnableCommand = "sudo serverdock host-jobs enable"
+
+	pollEvery     = 2 * time.Second
+	followFor     = 2*time.Hour + 5*time.Minute
+	recordTimeout = 30 * time.Second
+)
+
+// The fixed texts.
+const (
+	TextNotOn       = "Server buttons are not on for this server."
+	TextNotReached  = "The server's helper could not be reached, so nothing was asked of it. See `systemctl status serverdock-host-job.socket` on the server."
+	TextUnknown     = "The outcome is not known: the server did not record how the job ended. See `journalctl -u 'serverdock-host-job@*'` on the server."
+	TextInterrupted = "Interrupted: the server stopped during the job."
+	TextActive      = "Another job on the server is running."
+	TextUpdate      = "A server update is running."
+	TextSelfUpdate  = "ServerDock is updating itself."
+	TextPaused      = "ServerDock is paused (an update or a restore is under way)."
+	TextDeadman     = "A ShieldDock change is waiting for confirmation."
+	TextAdopting    = "An app is being adopted. Try again when that has finished."
+	TextOtherJobs   = "Another job is running. A restart would cut it short."
+	TextAlreadyOn   = "Server buttons are already on."
+	TextConsoleOff  = "Server buttons were turned off at the console. Only the console turns them on: " + EnableCommand
+	TextNeedUpdates = "Server updates from the panel are not on, so the panel cannot do this. Run this on the server: " + EnableCommand
+	TextUnsupported = "Server buttons are available on Debian and Ubuntu installs only."
+	textForeign     = "A unit file that ServerDock did not write is in the way, so nothing was turned on. See /etc/systemd/system/serverdock-host-*."
+	textSetupUpdate = "ServerDock's update was still on trial, so the buttons were not turned on. Try again."
+	textSetupError  = "The server could not turn the buttons on. See `journalctl -u serverdock-host-update-check`."
+	textSetupNone   = "The server did not turn the buttons on."
+)
+
+// reasonText is the fixed text of a refusal or a failure.
+func reasonText(reason string) string {
+	switch reason {
+	case ReasonBusy:
+		return "The server is busy: an install, an upgrade, a server update or another job is running."
+	case ReasonNoRecord:
+		return "The server could not write its record of the job, so it did nothing. Is the disk full?"
+	case ReasonCommand:
+		return "The command failed on the server. See `journalctl -u 'serverdock-host-job@*'`."
+	case ReasonStopped:
+		return "The job was stopped before it finished."
+	case ReasonUnsupported:
+		return "This server cannot do that from the panel."
+	}
+	return "The server refused the request. ServerDock and its helper may be of different versions: run `sudo serverdock upgrade`."
+}
+
+// failure is a fixed text a job ends with.
+type failure struct{ text string }
+
+func (f failure) Error() string { return f.text }
+
+// JobInfo is what the refusals and the status ask the jobs store.
+type JobInfo interface {
+	HostJobActive(ctx context.Context) (bool, error)
+	HostUpdateActive(ctx context.Context) (bool, error)
+	AdoptionUnderWay(ctx context.Context) (bool, error)
+	OtherRunning(ctx context.Context, bootID string, except int64) ([]jobs.RunningJob, error)
+	LatestHostJob(ctx context.Context) (jobs.HostJobRow, bool, error)
+}
+
+// Queue queues a host_job.
+type Queue interface {
+	EnqueueHostJob(ctx context.Context, payload json.RawMessage) (int64, error)
+}
+
+// ActionRunner is the SystemInvoker's Invoke.
+type ActionRunner interface {
+	Invoke(ctx context.Context, name string, raw json.RawMessage, opts actions.Options) (actions.Result, error)
+}
+
+// Deps are what the actions, the job and the settle pass need.
+type Deps struct {
+	FS checks.FS
+	// Dir is the record's directory and Socket the job socket (the defaults are the
+	// production paths).
+	Dir    string
+	Socket string
+	// UID and GID are the owner the record must have (root and the service's group).
+	UID, GID uint32
+	Queue    Queue
+	Jobs     JobInfo
+	Paused   func() bool
+	// SelfUpdating says ServerDock is updating itself.
+	SelfUpdating func(ctx context.Context) bool
+	// BootID is the scheduler's boot id, for the "other jobs running" question.
+	BootID func() string
+	// Alive says a helper holds its lock. Nil: assumed alive.
+	Alive func() bool
+	// EnableUpdates queues the check that turns the buttons on (hostupdate).
+	EnableUpdates func(ctx context.Context, requestedBy string) (int64, error)
+	Act           ActionRunner
+	Log           *slog.Logger
+	Now           func() time.Time
+	// Sleep waits d or until ctx ends (nil: a timer that exists only while a job follows).
+	Sleep func(ctx context.Context, d time.Duration) error
+}
+
+func (d *Deps) now() time.Time {
+	if d.Now != nil {
+		return d.Now()
+	}
+	return time.Now()
+}
+
+func (d *Deps) log() *slog.Logger {
+	if d.Log != nil {
+		return d.Log
+	}
+	return slog.New(slog.DiscardHandler)
+}
+
+func (d *Deps) dir() string {
+	if d.Dir != "" {
+		return d.Dir
+	}
+	return checks.HostJobsDir
+}
+
+func (d *Deps) socket() string {
+	if d.Socket != "" {
+		return d.Socket
+	}
+	return checks.HostJobSocket
+}
+
+func (d *Deps) sleep(ctx context.Context, dur time.Duration) error {
+	if d.Sleep != nil {
+		return d.Sleep(ctx, dur)
+	}
+	t := time.NewTimer(dur)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+}
+
+// currentBootID is this boot's id, "" when it cannot be read.
+func (d *Deps) currentBootID() string {
+	b, err := d.FS.ReadFile(bootIDPath, 64)
+	if err != nil {
+		return ""
+	}
+	id := string(b)
+	for len(id) > 0 && (id[len(id)-1] == '\n' || id[len(id)-1] == ' ') {
+		id = id[:len(id)-1]
+	}
+	return id
+}
+
+// lookup reads the record and applies the table of D3 to the job with this id.
+func (d *Deps) lookup(id string) (string, Entry) {
+	read := func() *Record {
+		r, err := ReadRecord(d.FS, d.dir(), d.UID, d.GID)
+		if err != nil {
+			return nil
+		}
+		return r
+	}
+	boot := d.currentBootID()
+	state, e := Decide(read(), id, boot, true)
+	if state == StateRunning && d.Alive != nil && !d.Alive() {
+		// Asked after the record was read: the helper may just have ended. Look once more.
+		return Decide(read(), id, boot, false)
+	}
+	return state, e
+}
+
+// EnableOutcome is what root recorded about turning the buttons on since the time given.
+func (d *Deps) EnableOutcome(since time.Time) (on bool, text string, found bool) {
+	s, err := ReadSetup(d.FS, d.dir(), d.UID, d.GID)
+	if err != nil || s.At.Before(since.Add(-time.Second)) {
+		return false, "", false
+	}
+	if s.State == SetupOn {
+		return true, "", true
+	}
+	return false, setupText(s.Reason), true
+}
+
+func setupText(reason string) string {
+	switch reason {
+	case SetupConsoleOff:
+		return TextConsoleOff
+	case SetupForeign:
+		return textForeign
+	case SetupSelfUpdate:
+		return textSetupUpdate
+	}
+	return textSetupError
+}
+
+// Payload is the job's payload: the request, who asked, and whether the job only follows.
+type Payload struct {
+	Job         string            `json:"job"`
+	Values      map[string]string `json:"values,omitempty"`
+	RequestID   string            `json:"request_id"`
+	RequestedBy string            `json:"requested_by"`
+	// Follow: ServerDock restarted during the job. Ask for nothing; follow the record.
+	Follow bool `json:"follow,omitempty"`
+}
+
+func decodePayload(b []byte) (Payload, error) {
+	var p Payload
+	bad := errors.New("the server job has no valid request")
+	if len(b) > 1024 || json.Unmarshal(b, &p) != nil || !ValidID(p.RequestID) {
+		return Payload{}, bad
+	}
+	if _, _, err := CheckJob(Request{Job: p.Job, Values: Values(p.Values)}); err != nil {
+		return Payload{}, bad
+	}
+	return p, nil
+}
+
+// Refuse returns the fixed text of the first reason a job cannot go ahead now, or "". jobID
+// is the host_job asking at its own start (0 at the action).
+func (d *Deps) Refuse(ctx context.Context, job string, jobID int64) string {
+	switch checks.HostJobsAvailability(d.FS) {
+	case checks.HostJobsOn:
+	case checks.HostJobsOff:
+		return TextConsoleOff
+	default:
+		return TextNotOn
+	}
+	if text := d.busy(ctx, jobID); text != "" {
+		return text
+	}
+	// Restarting ServerDock cuts off what runs, as restarting the server does.
+	if job == JobUnitRestart {
+		if d.Jobs == nil || d.BootID == nil {
+			return TextOtherJobs
+		}
+		if adopting, err := d.Jobs.AdoptionUnderWay(ctx); err != nil || adopting {
+			return TextAdopting
+		}
+		if others, err := d.Jobs.OtherRunning(ctx, d.BootID(), jobID); err != nil || len(others) > 0 {
+			return TextOtherJobs
+		}
+	}
+	return ""
+}
+
+// busy is what stops every job: a self-update, a pause, an armed deadman, another job on the
+// server or a server update.
+func (d *Deps) busy(ctx context.Context, jobID int64) string {
+	switch {
+	case d.SelfUpdating != nil && d.SelfUpdating(ctx):
+		return TextSelfUpdate
+	case d.Paused != nil && d.Paused():
+		return TextPaused
+	case checks.HostChangeArmed(d.FS):
+		return TextDeadman
+	}
+	if jobID == 0 && d.Jobs != nil {
+		if on, err := d.Jobs.HostJobActive(ctx); err != nil || on {
+			return TextActive
+		}
+		if on, err := d.Jobs.HostUpdateActive(ctx); err != nil || on {
+			return TextUpdate
+		}
+	}
+	return ""
+}
+
+func (d *Deps) enqueue(ctx context.Context, c actions.Call, job string, values map[string]string) (EnqueueOut, error) {
+	if d.Queue == nil {
+		return EnqueueOut{}, actions.Unavailable("server buttons are not available on this server")
+	}
+	if text := d.Refuse(ctx, job, 0); text != "" {
+		return EnqueueOut{}, actions.Conflict("%s", text)
+	}
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return EnqueueOut{}, err
+	}
+	raw, _ := json.Marshal(Payload{Job: job, Values: values, RequestID: hex.EncodeToString(b), RequestedBy: c.Actor.ID()})
+	id, err := d.Queue.EnqueueHostJob(ctx, raw)
+	if other := (*jobs.HostBusyError)(nil); errors.As(err, &other) {
+		return EnqueueOut{}, actions.Conflict("%s", busyText(other.Kind))
+	}
+	if err != nil {
+		return EnqueueOut{}, err
+	}
+	return EnqueueOut{Job: id, Status: "queued"}, nil
+}
+
+func busyText(kind string) string {
+	switch kind {
+	case jobs.KindUpdate:
+		return TextSelfUpdate
+	case jobs.KindHostUpdate:
+		return TextUpdate
+	}
+	return TextActive
+}
+
+// RunJob is the scheduler's run function for a host_job.
+func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
+	p, err := decodePayload(j.Payload)
+	if err != nil {
+		return err
+	}
+	if p.Follow {
+		return d.end(ctx, j, p, d.follow(ctx, p))
+	}
+	if text := d.Refuse(ctx, p.Job, j.ID); text != "" {
+		return d.end(ctx, j, p, failure{text})
+	}
+	cctx, cancel := context.WithTimeout(ctx, followFor)
+	defer cancel()
+	res, err := Call(cctx, d.socket(), Request{ID: p.RequestID, Job: p.Job, Values: Values(p.Values)}, nil)
+	switch {
+	case errors.Is(err, ErrNotReached):
+		return d.end(ctx, j, p, failure{TextNotReached})
+	case err != nil:
+		if ctx.Err() != nil {
+			return d.end(ctx, j, p, err)
+		}
+		// No result: root's record says what happened.
+		return d.end(ctx, j, p, d.follow(ctx, p))
+	case res.State == StateSucceeded:
+		return d.end(ctx, j, p, nil)
+	}
+	return d.end(ctx, j, p, failure{reasonText(res.Reason)})
+}
+
+// follow reads the record until it says how the job ended, or that nobody can say.
+func (d *Deps) follow(ctx context.Context, p Payload) error {
+	start := d.now()
+	for {
+		state, e := d.lookup(p.RequestID)
+		switch state {
+		case StateSucceeded:
+			return nil
+		case StateFailed:
+			return failure{reasonText(e.Reason)}
+		case StateInterrupted:
+			return failure{TextInterrupted}
+		case StateRunning:
+		default:
+			return failure{TextUnknown}
+		}
+		if d.now().Sub(start) >= followFor {
+			return failure{TextUnknown}
+		}
+		if err := d.sleep(ctx, pollEvery); err != nil {
+			return err
+		}
+	}
+}
+
+// end records the outcome and returns err. A shutdown records nothing: the boot pass settles.
+func (d *Deps) end(ctx context.Context, j jobs.Job, p Payload, err error) error {
+	if err != nil && ctx.Err() != nil {
+		if errors.Is(context.Cause(ctx), jobs.ErrShutdown) {
+			return err
+		}
+		if !errors.As(err, new(failure)) {
+			err = failure{TextUnknown}
+		}
+	}
+	state := StateSucceeded
+	if err != nil {
+		state = StateFailed
+		if err.Error() == TextUnknown {
+			state = StateUnknown
+		}
+	}
+	d.record(j.ID, p, state)
+	return err
+}
+
+// record writes the job's outcome to the activity log as the system actor.
+func (d *Deps) record(job int64, p Payload, state string) {
+	if d.Act == nil {
+		return
+	}
+	raw, _ := json.Marshal(RecordedIn{Job: p.Job, Unit: p.Values["unit"], State: state, RequestID: p.RequestID})
+	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
+	defer cancel()
+	if _, err := d.Act.Invoke(ctx, ActionRecorded, raw, actions.Options{RequestID: jobs.RequestID(job, 1)}); err != nil {
+		d.log().Warn("a server job could not be recorded", "job", job)
+	}
+}
+
+// Settler is the part of the job store the boot pass uses.
+type Settler interface {
+	RunningHostJobs(ctx context.Context, bootID string) ([]jobs.RunningPayload, error)
+	RequeueHostJob(ctx context.Context, id int64, payload json.RawMessage) (bool, error)
+	SettleRunning(ctx context.Context, id int64, state, errText string) (bool, error)
+}
+
+// SettleInterrupted settles the host_job rows an earlier ServerDock left running, by the
+// record (D3). A job whose helper still works is queued again to follow it: that is what a
+// restart of ServerDock looks like, and it ends with its true outcome. It runs right after
+// deploy.ResolveInterrupted, which skips the kind. It returns how many it looked after.
+func (d *Deps) SettleInterrupted(ctx context.Context, s Settler, bootID string) int {
+	rows, err := s.RunningHostJobs(ctx, bootID)
+	if err != nil {
+		d.log().Warn("the server jobs could not be looked at", "err", err.Error())
+		return 0
+	}
+	n := 0
+	for _, row := range rows {
+		p, err := decodePayload(row.Payload)
+		if err != nil {
+			if ok, serr := s.SettleRunning(ctx, row.ID, jobs.StateFailed, "The server job could not be read."); serr == nil && ok {
+				n++
+			}
+			continue
+		}
+		state, e := d.lookup(p.RequestID)
+		if state == StateRunning {
+			p.Follow = true
+			raw, _ := json.Marshal(p)
+			if ok, qerr := s.RequeueHostJob(ctx, row.ID, raw); qerr == nil && ok {
+				n++
+			} else if qerr != nil {
+				d.log().Warn("a server job could not be followed after the restart", "err", qerr.Error())
+			}
+			continue
+		}
+		jobState, text := jobs.StateFailed, TextUnknown
+		switch state {
+		case StateSucceeded:
+			jobState, text = jobs.StateSucceeded, ""
+		case StateFailed:
+			text = reasonText(e.Reason)
+		case StateInterrupted:
+			text = TextInterrupted
+		}
+		ok, serr := s.SettleRunning(ctx, row.ID, jobState, text)
+		if serr != nil || !ok {
+			continue
+		}
+		n++
+		d.record(row.ID, p, state)
+	}
+	return n
+}
+
+// ---- the actions ----
+
+// EnqueueOut is the output of the two request actions: queued, not done.
+type EnqueueOut struct {
+	Job    int64  `json:"job"`
+	Status string `json:"status" doc:"queued: the server has not done it yet; follow host.jobs_status"`
+}
+
+// RestartIn is the input of host.service_restart.
+type RestartIn struct {
+	Unit string `json:"unit" doc:"serverdock.service; other services cannot be restarted from the panel yet"`
+}
+
+// Validate implements actions.Validator.
+func (in RestartIn) Validate() error {
+	if in.Unit != UnitServerDock {
+		return fmt.Errorf("unit must be %s", UnitServerDock)
+	}
+	return nil
+}
+
+// JobOut is the newest server job.
+type JobOut struct {
+	ID    int64  `json:"id"`
+	Job   string `json:"job" doc:"the job's name, such as unit.restart"`
+	Unit  string `json:"unit,omitempty"`
+	State string `json:"state" doc:"the queue's state: queued, running, succeeded, failed or another end state"`
+	Error string `json:"error,omitempty" doc:"the fixed text a failed job ended with"`
+	// Outcome is what root's record says of it.
+	Outcome    string `json:"outcome" doc:"running, succeeded, failed, interrupted or unknown: what the server recorded"`
+	StartedAt  string `json:"started_at,omitempty" doc:"RFC 3339: when the server started it"`
+	FinishedAt string `json:"finished_at,omitempty" doc:"RFC 3339"`
+}
+
+// SetupOut is the outcome of turning the buttons on from the panel.
+type SetupOut struct {
+	State   string `json:"state" doc:"on or failed"`
+	Message string `json:"message,omitempty" doc:"why it failed"`
+	At      string `json:"at" doc:"RFC 3339"`
+}
+
+// StatusOut is the output of host.jobs_status.
+type StatusOut struct {
+	State     string    `json:"state" doc:"on, off (turned off at the console), not_set_up or unavailable"`
+	CanEnable bool      `json:"can_enable" doc:"host.jobs_enable can turn the buttons on"`
+	Command   string    `json:"command,omitempty" doc:"the command to run on the server, when the panel cannot turn them on"`
+	Busy      string    `json:"busy,omitempty" doc:"the fixed text of the reason every new job would be refused now"`
+	Job       *JobOut   `json:"job,omitempty"`
+	Setup     *SetupOut `json:"setup,omitempty"`
+}
+
+func iso(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+func (d *Deps) status(ctx context.Context) StatusOut {
+	out := StatusOut{State: checks.HostJobsAvailability(d.FS)}
+	switch out.State {
+	case checks.HostJobsOff:
+		out.Command = EnableCommand
+	case checks.HostJobsNotSetUp:
+		if checks.HostUpdatesAvailability(d.FS) == checks.HostUpdatesOn {
+			out.CanEnable = true
+		} else {
+			out.Command = EnableCommand
+		}
+	}
+	if out.State == checks.HostJobsOn {
+		out.Busy = d.busy(ctx, 0)
+	}
+	if s, err := ReadSetup(d.FS, d.dir(), d.UID, d.GID); err == nil {
+		out.Setup = &SetupOut{State: s.State, At: iso(s.At)}
+		if s.State != SetupOn {
+			out.Setup.Message = setupText(s.Reason)
+		}
+	}
+	if d.Jobs == nil {
+		return out
+	}
+	row, ok, err := d.Jobs.LatestHostJob(ctx)
+	if err != nil || !ok {
+		return out
+	}
+	p, err := decodePayload(row.Payload)
+	if err != nil {
+		return out
+	}
+	j := &JobOut{ID: row.ID, Job: p.Job, Unit: p.Values["unit"], State: row.State, Error: row.Error}
+	state, e := d.lookup(p.RequestID)
+	j.Outcome, j.StartedAt, j.FinishedAt = state, iso(e.StartedAt), iso(e.FinishedAt)
+	// Before the job has asked, there is nothing to say yet: not "unknown".
+	if row.State == jobs.StateQueued && state == StateUnknown {
+		j.Outcome = StateRunning
+	}
+	out.Job = j
+	return out
+}
+
+// RecordedIn is the input of host.job_recorded.
+type RecordedIn struct {
+	Job       string `json:"job"`
+	Unit      string `json:"unit,omitempty"`
+	State     string `json:"state" doc:"succeeded, failed, interrupted or unknown"`
+	RequestID string `json:"request_id"`
+}
+
+// Validate implements actions.Validator.
+func (in RecordedIn) Validate() error {
+	switch in.State {
+	case StateSucceeded, StateFailed, StateInterrupted, StateUnknown:
+	default:
+		return errors.New("state must be succeeded, failed, interrupted or unknown")
+	}
+	v := map[string]string{}
+	if in.Unit != "" {
+		v["unit"] = in.Unit
+	}
+	if _, _, err := CheckJob(Request{Job: in.Job, Values: Values(v)}); err != nil || !ValidID(in.RequestID) {
+		return errors.New("not a job that was asked for")
+	}
+	return nil
+}
+
+// RecordedOut is the output of host.job_recorded.
+type RecordedOut struct {
+	Recorded bool `json:"recorded"`
+}
+
+// Register registers the four actions.
+func Register(r *actions.Registry, d *Deps) {
+	actions.Register(r, actions.Def[actions.None, StatusOut]{
+		Name: ActionStatus, Summary: "Server buttons: whether they are on, how to turn them on, and the latest job with what the server recorded about it. Session only.",
+		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, SessionOnly: true,
+		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (StatusOut, error) {
+			return d.status(ctx), nil
+		},
+	})
+	actions.Register(r, actions.Def[RestartIn, EnqueueOut]{
+		Name: ActionRestart, Summary: "Restart ServerDock on this server. The panel goes away for a moment and comes back by itself; apps keep running. Refused while other jobs run. Needs a signed-in session and a recent two-factor code.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
+		Target: func(in RestartIn) string { return in.Unit },
+		Execute: func(ctx context.Context, c actions.Call, in RestartIn) (EnqueueOut, error) {
+			return d.enqueue(ctx, c, JobUnitRestart, map[string]string{"unit": in.Unit})
+		},
+	})
+	actions.Register(r, actions.Def[actions.None, EnqueueOut]{
+		Name: ActionEnable, Summary: "Turn on the server buttons: the next check for updates adds two sockets that systemd holds (one runs a short list of jobs as root, one reads services and logs as a user of its own, serverdock-journal). Nothing of them uses memory while idle. Needs a signed-in session and a recent two-factor code.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
+		Target: func(actions.None) string { return "server buttons" },
+		Execute: func(ctx context.Context, c actions.Call, _ actions.None) (EnqueueOut, error) {
+			if d.EnableUpdates == nil {
+				return EnqueueOut{}, actions.Unavailable("server buttons are not available on this server")
+			}
+			switch checks.HostJobsAvailability(d.FS) {
+			case checks.HostJobsOn:
+				return EnqueueOut{}, actions.Conflict("%s", TextAlreadyOn)
+			case checks.HostJobsOff:
+				return EnqueueOut{}, actions.Conflict("%s", TextConsoleOff)
+			case checks.HostJobsUnavailable:
+				return EnqueueOut{}, actions.Conflict("%s", TextUnsupported)
+			}
+			if checks.HostUpdatesAvailability(d.FS) != checks.HostUpdatesOn {
+				return EnqueueOut{}, actions.Conflict("%s", TextNeedUpdates)
+			}
+			id, err := d.EnableUpdates(ctx, c.Actor.ID())
+			if err != nil {
+				return EnqueueOut{}, err
+			}
+			return EnqueueOut{Job: id, Status: "queued"}, nil
+		},
+	})
+	actions.Register(r, actions.Def[RecordedIn, RecordedOut]{
+		Name: ActionRecorded, Summary: "Record the outcome of a job on the server (only ServerDock itself can run this, as the system).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
+		System: "record the outcome of a job on the server that the admin started from the panel (plan 0049)",
+		Target: func(in RecordedIn) string { return in.Job + " " + in.State },
+		Execute: func(context.Context, actions.Call, RecordedIn) (RecordedOut, error) {
+			return RecordedOut{Recorded: true}, nil
+		},
+	})
+}

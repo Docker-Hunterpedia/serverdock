@@ -11,9 +11,17 @@ import (
 // counts the rows of the kind that are queued OR running: when there is one, nothing is
 // inserted and inserted is false (the action answers that as "a server update is already
 // running"). Counting in the same transaction that inserts makes two concurrent requests
-// insert exactly one row. The scheduler is woken for a new row.
+// insert exactly one row. A server job or a self-update queued or running is a
+// *HostBusyError (plan 0049), except for a job that only follows a run (follow_seq): it
+// asks for nothing. The scheduler is woken for a new row.
 func (s *Scheduler) EnqueueHostUpdate(ctx context.Context, payload json.RawMessage) (id int64, inserted bool, err error) {
 	if len(payload) > 1024 || !json.Valid(payload) {
+		return 0, false, invalid("the host update payload is not valid")
+	}
+	var p struct {
+		FollowSeq int64 `json:"follow_seq"`
+	}
+	if err := json.Unmarshal(payload, &p); err != nil {
 		return 0, false, invalid("the host update payload is not valid")
 	}
 	st := s.cfg.Store
@@ -26,6 +34,11 @@ func (s *Scheduler) EnqueueHostUpdate(ctx context.Context, payload json.RawMessa
 		if n > 0 {
 			inserted = false
 			return nil
+		}
+		if p.FollowSeq == 0 {
+			if err := hostOpTx(ctx, tx, KindHostJob, KindUpdate); err != nil {
+				return err
+			}
 		}
 		if err := pruneFinished(ctx, tx, now); err != nil {
 			return err

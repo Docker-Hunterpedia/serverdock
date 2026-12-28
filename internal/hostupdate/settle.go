@@ -21,7 +21,7 @@ type Settler interface {
 // start of the service nothing is waiting for root. A leftover cannot start an upgrade at boot
 // anyway (root's st_ctime rule); this keeps the directory clean.
 func (d *Deps) CleanLeftovers() {
-	for _, k := range checks.UpdateKinds {
+	for _, k := range append([]string{enableRequest}, checks.UpdateKinds...) {
 		if err := os.Remove(filepath.Join(d.requests(), k)); err != nil && !os.IsNotExist(err) {
 			d.log().Warn("a leftover server update request could not be removed", "kind", k)
 		}

@@ -672,6 +672,9 @@ func (m *maintenance) startUpdate(ctx context.Context, ver string) (int64, error
 	}
 	payload, _ := json.Marshal(updatePayload{Version: ver})
 	id, _, err := m.sched.EnqueueUpdate(ctx, payload)
+	if busy := (*jobs.HostBusyError)(nil); errors.As(err, &busy) {
+		return 0, actions.Conflict("a job on the server is queued or running (%s); update ServerDock when it has finished", busy.Kind)
+	}
 	return id, err
 }
 

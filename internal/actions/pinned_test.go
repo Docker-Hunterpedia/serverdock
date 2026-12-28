@@ -22,7 +22,7 @@ func TestPinnedReadScopes(t *testing.T) {
 	}
 	admin := []string{"backups.targets", "databases.upgrade_check"}
 	// Plan 0047: the list of terminals and a database's tables are for a signed-in admin only.
-	session := []string{"terminal.list", "explorer.tables"}
+	session := []string{"terminal.list", "explorer.tables", "host.jobs_status"}
 	read := []string{"volumes.list", "volumes.backups"}
 	// Plan 0047: rows and keys are sensitive, so only a person with a fresh second factor.
 	secret := []string{"explorer.rows", "explorer.keys", "explorer.key"}

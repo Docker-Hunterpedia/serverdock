@@ -120,6 +120,9 @@ func Read(dir string) (*State, error) {
 	return parse(b)
 }
 
+// Parse reads the bytes of update.json, for a reader that opens the file its own way.
+func Parse(b []byte) (*State, error) { return parse(b) }
+
 func parse(b []byte) (*State, error) {
 	var s State
 	dec := json.NewDecoder(bytes.NewReader(b))

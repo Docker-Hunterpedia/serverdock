@@ -17,6 +17,8 @@ var pinnedReads = map[string]pinned{
 	"explorer.rows":   {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
 	"explorer.keys":   {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
 	"explorer.key":    {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
+	// Plan 0049: what the server buttons show, for a signed-in person only.
+	"host.jobs_status": {scope: ScopeAdmin, sessionOnly: true},
 }
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
@@ -40,9 +42,9 @@ type pinned struct {
 }
 
 // pinnedRecentCode are the actions that change how a person signs in, who administers, or who
-// can read the server's keys (ADR 0052): what would hand an open session the account or the
-// server for good. They are the ones that still ask for a code after sign-in, and a test lists
-// them. Members may run only the sign-in ones, on their own account, except
+// can read the server's keys (ADR 0052), and the server buttons that run as root (ADR 0054):
+// what would hand an open session the account or the server. They are the ones that still ask
+// for a code after sign-in, and a test lists them. Members may run only the sign-in ones, on their own account, except
 // totp_reenrol_dismiss.
 var pinnedRecentCode = map[string]pinned{
 	"auth.password_change":        handOver,
@@ -56,6 +58,8 @@ var pinnedRecentCode = map[string]pinned{
 	"members.set_role":            handOver,
 	"panel.set_domain":            handOver,
 	"state.set_passphrase":        handOver,
+	"host.jobs_enable":            handOver,
+	"host.service_restart":        handOver,
 }
 
 var handOver = pinned{risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, recentCode: true}
