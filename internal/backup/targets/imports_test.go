@@ -54,7 +54,7 @@ func TestOnlyThisPackageSpeaksSSH(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, bad := range []string{"ssh.NewClient", "ssh.Dial", "ssh.ParsePrivateKey", "ssh.ParseRawPrivateKey", "ssh.Password"} {
+		for _, bad := range []string{"ssh.NewClient", "ssh.NewClientConn", "ssh.NewServerConn", "ssh.Dial", "ssh.ParsePrivateKey", "ssh.ParseRawPrivateKey", "ssh.Password"} {
 			if strings.Contains(string(src), bad) {
 				t.Errorf("%s uses %s", file, bad)
 			}

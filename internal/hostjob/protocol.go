@@ -116,6 +116,11 @@ const (
 	ReasonDockerRoot   = "docker_unknown"
 	// ReasonRestart: ServerDock did not come back with the change, so it was taken back.
 	ReasonRestart = "restart_failed"
+	// ReasonRestartLeft: it did not come back, and taking the change back failed too.
+	ReasonRestartLeft = "restart_not_restored"
+
+	// DetailNoDocker goes with ReasonDockerRoot: there is no docker command on root's PATH.
+	DetailNoDocker = "docker-command-missing"
 )
 
 var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, ReasonUnknownJob, ReasonBadValue,
@@ -127,7 +132,7 @@ var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, Reas
 	ReasonAccount, ReasonSSHUnknown, ReasonKeysElsewhere, ReasonPubkeyOff, ReasonKeyFile, ReasonKeyModes, ReasonKeyThere,
 	ReasonNoKey, ReasonKeyTwice, ReasonKeyFixed, ReasonLastKey, ReasonUnsureKey, ReasonShellConsole, ReasonNeedsRoot,
 	ReasonShellLeft, ReasonFolderPath, ReasonFolderTaken, ReasonFolderOwner, ReasonFolderFull, ReasonNoFolder,
-	ReasonDockerRoot, ReasonRestart}
+	ReasonDockerRoot, ReasonRestart, ReasonRestartLeft}
 
 // Request is the one JSON object a caller sends.
 type Request struct {

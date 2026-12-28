@@ -197,12 +197,30 @@ func (d *Deps) folders() []FolderInfo {
 	if err != nil {
 		return out
 	}
+	// The folders the drop-in makes writable: it is read as the list is, to be compared.
+	var written []string
+	if b, err := d.FS.ReadFileNoFollow(checks.HostFoldersDropIn, 8<<10); err == nil {
+		for line := range strings.Lines(string(b)) {
+			p, ok := strings.CutPrefix(strings.TrimSuffix(line, "\n"), "ReadWritePaths=-")
+			if ok && checks.ValidFolder(p) && len(written) < checks.MaxFolders {
+				written = append(written, p)
+			}
+		}
+	}
 	for _, p := range list {
 		f := FolderInfo{Path: p}
-		if d.FolderProblem != nil {
+		switch {
+		case !slices.Contains(written, p):
+			f.Problem = "The server's unit settings do not name this folder, so ServerDock cannot write it. Allow it again."
+		case d.FolderProblem != nil:
 			f.Problem = d.FolderProblem(p)
 		}
 		out = append(out, f)
+	}
+	for _, p := range written {
+		if !slices.Contains(list, p) {
+			out = append(out, FolderInfo{Path: p, Problem: "Left over from a change that did not finish: the server's unit settings name it, the list does not. Allow it again, or remove it."})
+		}
 	}
 	slices.SortFunc(out, func(a, b FolderInfo) int { return strings.Compare(a.Path, b.Path) })
 	return out

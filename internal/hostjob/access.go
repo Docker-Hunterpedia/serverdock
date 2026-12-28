@@ -185,6 +185,9 @@ type SSHDConfig struct {
 	AllowDeny        bool
 	ForceCommand     bool
 	ChrootedSessions bool
+	// UsePAM: without it sshd itself refuses an account whose password is locked with "!",
+	// keys included. Not reported means no.
+	UsePAM bool
 }
 
 // ParseSSHD reads the output of `sshd -T`: a keyword in lower case and its value per line.
@@ -215,6 +218,8 @@ func ParseSSHD(lines []string) SSHDConfig {
 			}
 		case "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes":
 			c.Algorithms = strings.Split(v, ",")
+		case "usepam":
+			c.UsePAM = v == "yes"
 		case "strictmodes":
 			c.StrictModes = v != "no"
 		case "authenticationmethods":
@@ -343,11 +348,10 @@ type SSHKey struct {
 
 // SSHAccount is an account that may sign in.
 type SSHAccount struct {
-	Name     string `json:"name"`
-	Root     bool   `json:"root,omitempty"`
-	Sudo     bool   `json:"sudo,omitempty" doc:"it may use sudo for everything"`
-	CanRoot  bool   `json:"can_become_root" doc:"root in practice: the terminal needs allow_root for it"`
-	Terminal bool   `json:"terminal" doc:"the terminal can be turned on for it"`
+	Name    string `json:"name"`
+	Root    bool   `json:"root,omitempty"`
+	Sudo    bool   `json:"sudo,omitempty" doc:"it may use sudo for everything"`
+	CanRoot bool   `json:"can_become_root" doc:"root in practice: the terminal needs allow_root for it"`
 	// Problem: why its keys could not be read, or would not work.
 	Problem    string   `json:"problem,omitempty" doc:"unreadable (its key file could not be read safely) or permissions (sshd ignores keys here: the home, .ssh or the file is writable by others or owned by someone else)"`
 	Keys       []SSHKey `json:"keys"`

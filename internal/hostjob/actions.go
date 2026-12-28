@@ -66,7 +66,7 @@ func (d *Deps) askAt(ctx context.Context, socket, read string, values map[string
 	case err != nil:
 		return actions.RateLimited(TextReadBusy)
 	case res.State != StateSucceeded:
-		return actions.Conflict("%s", reasonText("", res.Reason))
+		return actions.Conflict("%s", reasonText(read, res.Reason))
 	}
 	if json.Unmarshal(res.Data, into) != nil {
 		return actions.Unavailable(TextReadFailed)

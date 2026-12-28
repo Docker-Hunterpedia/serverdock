@@ -113,13 +113,14 @@ func folderProblem(d targets.Dirs) func(string) string {
 	return func(folder string) string {
 		for _, u := range d.Unusable {
 			if u.Root == folder {
-				return agent.CleanText(u.Reason, 400)
+				// A disk that is mounted now is still out: the start judged it.
+				return agent.CleanText(u.Reason, 300) + ". After putting it right (mounting the disk, for one), restart ServerDock."
 			}
 		}
 		if slices.ContainsFunc(d.Roots(), func(r string) bool { return inside(folder, r) }) {
 			return ""
 		}
-		return "ServerDock was not restarted since the folder was allowed."
+		return "ServerDock was not restarted since the folder was allowed: restart ServerDock to use it."
 	}
 }
 

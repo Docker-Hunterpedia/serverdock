@@ -6,9 +6,11 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"syscall"
@@ -65,6 +67,11 @@ func newAccessRig(t *testing.T) *accessRig {
 			r.chowns = append(r.chowns, fmt.Sprintf("%s %d", f.Name(), uid))
 			return nil
 		}}
+	// t.TempDir is made with 0777 less the umask: with 0002, root's walk rightly refuses a
+	// folder that its group may write.
+	if err := os.Chmod(h.root, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	me := func(name, home string) string {
 		return fmt.Sprintf("%s:x:%d:%d::%s:/bin/bash", name, os.Geteuid(), os.Getegid(), home)
 	}
@@ -661,36 +668,266 @@ func TestFolderRefusals(t *testing.T) {
 	}
 }
 
+// failRestarts makes the first n restarts of ServerDock fail.
+func (r *accessRig) failRestarts(n int) {
+	r.prog.during = func(argv []string) {
+		if strings.Join(argv, " ") == restartServerDockCall {
+			r.prog.exit[restartServerDockCall] = 0
+			if n > 0 {
+				r.prog.exit[restartServerDockCall] = 1
+				n--
+			}
+		}
+	}
+}
+
 // ServerDock does not come back: the old bytes and the folder's absence return, and it is
 // started again.
 func TestFolderRestartFails(t *testing.T) {
 	r := newAccessRig(t)
 	// The first folder: nothing was there, and nothing is afterwards.
-	r.prog.exit[restartServerDockCall] = 1
+	r.failRestarts(1)
 	if got := r.allow("/srv/first"); got != hostjob.ReasonRestart || r.has(checks.HostFoldersDropIn) || r.has(checks.HostFoldersPath) || r.has("/srv/first") {
 		t.Errorf("the first: %q", got)
 	}
-	delete(r.prog.exit, restartServerDockCall)
+	r.failRestarts(0)
 	if got := r.allow("/srv/one"); got != "" {
 		t.Fatal(got)
 	}
 	drop, list := r.read(checks.HostFoldersDropIn)+"# as it was\n", r.read(checks.HostFoldersPath)
 	r.shell.file(checks.HostFoldersDropIn, drop, 0o644)
-	r.prog.exit[restartServerDockCall] = 1
-	if got := r.allow("/srv/two"); got != hostjob.ReasonRestart {
-		t.Fatal(got)
+	same := func(what string) {
+		t.Helper()
+		if r.read(checks.HostFoldersDropIn) != drop || r.read(checks.HostFoldersPath) != list {
+			t.Errorf("%s: %q %q", what, r.read(checks.HostFoldersDropIn), r.read(checks.HostFoldersPath))
+		}
 	}
-	n := 0
+	r.failRestarts(1)
+	if got := r.allow("/srv/two"); got != hostjob.ReasonRestart || r.has("/srv/two") || r.restartsOfServerDock() != 2 {
+		t.Errorf("allow: %q %d", got, r.restartsOfServerDock())
+	}
+	same("allow")
+	r.failRestarts(1)
+	if got := r.drop("/srv/one"); got != hostjob.ReasonRestart {
+		t.Errorf("remove: %q", got)
+	}
+	same("remove")
+	// It does not start with the earlier settings either: that is what is said.
+	r.failRestarts(2)
+	if got := r.allow("/srv/three"); got != hostjob.ReasonRestartLeft || !r.has("/srv/three") {
+		t.Errorf("left: %q", got)
+	}
+	same("left")
+}
+
+func (r *accessRig) restartsOfServerDock() (n int) {
 	for _, c := range r.prog.joined() {
 		if c == restartServerDockCall {
 			n++
 		}
 	}
-	if r.read(checks.HostFoldersDropIn) != drop || r.read(checks.HostFoldersPath) != list || r.has("/srv/two") || n != 2 {
-		t.Errorf("%q %q %d", r.read(checks.HostFoldersDropIn), r.read(checks.HostFoldersPath), n)
+	return n
+}
+
+// A job that is killed between the two files leaves a folder that is writable and not
+// listed, never one that is listed and not writable.
+func TestFolderFilesOrder(t *testing.T) {
+	r := newAccessRig(t)
+	e := r.shell.env
+	// The list cannot be written: a directory is in its place.
+	if err := os.MkdirAll(r.p(checks.HostFoldersPath+"/x"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if got := r.drop("/srv/one"); got != hostjob.ReasonRestart || r.read(checks.HostFoldersDropIn) != drop || r.read(checks.HostFoldersPath) != list {
-		t.Errorf("remove: %q", got)
+	if err := e.writeFolders([]string{"/srv/b"}, true); err == nil || !r.has(checks.HostFoldersDropIn) {
+		t.Errorf("allow: %v", err)
+	}
+	if err := os.Remove(r.p(checks.HostFoldersDropIn)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.writeFolders([]string{"/srv/b"}, false); err == nil || r.has(checks.HostFoldersDropIn) {
+		t.Errorf("remove: %v", err)
+	}
+}
+
+func TestFolderWithoutDocker(t *testing.T) {
+	r := newAccessRig(t)
+	r.prog.errs = map[string]error{"docker info --format {{.DockerRootDir}}": checks.ErrNotFound}
+	if got := r.allow("/srv/b"); got != hostjob.ReasonDockerRoot || r.has("/srv/b") {
+		t.Fatal(got)
+	}
+	jobs := r.record().Jobs
+	if got := jobs[len(jobs)-1].Detail; got != hostjob.DetailNoDocker {
+		t.Errorf("detail %q", got)
+	}
+}
+
+// Two accounts that read one file, by their ids, their home or a link, are one.
+func TestSSHSharedKeys(t *testing.T) {
+	one, oneFP := accessKey(1)
+	passwd := func(r *accessRig, otherUID int, home string) {
+		line := func(name string, uid int, home string) string {
+			return fmt.Sprintf("%s:x:%d:%d::%s:/bin/bash\n", name, uid, os.Getegid(), home)
+		}
+		r.shell.file("/etc/passwd", line("me", os.Geteuid(), "/home/me")+line("other", otherUID, home), 0o644)
+		r.shell.file("/etc/shadow", "me:$y$j9T$x:20000:0:99999:7:::\nother:$y$j9T$x:20000:0:99999:7:::\n", 0o600)
+		r.shell.sudo["other"] = passwordAnswer
+	}
+	for name, c := range map[string]struct {
+		uid  int
+		home string
+		set  func(r *accessRig)
+		want string
+	}{
+		"the same user id": {os.Geteuid(), "/home/other", func(r *accessRig) {
+			r.shell.file("/home/other/.ssh/authorized_keys", one+"\n", 0o600)
+		}, hostjob.ReasonLastKey},
+		"the same home": {os.Geteuid() + 1, "/home/me", func(*accessRig) {}, hostjob.ReasonLastKey},
+		"a linked home": {os.Geteuid() + 1, "/home/other", func(r *accessRig) {
+			if err := os.Symlink(r.p("/home/me"), r.p("/home/other")); err != nil {
+				r.t.Fatal(err)
+			}
+		}, hostjob.ReasonLastKey},
+		"a file of its own": {os.Geteuid() + 1, "/home/other", func(r *accessRig) {
+			// Owned by this user, which is the rig's root: sshd accepts that.
+			r.shell.file("/home/other/.ssh/authorized_keys", one+"\n", 0o600)
+		}, ""},
+	} {
+		r := newAccessRig(t)
+		passwd(r, c.uid, c.home)
+		r.shell.file(myKeys, one+"\n", 0o600)
+		c.set(r)
+		if got := r.remove("me", oneFP); got != c.want {
+			t.Errorf("%s: %q, want %q\n%s", name, got, c.want, r.out.String())
+		}
+	}
+}
+
+// A key of an account that is no way to act as root can go, also when no other is left.
+func TestSSHKeyOfAPlainAccount(t *testing.T) {
+	one, oneFP := accessKey(1)
+	for name, c := range map[string]struct {
+		home string
+		set  func(r *accessRig)
+		want string
+	}{
+		"nothing unsure": {"/home/plain", func(*accessRig) {}, ""},
+		"a Match block": {"/home/plain", func(r *accessRig) {
+			r.shell.file("/etc/ssh/sshd_config", "Match all\n", 0o644)
+		}, hostjob.ReasonUnsureKey},
+		"sudo cannot be asked":         {"/home/plain", func(r *accessRig) { r.shell.sudo["plain"] = "" }, hostjob.ReasonLastKey},
+		"an admin reads the same file": {"/home/me", func(*accessRig) {}, hostjob.ReasonLastKey},
+	} {
+		r := newAccessRig(t)
+		r.shell.file("/etc/passwd", fmt.Sprintf("me:x:%d:%d::/home/me:/bin/bash\nplain:x:%d:%d::%s:/bin/bash\n",
+			os.Geteuid()+1, os.Getegid(), os.Geteuid(), os.Getegid(), c.home), 0o644)
+		r.shell.file(c.home+"/.ssh/authorized_keys", one+"\n", 0o600)
+		c.set(r)
+		if got := r.remove("plain", oneFP); got != c.want {
+			t.Errorf("%s: %q, want %q\n%s", name, got, c.want, r.out.String())
+		}
+	}
+}
+
+// Without PAM, sshd refuses an account whose password is locked with "!".
+func TestSSHLockedPasswordWithoutPAM(t *testing.T) {
+	one, oneFP := accessKey(1)
+	two, _ := accessKey(2)
+	for usepam, want := range map[string]string{"no": hostjob.ReasonLastKey, "yes": ""} {
+		r := newAccessRig(t)
+		r.shell.file(myKeys, one+"\n", 0o600)
+		r.shell.file("/home/plain/.ssh/authorized_keys", two+"\n", 0o600)
+		r.shell.file("/etc/shadow", "me:$y$j9T$x:20000:0:99999:7:::\nplain:!:20000:0:99999:7:::\n", 0o600)
+		r.shell.sudo["plain"] = "User plain may run the following commands on h:\n    (ALL) NOPASSWD: ALL\n"
+		r.prog.out["sshd -T"] = append(slices.Clone(sshdLines), "usepam "+usepam)
+		if got := r.remove("me", oneFP); got != want {
+			t.Errorf("usepam %s: %q, want %q", usepam, got, want)
+		}
+	}
+}
+
+// The daemon's arguments from its unit are not in `sshd -T`.
+func TestSSHUnitOptions(t *testing.T) {
+	for text, want := range map[string]bool{
+		"[Service]\nExecStart=\nExecStart=/usr/sbin/sshd -D -o \"AuthorizedKeysCommand /x %u\"\n": true,
+		"[Service]\nExecStart=-/usr/sbin/sshd -i \\\n -f /etc/ssh/other\n":                        true,
+		"[Service]\nExecStart=/usr/sbin/sshd -D $SSHD_OPTS\n":                                     false,
+		"[Service]\nRestart=always\n":                                                             false,
+	} {
+		r := newAccessRig(t)
+		r.shell.file("/etc/systemd/system/ssh.service.d/x.conf", text, 0o644)
+		if got := slices.Contains(r.env.sshdState(context.Background()).unsure, hostjob.UnsureOptions); got != want {
+			t.Errorf("%q: %v", text, got)
+		}
+	}
+}
+
+// An account that holds up its own child is shown as unreadable, counts for nothing and,
+// when it cannot count anyway, is not even asked.
+func TestSSHHangingAccount(t *testing.T) {
+	one, oneFP := accessKey(1)
+	two, _ := accessKey(2)
+	for name, c := range map[string]struct {
+		admin bool
+		want  string
+		asked bool
+	}{"an admin": {true, hostjob.ReasonLastKey, true}, "not an admin": {false, hostjob.ReasonLastKey, false}} {
+		r := newAccessRig(t)
+		r.shell.file(myKeys, one+"\n", 0o600)
+		r.shell.file("/home/plain/.ssh/authorized_keys", two+"\n", 0o600)
+		if c.admin {
+			r.shell.sudo["plain"] = passwordAnswer
+		}
+		asked, inner := false, r.env.AsUser
+		r.env.AsUser = func(ctx context.Context, task keysTask) (keysAnswer, error) {
+			if task.Home != "/home/plain" {
+				return inner(ctx, task)
+			}
+			asked = true
+			if d, ok := ctx.Deadline(); !ok || time.Until(d) > keysReadLimit {
+				t.Error("a child without a short time of its own")
+			}
+			<-ctx.Done()
+			return keysAnswer{}, ctx.Err()
+		}
+		if got := r.remove("me", oneFP); got != c.want || asked != c.asked {
+			t.Errorf("%s: %q, asked %v", name, got, asked)
+		}
+		if !c.admin {
+			continue
+		}
+		data, res := r.list()
+		i := slices.IndexFunc(data.Accounts, func(a hostjob.SSHAccount) bool { return a.Name == "plain" })
+		if res.State != hostjob.StateSucceeded || i < 0 || data.Accounts[i].Problem != hostjob.ProblemUnreadable {
+			t.Errorf("the list: %s", res.Data)
+		}
+	}
+}
+
+// Out of time, sudo and the children say nothing: that is not shown as facts.
+func TestSSHListOutOfTime(t *testing.T) {
+	r := newAccessRig(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if data, reason := sshKeys(ctx, r.env); reason != hostjob.ReasonStopped || data != nil {
+		t.Errorf("%v %q", data, reason)
+	}
+}
+
+// A child that stops itself, or does not end, is killed and not waited for.
+func TestRunBounded(t *testing.T) {
+	for _, script := range []string{"kill -STOP $$", "exec sleep 60", "sleep 60"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script)
+		cmd.Stdout = &cappedBuffer{max: 1}
+		start := time.Now()
+		err := runBounded(ctx, cmd)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 5*time.Second {
+			t.Errorf("%s: %v after %v", script, err, time.Since(start))
+		}
+	}
+	if err := runBounded(context.Background(), exec.Command("/bin/sh", "-c", "exit 0")); err != nil {
+		t.Error(err)
 	}
 }
 

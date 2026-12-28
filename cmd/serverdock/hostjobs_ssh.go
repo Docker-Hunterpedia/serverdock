@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
@@ -63,7 +64,7 @@ func decodeKeysAnswer(b []byte) (keysAnswer, error) {
 	}
 	for i := range a.Files {
 		f := &a.Files[i]
-		if f.Name != hostjob.KeyFile && f.Name != hostjob.KeyFile2 || f.Other < 0 {
+		if f.Name != hostjob.KeyFile && f.Name != hostjob.KeyFile2 || f.Other < 0 || len(f.ID) > 48 {
 			return keysAnswer{}, bad
 		}
 		for j := range f.Keys {
@@ -77,7 +78,20 @@ func decodeKeysAnswer(b []byte) (keysAnswer, error) {
 	return a, nil
 }
 
+// An account can stop its own child, or keep it waiting on a file system of its own: each
+// child has a short time of its own. A change takes longer, for the disk.
+const (
+	keysReadLimit   = 2 * time.Second
+	keysChangeLimit = 30 * time.Second
+)
+
 func (h *hostJobEnv) asAccount(ctx context.Context, t keysTask) (keysAnswer, error) {
+	limit := keysChangeLimit
+	if t.Op == keysRead {
+		limit = keysReadLimit
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	if h.AsUser != nil {
 		return h.AsUser(ctx, t)
 	}
@@ -140,6 +154,9 @@ func (h *hostJobEnv) sshdState(ctx context.Context) sshState {
 			}
 		}
 	}
+	if e.sshUnitOptions() {
+		add(hostjob.UnsureOptions)
+	}
 	var standard bool
 	s.files, standard = s.conf.OwnKeyFiles()
 	s.changeable = s.conf.OK && standard && s.conf.KeysCommand == ""
@@ -147,6 +164,38 @@ func (h *hostJobEnv) sshdState(ctx context.Context) sshState {
 		s.files = []string{hostjob.KeyFile}
 	}
 	return s
+}
+
+// sshUnitOptions says a drop-in of sshd's unit starts it with arguments that set options
+// (-o) or name another configuration (-f), as cloud images do. `sshd -T` does not see them.
+func (e *installEnv) sshUnitOptions() bool {
+	for _, dir := range []string{"/etc/systemd/system", "/run/systemd/system"} {
+		for _, unit := range []string{"ssh.service", "sshd.service", "ssh@.service", "sshd@.service"} {
+			found, err := filepath.Glob(e.p(dir + "/" + unit + ".d/*.conf"))
+			if err != nil {
+				return true
+			}
+			for _, f := range found {
+				b, err := readCapped(f, 64<<10)
+				if err != nil {
+					return true // what cannot be read cannot be ruled out
+				}
+				for l := range strings.Lines(strings.ReplaceAll(string(b), "\\\n", " ")) {
+					v, ok := strings.CutPrefix(strings.TrimSpace(l), "ExecStart=")
+					if !ok {
+						continue
+					}
+					args := strings.Fields(v)
+					if len(args) > 1 && slices.ContainsFunc(args[1:], func(a string) bool {
+						return strings.HasPrefix(a, "-o") || strings.HasPrefix(a, "-f")
+					}) {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // sshdHasMatch looks through sshd's configuration for a Match block, which `sshd -T` does
@@ -183,7 +232,17 @@ func (e *installEnv) sshdHasMatch() (match, ok bool) {
 type sshAccount struct {
 	shellAccount
 	root, sudo, password bool
+	// bang: the password field starts with "!", which shuts the account without PAM.
+	bang bool
+	// sudoUnknown: what sudo allows it could not be read. sudoOut and sudoErr are its one
+	// answer.
+	sudoUnknown bool
+	sudoOut     []byte
+	sudoErr     error
 }
+
+// admin says the account counts as a way to act as root (D8).
+func (a sshAccount) admin() bool { return a.root || a.sudo }
 
 // signInAccounts are the accounts with a login shell that are not locked, without
 // ServerDock's own, and without root when sshd does not let it in.
@@ -207,7 +266,13 @@ func (h *hostJobEnv) signInAccounts(ctx context.Context, s sshState) ([]sshAccou
 		if ac.root && s.conf.OK && s.conf.PermitRootLogin == "no" {
 			continue
 		}
-		ac.sudo = !ac.root && e.fullSudo(ctx, ac)
+		ac.bang = e.bangPassword(name)
+		if !ac.root {
+			// Asked once: canBecomeRoot reads the same answer.
+			ac.sudoOut, ac.sudoErr = e.sudoList(ctx, name)
+			ac.sudoUnknown = ac.sudoErr != nil && !errors.Is(ac.sudoErr, checks.ErrNotFound)
+			ac.sudo = ac.sudoErr == nil && fullSudo(ac.sudoOut, ac.password)
+		}
 		if len(out) == maxSSHAccounts {
 			break
 		}
@@ -227,13 +292,20 @@ func (e *installEnv) hasPassword(name string) bool {
 	return has
 }
 
+// bangPassword: the password field starts with "!".
+func (e *installEnv) bangPassword(name string) bool {
+	bang := false
+	_ = e.readColonFile("/etc/shadow", 9, func(f []string) {
+		if f[0] == name && strings.HasPrefix(f[1], "!") {
+			bang = true
+		}
+	})
+	return bang
+}
+
 // fullSudo says the account may run anything as root through sudo, and can: with its
-// password, or with a rule that asks for none.
-func (e *installEnv) fullSudo(ctx context.Context, a sshAccount) bool {
-	out, err := e.run(ctx, limitProgram, "sudo", "-n", "-l", "-U", a.Name)
-	if err != nil {
-		return false
-	}
+// password, or with a rule that asks for none. out is what `sudo -l` said.
+func fullSudo(out []byte, password bool) bool {
 	for l := range strings.Lines(string(out)) {
 		l = strings.TrimSpace(l)
 		runas, rest, ok := strings.Cut(strings.TrimPrefix(l, "("), ")")
@@ -249,7 +321,7 @@ func (e *installEnv) fullSudo(ctx context.Context, a sshAccount) bool {
 		for len(f) > 0 && strings.HasSuffix(f[0], ":") {
 			f = f[1:] // tags
 		}
-		if len(f) == 1 && f[0] == "ALL" && (noPassword || a.password) {
+		if len(f) == 1 && f[0] == "ALL" && (noPassword || password) {
 			return true
 		}
 	}
@@ -294,7 +366,7 @@ func passwordLogin(s sshState, accounts []sshAccount) string {
 // that is root or may use sudo. What cannot be said for sure counts as none.
 func usableKeys(s sshState, a sshAccount, files []keysFile, without string) (n int) {
 	c := s.conf
-	if !c.OK || len(s.unsure) > 0 || !c.PubkeyAuth || !c.Alone("publickey") || !a.root && !a.sudo {
+	if !c.OK || len(s.unsure) > 0 || !c.PubkeyAuth || !c.Alone("publickey") || !a.admin() || a.bang && !c.UsePAM {
 		return 0
 	}
 	if a.root && c.PermitRootLogin != "yes" && c.PermitRootLogin != "prohibit-password" && c.PermitRootLogin != "without-password" {
@@ -327,8 +399,8 @@ func sshKeys(ctx context.Context, h *hostJobEnv) (any, string) {
 		out.SSH.KeyFiles = append(out.SSH.KeyFiles, hostjob.Clean(f, 200))
 	}
 	for _, a := range accounts {
-		acc := hostjob.SSHAccount{Name: a.Name, Root: a.root, Sudo: a.sudo, Terminal: true,
-			CanRoot: len(h.Install.canBecomeRoot(ctx, a.shellAccount)) > 0, Keys: []hostjob.SSHKey{}}
+		acc := hostjob.SSHAccount{Name: a.Name, Root: a.root, Sudo: a.sudo, Keys: []hostjob.SSHKey{},
+			CanRoot: len(h.Install.canBecomeRootWith(a.shellAccount, func() ([]byte, error) { return a.sudoOut, a.sudoErr })) > 0}
 		files := h.readKeys(ctx, s, a)
 		count, fixed := map[string]int{}, map[string]bool{}
 		for _, f := range files {
@@ -356,6 +428,10 @@ func sshKeys(ctx context.Context, h *hostJobEnv) (any, string) {
 			}
 		}
 		out.Accounts = append(out.Accounts, acc)
+	}
+	// Out of time, what sudo and the children did not say reads as "no": nothing is shown.
+	if ctx.Err() != nil {
+		return nil, hostjob.ReasonStopped
 	}
 	return out, ""
 }
@@ -387,6 +463,13 @@ func (h *hostJobEnv) keyPrelude(ctx context.Context, name string) (sshState, []s
 		return s, nil, a, hostjob.ReasonAccount
 	}
 	return s, accounts, a, ""
+}
+
+// sameKeyFile says one file is among both: a shared home, a link or a mount.
+func sameKeyFile(a, b []keysFile) bool {
+	return slices.ContainsFunc(a, func(x keysFile) bool {
+		return x.ID != "" && slices.ContainsFunc(b, func(y keysFile) bool { return x.ID == y.ID })
+	})
 }
 
 // holds says the files hold the key on a line without options.
@@ -433,15 +516,27 @@ func runKeyRemove(ctx context.Context, h *hostJobEnv, v map[string]string, step 
 	if reason != "" {
 		return reason
 	}
-	here, left := 0, 0
-	var mine []keysFile
+	mine := h.readKeys(ctx, s, a)
+	here, left := 0, usableKeys(s, a, mine, fp)
+	// shared: another account that counts reads the same keys, or could not be looked at.
+	shared := false
 	for _, other := range accounts {
+		// Only root and accounts with sudo can count: nobody else's child is started, so no
+		// account can hold up the removal of another's key.
+		if other.Name == a.Name || !other.admin() {
+			continue
+		}
 		files := h.readKeys(ctx, s, other)
 		without := ""
-		if other.Name == a.Name {
-			without, mine = fp, files
+		if other.UID == a.UID || other.Home == a.Home || sameKeyFile(files, mine) {
+			without, shared = fp, true
 		}
+		shared = shared || slices.ContainsFunc(files, func(f keysFile) bool { return f.Unreadable })
 		left += usableKeys(s, other, files, without)
+	}
+	// Out of time, what was not read counts for nothing and sudo reads as "no".
+	if ctx.Err() != nil {
+		return hostjob.ReasonStopped
 	}
 	for _, f := range mine {
 		if f.Unreadable {
@@ -463,8 +558,10 @@ func runKeyRemove(ctx context.Context, h *hostJobEnv, v map[string]string, step 
 	case here > 1:
 		return hostjob.ReasonKeyTwice
 	}
-	// The last way in stays (D8).
-	if left == 0 && passwordLogin(s, accounts) != hostjob.PasswordOn {
+	// The last way in stays (D8). A key of an account that is no way to act as root is none,
+	// when that is sure.
+	noWayIn := !a.admin() && !a.sudoUnknown && !shared && len(s.unsure) == 0
+	if !noWayIn && left == 0 && passwordLogin(s, accounts) != hostjob.PasswordOn {
 		if len(s.unsure) > 0 {
 			return hostjob.ReasonUnsureKey
 		}

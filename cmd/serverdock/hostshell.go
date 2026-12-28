@@ -300,6 +300,16 @@ func statGID(st os.FileInfo) (int, bool) {
 // canBecomeRoot says why the account is root in practice; empty when it is not. An answer
 // that cannot be had counts as yes.
 func (e *installEnv) canBecomeRoot(ctx context.Context, a shellAccount) []string {
+	return e.canBecomeRootWith(a, func() ([]byte, error) { return e.sudoList(ctx, a.Name) })
+}
+
+// sudoList is what `sudo -l` says of the account.
+func (e *installEnv) sudoList(ctx context.Context, name string) ([]byte, error) {
+	return e.run(ctx, limitProgram, "sudo", "-n", "-l", "-U", name)
+}
+
+// canBecomeRootWith is canBecomeRoot for a caller that has asked sudo already, or asks once.
+func (e *installEnv) canBecomeRootWith(a shellAccount, sudoList func() ([]byte, error)) []string {
 	var why []string
 	if a.UID == 0 {
 		why = append(why, "it has user id 0")
@@ -324,7 +334,7 @@ func (e *installEnv) canBecomeRoot(ctx context.Context, a shellAccount) []string
 	} else if empty {
 		why = append(why, "it has an empty password")
 	}
-	if s := e.sudoWithoutPassword(ctx, a, groups); s != "" {
+	if s := sudoWithoutPassword(a, groups, sudoList); s != "" {
 		why = append(why, s)
 	}
 	return why
@@ -343,11 +353,11 @@ func (e *installEnv) emptyPassword(name string) (empty bool, err error) {
 
 // sudoWithoutPassword reads `sudo -n -l -U NAME`. sudo-rs prints the NOPASSWD tags and no
 // defaults (it has neither !authenticate nor exempt_group).
-func (e *installEnv) sudoWithoutPassword(ctx context.Context, a shellAccount, groups map[string]groupEntry) string {
+func sudoWithoutPassword(a shellAccount, groups map[string]groupEntry, sudoList func() ([]byte, error)) string {
 	if a.UID == 0 {
 		return ""
 	}
-	out, err := e.run(ctx, limitProgram, "sudo", "-n", "-l", "-U", a.Name)
+	out, err := sudoList()
 	if errors.Is(err, checks.ErrNotFound) {
 		return "" // no sudo, so no sudo rules
 	}

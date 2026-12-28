@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"time"
 )
 
 // hostKeysChildArg is the argument of the child that works in a home directory.
@@ -22,17 +21,14 @@ func execKeysChild(ctx context.Context, t keysTask) (keysAnswer, error) {
 	if err != nil {
 		return keysAnswer{}, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	// The running program itself: the verified copy the unit started.
 	cmd := exec.CommandContext(ctx, "/proc/self/exe", hostKeysChildArg)
 	cmd.Env, cmd.Dir = []string{"PATH=" + hostEnvPath}, "/"
 	cmd.Stdin = bytes.NewReader(in)
-	// The account may stop its own process: it is killed at the limit, and waited for no longer.
-	cmd.WaitDelay = 5 * time.Second
 	out := &cappedBuffer{max: maxKeysAnswer}
 	cmd.Stdout = out
-	if err := cmd.Run(); err != nil {
+	// The account may stop its own process: it is killed at ctx's limit.
+	if err := runBounded(ctx, cmd); err != nil {
 		return keysAnswer{}, err
 	}
 	return decodeKeysAnswer(out.Bytes())

@@ -56,36 +56,52 @@ func (e *installEnv) removeFolders(ctx context.Context) error {
 	if _, ours := e.foldersDropInOurs(); !ours {
 		return nil
 	}
-	if err := removeIfExists(e.p(checks.HostFoldersDropIn)); err != nil {
+	if err := e.removeDropIn(); err != nil {
 		return err
 	}
-	_ = os.Remove(filepath.Dir(e.p(checks.HostFoldersDropIn))) // only when nothing else is in it
 	return e.daemonReload(ctx)
 }
 
 // writeFolders writes root's list and the drop-in that follows from it; an empty list takes
-// both away. The list goes first: the drop-in is always made from it.
-func (e *installEnv) writeFolders(list []string) error {
-	if len(list) == 0 {
-		if err := removeIfExists(e.p(checks.HostFoldersPath)); err != nil {
+// both away. Allowing writes the drop-in first and removing the list first, so that a job
+// that is killed between them leaves a folder that is writable but not listed: never one
+// that the list names and ServerDock cannot write. A repeat of either job repairs it.
+func (e *installEnv) writeFolders(list []string, dropInFirst bool) error {
+	writeList := func() error {
+		if len(list) == 0 {
+			return removeIfExists(e.p(checks.HostFoldersPath))
+		}
+		if err := e.mkdirRoot(instEtc, 0o755); err != nil {
 			return err
 		}
-		if err := removeIfExists(e.p(checks.HostFoldersDropIn)); err != nil {
+		return e.writeSystemFile(checks.HostFoldersPath, []byte(foldersHeader+strings.Join(list, "\n")+"\n"), 0o644)
+	}
+	writeDropIn := func() error {
+		if len(list) == 0 {
+			return e.removeDropIn()
+		}
+		if err := e.mkdirRoot(path.Dir(checks.HostFoldersDropIn), 0o755); err != nil {
 			return err
 		}
-		_ = os.Remove(filepath.Dir(e.p(checks.HostFoldersDropIn)))
-		return nil
+		return e.writeSystemFile(checks.HostFoldersDropIn, []byte(foldersDropIn(list)), 0o644)
 	}
-	if err := e.mkdirRoot(instEtc, 0o755); err != nil {
+	first, second := writeList, writeDropIn
+	if dropInFirst {
+		first, second = writeDropIn, writeList
+	}
+	if err := first(); err != nil {
 		return err
 	}
-	if err := e.writeSystemFile(checks.HostFoldersPath, []byte(foldersHeader+strings.Join(list, "\n")+"\n"), 0o644); err != nil {
+	return second()
+}
+
+// removeDropIn takes the drop-in away, and its directory when nothing else is in it.
+func (e *installEnv) removeDropIn() error {
+	if err := removeIfExists(e.p(checks.HostFoldersDropIn)); err != nil {
 		return err
 	}
-	if err := e.mkdirRoot(path.Dir(checks.HostFoldersDropIn), 0o755); err != nil {
-		return err
-	}
-	return e.writeSystemFile(checks.HostFoldersDropIn, []byte(foldersDropIn(list)), 0o644)
+	_ = os.Remove(filepath.Dir(e.p(checks.HostFoldersDropIn)))
+	return nil
 }
 
 // restartServerDock reloads systemd, starts ServerDock anew and looks that it is up. The
@@ -120,10 +136,13 @@ func (e *installEnv) foldersState() ([]string, string) {
 
 // takenFolders are the paths a new backup folder may not be, hold or lie in (D10), each
 // also as it resolves. list is root's own, without the folder asked for.
-func (h *hostJobEnv) takenFolders(ctx context.Context, list []string) ([]string, string) {
+func (h *hostJobEnv) takenFolders(ctx context.Context, list []string, out *hostjob.Output) ([]string, string) {
 	e := h.Install
 	taken := append([]string{instData, "/var/lib/docker", "/var/lib/containerd"}, list...)
 	lines, err := h.lines(ctx, hostProgEnv, "docker", "info", "--format", "{{.DockerRootDir}}")
+	if errors.Is(err, checks.ErrNotFound) {
+		out.Detail = hostjob.DetailNoDocker
+	}
 	if err != nil || len(lines) == 0 || !path.IsAbs(strings.TrimSpace(lines[0])) {
 		return nil, hostjob.ReasonDockerRoot
 	}
@@ -237,12 +256,21 @@ func (h *hostJobEnv) makeFolder(p string, svc userInfo) (undo func(), reason str
 }
 
 // applyFolders writes the new list and restarts ServerDock with it. When that fails, the
-// bytes that were there are put back and ServerDock is started again.
-func (h *hostJobEnv) applyFolders(ctx context.Context, old, next []string, out *hostjob.Output) string {
+// bytes that were there are put back and ServerDock is started again; the reason says
+// whether that worked.
+func (h *hostJobEnv) applyFolders(ctx context.Context, next []string, dropInFirst bool, out *hostjob.Output) string {
 	e := h.Install
-	oldDrop, derr := readCapped(e.p(checks.HostFoldersDropIn), 8<<10)
-	oldList, lerr := readCapped(e.p(checks.HostFoldersPath), 8<<10)
-	err := e.writeFolders(next)
+	// What was there, before anything changes: nil for a file that was not.
+	was := map[string][]byte{}
+	for _, abs := range []string{checks.HostFoldersDropIn, checks.HostFoldersPath} {
+		switch b, err := readCapped(e.p(abs), 8<<10); {
+		case err == nil:
+			was[abs] = b
+		case !errors.Is(err, fs.ErrNotExist):
+			return hostjob.ReasonCommand
+		}
+	}
+	err := e.writeFolders(next, dropInFirst)
 	if err == nil {
 		err = h.restartServerDock(ctx, out)
 	}
@@ -252,25 +280,31 @@ func (h *hostJobEnv) applyFolders(ctx context.Context, old, next []string, out *
 	out.Add(err.Error())
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupLimit)
 	defer cancel()
-	if berr := e.writeFolders(old); berr != nil {
-		e.say("host-job: the earlier backup folders could not be written back: %v", berr)
-	}
-	// The very bytes, also where they differ from what this version would write.
-	for abs, was := range map[string]struct {
-		b   []byte
-		err error
-	}{checks.HostFoldersDropIn: {oldDrop, derr}, checks.HostFoldersPath: {oldList, lerr}} {
-		if was.err == nil {
-			if merr := e.mkdirRoot(path.Dir(abs), 0o755); merr == nil {
-				merr = e.writeSystemFile(abs, was.b, 0o644)
-				if merr != nil {
-					e.say("host-job: %s could not be put back: %v", abs, merr)
-				}
+	var back error
+	for _, abs := range []string{checks.HostFoldersDropIn, checks.HostFoldersPath} {
+		b, had := was[abs]
+		var rerr error
+		switch {
+		case had:
+			if rerr = e.mkdirRoot(path.Dir(abs), 0o755); rerr == nil {
+				rerr = e.writeSystemFile(abs, b, 0o644)
 			}
+		case abs == checks.HostFoldersDropIn:
+			rerr = e.removeDropIn()
+		default:
+			rerr = removeIfExists(e.p(abs))
+		}
+		if rerr != nil {
+			e.say("host-job: %s could not be put back: %v", abs, rerr)
+			back = rerr
 		}
 	}
 	if rerr := h.restartServerDock(cctx, out); rerr != nil {
 		e.say("host-job: ServerDock did not start again with the earlier settings: %v", rerr)
+		back = rerr
+	}
+	if back != nil {
+		return hostjob.ReasonRestartLeft
 	}
 	return hostjob.ReasonRestart
 }
@@ -288,7 +322,7 @@ func runFolderAllow(ctx context.Context, h *hostJobEnv, v map[string]string, ste
 	if len(others) == checks.MaxFolders {
 		return hostjob.ReasonFolderTaken
 	}
-	taken, reason := h.takenFolders(ctx, others)
+	taken, reason := h.takenFolders(ctx, others, out)
 	if reason != "" {
 		return reason
 	}
@@ -309,7 +343,8 @@ func runFolderAllow(ctx context.Context, h *hostJobEnv, v map[string]string, ste
 		next = append(slices.Clone(list), p)
 		slices.Sort(next)
 	}
-	if reason = h.applyFolders(ctx, list, next, out); reason != "" {
+	// A folder that may still be named somewhere stays.
+	if reason = h.applyFolders(ctx, next, true, out); reason != "" && reason != hostjob.ReasonRestartLeft {
 		undo()
 	}
 	return reason
@@ -328,5 +363,5 @@ func runFolderRemove(ctx context.Context, h *hostJobEnv, v map[string]string, st
 	}
 	step(hostjob.StepRestarting)
 	next := slices.DeleteFunc(slices.Clone(list), func(x string) bool { return x == p })
-	return h.applyFolders(ctx, list, next, out)
+	return h.applyFolders(ctx, next, false, out)
 }

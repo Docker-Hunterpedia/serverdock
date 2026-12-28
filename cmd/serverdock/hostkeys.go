@@ -4,11 +4,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -40,7 +44,9 @@ type keysTask struct {
 
 // keysFile is one key file as the child found it.
 type keysFile struct {
-	Name  string            `json:"name"`
+	Name string `json:"name"`
+	// ID is the file's device and inode: two accounts that read one file are seen.
+	ID    string            `json:"id,omitempty"`
 	Keys  []hostjob.KeyLine `json:"keys,omitempty"`
 	Other int               `json:"other,omitempty"`
 	// Unreadable: not a file that is read (a link, too large, not a plain file).
@@ -64,6 +70,30 @@ const (
 	// next change takes it away.
 	keysTemp = ".serverdock-authorized_keys.tmp"
 )
+
+// runBounded runs a child until ctx ends, and then kills it: SIGKILL reaches a stopped
+// process. One that the kernel holds in an uninterruptible sleep is not waited for.
+func runBounded(ctx context.Context, cmd *exec.Cmd) error {
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return err
+	case <-ctx.Done():
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+	}
+	return ctx.Err()
+}
 
 var errNotPlain = errors.New("not a plain file or directory")
 
@@ -228,7 +258,7 @@ func (t keysTask) read() keysAnswer {
 			a.Files = append(a.Files, keysFile{Name: name, Unreadable: true})
 		case c.exists:
 			keys, other := hostjob.ParseAuthorizedKeys(c.b)
-			a.Files = append(a.Files, keysFile{Name: name, Keys: keys, Other: other, Unsafe: !safe || !strictOK(c.st, t.UID, t.RootUID)})
+			a.Files = append(a.Files, keysFile{Name: name, ID: fmt.Sprintf("%d:%d", uint64(c.st.Dev), uint64(c.st.Ino)), Keys: keys, Other: other, Unsafe: !safe || !strictOK(c.st, t.UID, t.RootUID)})
 		}
 	}
 	return a

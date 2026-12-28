@@ -27,7 +27,7 @@ An administrator looks after the panel's server from the browser: services, logs
 | Does | list services, read the journal | the jobs of D4 |
 | Why apart | The journal holds text that strangers write (a failed sign-in contains the name they typed). **No root process parses it, and neither does one with ServerDock's identity**, which could read the database and ask the root helper | Reads one short request and its own files |
 | Socket | `/run/serverdock-host-read.sock` | `/run/serverdock-host-job.sock` |
-| Limits | 4 connections, 128 MB, 1 minute | 2 connections, 2 hours, no memory limit (killing dpkg or the installer halfway is worse than waiting); every program has a time limit of its own |
+| Limits | 4 connections, 128 MB, 1 minute | 8 connections (one job runs at a time, by the install lock), 2 hours, no memory limit (killing dpkg or the installer halfway is worse than waiting); every program has a time limit of its own |
 
 - Both: `Accept=yes`, `root:serverdock` 0660, `RemoveOnStop=yes`, `CollectMode=inactive-or-failed`, started through the wrapper, so only a verified copy runs.
 - The read helper starts as root, checks the caller, **gives up root in the process** (as `hostshell_session.go` does) and only then reads the request. No capability is left.

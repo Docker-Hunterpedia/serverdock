@@ -219,7 +219,7 @@ func TestRunJobNoResult(t *testing.T) {
 		record func(r *rig)
 		want   string
 	}{
-		"killed before the record": {func(*rig) {}, TextUnknown},
+		"killed before the record": {func(*rig) {}, TextNotReached}, // nothing was changed: root writes first
 		"killed while running":     {func(r *rig) { r.record(StateRunning, bootA) }, TextUnknown},
 		"the server restarted":     {func(r *rig) { r.record(StateRunning, bootB) }, TextInterrupted},
 		"recorded done":            {func(r *rig) { r.record(StateSucceeded, bootA) }, ""},

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"time"
 
@@ -90,6 +91,8 @@ func reasonText(job, reason string) string {
 		return "The command failed on the server. See `journalctl -u 'serverdock-host-job@*'`."
 	case ReasonStopped:
 		switch job {
+		case RootReadKeys:
+			return "Reading the accounts and their keys took too long on the server, so nothing is shown. Try again."
 		case JobUnitStart, JobUnitStop, JobUnitRestart:
 			return "The job ran out of time. It may still be running on the server: check the service's state."
 		case JobAutoUpdates, JobDiskClean:
@@ -179,7 +182,12 @@ func reasonText(job, reason string) string {
 	case ReasonDockerRoot:
 		return "Docker did not say where it keeps its data, so the folder could not be judged. Nothing was changed."
 	case ReasonRestart:
+		if job == JobFolderDrop {
+			return "ServerDock did not come back without the folder, so the change was taken back."
+		}
 		return "ServerDock did not come back with the new folder, so the change was taken back."
+	case ReasonRestartLeft:
+		return "ServerDock did not come back, and taking the change back did not work either. On the server run `sudo systemctl status serverdock` and look at " + checks.HostFoldersDropIn + "."
 	case ReasonTimerMasked:
 		return "A timer that installs updates is masked on this server, so nothing was changed. On the server run: `sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer`"
 	case ReasonInstall:
@@ -190,6 +198,9 @@ func reasonText(job, reason string) string {
 
 // failureText is reasonText, with what the server named.
 func failureText(job, reason, detail string) string {
+	if reason == ReasonDockerRoot && detail == DetailNoDocker {
+		return "The `docker` command was not found on the server (root looks in /usr/local/sbin, /usr/local/bin, /usr/sbin, /usr/bin, /sbin and /bin), so the folder could not be judged. Nothing was changed."
+	}
 	text := reasonText(job, reason)
 	if ValidDetail(detail) {
 		text += " What differs: " + detail + "."
@@ -489,7 +500,7 @@ func (d *Deps) enqueue(ctx context.Context, c actions.Call, job string, values m
 		return EnqueueOut{}, actions.Unavailable("server buttons are not available on this server")
 	}
 	if text := d.Refuse(ctx, job, values, 0); text != "" {
-		return EnqueueOut{}, actions.Conflict("%s", text)
+		return EnqueueOut{}, actions.Conflict("%s", text+atConsole(job, values))
 	}
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -498,12 +509,24 @@ func (d *Deps) enqueue(ctx context.Context, c actions.Call, job string, values m
 	raw, _ := json.Marshal(Payload{Job: job, Values: values, RequestID: hex.EncodeToString(b), RequestedBy: c.Actor.ID()})
 	id, err := d.Queue.EnqueueHostJob(ctx, raw)
 	if other := (*jobs.HostBusyError)(nil); errors.As(err, &other) {
-		return EnqueueOut{}, actions.Conflict("%s", busyText(other.Kind))
+		return EnqueueOut{}, actions.Conflict("%s", busyText(other.Kind)+atConsole(job, values))
 	}
 	if err != nil {
 		return EnqueueOut{}, err
 	}
 	return EnqueueOut{Job: id, Status: "queued"}, nil
+}
+
+// atConsole is what to do on the server when turning the terminal off, or taking a key
+// out, cannot wait for the job that runs. There is no command of ours for a key.
+func atConsole(job string, values map[string]string) string {
+	switch {
+	case job == JobTerminalSet && values["state"] == Off:
+		return " To turn the terminal off now, run on the server: sudo serverdock host-shell disable"
+	case job == JobKeyRemove:
+		return " To take the key out now, delete its line in ~/.ssh/authorized_keys of that account on the server."
+	}
+	return ""
 }
 
 func busyText(kind string) string {
@@ -526,7 +549,7 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 		return d.end(ctx, j, p, d.follow(ctx, p))
 	}
 	if text := d.Refuse(ctx, p.Job, p.Values, j.ID); text != "" {
-		return d.end(ctx, j, p, failure{text})
+		return d.end(ctx, j, p, failure{text + atConsole(p.Job, p.Values)})
 	}
 	cctx, cancel := context.WithTimeout(ctx, followFor)
 	defer cancel()
@@ -534,6 +557,10 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 	switch {
 	case errors.Is(err, ErrNotReached):
 		return d.end(ctx, j, p, failure{TextNotReached})
+	case errors.Is(err, ErrNoAnswer) && d.neverBegun(p.RequestID):
+		// systemd dropped the connection, or the helper ended before it wrote anything down:
+		// root records a job before it changes anything.
+		return d.end(ctx, j, p, failure{TextNotReached + atConsole(p.Job, p.Values)})
 	case err != nil:
 		if ctx.Err() != nil {
 			return d.end(ctx, j, p, err)
@@ -543,7 +570,25 @@ func (d *Deps) RunJob(ctx context.Context, j jobs.Job) error {
 	case res.State == StateSucceeded:
 		return d.end(ctx, j, p, nil)
 	}
-	return d.end(ctx, j, p, failure{failureText(p.Job, res.Reason, res.Detail)})
+	text := failureText(p.Job, res.Reason, res.Detail)
+	if res.Reason == ReasonBusy {
+		text += atConsole(p.Job, p.Values)
+	}
+	return d.end(ctx, j, p, failure{text})
+}
+
+// neverBegun says root's record can be read, or is not there yet, and does not hold the
+// request. A record that cannot be read says nothing.
+func (d *Deps) neverBegun(id string) bool {
+	r, err := ReadRecord(d.FS, d.dir(), d.UID, d.GID)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	if err != nil {
+		return false
+	}
+	_, _, found := r.Find(id)
+	return !found
 }
 
 // follow reads the record until it says how the job ended, or that nobody can say.

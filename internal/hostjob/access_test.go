@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"net"
 	"slices"
 	"strings"
 	"testing"
@@ -458,9 +459,11 @@ func TestAccessSettings(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 	r.file(checks.HostFoldersPath, "# x\n/srv/b\n/mnt/gone\n")
+	r.file(checks.HostFoldersDropIn, "ReadWritePaths=-/srv/b\nReadWritePaths=-/mnt/gone\n")
 	if got := r.d.folders(); !slices.Equal(got, []FolderInfo{{Path: "/mnt/gone", Problem: "not mounted"}, {Path: "/srv/b"}}) {
 		t.Errorf("%+v", got)
 	}
+	r.file(checks.HostFoldersDropIn, "")
 	r.file(checks.HostFoldersPath, "/etc\n")
 	if got := r.d.folders(); len(got) != 0 {
 		t.Errorf("a list that is not root's: %+v", got)
@@ -474,5 +477,61 @@ func TestSSHKeysWithoutAnAnswer(t *testing.T) {
 	a := actions.UserSessionActor("1", "sess", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour))
 	if _, err := reg.Invoke(context.Background(), a, ActionSSHKeys, json.RawMessage(`{}`), actions.Options{}); err == nil {
 		t.Error("an answer out of nothing")
+	}
+}
+
+// A connection that closes without a byte is "not asked" only when root's record does not
+// hold the request.
+func TestDroppedConnection(t *testing.T) {
+	for name, c := range map[string]struct {
+		record func(r *rig)
+		want   string
+	}{
+		"no record yet":             {func(*rig) {}, TextNotReached},
+		"a record that is not ours": {func(r *rig) { r.file(checks.HostJobsDir+"/"+RecordFile, "{}") }, TextUnknown},
+	} {
+		r := newRig(t)
+		c.record(r)
+		n := r.helper(func(Request, net.Conn) {})
+		err := r.d.RunJob(context.Background(), job(false))
+		if err == nil || err.Error() != c.want || *n != 1 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// What cannot wait for the running job can be done on the server.
+func TestRefusalNamesTheConsole(t *testing.T) {
+	r := newRig(t)
+	r.jobs.job = true
+	reg := registry(t, r.d)
+	for name, c := range map[string][2]string{
+		ActionTerminalOff:  {`{}`, "sudo serverdock host-shell disable"},
+		ActionSSHKeyRemove: {`{"account":"sdops","fingerprint":"` + testFingerprint + `"}`, "authorized_keys"},
+	} {
+		if _, err := invoke(t, r, reg, name, c[0]); err == nil || !strings.Contains(err.Error(), c[1]) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if got := failureText(JobFolderDrop, ReasonRestart, ""); !strings.Contains(got, "without the folder") {
+		t.Error(got)
+	}
+	if got := reasonText(JobFolderAdd, ReasonRestartLeft); strings.Contains(got, "was taken back") {
+		t.Error(got)
+	}
+	if got := failureText(JobFolderAdd, ReasonDockerRoot, DetailNoDocker); !strings.Contains(got, "was not found") || !ValidDetail(DetailNoDocker) {
+		t.Error(got)
+	}
+}
+
+// The list and the drop-in that differ are said.
+func TestFoldersThatDiffer(t *testing.T) {
+	r := newRig(t)
+	r.file(checks.HostFoldersPath, "/srv/listed\n/srv/both\n")
+	r.file(checks.HostFoldersDropIn, "[Service]\nReadWritePaths=-/srv/both\nReadWritePaths=-/srv/written\nReadWritePaths=-/etc\n")
+	got := r.d.folders()
+	if len(got) != 3 || got[0] != (FolderInfo{Path: "/srv/both"}) || got[1].Path != "/srv/listed" || !strings.Contains(got[1].Problem, "do not name") ||
+		got[2].Path != "/srv/written" || !strings.Contains(got[2].Problem, "Left over") {
+		t.Errorf("%+v", got)
 	}
 }

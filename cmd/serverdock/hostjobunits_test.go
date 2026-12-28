@@ -60,7 +60,7 @@ func TestHostJobUnitsText(t *testing.T) {
 			}
 		}
 	}
-	for name, v := range map[string][2]string{checks.HostReadSocketName: {checks.HostReadSocket, "4"}, checks.HostJobSocketName: {checks.HostJobSocket, "2"}} {
+	for name, v := range map[string][2]string{checks.HostReadSocketName: {checks.HostReadSocket, "4"}, checks.HostJobSocketName: {checks.HostJobSocket, "8"}} {
 		has(name, "ListenStream="+v[0], "MaxConnections="+v[1], "Accept=yes", "SocketUser=root", "SocketGroup=serverdock", "SocketMode=0660", "RemoveOnStop=yes", "WantedBy=sockets.target")
 	}
 	has(hostReadService, "ExecStart=/usr/local/bin/serverdock host-read", "StandardInput=socket", "CollectMode=inactive-or-failed", "RuntimeMaxSec=1min", "MemoryMax=128M")

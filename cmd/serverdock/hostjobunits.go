@@ -78,7 +78,9 @@ StandardError=journal
 func hostJobUnits() map[string]string {
 	return map[string]string{
 		checks.HostReadSocketName: hostSocketText("reading the server's services and logs", checks.HostReadSocket, "4"),
-		checks.HostJobSocketName:  hostSocketText("jobs on the server", checks.HostJobSocket, "2"),
+		// The install lock lets one job run at a time: the places are for the answers that
+		// refuse. A connection that systemd drops would read as "outcome not known".
+		checks.HostJobSocketName: hostSocketText("jobs on the server", checks.HostJobSocket, "8"),
 		// A followed log is read every few seconds: systemd's lines about each start would
 		// fill the journal that is being read. Our own lines, only failures, are notices.
 		hostReadService: hostHelperText("one read of the server", "host-read",

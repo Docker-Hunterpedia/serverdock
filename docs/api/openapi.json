@@ -19910,16 +19910,11 @@
                 "sudo": {
                   "description": "it may use sudo for everything",
                   "type": "boolean"
-                },
-                "terminal": {
-                  "description": "the terminal can be turned on for it",
-                  "type": "boolean"
                 }
               },
               "required": [
                 "name",
                 "can_become_root",
-                "terminal",
                 "keys"
               ],
               "type": "object"
