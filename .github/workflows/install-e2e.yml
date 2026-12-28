@@ -13,9 +13,9 @@
 # When: every night, on pushes to release branches, and on pull requests labelled `ci:full` (not every pull request;
 # a labelled pull request runs ubuntu-24.04 only). Adding the label `ci:full` starts it; adding any other label
 # starts nothing. While the label stays on, EVERY push to the pull request (event `synchronize`) starts it again and
-# cancels the run before: a full run of 33 jobs per push (the build job and 32 scenario jobs: 26 scenarios, and
+# cancels the run before: a full run of 34 jobs per push (the build job and 33 scenario jobs: 27 scenarios, and
 # the 6 Docker cases again with Docker 27). Take the label off to stop that. The nightly run and a push to a release
-# branch are 78 jobs (2 build jobs, and 76 scenario jobs: 3 runners x 26 scenarios less 14 that are not run on
+# branch are 81 jobs (2 build jobs, and 79 scenario jobs: 3 runners x 27 scenarios less 14 that are not run on
 # every runner, plus 12 Docker cases again with Docker 25 and 27). The step 16 release gate
 # is this workflow green on the release branch.
 #
@@ -142,6 +142,7 @@ jobs:
           - TestE2EUninstall
           - TestE2EHostShell
           - TestE2EHostJobs
+          - TestE2EHostServer
         exclude:
           # The longest scenarios (a 10 minute cap; the interrupted installs: each cut scenario has its own 5 minute
           # cap per command and stays under the 50 minute test timeout) are not about the distribution: they run on

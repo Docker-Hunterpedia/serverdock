@@ -33,47 +33,59 @@ var jobUnits = []string{"serverdock-host-read.socket", "serverdock-host-job.sock
 
 // helperAnswer is the last line a helper sent; the zero value says there was none.
 type helperAnswer struct {
-	State  string   `json:"state"`
-	Reason string   `json:"reason"`
-	Output []string `json:"output"`
-	Data   struct {
-		UID int `json:"uid"`
-	} `json:"data"`
+	State  string          `json:"state"`
+	Reason string          `json:"reason"`
+	Output []string        `json:"output"`
+	Data   json.RawMessage `json:"data"`
+}
+
+// jobID is the request id of the scenario's n-th request.
+func jobID(n int) string { return strings.Repeat("0", 24) + strconv.FormatInt(int64(10000000+n), 10) }
+
+// useSocketClient copies this test program to where the other accounts can run it.
+func (h *host) useSocketClient() {
+	h.t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.must(h.rootSh("install -m 0755 "+shq(exe)+" "+jobClientPath), "copying the socket client")
+}
+
+// send runs the client as user ("" is root) and returns what came back. silent keeps the
+// answer (journal lines) out of the transcript.
+func (h *host) send(user, socket, request string, silent bool, env ...string) (helperAnswer, string) {
+	h.t.Helper()
+	var args []string
+	if user != "" {
+		args = []string{"runuser", "-u", user, "--"}
+	}
+	args = append(args, "env", "SERVERDOCK_E2E_HELPER=sockclient", "SERVERDOCK_E2E_SOCKET="+socket, "SERVERDOCK_E2E_REQUEST="+request)
+	args = append(append(args, env...), jobClientPath)
+	r := h.sudoO(opts{Timeout: 5 * time.Minute, Silent: silent}, args...)
+	var last helperAnswer
+	for _, l := range strings.Split(r.Out, "\n") {
+		var line struct {
+			Result *helperAnswer `json:"result"`
+		}
+		if json.Unmarshal([]byte(l), &line) == nil && line.Result != nil {
+			last = *line.Result
+		}
+	}
+	return last, r.All()
 }
 
 func TestE2EHostJobs(t *testing.T) {
 	h := newHost(t)
 	h.fresh(relset.New)
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.must(h.rootSh("install -m 0755 "+shq(exe)+" "+jobClientPath), "copying the socket client")
-
-	// send runs the client as user ("" is root) and returns what came back.
+	h.useSocketClient()
 	send := func(user, socket, request string, env ...string) (helperAnswer, string) {
 		h.t.Helper()
-		var args []string
-		if user != "" {
-			args = []string{"runuser", "-u", user, "--"}
-		}
-		args = append(args, "env", "SERVERDOCK_E2E_HELPER=sockclient", "SERVERDOCK_E2E_SOCKET="+socket, "SERVERDOCK_E2E_REQUEST="+request)
-		args = append(append(args, env...), jobClientPath)
-		r := h.sudoO(opts{Timeout: 5 * time.Minute}, args...)
-		var last helperAnswer
-		for _, l := range strings.Split(r.Out, "\n") {
-			var line struct {
-				Result *helperAnswer `json:"result"`
-			}
-			if json.Unmarshal([]byte(l), &line) == nil && line.Result != nil {
-				last = *line.Result
-			}
-		}
-		return last, r.All()
+		return h.send(user, socket, request, false, env...)
 	}
-	id := func(n int) string { return strings.Repeat("0", 24) + strconv.FormatInt(int64(10000000+n), 10) }
+	id := jobID
 	restart := func(n int, unit string) string {
-		return `{"id":"` + id(n) + `","job":"unit.restart","values":{"unit":"` + unit + `"}}`
+		return `{"id":"` + id(n) + `","job":"unit.restart","values":{"unit":"` + unit + `","allow":"important"}}`
 	}
 	ping := func(n int) string { return `{"id":"` + id(n) + `","job":"ping"}` }
 	mainPID := func() string { return h.systemctlShow("MainPID")["MainPID"] }
@@ -135,7 +147,11 @@ func TestE2EHostJobs(t *testing.T) {
 	h.sub("read-helper", func() {
 		want := strings.TrimSpace(h.rootSh("id -u " + journalUser).Out)
 		a, out := send("serverdock", readSocket, ping(1))
-		if a.State != "succeeded" || strconv.Itoa(a.Data.UID) != want || a.Data.UID == 0 {
+		var who struct {
+			UID int `json:"uid"`
+		}
+		_ = json.Unmarshal(a.Data, &who)
+		if a.State != "succeeded" || strconv.Itoa(who.UID) != want || who.UID == 0 {
 			h.t.Errorf("ping: %+v, want the uid %s\n%s", a, want, out)
 		}
 		for _, user := range []string{"nobody", ""} {
@@ -184,7 +200,7 @@ func TestE2EHostJobs(t *testing.T) {
 			request, reason string
 			env             []string
 		}{
-			{restart(20, "docker.service"), "bad_value", nil},
+			{restart(20, "reboot.target"), "bad_value", nil},
 			{`{"id":`, "bad_request", nil},
 			{restart(21, "serverdock.service"), "too_large", []string{"SERVERDOCK_E2E_PAD=20000"}},
 		} {
