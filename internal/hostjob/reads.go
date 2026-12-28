@@ -154,9 +154,11 @@ type Settings struct {
 	JournalBytes uint64    `json:"journal_bytes" doc:"what the journal takes on the disk, 0 when unknown"`
 	CacheBytes   uint64    `json:"package_cache_bytes" doc:"the downloaded packages apt keeps"`
 	// What follows the panel fills in.
-	Read          bool     `json:"read" doc:"false: the server could not be asked, so only the fields of the disk and of updates are set"`
-	Updates       string   `json:"updates" doc:"server updates from the dashboard: on, off, off_console (only the console turns them on), not_set_up or unavailable"`
-	DiskFreeBytes uint64   `json:"disk_free_bytes" doc:"free space where ServerDock keeps its data"`
-	DiskFull      bool     `json:"disk_full" doc:"less than 100 MB is free: cleaning from the panel may not work, show clean_commands"`
-	CleanCommands []string `json:"clean_commands" doc:"what to run on the server to free space"`
+	Read          bool            `json:"read" doc:"false: the server could not be asked, so only the fields of the disk and of updates are set"`
+	Updates       string          `json:"updates" doc:"server updates from the dashboard: on, off, off_console (only the console turns them on), not_set_up or unavailable"`
+	DiskFreeBytes uint64          `json:"disk_free_bytes" doc:"free space where ServerDock keeps its data"`
+	DiskFull      bool            `json:"disk_full" doc:"less than 100 MB is free: cleaning from the panel may not work, show clean_commands"`
+	CleanCommands []string        `json:"clean_commands" doc:"what to run on the server to free space"`
+	Terminal      TerminalSetting `json:"terminal"`
+	Folders       []FolderInfo    `json:"backup_folders" doc:"the folders the dashboard allowed for backups"`
 }

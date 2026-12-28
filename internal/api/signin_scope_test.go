@@ -9,7 +9,7 @@ import (
 )
 
 // ADR 0052: exactly these actions still ask for a code after sign-in (besides
-// terminal.open_host, which takes its own each time). A new one is a decision.
+// terminal.open_host, host.ssh_key_add and host.terminal_on, which take their own each time). A new one is a decision.
 func TestTheActionsThatAskForARecentCode(t *testing.T) {
 	f := newFixture(t, true)
 	var got []string
@@ -21,8 +21,8 @@ func TestTheActionsThatAskForARecentCode(t *testing.T) {
 	want := []string{
 		"auth.passkey_register", "auth.passkey_register_begin", "auth.passkey_remove", "auth.password_change",
 		"auth.recovery_regenerate", "auth.totp_reenrol_dismiss", "auth.totp_reenroll_begin", "auth.totp_reenroll_confirm",
-		"host.autoupdates_set", "host.disk_clean_logs", "host.jobs_enable", "host.reboot", "host.service_control_important",
-		"host.swap_make", "host.swap_remove", "host.updates_set", "host.updates_upgrade", "members.set_role", "panel.set_domain", "state.set_passphrase",
+		"host.autoupdates_set", "host.disk_clean_logs", "host.folder_allow", "host.folder_remove", "host.jobs_enable", "host.reboot",
+		"host.service_control_important", "host.ssh_key_remove", "host.swap_make", "host.swap_remove", "host.terminal_off", "host.updates_set", "host.updates_upgrade", "members.set_role", "panel.set_domain", "state.set_passphrase",
 	}
 	// Packages this fixture may leave out register these.
 	for _, n := range []string{"auth.totp_reenrol_dismiss", "panel.set_domain", "state.set_passphrase"} {

@@ -33,10 +33,13 @@ func hostOpTx(ctx context.Context, tx *sql.Tx, kinds ...string) error {
 	return nil
 }
 
+// maxHostJobPayload holds a public SSH key of the largest RSA.
+const maxHostJobPayload = 12 << 10
+
 // EnqueueHostJob queues a host_job. It returns a *HostBusyError when another of the three is
 // queued or running.
 func (s *Scheduler) EnqueueHostJob(ctx context.Context, payload json.RawMessage) (id int64, err error) {
-	if len(payload) > 1024 || !json.Valid(payload) {
+	if len(payload) > maxHostJobPayload || !json.Valid(payload) {
 		return 0, invalid("the server job payload is not valid")
 	}
 	st := s.cfg.Store
@@ -66,7 +69,7 @@ func (s *Scheduler) EnqueueHostJob(ctx context.Context, payload json.RawMessage)
 // RequeueHostJob puts a host_job that an earlier ServerDock left running back in the queue,
 // with the payload that makes it follow root's record instead of asking again.
 func (s *Store) RequeueHostJob(ctx context.Context, id int64, payload json.RawMessage) (bool, error) {
-	if len(payload) > 1024 || !json.Valid(payload) {
+	if len(payload) > maxHostJobPayload || !json.Valid(payload) {
 		return false, invalid("the server job payload is not valid")
 	}
 	var n int64

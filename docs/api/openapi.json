@@ -1331,7 +1331,7 @@
                   "type": "boolean"
                 },
                 "kind": {
-                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
+                  "description": "deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold or server_access (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)",
                   "type": "string"
                 },
                 "last_at": {
@@ -19009,6 +19009,66 @@
         ],
         "type": "object"
       },
+      "HostFolderAllowInput": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "below /mnt, /media, /srv, /backup or /data; letters, digits, dots, dashes and underscores",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "HostFolderAllowOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "status": {
+            "description": "queued: the server has not done it yet; follow host.jobs_status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
+      "HostFolderRemoveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "below /mnt, /media, /srv, /backup or /data; letters, digits, dots, dashes and underscores",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "HostFolderRemoveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "status": {
+            "description": "queued: the server has not done it yet; follow host.jobs_status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
       "HostJobsEnableInput": {
         "additionalProperties": false,
         "properties": {},
@@ -19402,6 +19462,26 @@
             ],
             "type": "object"
           },
+          "backup_folders": {
+            "description": "the folders the dashboard allowed for backups",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "problem": {
+                  "description": "why ServerDock does not use it since its last start (a disk that is not mounted, the folder's modes)",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
           "clean_commands": {
             "description": "what to run on the server to free space",
             "items": {
@@ -19491,6 +19571,22 @@
             ],
             "type": "object"
           },
+          "terminal": {
+            "additionalProperties": false,
+            "properties": {
+              "account": {
+                "type": "string"
+              },
+              "state": {
+                "description": "on, off or off_console (only the console turns it on)",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
           "time_zone": {
             "type": "string"
           },
@@ -19516,7 +19612,9 @@
           "updates",
           "disk_free_bytes",
           "disk_full",
-          "clean_commands"
+          "clean_commands",
+          "terminal",
+          "backup_folders"
         ],
         "type": "object"
       },
@@ -19665,6 +19763,220 @@
         ],
         "type": "object"
       },
+      "HostSshKeyAddInput": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "description": "an account of host.ssh_keys",
+            "type": "string"
+          },
+          "code": {
+            "description": "a one-time code, used up by this action",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "key": {
+            "description": "one line of a public key: Ed25519, ECDSA or RSA (2048 bits or more), without options",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "account",
+          "key",
+          "code"
+        ],
+        "type": "object"
+      },
+      "HostSshKeyAddOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "status": {
+            "description": "queued: the server has not done it yet; follow host.jobs_status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
+      "HostSshKeyRemoveInput": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "fingerprint": {
+            "description": "SHA256:..., as host.ssh_keys lists it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "fingerprint"
+        ],
+        "type": "object"
+      },
+      "HostSshKeyRemoveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "status": {
+            "description": "queued: the server has not done it yet; follow host.jobs_status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
+      "HostSshKeysInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "HostSshKeysOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "accounts": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "can_become_root": {
+                  "description": "root in practice: the terminal needs allow_root for it",
+                  "type": "boolean"
+                },
+                "keys": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "fingerprint": {
+                        "type": "string"
+                      },
+                      "last_used": {
+                        "description": "RFC 3339; empty: not known",
+                        "type": "string"
+                      },
+                      "name": {
+                        "description": "the key's comment, cleaned",
+                        "type": "string"
+                      },
+                      "removable": {
+                        "description": "false: it is in authorized_keys2, or on more than one line",
+                        "type": "boolean"
+                      },
+                      "restricted": {
+                        "description": "the line has options: with restrictions",
+                        "type": "boolean"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "fingerprint",
+                      "removable"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "other_lines": {
+                  "description": "lines that are not understood; they are kept as they are",
+                  "type": "integer"
+                },
+                "problem": {
+                  "description": "unreadable (its key file could not be read safely) or permissions (sshd ignores keys here: the home, .ssh or the file is writable by others or owned by someone else)",
+                  "type": "string"
+                },
+                "root": {
+                  "type": "boolean"
+                },
+                "sudo": {
+                  "description": "it may use sudo for everything",
+                  "type": "boolean"
+                },
+                "terminal": {
+                  "description": "the terminal can be turned on for it",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "can_become_root",
+                "terminal",
+                "keys"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "ssh": {
+            "additionalProperties": false,
+            "properties": {
+              "authorized_keys_command": {
+                "description": "an AuthorizedKeysCommand also gives keys",
+                "type": "boolean"
+              },
+              "authorized_keys_files": {
+                "description": "AuthorizedKeysFile as sshd reports it",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "changeable": {
+                "description": "false: keys are only shown (another AuthorizedKeysFile, an AuthorizedKeysCommand, or settings that cannot be read)",
+                "type": "boolean"
+              },
+              "password_login": {
+                "description": "on (an account that is root or may use sudo can sign in with a password), off or unknown",
+                "type": "string"
+              },
+              "pubkey_off": {
+                "description": "sshd accepts no keys (PubkeyAuthentication no)",
+                "type": "boolean"
+              },
+              "unsure": {
+                "description": "why who gets in cannot be said: unreadable, match, allow_or_deny, daemon_options, forced_command, revoked_keys",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "password_login",
+              "changeable",
+              "authorized_keys_files",
+              "authorized_keys_command",
+              "pubkey_off",
+              "unsure"
+            ],
+            "type": "object"
+          }
+        },
+        "required": [
+          "ssh",
+          "accounts"
+        ],
+        "type": "object"
+      },
       "HostSwapMakeInput": {
         "additionalProperties": false,
         "properties": {
@@ -19701,6 +20013,73 @@
         "type": "object"
       },
       "HostSwapRemoveOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "status": {
+            "description": "queued: the server has not done it yet; follow host.jobs_status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
+      "HostTerminalOffInput": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "HostTerminalOffOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "job": {
+            "type": "integer"
+          },
+          "status": {
+            "description": "queued: the server has not done it yet; follow host.jobs_status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "job",
+          "status"
+        ],
+        "type": "object"
+      },
+      "HostTerminalOnInput": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "description": "the account the shell runs as",
+            "type": "string"
+          },
+          "allow_root": {
+            "description": "the account is root in practice and may have the shell all the same",
+            "type": "boolean"
+          },
+          "code": {
+            "description": "a one-time code, used up by this action",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "server_name": {
+            "description": "the server's name, typed, when allow_root is set",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "code"
+        ],
+        "type": "object"
+      },
+      "HostTerminalOnOutput": {
         "additionalProperties": false,
         "properties": {
           "job": {
@@ -82025,6 +82404,364 @@
         "x-sd-session-only": true
       }
     },
+    "/api/v1/actions/host.folder_allow": {
+      "post": {
+        "operationId": "host.folder_allow",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostFolderAllowInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/HostFolderAllowOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Allow a folder for local backups and restart ServerDock. It raises an alert. Refused while other jobs run. Needs a signed-in session and a recent two-factor code.",
+        "tags": [
+          "host"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/host.folder_remove": {
+      "post": {
+        "operationId": "host.folder_remove",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostFolderRemoveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/HostFolderRemoveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Take back a folder that was allowed for backups and restart ServerDock. The folder and its files stay. Refused while a backup target uses it or other jobs run. Needs a signed-in session and a recent two-factor code.",
+        "tags": [
+          "host"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/host.jobs_enable": {
       "post": {
         "operationId": "host.jobs_enable",
@@ -83645,6 +84382,543 @@
         "x-sd-session-only": true
       }
     },
+    "/api/v1/actions/host.ssh_key_add": {
+      "post": {
+        "operationId": "host.ssh_key_add",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostSshKeyAddInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/HostSshKeyAddOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Add a public key to an account's authorized_keys. Every added key raises an alert. Needs a signed-in session and a one-time code of its own.",
+        "tags": [
+          "host"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/host.ssh_key_remove": {
+      "post": {
+        "operationId": "host.ssh_key_remove",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostSshKeyRemoveInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/HostSshKeyRemoveOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Remove a public key from an account's authorized_keys. Refused when no key or password would be left to sign in with. Needs a signed-in session and a recent two-factor code.",
+        "tags": [
+          "host"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/host.ssh_keys": {
+      "post": {
+        "operationId": "host.ssh_keys",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostSshKeysInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/HostSshKeysOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The accounts that may sign in over SSH, their keys, and when each was last used. Session only.",
+        "tags": [
+          "host"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/host.swap_make": {
       "post": {
         "operationId": "host.swap_make",
@@ -83993,6 +85267,364 @@
           }
         ],
         "summary": "Remove ServerDock's swap file. Refused when what is in it would not fit in memory. Needs a signed-in session and a recent two-factor code.",
+        "tags": [
+          "host"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/host.terminal_off": {
+      "post": {
+        "operationId": "host.terminal_off",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostTerminalOffInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/HostTerminalOffOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Turn the shell on the server off. Open shells end. Needs a signed-in session and a recent two-factor code.",
+        "tags": [
+          "host"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/host.terminal_on": {
+      "post": {
+        "operationId": "host.terminal_on",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostTerminalOnInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/HostTerminalOnOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Turn the shell on the server on for an account. An account that is root in practice needs allow_root and the server's typed name. It raises an alert, and is refused when the console turned the terminal off. Needs a signed-in session and a one-time code of its own.",
         "tags": [
           "host"
         ],

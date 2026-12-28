@@ -21,6 +21,15 @@ const (
 	JobSwapRemove  = "swap.remove"
 	JobAutoUpdates = "autoupdates.set"
 	JobUpdatesSet  = "updates.set"
+	JobKeyAdd      = "sshkeys.add"
+	JobKeyRemove   = "sshkeys.remove"
+	JobTerminalSet = "terminal.set"
+	JobFolderAdd   = "folder.allow"
+	JobFolderDrop  = "folder.remove"
+
+	// RootReadKeys is a read that only root can answer: it is asked of the job socket, and
+	// is no job: nothing is recorded and nothing changes.
+	RootReadKeys = "sshkeys.list"
 
 	UnitServerDock = "serverdock.service"
 
@@ -29,6 +38,7 @@ const (
 	ReadServices = "services"
 	ReadJournal  = "journal"
 	ReadSettings = "settings"
+	ReadKeyUses  = "key_uses"
 )
 
 // The values of the jobs.
@@ -73,6 +83,15 @@ var jobTable = []Job{
 	{Name: JobSwapRemove, Timeout: 30 * time.Minute, values: noValues},
 	{Name: JobAutoUpdates, Timeout: 40 * time.Minute, values: autoValues},
 	{Name: JobUpdatesSet, Timeout: 5 * time.Minute, values: oneOf("state", On, Off)},
+	{Name: JobKeyAdd, Timeout: 2 * time.Minute, values: keyAddValues},
+	{Name: JobKeyRemove, Timeout: 2 * time.Minute, values: keyRemoveValues},
+	{Name: JobTerminalSet, Timeout: 5 * time.Minute, values: terminalValues},
+	{Name: JobFolderAdd, Timeout: 10 * time.Minute, values: folderValues},
+	{Name: JobFolderDrop, Timeout: 10 * time.Minute, values: folderValues},
+}
+
+var rootReadTable = []Job{
+	{Name: RootReadKeys, Timeout: 8 * time.Second, values: noValues},
 }
 
 var readTable = []Job{
@@ -81,6 +100,7 @@ var readTable = []Job{
 	// D11: 5 seconds of reading; it says when it stopped early.
 	{Name: ReadJournal, Timeout: 5 * time.Second, values: journalValues},
 	{Name: ReadSettings, Timeout: 8 * time.Second, values: noValues},
+	{Name: ReadKeyUses, Timeout: 5 * time.Second, values: noValues},
 }
 
 // strs reads every value as a text, and accepts no key that is not listed.
@@ -142,9 +162,50 @@ func autoValues(v map[string]json.RawMessage) (map[string]string, bool) {
 	return nil, false
 }
 
-// Jobs and Reads are the names of the two tables.
-func Jobs() []string  { return names(jobTable) }
-func Reads() []string { return names(readTable) }
+func keyAddValues(v map[string]json.RawMessage) (map[string]string, bool) {
+	out, ok := strs(v, "account", "key")
+	if !ok || !ValidAccount(out["account"]) {
+		return nil, false
+	}
+	if _, err := ParseNewKey(out["key"]); err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
+func keyRemoveValues(v map[string]json.RawMessage) (map[string]string, bool) {
+	out, ok := strs(v, "account", "fingerprint")
+	if !ok || !ValidAccount(out["account"]) || !ValidFingerprint(out["fingerprint"]) {
+		return nil, false
+	}
+	return out, true
+}
+
+func terminalValues(v map[string]json.RawMessage) (map[string]string, bool) {
+	out, ok := strs(v, "state", "account", "allow_root")
+	switch {
+	case !ok:
+		return nil, false
+	case out["state"] == Off:
+		return out, len(out) == 1
+	case out["state"] == On:
+		return out, len(out) == 3 && ValidAccount(out["account"]) && (out["allow_root"] == Yes || out["allow_root"] == No)
+	}
+	return nil, false
+}
+
+func folderValues(v map[string]json.RawMessage) (map[string]string, bool) {
+	out, ok := strs(v, "path")
+	if !ok || !ValidFolder(out["path"]) {
+		return nil, false
+	}
+	return out, true
+}
+
+// Jobs, Reads and RootReads are the names of the three tables.
+func Jobs() []string      { return names(jobTable) }
+func Reads() []string     { return names(readTable) }
+func RootReads() []string { return names(rootReadTable) }
 
 func names(t []Job) []string {
 	var out []string
@@ -187,6 +248,9 @@ func check(t []Job, r Request) (Job, map[string]string, error) {
 	}
 	return Job{}, nil, &Refusal{ReasonUnknownJob}
 }
+
+// CheckRootRead is CheckJob for the reads that the job socket answers.
+func CheckRootRead(r Request) (Job, map[string]string, error) { return check(rootReadTable, r) }
 
 // CheckJob and CheckRead are the root side's decision about a request.
 func CheckJob(r Request) (Job, map[string]string, error)  { return check(jobTable, r) }

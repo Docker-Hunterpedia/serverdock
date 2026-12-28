@@ -13,9 +13,10 @@ import (
 
 // The SSH keys ServerDock makes are for backup targets only (plan 0042, security notes):
 // outside this package no code opens an SFTP session, and only the shown host key and
-// fingerprint are read with x/crypto/ssh.
+// fingerprint are read with x/crypto/ssh. The server's own SSH keys (plan 0049 D8) are public
+// keys that are parsed and fingerprinted there too.
 func TestOnlyThisPackageSpeaksSSH(t *testing.T) {
-	allowed := map[string]bool{"internal/backup/target.go": true}
+	allowed := map[string]bool{"internal/backup/target.go": true, "internal/hostjob/access.go": true}
 	root := "../../.."
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -47,14 +48,16 @@ func TestOnlyThisPackageSpeaksSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// target.go only shows a fingerprint: it never signs in.
-	src, err := os.ReadFile(filepath.Join(root, "internal/backup/target.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, bad := range []string{"ssh.NewClient", "ssh.Dial", "ssh.ParsePrivateKey", "ssh.Password"} {
-		if strings.Contains(string(src), bad) {
-			t.Errorf("target.go uses %s", bad)
+	// They read public keys: they never sign in.
+	for file := range allowed {
+		src, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, bad := range []string{"ssh.NewClient", "ssh.Dial", "ssh.ParsePrivateKey", "ssh.ParseRawPrivateKey", "ssh.Password"} {
+			if strings.Contains(string(src), bad) {
+				t.Errorf("%s uses %s", file, bad)
+			}
 		}
 	}
 }

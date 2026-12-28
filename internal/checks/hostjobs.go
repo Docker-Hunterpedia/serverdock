@@ -15,6 +15,14 @@ const (
 	// dashboard turned them off: the dashboard may then turn them on again.
 	HostUpdatesPanelOff = "# Turned off in the ServerDock dashboard."
 	HostShellOffMarker  = "/etc/serverdock/host-shell.off"
+	// HostShellPanelOff is the first line of the terminal's marker when the dashboard turned
+	// it off: the dashboard may then turn it on again. HostShellConfPath is root's permission.
+	HostShellPanelOff = "# Turned off in the ServerDock dashboard."
+	HostShellConfPath = "/etc/serverdock/host-shell.conf"
+	// HostFoldersPath is root's list of the backup folders the dashboard allowed, and
+	// HostFoldersDropIn the drop-in of ServerDock's unit that makes them writable.
+	HostFoldersPath   = "/etc/serverdock/backup-folders"
+	HostFoldersDropIn = "/etc/systemd/system/serverdock.service.d/60-serverdock-folders.conf"
 	// JournalUser is the account the read helper gives up root to; JournalGroup is its only group.
 	JournalUser  = "serverdock-journal"
 	JournalGroup = "systemd-journal"

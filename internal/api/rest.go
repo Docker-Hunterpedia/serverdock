@@ -160,8 +160,8 @@ func (s *Server) runAction(w http.ResponseWriter, r *http.Request) {
 		RequestID: reqID, // always generated here, never taken from the client
 	}
 	report := func(error) {}
-	// The one action that takes a one-time code itself: guessing is slowed here as at reauth.
-	if name == "terminal.open_host" && p.Kind == SessionPrincipal && !dry && s.cfg.Auth != nil && s.cfg.Auth.CodeTry != nil {
+	// The actions that take a one-time code themselves: guessing is slowed here as at reauth.
+	if actions.TakesOwnCode(name) && p.Kind == SessionPrincipal && !dry && s.cfg.Auth != nil && s.cfg.Auth.CodeTry != nil {
 		var ok bool
 		if report, ok = s.cfg.Auth.CodeTry(w, r, p.Session.UserID); !ok {
 			return

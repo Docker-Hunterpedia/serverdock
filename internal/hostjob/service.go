@@ -136,6 +136,50 @@ func reasonText(job, reason string) string {
 		return "It started and stopped again. Read its logs to see why."
 	case ReasonUpdatesConsole:
 		return TextUpdatesConsole
+	case ReasonAccount:
+		return "That account cannot be used: it has no login shell, is locked, belongs to ServerDock, or SSH does not let it sign in."
+	case ReasonSSHUnknown:
+		return "ServerDock cannot read the server's SSH settings (`sshd -T`), so no key was changed."
+	case ReasonKeysElsewhere:
+		return "SSH on this server takes keys from somewhere else (AuthorizedKeysFile or AuthorizedKeysCommand), so ServerDock shows them and changes none."
+	case ReasonPubkeyOff:
+		return "SSH on this server accepts no keys (PubkeyAuthentication no), so none was added."
+	case ReasonKeyFile:
+		return "The account's key file is not a plain file ServerDock can change safely (a link, another owner, too large, or changed during the job). Nothing was changed."
+	case ReasonKeyModes:
+		return "SSH would ignore a key there: the home directory, .ssh or authorized_keys is writable by others or belongs to someone else. Nothing was changed."
+	case ReasonKeyThere:
+		return "That key is in the file already, with restrictions, so a second line would do nothing. Nothing was changed."
+	case ReasonNoKey:
+		return "The account's authorized_keys does not hold that key."
+	case ReasonKeyTwice:
+		return "That key is on more than one line of the file. ServerDock takes out one line only: remove it on the server."
+	case ReasonKeyFixed:
+		return "That key is (also) in authorized_keys2, which ServerDock does not change. Remove it on the server."
+	case ReasonLastKey:
+		return "No key that is sure to work would be left, and password sign-in is off, so the key stays. Add another key first."
+	case ReasonUnsureKey:
+		return "ServerDock cannot tell who SSH lets in here (Match, AllowUsers, a forced command or a file it cannot read), and password sign-in is off or unknown, so no key is removed. Remove it on the server."
+	case ReasonShellConsole:
+		return TextShellConsole
+	case ReasonNeedsRoot:
+		return "That account is root on the server (sudo without a password, the docker group or the like). The terminal is turned on for it only when you say so: allow_root, and the server's name."
+	case ReasonShellLeft:
+		return "The terminal could not be turned off completely. No new shell opens. See `sudo serverdock host-shell status` on the server."
+	case ReasonFolderPath:
+		return "That folder cannot be used: every folder above it must exist, belong to root and be closed to writing by others, and no part may be a link."
+	case ReasonFolderTaken:
+		return "That folder is, holds or lies in a folder that is used already: ServerDock's data, Docker's, another backup folder or a bind root."
+	case ReasonFolderOwner:
+		return "That folder belongs to another user, so ServerDock does not take it."
+	case ReasonFolderFull:
+		return "That folder belongs to root and is not empty, so ServerDock does not take it over. Name a new folder inside it."
+	case ReasonNoFolder:
+		return "That folder is not one the dashboard allowed."
+	case ReasonDockerRoot:
+		return "Docker did not say where it keeps its data, so the folder could not be judged. Nothing was changed."
+	case ReasonRestart:
+		return "ServerDock did not come back with the new folder, so the change was taken back."
 	case ReasonTimerMasked:
 		return "A timer that installs updates is masked on this server, so nothing was changed. On the server run: `sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer`"
 	case ReasonInstall:
@@ -207,8 +251,20 @@ type Deps struct {
 	// EnableUpdates queues the check that turns the buttons on (hostupdate).
 	EnableUpdates func(ctx context.Context, requestedBy string) (int64, error)
 	Act           ActionRunner
-	Log           *slog.Logger
-	Now           func() time.Time
+	// Codes checks the one-time codes of the actions that take their own (nil: refused).
+	Codes Coder
+	// Hostname is the server's name, typed to turn the terminal on for root.
+	Hostname string
+	// Terminal says whether the shell on the server is on, and for which account.
+	Terminal func() (account string, on bool)
+	// FolderInUse says a backup target is in the folder or below it (nil: cannot say).
+	FolderInUse func(ctx context.Context, path string) (bool, error)
+	// FolderProblem is why ServerDock does not use an allowed folder, or "".
+	FolderProblem func(path string) string
+	// Alert tells the administrators of a change that outlives a session.
+	Alert func(job int64, title, detail string)
+	Log   *slog.Logger
+	Now   func() time.Time
 	// Sleep waits d or until ctx ends (nil: a timer that exists only while a job follows).
 	Sleep func(ctx context.Context, d time.Duration) error
 }
@@ -320,10 +376,13 @@ type Payload struct {
 	Follow bool `json:"follow,omitempty"`
 }
 
+// maxPayload holds a public key of the largest RSA.
+const maxPayload = 12 << 10
+
 func decodePayload(b []byte) (Payload, error) {
 	var p Payload
 	bad := errors.New("the server job has no valid request")
-	if len(b) > 1024 || json.Unmarshal(b, &p) != nil || !ValidID(p.RequestID) {
+	if len(b) > maxPayload || json.Unmarshal(b, &p) != nil || !ValidID(p.RequestID) {
 		return Payload{}, bad
 	}
 	if _, _, err := CheckJob(Request{Job: p.Job, Values: Values(p.Values)}); err != nil {
@@ -344,6 +403,22 @@ func (d *Deps) Refuse(ctx context.Context, job string, values map[string]string,
 	}
 	if text := d.busy(ctx, jobID); text != "" {
 		return text
+	}
+	switch job {
+	case JobFolderDrop:
+		if d.FolderInUse == nil {
+			return TextFolderUnknown
+		}
+		switch used, err := d.FolderInUse(ctx, values["path"]); {
+		case err != nil:
+			return TextFolderUnknown
+		case used:
+			return TextFolderInUse
+		}
+		return d.cutOff(ctx, UnitServerDock, jobID)
+	case JobFolderAdd:
+		// Both restart ServerDock.
+		return d.cutOff(ctx, UnitServerDock, jobID)
 	}
 	// Restarting Docker or ServerDock, or what they need, cuts off what runs, as restarting
 	// the server does.
@@ -517,12 +592,14 @@ func (d *Deps) end(ctx context.Context, j jobs.Job, p Payload, err error) error 
 	return err
 }
 
-// record writes the job's outcome to the activity log as the system actor.
+// record raises the alert the job calls for, and writes its outcome to the activity log as
+// the system actor.
 func (d *Deps) record(job int64, p Payload, state string) {
+	d.alert(job, p, state)
 	if d.Act == nil {
 		return
 	}
-	raw, _ := json.Marshal(RecordedIn{Job: p.Job, Values: p.Values, State: state, RequestID: p.RequestID})
+	raw, _ := json.Marshal(RecordedIn{Job: p.Job, Values: Recorded(p.Job, p.Values), State: state, RequestID: p.RequestID})
 	ctx, cancel := context.WithTimeout(context.Background(), recordTimeout)
 	defer cancel()
 	if _, err := d.Act.Invoke(ctx, ActionRecorded, raw, actions.Options{RequestID: jobs.RequestID(job, 1)}); err != nil {
@@ -665,7 +742,7 @@ func (d *Deps) status(ctx context.Context) StatusOut {
 	if err != nil {
 		return out
 	}
-	j := &JobOut{ID: row.ID, Job: p.Job, Unit: p.Values["unit"], Values: p.Values, State: row.State, Error: row.Error}
+	j := &JobOut{ID: row.ID, Job: p.Job, Unit: p.Values["unit"], Values: Recorded(p.Job, p.Values), State: row.State, Error: row.Error}
 	state, e := d.lookup(p.RequestID)
 	j.Outcome, j.StartedAt, j.FinishedAt = state, iso(e.StartedAt), iso(e.FinishedAt)
 	// Before the job has asked, there is nothing to say yet: not "unknown".
@@ -691,7 +768,7 @@ func (in RecordedIn) Validate() error {
 	default:
 		return errors.New("state must be succeeded, failed, interrupted or unknown")
 	}
-	if _, _, err := CheckJob(Request{Job: in.Job, Values: Values(in.Values)}); err != nil || !ValidID(in.RequestID) {
+	if !validRecorded(in.Job, in.Values) || !ValidID(in.RequestID) {
 		return errors.New("not a job that was asked for")
 	}
 	return nil

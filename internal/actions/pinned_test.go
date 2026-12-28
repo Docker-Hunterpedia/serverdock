@@ -22,7 +22,7 @@ func TestPinnedReadScopes(t *testing.T) {
 	}
 	admin := []string{"backups.targets", "databases.upgrade_check"}
 	// Plan 0047: the list of terminals and a database's tables are for a signed-in admin only.
-	session := []string{"terminal.list", "explorer.tables", "host.jobs_status", "host.services", "host.logs_follow", "host.server_settings"}
+	session := []string{"terminal.list", "explorer.tables", "host.jobs_status", "host.services", "host.logs_follow", "host.server_settings", "host.ssh_keys"}
 	read := []string{"volumes.list", "volumes.backups"}
 	// Plan 0047: rows and keys are sensitive, so only a person with a fresh second factor.
 	secret := []string{"explorer.rows", "explorer.keys", "explorer.key", "host.logs"}
@@ -121,7 +121,8 @@ func TestPinnedChanges(t *testing.T) {
 		}
 		// The window is asked for unless the action takes a code of its own.
 		_, err := e.reg.Invoke(ctx, UserActor("u", RoleAdmin, ScopeAdmin, time.Time{}), name, raw("web"), Options{Confirm: "web"})
-		if want := p.ownCode || (!p.sensitive && p.risk != RiskDestructive); (err == nil) != want {
+		// A sensitive action asks for the session's two-factor whatever else it takes.
+		if want := !p.sensitive && (p.ownCode || p.risk != RiskDestructive); (err == nil) != want {
 			t.Errorf("%s with no fresh code: %v", name, err)
 		}
 		if other := pinnedDef(p.risk, p); p.risk == RiskDestructive {

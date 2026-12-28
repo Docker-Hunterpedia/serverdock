@@ -153,8 +153,13 @@ func (r *runner) checkUnitOverrides() []Result {
 	} else if p := syscallFilterProblem(got); p != "" {
 		diffs = append(diffs, p)
 	}
+	// The backup folders root allowed make ReadWritePaths longer, and that is meant.
+	folders, ferr := ReadHostFolders(r.env.fs(), 0)
 	for _, kv := range unitWanted() {
 		got, ok := show[kv[0]]
+		if ok && kv[0] == "ReadWritePaths" && ferr == nil {
+			got = withoutFolders(got, folders)
+		}
 		switch {
 		case !ok:
 			missing = append(missing, kv[0])
@@ -671,27 +676,8 @@ func flagsFromEnvFile(b []byte) string {
 	return flags
 }
 
-// bindRootsFromEnvFile reads --bind-root values from the SERVERDOCK_FLAGS= line of
-// server.env (the last such line wins; the flags are split on white space).
-func bindRootsFromEnvFile(b []byte) []string {
-	flags := flagsFromEnvFile(b)
-	var roots []string
-	f := strings.Fields(flags)
-	for i := 0; i < len(f) && len(roots) < 64; i++ {
-		tok := strings.TrimLeft(f[i], "-")
-		if len(f[i])-len(tok) < 1 || len(f[i])-len(tok) > 2 {
-			continue
-		}
-		switch {
-		case tok == "bind-root" && i+1 < len(f):
-			roots = append(roots, f[i+1])
-			i++
-		case strings.HasPrefix(tok, "bind-root="):
-			roots = append(roots, strings.TrimPrefix(tok, "bind-root="))
-		}
-	}
-	return roots
-}
+// bindRootsFromEnvFile reads the --bind-root values of server.env.
+func bindRootsFromEnvFile(b []byte) []string { return FlagValues(b, "bind-root") }
 
 // checkBindRoots reports, for each bind root, the nosuid and nodev flags of the mount
 // that holds it, read from the HOST's mount table (F1: inside the service every mount

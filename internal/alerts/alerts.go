@@ -102,6 +102,9 @@ const (
 	KindDatabaseAccessClosed = "database_access_closed"
 	// KindCIDeploy: a CI job asked for a deploy (plan 0045).
 	KindCIDeploy = "ci_deploy"
+	// KindServerAccess: an SSH key, the terminal or a backup folder was added from the
+	// dashboard (plan 0049; loud).
+	KindServerAccess = "server_access"
 )
 
 // Thresholds (plan 0011 decisions D9, D10).
@@ -1330,7 +1333,7 @@ func (e *Engine) Notice(a Alert) { e.Raise(a) }
 
 // AlertOut is one alert row.
 type AlertOut struct {
-	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm or dns_restore_hold (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
+	Kind        string   `json:"kind" doc:"deploy_failed, service_unhealthy, high_memory, high_cpu, disk_low, cert_expiring, cleanup_failed, update_available, backup_failed, restore_test_failed, task_failed, shield, host_restart, host_update, server_offline, server_instance_changed, server_cert_expiring, server_session_takeover, server_old_cert_in_use, person_joined, admin_added, auto_update, auto_update_policy, dns_token_failed, dns_revoked_server, dns01_refused, tunnel_down, server_certs_unchecked, internal_ca_ending, internal_ca_confirm, dns_restore_hold or server_access (host_restart: the check after a Docker or server restart; host_update: a server update from the panel failed)"`
 	Service     string   `json:"service,omitempty" doc:"<project>/<service>, when the alert is about one service"`
 	Title       string   `json:"title"`
 	Detail      string   `json:"detail,omitempty"`

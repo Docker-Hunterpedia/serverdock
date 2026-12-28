@@ -31,8 +31,21 @@ const (
 	followAge = 10 * time.Minute
 )
 
-// ask sends one read to the helper and returns its data.
+// ask sends one read to the read helper and returns its data.
 func (d *Deps) ask(ctx context.Context, read string, values map[string]string, into any) error {
+	socket := d.ReadSocket
+	if socket == "" {
+		socket = checks.HostReadSocket
+	}
+	return d.askAt(ctx, socket, read, values, into)
+}
+
+// askRoot is ask for what only root can read: it is asked of the job socket.
+func (d *Deps) askRoot(ctx context.Context, read string, into any) error {
+	return d.askAt(ctx, d.socket(), read, nil, into)
+}
+
+func (d *Deps) askAt(ctx context.Context, socket, read string, values map[string]string, into any) error {
 	switch checks.HostJobsAvailability(d.FS) {
 	case checks.HostJobsOn:
 	case checks.HostJobsOff:
@@ -43,10 +56,6 @@ func (d *Deps) ask(ctx context.Context, read string, values map[string]string, i
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
 		return err
-	}
-	socket := d.ReadSocket
-	if socket == "" {
-		socket = checks.HostReadSocket
 	}
 	ctx, cancel := context.WithTimeout(ctx, readLimit)
 	defer cancel()
@@ -432,6 +441,7 @@ func Register(r *actions.Registry, d *Deps) {
 	change(r, ActionEnable, "Turn on the server buttons: the next check for updates adds two sockets that systemd holds (one runs a short list of jobs as root, one reads services and logs as a user of its own, serverdock-journal). Nothing of them uses memory while idle.", true,
 		func(actions.None) string { return "server buttons" },
 		func(ctx context.Context, c actions.Call, _ actions.None) (EnqueueOut, error) { return d.enable(ctx, c) })
+	registerAccess(r, d)
 
 	actions.Register(r, actions.Def[RecordedIn, RecordedOut]{
 		Name: ActionRecorded, Summary: "Record the outcome of a job on the server (only ServerDock itself can run this, as the system).",
@@ -514,6 +524,7 @@ func (d *Deps) settings(ctx context.Context) (Settings, error) {
 		out = Settings{TimeZones: []string{}, AutoUpdates: AutoState{Origins: []string{}, Masked: []string{}}}
 	}
 	out.Read, out.Updates, out.CleanCommands = read, d.updatesState(), cleanCommands
+	out.Terminal, out.Folders = d.terminalSetting(), d.folders()
 	out.DiskFreeBytes, out.DiskFull = 0, false
 	if d.DiskFree != nil {
 		if free, ferr := d.DiskFree(); ferr == nil {

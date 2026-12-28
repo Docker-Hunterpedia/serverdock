@@ -25,6 +25,7 @@ var pinnedReads = map[string]pinned{
 	"host.logs":            {scope: ScopeAdmin, sensitive: true, sessionOnly: true, auditRead: true},
 	"host.logs_follow":     {scope: ScopeAdmin, sessionOnly: true},
 	"host.server_settings": {scope: ScopeAdmin, sessionOnly: true},
+	"host.ssh_keys":        {scope: ScopeAdmin, sessionOnly: true},
 }
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
@@ -39,6 +40,9 @@ var pinnedChanges = map[string]pinned{
 	"host.service_control":     {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	"host.timezone_set":        {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	"host.disk_clean_packages": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	// An SSH key and the terminal outlive the session: a code of their own each time (D4).
+	"host.ssh_key_add": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
+	"host.terminal_on": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
 }
 
 type pinned struct {
@@ -76,6 +80,10 @@ var pinnedRecentCode = map[string]pinned{
 	"host.swap_remove":               handOver,
 	"host.autoupdates_set":           handOver,
 	"host.updates_set":               handOver,
+	"host.ssh_key_remove":            handOver,
+	"host.terminal_off":              handOver,
+	"host.folder_allow":              handOver,
+	"host.folder_remove":             handOver,
 	// Restarting the server and installing updates (plan 0049 D4, amends ADR 0052).
 	"host.reboot":          destroy,
 	"host.updates_upgrade": destroy,
@@ -85,6 +93,13 @@ var (
 	handOver = pinned{risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, recentCode: true}
 	destroy  = pinned{risk: RiskDestructive, scope: ScopeAdmin, sensitive: true, sessionOnly: true, recentCode: true}
 )
+
+// TakesOwnCode says the action is pinned to a one-time code in its input, which it checks
+// and uses up: guessing it is slowed as at reauth.
+func TakesOwnCode(name string) bool {
+	p, ok := pinnedOf(name)
+	return ok && p.ownCode
+}
 
 // pinnedOf is what name is pinned to; a read's risk is Read.
 func pinnedOf(name string) (pinned, bool) {

@@ -99,7 +99,7 @@ type Def[In Validator, Out any] struct {
 	// session must have given a two-factor code in the last few minutes. Only pinned.go
 	// may name such an action.
 	RecentCode bool
-	// OwnCode marks a destructive action that takes a one-time code in its input and
+	// OwnCode marks a destructive or sensitive action that takes a one-time code in its input and
 	// checks and uses it up itself (plan 0047): the session's recent code is not
 	// asked for, so that one who shares the session cannot use the owner's. Only
 	// pinned.go may name such an action; Execute must refuse without a good code.

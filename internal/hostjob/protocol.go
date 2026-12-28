@@ -90,6 +90,32 @@ const (
 	ReasonUpdatesConsole = "updates_console_off"
 	// ReasonTimerMasked: a timer of apt is masked, so nothing was changed.
 	ReasonTimerMasked = "timer_masked"
+
+	// SSH keys, the terminal and the backup folders (D8 to D10).
+	ReasonAccount       = "account"
+	ReasonSSHUnknown    = "ssh_settings"
+	ReasonKeysElsewhere = "keys_elsewhere"
+	ReasonPubkeyOff     = "pubkey_off"
+	ReasonKeyFile       = "key_file"
+	ReasonKeyModes      = "key_permissions"
+	ReasonKeyThere      = "key_restricted"
+	ReasonNoKey         = "no_key"
+	ReasonKeyTwice      = "key_twice"
+	ReasonKeyFixed      = "key_other_file"
+	ReasonLastKey       = "last_key"
+	ReasonUnsureKey     = "last_key_unsure"
+	// ReasonShellConsole: the terminal was turned off at the console.
+	ReasonShellConsole = "terminal_console_off"
+	ReasonNeedsRoot    = "needs_allow_root"
+	ReasonShellLeft    = "terminal_not_off"
+	ReasonFolderPath   = "folder_path"
+	ReasonFolderTaken  = "folder_overlap"
+	ReasonFolderOwner  = "folder_owner"
+	ReasonFolderFull   = "folder_not_empty"
+	ReasonNoFolder     = "no_folder"
+	ReasonDockerRoot   = "docker_unknown"
+	// ReasonRestart: ServerDock did not come back with the change, so it was taken back.
+	ReasonRestart = "restart_failed"
 )
 
 var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, ReasonUnknownJob, ReasonBadValue,
@@ -97,7 +123,11 @@ var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, Reas
 	ReasonProtected, ReasonNoUnit, ReasonNotStartable, ReasonNeedsCode, ReasonPackages, ReasonSSHConfig, ReasonZone,
 	ReasonSwapExists, ReasonSwapOurs, ReasonSwapFS, ReasonSwapSpace, ReasonSwapMemory, ReasonForeignFile, ReasonByHand,
 	ReasonNotAsAsked, ReasonInstall,
-	ReasonInstalled, ReasonCrashed, ReasonUpdatesConsole, ReasonTimerMasked}
+	ReasonInstalled, ReasonCrashed, ReasonUpdatesConsole, ReasonTimerMasked,
+	ReasonAccount, ReasonSSHUnknown, ReasonKeysElsewhere, ReasonPubkeyOff, ReasonKeyFile, ReasonKeyModes, ReasonKeyThere,
+	ReasonNoKey, ReasonKeyTwice, ReasonKeyFixed, ReasonLastKey, ReasonUnsureKey, ReasonShellConsole, ReasonNeedsRoot,
+	ReasonShellLeft, ReasonFolderPath, ReasonFolderTaken, ReasonFolderOwner, ReasonFolderFull, ReasonNoFolder,
+	ReasonDockerRoot, ReasonRestart}
 
 // Request is the one JSON object a caller sends.
 type Request struct {

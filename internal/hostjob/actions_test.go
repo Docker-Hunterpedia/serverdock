@@ -38,6 +38,13 @@ var inputs = map[string]struct {
 	ActionAutoUpdates:      {`{"on":true,"day":"sun","hour":4,"restart":true}`, true, true},
 	ActionUpdatesSet:       {`{"on":false}`, true, true},
 	ActionEnable:           {`{}`, true, true},
+	ActionSSHKeys:          {`{}`, false, false},
+	ActionSSHKeyAdd:        {`{"account":"sdops","key":"` + testKey + `","code":"123456"}`, false, false},
+	ActionSSHKeyRemove:     {`{"account":"sdops","fingerprint":"` + testFingerprint + `"}`, true, true},
+	ActionTerminalOn:       {`{"account":"sdops","code":"123456"}`, false, false},
+	ActionTerminalOff:      {`{}`, true, true},
+	ActionFolderAllow:      {`{"path":"/srv/backups"}`, true, true},
+	ActionFolderRemove:     {`{"path":"/srv/backups"}`, true, true},
 	ActionRecorded:         {`{"job":"unit.restart","values":{"unit":"serverdock.service"},"state":"succeeded","request_id":"` + testID + `"}`, false, false},
 }
 
@@ -81,7 +88,9 @@ func TestActionsPolicy(t *testing.T) {
 		}
 		r.q.payloads = nil
 		r.d.EnableUpdates = func(context.Context, string) (int64, error) { return 1, nil }
+		r.d.FolderInUse = func(context.Context, string) (bool, error) { return false, nil }
 		_, err = reg.Invoke(context.Background(), fresh, name, in, actions.Options{})
+		// The two that take a code of their own are in TestOwnCode.
 		if c.change && name != ActionEnable {
 			if err != nil || len(r.q.payloads) != 1 {
 				t.Errorf("%s: %v (%d queued)", name, err, len(r.q.payloads))
