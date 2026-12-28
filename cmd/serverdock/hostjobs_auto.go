@@ -267,6 +267,7 @@ func (e *installEnv) autoRemove(ctx context.Context, run func(context.Context, .
 	if slices.Contains(e.maskedTimers(), autoTimerUnit) {
 		return nil // there is nothing to start again
 	}
+	_ = run(ctx, "systemctl", "reset-failed", "--", autoTimerUnit) // the count of starts, see autoResetLimit
 	return run(ctx, "systemctl", "try-restart", "--", autoTimerUnit)
 }
 
@@ -368,11 +369,14 @@ func runAutoUpdates(ctx context.Context, h *hostJobEnv, v map[string]string, ste
 	for _, argv := range [][]string{
 		{"systemctl", "daemon-reload"},
 		{"systemctl", "enable", "--", autoListUnit, autoTimerUnit},
-		{"systemctl", "restart", "--", autoTimerUnit},
 	} {
 		if err == nil {
 			err = h.do(ctx, out, argv...)
 		}
+	}
+	if err == nil {
+		h.autoResetLimit(ctx)
+		err = h.do(ctx, out, "systemctl", "restart", "--", autoTimerUnit)
 	}
 	if err == nil {
 		err = e.writeAutoFile(autoAptFile, autoAptText(ubuntu, reboot))
@@ -444,6 +448,12 @@ func (h *hostJobEnv) autoRemember(ctx context.Context) (autoBefore, error) {
 	return b, ctx.Err()
 }
 
+// autoResetLimit clears the timer's count of starts: systemd refuses the sixth within ten
+// seconds, which a few changes in a row reach. That it fails changes nothing.
+func (h *hostJobEnv) autoResetLimit(ctx context.Context) {
+	_, _ = h.Prog.RunProg(ctx, []string{"systemctl", "reset-failed", "--", autoTimerUnit}, hostProgEnv, func(string, string) {})
+}
+
 // autoRestore puts back what autoRemember saw: the old bytes, or no file where there was
 // none, and the timers as they were.
 func (h *hostJobEnv) autoRestore(ctx context.Context, out *hostjob.Output, b autoBefore) error {
@@ -471,6 +481,7 @@ func (h *hostJobEnv) autoRestore(ctx context.Context, out *hostjob.Output, b aut
 			keep(h.do(ctx, out, "systemctl", "disable", "--", t))
 		}
 	}
+	h.autoResetLimit(ctx)
 	op := "stop"
 	if b.active {
 		op = "restart"

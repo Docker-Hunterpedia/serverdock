@@ -116,6 +116,12 @@ func TestAutoUpdatesFailsAfterInstalling(t *testing.T) {
 func TestUpdatesSetJob(t *testing.T) {
 	r := newJobRig(t)
 	r.write("/etc/os-release", "ID=ubuntu\n")
+	// The requests directory is given to the service user, which only root can do for another.
+	r.peer = os.Getuid()
+	r.users[serviceUser] = userInfo{UID: r.peer, GID: os.Getegid()}
+	if err := os.MkdirAll(r.p(instData), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	set := func(state string) string { return r.job(hostjob.JobUpdatesSet, map[string]string{"state": state}) }
 	unit := checks.UnitPath(checks.UpdateKinds[0], "path")
 	if got := set(hostjob.On); got != "" || !r.has(unit) || r.has(checks.HostUpdatesOffMarker) {
@@ -200,5 +206,29 @@ func TestAutoUpdatesEnableOff(t *testing.T) {
 	rec := r.record()
 	if d := rec.Jobs[len(rec.Jobs)-1].Detail; d != want {
 		t.Errorf("recorded %q", d)
+	}
+}
+
+// systemd refuses the sixth start within ten seconds: the timer's count is cleared before
+// each restart, on and off.
+func TestAutoUpdatesClearsTheStartLimit(t *testing.T) {
+	r, _ := autoRig(t)
+	if got := r.job(hostjob.JobAutoUpdates, autoOn()); got != "" {
+		t.Fatalf("on: %q\n%s", got, r.fakeHost.out.String())
+	}
+	calls := r.prog.joined()
+	reset := slices.Index(calls, "systemctl reset-failed -- "+autoTimerUnit)
+	restart := slices.Index(calls, "systemctl restart -- "+autoTimerUnit)
+	if reset < 0 || restart != reset+1 {
+		t.Errorf("on: %v", calls)
+	}
+	r.prog.calls = nil
+	if got := r.job(hostjob.JobAutoUpdates, map[string]string{"state": hostjob.Off, "take_over": hostjob.Yes}); got != "" && got != hostjob.ReasonNotAsAsked {
+		t.Errorf("off: %q", got)
+	}
+	calls = r.prog.joined()
+	reset = slices.Index(calls, "systemctl reset-failed -- "+autoTimerUnit)
+	if restart = slices.Index(calls, "systemctl try-restart -- "+autoTimerUnit); reset < 0 || restart != reset+1 {
+		t.Errorf("off: %v", calls)
 	}
 }
