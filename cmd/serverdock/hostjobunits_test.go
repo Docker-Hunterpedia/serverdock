@@ -10,16 +10,20 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
 func jobUnit(name string) string { return checks.HostJobsUnitPath(name) }
 
-// jobCalls are the calls about the server buttons.
+// jobCalls are the calls about the server buttons that change something.
 func (h *fakeHost) jobCalls() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out []string
 	for _, c := range h.calls {
+		if strings.Contains(c, "is-active") {
+			continue
+		}
 		if strings.Contains(c, "serverdock-host-read") || strings.Contains(c, "serverdock-host-job") || strings.Contains(c, checks.JournalUser) {
 			out = append(out, c)
 		}
@@ -366,5 +370,163 @@ func TestUpgradePassesNoHostJobsOn(t *testing.T) {
 		if got := slices.Contains(f.ran[0], "--no-host-jobs"); got != off {
 			t.Errorf("off %v: %v", off, f.ran[0])
 		}
+	}
+}
+
+// installed is a Debian host with the server buttons set up and an empty call list.
+func installedWithButtons(t *testing.T) *fakeHost {
+	t.Helper()
+	h := newHost(t)
+	h.debian()
+	h.completeAt("0.1.0", "0.1.0")
+	if err := os.MkdirAll(h.p("/run/systemd/system"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if h.noJobUnits() {
+		t.Fatal("not set up")
+	}
+	return h
+}
+
+func (h *fakeHost) availability() string {
+	return checks.HostJobsAvailability(checks.OSFS{Root: h.root})
+}
+
+// "Turned off" is never said while a socket may still be open.
+func TestHostJobsDisableThatCannotClose(t *testing.T) {
+	sock := checks.HostJobSocketName
+	for name, spoil := range map[string]func(h *fakeHost){
+		"disable fails": func(h *fakeHost) { h.failCalls = []string{"systemctl disable --now " + sock} },
+		"still active":  func(h *fakeHost) { h.openSockets = []string{sock} },
+		"a foreign socket is active": func(h *fakeHost) {
+			_ = os.WriteFile(h.p(jobUnit(sock)), []byte("[Socket]\n"), 0o644)
+			h.openSockets = []string{sock}
+		},
+	} {
+		h := installedWithButtons(t)
+		spoil(h)
+		h.out.Reset()
+		code := runHostJobsCmd(context.Background(), h.env, "disable")
+		out := h.out.String()
+		if code != 1 || strings.Contains(out, "are turned off") || !strings.Contains(out, "NOT fully off") || !strings.Contains(out, sock) {
+			t.Errorf("%s: %d\n%s", name, code, out)
+		}
+		if !h.exists(checks.HostJobsOffMarker) {
+			t.Errorf("%s: no marker", name)
+		}
+		if name == "disable fails" && !h.exists(jobUnit(sock)) {
+			t.Errorf("%s: the file was removed, so nothing would try again", name)
+		}
+		// The marker path of an install says the same and ends with status 1.
+		h.mu.Lock()
+		h.active, h.enabled = false, false
+		h.mu.Unlock()
+		if code, out := h.run(h.release("0.1.0", "0.1.0")); code != 1 || !strings.Contains(out, "NOT fully off") {
+			t.Errorf("%s: install: %d\n%s", name, code, out)
+		}
+	}
+}
+
+// A "turn on" that fails half way leaves "not set up", so it can be asked for again.
+func TestHostJobsHalfFailedTurnOn(t *testing.T) {
+	for _, from := range []string{"panel", "console"} {
+		for _, call := range []string{"systemctl daemon-reload", "systemctl enable " + checks.HostReadSocketName, "systemctl restart " + checks.HostReadSocketName} {
+			h := installedWithButtons(t)
+			ctx := context.Background()
+			if code := runHostJobsCmd(ctx, h.env, "disable"); code != 0 {
+				t.Fatal(h.out.String())
+			}
+			if err := os.Remove(h.p(checks.HostJobsOffMarker)); err != nil {
+				t.Fatal(err)
+			}
+			h.failCalls = []string{call}
+			if from == "panel" {
+				h.env.hostJobsFromPanel(ctx)
+				h.wantSetup(hostjob.SetupFailed, hostjob.SetupError)
+			} else if code := runHostJobsCmd(ctx, h.env, "enable"); code != 1 {
+				t.Errorf("%s %s: enable said %d", from, call, code)
+			}
+			if got := h.availability(); got != checks.HostJobsNotSetUp || !h.noJobUnits() {
+				t.Errorf("%s %s: %s", from, call, got)
+			}
+		}
+	}
+}
+
+// What systemd did not take is put back, so the next root run tries again.
+func TestRefreshPutsTheOldUnitBackWhenSystemdFails(t *testing.T) {
+	older := unitHeader + "\n[Socket]\n# older\n"
+	for _, call := range []string{"systemctl daemon-reload", "systemctl restart " + checks.HostReadSocketName} {
+		h := installedWithButtons(t)
+		p := h.p(jobUnit(checks.HostReadSocketName))
+		if err := os.WriteFile(p, []byte(older), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		h.failCalls = []string{call}
+		if err := h.env.refreshHostJobUnits(context.Background()); err == nil {
+			t.Errorf("%s: no error", call)
+		}
+		if h.read(jobUnit(checks.HostReadSocketName)) != older {
+			t.Errorf("%s: the old text is not back", call)
+		}
+		h.failCalls = nil
+		if err := h.env.refreshHostJobUnits(context.Background()); err != nil || !h.env.hostJobUnitsCurrent() {
+			t.Errorf("%s: the next run: %v", call, err)
+		}
+	}
+}
+
+// `upgrade` of the same version: no download and no restart, but the units are dealt with.
+func TestUpgradeOfACompleteInstallDealsWithTheUnits(t *testing.T) {
+	for name, c := range map[string]struct {
+		before  func(h *fakeHost)
+		o       upgradeOpts
+		check   func(h *fakeHost) bool
+		changed bool
+	}{
+		"nothing to do": {func(*fakeHost) {}, upgradeOpts{}, func(h *fakeHost) bool { return h.env.hostJobUnitsCurrent() }, false},
+		"--no-host-jobs": {func(*fakeHost) {}, upgradeOpts{NoHostJobs: true},
+			func(h *fakeHost) bool { return h.noJobUnits() && h.exists(checks.HostJobsOffMarker) }, true},
+		"--no-host-updates": {func(*fakeHost) {}, upgradeOpts{NoHostUpdates: true},
+			func(h *fakeHost) bool {
+				return h.exists(checks.HostUpdatesOffMarker) && !h.exists(checks.UnitPath("check", "path"))
+			}, true},
+		"units missing": {func(h *fakeHost) {
+			for n := range hostJobUnits() {
+				_ = os.Remove(h.p(jobUnit(n)))
+			}
+		}, upgradeOpts{}, func(h *fakeHost) bool { return h.env.hostJobUnitsCurrent() }, true},
+		"a unit differs": {func(h *fakeHost) {
+			_ = os.WriteFile(h.p(jobUnit(hostJobService)), []byte(unitHeader+"\n"), 0o644)
+		}, upgradeOpts{}, func(h *fakeHost) bool { return h.env.hostJobUnitsCurrent() }, true},
+		"missing with a marker": {func(h *fakeHost) {
+			for n := range hostJobUnits() {
+				_ = os.Remove(h.p(jobUnit(n)))
+			}
+			_ = os.WriteFile(h.p(checks.HostJobsOffMarker), nil, 0o644)
+		}, upgradeOpts{}, func(h *fakeHost) bool { return h.noJobUnits() }, false},
+		"a foreign file": {func(h *fakeHost) {
+			_ = os.WriteFile(h.p(jobUnit(hostJobService)), []byte("mine"), 0o644)
+		}, upgradeOpts{}, func(h *fakeHost) bool { return h.read(jobUnit(hostJobService)) == "mine" }, false},
+	} {
+		h := installedWithButtons(t)
+		c.before(h)
+		f := newUpFix(t, h)
+		f.publish("0.1.0", "0.1.0", h.key)
+		c.o.BaseURL, c.o.Yes = f.base, true
+		code, out := h.upgrade(c.o)
+		if code != 0 || len(f.ran) != 0 || f.requested(release.NameAMD64) != 0 || !strings.Contains(out, "already installed") {
+			t.Errorf("%s: %d\n%s", name, code, out)
+		}
+		if !c.check(h) || c.changed == strings.Contains(out, "Nothing was changed") {
+			t.Errorf("%s: not as wanted\n%s", name, out)
+		}
+		h.mu.Lock()
+		for _, call := range h.calls {
+			if strings.HasSuffix(call, " serverdock") && strings.Contains(call, "restart") {
+				t.Errorf("%s: ServerDock was restarted: %s", name, call)
+			}
+		}
+		h.mu.Unlock()
 	}
 }

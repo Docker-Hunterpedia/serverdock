@@ -22,6 +22,7 @@ const (
 	jobReadUID = 4243
 	restartReq = `{"id":"` + jobID + `","job":"unit.restart","values":{"unit":"serverdock.service"}}`
 	restartCmd = "systemctl restart -- serverdock.service"
+	resetCmd   = "systemctl reset-failed -- serverdock.service"
 )
 
 type jobRig struct {
@@ -39,6 +40,7 @@ func newJobRig(t *testing.T) *jobRig {
 	for abs, text := range map[string]string{
 		"/proc/sys/kernel/random/boot_id": rigBoot + "\n",
 		"/etc/group":                      "root:x:0:\nsystemd-journal:x:190:\n",
+		"/etc/passwd":                     journalLine(journalComment),
 	} {
 		if err := os.MkdirAll(filepath.Dir(h.p(abs)), 0o755); err != nil {
 			t.Fatal(err)
@@ -51,6 +53,10 @@ func newJobRig(t *testing.T) *jobRig {
 	r.env = &hostJobEnv{Install: h.env, Prog: r.prog, PeerUID: func() (int, error) { return r.peer, nil },
 		Geteuid: os.Geteuid, Getegid: os.Getegid}
 	return r
+}
+
+func journalLine(comment string) string {
+	return checks.JournalUser + ":x:4243:190:" + comment + ":/nonexistent:/usr/sbin/nologin\n"
 }
 
 // unixPair is the connection systemd hands to a helper, and the caller's end of it.
@@ -135,7 +141,8 @@ func TestHostJobRunsAndRecords(t *testing.T) {
 	if code != 0 || err != nil || res.State != hostjob.StateSucceeded {
 		t.Fatalf("%d %+v %v\n%s", code, res, err, r.out.String())
 	}
-	if got := r.prog.joined(); !slices.Equal(got, []string{restartCmd}) {
+	// The start limit is cleared before the restart.
+	if got := r.prog.joined(); !slices.Equal(got, []string{resetCmd, restartCmd}) {
 		t.Errorf("ran %v", got)
 	}
 	if !slices.Equal(r.prog.calls[0].env, hostProgEnv) {
@@ -155,6 +162,7 @@ func TestHostJobRunsAndRecords(t *testing.T) {
 
 func TestHostJobFailedCommand(t *testing.T) {
 	r := newJobRig(t)
+	r.prog.exit[resetCmd] = 1
 	r.prog.exit[restartCmd] = 1
 	r.prog.out[restartCmd] = []string{"\x1b[31mJob failed.\x1b[0m"}
 	_, res, err := r.run(restartReq)
@@ -192,6 +200,11 @@ func TestHostJobRefusals(t *testing.T) {
 				r.t.Fatal(err)
 			}
 		}, restartReq, hostjob.ReasonNoRecord},
+		"turned off at the console": {func(r *jobRig) {
+			if err := r.env.Install.writeMarker(checks.HostJobsOffMarker, hostJobsOffText); err != nil {
+				r.t.Fatal(err)
+			}
+		}, restartReq, hostjob.ReasonConsoleOff},
 		"no boot id": {func(r *jobRig) { _ = os.Remove(r.p("/proc/sys/kernel/random/boot_id")) }, restartReq, hostjob.ReasonUnsupported},
 	} {
 		r := newJobRig(t)
@@ -332,6 +345,9 @@ func TestHostReadStaysSilentWhenItCannotGiveUpRoot(t *testing.T) {
 			r.users[checks.JournalUser] = userInfo{}
 		},
 		"the user is serverdock": func(r *jobRig) { r.users[checks.JournalUser] = userInfo{UID: jobSvcUID} },
+		"the user is not ours": func(r *jobRig) {
+			_ = os.WriteFile(r.p("/etc/passwd"), []byte(journalLine("someone else")), 0o644)
+		},
 		"no journal group": func(r *jobRig) {
 			_ = os.WriteFile(r.p("/etc/group"), []byte("root:x:0:\n"), 0o644)
 		},
@@ -362,5 +378,22 @@ func TestHostReadRunsNoJob(t *testing.T) {
 	res, err := hostjob.ReadAnswer(c, nil)
 	if err != nil || res.State != hostjob.StateRefused || len(r.prog.calls) != 0 {
 		t.Errorf("%+v %v", res, err)
+	}
+}
+
+func TestHostReadRefusesAfterTheConsoleTurnedItOff(t *testing.T) {
+	r := newJobRig(t)
+	if err := r.env.Install.writeMarker(checks.HostJobsOffMarker, hostJobsOffText); err != nil {
+		t.Fatal(err)
+	}
+	uid, gid := 0, 0
+	r.env.Geteuid, r.env.Getegid = func() int { return uid }, func() int { return gid }
+	r.env.Drop = func(u, g int) error { uid, gid = u, g; return nil }
+	c, s := unixPair(t)
+	send(t, c, `{"id":"`+jobID+`","job":"ping"}`)
+	code := runHostRead(r.env, s)
+	res, err := hostjob.ReadAnswer(c, nil)
+	if code != 1 || err != nil || res.State != hostjob.StateRefused || res.Reason != hostjob.ReasonConsoleOff || len(res.Data) != 0 {
+		t.Errorf("%d %+v %v", code, res, err)
 	}
 }

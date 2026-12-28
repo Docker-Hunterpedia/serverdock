@@ -135,9 +135,6 @@ func TestListsArePinned(t *testing.T) {
 		t.Errorf("reads %v", got)
 	}
 	for _, j := range jobTable {
-		if j.WithoutRecord {
-			t.Errorf("%s may run without a record; only disk.clean may", j.Name)
-		}
 		if j.Timeout <= 0 {
 			t.Errorf("%s has no time limit", j.Name)
 		}

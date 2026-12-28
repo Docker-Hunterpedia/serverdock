@@ -65,11 +65,13 @@ func reasonText(reason string) string {
 	case ReasonBusy:
 		return "The server is busy: an install, an upgrade, a server update or another job is running."
 	case ReasonNoRecord:
-		return "The server could not write its record of the job, so it did nothing. Is the disk full?"
+		return "The server could not write its record of the job, so it did nothing. Check that the disk is not full and that " + checks.HostJobsDir + " is a directory of root."
 	case ReasonCommand:
 		return "The command failed on the server. See `journalctl -u 'serverdock-host-job@*'`."
 	case ReasonStopped:
 		return "The job was stopped before it finished."
+	case ReasonConsoleOff:
+		return "The server buttons are turned off at the console."
 	case ReasonUnsupported:
 		return "This server cannot do that from the panel."
 	}

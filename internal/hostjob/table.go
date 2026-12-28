@@ -20,9 +20,6 @@ type Job struct {
 	Name string
 	// Timeout bounds the job's program.
 	Timeout time.Duration
-	// WithoutRecord lets the job run when the record cannot be written (only disk.clean will,
-	// for a full disk).
-	WithoutRecord bool
 	// values checks what the request holds and returns it as fixed text.
 	values func(map[string]json.RawMessage) (map[string]string, bool)
 }

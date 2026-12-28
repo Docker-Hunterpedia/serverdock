@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -61,6 +62,7 @@ type fakeHost struct {
 	clock       time.Time
 	deadlines   []callLimit
 	failCalls   []string // a program call that starts with one of these fails
+	openSockets []string // is-active answers "active" for these
 	invSeq      int
 	detached    []string // programs run through the detached runner (no controlling terminal)
 	stopBlocks  bool     // `systemctl stop` waits for its time limit and then fails
@@ -174,6 +176,9 @@ func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte
 	case "systemctl":
 		// The server buttons' sockets are not the service.
 		if strings.HasSuffix(args[len(args)-1], ".socket") {
+			if args[0] == "is-active" && slices.Contains(h.openSockets, args[1]) {
+				return []byte("active\n"), nil
+			}
 			return nil, nil
 		}
 		switch args[0] {

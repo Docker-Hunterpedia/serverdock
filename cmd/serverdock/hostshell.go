@@ -576,11 +576,12 @@ func runHostShellCmd(ctx context.Context, e *installEnv, action string, o hostSh
 
 	if action == "disable" {
 		// The marker first: what the console turns off, only the console turns on (plan 0049 D13).
-		if err := e.writeMarker(checks.HostShellOffMarker, hostShellOffText); err != nil {
-			e.say("Note: the marker %s could not be written: %v", checks.HostShellOffMarker, err)
-		}
+		marked := e.writeMarker(checks.HostShellOffMarker, hostShellOffText)
 		if err := e.hostShellOff(ctx); err != nil {
 			return fail("the shell on the server is NOT fully off: %v", err)
+		}
+		if marked != nil {
+			return fail("the shell on the server is off, but the marker %s could not be written (%v), so this is not recorded. Run this again.", checks.HostShellOffMarker, marked)
 		}
 		e.say("The shell on the server is off. %s", hostShellLeft)
 		return 0
@@ -633,9 +634,6 @@ func runHostShellCmd(ctx context.Context, e *installEnv, action string, o hostSh
 		}
 		return fail(format, a...)
 	}
-	if err := removeIfExists(e.p(checks.HostShellOffMarker)); err != nil {
-		return fail("the marker %s could not be removed: %v. Nothing was changed.", checks.HostShellOffMarker, err)
-	}
 	for abs, text := range hostShellUnits() {
 		if err := e.writeSystemFile(abs, []byte(text), 0o644); err != nil {
 			return undo("%v", err)
@@ -654,6 +652,10 @@ func runHostShellCmd(ctx context.Context, e *installEnv, action string, o hostSh
 		if out, err := e.systemctl(ctx, step...); err != nil {
 			return undo("systemctl %s failed (%v %s). The shell is off.", step[0], err, strings.TrimSpace(string(out)))
 		}
+	}
+	// Last, so that a failed enable leaves the console's "off" as it was.
+	if err := removeIfExists(e.p(checks.HostShellOffMarker)); err != nil {
+		return undo("the marker %s could not be removed: %v. The shell is off.", checks.HostShellOffMarker, err)
 	}
 	e.say("The shell on the server is on, as %s. Turn it off with: sudo serverdock host-shell disable", acct.Name)
 	return 0

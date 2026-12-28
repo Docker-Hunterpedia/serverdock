@@ -70,7 +70,7 @@ func (r *Record) valid() error {
 	}
 	for _, e := range r.Jobs {
 		switch e.State {
-		case StateRunning, StateSucceeded, StateFailed, StateInterrupted:
+		case StateRunning, StateSucceeded, StateFailed, StateInterrupted, StateUnknown:
 		default:
 			return errors.New("an entry with another state")
 		}
@@ -105,8 +105,9 @@ type Writer struct {
 	UID, GID int
 }
 
-// prepare creates the directory when it is missing, with owner and mode set explicitly, and
-// refuses an existing one that is not what root makes.
+// prepare creates the directory when it is missing, with owner and mode set explicitly. A
+// directory of root's below root's parent with another group or mode is put right (a run
+// killed between the two steps, a reinstall with another group id); anything else is refused.
 func (w Writer) prepare() error {
 	parent := filepath.Dir(w.Dir)
 	if err := os.MkdirAll(filepath.Dir(parent), 0o755); err != nil {
@@ -134,10 +135,21 @@ func (w Writer) prepare() error {
 		return err
 	}
 	sys, ok := st.Sys().(*syscall.Stat_t)
-	if !st.IsDir() || !ok || int(sys.Uid) != w.UID || int(sys.Gid) != w.GID || st.Mode().Perm() != 0o750 {
-		return fmt.Errorf("%s is not a directory owned by root:serverdock with mode 0750; it was not changed", w.Dir)
+	if ok && st.IsDir() && int(sys.Uid) == w.UID && int(sys.Gid) == w.GID && st.Mode().Perm() == 0o750 {
+		return nil
 	}
-	return nil
+	pst, perr := os.Lstat(parent)
+	if perr != nil {
+		return perr
+	}
+	psys, pok := pst.Sys().(*syscall.Stat_t)
+	if !ok || !st.IsDir() || int(sys.Uid) != w.UID || !pok || !pst.IsDir() || int(psys.Uid) != w.UID || pst.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("%s is not a directory of root's below %s; it was not changed", w.Dir, parent)
+	}
+	if err := os.Lchown(w.Dir, w.UID, w.GID); err != nil {
+		return err
+	}
+	return os.Chmod(w.Dir, 0o750)
 }
 
 // write replaces a file atomically: a temporary file, owner and mode before any byte, fsync,
@@ -194,12 +206,17 @@ func (w Writer) load() *Record {
 }
 
 // Begin adds a running entry. The caller holds the helper's alive lock, so an older entry
-// that still says running has no helper any more.
+// that still says running has no helper any more: interrupted by a restart of the server,
+// and unknown when the server has not restarted since.
 func (w Writer) Begin(e Entry) error {
 	r := w.load()
 	for i := range r.Jobs {
 		if r.Jobs[i].State == StateRunning {
-			r.Jobs[i].State, r.Jobs[i].FinishedAt = StateInterrupted, e.StartedAt
+			state := StateUnknown
+			if r.Jobs[i].BootID != "" && e.BootID != "" && r.Jobs[i].BootID != e.BootID {
+				state = StateInterrupted
+			}
+			r.Jobs[i].State, r.Jobs[i].FinishedAt = state, e.StartedAt
 		}
 	}
 	e.State = StateRunning

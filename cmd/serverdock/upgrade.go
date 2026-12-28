@@ -409,8 +409,21 @@ func runUpgrade(ctx context.Context, e *installEnv, o upgradeOpts) int {
 					if err := e.sweep(); err != nil {
 						e.say("Note: the leftovers of an earlier run could not be removed (%v); the install itself is complete.", err)
 					}
+					changed, uerr := e.unitsOnComplete(context.WithoutCancel(ctx), o)
 					unlock()
-					e.say("ServerDock %s is already installed and complete (our unit, enabled and active; the wrapper, the keys and the floor in place). Nothing was changed. To repair anyway: sudo serverdock upgrade --reinstall", m.Version)
+					what := "Nothing was changed."
+					if changed {
+						what = "ServerDock was not downloaded or restarted; only the units for the panel's server pages were changed."
+					}
+					e.say("ServerDock %s is already installed and complete (our unit, enabled and active; the wrapper, the keys and the floor in place). %s To repair anyway: sudo serverdock upgrade --reinstall", m.Version, what)
+					if uerr == nil {
+						return 0
+					}
+					if o.NoHostJobs || o.NoHostUpdates {
+						e.say("serverdock upgrade: what you asked to turn off is NOT fully off: %v", uerr)
+						return 1
+					}
+					e.say("Note: the server buttons could not be set up (%v). Try: sudo serverdock host-jobs enable", uerr)
 					return 0
 				}
 				unlock()

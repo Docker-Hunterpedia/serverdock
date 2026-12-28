@@ -95,6 +95,9 @@ var jobRuns = map[string]jobFunc{hostjob.JobUnitRestart: runUnitRestart}
 
 func runUnitRestart(ctx context.Context, h *hostJobEnv, v map[string]string, step func(string), out *hostjob.Output) string {
 	step(hostjob.StepRestarting)
+	// Five starts in ten minutes would leave the unit failed and stopped, with nobody to
+	// start it: the counter is cleared first. That it fails changes nothing.
+	_, _ = h.Prog.RunProg(ctx, []string{"systemctl", "reset-failed", "--", v["unit"]}, hostProgEnv, func(string, string) {})
 	exit, err := h.Prog.RunProg(ctx, []string{"systemctl", "restart", "--", v["unit"]}, hostProgEnv, func(raw, _ string) { out.Add(raw) })
 	switch {
 	case ctx.Err() != nil:
@@ -145,6 +148,10 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 		return refuse(hostjob.ReasonBusy, nil)
 	}
 	defer unlock()
+	// Root reads the marker itself: a socket that could not be closed does nothing.
+	if e.hostJobsMarker() {
+		return refuse(hostjob.ReasonConsoleOff, nil)
+	}
 	dropAlive, err := holdAlive(e.p(checks.HostJobAlivePath), e.RootUID, svc.GID)
 	if err != nil {
 		return refuse(hostjob.ReasonBusy, err)
@@ -165,7 +172,7 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 		return refuse(hostjob.ReasonBadRequest, errors.New("that request id was used"))
 	}
 	err = rec.Begin(hostjob.Entry{ID: req.ID, Job: job.Name, BootID: boot, StartedAt: e.now().UTC()})
-	if err != nil && !job.WithoutRecord {
+	if err != nil {
 		return refuse(hostjob.ReasonNoRecord, err)
 	}
 	if h.hook("recorded") != nil {
@@ -206,6 +213,9 @@ func (h *hostJobEnv) journalIDs() (uid, gid int, err error) {
 	if err != nil || !ok {
 		return 0, 0, errors.New("the user " + checks.JournalUser + " does not exist")
 	}
+	if !h.Install.journalUserOurs() {
+		return 0, 0, errors.New("the user " + checks.JournalUser + " is not the one ServerDock makes")
+	}
 	groups, err := h.Install.groups()
 	if err != nil {
 		return 0, 0, err
@@ -230,6 +240,8 @@ func runHostRead(h *hostJobEnv, conn net.Conn) int {
 	if _, ok := h.caller(); !ok {
 		return 1
 	}
+	// Looked at as root, before it is given up.
+	off := e.hostJobsMarker()
 	uid, gid, err := h.journalIDs()
 	if err == nil {
 		err = h.Drop(uid, gid)
@@ -247,6 +259,11 @@ func runHostRead(h *hostJobEnv, conn net.Conn) int {
 		return 1
 	}
 	answer := hostjob.NewAnswer(conn)
+	if off {
+		e.say("host-read: %s refused (%s)", job.Name, hostjob.ReasonConsoleOff)
+		answer.Result(hostjob.Result{State: hostjob.StateRefused, Reason: hostjob.ReasonConsoleOff})
+		return 1
+	}
 	switch job.Name {
 	case hostjob.ReadPing:
 		answer.Result(hostjob.Result{State: hostjob.StateSucceeded, Data: []byte(`{"uid":` + strconv.Itoa(h.Geteuid()) + `}`)})

@@ -51,12 +51,56 @@ func TestRecordOwnerAndModeWhateverTheUmask(t *testing.T) {
 	if s, err := ReadSetup(checks.OSFS{}, w.Dir, uint32(w.UID), uint32(w.GID)); err != nil || s.State != SetupOn {
 		t.Errorf("%v %v", s, err)
 	}
-	// A directory with another mode is not written into.
-	if err := os.Chmod(w.Dir, 0o770); err != nil {
+	// A run killed between making it and setting it, or another group id: put right.
+	if err := os.Chmod(w.Dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Begin(entry(2)); err == nil {
-		t.Error("wrote into a directory others could write")
+	if err := w.Begin(entry(2)); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(w.Dir); err != nil || st.Mode().Perm() != 0o750 {
+		t.Errorf("not repaired: %v %v", st.Mode(), err)
+	}
+	// A link, a file, or a parent others can write: refused, and the directory is named.
+	for name, spoil := range map[string]func(w Writer) error{
+		"a link": func(w Writer) error { return os.Symlink(t.TempDir(), w.Dir) },
+		"a file": func(w Writer) error { return os.WriteFile(w.Dir, nil, 0o600) },
+		"a parent others can write": func(w Writer) error {
+			if err := os.Mkdir(w.Dir, 0o700); err != nil {
+				return err
+			}
+			return os.Chmod(filepath.Dir(w.Dir), 0o777)
+		},
+	} {
+		w := writer(t)
+		if err := os.MkdirAll(filepath.Dir(w.Dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := spoil(w); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Begin(entry(1)); err == nil || !strings.Contains(err.Error(), w.Dir) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// An older "running" entry is interrupted only when the server restarted since.
+func TestBeginClosesAnOlderEntryByBoot(t *testing.T) {
+	w := writer(t)
+	a, b, c := entry(1), entry(2), entry(3)
+	b.BootID, c.BootID = a.BootID, "99999999-9999-9999-9999-999999999999"
+	for _, e := range []Entry{a, b, c} {
+		if err := w.Begin(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := load(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Jobs[0].State != StateUnknown || r.Jobs[1].State != StateInterrupted || r.Jobs[2].State != StateRunning {
+		t.Errorf("%+v", r.Jobs)
 	}
 }
 
@@ -73,7 +117,7 @@ func TestRecordKeepsTwentyAndClosesTheDead(t *testing.T) {
 	}
 	// A new job proves the helpers of the older ones are gone: none is left "running".
 	for _, e := range r.Jobs[:19] {
-		if e.State != StateInterrupted {
+		if e.State != StateUnknown {
 			t.Fatalf("%s is %s", e.ID, e.State)
 		}
 	}

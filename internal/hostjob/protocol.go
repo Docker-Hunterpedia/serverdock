@@ -63,10 +63,11 @@ const (
 	ReasonCommand     = "command_failed"
 	ReasonStopped     = "stopped"
 	ReasonUnsupported = "unsupported"
+	ReasonConsoleOff  = "console_off"
 )
 
 var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, ReasonUnknownJob, ReasonBadValue,
-	ReasonBusy, ReasonNoRecord, ReasonCommand, ReasonStopped, ReasonUnsupported}
+	ReasonBusy, ReasonNoRecord, ReasonCommand, ReasonStopped, ReasonUnsupported, ReasonConsoleOff}
 
 // Request is the one JSON object a caller sends.
 type Request struct {

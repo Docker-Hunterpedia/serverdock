@@ -207,21 +207,51 @@ func (e *installEnv) daemonReload(ctx context.Context) error {
 	return nil
 }
 
+// hostJobsStillOpen are the sockets of our two names that systemd still holds, ours or not.
+func (e *installEnv) hostJobsStillOpen(ctx context.Context) []string {
+	var open []string
+	for _, name := range checks.HostJobsSockets {
+		// is-active exits non-zero for a stopped or unknown unit: only the word counts.
+		out, _ := e.systemctl(ctx, "is-active", name)
+		switch strings.TrimSpace(string(out)) {
+		case "active", "activating", "reloading":
+			open = append(open, name)
+		}
+	}
+	return open
+}
+
+// hostJobsTurnOff is hostJobsOff for a run that was asked to turn the buttons off: it fails
+// while anything of them may still be open, and says what.
+func (e *installEnv) hostJobsTurnOff(ctx context.Context) error {
+	err := e.hostJobsOff(ctx)
+	if open := e.hostJobsStillOpen(ctx); len(open) > 0 {
+		return fmt.Errorf("%s is still open. Stop it with: sudo systemctl disable --now %s", strings.Join(open, " and "), strings.Join(open, " "))
+	}
+	return err
+}
+
 // hostJobsOff stops and disables our sockets, removes our files and reloads systemd. A job
-// that runs is not stopped.
+// that runs is not stopped. A socket that could not be disabled keeps its file, so that the
+// next run tries again, and is named in the error.
 func (e *installEnv) hostJobsOff(ctx context.Context) error {
 	ours, _ := e.hostJobFiles()
 	if !ours {
 		return nil
 	}
+	var kept []string
 	for _, name := range checks.HostJobsSockets {
 		if exists, mine := e.ourUnitFile(checks.HostJobsUnitPath(name)); exists && mine {
 			if out, err := e.systemctl(ctx, "disable", "--now", name); err != nil {
 				e.say("Note: systemctl disable --now %s did not succeed (%v %s); going on.", name, err, strings.TrimSpace(string(out)))
+				kept = append(kept, name)
 			}
 		}
 	}
 	for name := range hostJobUnits() {
+		if slices.Contains(kept, name) {
+			continue
+		}
 		abs := checks.HostJobsUnitPath(name)
 		if exists, mine := e.ourUnitFile(abs); exists && mine {
 			if err := removeIfExists(e.p(abs)); err != nil {
@@ -229,29 +259,37 @@ func (e *installEnv) hostJobsOff(ctx context.Context) error {
 			}
 		}
 	}
-	return e.daemonReload(ctx)
+	if err := e.daemonReload(ctx); err != nil {
+		return err
+	}
+	if len(kept) > 0 {
+		return fmt.Errorf("%s could not be disabled", strings.Join(kept, " and "))
+	}
+	return nil
 }
 
 // hostJobsStart is the part of start() that turns the sockets on, or off when the marker
-// exists. A failure is a note: it never fails the install.
-func (e *installEnv) hostJobsStart(ctx context.Context) {
+// exists. A failure to turn them on is a note: it never fails the install. A failure to turn
+// them off is returned, and the install ends with it once ServerDock runs.
+func (e *installEnv) hostJobsStart(ctx context.Context) error {
 	if !e.hostSupported() {
-		return
+		return nil
 	}
-	var err error
 	if e.hostJobsMarker() {
-		err = e.hostJobsOff(ctx)
-	} else if ours, foreign := e.hostJobFiles(); ours && foreign == "" {
-		err = e.hostJobsSocketsOn(ctx)
+		return e.hostJobsTurnOff(ctx)
 	}
-	if err != nil {
-		e.say("Note: the server buttons could not be set up (%v); the rest of the install is not affected. Try: sudo serverdock host-jobs enable", err)
+	if ours, foreign := e.hostJobFiles(); ours && foreign == "" {
+		if err := e.hostJobsSocketsOn(ctx); err != nil {
+			e.say("Note: the server buttons could not be set up (%v); the rest of the install is not affected. Try: sudo serverdock host-jobs enable", err)
+		}
 	}
+	return nil
 }
 
 // refreshHostJobUnits is what every root run does once the units exist: write them again
-// when this version's text differs, unless a marker or a foreign file is there. The caller
-// holds the install lock.
+// when this version's text differs, unless a marker or a foreign file is there. When systemd
+// does not take the new text, the old one is put back, so that the next root run sees the
+// difference and tries again. The caller holds the install lock.
 func (e *installEnv) refreshHostJobUnits(ctx context.Context) error {
 	if !e.hostSupported() || e.hostJobsMarker() {
 		return nil
@@ -259,23 +297,47 @@ func (e *installEnv) refreshHostJobUnits(ctx context.Context) error {
 	if ours, foreign := e.hostJobFiles(); !ours || foreign != "" {
 		return nil
 	}
-	changed, err := e.writeHostJobUnits()
-	if err != nil || len(changed) == 0 {
-		return err
-	}
-	if err := e.daemonReload(ctx); err != nil {
-		return err
-	}
-	for _, name := range changed {
-		if strings.HasSuffix(name, ".socket") {
-			return e.hostJobsSocketsOn(ctx)
+	old := map[string][]byte{}
+	for name := range hostJobUnits() {
+		if b, err := readCapped(e.p(checks.HostJobsUnitPath(name)), 4<<10); err == nil {
+			old[name] = b
 		}
 	}
-	return nil
+	changed, err := e.writeHostJobUnits()
+	socket := slices.ContainsFunc(changed, func(n string) bool { return strings.HasSuffix(n, ".socket") })
+	if err == nil && len(changed) > 0 {
+		err = e.daemonReload(ctx)
+		if err == nil && socket {
+			err = e.hostJobsSocketsOn(ctx)
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	for _, name := range changed {
+		abs := checks.HostJobsUnitPath(name)
+		var back error
+		if b, ok := old[name]; ok {
+			back = e.writeSystemFile(abs, b, 0o644)
+		} else {
+			back = removeIfExists(e.p(abs))
+		}
+		if back != nil {
+			e.say("Note: %s could not be put back: %v", abs, back)
+		}
+	}
+	if rerr := e.daemonReload(ctx); rerr == nil && socket {
+		rerr = e.hostJobsSocketsOn(ctx)
+		if rerr != nil {
+			e.say("Note: the sockets of the server buttons may be closed: %v. Try: sudo serverdock host-jobs enable", rerr)
+		}
+	}
+	return err
 }
 
-// turnHostJobsOn sets everything up and opens the sockets. The caller holds the install lock
-// and has seen that there is no marker.
+// turnHostJobsOn sets everything up and opens the sockets. When that fails half way it is
+// all taken away again, so the state is "not set up" and it can be asked for again. The
+// caller holds the install lock and has seen that there is no marker.
 func (e *installEnv) turnHostJobsOn(ctx context.Context) error {
 	if _, foreign := e.hostJobFiles(); foreign != "" {
 		return fmt.Errorf("%s is not written by ServerDock. Move it away first", foreign)
@@ -283,13 +345,72 @@ func (e *installEnv) turnHostJobsOn(ctx context.Context) error {
 	if err := e.ensureJournalUser(ctx); err != nil {
 		return err
 	}
-	if _, err := e.writeHostJobUnits(); err != nil {
-		return err
+	_, err := e.writeHostJobUnits()
+	if err == nil {
+		err = e.daemonReload(ctx)
 	}
-	if err := e.daemonReload(ctx); err != nil {
-		return err
+	if err == nil {
+		err = e.hostJobsSocketsOn(ctx)
 	}
-	return e.hostJobsSocketsOn(ctx)
+	if err != nil {
+		if uerr := e.hostJobsOff(ctx); uerr != nil {
+			e.say("Note: the half made setup of the server buttons could not all be removed: %v", uerr)
+		}
+	}
+	return err
+}
+
+// hostJobUnitsCurrent says all four files are there with this version's text.
+func (e *installEnv) hostJobUnitsCurrent() bool {
+	for name, text := range hostJobUnits() {
+		if b, err := readCapped(e.p(checks.HostJobsUnitPath(name)), 4<<10); err != nil || string(b) != text {
+			return false
+		}
+	}
+	return true
+}
+
+// unitsOnComplete is what `upgrade` still does on a complete install of the same version,
+// without a download or a restart of ServerDock: turn off what --no-host-jobs or
+// --no-host-updates asks, or set the server buttons up where they are missing or differ (a
+// self-update writes no units). The caller holds the install lock.
+func (e *installEnv) unitsOnComplete(ctx context.Context, o upgradeOpts) (changed bool, err error) {
+	if !e.hostSupported() {
+		return false, nil
+	}
+	if o.NoHostUpdates && !e.hostMarker() {
+		if err := e.writeHostMarker(); err != nil {
+			return false, err
+		}
+		changed = true
+		if err := e.hostUnitsOff(ctx); err != nil {
+			return changed, err
+		}
+	}
+	if e.hostJobsMarker() {
+		return changed, nil
+	}
+	if o.NoHostJobs {
+		if err := e.writeMarker(checks.HostJobsOffMarker, hostJobsOffText); err != nil {
+			return changed, err
+		}
+		return true, e.hostJobsTurnOff(ctx)
+	}
+	if _, foreign := e.hostJobFiles(); foreign != "" || e.hostJobUnitsCurrent() {
+		return changed, nil
+	}
+	all := true
+	for name := range hostJobUnits() {
+		exists, _ := e.ourUnitFile(checks.HostJobsUnitPath(name))
+		all = all && exists
+	}
+	if !all {
+		return true, e.turnHostJobsOn(ctx)
+	}
+	if err := e.ensureJournalUser(ctx); err != nil {
+		return changed, err
+	}
+	return true, e.refreshHostJobUnits(ctx)
 }
 
 // selfUpdateOnTrial says update.json is there and not at its end. The service writes the
@@ -402,8 +523,8 @@ func runHostJobsCmd(ctx context.Context, e *installEnv, action string) int {
 		if err := e.writeMarker(checks.HostJobsOffMarker, hostJobsOffText); err != nil {
 			return fail("the marker could not be written: %v", err)
 		}
-		if err := e.hostJobsOff(ctx); err != nil {
-			return fail("%v", err)
+		if err := e.hostJobsTurnOff(ctx); err != nil {
+			return fail("the server buttons are NOT fully off: %v. The marker is written: ServerDock's helpers refuse every request.", err)
 		}
 		e.say("Server buttons are turned off. Turn them on with: sudo serverdock host-jobs enable")
 		return 0
