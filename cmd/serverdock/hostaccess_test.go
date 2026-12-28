@@ -802,15 +802,23 @@ func TestSSHSharedKeys(t *testing.T) {
 	}
 }
 
-// A key of an account that is no way to act as root can go, also when no other is left.
+// A key of an account that is no way to act as root can go when it has another one. Its last
+// one stays: the owner may become root by su.
 func TestSSHKeyOfAPlainAccount(t *testing.T) {
 	one, oneFP := accessKey(1)
+	two, _ := accessKey(2)
 	for name, c := range map[string]struct {
 		home string
 		set  func(r *accessRig)
 		want string
 	}{
 		"nothing unsure": {"/home/plain", func(*accessRig) {}, ""},
+		"its only key": {"/home/plain", func(r *accessRig) {
+			r.shell.file("/home/plain/.ssh/authorized_keys", one+"\n", 0o600)
+		}, hostjob.ReasonLastKey},
+		"the other has options": {"/home/plain", func(r *accessRig) {
+			r.shell.file("/home/plain/.ssh/authorized_keys", one+"\ncommand=\"true\" "+two+"\n", 0o600)
+		}, hostjob.ReasonLastKey},
 		"a Match block": {"/home/plain", func(r *accessRig) {
 			r.shell.file("/etc/ssh/sshd_config", "Match all\n", 0o644)
 		}, hostjob.ReasonUnsureKey},
@@ -820,7 +828,7 @@ func TestSSHKeyOfAPlainAccount(t *testing.T) {
 		r := newAccessRig(t)
 		r.shell.file("/etc/passwd", fmt.Sprintf("me:x:%d:%d::/home/me:/bin/bash\nplain:x:%d:%d::%s:/bin/bash\n",
 			os.Geteuid()+1, os.Getegid(), os.Geteuid(), os.Getegid(), c.home), 0o644)
-		r.shell.file(c.home+"/.ssh/authorized_keys", one+"\n", 0o600)
+		r.shell.file(c.home+"/.ssh/authorized_keys", one+"\n"+two+"\n", 0o600)
 		c.set(r)
 		if got := r.remove("plain", oneFP); got != c.want {
 			t.Errorf("%s: %q, want %q\n%s", name, got, c.want, r.out.String())

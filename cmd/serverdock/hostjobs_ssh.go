@@ -472,6 +472,15 @@ func sameKeyFile(a, b []keysFile) bool {
 	})
 }
 
+// holdsOther says a key without options is left in the files once this one is gone.
+func holdsOther(files []keysFile, fingerprint string) bool {
+	return slices.ContainsFunc(files, func(f keysFile) bool {
+		return !f.Unreadable && !f.Unsafe && slices.ContainsFunc(f.Keys, func(k hostjob.KeyLine) bool {
+			return !k.Restricted && k.Fingerprint != fingerprint
+		})
+	})
+}
+
 // holds says the files hold the key on a line without options.
 func holds(files []keysFile, fingerprint string) bool {
 	for _, f := range files {
@@ -559,8 +568,9 @@ func runKeyRemove(ctx context.Context, h *hostJobEnv, v map[string]string, step 
 		return hostjob.ReasonKeyTwice
 	}
 	// The last way in stays (D8). A key of an account that is no way to act as root is none,
-	// when that is sure.
-	noWayIn := !a.admin() && !a.sudoUnknown && !shared && len(s.unsure) == 0
+	// when that is sure. Its own last key stays all the same: the owner may sign in with it
+	// and become root by su, which nothing here can see.
+	noWayIn := !a.admin() && !a.sudoUnknown && !shared && len(s.unsure) == 0 && holdsOther(mine, fp)
 	if !noWayIn && left == 0 && passwordLogin(s, accounts) != hostjob.PasswordOn {
 		if len(s.unsure) > 0 {
 			return hostjob.ReasonUnsureKey
