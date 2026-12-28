@@ -8,15 +8,14 @@
 	import Head from '../../../../../lib/preview/import/Head.svelte';
 	import Note from '../../../../../lib/preview/import/Note.svelte';
 	import Way from '../../../../../lib/preview/import/Way.svelte';
-	import { allCopied, allSwitched, appsOf, chosenApps, chosenDomains, chosenGroups, move, product, save, switchedCount } from '../../../../../lib/preview/import/move.svelte';
+	import { allCopied, allSwitched, appsOf, chosenApps, chosenDomains, chosenGroups, move, onDock, product, save, served, switchedCount } from '../../../../../lib/preview/import/move.svelte';
 
 	const here = $derived(move.where === 'here');
-	const next = $derived(chosenGroups().find((g) => !move.switched[g.id]));
+	const next = $derived(chosenGroups().find((g) => !onDock(g.id)));
+	// Another server: nothing else is switched while a domain still waits for its DNS change.
+	const waiting = $derived(chosenGroups().find((g) => move.switched[g.id] && !onDock(g.id)));
 	const domainsIn = (g: Group) => appsOf(g.id).flatMap((a) => a.domains);
 	const running = (g: Group) => appsOf(g.id).some((a) => a.running);
-	const dnsDone = (g: Group) => domainsIn(g).every((d) => move.dns[d]);
-	const at = (g: Group) => (move.switched[g.id] ? 'ServerDock' : product());
-
 	let risk: RiskDialog | undefined = $state();
 	let runner: RunDialog | undefined = $state();
 	let note: { tone: 'ok' | 'error'; title: string; text: string } | undefined = $state();
@@ -24,9 +23,14 @@
 	async function doSwitch(g: Group) {
 		const domains = domainsIn(g);
 		const list = domains.join(', ');
+		const many = appsOf(g.id).length > 1 || g.id === 'blog';
+		const old = many ? 'The old apps stop' : 'The old app stops';
+		const first = running(g) ? `${old}, the last data is copied` : 'The last data is copied';
 		const ok = await risk?.ask({
 			title: `Switch ${g.name} to ServerDock on ${here ? 'this server' : 'the new server'}?`,
-			happens: `${running(g) ? 'The old app stops, the last data is copied, ' : 'The last data is copied, '}${domains.length ? `${list} ${here ? 'goes to ServerDock' : 'is checked on the new server'}, and it is checked.` : 'and the new app is checked.'} Short stop: ${g.stop}.`,
+			happens: here
+				? `${first}, ${domains.length ? `${list} ${domains.length > 1 ? 'go' : 'goes'} to ServerDock, and it is checked` : 'and the new app is checked'}. Short stop: ${g.stop}.`
+				: `${first} and the new app is checked.${domains.length ? ` Then you change DNS for ${list}. Until you do, ${domains.length > 1 ? 'these domains do' : 'this domain does'} not answer.` : ''} Short stop: ${g.stop}${domains.length ? ', plus the time until DNS changes' : ''}.`,
 			keeps: `The old app and its data are kept, only stopped. If the check fails, everything goes back by itself.`,
 			confirm: `Switch ${g.name}`
 		});
@@ -34,19 +38,19 @@
 		note = undefined;
 		runner?.run({
 			title: `Switching ${g.name}`,
-			steps: ['Stop the old app and its schedules', 'Copy the last data', domains.length ? (here ? 'Send the domain to ServerDock' : 'Wait for the domain to reach the new server') : 'Start the new app', 'Check the new app', 'Keep the old app stopped'],
-			done: `${g.name} runs on ServerDock. ${domains.length ? `${list} answered the check.` : 'It passed the check.'}`,
-			failed: `The check failed: ${domains[0] ?? g.name} answered 502. ${here ? `${product()} serves it again and the old app is started.` : `The old app is started. Point DNS back to ${'198.51.100.7'} if you changed it.`} ${g.name} is not switched.`,
+			steps: ['Stop the old app and its schedules', 'Copy the last data', domains.length && here ? 'Send the domain to ServerDock' : 'Start the new app', 'Check the new app', 'Keep the old app stopped'],
+			done: here || !domains.length ? `${g.name} runs on ServerDock. ${domains.length ? `${list} answered the check.` : 'It passed the check.'}` : `The new app passed the check. Now change DNS for ${list}.`,
+			failed: `The check failed: ${here ? (domains[0] ?? g.name) : 'the new app'} answered 502. ${here ? `${product()} serves it again and the old app is started.` : 'The old app is started again. DNS was not changed.'} ${g.name} is not switched.`,
 			onDone: () => {
 				move.switched[g.id] = true;
 				save();
-				note = { tone: 'ok', title: `${g.name} was switched`, text: 'Open it and check that all is well. Go back stays possible.' };
+				note = here || !domains.length ? { tone: 'ok', title: `${g.name} was switched`, text: 'Open it and check that all is well. Go back stays possible.' } : { tone: 'ok', title: `${g.name} is ready for its domain`, text: `Change DNS for ${list} below. Until then it does not answer.` };
 			},
 			onFail: () => {
 				note = {
 					tone: 'error',
 					title: `${g.name} was not switched: it went back by itself`,
-					text: `The new app answered 502. ${product()} serves ${domains.length ? list : 'the old app'} again. Read its log on Copy and test, then try again.`
+					text: here ? `The new app answered 502. ${product()} serves ${domains.length ? list : 'the old app'} again. Read its log on Copy and test, then try again.` : 'The new app answered 502. The old app runs again and DNS was not changed. Read its log on Copy and test, then try again.'
 				};
 			}
 		});
@@ -71,6 +75,7 @@
 	const CLOUDFLARE = (d: string) => !d.startsWith('status.');
 	function change(d: string) {
 		move.dns[d] = true;
+		note = undefined;
 		save();
 	}
 </script>
@@ -105,7 +110,7 @@
 	</div>
 {:else}
 	<Note title="The switch is a DNS change">
-		<p>Each domain moves from 198.51.100.7 (old server) to 203.0.113.10 (this server). Lower its TTL a day before, so the change is quick.</p>
+		<p>Press Switch, then move the domain from 198.51.100.7 (old server) to 203.0.113.10 (this server). Lower its TTL a day before, so the change is quick.</p>
 	</Note>
 {/if}
 
@@ -120,21 +125,21 @@
 				</div>
 				<div class="who">
 					{#each domains as d (d)}
-						<p><code>{d}</code> <span>served by <b>{at(g)}</b></span></p>
+						<p><code>{d}</code> <span>{#if !here && move.switched[g.id] && !move.dns[d]}<b>no answer</b> until DNS changes{:else}served by <b>{served(d, g.id) ? 'ServerDock' : product()}</b>{/if}</span></p>
 					{:else}
-						<p><span>No domain. Runs in <b>{at(g)}</b></span></p>
+						<p><span>No domain. Runs in <b>{move.switched[g.id] ? 'ServerDock' : product()}</b></span></p>
 					{/each}
 				</div>
 				<div class="act">
 					{#if move.switched[g.id]}
-						<span class="ok"><StatusIcon name="ok" /> Switched</span>
+						<span class="ok"><StatusIcon name={onDock(g.id) ? 'ok' : 'warn'} /> {onDock(g.id) ? 'Switched' : 'Waiting for DNS'}</span>
 						<button type="button" onclick={() => goBack(g)}>Go back<span class="sr"> for {g.name}</span></button>
 					{:else}
 						<button
 							type="button"
-							class={g.id === next?.id && allCopied() && (here || dnsDone(g)) ? 'primary' : ''}
-							aria-disabled={!allCopied() || (!here && !dnsDone(g)) ? 'true' : undefined}
-							onclick={() => allCopied() && (here || dnsDone(g)) && doSwitch(g)}>Switch<span class="sr"> {g.name}</span></button>
+							class={g.id === next?.id && allCopied() && !waiting ? 'primary' : ''}
+							aria-disabled={allCopied() ? undefined : 'true'}
+							onclick={() => allCopied() && doSwitch(g)}>Switch<span class="sr"> {g.name}</span></button>
 					{/if}
 				</div>
 				{#if !here && domains.length}
@@ -148,6 +153,8 @@
 									<td><code>203.0.113.10</code></td>
 									<td>
 										{#if move.dns[d]}<span class="ok"><StatusIcon name="ok" /> Changed</span>
+										{:else if !move.switched[g.id]}
+											<span>Change it after you press Switch</span>
 										{:else}
 											<span class="ok"><StatusIcon name="warn" /> Not changed yet</span>
 											{#if CLOUDFLARE(d)}<button type="button" onclick={() => change(d)}><PIcon name="globe" /> Change at Cloudflare<span class="sr"> for {d}</span></button>

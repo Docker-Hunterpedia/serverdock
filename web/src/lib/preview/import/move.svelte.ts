@@ -55,7 +55,10 @@ export const version = () => (move.from === 'coolify' ? '4.7' : move.from === 's
 export const chosenApps = () => APPS.filter((a) => move.chosen[a.id]);
 export const chosenGroups = () => move.order.filter((id) => chosenApps().some((a) => a.group === id)).map((id) => GROUPS.find((g) => g.id === id)!);
 export const appsOf = (group: string) => chosenApps().filter((a) => a.group === group);
-export const switchedCount = () => chosenApps().filter((a) => move.switched[a.group]).length;
+/** On the same server the old proxy is told by ServerDock. On another server a person moves DNS, after the data. */
+export const served = (domain: string, group: string) => !!move.switched[group] && (move.where === 'here' || !!move.dns[domain]);
+export const onDock = (group: string) => !!move.switched[group] && appsOf(group).flatMap((a) => a.domains).every((d) => served(d, group));
+export const switchedCount = () => chosenApps().filter((a) => onDock(a.group)).length;
 export const allSwitched = () => chosenApps().length > 0 && switchedCount() === chosenApps().length;
 export const chosenDomains = () => chosenApps().flatMap((a) => a.domains);
 export const leftDomains = () => APPS.filter((a) => !move.chosen[a.id]).flatMap((a) => a.domains);
@@ -146,6 +149,7 @@ export function preset(q: Pick<URLSearchParams, 'get' | 'has'>) {
 		if (state === 'half') for (const id of ['shop', 'blog']) move.switched[id] = true;
 		if (state === 'switched' || state === 'done') for (const g of chosenGroups()) move.switched[g.id] = true;
 		if (state === 'done') move.handed = true;
+		for (const a of chosenApps()) if (move.switched[a.group]) for (const d of a.domains) move.dns[d] = true;
 	}
 	const from = q.get('from');
 	if (from === 'dokploy' || from === 'coolify' || from === 'serverdock') move.from = from;

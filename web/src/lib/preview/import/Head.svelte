@@ -142,5 +142,10 @@
 		summary {
 			padding-block: 0.75rem;
 		}
+		/* "Jump to" starts a line here, so its list opens to the right. */
+		details ul {
+			right: auto;
+			left: 0;
+		}
 	}
 </style>

@@ -251,7 +251,8 @@
 		font-size: 0.875rem;
 	}
 	fieldset li label {
-		flex: 1 1 14rem;
+		flex: 1 1 9rem;
+		min-width: 0;
 	}
 	small {
 		display: block;

@@ -80,7 +80,7 @@
 
 <RiskDialog bind:this={risk} />
 
-<Head step={1} title={move.where === 'here' ? 'We looked at this server' : 'We looked at your other server'} sub="{product()} {move.unknownVersion ? ', version not known,' : version()} and what it runs. Read only: nothing was changed.">
+<Head step={1} title={move.where === 'here' ? 'We looked at this server' : 'We looked at your other server'} sub="{product()}{move.unknownVersion ? ', version not known,' : ` ${version()}`} and what it runs. Read only: nothing was changed.">
 	{#snippet actions()}
 		<a class="primary" href="/preview/import/choose">Choose what to move</a>
 		<button type="button" onclick={again}>{checking ? 'Checking…' : 'Check again'}</button>
@@ -138,7 +138,7 @@
 {/if}
 
 <div class="list-tools">
-	<div class="search">
+	<div class="findbox">
 		<label for="find" class="sr">Search projects and services</label>
 		<input id="find" type="search" placeholder="Search projects and services" bind:value={search} />
 	</div>
@@ -298,7 +298,7 @@
 	.list-tools {
 		margin: 1.5rem 0 0.875rem;
 	}
-	.search input {
+	.findbox input {
 		width: 100%;
 		min-height: var(--target);
 		padding: 0.25rem 0.75rem;
