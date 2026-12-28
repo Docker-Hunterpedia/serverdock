@@ -14,6 +14,7 @@
 6. A change that can lock people out arms its way back first (plan 0015 D13) and is confirmed in the panel. For SSH the page says that the browser cannot prove SSH still works.
 7. Installing and resetting a lost login stay commands.
 8. Each job is written in the activity log and in the server's journal.
+9. The timer of a way back sets its accuracy; systemd's default makes 60 seconds up to two minutes ([research 10](../research/10-phase-3a-proof.md)).
 
 **Consequences.**
 
