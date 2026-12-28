@@ -55,7 +55,7 @@ An administrator looks after the panel's server from the browser: services, logs
   | anything else, or no record | **unknown** |
 
   It never says "done" from silence. `deploy.ResolveInterrupted` skips `host_job`, as it skips the other two.
-- Full disk: `disk.clean` runs even when the record cannot be written. Every other job is refused then.
+- Full disk: the root helper runs `disk.clean` even when its record cannot be written, and refuses every other job then. That is not a promise from the panel: on a completely full disk the panel cannot write the activity log or the job, and the root wrapper cannot copy its files to `/var/lib/serverdock-cli`, so the helper does not start. The job's error then says to run `sudo journalctl --vacuum-time=14d` and `sudo apt-get clean` on the server.
 - **Locks.** A job takes `instLock` without waiting and calls the inner functions that expect it held. `repair.serverdock` does not take it: the installer it starts does.
 - Each job, with its request id and values (never a key's text), goes to the server's journal (ADR 0054, point 8).
 - Reads are not jobs. They run in the request, with a limit of 10 seconds.
