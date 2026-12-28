@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 1482" width="640" height="1482" role="img" aria-labelledby="t d" font-family="Segoe UI, Helvetica, Arial, sans-serif">
 <title id="t">ServerDock roadmap: phases 0 to 5</title>
-<desc id="d">Phase 0 is done. Phase 1, one server, is released as v0.1. Most of Phase 2, several servers and builds, is released in v0.2.0; parts of it still have to be tried with real services. Phases 3 to 5 are planned: Phase 3 in three parts (3A switch and learn, 3B ShieldDock security, 3C many servers), Phase 4 daily comfort and teams, Phase 5 company and scale.</desc>
+<desc id="d">Phase 0 is done. Phase 1, one server, is released as v0.1. Most of Phase 2, several servers and builds, is released in v0.2.0; parts of it still have to be tried with real services. Phases 3 to 5 are planned: Phase 3 in four parts (3A no SSH and a new project page, 3B moving in, 3C ShieldDock security, 3D many servers), Phase 4 daily comfort and teams, Phase 5 company and scale.</desc>
 <rect width="640" height="1482" fill="#090D12"/>
 <text x="320.0" y="36" font-size="30" font-weight="700" text-anchor="middle" fill="#EDF3F7">ServerDock roadmap: phases 0 to 5</text>
 <text x="320.0" y="66" font-size="20" text-anchor="middle" fill="#A6B0BC">[x] done · [~] in progress · [ ] planned</text>
@@ -26,13 +26,13 @@
 <text x="42" y="668" font-size="22" fill="#EDF3F7" xml:space="preserve">[~] Trying it all with real services</text>
 <path d="M320.0 690 L320.0 714" stroke="#5B6B80" stroke-width="3" fill="none"/><path d="M311.0 705 L320.0 716 L329.0 705" stroke="#5B6B80" stroke-width="3" fill="none"/>
 <rect x="24" y="722" width="592" height="84" rx="14" fill="#13243A" stroke="#4a9eed" stroke-width="3"/>
-<text x="320.0" y="758" font-size="26" font-weight="600" text-anchor="middle" fill="#EDF3F7">Phase 3 · Switch, protect, many servers</text>
+<text x="320.0" y="758" font-size="26" font-weight="600" text-anchor="middle" fill="#EDF3F7">Phase 3 · No SSH, move in, protect</text>
 <text x="320.0" y="790" font-size="22" text-anchor="middle" fill="#EDF3F7">PLANNED</text>
 <rect x="24" y="814" width="592" height="152" rx="14" fill="#101720" stroke="#4a9eed" stroke-width="1.5"/>
-<text x="42" y="850" font-size="22" fill="#EDF3F7" xml:space="preserve">[ ] 3A Import from Dokploy and Coolify</text>
-<text x="42" y="882" font-size="22" fill="#EDF3F7" xml:space="preserve">[ ] 3A Guides, "Ask your AI" through MCP</text>
-<text x="42" y="914" font-size="22" fill="#EDF3F7" xml:space="preserve">[ ] 3B Known vulnerabilities, firewall</text>
-<text x="42" y="946" font-size="22" fill="#EDF3F7" xml:space="preserve">[ ] 3C Updates and uptime, every server</text>
+<text x="42" y="850" font-size="22" fill="#EDF3F7" xml:space="preserve">[ ] 3A No SSH, new project page, guides</text>
+<text x="42" y="882" font-size="22" fill="#EDF3F7" xml:space="preserve">[ ] 3B Import from Dokploy and Coolify</text>
+<text x="42" y="914" font-size="22" fill="#EDF3F7" xml:space="preserve">[ ] 3C Known vulnerabilities, SSH safety</text>
+<text x="42" y="946" font-size="22" fill="#EDF3F7" xml:space="preserve">[ ] 3D Updates and uptime, every server</text>
 <path d="M320.0 968 L320.0 992" stroke="#5B6B80" stroke-width="3" fill="none"/><path d="M311.0 983 L320.0 994 L329.0 983" stroke="#5B6B80" stroke-width="3" fill="none"/>
 <rect x="24" y="1000" width="592" height="84" rx="14" fill="#331726" stroke="#e64980" stroke-width="3"/>
 <text x="320.0" y="1036" font-size="26" font-weight="600" text-anchor="middle" fill="#EDF3F7">Phase 4 · Daily comfort and teams</text>
