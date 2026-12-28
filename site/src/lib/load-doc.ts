@@ -43,7 +43,7 @@ async function load(id: string): Promise<LoadedDoc> {
 	const m = /^\s*(<h1\b[^>]*>[\s\S]*?<\/h1>)\s*/.exec(html);
 	if (!m) throw new Error(`${repoPath}: the first element must be the "# " heading`);
 	const { headings } = await render(entry);
-	let bodyHtml = taskListRole(addScrollCue(focusablePre(html.slice(m[0].length))));
+	let bodyHtml = linkPictures(taskListRole(addScrollCue(focusablePre(html.slice(m[0].length)))));
 	if (id === 'docs/roadmap') bodyHtml = roadmapChart(bodyHtml, headings as Heading[]);
 	return {
 		id,
@@ -59,6 +59,9 @@ async function load(id: string): Promise<LoadedDoc> {
 		editUrl: `${REPO}/edit/main/${repoPath}`,
 	};
 }
+
+/** A screenshot is a link to itself, so that its small text can be read at full size. */
+const linkPictures = (html: string) => html.replace(/<img\s[^>]*?src="(\/docs-assets\/[^"]+\.webp)"[^>]*>/g, (img, src) => `<a class="shot-link" href="${src}">${img}<span class="sr-only"> (open full size)</span></a>`);
 
 const CHART = /<p><img src="(\/docs-assets\/diagrams\/roadmap-phases\.svg)" alt="[^"]*" width="(\d+)" height="(\d+)"[^>]*><\/p>/;
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

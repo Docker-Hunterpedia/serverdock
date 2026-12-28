@@ -5,6 +5,7 @@
 	import Card from '../../../../../lib/Card.svelte';
 	import type { MaintView } from '../../../../../lib/maintview.svelte';
 	import { sizeText } from '../../../../../lib/maintenance';
+	import { docUrl } from '../../../../../lib/site';
 	import { absolute } from '../../../../../lib/time';
 	const view = getContext<MaintView>('maint');
 	const m = $derived(view.m);
@@ -17,7 +18,7 @@
 		<Card id="archives" title="Archives on this server">
 			<p>
 				Each holds the database, keys and certificates, encrypted with your passphrase. Your apps' volumes are not in it. Check or restore one from the server's console (<code>state restore --rehearse</code>), see
-				<a href="https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/install.md#state-backups-and-restore" target="_blank" rel="noopener noreferrer">State backups and restore (opens GitHub)</a>.
+				<a href={docUrl('install/#state-backups-and-restore')} target="_blank" rel="noopener noreferrer">State backups and restore (opens the website)</a>.
 			</p>
 			{#if m.backup.archives.length}
 				<ul class="rows act" role="list" data-testid="archives">

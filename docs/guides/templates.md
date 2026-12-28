@@ -13,6 +13,10 @@ What follows about digests, tested updates and the first account is about Server
 
 Open **Templates**, choose one, name a new project and, if you like, give a domain. Some apps need HTTPS and so need the domain. The domain's DNS record must point at this server. When the domain is in a stored [Cloudflare zone](dns-cloudflare.md) and the server's public address is entered in **Settings > DNS**, **Create the DNS record for me** makes the record (API: `create_dns`). If Cloudflare does not make it, the app is installed all the same, the page says so, and **Create record** on the domain's page tries again.
 
+![The template catalog with search, categories and app cards.](images/templates-catalog.webp)
+
+![The install page of the Ghost template: project name, domain, site login, and a list of what you get.](images/templates-install.webp)
+
 Install and update deploy the images by the digests that were tested. A later **Deploy** pulls the tag, as for every app, and so does the first deploy when you install with "Deploy now" off or try again after a failed one. An update also deploys a tag that was built again since your app ran it.
 
 Plan the memory before you choose: WordPress with its MySQL used about 520 MB in our test, half of a 1 GB server.

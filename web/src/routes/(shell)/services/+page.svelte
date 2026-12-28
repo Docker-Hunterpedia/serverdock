@@ -272,7 +272,7 @@
 		<div class="cardtext">
 			<p>A service is one app that ServerDock runs from a Docker image, keeps healthy and updates without taking it offline.</p>
 			{#if isAdmin()}<p><a class="primary" href="/services/new">Deploy an image</a></p>{:else}<p>Creating one needs an administrator.</p>{/if}
-			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens GitHub)</a></p>
+			<p><a href={DOCS_URL} target="_blank" rel="noopener noreferrer">Read the first-deploy guide (opens the website)</a></p>
 		</div>
 	</Card>
 {:else}

@@ -6,6 +6,8 @@ A static site has no container of its own. ServerDock takes the finished files o
 
 Under **New service**, choose **Static site** and say where the files are:
 
+![The static site form, with the source of the files, the repository, the folder and the single-page app option.](images/static-sites-new.webp)
+
 | Source | The folder is |
 |---|---|
 | A repository with a Dockerfile, or an image | a folder in the image, such as `/usr/share/nginx/html` |

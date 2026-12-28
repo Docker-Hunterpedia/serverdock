@@ -194,17 +194,29 @@ func sha(s string) []byte { h := sha256.Sum256([]byte(s)); return h[:] }
 // TOTP step first.
 func (f *fixture) login() string {
 	f.t.Helper()
-	f.clk.Add(31 * time.Second)
-	pending, err := f.as.CreatePending(context.Background(), f.userID, "203.0.113.5")
-	if err != nil {
-		f.t.Fatal(err)
+	return f.loginAs(f.userID, f.seed, "203.0.113.5")
+}
+
+// loginAs signs a person in. One time in a million the codes of two neighbouring steps are equal:
+// the later step is then the one recorded, and its own code is refused as used. The next step works.
+func (f *fixture) loginAs(id int64, seed []byte, ip string) string {
+	f.t.Helper()
+	for try := 0; ; try++ {
+		f.clk.Add(31 * time.Second)
+		pending, err := f.as.CreatePending(context.Background(), id, ip)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		res, err := f.as.CompleteLogin(context.Background(), auth.LoginInput{PendingSecret: pending,
+			Code: auth.TOTPCode(seed, auth.TOTPCounter(f.clk.Now())), IPKey: ip, UserAgent: "test"})
+		if errors.Is(err, auth.ErrCodeReused) && try < 2 {
+			continue
+		}
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		return res.SessionSecret
 	}
-	res, err := f.as.CompleteLogin(context.Background(), auth.LoginInput{PendingSecret: pending,
-		Code: auth.TOTPCode(f.seed, auth.TOTPCounter(f.clk.Now())), IPKey: "203.0.113.5", UserAgent: "test"})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return res.SessionSecret
 }
 
 type mcase struct {

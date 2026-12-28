@@ -123,32 +123,54 @@ Big features added by the maintainer on 2026-12-11 ("record all the features for
 
 **Exit:** 3 servers (one behind NAT) managed from one panel; remote node ≤ 100 MB with proxy (tripwire 50 MB, ADR 0011); template CI green.
 
-## Phase 3 — Light built-in AI
+## Phase 3 — Switch, protect, many servers
 
-Only what MCP can't do (ADR 0006); a small loop over the same action registry.
+Set by the maintainer on 2026-12-28. Three parts, each released by itself and each item with its own plan. AI works through MCP only: no API key and no chat in the panel ([ADR 0053](decisions/0053-ai-through-mcp-only.md)). Details of the server care items are in [features.md §15](features.md#15-server-care-and-shielddock-maintainer-2026-12-28).
 
-- [ ] BYO Claude API key (encrypted), per-feature model choice (Haiku/Sonnet/Opus/Fable 5.x), usage/cost display
-- [ ] Automatic explanations of alerts and failed deploys
-- [ ] "Explain this" button on logs, deploys and alerts
-- [ ] In-panel chat for users without an AI client (same approval flow as MCP)
-- [ ] "Ask AI for SQL" in the data explorer: read-only queries only, no values or secrets sent to a provider (moved from Phase 2; needs the key above)
-- [ ] Prompt-injection hardening review
+### 3A — Switch and learn
 
-Also in Phase 3 (non-AI):
-
-- [ ] Image vulnerability scanning (opt-in, on the builder)
+- [ ] **Import from Dokploy, then Coolify** (moved from Phase 5): projects, apps, databases, domains, variables, then volumes and data. A report comes first and says what moves and what does not. It reads from the old server, which keeps running until a person switches over. CapRover only if people ask
 - [ ] Project export/import between ServerDock installs
-- [ ] Server security checks: pending updates, restart needed ([plan 0023](plans/0023-host-update-awareness.md)), SSH password login, open ports, firewall — **moved to Phase 1 and implemented as ShieldDock's host checks** (QSEC-1; plan 0015 P1-1, see the Phase 1 ShieldDock line)
+- [ ] **Find what already runs:** list system services that are not in Docker (read only), and adopt containers on connected servers. Adopting on the panel's own server is built ([plan 0044](plans/0044-config-file-adopt-up-and-templates.md) D)
+- [ ] **Guides on the website** for every topic, and links from each panel page to its guide
+- [ ] **"Ask your AI"** on failed deploys, logs and alerts: copies a ready question for the MCP client a person already uses
+- [ ] **Plain explanations without AI** for common failures, such as "stopped because it reached its 512 MB limit"
+- [ ] MCP with real AI clients, and a prompt-injection review
+
+**Exit:** a real Dokploy server moved to ServerDock on another server, with every domain answering; the `security` agent has reviewed the MCP tools.
+
+### 3B — ShieldDock security
+
+- [ ] **Known vulnerabilities:** the CVEs in the server's packages, with the ones used in attacks first, and which of them a waiting update fixes
+- [ ] **End of support:** a warning before the system, a database or a runtime stops getting security fixes
+- [ ] **Vulnerable app dependencies:** read an app's lock files when it is built from Git (opt-in), beside image vulnerability scanning (opt-in, on the builder)
 - [ ] ShieldDock host: firewall (`inet serverdock` table) and SSH hardening, each with a confirm-or-revert deadman; fail2ban and CrowdSec add-ons ([plan 0015](plans/0015-abuse-and-host-protection.md) P3-0 to P3-8)
+- [ ] Alerts for failed SSH sign-ins
+
+Built earlier: the server security checks (pending updates, restart needed, SSH password login, open ports, firewall) are ShieldDock's host checks since Phase 1.
+
+**Exit:** on a server with a known old package, ShieldDock names the problem and the update that fixes it; without a connection to its source it says unknown.
+
+### 3C — Many servers
+
+- [ ] **System updates of connected servers:** the host checks and the update page for every server, and a rollout to a few servers at a time that stops at the first failure. Today both cover the panel's own server only ([plan 0030](plans/0030-host-updates-from-the-panel.md))
+- [ ] **Uptime checks & status pages** (moved from Phase 5), run from another connected server
+- [ ] Copy a project to staging with its real data
+- [ ] Database health: connections, slow queries and latency
+
+**Exit:** three servers updated in a rollout; one that fails stops it, and the others are left as they were.
+
+## Phase 4 — Daily comfort and teams
+
+Daily comfort (moved from Phase 3 on 2026-12-28):
+
 - [ ] Scale-to-zero for idle apps and previews; usage & cost view
 - [ ] Postgres point-in-time recovery; one-click DB password rotation
 - [ ] Azure DevOps, Codeberg sources
-- [ ] Import Coolify/Dokploy templates; Prometheus/OTLP export; request analytics
+- [ ] Prometheus/OTLP export; request analytics; Coolify's templates (Dokploy's are in, [ADR 0051](decisions/0051-community-templates.md))
 - [ ] Volume file browser; registry cache; optional built-in registry (Zot)
 
-**Exit:** red-team review of AI tools by `security` agent; assistant resolves a set of scripted incident scenarios correctly.
-
-## Phase 4 — Teams
+Teams:
 
 - [ ] Organizations, projects, roles, per-project access (free)
 - [ ] OIDC/SAML SSO; audit export
@@ -163,8 +185,8 @@ Also in Phase 3 (non-AI):
 - [ ] Optional Postgres backend / HA control plane
 - [ ] WireGuard private mesh between servers; registry-less layer push
 - [ ] Proxy security (WAF, SSO forward-auth) — rate limits and IP rules moved to Phase 2 (ShieldDock app protection, QSEC-2); country rules moved to Phase 2 with the proxy firewall (maintainer, 2026-12-11)
-- [ ] Importers (Coolify, Dokploy, CapRover); cloud provisioning (Hetzner)
-- [ ] Uptime checks & status pages; plugins; desktop/laptop control-plane mode
+- [ ] Cloud provisioning (Hetzner) (importers moved to Phase 3A by the maintainer, 2026-12-28)
+- [ ] Plugins; desktop/laptop control-plane mode (uptime checks and status pages moved to Phase 3 by the maintainer, 2026-12-28)
 - [ ] Scripted multi-step actions (procedures) on the action registry
 - [ ] One app across several servers with load balancing
 - [ ] "Deploy to ServerDock" shareable links

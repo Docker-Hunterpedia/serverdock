@@ -1,0 +1,33 @@
+---
+import Base from '../../layouts/Base.astro';
+import PageHead from '../../components/PageHead.astro';
+import { GUIDES, GUIDE_CATEGORIES } from '../../data/guides';
+---
+
+<Base title="Guides" description={`The ${GUIDES.length} ServerDock guides by task: deploying, domains, databases and backups, logs, security, servers and automation.`} path="/guides/">
+	<PageHead kicker="Documentation" title="Guides">
+		<p class="lead">{GUIDES.length} guides, grouped by what you want to do.</p>
+	</PageHead>
+	<section class="sec sec--tight">
+		<div class="wrap">
+			<div class="find" hidden>
+				<label for="find">Search guides</label>
+				<input id="find" type="search" autocomplete="off" placeholder={`Search ${GUIDES.length} guides`} />
+				<p id="found" role="status"></p>
+			</div>
+			<nav aria-label="Guide categories">
+				<ul class="chips" role="list">
+					{GUIDE_CATEGORIES.map((c) => <li><a href={`#${c.id}`}>{c.title} <span>{c.guides.length}</span></a></li>)}
+				</ul>
+			</nav>
+			{GUIDE_CATEGORIES.map((c) => (
+				<section class="cat" aria-labelledby={c.id}>
+					<h2 id={c.id}>{c.title}</h2>
+					<ul class="guides" role="list">
+						{c.guides.map((g) => <li data-find={c.title}><a href={g.href}><h3>{g.label}</h3><p>{g.text}</p></a></li>)}
+					</ul>
+				</section>
+			))}
+		</div>
+	</section>
+</Base>

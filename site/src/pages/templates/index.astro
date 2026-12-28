@@ -4,7 +4,6 @@ import PageHead from '../../components/PageHead.astro';
 import AppCard from '../../components/AppCard.astro';
 import Shot from '../../components/Shot.astro';
 import { byCategory, ownCount, templates } from '../../lib/templates';
-import { REPO } from '../../config';
 
 const all = templates();
 const own = ownCount();
@@ -51,7 +50,7 @@ const groups = byCategory();
 					<li><p><b>Memory.</b> <span>Plan it before you choose. WordPress with MySQL used about 520 MB in our test, half of a 1 GB server.</span></p></li>
 					<li><p><b>Logos and names</b> <span>belong to their projects and are shown to say which app a card installs.</span></p></li>
 				</ul>
-				<a class="more" href={`${REPO}/blob/main/docs/guides/templates.md`}>The templates guide<span class="ext" aria-hidden="true"></span></a>
+				<a class="more" href="/docs/guides/templates/">The templates guide</a>
 			</div>
 			<Shot id="templates" />
 		</div>

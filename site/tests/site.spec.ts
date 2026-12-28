@@ -40,6 +40,55 @@ test('copy button, tabs and the template filter work', async ({ page, context })
 	await expect(page.locator('#found')).toContainText('found');
 });
 
+test('the guide search and the guide sidebar work', async ({ page }, info) => {
+	await page.goto('/guides/');
+	await page.getByRole('searchbox').fill('cloudflare');
+	await expect(page.locator('#found')).toHaveText('2 found');
+	await expect(page.getByRole('heading', { name: 'Manage DNS with Cloudflare' })).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'Add a server' })).toBeHidden();
+	await page.getByRole('searchbox').fill('databases and backups');
+	await expect(page.locator('#found')).toHaveText('4 found');
+	await page.getByRole('searchbox').fill('zzzz');
+	await expect(page.locator('#found')).toContainText('No matches');
+	await page.getByRole('searchbox').fill('');
+	await page.locator('main a[href="/docs/guides/mcp/"]').click();
+	if (info.project.name === 'phone') await page.locator('.side-narrow > details > summary').click();
+	const side = page.getByRole('navigation', { name: /^Guides/ });
+	await expect(side.locator('[aria-current="page"]')).toHaveText('Connect an AI client with MCP');
+	await expect(side.getByRole('link', { name: 'All guides' })).toBeVisible();
+	await expect(page.getByRole('navigation', { name: 'More guides' }).getByRole('link')).toContainText(['Use the command line and CI']);
+});
+
+test('guide pictures keep their shape and open at full size', async ({ page, request }) => {
+	await page.goto('/docs/guides/first-deploy/');
+	const links = page.locator('.shot-link');
+	await expect(links).toHaveCount(3);
+	for (const link of await links.all()) {
+		const img = link.locator('img');
+		await link.scrollIntoViewIfNeeded();
+		await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
+		// The size the build wrote is the file's own size, and the picture is not stretched.
+		const s = await img.evaluate((i: HTMLImageElement) => ({ nw: i.naturalWidth, nh: i.naturalHeight, w: i.width, h: i.height, aw: Number(i.getAttribute('width')), ah: Number(i.getAttribute('height')) }));
+		expect([s.aw, s.ah]).toEqual([s.nw, s.nh]);
+		expect(Math.abs(s.h - (s.w * s.nh) / s.nw)).toBeLessThanOrEqual(2);
+		const res = await request.get((await link.getAttribute('href'))!);
+		expect(res.headers()['content-type']).toContain('image/webp');
+	}
+});
+
+test('the header fits at tablet widths', async ({ page }, info) => {
+	test.skip(info.project.name !== 'desktop');
+	for (const width of [768, 896, 1024]) {
+		await page.setViewportSize({ width, height: 800 });
+		await page.goto('/guides/');
+		const box = (await page.locator('.top > .wrap').boundingBox())!;
+		const end = (await page.locator('.top-end').boundingBox())!;
+		expect(box.height, `one row at ${width}`).toBeLessThan(80);
+		expect(end.x + end.width, `inside at ${width}`).toBeLessThanOrEqual(width);
+		expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+	}
+});
+
 test('the menu opens on a phone', async ({ page }, info) => {
 	test.skip(info.project.name !== 'phone');
 	await page.goto('/');
@@ -54,5 +103,10 @@ test.describe('without JavaScript', () => {
 		for (const id of ['api-rest', 'api-cli', 'api-mcp', 'api-gha']) await expect(page.locator(`#${id}`)).toBeVisible();
 		await expect(page.locator('#install-cmd')).toBeVisible();
 		await expect(page.locator('[data-copy]:visible')).toHaveCount(0);
+	});
+	test('the guides list is complete and no search box is shown', async ({ page }) => {
+		await page.goto('/guides/');
+		await expect(page.locator('.guides a:visible')).toHaveCount(31);
+		await expect(page.getByRole('searchbox')).toHaveCount(0);
 	});
 });

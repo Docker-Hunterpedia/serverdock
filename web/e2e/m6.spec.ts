@@ -383,7 +383,7 @@ test.describe('Compose stack', () => {
 		await page.getByRole('button', { name: 'Check the file' }).click();
 		await expect(page.getByRole('heading', { name: 'Ready to deploy' })).toBeFocused();
 		await expect(page.getByText('with nothing from your folder')).toBeVisible();
-		await expect(page.getByRole('link', { name: /copy your folder's data/ })).toHaveAttribute('href', /first-deploy\.md#put-your-folders-data-into-the-new-volume$/);
+		await expect(page.getByRole('link', { name: /copy your folder's data/ })).toHaveAttribute('href', /\/docs\/guides\/first-deploy\/#put-your-folders-data-into-the-new-volume$/);
 		const only = page.getByRole('checkbox', { name: 'It holds only data: use a volume' });
 		await expect(only).not.toBeChecked();
 		await expectNoAxeViolations(page, 'compose, a folder of the project');

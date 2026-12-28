@@ -161,7 +161,7 @@
 <section aria-labelledby="tokens-heading" data-table="tokens">
 	<h2 id="tokens-heading" tabindex="-1">API tokens</h2>
 	<p class="hint">A token lets a script or an AI client call ServerDock without your password. It can never change credentials or run destructive actions.</p>
-	<p class="hint">For an AI client, create a Read token and use the MCP endpoint at <code>/mcp</code>. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How to connect an AI client (opens GitHub)</a></p>
+	<p class="hint">For an AI client, create a Read token and use the MCP endpoint at <code>/mcp</code>. <a href={MCP_DOCS_URL} target="_blank" rel="noopener noreferrer">How to connect an AI client (opens the website)</a></p>
 	<p><button type="button" class="primary" onclick={openCreate}>Create a token…</button></p>
 	<ResponsiveTable
 		caption="API tokens"

@@ -7,7 +7,7 @@ import { attentionKind, mockAction, mockActivity, mockChecks, mockExposure, mock
 test.use({ storageState: { cookies: [], origins: [] } });
 
 const DOCS = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/shielddock.md';
-const GUIDE = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/safe-server-updates.md';
+const GUIDE = 'https://serverdock.oday-bakkour.com/docs/guides/safe-server-updates/';
 const check = (id: string, title: string, detail: string) => ({ id, state: 'warning', title, detail, source: 'service', docs: `${DOCS}#${id}`, guide: GUIDE });
 const opened = (key: string) => ({ source: 'host_check', key, title: 'x', opened_at: '2026-12-11T10:00:00Z', needs_action: true, handled: false });
 const SHIELD = {
@@ -68,7 +68,7 @@ test.describe('Warnings lead to their fix', () => {
 			const e = entry(page, title);
 			await expect(e.getByRole('link', { name, exact: true })).toHaveAttribute('href', HREF);
 			await expect(e.locator('code')).toHaveCount(0);
-			await expect(e.getByRole('link', { name: `How to update the server safely (opens GitHub) : ${title}`, exact: true })).toHaveAttribute('href', GUIDE);
+			await expect(e.getByRole('link', { name: `How to update the server safely (opens the website) : ${title}`, exact: true })).toHaveAttribute('href', GUIDE);
 			for (const l of await e.getByRole('link').all()) expect((await l.boundingBox())!.height).toBeGreaterThanOrEqual(target(page));
 		}
 		await noScroll(page);
@@ -83,7 +83,8 @@ test.describe('Warnings lead to their fix', () => {
 	});
 
 	for (const [name, host, updates, restart] of CASES) {
-		test(`updates ${name}: no button, the reason and the command`, async ({ page, server, admin }) => {
+		test(`updates ${name}: no button, the reason and the command`, async ({ page, server, admin, allow5xx }) => {
+			if (!host) allow5xx(); // the state cannot be read: the 503 is the case under test
 			await setup(page, host);
 			await signIn(page, server, admin);
 			await page.goto(`${server.baseURL}/shield`);
@@ -114,7 +115,8 @@ test.describe('Warnings lead to their fix', () => {
 		expect(asked).toBe(0);
 	});
 
-	test('low disk space: Clean up on both pages, no command, and it lands on Disk use', async ({ page, server, admin }) => {
+	test('low disk space: Clean up on both pages, no command, and it lands on Disk use', async ({ page, server, admin, allow5xx }) => {
+		allow5xx(); // the page it lands on asks Docker, which this server does not have
 		await setup(page, undefined);
 		await mockAction(page, 'shield.status', { ...SHIELD, checks: [], alerts: [] });
 		await mockChecks(page, 'disk_warning');

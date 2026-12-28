@@ -113,7 +113,7 @@ test.describe('Servers', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/servers`);
 		await expect(page.getByTestId('servers-empty')).toContainText('Only this server so far');
-		await expect(page.getByRole('link', { name: 'Read the guide (opens GitHub)' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Read the guide (opens the website)' })).toBeVisible();
 	});
 
 	test('Add shows the command once and closing clears it', async ({ page, server, admin }) => {

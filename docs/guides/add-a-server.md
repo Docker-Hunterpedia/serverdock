@@ -18,6 +18,8 @@ Open port 7443 (TCP) to the servers you will add. The hub prints its CA fingerpr
 
 Go to **Settings › Servers** and choose **Add server**. Give it a name (letters, digits, `_ . -`, at most 64; `local` is reserved) and how long the token may wait (1 hour by default). You confirm with two-factor.
 
+![The Add server dialog, with the name, how long the token works and the Make token button.](images/add-a-server-dialog.webp)
+
 The panel shows the token and the command to run **once**. Copy it before you close the dialog; if you lose it, add the server again for a new token.
 
 Prefer the console? With ServerDock **stopped**, `serverdock servers add NAME --server wss://hub.example.com:7443/agent/connect` prints the same thing. (The running server holds the database, so `add` and `revoke` from the console need it stopped; `serverdock servers list` works at any time.)
@@ -66,6 +68,8 @@ serverdock agent --server 'wss://hub.example.com:7443/agent/connect' --ca-finger
 ```
 
 Settings › Servers shows it as **Connected**.
+
+![The Servers page with this server and a second server, both connected.](images/add-a-server-list.webp)
 
 To move an app between servers, see [Move an app to another server](moving-apps.md).
 

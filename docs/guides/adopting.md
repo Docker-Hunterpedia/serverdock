@@ -5,6 +5,9 @@ ServerDock can take over containers that already run on this server: it stops th
 In the panel: **Docker**, then **Adopt running containers**. Only a signed-in admin can check, adopt, go back and finish.
 
 1. Choose an app or a Compose stack and **Check what would happen**. Nothing is changed. The page shows what is taken over, what stays behind, what blocks it and how long the app may be down.
+
+   ![The adopt page listing a running Compose project and a stopped container, with the Check what would happen button.](images/adopting-choose.webp)
+
 2. Answer what the page asks: the ticks, for each command that it holds no secret (or which part moves to a variable), and short variables. Then **Adopt**, type the new project's name and confirm.
 3. The next page shows how far it is. You can leave it and come back.
 

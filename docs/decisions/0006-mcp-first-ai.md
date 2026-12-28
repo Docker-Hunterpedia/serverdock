@@ -1,6 +1,6 @@
 # 0006 — MCP first, light built-in AI later
 
-**Status:** accepted by the maintainer · **Date:** 2026-11-20
+**Status:** accepted by the maintainer · **Date:** 2026-11-20 · **Changed by [0053](0053-ai-through-mcp-only.md):** point 4 is dropped
 
 ## Context
 There are two ways to put AI in ServerDock:

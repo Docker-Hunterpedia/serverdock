@@ -17,7 +17,7 @@ const SystemChecksTTL = 30 * time.Second
 // ServerChecksDocsURL is the docs link of every server check (plan 0009 Revision 11).
 // It is a constant, never built from input; docs/install.md has a "Server checks"
 // section for it (step 15).
-const ServerChecksDocsURL = "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/install.md#server-checks"
+const ServerChecksDocsURL = "https://serverdock.oday-bakkour.com/docs/install/#server-checks"
 
 // SystemCheckOut is one server check. The detail has the advice joined into it.
 type SystemCheckOut struct {

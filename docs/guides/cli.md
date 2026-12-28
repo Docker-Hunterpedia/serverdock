@@ -5,6 +5,9 @@
 ## Sign in
 
 1. In **Settings › Security › API tokens**, create a token with a short expiry. **Read** scope lists apps. **Write** also deploys and reads logs. Only **admin** can run commands.
+
+   ![The Create a token dialog, with the name, the Read, Write and Admin access levels and the expiry.](images/cli-create-token.webp)
+
 2. Sign in. The token is asked for; it is never an argument, so it does not land in your shell's history.
 
    ```sh
@@ -55,10 +58,10 @@ printf '%s\n' "$SERVERDOCK_TOKEN" | serverdock app login https://203.0.113.7 --f
 | 130 | It was stopped |
 
 - There is no shell and no terminal. For `&&`, `|` or `$NAME` use `-- /bin/sh -c 'your line'`.
-- An app that uses folders of the server (a bind mount) refuses `run`: such a command needs a signed-in administrator, so run it on the app's **Jobs** tab.
+- An app that uses folders of the server (a bind mount) refuses `run`: such a command needs a signed-in administrator, so run it under the app's **Settings > Jobs and commands**.
 - On such an app, a variable that can run code (`PATH`, `LD_PRELOAD`, `NODE_OPTIONS` and the like, or one a command uses as `$(NAME)`) cannot be added or changed with a token, also not with `serverdock app call services.env_set` in a CI job, nor by rolling back to a version with another value. A person has to do it in the panel.
 - Ctrl-C stops the command. A second Ctrl-C leaves it running and says so. If your connection drops, it goes on.
-- Revoking a token does not stop a command it started: stop that one on the service's Jobs tab.
+- Revoking a token does not stop a command it started: stop that one under the service's **Settings > Jobs and commands**.
 - One command at a time per app, and two on the whole installation. Another one is refused, not queued.
 - The audit log keeps the program's name and the number of arguments, not the arguments.
 
@@ -94,4 +97,4 @@ It does not work for databases, static sites, Compose projects, or apps on anoth
 
 **Deploying again:** an app made with `--create` has no image to pull. **Deploy** and `serverdock app deploy` run the image of the newest upload that built, and **Redeploy** and rollback work as for any app. When that image has been removed, run `serverdock up` again. The same after [restoring ServerDock on another machine](restore-from-s3.md): the backup holds no images, so send each such app again from its folder.
 
-**Stopping and exit codes:** Ctrl-C while the folder is being sent stops it, and nothing is built. After that the build and the deploy are queued on the server and **Ctrl-C does not stop them**; it only stops the waiting. To stop a build, use **Cancel build** on the app's Builds tab. The command ends with 0 when the new version is live, 1 when it is not or when that is not known (the last line says which), 2 when it was called wrongly, and 130 after Ctrl-C.
+**Stopping and exit codes:** Ctrl-C while the folder is being sent stops it, and nothing is built. After that the build and the deploy are queued on the server and **Ctrl-C does not stop them**; it only stops the waiting. To stop a build, use **Cancel build** under the app's **Deploys > Builds**. The command ends with 0 when the new version is live, 1 when it is not or when that is not known (the last line says which), 2 when it was called wrongly, and 130 after Ctrl-C.

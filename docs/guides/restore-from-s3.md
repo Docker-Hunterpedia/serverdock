@@ -2,6 +2,8 @@
 
 ServerDock copies each daily state archive to your S3 target (the one database backups use), unless you switched that off in Settings > Backups. This guide rebuilds a server from such a copy. It restores ServerDock's own data: accounts, settings, secrets, certificates and the audit log. Databases are restored afterwards from their own backups.
 
+![The backup targets: an S3 target that takes the state archives and a folder on this server.](images/restore-from-s3-targets.webp)
+
 You need:
 
 - the **backup passphrase** that was set when the archive was made (the archive cannot be opened without it; ServerDock does not keep it);

@@ -15,9 +15,10 @@
 	import { autoWord, fresh, hostCheck, hostLog, hostPackages, hostReboot, hostStatus, hostUpgrade, installable, jobLive, needsRestart, runLive, type HostLog, type HostStatus } from './hostupdates';
 	import { mutationMessage } from './services';
 	import { GUIDE_TEXT } from './shield';
+	import { docUrl } from './site';
 	import { absolute } from './time';
 
-	const GUIDE = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/safe-server-updates.md';
+	const GUIDE = docUrl('guides/safe-server-updates/');
 	const DOCKER = 'Docker is in this update. Installing it restarts Docker: every app stops for tens of seconds, then comes back. ServerDock checks them two minutes later.';
 	const BACK = 'host-updates-restarted';
 	const GIVE_UP = 10 * 60_000; // the reconnect screen stops waiting after about 10 minutes

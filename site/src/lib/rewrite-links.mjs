@@ -31,11 +31,18 @@ export const GITHUB_ARROW = '<span class="ext" aria-hidden="true"></span>';
 const within = (root, p) => p === root || p.startsWith(root + sep);
 const encodePath = (p) => p.split('/').map(encodeURIComponent).join('/');
 
-/** Pixel size [width, height] of an SVG (width/height attributes, else viewBox), PNG or GIF; null if unknown. */
+/** Pixel size [width, height] of an SVG (width/height attributes, else viewBox), PNG, GIF or WebP; null if unknown. */
 export function imageSize(file) {
 	const buf = readFileSync(file);
 	if (buf.length > 24 && buf.toString('latin1', 1, 4) === 'PNG') return [buf.readUInt32BE(16), buf.readUInt32BE(20)];
 	if (buf.length > 10 && buf.toString('latin1', 0, 3) === 'GIF') return [buf.readUInt16LE(6), buf.readUInt16LE(8)];
+	if (buf.length >= 30 && buf.toString('latin1', 0, 4) === 'RIFF' && buf.toString('latin1', 8, 12) === 'WEBP') {
+		const id = buf.toString('latin1', 12, 16);
+		if (id === 'VP8X') return [1 + buf.readUIntLE(24, 3), 1 + buf.readUIntLE(27, 3)];
+		if (id === 'VP8L') return [1 + (buf.readUInt32LE(21) & 0x3fff), 1 + ((buf.readUInt32LE(21) >>> 14) & 0x3fff)];
+		if (id === 'VP8 ') return [buf.readUInt16LE(26) & 0x3fff, buf.readUInt16LE(28) & 0x3fff];
+		return null;
+	}
 	const head = buf.toString('utf8', 0, 4096);
 	const svg = /<svg\b([^>]*)>/i.exec(head);
 	if (svg) {
@@ -109,7 +116,7 @@ export function resolveTarget(href, where, opts) {
 		if (isDir) throw new LinkError(where, `image "${raw}" is a folder`);
 		if (!rel.startsWith('docs/')) throw new LinkError(where, `image "${raw}" is outside docs/, so it cannot be served`);
 		const size = imageSize(real);
-		if (!size) throw new LinkError(where, `image "${raw}": cannot read its size (only SVG, PNG and GIF are supported)`);
+		if (!size) throw new LinkError(where, `image "${raw}": cannot read its size (only SVG, PNG, GIF and WebP are supported)`);
 		return { src: ASSET_BASE + encodePath(rel.slice('docs/'.length)), width: size[0], height: size[1] };
 	}
 	// 2. A published doc.

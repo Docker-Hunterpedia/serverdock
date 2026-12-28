@@ -2,6 +2,8 @@
 
 ServerDock has two roles. An **administrator** decides what exists and holds every setting and secret. A **member** runs the apps that already exist. The first account is an administrator; everyone you invite joins as a member.
 
+![The People page with an administrator, a member and one open invitation.](images/people-list.webp)
+
 ## What a member can do
 
 - See every project and service, their logs, deploys, builds, jobs, domains and backups.
@@ -24,6 +26,9 @@ Give the role only to people you would trust with the app itself.
 ## Invite someone
 
 1. Settings, People, **Invite someone…**, and enter a user name.
+
+   ![The Invite someone dialog, which says what a member can do and asks for a user name.](images/people-invite.webp)
+
 2. Copy the link and send it yourself. It is shown once, works once and expires after 72 hours. Whoever opens it first becomes that member, so send it over a channel you trust.
 3. They open it, choose a password, add an authenticator app and save their recovery codes.
 

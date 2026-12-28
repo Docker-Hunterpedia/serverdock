@@ -14,7 +14,6 @@ flowchart LR
   subgraph CP["serverdock server — one Go binary"]
     API[REST + WebSocket API · auth · RBAC]
     MCP[MCP endpoint /mcp]
-    AI[AI assistant loop · BYO key]
     REG[Action registry · typed ops · risk tiers · dry-run]
     AUD[(Audit log · hash-chained)]
     DB[(SQLite WAL · state · jobs · metrics rollups)]
@@ -37,7 +36,6 @@ flowchart LR
   MC --> MCP
   API --> REG
   MCP --> REG
-  AI --> REG
   REG --> AUD
   REG --> DB
   REG --> HUB
@@ -48,7 +46,6 @@ flowchart LR
   CAD --> APPS
   BK --> RG
   AG -- pull --> RG
-  AI -. HTTPS .-> CL[(Claude API)]
 ```
 
 ## Key decisions
@@ -66,7 +63,7 @@ flowchart LR
 | Logs | Docker `local` log driver with rotation as the source of truth; stream only while subscribed, always cancel; search with grep on the agent. | No Loki; no orphaned `docker logs` processes. |
 | Events | Subscribe to the **Docker events API** for state changes instead of polling. | Idle CPU ≈ 0. |
 | Frontend | **SvelteKit static SPA** embedded with `embed.FS`; uPlot charts; xterm.js terminal; REST typed from OpenAPI + one WebSocket. English only. | Small bundle, no server RAM cost (ADR 0005). |
-| AI | One action registry shared by UI/REST/CLI/assistant/MCP. Risk tiers `read` / `mutate` / `destructive`; server-enforced approvals; secret redaction; Anthropic Go SDK; zero idle cost. | AI can never exceed the caller's permissions. |
+| AI | One action registry shared by UI/REST/CLI/MCP. ServerDock calls no model itself ([ADR 0053](decisions/0053-ai-through-mcp-only.md)). Risk tiers `read` / `mutate` / `destructive`; server-enforced approvals; secret redaction; zero idle cost. | AI can never exceed the caller's permissions. |
 
 ## Core concepts (data model sketch)
 
@@ -584,7 +581,6 @@ internal/testbin/         ++ test-only harness: builds and runs the real binary 
 internal/actions/         + action registry (with the JSON Schema reflector, `schema.go`): risk tiers, policy, SystemInvoker, built-in read actions (shared by API, MCP, AI)
 internal/memstat/         * /proc/self/status + Go runtime stats (heap in use, idle and released; read through the debug socket by the idle-memory check)
 internal/mcp/             MCP server
-internal/ai/              assistant loop, redaction, approvals (planned, not built)
 internal/deploy/          +++ the image-source deploy pipeline: services and deploy actions (`services.go`, `deployactions.go`, `deployreads.go`), the runner (`runner.go`; pull, check, start, health gate in `rundeploy.go`; switch, commit, drain, stop old in `switch.go`; `stopfirst.go`; `restart.go`; `delete.go`), the snapshot and container spec (`snapshot.go`, `spec.go`), the app network, subnet and address allocator (`subnet.go`, `alloc.go`), the route lock and route generation (`routes.go`), deploy logs (`deploylog.go`), M10b: `serverops.go` (the ops resolver and the ops-in-use gate), `serversync.go` (the sync on connect, the `OnAttach`/`OnDetach` hooks' bodies, "Check now"), `serverjob.go` (the per-server runner bundle and the post-job resync), `remote_*_test.go` (remote deploys and domains against an in-process fake enrolled agent), and the reconciler (`reconciler.go`: the events watcher and its state map; `resync.go`: the resync rules; `reconcileactions.go`: its two system-only actions; `interrupted.go`: the boot pass; `locks.go`: the lock order; `boot.go`: the app-side boot, `network_ensure` and the first resync request)
 internal/netpolicy/       M10b: the agent-side subnet and address-range choice (`ChooseSubnet`, `HostNetworks`, first free /25), shared by the hub's local path and the agent, with no control-plane import (`TestAgentSideImportsNoControlPlane`)
 internal/servers/         M10a/M10b: the server registry (`servers.go`), the actions `servers.*` (`actions.go`), what the hub records about a remote server (`remote.go`: instance id, app subnet, `server_info`, last seen) and the list and detail views (`view.go`)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -239,13 +240,23 @@ func insecureClient() *http.Client {
 
 func testbinFree(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	for {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := ln.Addr().String()
+		ln.Close()
+		// The system can offer a port again as soon as it is closed; a server refuses the same
+		// address for two listeners (seen in CI).
+		if _, used := freeGiven.LoadOrStore(a, true); !used {
+			return a
+		}
 	}
-	defer ln.Close()
-	return ln.Addr().String()
 }
+
+// freeGiven holds the addresses testbinFree has handed out in this run.
+var freeGiven sync.Map
 
 // enrollAgent adds name to the running server's registry and enrolls an agent for it over the
 // real agent listener. It returns the agent's certificate.

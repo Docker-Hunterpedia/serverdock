@@ -2,7 +2,7 @@
 
 ServerDock can write one line for each request to an app: when it came, what was asked, what the answer was and how long it took. You can search these lines and follow one request into your app's own output.
 
-Both are on the **Requests** tab of a service. The settings are at the bottom, under **Request log and ID settings**. An administrator changes them; a member can search.
+Both are under **Logs > Requests** of a service. The settings are at the bottom, under **Request log and ID settings**. An administrator changes them; a member can search.
 
 ## Request IDs
 
@@ -24,6 +24,8 @@ To find a request in your app's output, **your app has to write the ID into its 
 
 - **Errors only:** answers from 400 up, broken connections, and what the protection refused. A good start for a small server.
 - **All requests.** With **Keep 1 in N successful requests** a busy app writes only a part of the good ones. Errors are not thinned out.
+
+  ![The request log and ID settings: the ID header, what to log, days kept and how visitor addresses are stored.](images/request-logs-settings.webp)
 
 Each line holds the time, the ID, the method, the domain or port, the path, the status, the time taken, the size, the visitor's address, how the visitor came in, the user agent, and what the [protection](app-protection.md) did. From Cloudflare it also holds the Ray ID and the country Cloudflare names. **Write the country** adds ServerDock's own answer; it needs the country data from ShieldDock › Network data.
 
@@ -53,6 +55,8 @@ Administrators see the addresses. Members and API tokens do not, unless an admin
 
 Fill in what you know and press **Search requests**. The newest lines come first.
 
+![The request search with its filters and six requests listed with time, path, status, visitor and protection.](images/request-logs-search.webp)
+
 - **Status:** a number such as `404`, a group such as `5xx`, or `errors`.
 - **Text in the path**, **Request ID**, and **Visitor address or range**.
 - **More filters:** the method, what the protection did, the Cloudflare Ray ID, a time from and to, and **Anywhere in the line**, as plain text or as a pattern.
@@ -79,6 +83,9 @@ If Cloudflare stopped a request, it never reached your server and is not in your
 
 1. At Cloudflare, make an API token of its own with only **Zone, Analytics, Read** for the one zone. Do not use a token that can change anything: ServerDock cannot see what else a token may do.
 2. In **ShieldDock › Cloudflare lookups**, add the zone: a label, the zone ID (32 characters, on the zone's overview page at Cloudflare) and the token. It checks the token with one question and stores it encrypted. Up to 8 zones.
+
+   ![The Cloudflare lookups page, with the form to add a zone and the form to look up a request by Ray ID.](images/request-logs-cloudflare.webp)
+
 3. Ask there by Ray ID, by visitor address, or for what was blocked for a domain. Or press **Ask Cloudflare** in the details of a line of the request log: it asks by the Ray ID, or by the address if there is none, from an hour before to five minutes after.
 
 What the answer means:

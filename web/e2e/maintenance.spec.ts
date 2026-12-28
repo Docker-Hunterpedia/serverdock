@@ -185,7 +185,7 @@ test.describe('Backups and updates', () => {
 		await expect(off).toContainText('the bucket answered 403');
 		await expect(page.getByTestId('passphrase-state')).toContainText('key a1b2c3d4e5f6a7b8');
 		await expect(page.getByText('everything needed to rebuild this server, including its master key and every secret')).toBeVisible();
-		await expect(page.getByRole('link', { name: 'Restore from S3 (opens GitHub)' })).toHaveAttribute('href', /restore-from-s3\.md/);
+		await expect(page.getByRole('link', { name: 'Restore from S3 (opens the website)' })).toHaveAttribute('href', /\/docs\/guides\/restore-from-s3\/$/);
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'Backups, off-site copies');
 		await page.goto(`${server.baseURL}/settings/backups/archives`);

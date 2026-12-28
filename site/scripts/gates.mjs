@@ -647,6 +647,21 @@ export function gateReleaseSwitch(siteDir, dist) {
 	return errs;
 }
 
+// ---- Gate 15: the Guides page ----
+
+/** /guides/ links every docs/guides/*.md exactly once (counting its cards only). */
+export function gateGuidesPage(siteDir, dist) {
+	const page = join(dist, 'guides', 'index.html');
+	if (!existsSync(page)) return ['guides/index.html is not built'];
+	const main = /<main\b[\s\S]*?<\/main>/.exec(read(page))?.[0] ?? '';
+	const got = [...main.matchAll(/href="\/docs\/guides\/([^"/]+)\/"/g)].map((m) => m[1]);
+	const want = readdirSync(join(siteDir, '..', 'docs', 'guides')).filter((n) => n.endsWith('.md')).map((n) => n.slice(0, -3));
+	return [
+		...want.filter((s) => got.filter((g) => g === s).length !== 1).map((s) => `guides/index.html does not link docs/guides/${s}.md exactly once`),
+		...got.filter((s) => !want.includes(s)).map((s) => `guides/index.html links ${s}, which has no file`),
+	];
+}
+
 /** Run gates; returns { name, errs }[] . `expectedDocs` is the allowlist of doc slugs. */
 export function runGates(dist, { distOnly = false, now = Date.now(), expectedDocs = [], expectedRoots = [], allowErrs = [], siteDir } = {}) {
 	const out = [
@@ -666,6 +681,7 @@ export function runGates(dist, { distOnly = false, now = Date.now(), expectedDoc
 			out.push(['11 deploy workflow', gateDeployWorkflow(siteDir)]);
 			out.push(['12 benchmarks', gateBenchmarks(siteDir)]);
 			out.push(['14 release switch', gateReleaseSwitch(siteDir, dist)]);
+			out.push(['15 guides page', gateGuidesPage(siteDir, dist)]);
 		}
 	}
 	return out.map(([name, errs]) => ({ name, errs }));

@@ -23,7 +23,7 @@ const DocsURL = "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs
 
 // GuideURL is the "Safely update the server" guide (plan 0023 D9). A constant, never
 // built from input.
-const GuideURL = "https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/safe-server-updates.md"
+const GuideURL = "https://serverdock.oday-bakkour.com/docs/guides/safe-server-updates/"
 
 // Host check ids.
 const (

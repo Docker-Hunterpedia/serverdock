@@ -561,19 +561,28 @@ func TestOneTickerForAllAppRoutes(t *testing.T) {
 func TestFailingAppDoesNotAffectAnother(t *testing.T) {
 	ap, _ := countingApplier(t)
 	good := newRecorder(t, "good")
-	// Three distinct ports, held until all are chosen: with one free port per call
-	// the "dead" upstream could be handed out again as pGood, and the bad route
-	// would then reach Caddy's good listener (seen in CI: 240 answers).
-	addrs, release := testbin.ReserveAddrs(t, 3)
 	port := func(a string) int {
 		_, p, _ := net.SplitHostPort(a)
 		n, _ := strconv.Atoi(p)
 		return n
 	}
-	dead, pBad, pGood := port(addrs[0]), port(addrs[1]), port(addrs[2])
-	release() // nothing listens on dead: connection refused
-	if failed, err := ap.Apply(context.Background(), []AppRoute{up(pBad, "127.0.0.1:"+strconv.Itoa(dead)), up(pGood, good.addr)}, false); err != nil || len(failed) != 0 {
-		t.Fatalf("%v %v", failed, err)
+	var pBad, pGood int
+	for try := 0; ; try++ {
+		// Three distinct ports, held until all are chosen: with one free port per call
+		// the "dead" upstream could be handed out again as pGood, and the bad route
+		// would then reach Caddy's good listener (seen in CI: 240 answers).
+		addrs, release := testbin.ReserveAddrs(t, 3)
+		dead := port(addrs[0])
+		pBad, pGood = port(addrs[1]), port(addrs[2])
+		release() // nothing listens on dead: connection refused
+		failed, err := ap.Apply(context.Background(), []AppRoute{up(pBad, "127.0.0.1:"+strconv.Itoa(dead)), up(pGood, good.addr)}, false)
+		if err == nil && len(failed) == 0 {
+			break
+		}
+		// Another program can take a port between release and Apply (seen in CI): choose again.
+		if err != nil || try == 3 {
+			t.Fatalf("%v %v", failed, err)
+		}
 	}
 	var wg sync.WaitGroup
 	var badOK, goodFail atomic.Int64

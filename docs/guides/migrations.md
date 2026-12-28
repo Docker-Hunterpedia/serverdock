@@ -1,6 +1,8 @@
 # Database migrations during a deploy
 
-Open the service's **Jobs** tab and put your migration command under **Before the new version goes live**, for example `npm run migrate`. It runs in the new image with the new variables, once for each deploy. A rollback does not run it.
+Open the service's **Settings > Jobs and commands** and put your migration command under **Before the new version starts (migrations)**, for example `npm run migrate`. It runs in the new image with the new variables, once for each deploy. A rollback does not run it.
+
+![The Before and after a deploy card, with npm run migrate as the command before the new version goes live.](images/migrations-commands.webp)
 
 - **If it fails, the deploy stops** and the old version keeps running. The command may already have changed the database.
 - **After it has started, a failed deploy is not tried again by itself.**

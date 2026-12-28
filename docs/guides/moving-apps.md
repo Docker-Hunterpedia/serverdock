@@ -2,6 +2,8 @@
 
 A move makes a new app on the other server, stops the old one, copies its volumes and switches to the new one. The old app and its volumes are kept until you delete them, so that you can go back. The plan of a move (`moves.plan`) lists what blocks it before anything changes.
 
+![The move form of an app: move or copy, the target server, the new project name and the longest outage.](images/moving-apps-form.webp)
+
 ## Domains
 
 The app's domains go with it. Before anything stops, the new server answers them with the maintenance page. After the switch the old server does the same until ServerDock sees that DNS has changed. No domain is called moved before that.
@@ -35,6 +37,8 @@ While a record it made does not point at the new server, the old server keeps an
 ## Go back
 
 **Go back** deploys the old version again on its kept data and takes the domains back the same way, under the same rules: its plan lists each name, and what blocks one. If the projects cannot get their names back (`names_stay`), the domains go back all the same. What was changed on the new server since the move stays there.
+
+![The list of moves: one app moved, and one copy that went back because the new app did not become healthy.](images/moving-apps-moves.webp)
 
 - A volume you removed by hand on the old server stops it. ServerDock does not put an empty one in its place.
 - **Limit:** Go back needs the old server to be the same enrollment as when you moved. If that machine was enrolled again, also the same machine, Go back is refused: there is no way yet to confirm it anew. Its volumes stay on it.

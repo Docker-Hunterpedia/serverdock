@@ -39,10 +39,12 @@ Installing the agent again on a server writes `agent.env` anew: add the option a
 
 The server's page in the panel shows the reason under "IPv6 for apps". It is also in the log: `journalctl -u serverdock`, or `journalctl -u serverdock-agent` on a server you added. The app network now has IPv4, so after you fixed the cause, do "Switch it on" again.
 
+![The status card of a connected server, where the IPv6 for apps line reads Not reported as on.](images/ipv6-for-apps-server.webp)
+
 - **Docker's settings changed after Docker started:** restart Docker, then ServerDock. This also applies after `systemctl reload docker`.
 - **Docker's firewall was switched off, or its settings could not be read:** correct that first. ServerDock remembers it in `ipv6-filter.json` in its data folder. If the setting was in `daemon.json`, restart Docker, then ServerDock. If it was in Docker's systemd unit, restart the server.
 - **In a system container (LXC),** where the setting was in Docker's systemd unit, restarting the container is not enough: restart the host. If you are sure that Docker now runs with its firewall on, you can delete `ipv6-filter.json` and restart ServerDock instead.
 
-A network that already has IPv6 keeps it when a later check fails. The Overview then shows a warning.
+A network that already has IPv6 keeps it when a later check fails. The Projects page then shows a warning.
 
 ServerDock does not see a Docker service under another name, or a setting that was changed and changed back while ServerDock was not running.

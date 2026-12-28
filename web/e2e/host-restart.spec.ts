@@ -10,8 +10,8 @@ async function expectNoHorizontalScroll(page: import('@playwright/test').Page) {
 test.use({ storageState: { cookies: [], origins: [] } });
 
 const DOCS = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/shielddock.md';
-const GUIDE_NAME = 'How to update the server safely (opens GitHub) : Restart needed';
-const GUIDE = 'https://github.com/Docker-Hunterpedia/serverdock/blob/main/docs/guides/safe-server-updates.md';
+const GUIDE_NAME = 'How to update the server safely (opens the website) : Restart needed';
+const GUIDE = 'https://serverdock.oday-bakkour.com/docs/guides/safe-server-updates/';
 const check = (id: string, state: string, title: string, detail: string, guide = false) => ({ id, state, title, detail, source: 'service', docs: `${DOCS}#${id}`, ...(guide ? { guide: GUIDE } : {}) });
 const RESTART = 'Updates were installed that need a restart of the server to finish: linux-image-6.8.0-51-generic, libc6, systemd and 2 more. Restart when it suits you: your apps stop, usually for a minute or two, then Docker and ServerDock start them again and ServerDock checks them.';
 
@@ -55,7 +55,7 @@ test.describe('Restart needed', () => {
 		await expect(card.getByRole('link', { name: 'What each check means (opens GitHub)' })).toHaveAttribute('href', `${DOCS}#host-checks`);
 		// The System updates row has its own guide link, and its command is code.
 		const upd = card.locator('li[data-shield-check="updates"]');
-		await expect(upd.getByRole('link', { name: 'How to update the server safely (opens GitHub) : System updates', exact: true })).toHaveAttribute('href', GUIDE);
+		await expect(upd.getByRole('link', { name: 'How to update the server safely (opens the website) : System updates', exact: true })).toHaveAttribute('href', GUIDE);
 		await expect(upd.locator('code')).toHaveText(['sudo serverdock host-updates enable', 'sudo apt upgrade']);
 		// The other rows have no guide link.
 		await expect(card.locator('li[data-shield-check="firewall"]').getByRole('link', { name: /How to update/ })).toHaveCount(0);

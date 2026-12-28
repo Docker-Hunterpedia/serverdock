@@ -44,7 +44,7 @@ test.describe('shell states', () => {
 		await expect(page.getByRole('heading', { level: 2, name: 'No services yet' })).toBeVisible();
 		await expect(page.getByRole('button', { name: 'Create your first project' })).toBeVisible();
 		await expect(page.getByTestId('empty-card').getByRole('link', { name: 'an image' })).toHaveAttribute('href', '/services/new');
-		await expect(page.getByRole('link', { name: 'Read the first-deploy guide (opens GitHub)' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Read the first-deploy guide (opens the website)' })).toBeVisible();
 		await expect(page.locator('main')).toHaveCount(1);
 		await expect(page.locator('h1')).toHaveCount(1);
 		await expect(page.locator('html')).toHaveAttribute('lang', 'en');

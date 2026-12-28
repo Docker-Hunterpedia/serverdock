@@ -48,17 +48,7 @@ func (f *fixture) addMember(name string) testMember {
 
 func (f *fixture) loginMember(m testMember) string {
 	f.t.Helper()
-	f.clk.Add(31_000_000_000)
-	pending, err := f.as.CreatePending(context.Background(), m.id, "203.0.113.6")
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	res, err := f.as.CompleteLogin(context.Background(), auth.LoginInput{PendingSecret: pending,
-		Code: auth.TOTPCode(m.seed, auth.TOTPCounter(f.clk.Now())), IPKey: "203.0.113.6", UserAgent: "test"})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return res.SessionSecret
+	return f.loginAs(m.id, m.seed, "203.0.113.6")
 }
 
 func (f *fixture) memberToken(m testMember, name, scope string) string {
