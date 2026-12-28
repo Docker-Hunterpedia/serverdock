@@ -823,7 +823,9 @@ func TestSSHKeyOfAPlainAccount(t *testing.T) {
 			r.shell.file("/etc/ssh/sshd_config", "Match all\n", 0o644)
 		}, hostjob.ReasonUnsureKey},
 		"sudo cannot be asked":         {"/home/plain", func(r *accessRig) { r.shell.sudo["plain"] = "" }, hostjob.ReasonLastKey},
-		"an admin reads the same file": {"/home/me", func(*accessRig) {}, hostjob.ReasonLastKey},
+		"an admin reads the same file": {"/home/me", func(r *accessRig) {
+			r.shell.file("/home/me/.ssh/authorized_keys", one+"\n", 0o600)
+		}, hostjob.ReasonLastKey},
 	} {
 		r := newAccessRig(t)
 		r.shell.file("/etc/passwd", fmt.Sprintf("me:x:%d:%d::/home/me:/bin/bash\nplain:x:%d:%d::%s:/bin/bash\n",
