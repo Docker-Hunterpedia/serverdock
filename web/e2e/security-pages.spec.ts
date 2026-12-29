@@ -65,4 +65,32 @@ test.describe('The security pages', () => {
 		await expect(dlg).toBeHidden();
 		expect(sent).toHaveLength(0);
 	});
+
+	test('A row says what to do, and what is not known is never shown as 0', async ({ page, server, admin }) => {
+		const state = { ...vulns, used_known: false, updates_known: false };
+		await fake(page, { 'security.vulnerabilities': { vulnerabilities: state, more: 0, items: [{ ...item, used: false, action: 'restart' }] } });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield/vulnerabilities`);
+		const chip = page.getByRole('button', { name: /^Used in attacks/ });
+		await expect(chip).toHaveAccessibleName(/unknown/);
+		await chip.click();
+		await expect(page.getByText('This is not known, so none can be listed.')).toBeVisible();
+		await page.getByRole('button', { name: /^All/ }).click();
+		await page.getByRole('button', { name: /^Details/ }).filter({ visible: true }).click();
+		await expect(page.getByRole('dialog')).toContainText('Restart the server to start using the fixed version.');
+		await expectNoAxeViolations(page, 'vulnerability details');
+	});
+
+	test('A harmful package says what to do at once', async ({ page, server, admin }) => {
+		const app = { service: 'shop/web', on: true, state: 'ok', deploy: 4, packages: 3, left_out: 0, counts: { total: 1, harmful: 1, critical_high: 0 } };
+		const found = { id: 'MAL-2026-1', ecosystem: 'npm', package: 'bad', version: '1.0.0', harmful: true, link: 'https://osv.dev/vulnerability/MAL-2026-1' };
+		await fake(page, { 'dependencies.status': { apps: [app] }, 'dependencies.findings': { app, items: [found], more: 0 } });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield/dependencies`);
+		await page.getByRole('button', { name: /^Details/ }).filter({ visible: true }).click();
+		const dlg = page.getByRole('dialog');
+		await expect(dlg).toContainText('commit the new lock file and deploy');
+		await expect(dlg).toContainText('Remove this package now.');
+		await expectNoAxeViolations(page, 'dependency details');
+	});
 });

@@ -24,6 +24,16 @@ export const FIX_WORDS: Record<string, string> = {
 	unknown: 'A fix exists; check for updates to see if it is waiting'
 };
 
+/** What a person can do about each, and where. */
+export const NEXT_STEP: Record<string, { text: string; href?: string; link?: string }> = {
+	update_waiting: { text: 'Install the waiting updates.', href: '/servers/local/updates', link: 'Open Updates' },
+	restart: { text: 'Restart the server to start using the fixed version.', href: '/servers/local/updates', link: 'Restart on the Updates page' },
+	pro: { text: 'Nothing to install without Ubuntu Pro.' },
+	not_waiting: { text: 'Check for updates again.', href: '/servers/local/updates', link: 'Check for updates' },
+	no_fix: { text: 'Nothing to do now. ServerDock keeps checking.' },
+	unknown: { text: 'Check for updates.', href: '/servers/local/updates', link: 'Check for updates' }
+};
+
 /** The number of problems, or a dash when it is not known. Never 0 for unknown. */
 export const countText = (v: VulnState) => (v.state === 'ok' && v.counts ? String(v.counts.total) : '–');
 
@@ -52,10 +62,10 @@ export const depCheck = (service: string) => runAction<{ queued: boolean }>('dep
 
 export const DEP_WORDS: Record<DepApp['state'], string> = {
 	unavailable: 'Cannot be checked',
-	off: 'Not checked',
+	off: 'Off',
 	waiting: 'Waiting for an administrator',
 	checking: 'Being checked',
-	unchecked: 'Not checked',
+	unchecked: 'Not checked yet',
 	outdated: 'Old results',
 	unknown: 'Unknown',
 	incomplete: 'Incomplete',
@@ -65,7 +75,11 @@ export const DEP_WORDS: Record<DepApp['state'], string> = {
 /** What the table says in "Problems": never "none" unless the answer is complete and current. */
 export function depProblems(a: DepApp): string {
 	const c = a.counts;
-	if (c && c.total > 0) return `${c.total}${c.harmful ? ` (${c.harmful} harmful)` : ''}`;
+	if (c && c.total > 0) {
+		// Numbers of an answer that is not whole and current say so.
+		const note = a.state === 'incomplete' ? ' (at least)' : a.state === 'outdated' || a.state === 'unknown' ? ' (old)' : '';
+		return `${c.total}${c.harmful ? ` (${c.harmful} harmful)` : ''}${note}`;
+	}
 	if (a.state === 'ok') return `No known problems in ${a.packages ?? 0} packages; ${a.left_out} not checked`;
 	return 'Unknown';
 }

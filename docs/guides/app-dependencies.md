@@ -14,7 +14,7 @@ For an app you switch on, the **names and versions** of its dependencies go to *
 
 ## 2. Turn it on
 
-Open **ShieldDock › App dependencies**, find the app, and click **Turn on**. Only an administrator can do this. Members can look and press **Check now**.
+Open **ShieldDock › App dependencies**, find the app, click **Turn on**, and confirm with **Turn on and send names**. Only an administrator can do this. Members can look and press **Check now**.
 
 ![The list of apps with the state of each check.](images/app-dependencies-list.webp)
 
@@ -32,7 +32,7 @@ Some files do not always name the source: pnpm, Yarn 2 and later, `requirements.
 
 ## 4. Read the result
 
-Click **Details**. Each problem shows the package, your version and the versions that fix it. **Known to be harmful** means the package itself is malicious: remove it at once.
+Click **Details**. Each problem shows the package, your version and the versions that fix it. **Known to be harmful** means the package itself is malicious: remove it at once, then change the passwords and keys this app can read.
 
 **No known problems** appears only when something was checked, every question was answered and the answer is current. It always says how many packages were not checked. It does not mean your app is safe. **Incomplete** stays until a whole check has run.
 

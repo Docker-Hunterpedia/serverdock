@@ -27,7 +27,7 @@ No package name, version or host name is sent. A day's download is up to 17 MB.
 - **No fix yet**: nothing to install today.
 - **Unknown** means ServerDock could not check, or its list is old. It never means "no problems".
 
-The button **Install all N waiting updates** opens the Updates page of your server, where you confirm.
+**Details** on a row says what to do. The button **See the N waiting updates** opens the Updates page of your server, where you confirm.
 
 ## 3. What is not checked
 

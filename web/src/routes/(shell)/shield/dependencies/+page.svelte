@@ -43,8 +43,10 @@
 	onMount(() => void load());
 	onDestroy(() => ctrl?.abort());
 
-	async function run(change: () => Promise<unknown>, done: string) {
+	/** After a change the focus goes back to the row: to the pressed button, or the row's first. */
+	async function run(change: () => Promise<unknown>, done: string, from: HTMLElement) {
 		if (busy) return;
+		const row = from.closest('tr, li');
 		busy = true;
 		try {
 			await change();
@@ -56,10 +58,11 @@
 		} finally {
 			busy = false;
 			await tick();
-			document.getElementById('apps-title')?.focus();
+			(from.isConnected ? from : (row?.querySelector('button') ?? document.getElementById('apps-title')))?.focus();
 		}
 	}
-	async function turnOn(a: DepApp) {
+	async function turnOn(a: DepApp, from: HTMLElement) {
+		if (busy) return;
 		const ok = await dialog?.ask({
 			title: `Check the dependencies of ${a.service}?`,
 			lines: [
@@ -69,15 +72,16 @@
 				'pnpm, Yarn 2 and later, requirements.txt and go.mod files do not always say where a package comes from, so private names in them can be sent. For a Go app, private modules on other hosts or owners are sent.',
 				'What was sent cannot be taken back.'
 			],
-			confirm: 'Turn on'
+			confirm: 'Turn on and send names'
 		});
-		if (ok) await run(() => depSet(a.service, true), `${a.service}: the check is on. The first check was queued.`);
+		if (ok) await run(() => depSet(a.service, true), `${a.service}: the check is on. The first check was queued.`, from);
 	}
-	async function turnOff(a: DepApp) {
+	async function turnOff(a: DepApp, from: HTMLElement) {
+		if (busy) return;
 		const ok = await dialog?.ask({ title: `Stop checking ${a.service}?`, lines: ['The stored list of packages and what was found are deleted. What was already sent cannot be taken back.'], confirm: 'Turn off' });
-		if (ok) await run(() => depSet(a.service, false), `${a.service} is not checked any more.`);
+		if (ok) await run(() => depSet(a.service, false), `${a.service} is not checked any more.`, from);
 	}
-	const checkNow = (a: DepApp) => run(() => depCheck(a.service), `${a.service}: a check was queued. Use Refresh to see its result.`);
+	const checkNow = (a: DepApp, from: HTMLElement) => run(() => depCheck(a.service), `${a.service}: a check was queued. Use Refresh to see its result.`, from);
 
 	async function show(a: DepApp) {
 		copied = '';
@@ -100,7 +104,7 @@
 
 <GuardShell bind:this={shell} title="App dependencies" sub="Known security problems in the packages your apps use." guide={{ href: docUrl('guides/app-dependencies/'), about: 'app dependencies' }} onrefresh={() => load(true)}>
 	<Card id="about" title="How this works" landmark={false}>
-		<p>For an app you switch on, ServerDock reads its lock file and sends the <b>names and versions of its packages</b> to <b>OSV.dev</b>, a public database run by Google. Your code, variables and logs are not sent.</p>
+		<p>For an app you switch on, ServerDock reads its lock file (the file that lists the exact versions) and sends the <b>names and versions of its packages</b> to <b>OSV.dev</b>, a public database run by Google. Your code, variables and logs are not sent.</p>
 		<p class="note">Off until an administrator switches it on, app by app. “No known problems” does not mean safe.</p>
 	</Card>
 
@@ -139,9 +143,9 @@
 						{:else}
 							<span class="btns">
 								{#if a.counts?.total}<button type="button" onclick={() => show(a)}>Details<span class="sr"> of {a.service}</span></button>{/if}
-								{#if a.on && a.state !== 'waiting'}<button type="button" disabled={busy} onclick={() => checkNow(a)}>Check now<span class="sr">: {a.service}</span></button>{/if}
-								{#if admin && (!a.on || a.state === 'waiting')}<button type="button" disabled={busy} onclick={() => turnOn(a)}>Turn on<span class="sr"> for {a.service}</span></button>{/if}
-								{#if admin && a.on}<button type="button" disabled={busy} onclick={() => turnOff(a)}>Turn off<span class="sr"> for {a.service}</span></button>{/if}
+								{#if a.on && a.state !== 'waiting'}<button type="button" aria-disabled={busy} onclick={(e) => checkNow(a, e.currentTarget)}>Check now<span class="sr">: {a.service}</span></button>{/if}
+								{#if admin && (!a.on || a.state === 'waiting')}<button type="button" aria-disabled={busy} onclick={(e) => turnOn(a, e.currentTarget)}>Turn on<span class="sr"> for {a.service}</span></button>{/if}
+								{#if admin && a.on}<button type="button" aria-disabled={busy} onclick={(e) => turnOff(a, e.currentTarget)}>Turn off<span class="sr"> for {a.service}</span></button>{/if}
 								{#if !admin && !a.on}<span class="small">An administrator can switch it on</span>{/if}
 							</span>
 						{/if}
@@ -155,10 +159,12 @@
 <Dialog bind:this={detail} title={open ? `Problems in ${open.app.service}` : ''} headingFirst wide onclose={() => (open = undefined)}>
 	{#if open}
 		{#if open.app.state !== 'ok'}<p class="unknown-note">{open.app.reason ?? 'These results may not be complete.'}</p>{/if}
+		<p>To fix: update the package in your project, commit the new lock file and deploy.</p>
 		<ul class="found" role="list">
 			{#each open.items as f (`${f.id} ${f.ecosystem} ${f.package} ${f.version}`)}
 				<li>
 					<p><code>{f.package}</code> <code>{f.version}</code> <Badge symbol={f.harmful || f.used ? '!' : '·'} word={f.harmful ? 'Known to be harmful' : f.used ? 'Used in attacks' : severity(f.severity)} />{#if f.dev}{' '}<span class="small">Only for development</span>{/if}</p>
+					{#if f.harmful}<p><b>Remove this package now. Then change the passwords and keys this app can read.</b></p>{/if}
 					{#if f.summary}<p>OSV says: {f.summary}</p>{/if}
 					<p class="small">{f.fixed?.length ? `Fixed in ${f.fixed.join(' or ')}` : 'No fixed version listed'} · {severity(f.severity)} · <a href={f.link} rel="noreferrer noopener" target="_blank">{f.id}<span class="sr"> (opens osv.dev)</span></a></p>
 				</li>

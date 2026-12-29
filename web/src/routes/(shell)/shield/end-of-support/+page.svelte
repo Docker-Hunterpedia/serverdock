@@ -75,11 +75,25 @@
 						{:else if t.regular}<span>Long-term support until {date(t.date)} <span class="small">Regular support ended or ends on {date(t.regular)}</span></span>
 						{:else}<span>{date(t.date)}{#if t.extended}{' '}<span class="small">Ubuntu Pro extends this</span>{/if}</span>{/if}
 					{:else if t.state === 'supported'}<Badge icon="ok" word={data?.dates_old ? `Supported, as of ${date(data.dates_from)}` : 'Supported'} />
-					{:else if t.state === 'ending'}<Badge icon="warn" word="Ends soon" />
-					{:else if t.state === 'ended'}<Badge icon="error" word="Ended" tone="strong" />
+					{:else if t.state === 'ending' || t.state === 'ended'}
+						<span>
+							{#if t.state === 'ending'}<Badge icon="warn" word="Ends soon" />{:else}<Badge icon="error" word="Ended" tone="strong" />{/if}
+							<span class="small next">
+								{#if t.kind === 'system'}Move to a newer release, usually on a new server. <a href={docUrl('guides/moving-apps/')}>How to move apps</a>
+								{:else if t.kind === 'database'}<a href="/databases/{t.project}/{t.name}">Upgrade it<span class="sr">: {what(t)}</span></a>
+								{:else if t.kind === 'app'}Raise the runtime version in your repository and deploy.
+								{:else}<a href="/servers/local/updates">Update Docker</a>{/if}
+							</span>
+						</span>
 					{:else}<Badge symbol="?" word="Unknown" tone="dashed" />{/if}
 				{/snippet}
 			</ResponsiveTable>
 		</Card>
 	{/if}
 </GuardShell>
+
+<style>
+	.next {
+		display: block;
+	}
+</style>

@@ -10,7 +10,7 @@
 	import ResponsiveTable from '../../../../lib/ResponsiveTable.svelte';
 	import { docUrl } from '../../../../lib/site';
 	import { absolute } from '../../../../lib/time';
-	import { FIX_WORDS, priorityWord, securityCheck, securityList, securitySetDaily, type Finding, type VulnList } from '../../../../lib/security';
+	import { FIX_WORDS, NEXT_STEP, priorityWord, securityCheck, securityList, securitySetDaily, type Finding, type VulnList } from '../../../../lib/security';
 
 	const PAGE = 100;
 	let shell: GuardShell | undefined = $state();
@@ -32,6 +32,9 @@
 	] as const;
 	const rows = $derived(items.filter(FILTERS.find((f) => f[0] === show)![2]));
 	const where = 'On this server only.';
+	// A filter whose facts are not known shows "?" and never 0.
+	const notKnown = (id: string) => (id === 'used' && !v?.used_known) || (id === 'fixable' && !v?.updates_known);
+	let chosen: Finding | undefined = $state();
 
 	async function load(announce = false) {
 		ctrl?.abort();
@@ -68,12 +71,13 @@
 		}
 	}
 	const turnOn = () => run(() => securitySetDaily(true), 'The daily check is on. The first check was queued.');
-	const checkNow = () => run(securityCheck, 'A check was queued. Use Refresh to see its result.');
+	const checkNow = () => (v?.checking ? undefined : run(securityCheck, 'A check was queued. Use Refresh to see its result.'));
 	async function turnOff() {
 		const ok = await dialog?.ask({ title: 'Turn off the daily check?', lines: ['Nothing is downloaded any more, and the downloaded lists and findings are deleted.'], confirm: 'Turn off' });
 		if (ok) await run(() => securitySetDaily(false), 'The daily check is off.');
 	}
 	async function details(f: Finding) {
+		chosen = f;
 		await detail?.ask({
 			title: `${f.id} in ${f.source}`,
 			lines: [
@@ -93,7 +97,12 @@
 <svelte:head><title>Vulnerabilities · ShieldDock · ServerDock</title></svelte:head>
 
 <ConfirmDialog bind:this={dialog} />
-<ConfirmDialog bind:this={detail} />
+<ConfirmDialog bind:this={detail}>
+	{#if chosen}
+		{@const next = NEXT_STEP[chosen.action]}
+		{#if next}<p><b>What to do:</b> {next.text}{#if next.href}{' '}<a href={next.href}>{next.link}</a>{/if}</p>{/if}
+	{/if}
+</ConfirmDialog>
 
 <GuardShell bind:this={shell} title="Vulnerabilities" sub="Known security problems in this server's own packages." guide={{ href: docUrl('guides/vulnerabilities/'), about: 'vulnerabilities' }} onrefresh={() => load(true)}>
 	{#if me.role === 'member'}
@@ -110,7 +119,7 @@
 				<li><code>endoflife.date</code>: end of support dates, once a week.</li>
 			</ul>
 			<p>No package name, version or host name is sent. A day's download is up to 17 MB.</p>
-			<button type="button" class="primary" disabled={busy} onclick={turnOn}>Turn on the daily check</button>
+			<button type="button" class="primary" aria-disabled={busy} onclick={turnOn}>Turn on the daily check</button>
 		</Card>
 	{:else}
 		{#if v.state !== 'ok'}
@@ -120,14 +129,14 @@
 		{/if}
 		<Card id="vulns" title="Security problems on this server" subpage>
 			{#snippet actions()}
-				{#if v.pending && v.counts?.fixable}<a class="button primary" href="/servers/local/updates">Install all {v.pending} waiting updates ({v.counts.fixable} fix a listed problem)</a>{/if}
-				<button type="button" disabled={busy} onclick={checkNow}>Check now</button>
+				{#if v.pending && v.counts?.fixable}<a class="button primary" href="/servers/local/updates">See the {v.pending} waiting updates ({v.counts.fixable} fix a listed problem)</a>{/if}
+				<button type="button" aria-disabled={busy || v.checking} onclick={checkNow}>Check now</button>
 			{/snippet}
-			<p class="note">{where}{#if v.checking}{' '}A check is queued or running.{/if}{#if !v.updates_known}{' '}Which fixes are waiting is not known: <a href="/servers/local/updates">check for updates</a>.{/if}{#if !v.used_known}{' '}Used in attacks: unknown.{/if}</p>
+			<p class="note">{where}{#if v.checking}{' '}A check is running. Press Refresh in a minute.{/if}{#if !v.updates_known}{' '}Which fixes are waiting is not known: <a href="/servers/local/updates">check for updates</a>.{/if}{#if !v.used_known}{' '}Used in attacks: unknown.{/if}</p>
 			{#if items.length}
 				<ul class="chips" role="list" aria-label="Show">
 					{#each FILTERS as [id, label, test] (id)}
-						<li><button type="button" class="chip" aria-pressed={show === id} onclick={() => ((show = id), (limit = PAGE))}>{label} <span class="n">{items.filter(test).length}</span></button></li>
+						<li><button type="button" class="chip" aria-pressed={show === id} onclick={() => ((show = id), (limit = PAGE))}>{label} {#if notKnown(id)}<span class="n" aria-hidden="true">?</span><span class="sr">unknown</span>{:else}<span class="n">{items.filter(test).length}</span>{/if}</button></li>
 					{/each}
 				</ul>
 			{/if}
@@ -145,15 +154,18 @@
 				rows={rows.slice(0, limit)}
 				rowKey={(f) => `${f.id} ${f.source}`}
 				rowLabel={(f) => `${f.source} ${f.id}`}
-				empty={v.state === 'ok' && show === 'all' ? `No known problems in ${v.packages} packages; ${v.not_checked_count ?? 0} not checked.` : v.state === 'ok' ? 'Nothing in the list matches.' : 'Nothing to show. That does not mean there are no problems.'}
+				empty={notKnown(show) ? 'This is not known, so none can be listed.' : v.state === 'ok' && show === 'all' ? `No known problems in ${v.packages} packages; ${v.not_checked_count ?? 0} not checked.` : v.state === 'ok' ? 'Nothing in the list matches.' : 'Nothing to show. That does not mean there are no problems.'}
 			>
 				{#snippet cell(f, key)}
 					{#if key === 'pkg'}<code>{f.source}</code>
 					{:else if key === 'what'}
-						<span>{#if f.used}<Badge icon="error" word="Used in attacks" tone="strong" />{' '}{/if}{f.id} <span class="small">{priorityWord(f.priority)}</span></span>
+						<span>{#if f.used}<Badge icon="error" word="Used in attacks" tone="strong" />{' '}{/if}{f.id} <span class="small">Priority: {priorityWord(f.priority).toLowerCase()}</span></span>
 					{:else if key === 'installed'}<code>{f.installed}</code>
 					{:else if key === 'fix'}
-						{#if f.action === 'restart'}<Badge icon="warn" word="Needs a restart" />{:else}{FIX_WORDS[f.action]}{/if}
+						<span>
+							{#if f.action === 'restart'}<Badge icon="warn" word="Needs a restart" />{:else}{FIX_WORDS[f.action]}{/if}
+							{#if f.action === 'restart' || f.action === 'not_waiting'}{' '}<a class="small" href={NEXT_STEP[f.action].href}>{NEXT_STEP[f.action].link}<span class="sr"> for {f.id} in {f.source}</span></a>{/if}
+						</span>
 					{:else}<button type="button" onclick={() => details(f)}>Details<span class="sr"> of {f.id} in {f.source}</span></button>{/if}
 				{/snippet}
 			</ResponsiveTable>
@@ -162,6 +174,6 @@
 			{#if v.not_checked_count}<p class="note">Not checked: {v.not_checked_count} (from other repositories, or a kernel that is not your distribution's): {v.not_checked?.join(', ')}{v.not_checked_count > (v.not_checked?.length ?? 0) ? ', …' : ''}.</p>{/if}
 			{#if v.other_unknown}<p class="note">Packages from other repositories could not be told apart.</p>{/if}
 		</Card>
-		<p class="note">Problems come from the distribution's security list and CISA's list of those used in attacks. {v.list_date ? `The list in use is from ${absolute(v.list_date)}.` : ''} <button type="button" disabled={busy} onclick={turnOff}>Turn off the daily check</button></p>
+		<p class="note">Problems come from the distribution's security list and CISA's list of those used in attacks. {v.list_date ? `The list in use is from ${absolute(v.list_date)}.` : ''} <button type="button" aria-disabled={busy} onclick={turnOff}>Turn off the daily check</button></p>
 	{/if}
 </GuardShell>
