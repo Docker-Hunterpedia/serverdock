@@ -9302,7 +9302,7 @@ export interface components {
                 /** @description the deploy committed once: it can be rolled back to */
                 was_live: boolean;
             };
-            /** @description the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, files, storage, memory, cpus, no_new_privileges, command, run_options, config_file, deploy_commands */
+            /** @description the settings this deploy ran with that the live version does not have (names, never values): image, commit, port, health_check, strategy, timings, environment, shared_variables, files, storage, memory, cpus, no_new_privileges, command, run_options, config_file, deploy_commands */
             differs_from_live?: string[];
             /** @description the pull's latest progress, only while the deploy is pulling */
             progress?: {
