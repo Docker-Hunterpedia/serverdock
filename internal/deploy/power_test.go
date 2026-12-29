@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -250,5 +251,44 @@ func TestTheResyncKeepsAStoppedServiceStopped(t *testing.T) {
 	g.resync(true)
 	if c := g.ops.find(id); c == nil || c.running {
 		t.Fatalf("a running container of a stopped service stays running: %+v", c)
+	}
+}
+
+// Nobody unattended starts a stopped service, and a token says start: true.
+func TestMayStart(t *testing.T) {
+	g, _ := powerRig(t)
+	if _, err := g.power(stopAdmin, "services.stop"); err != nil {
+		t.Fatal(err)
+	}
+	adminToken := actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin)
+	for name, c := range map[string]struct {
+		by   actions.Actor
+		said bool
+		want error
+	}{
+		"a webhook":                 {actions.WebhookActor("h", "p/web"), true, actions.ErrConflict},
+		"an administrator":          {stopAdmin, false, nil},
+		"a member":                  {stopMember, false, actions.ErrDenied},
+		"a token without start":     {adminToken, false, actions.ErrConflict},
+		"a token with start":        {adminToken, true, nil},
+		"a token without the scope": {rigWrite, true, actions.ErrDenied},
+	} {
+		if err := mayStart(context.Background(), g.st.R, g.svc, c.by, c.said); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+}
+
+func TestStopAndDataChangesDoNotMeet(t *testing.T) {
+	g, _ := powerRig(t)
+	g.stop()
+	if _, err := g.invoke(stopAdmin, "services.stop", m{"service": "p/web"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{jobs.KindRestore, jobs.KindVolumeRestore} {
+		_, err := g.js.Enqueue(context.Background(), jobs.NewJob{Kind: kind, LockKey: "service:" + strconv.FormatInt(g.svc, 10), Actor: jobs.ActorOf(rigWrite), Payload: []byte(`{}`), TimeoutS: 60})
+		if !errors.Is(err, actions.ErrConflict) || !strings.Contains(err.Error(), "start it first") {
+			t.Errorf("%s of a stopped service: %v", kind, err)
+		}
 	}
 }
