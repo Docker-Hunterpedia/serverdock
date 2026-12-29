@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -83,6 +84,53 @@ func TestSharedDeployRefusals(t *testing.T) {
 			said := fmt.Sprintf("%+v %s", r, c.jobError(job))
 			if r.status != StatusFailed || !strings.Contains(said, tc.want) || strings.Contains(said, "canary") || len(c.lastEnv()) != 0 {
 				t.Fatalf("%s; env %q", said, c.lastEnv())
+			}
+		})
+	}
+}
+
+// Systems review 2: a shared variable marks only the apps that refer to shared variables.
+func TestSharedChangeLeavesOtherAppsAlone(t *testing.T) {
+	for name, v := range map[string]envDocVar{"without a reference": {Name: "A", Value: "one"}, "with one": sharedRef} {
+		t.Run(name, func(t *testing.T) {
+			c := newCfgRig(t)
+			old := sharedAt(c, "p", "old-password-1")
+			env := c.envVersion(1, v)
+			c.pointAt(env)
+			// The live deploy is what a deploy made now would freeze.
+			d := &svcDeps{}
+			r, err := d.load(context.Background(), c.st.R, "p/web")
+			if err != nil {
+				t.Fatal(err)
+			}
+			f, err := loadFrozen(context.Background(), c.st.R, c.svc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := (sharedIDs{}); v.Ref {
+				want.project = old
+				if f.shared != want {
+					t.Fatalf("frozen %+v", f.shared)
+				}
+			}
+			c.fixture(1, d.snapshotOf(r, r.imageRef, f), true)
+			upToDate := func() bool {
+				ok, err := UpToDate(context.Background(), c.st, "p/web")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ok
+			}
+			if !upToDate() {
+				t.Fatal("not up to date before the change")
+			}
+			sharedAt(c, "p", "new-password-2")
+			now, err := loadFrozen(context.Background(), c.st.R, c.svc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if upToDate() == v.Ref || (now.shared == sharedIDs{}) == v.Ref {
+				t.Errorf("up to date %v, ids %+v", upToDate(), now.shared)
 			}
 		})
 	}

@@ -43,7 +43,7 @@ const configSQL = `SELECT json_array(s.env_version_id, s.file_version_id, s.imag
 	(SELECT json_group_array(json_array(id, kind, name, host_path, target, read_only, part)) FROM service_volumes WHERE service_id = s.id AND detached_at IS NULL),
 	-- the shared variables a deploy would fill in (plan 0051): of this row, and of production
 	(SELECT json_group_array(id) FROM (SELECT max(v.id) AS id FROM shared_env_versions v JOIN projects o ON o.id = v.project_id
-		WHERE (v.scope = 'environment' AND o.id = p.id) OR (v.scope = 'project' AND o.name = COALESCE(p.environment_of, p.name)) GROUP BY v.scope ORDER BY v.scope)))
+		WHERE EXISTS (SELECT 1 FROM service_env_versions ev WHERE ev.id = s.env_version_id AND instr(ev.names_json, '"ref":true') > 0) AND ((v.scope = 'environment' AND o.id = p.id) OR (v.scope = 'project' AND o.name = COALESCE(p.environment_of, p.name))) GROUP BY v.scope ORDER BY v.scope)))
 	FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`
 
 // plan describes a request from what actor may read, and returns the id of its service.

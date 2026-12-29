@@ -402,6 +402,8 @@ func (e *envActions) reveal(ctx context.Context, in EnvRevealIn) (EnvRevealOut, 
 type nameFlag struct {
 	Name   string `json:"name"`
 	Secret bool   `json:"secret"`
+	// Ref is here so that what a deploy freezes is known without opening the version.
+	Ref bool `json:"ref,omitempty"`
 }
 
 func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvSetOut, error) {
@@ -525,7 +527,7 @@ func insertEnvVersion(ctx context.Context, tx *sql.Tx, box *secretbox.Box, servi
 	}
 	flags := make([]nameFlag, len(vars))
 	for i, v := range vars {
-		flags[i] = nameFlag{v.Name, v.Secret}
+		flags[i] = nameFlag{v.Name, v.Secret, v.Ref}
 	}
 	names, err := json.Marshal(flags)
 	if err != nil {

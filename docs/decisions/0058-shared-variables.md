@@ -29,6 +29,9 @@ and changed in each of them.
 - A change reaches a service at its next deploy.
 - Rolling back to a version that would fill in other values than a redeploy needs a signed-in
   administrator; a side that cannot be filled in counts as different.
+- Only an app that refers to a shared variable freezes the versions, so a change marks the others
+  as nothing. An app with references is marked also when the changed name is one it does not use:
+  the versions are whole sets.
 - A shared value under 8 characters may be saved and used; it is not searched for in logs, and the
   page says so where it is typed.
 - A shared set that is there and does not open hides the logs that would need it.
