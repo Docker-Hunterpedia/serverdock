@@ -295,6 +295,9 @@ S5 can be merged alone. S6 is useful alone too: from then on the mark protects. 
 
 - **Browser tests:** the commit that first added them says they had not all run green. They did later (12 of 12 on desktop, phone and dark).
 
+- **Weight (measured):** the program grows by 180 KB (without the embedded dashboard; the budget is 0.4 MB). The dashboard's normal-use JavaScript is 691.8 KB gzip of 800 KB.
+- **Not done from the code review:** the disk finding still measures the file system of ServerDock's data folder, which can be another one than Docker's.
+
 ## Part A: review changes and where they are solved
 
 | Review change | Where solved |

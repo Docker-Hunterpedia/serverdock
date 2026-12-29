@@ -31,7 +31,7 @@ const health = (over: Record<string, unknown> = {}) => ({
 });
 
 const open = (page: Page, server: TestServer) => page.goto(`${server.baseURL}/databases/shop/db/health`);
-const announced = (page: Page) => page.locator('main p.sr[role="status"]');
+const announced = (page: Page) => page.locator('main p.sr[role="status"]:not([data-testid="said"])');
 
 async function sound(page: Page, what: string) {
 	await expectNoAxeViolations(page, what);
@@ -97,7 +97,7 @@ test('turning on asks first, then for a code, and says so only when it is done',
 	await expect(dialog).toContainText('its apps lose their connection');
 	await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
 	await dialog.getByRole('button', { name: 'Turn on' }).click();
-	await expect(page.getByTestId('changing')).toContainText('answers when the database runs again');
+	await expect(page.getByTestId('changing')).toContainText('Leaving this page does not stop it.');
 	await expect(page.locator('main')).not.toContainText('recorded from now on');
 	await expect(page.getByRole('button', { name: 'Read again' })).toHaveAttribute('aria-disabled', 'true');
 	release();
