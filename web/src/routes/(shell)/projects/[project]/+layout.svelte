@@ -115,6 +115,7 @@
 		const msg = await loadErrorMessage(e);
 		if (msg !== undefined) await ctx.alert(msg);
 	}
+	const onPreviews = $derived(page.url.pathname.replace(/\/$/, '').endsWith('/previews'));
 	const tabName = $derived(TABS.find(([seg]) => seg && page.url.pathname.replace(/\/$/, '').endsWith(`${root}/${seg}`))?.[1] ?? '');
 </script>
 
@@ -134,7 +135,7 @@
 	{#if ctx.known}
 		<div class="actions">
 			<GuideLink href={docUrl('guides/project-page/')} about="the project page" />
-			<button type="button" onclick={() => !ctx.loading && ctx.load(true)} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
+			{#if !onPreviews}<button type="button" onclick={() => !ctx.loading && ctx.load(true)} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>{/if}
 			{#if isAdmin()}<div class="create"><MenuButton label="Create" icon="plus" items={create} /></div>{/if}
 		</div>
 	{/if}
@@ -149,7 +150,8 @@
 	</nav>
 {/if}
 
-<Alerts error={ctx.error} status={ctx.status} bind:this={alerts} />
+<!-- The previews tab has its own messages and Refresh: one of each on a page. -->
+{#if !onPreviews}<Alerts error={ctx.error} status={ctx.status} bind:this={alerts} />{/if}
 <ConfirmDialog bind:this={confirmDialog} />
 <PopMenu />
 
