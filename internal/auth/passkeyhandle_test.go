@@ -24,8 +24,11 @@ func (e *env) begin(k *webauthntest.Key) PasskeyCreation {
 
 func (e *env) finish(k *webauthntest.Key, opts PasskeyCreation) PasskeyInfo {
 	e.t.Helper()
-	info, err := e.s.RegisterPasskey(ctx, 1, pkRP, pkOrigin, "key", reg(k.Register(opts.Challenge, pkGood)))
+	info, err := e.s.RegisterPasskey(ctx, 1, e.sessionOf(1), pkRP, pkOrigin, "key", reg(k.Register(opts.Challenge, pkGood)))
 	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.st.W.Exec(`DELETE FROM sessions WHERE public_id LIKE 'test-session-%'`); err != nil {
 		e.t.Fatal(err)
 	}
 	return info

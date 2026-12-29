@@ -402,6 +402,8 @@ func realBehaviour(rt Route, status int, code string) (int, string) {
 		"POST /api/v1/setup/complete": {404, "not_found", "an admin exists in this fixture, and setup endpoints answer 404 first"},
 		"POST /api/v1/join/begin":     {401, "invalid_token", "the matrix sends {}: there is no invitation with an empty token"},
 		"POST /api/v1/join/complete":  {401, "invalid_token", "the matrix sends {}: there is no invitation with an empty token"},
+		"POST /api/v1/reset/begin":    {401, "invalid_token", "the matrix sends {}: an empty reset code"},
+		"POST /api/v1/reset/complete": {401, "invalid_token", "the matrix sends {}: an empty reset code"},
 		"POST /api/v1/auth/login":     {401, "invalid_credentials", "the matrix sends {}: an empty user name is treated as unknown and the dummy hash says no"},
 		"POST /api/v1/auth/2fa":       {400, "invalid_input", "the matrix sends {}: neither code nor recovery_code is given"},
 		"POST /api/v1/auth/reauth":    {403, "invalid_code", "the matrix sends {}: an empty code is a wrong code"},
@@ -455,6 +457,8 @@ func known() map[string]AuthKind {
 		"POST /api/v1/setup/complete":             SetupOpen,
 		"POST /api/v1/join/begin":                 JoinOpen,
 		"POST /api/v1/join/complete":              JoinOpen,
+		"POST /api/v1/reset/begin":                JoinOpen,
+		"POST /api/v1/reset/complete":             JoinOpen,
 		"POST /api/v1/auth/login":                 Public,
 		"POST /api/v1/auth/2fa":                   Pending2FA,
 		"POST /api/v1/auth/2fa/passkey/begin":     Pending2FA,
@@ -574,7 +578,7 @@ func TestRouteMatrix(t *testing.T) {
 					// The real handlers clear a stale cookie on login (and a signed-out
 					// session's on logout); nowhere else does a cookie get cleared.
 					staleName := c.name == "unknown session cookie" || c.name == "expired session cookie" || c.name == "revoked session cookie" || c.name == "token in a cookie"
-					okClear := (rt.Pattern == "/api/v1/auth/login" || rt.Pattern == "/api/v1/join/complete") && staleName || rt.Pattern == "/api/v1/auth/logout" && wantStatus == 200
+					okClear := (rt.Pattern == "/api/v1/auth/login" || rt.Pattern == "/api/v1/join/complete" || rt.Pattern == "/api/v1/reset/complete") && staleName || rt.Pattern == "/api/v1/auth/logout" && wantStatus == 200
 					if !okClear {
 						t.Errorf("a session cookie was cleared on a request where it was not stale (%s)", c.name)
 					}

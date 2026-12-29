@@ -106,7 +106,7 @@ test.describe('without JavaScript', () => {
 	});
 	test('the guides list is complete and no search box is shown', async ({ page }) => {
 		await page.goto('/guides/');
-		await expect(page.locator('.guides a:visible')).toHaveCount(31);
+		await expect(page.locator('.guides a:visible')).toHaveCount(32);
 		await expect(page.getByRole('searchbox')).toHaveCount(0);
 	});
 });
