@@ -1248,6 +1248,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		DiskFree: func() (uint64, error) { _, free, err := statfs(cfg.Data); return free, err },
 		Codes:    authStore, Alert: alertEngine.ServerAccess, FolderInUse: folderInUse(st), FolderProblem: folderProblem(dirs), Own: ownChecks(cfg.Data)}
 	wireHostAccess(hostJobs)
+	hostJobs.FirewallAlert, hostJobs.PortApps = alertEngine.Firewall, firewallPortApps(st)
 	hostUpd.EnableOutcome = hostJobs.EnableOutcome
 	hostjob.Register(reg, hostJobs)
 	if n := hostJobs.SettleInterrupted(ctx, jobStore, sched.BootID()); n > 0 {
@@ -1280,6 +1281,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}
 	}
 	routes.ProjectPool = pool // plan 0040
+	// Plan 0050: the firewall follows the public ports, once they were sent.
+	routes.PortsSent = hostJobs.PortsSent
+	hostJobs.StartFirewall(ctx)
+	defer hostJobs.StopFirewall()
 	// Plan 0043: ports that need a person, and no retry once the server stops.
 	portAlerts(ctx, routes, alertEngine, log)
 	sendAdoptionAlerts(ctx, alertEngine, log) // of a state restore, or a stop before they went out

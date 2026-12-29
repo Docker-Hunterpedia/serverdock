@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	"github.com/Docker-Hunterpedia/serverdock/internal/installsteps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -74,9 +75,11 @@ type userInfo struct {
 
 // installEnv is everything the installer touches.
 type installEnv struct {
-	Root    string // "" on a real host; a temporary directory in a test
-	EUID    int
-	RootUID int // the uid root-owned files must have (0)
+	// Firewall is the server's firewall (nil: the real one; a test gives its own).
+	Firewall *hostfw.Host
+	Root     string // "" on a real host; a temporary directory in a test
+	EUID     int
+	RootUID  int // the uid root-owned files must have (0)
 
 	Run checks.Runner // systemctl, useradd: fixed PATH, no shell, no stdin
 	// Detached runs a program in a new session with no controlling terminal and kills its

@@ -19,6 +19,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/tunnel"
 )
@@ -115,6 +116,7 @@ type uninstallPlan struct {
 	HostUnits bool // our server update units or the opt-out marker (plan 0030 D6)
 	HostShell bool // the server shell's permission file or units (plan 0047 B)
 	HostJobs  bool
+	Firewall  bool     // the firewall's table, units, files or marker (plan 0050 D8)
 	DropIns   bool     // left alone, only named
 	Bin       []string // names in DATA/bin to remove
 	Wrapper   bool
@@ -128,7 +130,7 @@ type uninstallPlan struct {
 }
 
 func (p uninstallPlan) empty() bool {
-	return !p.Unit && !p.HostUnits && !p.HostShell && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
+	return !p.Unit && !p.HostUnits && !p.HostShell && !p.Firewall && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
 }
 
 var (
@@ -212,6 +214,14 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 		p.HostShell = e.shellLeft(ctx)
 	}
 	p.HostJobs = e.hostJobsLeft()
+	if ours, _ := e.firewall().Units(); ours {
+		p.Firewall = true
+	}
+	for _, abs := range []string{hostfw.Dir, hostfw.OffMarker} {
+		if k, _, _ := lstatKind(e.p(abs)); k != "" {
+			p.Firewall = true
+		}
+	}
 	p.Wrapper = e.ourWrapper()
 	p.AppArmor = e.ourAppArmorProfile()
 	ck, _, _ := lstatKind(e.p(instCLI))
@@ -248,6 +258,9 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	}
 	if p.HostShell {
 		e.say("  - the shell on the server: it is turned off, open shells end, and its two units are removed")
+	}
+	if p.Firewall {
+		e.say("  - the server's firewall: its rules are removed, with its units and files. The server is then open again")
 	}
 	if p.HostJobs {
 		e.say("  - the server buttons (serverdock-host-read and serverdock-host-job): their sockets are stopped, the four unit files, the user %s and the \"turned off\" markers in %s are removed", checks.JournalUser, instEtc)
@@ -400,6 +413,10 @@ func runUninstall(ctx context.Context, e *installEnv, o uninstallOpts) int {
 			return ref.Exit
 		}
 		defer unlock()
+	}
+	if !o.DryRun && e.firewallArmed() {
+		e.say("serverdock uninstall: %s", textFirewallWaits)
+		return 1
 	}
 	st, err := e.gather(ctx, installOpts{})
 	if err != nil {
@@ -680,6 +697,9 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 			}
 			return removeIfExists(e.p(checks.HostUpdatesOffMarker))
 		}})
+	}
+	if p.Firewall {
+		steps = append(steps, step{name: "firewall", fn: func() error { return e.firewall().Remove(ctx) }})
 	}
 	if p.HostJobs {
 		steps = append(steps, step{name: "host-jobs", fn: func() error { return e.removeHostJobs(ctx) }})
