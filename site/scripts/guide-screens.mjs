@@ -44,6 +44,8 @@ const SHOTS = [
 	['cloudflare-tunnel-card', '/servers/web1', null, panel('Cloudflare tunnel')],
 	['config-file-switch', '/services/shop/web/settings?part=source', null, panel('Config file (serverdock.toml)')],
 	['databases-new', '/databases/new', null, panel('Details')],
+	['database-health-page', '/databases/shop/db/health', null, main],
+	['database-health-slow', '/databases/shop/db/health', null, panel('Slow queries')],
 	['databases-pooler', '/databases/shop/db', null, panel('Connection pooler')],
 	['dns-cloudflare-add-zone', '/settings/dns', press('Add zone'), dialog],
 	['dns-cloudflare-zones', '/settings/dns', null, panel('Zones', "This server's address")],

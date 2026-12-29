@@ -245,6 +245,14 @@ Mock: `routes/(shell)/preview/fleet`.
 - **Integration (Docker in CI):** a database with a stuck transaction, a full one, a wrong password; a copy with two databases and a volume, a cut in every step; a known secret looked for in all logs, records and answers.
 - **By hand on a 1 GB test server:** a reading while the database is busy; a copy of a 2 GB project beside the live one.
 
+## Part A: what building it settled
+
+- **A1:** the Health page is a page of its own, linked from the database. It reads once when it is opened and again on "Read again". Nothing else reads.
+- **A2:** Redis needs `INFO` and the slow log only (the limits are in `INFO`). The slow log is read through a constant script that returns the command's name, so no argument leaves Redis.
+- **A3:** the statements that the reading leaves out of the slow queries are the administrator's own in the database `postgres`, which are ServerDock's.
+- **A6:** the deploy is a redeploy of the live version, so saved changes of the service that are not deployed yet are applied with it. The dialog says so. After a major version upgrade the extension is missing (dumps do not carry `postgres`); "Turn on slow queries" makes it again without a restart.
+- **Memory (S3):** `pg_stat_statements` takes about 2.1 MB of shared memory (PostgreSQL 17.6, default settings). A measurement on a 1 GB server is still to do by hand.
+
 ## Part A: review changes and where they are solved
 
 | Review change | Where solved |
