@@ -238,7 +238,7 @@ func TestIntegrationRedisKeyCount(t *testing.T) {
 		{name: "only database 3", seed: all, state: loads.Done, keys: allKeys},
 		{name: "databases 0 and 3", seed: "redis-cli set a 1; redis-cli -n 3 set b 2", state: loads.Done, keys: 2},
 		{name: "empty file", seed: "true", state: loads.Done, keys: 0},
-		{name: "all expired", seed: "redis-cli set a 1 px 1; sleep 0.1", state: loads.Done, keys: 0},
+		{name: "all expired", seed: "redis-cli set a 1 px 9000", state: loads.Done, keys: 0},
 		// A Redis started with appendonly yes that was switched off by hand does not read
 		// dump.rdb at its next start, and says nothing.
 		{name: "nothing arrives", seed: "redis-cli set a 1; redis-cli set b 2", extra: []string{"--appendonly", "yes"}, live: "redis-cli config set appendonly no",
@@ -248,6 +248,9 @@ func TestIntegrationRedisKeyCount(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dump := rdbOf(t, c.seed)
+			if c.name == "all expired" {
+				time.Sleep(10 * time.Second) // alive when the file was made: Redis waits some seconds before it writes one
+			}
 			box := newJobBox(t, databases.Redis, c.extra...)
 			if c.live != "" {
 				if out, err := box.in([]string{"sh", "-c", c.live}); err != nil {
