@@ -377,7 +377,7 @@ Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transa
 
 ## Server firewall (plan 0050)
 
-The dashboard changes the firewall through the root helper ([ADR 0059](decisions/0059-server-firewall-from-the-dashboard.md)). Only typed values reach root; it finds the SSH ports and ServerDock's own ports itself. The actions are for a signed-in administrator, not for API tokens or AI clients; changing the rules asks for a recent code. Accepted risks:
+The dashboard changes the firewall through the root helper ([ADR 0059](decisions/0059-server-firewall-from-the-dashboard.md)). Only typed values reach root; it finds the SSH ports and ServerDock's own ports itself. The actions are for a signed-in administrator, not for API tokens or AI clients; changing the rules asks for a recent code. A token or AI client with admin scope that may set an app's public port or a port forward still opens that port, because the firewall follows ServerDock's own ports. Accepted risks:
 
 - Somebody who takes over ServerDock can open any port ServerDock itself listens on, and turn the firewall off.
 - A port you keep open stays open for whatever listens there later.

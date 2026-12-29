@@ -26,6 +26,8 @@ If you do not press **Keep** within 60 seconds, the old rules come back. This wo
 
 Everything going out is allowed.
 
+A port that ServerDock opens or closes itself follows by itself. A port of SSH, your VPN or a container that goes away stays open until your next change of the firewall, because it may only be restarting. If the firewall cannot be brought up to date, you get an alert.
+
 ## Who may use SSH
 
 Choose **Everybody** or **These addresses only** and give addresses or networks, such as `203.0.113.4, 2001:db8::/64`. A list with IPv4 addresses only closes SSH over IPv6. A list without your own address is refused. Sessions that are open stay open.
@@ -36,7 +38,7 @@ Choose **Everybody** or **These addresses only** and give addresses or networks,
 
 ## If the server has ufw
 
-A packet must pass ufw and this firewall, so only one of them can be on. **Turn ufw off and use this firewall** reads your ufw rules, shows what would get wider or be lost, and asks you to tick each. ufw stays on while you try the new rules and is turned off only when you press **Keep**. If ufw guards ports that Docker publishes, ServerDock does not turn it off.
+A packet must pass ufw and this firewall, so only one of them can be on. **Turn ufw off and use this firewall** reads your ufw rules, shows what would get wider or be lost, and asks you to tick each. ufw stays on while you try the new rules and is turned off only when you press **Keep**. If ufw guards ports that Docker publishes, or has something of its own that cannot be carried over (lines added to its files, a script of its own, a rule limited to the sender's port), ServerDock names it and leaves ufw on.
 
 ## On the server
 
@@ -48,10 +50,19 @@ sudo serverdock firewall enable
 
 `off` removes ServerDock's rules at once and keeps the dashboard from turning the firewall on again, until you run `enable`. Use it if you are locked out and have the provider's console.
 
+If the `serverdock` command itself does not work, this does the same without it:
+
+```sh
+sudo nft delete table inet serverdock
+sudo systemctl disable serverdock-firewall
+```
+
 **Before you install an older version**, run `sudo serverdock firewall off`. An older ServerDock does not know these rules.
 
 ## Good to know
 
+- An API token or AI client cannot change the firewall, but one that may give an app a public port opens that port through it.
+- If a change goes back while ServerDock is not running, the activity log still ends with the change. The Firewall tab shows what is true now.
 - Somebody who takes over ServerDock can open any port ServerDock itself listens on, and turn the firewall off.
 - A port you keep open stays open for whatever listens there later.
 - Containers and members of your VPN reach every port of the server.
