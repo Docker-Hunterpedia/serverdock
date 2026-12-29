@@ -341,6 +341,8 @@ type Deps struct {
 	FolderProblem func(path string) string
 	// FirewallAlert tells of a firewall that should be on and is not; "" resolves it.
 	FirewallAlert func(title, detail string)
+	// FirewallPortsAlert tells of a sync of the open ports that failed for good; "" resolves it.
+	FirewallPortsAlert func(title, detail string)
 	// PortApps names the apps behind ServerDock's own ports, by "tcp/N" (nil: none).
 	PortApps func(ctx context.Context) map[string]PortApp
 	// LocalNets are the networks of the container bridges (nil: the real ones).
@@ -568,6 +570,7 @@ func (d *Deps) busy(ctx context.Context, jobID int64) string {
 	case d.Paused != nil && d.Paused():
 		return TextPaused
 	case checks.HostChangeArmed(d.FS):
+		d.watchWaiting()
 		return TextDeadman
 	}
 	if jobID == 0 && d.Jobs != nil {

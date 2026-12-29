@@ -40,19 +40,26 @@ const CodeKeepRetry = "keep_retry"
 
 // The fixed texts.
 const (
-	TextKeepRetry    = "This connection is older than the new rules. Trying again on a new one."
-	TextKeepSession  = "Only the session that made the change can keep it. It goes back by itself."
-	TextNoProxy      = "ServerDock's own proxy does not serve this panel, so it cannot prove that you would still get in. The firewall was not changed."
-	TextNotOwn       = "Your own address is not in the list, so SSH would be closed to you. Nothing was changed."
-	TextWentBack     = "That change already went back."
-	TextRestoreFail  = "The old rules could not be loaded; the firewall is off."
-	textFWRemoved    = "The firewall should be on, and its rules are gone. Turn it on again on the Firewall tab of the server."
-	textFWNotLoaded  = "The firewall should be on, and its rules were not loaded at boot. See `systemctl status serverdock-firewall` on the server."
-	alertFWTitle     = "The server's firewall is not on"
-	syncRetries      = 5
-	syncRetryWait    = 3 * time.Second
-	timerMargin      = 3 * time.Second
-	firewallAskLimit = 45 * time.Second
+	TextKeepRetry   = "This connection is older than the new rules. Trying again on a new one."
+	TextKeepSession = "Only the session that made the change can keep it. It goes back by itself."
+	TextNoProxy     = "ServerDock's own proxy does not serve this panel, so it cannot prove that you would still get in. The firewall was not changed."
+	TextNotOwn      = "Your own address is not in the list, so SSH would be closed to you. Nothing was changed."
+	TextWentBack    = "That change already went back."
+	TextRestoreFail = "The old rules could not be loaded; the firewall is off."
+	textFWRemoved   = "The firewall should be on, and its rules are gone. Turn it on again on the Firewall tab of the server."
+	textFWNotLoaded = "The firewall should be on, and its rules were not loaded at boot. See `systemctl status serverdock-firewall` on the server."
+	alertFWTitle    = "The server's firewall is not on"
+	syncRetries     = 5
+	syncRetryWait   = 3 * time.Second
+	timerMargin     = 3 * time.Second
+	// overdueWait is how long past its time a change is left to the timer before root is
+	// asked to take it back, and how long between two such questions.
+	overdueWait = 10 * time.Second
+	overdueNext = time.Minute
+
+	alertFWPortsTitle = "The firewall could not be brought up to date with the open ports"
+	textFWPorts       = "A port that was opened may still be closed, or a closed one open. Open the Firewall tab of the server."
+	firewallAskLimit  = 45 * time.Second
 )
 
 // PortApp is the app or database behind one of ServerDock's own ports.
@@ -78,6 +85,19 @@ type firewallSide struct {
 	stopped bool
 	wg      sync.WaitGroup
 	state   string // what root last read, "" after a change until the next read
+	stale   bool   // a sync failed for good, and no later one succeeded
+
+	// ctx ends what runs on the side when ServerDock stops.
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// context is the side's own, made at the first use. The lock is held.
+func (s *firewallSide) context() context.Context {
+	if s.ctx == nil {
+		s.ctx, s.cancel = context.WithCancel(context.Background())
+	}
+	return s.ctx
 }
 
 // FirewallState is what root last read of the firewall, "" when nothing was read since it
@@ -442,7 +462,11 @@ func (d *Deps) watchChange(id string) {
 	change, _, waiting, err := d.fwPending()
 	after := timerMargin
 	if err == nil && waiting {
-		after += max(0, time.Duration(change.Deadline-d.mono()))
+		if left := time.Duration(change.Deadline - d.mono()); left > -overdueWait {
+			after += max(0, left)
+		} else {
+			after = overdueNext
+		}
 	}
 	d.fw.mu.Lock()
 	defer d.fw.mu.Unlock()
@@ -475,11 +499,21 @@ func (d *Deps) settleChange(id string) {
 		return
 	}
 	d.fw.timer = nil
+	ctx := d.fw.context()
+	d.fw.wg.Add(1)
 	d.fw.mu.Unlock()
+	defer d.fw.wg.Done()
 	change, _, waiting, err := d.fwPending()
 	if err != nil || waiting && change.ID == id {
-		d.watchChange(id)
-		return
+		// A helper that was killed or a timer that was lost: root takes back what is past
+		// its time when it is asked to sync.
+		if err != nil || time.Duration(d.mono()-change.Deadline) > overdueWait {
+			_, _ = d.quick(ctx, QuickSync, nil, &hostfw.Synced{})
+		}
+		if change, _, waiting, err = d.fwPending(); err != nil || waiting && change.ID == id {
+			d.watchChange(id)
+			return
+		}
 	}
 	d.forgetChange(id)
 	if s, err := d.fwSettings(); err != nil || s.ChangeID != id {
@@ -499,7 +533,7 @@ func (d *Deps) watchApplied() {
 }
 
 // StartFirewall is called once when ServerDock starts: a change that waits is followed, and
-// a firewall that should be on and is not is said.
+// a firewall that should be on and is not is said. It does not hold the start up.
 func (d *Deps) StartFirewall(ctx context.Context) {
 	if change, _, waiting, err := d.fwPending(); err == nil && waiting {
 		d.watchChange(change.ID)
@@ -508,14 +542,29 @@ func (d *Deps) StartFirewall(ctx context.Context) {
 	if s, err := d.fwSettings(); err != nil || !s.On {
 		return
 	}
-	var data hostfw.Data
-	if d.askRoot(ctx, RootReadFirewall, &data) == nil {
-		d.firewallSaw(data.State)
-		d.firewallAlert(data.State)
+	d.fw.mu.Lock()
+	defer d.fw.mu.Unlock()
+	side := d.fw.context()
+	d.fw.wg.Add(1)
+	go func() {
+		defer d.fw.wg.Done()
+		var data hostfw.Data
+		if d.askRoot(side, RootReadFirewall, &data) == nil {
+			d.firewallSaw(data.State)
+			d.firewallAlert(data.State)
+		}
+	}()
+}
+
+// watchWaiting follows a change that somebody was refused for: a helper that was killed
+// left nobody watching it.
+func (d *Deps) watchWaiting() {
+	if change, _, waiting, err := d.fwPending(); err == nil && waiting {
+		d.watchChange(change.ID)
 	}
 }
 
-// StopFirewall ends the timer and waits for a sync.
+// StopFirewall ends the timer and what runs on the side.
 func (d *Deps) StopFirewall() {
 	d.fw.mu.Lock()
 	d.fw.stopped = true
@@ -523,6 +572,8 @@ func (d *Deps) StopFirewall() {
 		d.fw.timer.Stop()
 		d.fw.timer = nil
 	}
+	d.fw.context()
+	d.fw.cancel()
 	d.fw.mu.Unlock()
 	d.fw.wg.Wait()
 }
@@ -560,19 +611,40 @@ func (d *Deps) SyncFirewall() {
 
 func (d *Deps) syncLoop() {
 	defer d.fw.wg.Done()
+	d.fw.mu.Lock()
+	ctx := d.fw.context()
+	d.fw.mu.Unlock()
 	for tries := 0; ; {
-		retry := d.syncOnce()
+		failed := d.syncOnce(ctx)
 		d.fw.mu.Lock()
-		if retry && tries < syncRetries && !d.fw.stopped {
+		if failed && tries < syncRetries && !d.fw.stopped {
 			tries++
 			d.fw.mu.Unlock()
-			if d.sleep(context.Background(), syncRetryWait) != nil {
+			if d.sleep(ctx, syncRetryWait) != nil {
 				return
 			}
 			continue
 		}
 		if d.fw.again && !d.fw.stopped {
-			d.fw.again = false
+			d.fw.again, tries = false, 0
+			d.fw.mu.Unlock()
+			continue
+		}
+		stale, stopped := d.fw.stale, d.fw.stopped
+		d.fw.stale = failed
+		d.fw.mu.Unlock()
+		// Told while "syncing" still holds, so that a later run cannot resolve it first.
+		if d.FirewallPortsAlert != nil && !stopped {
+			switch {
+			case failed:
+				d.FirewallPortsAlert(alertFWPortsTitle, textFWPorts)
+			case stale:
+				d.FirewallPortsAlert("", "")
+			}
+		}
+		d.fw.mu.Lock()
+		if d.fw.again && !d.fw.stopped {
+			d.fw.again, tries = false, 0
 			d.fw.mu.Unlock()
 			continue
 		}
@@ -582,18 +654,17 @@ func (d *Deps) syncLoop() {
 	}
 }
 
-// syncOnce says whether to try again: root was busy.
-func (d *Deps) syncOnce() bool {
+// syncOnce says whether it failed, to be tried again.
+func (d *Deps) syncOnce(ctx context.Context) bool {
 	if _, _, waiting, err := d.fwPending(); err != nil || waiting {
 		return false // the go-back or Keep syncs
 	}
 	var out hostfw.Synced
-	reason, err := d.quick(context.Background(), QuickSync, nil, &out)
+	reason, err := d.quick(ctx, QuickSync, nil, &out)
 	switch {
-	case reason == ReasonBusy:
-		return true
 	case err != nil || reason != "":
 		d.log().Warn("the firewall could not be brought up to date with the ports", "reason", reason)
+		return true
 	case len(out.Opened)+len(out.Closed) > 0:
 		d.firewallEvent(FirewallEventIn{Event: EventSynced, Opened: out.Opened, Closed: out.Closed})
 	}
