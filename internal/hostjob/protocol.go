@@ -150,10 +150,12 @@ const (
 	ReasonLevel    = "level"
 	ReasonOwnPanel = "own_panel"
 	// ReasonTooSoon: it ran a short time ago.
+	// ReasonNoCurl: serverdock-host downloads with curl, and the server has none it trusts.
+	ReasonNoCurl  = "no_curl"
 	ReasonTooSoon = "too_soon"
 )
 
-func init() { reasons = append(reasons, ReasonLevel, ReasonOwnPanel, ReasonTooSoon) }
+func init() { reasons = append(reasons, ReasonLevel, ReasonOwnPanel, ReasonTooSoon, ReasonNoCurl) }
 
 // Request is the one JSON object a caller sends.
 type Request struct {

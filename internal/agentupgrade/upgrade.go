@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release/httpfetch"
 )
 
 // MaxVersionLen bounds the version an `agent_upgrade` request names.
@@ -43,7 +44,7 @@ type Source interface {
 type HTTPSource struct {
 	Base    string // validated; the version is in the path
 	Version string // "" for the latest
-	Fetcher release.Fetcher
+	Fetcher httpfetch.Fetcher
 }
 
 func (s HTTPSource) Small(ctx context.Context, name string, limit int64) ([]byte, error) {

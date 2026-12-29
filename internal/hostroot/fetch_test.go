@@ -12,8 +12,14 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release/httpfetch"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release/releasetest"
 )
+
+// testFetcher downloads as the panel does; the curl of the program has its own tests.
+type testFetcher struct{ httpfetch.Fetcher }
+
+func (testFetcher) Check() error { return nil }
 
 // published is a release on a loopback address, and a server that installs from it.
 type published struct {
@@ -31,7 +37,7 @@ type published struct {
 func newPublished(t *testing.T) *published {
 	g, put := machine(t)
 	p := &published{t: t, gate: g, put: put, files: map[string][]byte{}, key: releasetest.NewKey(t)}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, ok := p.files[strings.TrimPrefix(r.URL.Path, "/latest/download/")]
 		if !ok {
 			http.NotFound(w, r)
@@ -50,7 +56,7 @@ func newPublished(t *testing.T) *published {
 	if err := os.Chmod(lib, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	p.u = &Updater{Gate: g, GOOS: "linux", GOARCH: "amd64", MinVersion: "0.4.0",
+	p.u = &Updater{Gate: g, GOOS: "linux", GOARCH: "amd64", MinVersion: "0.4.0", Fetch: testFetcher{httpfetch.Fetcher{HTTP: srv.Client()}},
 		Ping: func(context.Context) error { p.pings++; return nil }}
 	// The new program says what the manifest says, unless a test makes it lie.
 	p.u.SelfCheck = func(_ context.Context, path string) (Stamp, error) {

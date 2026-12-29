@@ -18,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentupgrade"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release/httpfetch"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 )
 
@@ -56,7 +57,7 @@ func (a Agent) newUpgrader(l agentupgrade.Layout) (*agentupgrade.Upgrader, error
 }
 
 func (a Agent) upgraderFor(l agentupgrade.Layout, base string) *agentupgrade.Upgrader {
-	f := release.Fetcher{UserAgent: "serverdock-agent-upgrade"}
+	f := httpfetch.Fetcher{UserAgent: "serverdock-agent-upgrade"}
 	return &agentupgrade.Upgrader{
 		Layout: l, Version: a.Version, Floor: a.Floor, Edge: a.StartEdge != nil, RootKeys: KeysDir,
 		Source: func(v string) agentupgrade.Source { return agentupgrade.HTTPSource{Base: base, Version: v, Fetcher: f} },

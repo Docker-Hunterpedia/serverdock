@@ -32,10 +32,12 @@ type host struct {
 	gate    hostroot.Gate
 	euid    int
 	sockets []string
+	// curl says whether the helper can be downloaded here.
+	curl func() error
 }
 
 func main() {
-	h := host{euid: os.Geteuid(), sockets: []string{hostbase.HostReadSocket, hostbase.HostJobSocket}}
+	h := host{euid: os.Geteuid(), sockets: []string{hostbase.HostReadSocket, hostbase.HostJobSocket}, curl: (&hostroot.Curl{}).Check}
 	os.Exit(h.run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
@@ -145,6 +147,7 @@ func (h host) on(ctx context.Context, level hostroot.Level, stdout io.Writer) er
 	}
 	panel, _ := h.gate.Panel()
 	fmt.Fprintf(stdout, "On, level %s, for the panel %s.\n%s\n%s\n", level, panel, hostroot.Words[level], notYet)
+	h.sayCurl(stdout)
 	return nil
 }
 
@@ -162,6 +165,13 @@ func (h host) helper(ctx context.Context, which string, stderr io.Writer) int {
 	return s.ServeJob(ctx, conn)
 }
 
+// sayCurl warns when the helper could not update itself here.
+func (h host) sayCurl(stdout io.Writer) {
+	if err := h.curl(); err != nil {
+		fmt.Fprintln(stdout, "It cannot update itself:", err)
+	}
+}
+
 // status says what is in force, or why nothing is.
 func (h host) status(stdout io.Writer) {
 	level, err := h.gate.Level()
@@ -177,4 +187,5 @@ func (h host) status(stdout io.Writer) {
 		fmt.Fprintln(stdout, "Off: no level was given to the panel this server is connected to. Turn it on with: sudo serverdock-host on")
 	}
 	fmt.Fprintln(stdout, notYet)
+	h.sayCurl(stdout)
 }

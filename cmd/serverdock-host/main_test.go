@@ -28,7 +28,7 @@ type server struct {
 
 func newServer(t *testing.T) *server {
 	s := &server{t: t}
-	s.h = host{euid: os.Geteuid(), sockets: []string{t.TempDir() + "/socket"}}
+	s.h = host{euid: os.Geteuid(), sockets: []string{t.TempDir() + "/socket"}, curl: func() error { return nil }}
 	s.h.gate = hostroot.Gate{Root: t.TempDir(), RootUID: os.Geteuid(), Run: func(_ context.Context, name string, args ...string) error {
 		s.ran = append(s.ran, name)
 		switch name {
@@ -96,6 +96,17 @@ func TestOnOffStatus(t *testing.T) {
 	}
 }
 
+// Without curl the helper is on all the same, and says that it cannot update itself.
+func TestStatusSaysThatCurlIsMissing(t *testing.T) {
+	s := newServer(t)
+	s.h.curl = func() error { return hostroot.ErrNoCurl }
+	for _, c := range []string{"on", "status"} {
+		if code, out := s.run(c); code != 0 || !strings.Contains(out, "curl is missing") {
+			t.Errorf("%s: %d %q", c, code, out)
+		}
+	}
+}
+
 func TestOnRefuses(t *testing.T) {
 	for name, spoil := range map[string]func(s *server){
 		"a panel of its own": func(s *server) { s.put(hostroot.PanelUnit, "x") },
@@ -151,7 +162,9 @@ func TestDeps(t *testing.T) {
 		for _, p := range []string{"modernc.org/sqlite", "golang.org/x/crypto/ssh", "github.com/caddyserver/", mod + "internal/store",
 			mod + "internal/jobs", mod + "internal/actions", mod + "internal/hostpanel", mod + "internal/hostssh", mod + "cmd/serverdock/",
 			// The checks bring Docker, the build and the agent with them (size, 2.5 MB).
-			mod + "internal/checks", mod + "internal/agent", mod + "internal/agent/", mod + "internal/bundle", mod + "internal/netpolicy"} {
+			mod + "internal/checks", mod + "internal/agent", mod + "internal/agent/", mod + "internal/bundle", mod + "internal/netpolicy",
+			// Root downloads with curl, without root: no HTTP or TLS of Go runs in this program.
+			"net/http", "crypto/tls", mod + "internal/agentupgrade", mod + "internal/release/httpfetch"} {
 			if dep == p || strings.HasPrefix(dep, strings.TrimSuffix(p, "/")+"/") {
 				t.Errorf("serverdock-host links %s", dep)
 			}

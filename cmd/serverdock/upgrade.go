@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release/httpfetch"
 )
 
 // `serverdock upgrade` (plan 0009 step 8, D4a). It runs from the installed program (for
@@ -174,15 +175,15 @@ func isLoopbackHost(h string) bool { return release.IsLoopbackHost(h) }
 func validateBaseURL(s string) (string, error) { return release.ValidateBaseURL(s, defaultReleasesURL) }
 
 func releaseRedirectPolicy(req *http.Request, via []*http.Request) error {
-	return release.RedirectPolicy(req, via)
+	return httpfetch.RedirectPolicy(req, via)
 }
 
-func newReleaseClient() *http.Client { return release.NewClient() }
+func newReleaseClient() *http.Client { return httpfetch.NewClient() }
 
 func downloadURL(base, version, name string) string { return release.DownloadURL(base, version, name) }
 
-func (e *installEnv) fetcher() release.Fetcher {
-	return release.Fetcher{HTTP: e.Life.HTTP}
+func (e *installEnv) fetcher() httpfetch.Fetcher {
+	return httpfetch.Fetcher{HTTP: e.Life.HTTP}
 }
 
 func (e *installEnv) get(ctx context.Context, urlStr string) (*http.Response, error) {

@@ -125,6 +125,10 @@ func ping(ctx context.Context, socket string) (again bool, err error) {
 
 // Update is the job helper.update: Install, at most once in 10 minutes.
 func (u *Updater) Update(ctx context.Context, now time.Time) error {
+	// A run that cannot download does not count against the 10 minutes.
+	if err := u.Fetch.Check(); err != nil {
+		return err
+	}
 	if b, err := u.Gate.rootFile(updateStamp); err == nil {
 		last, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
 		if err == nil {

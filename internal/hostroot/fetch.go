@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Docker-Hunterpedia/serverdock/internal/agentupgrade"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
@@ -35,11 +34,19 @@ const (
 // ErrBusy: another run is installing the helper.
 var ErrBusy = errors.New("the helper is being installed by another run; try again when it has finished")
 
+// Fetcher downloads the files of a release: Curl in the program.
+type Fetcher interface {
+	// Check says whether it can download at all, before anything is changed.
+	Check() error
+	FetchSmall(ctx context.Context, url string, limit int64) ([]byte, error)
+	FetchBinary(ctx context.Context, url, path string, f release.File) error
+}
+
 // Updater installs the helper.
 type Updater struct {
 	Gate         Gate
 	GOOS, GOARCH string
-	Fetch        release.Fetcher
+	Fetch        Fetcher
 	// MinVersion is the oldest version the calling program takes, from its own build:
 	// serverdock-host gives its version, the installer its build floor. The floor file
 	// counts too; the higher of the two holds.
@@ -81,7 +88,11 @@ func (u *Updater) base() (string, error) {
 			s = strings.TrimSpace(v)
 		}
 	}
-	return release.ValidateBaseURL(s, releaseBase)
+	base, err := release.ValidateBaseURL(s, releaseBase)
+	if err == nil && !strings.HasPrefix(base, "https://") {
+		err = errors.New("the helper is downloaded over https only")
+	}
+	return base, err
 }
 
 // verify checks the manifest with the keys root's installer wrote, without the retired ones.
@@ -93,7 +104,7 @@ func (u *Updater) verify(manifest, sig []byte) (*release.Manifest, error) {
 	}
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), ".pem")
-		if !ok || !agentupgrade.ValidKeyID(id) {
+		if !ok || !release.ValidKeyID(id) {
 			continue
 		}
 		pem, err := u.Gate.rootFile(KeysDir + "/" + e.Name())
@@ -109,7 +120,7 @@ func (u *Updater) verify(manifest, sig []byte) (*release.Manifest, error) {
 			continue
 		}
 		// The file's name is the id of the key in it, and the key is not retired.
-		if err := agentupgrade.RootTrusts(dir, signer); err != nil {
+		if err := release.RootTrusts(dir, signer); err != nil {
 			return nil, err
 		}
 		return m, nil
@@ -178,6 +189,9 @@ func (u *Updater) Install(ctx context.Context) error {
 	dir := filepath.Dir(target)
 	if _, err := release.ParseSemVer(u.MinVersion); err != nil {
 		return fmt.Errorf("the lowest version this program takes is not set: %w", err)
+	}
+	if err := u.Fetch.Check(); err != nil {
+		return err
 	}
 	// What is missing is made; what is there is only looked at.
 	for _, d := range []string{filepath.Dir(dir), dir} {

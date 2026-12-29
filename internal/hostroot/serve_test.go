@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -231,6 +232,11 @@ func TestHelperUpdateFails(t *testing.T) {
 	s = newServed(t, LevelUpdates)
 	s.fail = refusal(hostjob.ReasonTooSoon)
 	if res, _ := s.ask(false, request(hostjob.JobHelperUpdate, nil)); res.Reason != hostjob.ReasonTooSoon {
+		t.Errorf("%+v", res)
+	}
+	s = newServed(t, LevelUpdates)
+	s.fail = fmt.Errorf("%w (/usr/bin/curl: gone)", ErrNoCurl)
+	if res, _ := s.ask(false, request(hostjob.JobHelperUpdate, nil)); res.Reason != hostjob.ReasonNoCurl {
 		t.Errorf("%+v", res)
 	}
 }

@@ -1,4 +1,4 @@
-package release
+package httpfetch
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
 // TestUpgradeDownloadBehaviourUnchanged pins the behaviour moved out of cmd/serverdock/upgrade.go
@@ -18,7 +20,7 @@ import (
 func TestUpgradeDownloadBehaviourUnchanged(t *testing.T) {
 	body := strings.Repeat("x", 1000)
 	sum := sha256.Sum256([]byte(body))
-	good := File{Name: "serverdock-linux-amd64", Size: int64(len(body)), SHA256: hex.EncodeToString(sum[:])}
+	good := release.File{Name: "serverdock-linux-amd64", Size: int64(len(body)), SHA256: hex.EncodeToString(sum[:])}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/ok":
@@ -78,16 +80,16 @@ func TestUpgradeDownloadBehaviourUnchanged(t *testing.T) {
 	}
 
 	for _, s := range []string{"http://example.com", "ftp://x", "https://u:p@x/", "https://x/?q=1", "https://x/#f", "https://", "file:///etc"} {
-		if _, err := ValidateBaseURL(s, "https://d.example/r"); err == nil {
+		if _, err := release.ValidateBaseURL(s, "https://d.example/r"); err == nil {
 			t.Errorf("%q accepted", s)
 		}
 	}
 	for s, want := range map[string]string{"": "https://d.example/r", "https://x.example/r/": "https://x.example/r", "http://127.0.0.1:9/r": "http://127.0.0.1:9/r"} {
-		if got, err := ValidateBaseURL(s, "https://d.example/r/"); err != nil || got != want {
+		if got, err := release.ValidateBaseURL(s, "https://d.example/r/"); err != nil || got != want {
 			t.Errorf("%q: %q %v", s, got, err)
 		}
 	}
-	if DownloadURL("https://b", "", "f") != "https://b/latest/download/f" || DownloadURL("https://b", "1.2.3", "f") != "https://b/download/v1.2.3/f" {
+	if release.DownloadURL("https://b", "", "f") != "https://b/latest/download/f" || release.DownloadURL("https://b", "1.2.3", "f") != "https://b/download/v1.2.3/f" {
 		t.Error("download URL layout changed")
 	}
 }

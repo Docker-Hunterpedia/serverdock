@@ -16,7 +16,6 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostbase"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
-	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
 // One connection of the helper's sockets (plan 0062 D2 and D5): one process for each, started
@@ -293,6 +292,8 @@ func (h *Helper) ServeJob(ctx context.Context, conn net.Conn) int {
 			reason = r.Reason
 		case errors.Is(err, ErrBusy):
 			reason = hostjob.ReasonBusy
+		case errors.Is(err, ErrNoCurl):
+			reason = hostjob.ReasonNoCurl
 		}
 		out.Add(err.Error())
 	}
@@ -310,7 +311,7 @@ func (h *Helper) ServeJob(ctx context.Context, conn net.Conn) int {
 
 // update is helper.update on a real server. The new program is asked as the agent's user.
 func (h *Helper) update(ctx context.Context, agentUID, agentGID uint32) error {
-	u := &Updater{Gate: h.Gate, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Fetch: release.Fetcher{UserAgent: "serverdock-host"},
+	u := &Updater{Gate: h.Gate, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Fetch: &Curl{Log: h.Log},
 		MinVersion: h.Version, SelfCheck: SelfCheck, Ping: PingAs(h.Gate.p(ProgramPath), agentUID, agentGID)}
 	return u.Update(ctx, time.Now())
 }
