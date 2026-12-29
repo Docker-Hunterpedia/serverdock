@@ -131,7 +131,7 @@ func (s *Store) PasskeyBeginRegister(ctx context.Context, userID int64, rpID str
 }
 
 // RegisterPasskey verifies a registration response and stores the passkey.
-func (s *Store) RegisterPasskey(ctx context.Context, userID int64, rpID, origin, name string, in PasskeyRegistration) (PasskeyInfo, error) {
+func (s *Store) RegisterPasskey(ctx context.Context, userID int64, publicID, rpID, origin, name string, in PasskeyRegistration) (PasskeyInfo, error) {
 	var info PasskeyInfo
 	if rpID == "" {
 		return info, ErrPasskeyUnavailable
@@ -150,6 +150,9 @@ func (s *Store) RegisterPasskey(ctx context.Context, userID int64, rpID, origin,
 	}
 	name = strings.TrimSpace(name)
 	err = s.write(ctx, func(tx *sql.Tx) error {
+		if err := sessionLivesTx(ctx, tx, userID, publicID); err != nil {
+			return err
+		}
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM passkeys WHERE user_id = ?`, userID).Scan(&n); err != nil {
 			return err

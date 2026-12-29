@@ -23,7 +23,11 @@ func passkeyFlow(t *testing.T) (*flow, *webauthntest.Key) {
 		t.Fatal(err)
 	}
 	r := k.Register(opts.Challenge, webauthntest.Opts{Origin: "https://" + pkHost, RPID: pkHost})
-	if _, err := f.as.RegisterPasskey(ctx, f.userID, pkHost, "https://"+pkHost, "laptop", auth.PasskeyRegistration{CredentialID: r.CredentialID,
+	var session string
+	if err := f.st.R.QueryRow(`SELECT public_id FROM sessions WHERE user_id = ?`, f.userID).Scan(&session); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as.RegisterPasskey(ctx, f.userID, session, pkHost, "https://"+pkHost, "laptop", auth.PasskeyRegistration{CredentialID: r.CredentialID,
 		ClientDataJSON: r.ClientDataJSON, AuthenticatorData: r.AuthenticatorData, PublicKey: r.PublicKey, Algorithm: r.Algorithm}); err != nil {
 		t.Fatal(err)
 	}
