@@ -207,6 +207,13 @@ Plan 0059 S2 (shared `fetch`) and S3 (child, limits, unit check) come first. CIS
 
 `security` (D1, D3, D4, actions), `systems` (D2, D6), `footprint` (S2, S3, S8), `accessibility` (S7), `reviewer`.
 
+## As built (2026-12-29)
+
+- After a restore the check waits through the restore mark, not the installation id: a restore keeps that id.
+- A job asks about one app only.
+- The app's page has no card of its own; the check is under ShieldDock.
+- Open: `ReadRepoFiles` was proven with a real BuildKit for missing files, app and root copies and a link that leads out, not for memory and time on a large repository; no end-to-end run with a real app.
+
 ## Review changes
 
 | Review change | Where solved |

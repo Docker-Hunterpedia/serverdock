@@ -240,6 +240,12 @@ No new port, secret or root right.
 
 `security` (D1 to D3, actions, texts from outside), `systems` (D3, D4, D6), `footprint` (S1 and S8), `accessibility` (S7), `reviewer`.
 
+## As built (2026-12-29)
+
+- The kernel is matched by the source package of the running image, so another kernel flavour's findings are not listed.
+- Debian: a later build on the same `debNNu` branch than a listed fix counts as fixed (debsecan looks for the listed versions).
+- Open: the comparison with `pro security-status` and `debsecan`, Debian's data licence, and the test of the child under the real systemd unit.
+
 ## Review changes
 
 | Review change | Where solved |
