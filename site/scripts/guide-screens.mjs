@@ -57,6 +57,8 @@ const SHOTS = [
 	['migrations-commands', '/services/shop/web/jobs', null, panel('Before and after a deploy')],
 	['moving-apps-form', '/services/shop/web/move', null, panel('Where to')],
 	['moving-apps-moves', '/moves', null, panel('Newest first')],
+	['networks-project', '/projects/shop/networks', null, main, 1048],
+	['networks-matrix', '/projects/shop/networks', null, panel('Who can reach whom')],
 	['people-list', '/settings/people', null, panel('People', 'Open invitations')],
 	['people-invite', '/settings/people', press(/Invite someone/), dialog],
 	['phone-app-devices', '/settings/devices', null, panel('Your devices')],

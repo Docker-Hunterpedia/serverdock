@@ -41,7 +41,7 @@ type isoRig struct {
 func newIsoRig(t *testing.T) *isoRig {
 	t.Helper()
 	g, ref := newSwitchRig(t)
-	pool := itPool23(t)
+	pool := isoPool(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if os.Getenv("SD_TEST_LOG") != "" {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -84,11 +84,15 @@ func newIsoRig(t *testing.T) *isoRig {
 	return n
 }
 
-// itPool23 is itPool, wide enough for the own networks too.
-func itPool23(t *testing.T) netip.Prefix {
+// isoPool is wide enough for the /25 kept free for new projects (64) and the networks of the
+// test, in a part of the private space the other integration tests do not use.
+func isoPool(t *testing.T) netip.Prefix {
 	t.Helper()
-	p := itPool(t)
-	return netip.PrefixFrom(p.Addr(), 23)
+	used := itDocker(t, "network", "ls", "-q")
+	if strings.Contains(subnetsOfNetworks(strings.Fields(used)), "10.189.") {
+		t.Skip("10.189.0.0/16 is in use")
+	}
+	return netip.MustParsePrefix("10.189.0.0/18")
 }
 
 // call runs an action and, when it asks for a confirmation, sends back what it listed.
@@ -97,7 +101,7 @@ func (n *isoRig) call(name string, in map[string]any) []string {
 	var confirmed []string
 	for range 2 {
 		raw, _ := json.Marshal(in)
-		_, err := n.x.reg.Invoke(context.Background(), n.admin, name, raw, actions.Options{})
+		out, err := n.x.reg.Invoke(context.Background(), n.admin, name, raw, actions.Options{})
 		var ue *actions.UserError
 		if errors.As(err, &ue) && ue.Code == codeConfirmReach && confirmed == nil {
 			confirmed, in["confirm"] = ue.Names, ue.Names
@@ -105,6 +109,10 @@ func (n *isoRig) call(name string, in map[string]any) []string {
 		}
 		if err != nil {
 			n.t.Fatalf("%s %s: %v", name, raw, err)
+		}
+		// Saved is not applied: nothing may be left over here.
+		if b, _ := json.Marshal(out.Out); !strings.Contains(string(b), `"pending":[]`) {
+			n.t.Fatalf("%s: not applied: %s", name, b)
 		}
 		return confirmed
 	}

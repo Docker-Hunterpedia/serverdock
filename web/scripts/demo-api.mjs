@@ -162,6 +162,30 @@ const READS = {
 		containers_info: { total: 10 }, images_info: { total: 9 }, volumes_info: { total: 2 }, networks_info: { total: 2 }, cleanup: { containers: 1 }
 	}),
 	'updates.list': () => ({ services: [] }),
+	'projects.networks': (b) => ({
+		project: b.project, server: '', preview: false,
+		services: [
+			{ name: 'web', kind: 'app', port: 8080, no_internet: false, internet: 'yes', pending: false, public: ['shop.example.com'], warnings: [] },
+			{ name: 'api', kind: 'app', port: 3000, no_internet: false, internet: 'yes', pending: false, public: [], warnings: [] },
+			{ name: 'db', kind: 'database', port: 5432, no_internet: true, internet: 'no', pending: false, public: [], warnings: [] }
+		],
+		networks: [
+			{ id: 1, name: 'app', shared: false, members: [{ project: b.project, service: 'web' }, { project: b.project, service: 'api' }], foreign: [] },
+			{ id: 2, name: 'database', shared: false, members: [{ project: b.project, service: 'api' }, { project: b.project, service: 'db' }], foreign: [] },
+			{ id: 3, name: 'reports', shared: true, members: [{ project: b.project, service: 'db' }, { project: 'blog', service: 'wordpress' }], foreign: [] }
+		],
+		elsewhere: [{ project: 'blog', service: 'wordpress' }]
+	}),
+	'docker.networks': () => ({
+		networks: [
+			{ docker_name: 'serverdock-demo0000', kind: 'web', members: [{ project: 'shop', service: 'web' }] },
+			{ docker_name: 'serverdock-demo0000-off', kind: 'web_off', members: [{ project: 'shop', service: 'db' }] },
+			{ docker_name: 'serverdock-demo0000-p1', kind: 'project', project: 'shop', subnet: '10.90.0.0/24', members: [] },
+			{ docker_name: 'serverdock-demo0000-n2', kind: 'own', id: 2, name: 'database', project: 'shop', subnet: '10.90.1.0/25', members: [{ project: 'shop', service: 'api' }, { project: 'shop', service: 'db' }] },
+			{ docker_name: 'serverdock-demo0000-n3', kind: 'shared', id: 3, name: 'reports', subnet: '10.90.1.128/25', members: [{ project: 'shop', service: 'db' }, { project: 'blog', service: 'wordpress' }] }
+		],
+		services: [{ project: 'shop', service: 'web' }, { project: 'shop', service: 'api' }, { project: 'blog', service: 'wordpress' }]
+	}),
 	'builds.list': () => ({ builds: [] }),
 	'builds.settings_get': () => ({ image: 'moby/buildkit:v0.27', settings: { cache_mb: 2048, concurrency: 1, cpus_milli: 1000, memory_mb: 1024, timeout_s: 1800 } }),
 	'github.status': () => ({ connected: false }),

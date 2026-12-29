@@ -265,6 +265,7 @@ func registerM8Actions(reg *actions.Registry, st *store.Store) {
 	dockerview.RegisterReads(reg, dv)
 	dockerview.RegisterPrune(reg, dv)
 	servers.Register(reg, servers.Deps{Registry: &servers.Registry{DB: st}})
+	deploy.RegisterNetworkActions(reg, deploy.NetworkDeps{Nets: deploy.NewNets(deploy.NetsConfig{DB: st, Host: func(context.Context, string) (deploy.NetHost, error) { return deploy.NetHost{}, errors.New("no server") }})})
 	deploy.RegisterNetdataActions(reg, &deploy.GuardDeps{DB: st})
 	deploy.RegisterGuardActions(reg, &deploy.GuardDeps{DB: st})
 	deploy.RegisterRequestActions(reg, &deploy.GuardDeps{DB: st})

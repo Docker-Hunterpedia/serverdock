@@ -139,6 +139,7 @@
 	{#if known}
 		<div class="actions">
 			<button type="button" onclick={() => !loading && load(true)} aria-disabled={loading ? 'true' : undefined}>Refresh</button>
+			<a class="button" href="/projects/{encodeURIComponent(project)}/networks">Networks</a>
 			{#if isAdmin()}<a class="button" href="/services/clone?project={encodeURIComponent(project)}">Copy project</a><a class="primary" href={newHref}><Icon name="plus" /> Create service</a>{/if}
 		</div>
 	{/if}

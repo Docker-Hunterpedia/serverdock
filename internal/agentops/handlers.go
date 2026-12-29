@@ -1332,7 +1332,8 @@ func (h *handlers) health(ctx context.Context, raw json.RawMessage, _ *agent.Out
 	defer cancel()
 	// A service without internet holds its app address only on paper: dial the real one.
 	if real := h.realAddr(ctx, ap.Addr()); real != ap.Addr() {
-		a.Target = netip.AddrPortFrom(real, ap.Port()).String()
+		ap = netip.AddrPortFrom(real, ap.Port())
+		a.Target = ap.String()
 	}
 	start := time.Now()
 	res := HealthResult{}
