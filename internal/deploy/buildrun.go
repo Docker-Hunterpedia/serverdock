@@ -785,6 +785,14 @@ func (e *BuildEngine) useConfig(ctx context.Context, b *buildRow, data []byte, r
 	if err != nil {
 		return shownConfig(err, failed)
 	}
+	// A build gets the shared variables as they are when it starts (plan 0051 D8).
+	_, preview, err := currentSharedIDs(ctx, e.DB.R, b.service)
+	if err != nil {
+		return failed
+	}
+	if vars, err = resolveShared(ctx, e.DB.R, e.Box, vars, preview, f.shared); err != nil {
+		return shownConfig(err, failed)
+	}
 	var secrets []string
 	for _, v := range vars {
 		if v.Secret {

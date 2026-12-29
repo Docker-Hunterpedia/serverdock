@@ -26,6 +26,7 @@ const EnvLostMessage = "Its environment variables were lost with the master key;
 type frozen struct {
 	envID     int64 // services.env_version_id; 0 = none
 	envNumber int
+	shared    sharedIDs
 	lost      bool
 	mounts    []SnapMount
 	memoryMB  int
@@ -77,6 +78,9 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	}
 	if config.Valid {
 		f.configPath = &config.String
+	}
+	if f.shared, _, err = currentSharedIDs(ctx, q, service); err != nil {
+		return f, err
 	}
 	f.envID, f.envNumber, f.lost = env.Int64, int(number.Int64), lost == 1
 	f.memoryMB, f.cpusMilli, f.nnp = int(mem.Int64), int(cpus.Int64), nnp == 1
@@ -201,7 +205,7 @@ func (f frozen) equal(g frozen, withEnv bool) bool {
 		f.replicas != g.replicas || !f.run.equal(g.run) || !f.static.equal(g.static) || !slices.EqualFunc(f.processes, g.processes, Process.equal) {
 		return false
 	}
-	if withEnv && (f.envID != g.envID || f.fileID != g.fileID || !f.before.equal(g.before) || !f.after.equal(g.after)) {
+	if withEnv && (f.envID != g.envID || f.shared != g.shared || f.fileID != g.fileID || !f.before.equal(g.before) || !f.after.equal(g.after)) {
 		return false
 	}
 	for i := range f.mounts {
@@ -243,6 +247,7 @@ func strategySetting(s Snapshot) string {
 func (f frozen) apply(s *Snapshot, setting string, keepEnv bool) {
 	if !keepEnv {
 		s.EnvVersion, s.EnvVersionID = f.envNumber, f.envID
+		s.SharedProjectID, s.SharedEnvironmentID = f.shared.project, f.shared.environment
 		s.FileVersion, s.FileVersionID = f.fileNumber, f.fileID
 		s.Before, s.After = f.before, f.after
 	} else {

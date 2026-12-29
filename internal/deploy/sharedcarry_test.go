@@ -1,0 +1,119 @@
+package deploy
+
+import (
+	"context"
+	"database/sql"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
+)
+
+func setShared(t *testing.T, e *envRig, admin actions.Actor, project, scope string, base int64, name, value string) int64 {
+	t.Helper()
+	out, err := callAs[VariablesSetOut](e.svcRig, admin, "projects.variables_set", m{"project": project, "scope": scope, "base_version": base, "set": []m{{"name": name, "value": value}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.Version
+}
+
+func sharedValue(t *testing.T, e *envRig, project int64, scope, name string) string {
+	t.Helper()
+	cur, err := currentShared(context.Background(), e.st.R, e.box, project, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range cur.Doc.Vars {
+		if v.Name == name {
+			return v.Value
+		}
+	}
+	return ""
+}
+
+// The row that takes a project's name gets its variables, and the set in use stays current.
+func TestSharedFollowsName(t *testing.T) {
+	e := newEnvRig(t)
+	admin := seedSession(t, e.svcRig, "carrysession")
+	mustExec(t, e.st, `INSERT INTO projects(id, name, title, created_at) VALUES (90, 'from', 'Title', 'x'), (91, 'to', '', 'x')`)
+	mustExec(t, e.st, `UPDATE projects SET title = 'Title' WHERE id = 90`)
+	setShared(t, e, admin, "from", "project", 0, "PW", "in-use-password")
+	setShared(t, e, admin, "to", "project", 0, "PW", "newer-password")
+	move := func(from, to int64) {
+		t.Helper()
+		if err := e.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+			return moveShared(context.Background(), tx, e.box, from, to, "x")
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move(90, 91)
+	var title string
+	if err := e.st.R.QueryRow(`SELECT title FROM projects WHERE id = 91`).Scan(&title); err != nil || title != "Title" {
+		t.Fatalf("title %q %v", title, err)
+	}
+	if got := sharedValue(t, e, 91, policy.ScopeProject, "PW"); got != "in-use-password" {
+		t.Fatalf("after the swap: %q", got)
+	}
+	move(91, 90)
+	if got := sharedValue(t, e, 90, policy.ScopeProject, "PW"); got != "in-use-password" {
+		t.Fatalf("after going back: %q", got)
+	}
+}
+
+// A production project that lost its last app keeps its row only while its variables matter.
+func TestSharedKeepsProjectRow(t *testing.T) {
+	e := newEnvRig(t)
+	admin := seedSession(t, e.svcRig, "carrysession")
+	mustExec(t, e.st, `INSERT INTO projects(id, name, created_at) VALUES (90, 'empty', 'x')`)
+	setShared(t, e, admin, "empty", "project", 0, "PW", "some-password-1")
+	drop := func() bool {
+		t.Helper()
+		var gone int64
+		if err := e.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+			res, err := tx.Exec(dropEmptyProject, 90)
+			if err == nil {
+				gone, err = res.RowsAffected()
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return gone == 1
+	}
+	mustExec(t, e.st, `INSERT INTO projects(id, name, environment, environment_of, created_at) VALUES (91, 'empty-staging', 'staging', 'empty', 'x')`)
+	if drop() {
+		t.Fatal("the row with an environment was deleted")
+	}
+	mustExec(t, e.st, `DELETE FROM projects WHERE id = 91`)
+	if !drop() {
+		t.Fatal("a row nothing needs stayed")
+	}
+}
+
+// A copy of a project takes both sets; with names only none, and a note says so.
+func TestSharedCopy(t *testing.T) {
+	e := newEnvRig(t)
+	admin := seedSession(t, e.svcRig, "carrysession")
+	mustExec(t, e.st, `INSERT INTO projects(id, name, created_at) VALUES (90, 'src', 'x'), (91, 'full', 'x'), (92, 'names', 'x')`)
+	setShared(t, e, admin, "src", "project", 0, "PW", "copied-password")
+	setShared(t, e, admin, "src", "environment", 0, "URL", "https://example.com/x")
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: e.st, Box: e.box, Now: time.Now}}
+	var notes []string
+	for to, secrets := range map[int64]string{91: CloneCopySecrets, 92: CloneSecretNames} {
+		if err := e.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+			return d.copyShared(context.Background(), tx, adminTok, 90, to, sharedScopes, secrets, nil, func(f string, a ...any) { notes = append(notes, f) })
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sharedValue(t, e, 91, policy.ScopeProject, "PW") != "copied-password" || sharedValue(t, e, 91, policy.ScopeEnvironment, "URL") == "" {
+		t.Error("the copy lacks a set")
+	}
+	if sharedValue(t, e, 92, policy.ScopeProject, "PW") != "" || len(notes) != 2 || !strings.Contains(notes[0], "not copied") {
+		t.Errorf("names only: %v", notes)
+	}
+}

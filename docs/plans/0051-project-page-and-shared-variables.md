@@ -425,3 +425,9 @@ footprint (each group).
 ## Questions for the maintainer
 
 None.
+
+## Notes from the build
+
+- A **new** app of a Compose file is created with `services.create`, which stores values as
+  literal text, so the check refuses a reference in a new app's values instead of running its
+  text. The user adds the reference on the app's variables afterwards.

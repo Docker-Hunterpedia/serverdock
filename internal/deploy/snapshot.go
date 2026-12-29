@@ -61,11 +61,15 @@ type Snapshot struct {
 	EnvVersionID int64 `json:"env_version_id,omitempty"`
 	// StrategyForced: the service's setting was blue_green, but a writable mount
 	// makes Strategy stop_first.
-	StrategyForced  bool        `json:"strategy_forced,omitempty"`
-	Mounts          []SnapMount `json:"mounts,omitempty"`
-	MemoryMB        int         `json:"memory_mb,omitempty"`
-	CPUsMilli       int         `json:"cpus_milli,omitempty"`
-	NoNewPrivileges bool        `json:"no_new_privileges,omitempty"`
+	// SharedProjectID and SharedEnvironmentID name the versions of the shared variables the
+	// deploy fills references from (plan 0051); zero when there are none.
+	SharedProjectID     int64       `json:"shared_project_id,omitempty"`
+	SharedEnvironmentID int64       `json:"shared_environment_id,omitempty"`
+	StrategyForced      bool        `json:"strategy_forced,omitempty"`
+	Mounts              []SnapMount `json:"mounts,omitempty"`
+	MemoryMB            int         `json:"memory_mb,omitempty"`
+	CPUsMilli           int         `json:"cpus_milli,omitempty"`
+	NoNewPrivileges     bool        `json:"no_new_privileges,omitempty"`
 	// Commit is the git commit a build made the image from (plan 0007), when known: it
 	// becomes SD_COMMIT. Empty for image deploys and for a build of a branch head.
 	Commit string `json:"commit,omitempty"`
@@ -134,7 +138,7 @@ func (s Snapshot) hasV2Fields() bool {
 		s.MemoryMB != 0 || s.CPUsMilli != 0 || s.NoNewPrivileges || s.Commit != "" || len(s.Command) != 0 || s.PinDigest != "" || s.FromRef != "" || s.Before != nil || s.After != nil ||
 		s.FileVersion != 0 || s.FileVersionID != 0 || s.Switch != nil || s.Move != 0 ||
 		s.Replicas != 0 || len(s.Processes) != 0 || s.Static != nil ||
-		s.Run != nil || s.ConfigFileID != 0 || s.MajorOK
+		s.Run != nil || s.ConfigFileID != 0 || s.MajorOK || s.SharedProjectID != 0 || s.SharedEnvironmentID != 0
 }
 
 // gated is the main process's health check as its gate runs it, and as the gate of this

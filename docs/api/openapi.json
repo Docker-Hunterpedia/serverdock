@@ -26574,6 +26574,220 @@
         ],
         "type": "object"
       },
+      "ProjectsVariablesInput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "description": "the project's name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project"
+        ],
+        "type": "object"
+      },
+      "ProjectsVariablesOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "scope": {
+                  "description": "project or environment",
+                  "type": "string"
+                },
+                "variables": {
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "used_by": {
+                        "description": "the services whose variables refer to it, as \u003cproject\u003e/\u003cservice\u003e",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "used_by"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "version": {
+                  "description": "give it back as base_version; 0 when there is none",
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "scope",
+                "version",
+                "variables"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "scopes"
+        ],
+        "type": "object"
+      },
+      "ProjectsVariablesRevealInput": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "description": "a one-time code from the authenticator, used up by this reveal",
+            "format": "password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "project": {
+            "description": "the project's name",
+            "type": "string"
+          },
+          "scope": {
+            "description": "project or environment",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "scope",
+          "code"
+        ],
+        "type": "object"
+      },
+      "ProjectsVariablesRevealOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "variables": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project",
+          "scope",
+          "version",
+          "variables"
+        ],
+        "type": "object"
+      },
+      "ProjectsVariablesSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "base_version": {
+            "description": "the version projects.variables returned; a different current one is refused with 409",
+            "type": "integer"
+          },
+          "project": {
+            "description": "the project's name",
+            "type": "string"
+          },
+          "remove": {
+            "description": "names to delete",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "scope": {
+            "description": "project: seen by the project and its environments; environment: by this one only",
+            "type": "string"
+          },
+          "set": {
+            "description": "variables to add or change",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "value": {
+                  "format": "password",
+                  "type": "string",
+                  "writeOnly": true
+                }
+              },
+              "required": [
+                "name",
+                "value"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "project",
+          "scope",
+          "base_version"
+        ],
+        "type": "object"
+      },
+      "ProjectsVariablesSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project",
+          "scope",
+          "version",
+          "notice"
+        ],
+        "type": "object"
+      },
       "PushConfirmInput": {
         "additionalProperties": false,
         "properties": {
@@ -30350,7 +30564,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -30895,6 +31109,10 @@
               "properties": {
                 "name": {
                   "type": "string"
+                },
+                "ref": {
+                  "description": "the value refers to a shared variable and is filled in at deploy",
+                  "type": "boolean"
                 },
                 "secret": {
                   "type": "boolean"
@@ -32104,7 +32322,7 @@
             ]
           },
           "pending_changes": {
-            "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+            "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
             "items": {
               "type": "string"
             },
@@ -33307,7 +33525,7 @@
                   ]
                 },
                 "pending_changes": {
-                  "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                  "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                   "items": {
                     "type": "string"
                   },
@@ -34945,7 +35163,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -36514,7 +36732,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -37997,7 +38215,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -39350,7 +39568,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -40939,7 +41157,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -42246,7 +42464,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -43693,7 +43911,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -45057,7 +45275,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -46358,7 +46576,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -47668,7 +47886,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -48998,7 +49216,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -50452,7 +50670,7 @@
                 ]
               },
               "pending_changes": {
-                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options",
+                "description": "what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables",
                 "items": {
                   "type": "string"
                 },
@@ -99520,6 +99738,546 @@
         "x-sd-scope": "read",
         "x-sd-sensitive": false,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/projects.variables": {
+      "post": {
+        "operationId": "projects.variables",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectsVariablesInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectsVariablesOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          },
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The shared variables of a project and of this environment: names and which services use them. No value is returned.",
+        "tags": [
+          "projects"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "write",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/projects.variables_reveal": {
+      "post": {
+        "operationId": "projects.variables_reveal",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectsVariablesRevealInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectsVariablesRevealOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Show the values of one set of shared variables. Needs a signed-in session and a one-time code; API tokens and MCP cannot run it.",
+        "tags": [
+          "projects"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/projects.variables_set": {
+      "post": {
+        "operationId": "projects.variables_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectsVariablesSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/ProjectsVariablesSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Add, change or delete shared variables. Services use them at their next deploy. Needs a signed-in session; API tokens cannot run it.",
+        "tags": [
+          "projects"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/push.confirm": {

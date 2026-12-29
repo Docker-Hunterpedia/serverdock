@@ -10,14 +10,18 @@ func TestLayoutSet(t *testing.T) {
 	e.create("p", "api", nil)
 	e.create("p", "db", nil)
 	e.create("q", "web", nil)
-	set := func(in m) (LayoutSetOut, error) { return callAs[LayoutSetOut](e.svcRig, adminActor(), "projects.layout_set", in) }
+	set := func(in m) (LayoutSetOut, error) {
+		return callAs[LayoutSetOut](e.svcRig, adminActor(), "projects.layout_set", in)
+	}
 	rows := func() (n int) {
 		if err := e.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE action = 'projects.layout_set'`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
 	}
-	at := func() []CardPosition { return must[ProjectLinksOut](e.svcRig, "projects.links", m{"project": "p"}).Positions }
+	at := func() []CardPosition {
+		return must[ProjectLinksOut](e.svcRig, "projects.links", m{"project": "p"}).Positions
+	}
 
 	if _, err := set(m{"project": "p", "positions": []m{{"service": "db", "x": 40, "y": -99999}, {"service": "api", "x": 99999, "y": 2}}}); err != nil {
 		t.Fatal(err)

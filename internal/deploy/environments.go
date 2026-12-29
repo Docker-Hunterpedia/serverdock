@@ -20,15 +20,16 @@ import (
 
 // EnvironmentCreateIn is the input of environments.create.
 type EnvironmentCreateIn struct {
-	Project     string `json:"project" doc:"the production project"`
-	Name        string `json:"name" doc:"the new environment's name, such as staging: 1 to 20 characters"`
-	ProjectName string `json:"project_name,omitempty" doc:"the name of the new project (default <project>-<name>)"`
-	Secrets     string `json:"secrets" doc:"copy: the secret variables and files too; names: leave them out and list them"`
-	From        string `json:"from,omitempty" doc:"the name of the environment to copy (default production)"`
+	Project      string   `json:"project" doc:"the production project"`
+	Name         string   `json:"name" doc:"the new environment's name, such as staging: 1 to 20 characters"`
+	ProjectName  string   `json:"project_name,omitempty" doc:"the name of the new project (default <project>-<name>)"`
+	Secrets      string   `json:"secrets" doc:"copy: the secret variables and files too; names: leave them out and list them"`
+	From         string   `json:"from,omitempty" doc:"the name of the environment to copy (default production)"`
+	AcceptShared []string `json:"accept_shared,omitempty" doc:"project variables that hold a database password of the copied project and may be used by the new environment all the same"`
 }
 
 func (in EnvironmentCreateIn) opts() EnvironmentOpts {
-	o := EnvironmentOpts{Of: in.Project, Name: in.Name, Project: in.ProjectName, Secrets: in.Secrets, From: in.From}
+	o := EnvironmentOpts{Of: in.Project, Name: in.Name, Project: in.ProjectName, Secrets: in.Secrets, From: in.From, AcceptShared: in.AcceptShared}
 	if o.Project == "" {
 		o.Project = in.Project + "-" + in.Name
 	}
@@ -87,6 +88,8 @@ type EnvironmentOpts struct {
 	Project string // the new project
 	Secrets string // CloneCopySecrets or CloneSecretNames
 	From    string // the environment to copy; empty: production
+	// AcceptShared names project variables that may hold a source database's password.
+	AcceptShared []string
 }
 
 // createEnvironment copies an environment of o.Of to the new project o.Project and makes it
@@ -100,7 +103,7 @@ func (d *svcDeps) createEnvironment(ctx context.Context, tx *sql.Tx, c actions.C
 	if err != nil {
 		return CloneOut{}, err
 	}
-	out, err := d.cloneProject(ctx, tx, c, CloneIn{From: from, To: o.Project, Secrets: o.Secrets})
+	out, err := d.cloneProject(ctx, tx, c, CloneIn{From: from, To: o.Project, Secrets: o.Secrets, environment: true, acceptShared: o.AcceptShared})
 	if err != nil {
 		return out, err
 	}
@@ -334,6 +337,13 @@ func (d *svcDeps) environmentSet(ctx context.Context, in EnvironmentSetIn) (Envi
 		if in.Of != "" {
 			if err := checkParent(ctx, tx, in.Of, in.Name, in.Project); err != nil {
 				return err
+			}
+			var own bool
+			if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT names_json <> '[]' FROM shared_env_versions WHERE project_id = ? AND scope = 'project' ORDER BY id DESC LIMIT 1), 0)`, id).Scan(&own); err != nil {
+				return err
+			}
+			if own {
+				return actions.Conflict("%s has project variables of its own: remove them before it becomes an environment", in.Project)
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET environment = ?, environment_of = (SELECT name FROM projects WHERE name = ?) WHERE id = ?`, out.Environment, in.Of, id); err != nil {

@@ -278,7 +278,7 @@ type ServiceOut struct {
 	// PendingChanges names what was changed since the live deploy and applies at the
 	// next deploy: environment, storage, memory, cpus, no_new_privileges. Empty when
 	// nothing is live.
-	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options"`
+	PendingChanges []string `json:"pending_changes,omitempty" doc:"what changed since the live deploy and applies at the next deploy: environment, files, storage, memory, cpus, no_new_privileges, command, run_options, shared variables"`
 	// The limits as saved (the next deploy uses them; 0 is no limit) and the OOM entry.
 	MemoryMB        int  `json:"memory_mb,omitempty" doc:"the memory limit the next deploy uses, in MB; absent when there is none"`
 	CPUsMilli       int  `json:"cpus_milli,omitempty" doc:"the CPU limit the next deploy uses, in thousandths of a CPU (500 is half a CPU); absent when there is none"`
@@ -1154,6 +1154,9 @@ func (d *svcDeps) outWith(ctx context.Context, r svcRow, mounts []SnapMount) Ser
 	f := frozenOf(r, mounts)
 	o.EffectiveStrategy, _ = effectiveStrategy(r.strategy, f.mounts)
 	o.PendingChanges = pendingChanges(d.asTheFileSays(ctx, r.id, f, r.activeSnap), r.activeSnap)
+	if d.sharedPending(ctx, r.id, r.activeSnap) {
+		o.PendingChanges = append(o.PendingChanges, "shared variables")
+	}
 	o.MemoryMB, o.CPUsMilli, o.NoNewPrivileges = f.memoryMB, f.cpusMilli, f.nnp
 	if f.replicas > 1 {
 		o.Replicas = f.replicas
@@ -1203,6 +1206,24 @@ func oomOut(r svcRow, at time.Time) *OOMOut {
 	o.MemoryMB = snap.MemoryMB
 	o.Live = r.activeDeploy.Valid && r.activeDeploy.Int64 == r.oomDeploy.Int64
 	return o
+}
+
+// sharedPending says the live version runs a value filled in from a shared variable that has
+// changed since. A version that cannot be read says nothing here.
+func (d *svcDeps) sharedPending(ctx context.Context, service int64, active sql.NullString) bool {
+	if !active.Valid || d.Box == nil {
+		return false
+	}
+	snap, err := ParseSnapshot(active.String)
+	if err != nil || snap.EnvVersionID == 0 {
+		return false
+	}
+	ids, preview, err := currentSharedIDs(ctx, d.DB.R, service)
+	if err != nil || preview || ids == snap.sharedIDs() {
+		return false
+	}
+	_, doc, err := openEnvVersion(ctx, d.DB.R, d.Box, service, snap.EnvVersionID)
+	return err == nil && sharedRefsDiffer(ctx, d.DB.R, d.Box, doc.Vars, snap.sharedIDs(), ids)
 }
 
 // pendingChanges compares the service's configuration now with the live deploy's

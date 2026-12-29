@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	notifych "github.com/Docker-Hunterpedia/serverdock/internal/notify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -381,6 +383,47 @@ func sealedSecretValues(ctx context.Context, db *sql.DB, data string) ([]string,
 			return nil, err
 		}
 		out = append(out, values...)
+	}
+	// A second pass for what only joining gives: values filled in from shared variables and
+	// the literal pieces beside a reference (plan 0051 D8).
+	composed, err := composedValues(ctx, db, box)
+	if err != nil {
+		return nil, errors.New("the values filled in from shared variables could not be gathered")
+	}
+	out = append(out, composed...)
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+func composedValues(ctx context.Context, db *sql.DB, box *secretbox.Box) ([]string, error) {
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE name = 'shared_env_versions'`).Scan(&n); err != nil || n == 0 {
+		return nil, err // the schema has not reached shared variables: there are none
+	}
+	rows, err := db.QueryContext(ctx, `SELECT id FROM services`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var services []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		services = append(services, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, id := range services {
+		pieces, exact, err := deploy.Composed(ctx, db, box, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, pieces...)
+		out = append(out, exact...)
 	}
 	return out, nil
 }

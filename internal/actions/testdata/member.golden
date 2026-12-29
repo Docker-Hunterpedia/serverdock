@@ -33,6 +33,7 @@ app previews.rebuild
 app projects.layout_set
 app projects.links
 app projects.list
+app projects.variables
 app requests.search
 app requests.trace
 app services.command_output

@@ -134,6 +134,10 @@ func checkDatabaseVars(ctx context.Context, q rowReader, service int64, vars []e
 	if err != nil || engine == "" {
 		return err
 	}
+	// Backups, the explorer, poolers and upgrades read a database's variables as saved.
+	if hasRefs(vars) {
+		return actions.Conflict("a managed database cannot use shared variables: give the value itself")
+	}
 	if err := CheckDatabaseEnv(engine, docEnv(vars)); err != nil {
 		return actions.Conflict("%v", err)
 	}

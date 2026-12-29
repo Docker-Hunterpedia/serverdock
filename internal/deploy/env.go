@@ -51,6 +51,9 @@ type envDocVar struct {
 	Name   string `json:"name"`
 	Value  string `json:"value"`
 	Secret bool   `json:"secret"`
+	// Ref: the value holds a reference to a shared variable, or an escaped one, and is
+	// expanded at deploy (plan 0051 D6). Never set on what was saved before it existed.
+	Ref bool `json:"ref,omitempty"`
 }
 
 type envDoc struct {
@@ -66,6 +69,10 @@ type EnvDeps struct {
 	Box *secretbox.Box
 	Now func() time.Time
 	Log *slog.Logger
+	// Codes uses up the one-time code of projects.variables_reveal.
+	Codes interface {
+		UseCode(ctx context.Context, sessionPublicID, code string) error
+	}
 }
 
 type envActions struct{ EnvDeps }
@@ -139,6 +146,7 @@ type EnvVarOut struct {
 	Name   string  `json:"name"`
 	Secret bool    `json:"secret"`
 	Value  *string `json:"value,omitempty" doc:"plain variables only"`
+	Ref    bool    `json:"ref,omitempty" doc:"the value refers to a shared variable and is filled in at deploy"`
 }
 
 // EnvGetOut is the output of services.env_get.
@@ -211,6 +219,7 @@ func RegisterEnvActions(r *actions.Registry, deps EnvDeps) {
 			return e.layoutSet(ctx, in)
 		},
 	})
+	registerSharedActions(r, e)
 	actions.Register(r, actions.Def[EnvSetIn, EnvSetOut]{
 		Name: "services.env_set", Summary: "Replace a service's environment variables (the complete list). The change applies at the next deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin,
@@ -331,7 +340,7 @@ func (e *envActions) get(ctx context.Context, in ServiceRefIn) (EnvGetOut, error
 			return EnvGetOut{}, e.fail(err, "env_get")
 		}
 		for _, v := range doc.Vars {
-			o := EnvVarOut{Name: v.Name, Secret: v.Secret} // the flag of the decrypted document, not names_json
+			o := EnvVarOut{Name: v.Name, Secret: v.Secret, Ref: v.Ref} // the flag of the decrypted document, not names_json
 			if !v.Secret {
 				val := v.Value
 				o.Value = &val
@@ -417,6 +426,9 @@ func (e *envActions) set(ctx context.Context, c actions.Call, in EnvSetIn) (EnvS
 		next, err := resolveKeep(in.Vars, cur)
 		if err != nil {
 			return err
+		}
+		if markRefs(cur.Vars, next) && !signedInAdmin(c.Actor) {
+			return actions.Conflict("a value that refers to a shared variable is set by a signed-in administrator; a token cannot add or change one")
 		}
 		pv := make([]policy.EnvVar, len(next))
 		for i, v := range next {

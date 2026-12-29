@@ -81,7 +81,7 @@ func (e *envActions) links(ctx context.Context, in ProjectLinksIn) (ProjectLinks
 			continue
 		}
 		to := map[string][]string{}
-		for _, v := range doc.Vars {
+		for _, v := range resolvedNow(ctx, e.DB.R, e.Box, s.id, doc.Vars) {
 			for _, h := range valueHosts(v.Name, v.Value) {
 				target, ok := hosts[h]
 				if ok && target != s.name && !slices.Contains(to[target], v.Name) {
