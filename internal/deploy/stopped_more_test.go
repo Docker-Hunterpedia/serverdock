@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"strings"
@@ -237,4 +238,62 @@ func TestAFailedDeployOfAStoppedServiceSaysSo(t *testing.T) {
 	if !strings.Contains(reason, deployFailedStopped) {
 		t.Error(reason)
 	}
+}
+
+// Security should 2: the size limit is measured on the rules of the running app, so that a
+// stopped app's short rule does not let in what no longer fits after its Start.
+func TestTheRulesLimitIsMeasuredAsIfTheAppRuns(t *testing.T) {
+	g, _ := powerRig(t)
+	markStopped(t, g.st, g.svc)
+	mustExec(t, g.st, `INSERT INTO path_redirects(service_id, path, target, permanent, created_at) VALUES (?, '/a', '/`+strings.Repeat("x", 2000)+`', 0, 1)`, g.svc)
+	running, err := readRules(context.Background(), g.st.R, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := loadRules(context.Background(), g.st.R, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if running.size() < 2000 || sent.size() > 200 {
+		t.Errorf("measured %d, sent %d", running.size(), sent.size())
+	}
+}
+
+// Security should 3: a member's Stop does not replace an administrator's that still waits.
+func TestAMembersStopDoesNotReplaceAWaitingStopOfAnAdministrator(t *testing.T) {
+	g := newRRig(t)
+	g.start(true) // the gate stays shut: the job waits
+	enqueue := func(by jobs.Actor, admin bool) (jobs.Powered, error) {
+		return g.sched.EnqueueStop(context.Background(), jobs.PowerJob{ServiceID: g.svc, Actor: by, TimeoutS: 60, ByAdmin: admin})
+	}
+	first, err := enqueue(jobs.ActorOf(adminTok), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = enqueue(jobs.ActorOf(rigWrite), false)
+	wantRefused(t, err, "an administrator already stopped this service")
+	var id int64
+	var state string
+	if err := g.st.R.QueryRow(`SELECT id, state FROM jobs WHERE kind = 'service_stop' ORDER BY id DESC LIMIT 1`).Scan(&id, &state); err != nil {
+		t.Fatal(err)
+	}
+	if id != first.JobID || state != jobs.StateQueued {
+		t.Errorf("job %d is %s, want %d waiting", id, state, first.JobID)
+	}
+	if _, err := enqueue(jobs.ActorOf(adminTok), true); err != nil {
+		t.Errorf("an administrator replaces a waiting Stop: %v", err)
+	}
+}
+
+// The same at the action: a stopped app's rules are refused when they are too large together.
+func TestASiteRuleTooLargeIsRefusedWhileStopped(t *testing.T) {
+	g, _ := powerRig(t)
+	g.expose(g.svc, 9000)
+	markStopped(t, g.st, g.svc)
+	var list []m
+	for i := range 50 {
+		list = append(list, m{"from": fmt.Sprintf("/p%d/", i) + strings.Repeat("y", 450), "to": "/" + strings.Repeat("x", 450)})
+	}
+	_, err := g.invoke(adminTok, "services.set_redirects", m{"service": "p/web", "redirects": list})
+	wantRefused(t, err, rulesTooLarge)
 }

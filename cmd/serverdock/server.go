@@ -911,8 +911,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 				if ss := serverSync.Load(); ss != nil {
 					askAfterDelete(context.Background(), jobStore, ss, j.ID, srv.Name)
 				}
-			case j.Kind == jobs.KindVolumeBackup || j.Kind == jobs.KindVolumeBackupScheduled || j.Kind == jobs.KindVolumeRestore ||
-				j.Kind == jobs.KindServiceStop || j.Kind == jobs.KindServiceStart:
+			case settledAfterJob(j.Kind):
 				// Plan 0052: a Stop or Start that never reached its run is settled by the server's resync.
 				// Plan 0042 B7. Only now: while the job's row says running, a resync starts nothing
 				// of its service. Deploys do this at their own end.
@@ -1899,4 +1898,14 @@ func startMoveSettle(ctx context.Context, bg *sync.WaitGroup, settle func(contex
 	if settle != nil {
 		bg.Go(func() { settle(ctx) })
 	}
+}
+
+// settledAfterJob is true of the jobs after which a service on another server is settled by
+// that server's resync.
+func settledAfterJob(kind string) bool {
+	switch kind {
+	case jobs.KindVolumeBackup, jobs.KindVolumeBackupScheduled, jobs.KindVolumeRestore, jobs.KindServiceStop, jobs.KindServiceStart:
+		return true
+	}
+	return false
 }

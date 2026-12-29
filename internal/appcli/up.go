@@ -41,6 +41,7 @@ Sign in first: serverdock app login https://your-panel
   --create         make the app first (needs an admin token)
   --port N         with --create: the port the app listens on in its container
   --yes            do not ask before sending (needs --service)
+  --start          if the app is stopped, start it with this version (not with an upload-only token)
   --dry-run        list what would be sent and left out, and send nothing
   --include-env    send the .env files too
   --include PATH   send a file or folder that was left out because it may hold a secret
@@ -72,10 +73,10 @@ func (c *cli) runUp(args []string) int {
 }
 
 type upOptions struct {
-	service                         string
-	create, yes, dryRun, includeEnv bool
-	port                            int
-	include                         []string
+	service                                string
+	create, yes, dryRun, includeEnv, start bool
+	port                                   int
+	include                                []string
 }
 
 func (c *cli) up(ctx context.Context, args []string) error {
@@ -85,6 +86,7 @@ func (c *cli) up(ctx context.Context, args []string) error {
 		fl.BoolVar(&o.create, "create", false, "")
 		fl.IntVar(&o.port, "port", 0, "")
 		fl.BoolVar(&o.yes, "yes", false, "")
+		fl.BoolVar(&o.start, "start", false, "")
 		fl.BoolVar(&o.dryRun, "dry-run", false, "")
 		fl.BoolVar(&o.includeEnv, "include-env", false, "")
 		fl.Func("include", "", func(s string) error { o.include = append(o.include, filepath.ToSlash(s)); return nil })
@@ -281,7 +283,7 @@ func (c *cli) up(ctx context.Context, args []string) error {
 	// A Ctrl-C from here on is answered by followBuild: the build may be queued.
 	c.listen()
 	var b deploy.BuildStartOut
-	if err := cl.call(ctx, "builds.start_upload", m{"service": service, "upload": begun.Upload, "sha256": sha}, &b); err != nil {
+	if err := cl.call(ctx, "builds.start_upload", alsoStart(m{"service": service, "upload": begun.Upload, "sha256": sha}, o.start), &b); err != nil {
 		var ae *apiError
 		switch {
 		// "unavailable" and "updating" are refusals: nothing was queued.
