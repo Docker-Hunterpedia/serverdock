@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
@@ -332,6 +333,27 @@ func TestResetLoginWithoutAnAudit(t *testing.T) {
 	}
 	if query[string](t, cfg.Data, `SELECT password_hash FROM users`) != hash {
 		t.Error("changed without an audit")
+	}
+}
+
+// The reset of one login is listed as an unattended destructive action.
+func TestLoginResetIsListedAsAnUnattendedDestructiveAction(t *testing.T) {
+	st, err := store.Open(context.Background(), newData(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rr := actions.New(newAuditLog(t, st), quietLog())
+	auth.RegisterLoginReset(rr, auth.NewStore(st, nil, nil, auth.Options{}), auth.LoginResetHooks{})
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "security-unattended.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list := rr.List(); len(list) != 1 || !list[0].ConsoleOnly || list[0].Risk != actions.RiskDestructive {
+		t.Fatal(list)
+	}
+	if m := actions.UnlistedUnattendedDestructive(rr.List(), string(doc)); len(m) != 0 {
+		t.Error("not listed in docs/security-unattended.md:", m)
 	}
 }
 
