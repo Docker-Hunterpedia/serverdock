@@ -231,7 +231,7 @@
 		<p class="sub">ServerDock asks your sites if they are there, and tells you when they are not.</p>
 	</div>
 	<div class="actions">
-		<GuideLink href={docUrl('uptime-checks')} about="uptime checks" />
+		<GuideLink href={docUrl('guides/uptime-checks/')} about="uptime checks" />
 		<button type="button" onclick={() => load('Updated.')}>Refresh</button>
 		{#if isAdmin()}<button type="button" class="primary" onclick={() => edit()}>Add check…</button>{/if}
 	</div>

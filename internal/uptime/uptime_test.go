@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/alerts"
 	"github.com/Docker-Hunterpedia/serverdock/internal/probe"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
@@ -546,5 +547,25 @@ func TestRemoveAndPrune(t *testing.T) {
 	e.k.Rollup(context.Background())
 	if n := count(); n != 0 {
 		t.Errorf("%d rows left", n)
+	}
+}
+
+// Plan 0063: an administrator's read token and AI client see every check, a member and a member's
+// token only those of a project.
+func TestWhoSeesWhichCheck(t *testing.T) {
+	own, ofProject := check{}, check{projectID: 1}
+	for who, c := range map[string]struct {
+		a   actions.Actor
+		all bool
+	}{
+		"an admin":              {actions.UserActor("u", actions.RoleAdmin, actions.ScopeAdmin, time.Time{}), true},
+		"an admin's read token": {actions.TokenActor("t", actions.RoleAdmin, actions.ScopeRead), true},
+		"an AI client":          {actions.MCPActor("t", actions.RoleAdmin), true},
+		"a member":              {actions.UserActor("m", actions.RoleMember, actions.ScopeWrite, time.Time{}), false},
+		"a member's token":      {actions.TokenActor("t", actions.RoleMember, actions.ScopeRead), false},
+	} {
+		if visible(own, c.a) != c.all || !visible(ofProject, c.a) {
+			t.Errorf("%s: %v %v", who, visible(own, c.a), visible(ofProject, c.a))
+		}
 	}
 }

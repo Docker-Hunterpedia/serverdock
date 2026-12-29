@@ -259,7 +259,7 @@ func (k *Checker) out(ctx context.Context, c check, a actions.Actor, days []Day)
 }
 
 // visible: members see the checks that belong to a project.
-func visible(c check, a actions.Actor) bool { return a.Admin() || c.projectID != 0 }
+func visible(c check, a actions.Actor) bool { return a.Role() == actions.RoleAdmin || c.projectID != 0 }
 
 func userErr(err error) error {
 	switch {

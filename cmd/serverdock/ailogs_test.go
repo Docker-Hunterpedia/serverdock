@@ -367,6 +367,7 @@ func TestNoSealedValueLeavesThroughAnyMCPTool(t *testing.T) {
 		}
 	}
 	call("certificates_get", map[string]any{"name": "wild"})
+	call("uptime_get", map[string]any{"name": "site"})
 	call("templates_get", map[string]any{"template": "uptime-kuma"})
 	call("volumes_backups", map[string]any{"service": "demo/web", "volume": "data"})
 	call("builds_get", map[string]any{"service": "demo/web", "number": 1})
