@@ -3,16 +3,20 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base32"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
 )
 
 // Plan 0055, A14: `serverdock admin reset-login`, with the server running and stopped.
@@ -237,6 +241,15 @@ func TestResetLoginBesideARunningServer(t *testing.T) {
 	addrs, stop := startServer(t, cfg)
 	defer func() { _ = stop() }()
 	a := newAdminSession(t, addrs.HTTPS, cfg.Data)
+	// An app's public port and an open terminal of the person: the port keeps answering
+	// through the reset, the terminal ends.
+	var session string
+	var user int64
+	if err := addrs.db.R.QueryRow(`SELECT public_id, user_id FROM sessions`).Scan(&session, &user); err != nil {
+		t.Fatal(err)
+	}
+	var ended atomic.Int32
+	t.Cleanup(addrs.terminals.Add(terminal.Info{ID: "t1", Session: session, User: user}, func(terminal.Reason) { ended.Add(1) }))
 	var name string
 	if err := addrs.db.R.QueryRow(`SELECT username FROM users`).Scan(&name); err != nil {
 		t.Fatal(err)
@@ -246,6 +259,9 @@ func TestResetLoginBesideARunningServer(t *testing.T) {
 		t.Fatal(code, out, errOut)
 	}
 	secret := codeIn(t, out)
+	if ended.Load() != 1 {
+		t.Error("the person's terminal is still open")
+	}
 	if status, _ := a.post("/api/v1/actions/tokens.list", map[string]any{}); status != 401 {
 		t.Error("the old session still works:", status)
 	}
@@ -339,3 +355,43 @@ func TestInServerDockTerminal(t *testing.T) {
 	}
 }
 
+// A master key change between `reset/begin` and `reset/complete` keeps the waiting seed.
+func TestRekeyKeepsAWaitingResetSeed(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	code, out, errOut := resetLogin(resetEnv(name), name, "--data", cfg.Data)
+	if code != 0 {
+		t.Fatal(out, errOut)
+	}
+	secret := codeIn(t, out)
+	open := func() (*auth.Store, func()) {
+		stor, err := store.Open(context.Background(), cfg.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		box, _, err := secretbox.LoadOrCreate(context.Background(), cfg.Data, secretbox.SQLMeta{R: stor.R, W: stor.W}, func() (bool, error) { return true, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return auth.NewStore(stor, box, auth.NewHasher(), auth.Options{}), func() { _ = stor.Close() }
+	}
+	as, shut := open()
+	_, en, err := as.ResetBegin(context.Background(), secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shut()
+	var o, e syncBuf
+	if c := adminRekey([]string{"--data", cfg.Data, "--yes"}, strings.NewReader(""), false, os.Geteuid(), &o, &e); c != 0 {
+		t.Fatal(o.String(), e.String())
+	}
+	as, shut = open()
+	defer shut()
+	seed, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(en.Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := as.ResetComplete(context.Background(), auth.ResetComplete{Code: secret, EnrollmentID: en.EnrollmentID,
+		Password: "another long battery staple", TOTP: auth.TOTPCode(seed, auth.TOTPCounter(time.Now()))}); err != nil {
+		t.Fatal(err)
+	}
+}

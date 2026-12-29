@@ -86,7 +86,8 @@ func newPanelRig(t *testing.T) *panelRig {
 	})
 	srv := New(Config{
 		Actions: r.runner, Tokens: okTokens{}, PanelHosts: []string{"panel.lan"}, Panel: r.guard,
-		Auth: &AuthHandlers{SetupEnroll: h, SetupComplete: h, Login: h, TwoFA: h, Reauth: h, Logout: h, SetupStatus: h, SessionInfo: h},
+		Auth: &AuthHandlers{SetupEnroll: h, SetupComplete: h, Login: h, TwoFA: h, Reauth: h, Logout: h, SetupStatus: h, SessionInfo: h,
+			ResetBegin: h, ResetComplete: h},
 	})
 	r.h = srv.Handler()
 	return r
@@ -117,6 +118,7 @@ func refusedBody(w *httptest.ResponseRecorder) bool {
 
 var signInRoutes = []struct{ path, name string }{
 	{"/api/v1/setup/enroll", ""}, {"/api/v1/setup/complete", ""}, {"/api/v1/join/begin", ""}, {"/api/v1/join/complete", ""}, {"/api/v1/auth/login", ""}, {"/api/v1/auth/2fa", ""}, {"/api/v1/auth/reauth", ""},
+	{"/api/v1/reset/begin", ""}, {"/api/v1/reset/complete", ""},
 	{"/api/v1/actions/auth.password_change", "auth.password_change"}, {"/api/v1/actions/auth.totp_reenroll_begin", "auth.totp_reenroll_begin"},
 	{"/api/v1/actions/auth.totp_reenroll_confirm", "auth.totp_reenroll_confirm"}, {"/api/v1/actions/auth.recovery_regenerate", "auth.recovery_regenerate"},
 }
@@ -326,5 +328,18 @@ func TestHostAllowlistFollowsTheCommittedPanelDomain(t *testing.T) {
 	p.h.ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Errorf("another origin: %d", w.Code)
+	}
+}
+
+// `admin reset-login` wakes the server with an empty reset attempt through the control socket
+// (plan 0055): loopback in both Host and peer, so it passes while the IP sign-in is refused.
+func TestTheResetCommandsOwnRequestPassesThePanelGuard(t *testing.T) {
+	p := newPanelRig(t)
+	p.guard.set("panel.example.com", true)
+	if w := p.do("POST", "127.0.0.1", "/api/v1/reset/begin", "127.0.0.1", true, nil); w.Code != http.StatusNoContent {
+		t.Fatal(w.Code, w.Body)
+	}
+	if w := p.do("POST", "127.0.0.1", "/api/v1/reset/begin", "198.51.100.7", true, nil); !refusedBody(w) {
+		t.Fatal("a remote client with a loopback Host:", w.Code)
 	}
 }
