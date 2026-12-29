@@ -49,6 +49,7 @@ SystemCallErrorNumber=1
 UMask=0077
 MemoryHigh=268435456
 MemoryMax=402653184
+OOMPolicy=continue
 OOMScoreAdjust=-500
 AmbientCapabilities=cap_net_bind_service
 CapabilityBoundingSet=cap_net_bind_service
