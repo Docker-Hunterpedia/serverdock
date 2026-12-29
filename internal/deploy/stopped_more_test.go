@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"strings"
@@ -214,5 +215,26 @@ func TestATokenSaysStartOnAPromote(t *testing.T) {
 	wantRefused(t, err, stoppedNeedsStart)
 	if _, err := c.promote(token, m{"start": true}); err != nil {
 		t.Errorf("with start: %v", err)
+	}
+}
+
+// Rev should 2: a blue-green deploy that fails on a stopped service says that it is stopped.
+func TestAFailedDeployOfAStoppedServiceSaysSo(t *testing.T) {
+	g, _ := powerRig(t)
+	g.liveVia()
+	markStopped(t, g.st, g.svc)
+	mustExec(t, g.st, `UPDATE services SET stop_job_id = 0 WHERE id = ?`, g.svc)
+	g.ops.startErrFn = func(string) error { return errors.New("no") }
+	out, err := g.invoke(adminTok, "services.redeploy", m{"service": "p/web", "start": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.wait(out.(DeployOut).Job)
+	var reason string
+	if err := g.st.R.QueryRow(`SELECT reason FROM deploys WHERE service_id = ? ORDER BY number DESC`, g.svc).Scan(&reason); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(reason, deployFailedStopped) {
+		t.Error(reason)
 	}
 }

@@ -513,7 +513,9 @@ export function hasStarted(d: DeployGet): boolean {
 }
 
 /** "Your app: …" in words, by what the deploy did to it. The server's app_safe decides for every ended deploy that did not succeed. */
-export function appSafetyText(d: DeployGet['deploy'], previous?: number, started = true): AppSafety {
+export function appSafetyText(d: DeployGet['deploy'], previous?: number, started = true, stopped = false): AppSafety {
+	// Plan 0052: nothing serves while the service is stopped, so nothing is said to.
+	if (stopped && (d.status === 'queued' || d.status === 'running')) return plain('…', 'the service is stopped. It runs again when this deploy succeeds.');
 	if (d.status === 'queued') return plain('○', 'nothing has changed yet. The current version keeps serving while this deploy waits.');
 	if (d.status === 'running') {
 		return d.strategy === 'stop_first'

@@ -2335,6 +2335,16 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 				msg = note + "; " + msg
 			}
 		}
+		// Plan 0052 D3: a failed deploy of a stopped service says that it is still stopped.
+		if status == StatusFailed && !strings.Contains(msg, deployFailedStopped) {
+			var stopped bool
+			if err := tx.QueryRowContext(ctx, `SELECT stopped_at IS NOT NULL FROM services WHERE id = ?`, rn.svc.id).Scan(&stopped); err != nil {
+				return err
+			}
+			if stopped {
+				msg += "; " + deployFailedStopped
+			}
+		}
 		res, err := tx.ExecContext(ctx, `UPDATE deploys SET status = ?, reason_code = ?, reason = ?, app_safe = ?, superseded_by = COALESCE(?, superseded_by),
 			finished_at = ? WHERE id = ? AND status IN ('queued', 'running')`, status, f.code, agent.CleanText(msg, agent.MaxReasonText), safe, by, rn.now(), rn.deploy)
 		if err != nil {
