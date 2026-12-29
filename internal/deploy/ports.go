@@ -91,6 +91,7 @@ type portsState struct {
 	unsure  []agentops.PortForward // what sends without an answer named since
 	unknown bool                   // send again: the agent may not hold sent
 	resend  bool                   // a target was refused, or what may connect changed
+	told    bool                   // PortsSent was called once
 	retry   bool                   // the next send binds the failed ports again
 
 	bound, first time.Duration // tests shorten them
@@ -241,7 +242,18 @@ func (r *Routes) sendForwards(ctx context.Context) error {
 		}
 	}
 	r.lookAtDatabases(want, needs)
+	// Also when there was nothing to send: the first time says that the ports are as saved.
+	if !r.ports.told {
+		r.portsSent()
+	}
 	return nil
+}
+
+func (r *Routes) portsSent() {
+	r.ports.told = true
+	if r.PortsSent != nil {
+		r.PortsSent()
+	}
 }
 
 func sameForward(a, b agentops.PortForward) bool {
@@ -293,6 +305,7 @@ func (r *Routes) applyForwards(ctx context.Context, list []agentops.PortForward,
 		return fmt.Errorf("applying the public ports: %w", err)
 	}
 	r.ports.sent, r.ports.unsure, r.ports.unknown, r.ports.resend, r.ports.wait = list, nil, false, false, 0
+	r.portsSent()
 	if r.ports.timer != nil {
 		r.ports.timer.Stop()
 		r.ports.timer = nil

@@ -317,6 +317,7 @@ const (
 	AlertKeyAdded      = "An SSH key was added to the server"
 	AlertTerminalOn    = "The terminal on the server was turned on"
 	AlertFolder        = "A backup folder was allowed on the server"
+	AlertFirewall      = "The server's firewall was changed"
 	alertIfNotExpected = " If you did not expect this, undo it on the server's page and change your password and two-factor."
 )
 
@@ -333,6 +334,8 @@ func (d *Deps) alert(job int64, p Payload, state string) {
 		title, detail = AlertKeyAdded, "Account "+v["account"]+", key "+v["fingerprint"]+"."
 	case p.Job == JobTerminalSet && v["state"] == On:
 		title, detail = AlertTerminalOn, "For the account "+v["account"]+"."
+	case p.Job == JobFirewallSet:
+		title, detail = AlertFirewall, "The firewall was turned "+v["state"]+" from the dashboard."
 	case p.Job == JobFolderAdd:
 		title, detail = AlertFolder, "Folder "+v["path"]+"."
 	default:

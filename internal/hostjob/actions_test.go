@@ -48,6 +48,11 @@ var inputs = map[string]struct {
 	ActionCheck:            {`{}`, false, false},
 	ActionRepair:           {`{}`, true, true},
 	ActionRepairPackages:   {`{}`, true, true},
+	ActionFirewall:         {`{}`, false, false},
+	ActionFirewallSet:      {`{"on":false,"ssh":"everybody","addresses":[],"keep":[]}`, true, true},
+	ActionFirewallKeep:     {`{"id":"` + testID + `"}`, false, false},
+	ActionFirewallBack:     {`{"id":"` + testID + `"}`, false, false},
+	ActionFirewallEvent:    {`{"event":"went_back"}`, false, false},
 	ActionRecorded:         {`{"job":"unit.restart","values":{"unit":"serverdock.service"},"state":"succeeded","request_id":"` + testID + `"}`, false, false},
 }
 
@@ -81,7 +86,7 @@ func TestActionsPolicy(t *testing.T) {
 				t.Errorf("%s ran %s: %v", who, name, err)
 			}
 		}
-		if name == ActionRecorded {
+		if name == ActionRecorded || name == ActionFirewallEvent {
 			continue
 		}
 		var de *actions.DeniedError

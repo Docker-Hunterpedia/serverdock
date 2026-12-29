@@ -443,6 +443,7 @@ func Register(r *actions.Registry, d *Deps) {
 		func(ctx context.Context, c actions.Call, _ actions.None) (EnqueueOut, error) { return d.enable(ctx, c) })
 	registerAccess(r, d)
 	registerCheck(r, d)
+	registerFirewall(r, d)
 
 	actions.Register(r, actions.Def[RecordedIn, RecordedOut]{
 		Name: ActionRecorded, Summary: "Record the outcome of a job on the server (only ServerDock itself can run this, as the system).",

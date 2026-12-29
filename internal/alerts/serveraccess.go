@@ -21,3 +21,19 @@ func (e *Engine) ServerAccess(job int64, title, detail string) {
 		e.raise(ctx, Alert{Key: key, Kind: KindServerAccess, Title: title, Detail: detail})
 	})
 }
+
+// Firewall raises the one alert of a firewall that should be on and is not (plan 0050), and
+// resolves it when title is "".
+func (e *Engine) Firewall(title, detail string) {
+	if e == nil {
+		return
+	}
+	key := KindServerAccess + ":firewall"
+	if title == "" {
+		e.Resolve(key)
+		return
+	}
+	e.enqueue(func(ctx context.Context) {
+		e.raise(ctx, Alert{Key: key, Kind: KindServerAccess, Title: title, Detail: detail})
+	})
+}
