@@ -49,3 +49,16 @@ func TestAGuestKeepsItsTunnel(t *testing.T) {
 		t.Fatalf("%s", b)
 	}
 }
+
+// A guest that was not given --listen opens no port 80 at all.
+func TestNoHTTPOpensNoRedirectPort(t *testing.T) {
+	c := serverCfg(TLSPart{})
+	c.Guest, c.NoHTTP = true, true
+	b, err := BuildConfig(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"`+c.Listen+`"`) || !strings.Contains(string(b), `"`+c.Panel.Listen+`"`) {
+		t.Errorf("listeners of %s", b)
+	}
+}

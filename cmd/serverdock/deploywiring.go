@@ -155,9 +155,9 @@ var _ deploy.PastLogs = localLogs{}
 // on, for the exposure check: the one it is bound to, or, when it listens on every
 // interface (the default), every address of this host including loopback (an SSH
 // tunnel reaches the panel there). It runs only when the exposure cache refreshes.
-func panelAddrs(httpsListen string) func() []netip.Addr {
+func panelAddrs(httpsListen func() string) func() []netip.Addr {
 	return func() []netip.Addr {
-		if host, _, err := net.SplitHostPort(httpsListen); err == nil && host != "" {
+		if host, _, err := net.SplitHostPort(httpsListen()); err == nil && host != "" {
 			if a, err := netip.ParseAddr(host); err == nil && !a.IsUnspecified() {
 				return []netip.Addr{a.Unmap()}
 			}

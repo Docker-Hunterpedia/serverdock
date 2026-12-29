@@ -520,14 +520,14 @@ func TestServerRegistryHasTheServiceActions(t *testing.T) {
 }
 
 func TestPanelAddrsReturnsTheBoundAddressOrEveryInterface(t *testing.T) {
-	if got := panelAddrs("203.0.113.5:443")(); len(got) != 1 || got[0].String() != "203.0.113.5" {
+	if got := panelAddrs(func() string { return "203.0.113.5:443" })(); len(got) != 1 || got[0].String() != "203.0.113.5" {
 		t.Errorf("%v", got)
 	}
-	if got := panelAddrs(":443")(); len(got) == 0 {
+	if got := panelAddrs(func() string { return ":443" })(); len(got) == 0 {
 		t.Error("no interface addresses for a panel on every interface")
 	}
 	lo := false
-	for _, a := range panelAddrs("0.0.0.0:443")() {
+	for _, a := range panelAddrs(func() string { return "0.0.0.0:443" })() {
 		lo = lo || a.IsLoopback()
 	}
 	if !lo {

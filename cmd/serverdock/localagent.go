@@ -17,6 +17,7 @@ type localAgentOptions struct {
 	Listen   string // public listen address served by Caddy
 	Upstream string // control plane: host:port, or proxy.UnixUpstream(socket)
 	Proxy    bool   // start the embedded Caddy
+	NoHTTP   bool   // Listen is not opened (a guest); only for the log line
 	// ProxyLogLevel is passed to the proxy (empty: WARN); see proxy.Config.LogLevel.
 	ProxyLogLevel string
 	// Panel, if set, makes the proxy serve the HTTPS panel and redirect Listen to it.
@@ -40,7 +41,11 @@ func runLocalAgent(ctx context.Context, opts localAgentOptions, log *slog.Logger
 		if err := ap.Start(); err != nil {
 			return fmt.Errorf("local agent: start proxy: %w", err)
 		}
-		log.Info("proxy listening", "listen", opts.Listen, "upstream", opts.Upstream)
+		listen := opts.Listen
+		if opts.NoHTTP {
+			listen = ""
+		}
+		log.Info("proxy listening", "listen", listen, "upstream", opts.Upstream)
 		defer func() {
 			if err := ap.Stop(); err != nil {
 				log.Error("proxy stop", "err", err)

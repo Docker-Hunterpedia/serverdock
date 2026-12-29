@@ -99,8 +99,12 @@ type serverConfig struct {
 	HTTPSListen string
 	PanelHosts  []string
 	// Guest is DATA/front = "guest" (plan 0056): another panel holds ports 80 and 443.
-	// It is read by readFront at start, never set by a flag.
-	Guest bool
+	// NoRedirect then leaves port 80 closed. Both are set by applyFront at start, never by a
+	// flag. listenSet and httpsListenSet say that the flag was given, so it wins. live holds
+	// the current listen addresses once something has changed them (see listeners).
+	Guest, NoRedirect         bool
+	listenSet, httpsListenSet bool
+	live                      *atomic.Pointer[listenAddrs]
 	// ControlSocket is the control plane's unix socket (mode 0600 inside a 0700
 	// directory). Empty means DATA/run/cp.sock. There is no TCP listener.
 	ControlSocket string
@@ -192,7 +196,8 @@ func (c serverConfig) policyOptions() policy.Options {
 // proxy_apply check and the service actions.
 func (c serverConfig) reservedPorts() []int {
 	var out []int
-	for _, addr := range []string{c.AgentListen, c.Listen, c.HTTPSListen} {
+	l := c.listeners()
+	for _, addr := range []string{l.Agent, l.HTTP, l.HTTPS} {
 		if addr == "" {
 			continue
 		}
@@ -262,6 +267,11 @@ func parseServerFlags(args []string, stderr io.Writer) (serverConfig, error) {
 	if c.AppIPv6, ipErr = agentcmd.ParseAppIPv6(*appIPv6); ipErr != nil {
 		return c, ipErr
 	}
+	// An empty value is not a choice: withDefaults fills it with the ordinary address.
+	fs.Visit(func(f *flag.Flag) {
+		c.listenSet = c.listenSet || f.Name == "listen" && f.Value.String() != ""
+		c.httpsListenSet = c.httpsListenSet || f.Name == "https-listen" && f.Value.String() != ""
+	})
 	c.BindRoots = bindRoots
 	for _, r := range backupRoots {
 		if r == "" || r[0] != '/' {
@@ -474,7 +484,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	if err := cfg.withDefaults(); err != nil {
 		return refuse(err)
 	}
-	cfg.readFront(log)
+	cfg.applyFront(log)
 	if err := cfg.validate(); err != nil {
 		return refuse(err)
 	}
@@ -627,7 +637,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		if panel != nil {
 			fp = panel.Fingerprint
 		}
-		_, port, _ := net.SplitHostPort(cfg.HTTPSListen)
+		_, port, _ := net.SplitHostPort(cfg.httpsAddr())
 		log.Info(auth.StartupNotice(*setup, fp, port))
 	}
 	auditLog, err := audit.New(st, log)
@@ -1117,7 +1127,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	previewKit := &deploy.PreviewKit{}
 	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Audit: auditLog, ResyncApp: resyncApp, PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: cfg.appReservedPorts(), Box: box,
-		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
+		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.httpsAddr), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
 	// "serverdock up" (plan 0044): the archives wait in DATA/uploads for their builds.
 	ups := uploads.New(uploads.Config{Dir: filepath.Join(cfg.Data, "uploads"), Free: uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot), InUse: deploy.UploadsInUse(st), Log: log})
@@ -1504,8 +1514,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		proxy.SetSiteRoot(filepath.Join(cfg.Data, "sites")) // plan 0043
 		applier = proxy.NewApplier(proxy.Config{
 			DataDir: cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Panel: panelProxy(panel, cfg),
-			Guest: cfg.Guest,
-			TLS:   bootTLS, KeepIP: bootKeepIP,
+			Guest: cfg.Guest, NoHTTP: cfg.NoRedirect,
+			TLS: bootTLS, KeepIP: bootKeepIP,
 			// Read by the secret-sentinel test only (not a flag, not in --help).
 			LogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
 		})
@@ -1586,7 +1596,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 
 	// In-process local agent; it owns the embedded Caddy when --proxy is set.
 	if cfg.Proxy {
-		addrs.Listen, addrs.HTTPS = cfg.Listen, cfg.HTTPSListen
+		l := cfg.listeners()
+		addrs.Listen, addrs.HTTPS = l.HTTP, l.HTTPS
 	}
 	addrs.hub, addrs.servers, addrs.reg, addrs.routes, addrs.booter, addrs.rec = h, serverReg, reg, routes, booter, rec
 	addrs.sched, addrs.jobStore, addrs.db, addrs.terminals = sched, jobStore, st, terminals
@@ -1736,7 +1747,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			Panel: panelProxy(panel, cfg), Applier: applier,
 			// Read by the secret-sentinel test only (not a flag, not in --help).
 			ProxyLogLevel: os.Getenv("SERVERDOCK_TEST_PROXY_LOG_LEVEL"),
-			DataDir:       cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Proxy: cfg.Proxy,
+			DataDir:       cfg.Data, Listen: cfg.Listen, Upstream: proxy.UnixUpstream(cfg.ControlSocket), Proxy: cfg.Proxy, NoHTTP: cfg.NoRedirect,
 		}, log, func() {
 			// Start worked (this callback only runs then): tell the domain part whether the
 			// base part is what the proxy serves, or Start fell back to the panel alone.

@@ -47,7 +47,8 @@ func channelsEnabled(ctx context.Context, st *store.Store) bool {
 // HTTPS listeners, the agent listener, and every service's public port.
 func expectedPorts(ctx context.Context, cfg *serverConfig, st *store.Store) []int {
 	var out []int
-	for _, addr := range []string{cfg.Listen, cfg.HTTPSListen, cfg.AgentListen} {
+	l := cfg.listeners()
+	for _, addr := range []string{l.HTTP, l.HTTPS, l.Agent} {
 		if addr == "" {
 			continue
 		}

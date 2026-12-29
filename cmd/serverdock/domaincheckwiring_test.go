@@ -86,7 +86,7 @@ func TestServedLeafReturnsThePresentedCertificate(t *testing.T) {
 	defer srv.Close()
 	_, port, _ := net.SplitHostPort(srv.Listener.Addr().String())
 	for _, listen := range []string{":" + port, "0.0.0.0:" + port, "127.0.0.1:" + port} {
-		leaf, err := servedLeaf(listen)(context.Background(), "app.example.com")
+		leaf, err := servedLeaf(func() string { return listen })(context.Background(), "app.example.com")
 		if err != nil || leaf == nil || leaf.Subject.String() == "" {
 			t.Fatalf("%s: %v", listen, err)
 		}
@@ -94,7 +94,7 @@ func TestServedLeafReturnsThePresentedCertificate(t *testing.T) {
 			t.Errorf("%s: another certificate", listen)
 		}
 	}
-	if _, err := servedLeaf("not an address")(context.Background(), "a.example.com"); err == nil {
+	if _, err := servedLeaf(func() string { return "not an address" })(context.Background(), "a.example.com"); err == nil {
 		t.Error("a bad listen address")
 	}
 }

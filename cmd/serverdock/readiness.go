@@ -103,12 +103,11 @@ func loopbackDial(listen string) (string, error) {
 // connections are closed after the check, so nothing stays open after READY.
 func healthChecker(cfg serverConfig, panel *pki.Panel) (check func(context.Context) error, closeIdle func(), err error) {
 	var tr *http.Transport
-	var url string
+	var url func() (string, error)
 	var xff bool
 	if cfg.Proxy && panel != nil {
-		dial, err := loopbackDial(cfg.HTTPSListen)
-		if err != nil {
-			return nil, nil, fmt.Errorf("--https-listen %q: %w", cfg.HTTPSListen, err)
+		if _, err := loopbackDial(cfg.httpsAddr()); err != nil {
+			return nil, nil, fmt.Errorf("--https-listen %q: %w", cfg.httpsAddr(), err)
 		}
 		pemBytes, err := os.ReadFile(panel.CertFile)
 		if err != nil {
@@ -123,7 +122,10 @@ func healthChecker(cfg serverConfig, panel *pki.Panel) (check func(context.Conte
 			// localhost is one of the leaf's names; the request itself says Host 127.0.0.1.
 			TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: "localhost", MinVersion: tls.VersionTLS13},
 		}
-		url = "https://" + dial + "/healthz"
+		url = func() (string, error) {
+			dial, err := loopbackDial(cfg.httpsAddr())
+			return "https://" + dial + "/healthz", err
+		}
 	} else {
 		sock := cfg.ControlSocket
 		tr = &http.Transport{
@@ -133,7 +135,7 @@ func healthChecker(cfg serverConfig, panel *pki.Panel) (check func(context.Conte
 				return d.DialContext(ctx, "unix", sock)
 			},
 		}
-		url = "http://127.0.0.1/healthz"
+		url = func() (string, error) { return "http://127.0.0.1/healthz", nil }
 		xff = true
 	}
 	client := &http.Client{
@@ -142,7 +144,11 @@ func healthChecker(cfg serverConfig, panel *pki.Panel) (check func(context.Conte
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	check = func(ctx context.Context) error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		u, err := url()
+		if err != nil {
+			return err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
 			return err
 		}

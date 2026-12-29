@@ -78,6 +78,8 @@ type Config struct {
 	// whatever TLS says, no certificate is asked for and no domain is served on the panel's
 	// port. A domain that comes through a tunnel needs neither and stays served.
 	Guest bool
+	// NoHTTP leaves Listen closed: no redirect and no certificate check.
+	NoHTTP bool
 }
 
 // Edge is the edge-mode part of a Config.
@@ -366,10 +368,6 @@ func BuildConfig(c Config) ([]byte, error) {
 			httpH["hosts"] = c.Panel.Hosts
 		}
 		httpApp["servers"] = m{
-			"main": limits(m{
-				"listen": []string{c.Listen},
-				"routes": []m{{"handle": []m{httpH}}},
-			}),
 			"panel": limits(m{
 				"listen": []string{c.Panel.Listen},
 				"routes": c.panelRoutes(),
@@ -380,6 +378,12 @@ func BuildConfig(c Config) ([]byte, error) {
 			}),
 		}
 		servers := httpApp["servers"].(m)
+		if !c.NoHTTP {
+			servers["main"] = limits(m{
+				"listen": []string{c.Listen},
+				"routes": []m{{"handle": []m{httpH}}},
+			})
+		}
 		apps := append([]AppRoute(nil), c.Apps...)
 		sort.Slice(apps, func(i, j int) bool { return apps[i].Port < apps[j].Port })
 		if len(apps) > 0 {

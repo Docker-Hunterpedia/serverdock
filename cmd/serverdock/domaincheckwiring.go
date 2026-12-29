@@ -92,9 +92,9 @@ func checkEnv(st *store.Store, docker networkLister) func(ctx context.Context) (
 // to this process's own HTTPS listener with the name as SNI and returns the leaf. Nothing
 // is sent after the handshake, and the certificate is not verified: the point is to see
 // which certificate is presented, not to trust it.
-func servedLeaf(httpsListen string) func(ctx context.Context, name string) (*x509.Certificate, error) {
+func servedLeaf(httpsListen func() string) func(ctx context.Context, name string) (*x509.Certificate, error) {
 	return func(ctx context.Context, name string) (*x509.Certificate, error) {
-		host, port, err := net.SplitHostPort(httpsListen)
+		host, port, err := net.SplitHostPort(httpsListen())
 		if err != nil {
 			return nil, err
 		}
@@ -127,7 +127,7 @@ func domainChecker(cfg serverConfig, st *store.Store, docker networkLister) *dom
 		Resolver:    domaincheck.SystemResolver{},
 		Env:         checkEnv(st, docker),
 		ProbeAnswer: proxy.ProbeAnswer,
-		Served:      servedLeaf(cfg.HTTPSListen),
+		Served:      servedLeaf(cfg.httpsAddr),
 	}
 	if cfg.ACME.Directory == "" && cfg.ACME.Issuer == "" {
 		c.CAIssuer = "letsencrypt.org"
