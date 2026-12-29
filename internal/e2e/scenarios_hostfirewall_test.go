@@ -47,6 +47,20 @@ while True:
     time.sleep(0.2)
 `
 
+// fwPing asks the server for an echo, over IPv4 or IPv6; the images have no ping.
+const fwPing = `import socket, sys
+a = sys.argv[1]
+six = ":" in a
+s = socket.socket(socket.AF_INET6 if six else socket.AF_INET, socket.SOCK_RAW, socket.getprotobyname("ipv6-icmp" if six else "icmp"))
+s.settimeout(3)
+head = bytes([128 if six else 8, 0, 0 if six else 0xf7, 0 if six else 0xfd, 0, 1, 0, 1])
+s.sendto(head, (a, 0))
+while True:
+    b = s.recv(200)
+    if b[0 if six else (b[0] & 15) * 4] == (129 if six else 0):
+        break
+`
+
 func TestE2EHostFirewall(t *testing.T) {
 	h := newHost(t)
 	h.fresh(relset.New)
@@ -137,6 +151,7 @@ systemctl daemon-reload
 if systemctl is-enabled ssh.socket >/dev/null 2>&1; then systemctl restart ssh.socket; else systemctl restart ssh; fi
 printf %s `+shq(fwEcho)+` > /usr/local/lib/fw-echo.py
 printf %s `+shq(fwHold)+` > /usr/local/lib/fw-hold.py
+printf %s `+shq(fwPing)+` > /usr/local/lib/fw-ping.py
 systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 `), "the outside")
 		h.waitFor("the listeners", time.Minute, time.Second, func() bool { return open("10.99.0.1", 22) && open("10.99.0.1", 6379) })
@@ -162,7 +177,7 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 		h.expectText(table(), "the rules", "policy accept", "drop", "2222")
 		reach("while it waits", guarded)
 		for _, address := range addresses {
-			h.must(h.rootSh("ip netns exec out ping -c1 -W3 "+address), "ping")
+			h.expectCode(h.rootSh("ip netns exec out python3 /usr/local/lib/fw-ping.py "+address), 0, "ping "+address)
 		}
 		h.must(h.rootSh("timeout 3 bash -c 'exec 3<>/dev/tcp/127.0.0.1/6379'"), "the server itself")
 		h.must(h.rootSh("touch /tmp/fw-say"), "speak")
@@ -316,7 +331,8 @@ systemd-run --unit fw-echo python3 /usr/local/lib/fw-echo.py
 		if table().Code == 0 || h.exists(fwDir) || h.exists(unitDir+"serverdock-firewall.service") {
 			h.t.Error("something of the firewall is left")
 		}
-		reach("after uninstall", all)
+		// ServerDock and its proxy are gone, so only the others still listen.
+		reach("after uninstall", map[int]bool{22: true, 2222: true, 6379: true})
 		if got := h.rootSh("nft list table inet other").Out; got != other {
 			h.t.Errorf("another table changed:\n%s", got)
 		}
