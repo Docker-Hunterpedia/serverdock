@@ -291,6 +291,15 @@ S3 is the risky one: `security` and `systems` see it before it is merged, with t
 
 **Only a person can test:** a real cloud server with its provider's console; a real sign-in within 3 minutes with a passphrase or hardware key; whether the Keep text is understood.
 
+## As built: choices and differences
+
+- **Way back:** plan 0050's approach is copied (its own timer and boot units, a quick job under its own lock, `HostChangeArmed` over both pending files). Nothing of its packages is used.
+- **No settings file:** the drop-in is the only saved setting. After a change goes back, a drop-in with only its two comment lines stays.
+- **The overdue rule** (a change past its time with no timer) runs for SSH, from the next job or page view.
+- **Keys card:** the page lists accounts and keys and links to the server's settings, where keys are added and removed.
+- **Failure lines** are written by `sshd-session` on Debian 13 and Ubuntu 26.04 (checked in containers); all three program names are read.
+- **`sshd.service`** on Debian and Ubuntu is a link to the packaged `ssh.service`: a link into the packaged unit folders is an alias and does not make the answer unknown.
+
 ## Guide
 
 `docs/guides/ssh-protection.md`: make a key, add it, turn passwords off, test in a new window, the way out through the console, what the failed count means and that the alert can be a day late.
