@@ -1,6 +1,6 @@
 # Plan 0053 — Networks: visible, one's own, and shared (Phase 3A: A11)
 
-**Status:** revision 3; approved with changes by `systems` and `security`, all required changes in. Nothing built. **Author:** AI · **Date:** 2026-12-29
+**Status:** revision 3; approved with changes by `systems` and `security`, all required changes in. S1 measured; see "S1 results". **Author:** AI · **Date:** 2026-12-29
 **Parent:** [plan 0048](0048-phase-3.md), A11. **Decision:** [ADR 0056](../decisions/0056-networks-of-ones-own.md) (amended by S10). **Proof:** [research 10](../research/10-phase-3a-proof.md) and D4. **Page:** [plan 0051](0051-project-page-and-shared-variables.md). **Screens:** `preview/project/networks`, `preview/project/docker-networks`, and the network items of the canvas, card menu and service page.
 
 ## Goal
@@ -198,6 +198,24 @@ New inputs: network names (`^[a-z][a-z0-9-]{0,29}$`), service and network ids. N
 - A change that is still pending leaves the old reach.
 - Apps made before `NET_RAW` was dropped need a deploy before they can be shared.
 - Going back to an older version opens separated apps.
+
+## S1 results (measured 2026-12-29, before any code)
+
+Docker 25.0.5, 26.0.0, 26.0.1, 28.5.2 and 29.10.2 (iptables) and 29.10.2 (nftables), each in a throwaway `docker:*-dind` system, with a resolver on the host's loopback. All six gave the same answers. Nothing contradicts the design.
+
+| Question | Result |
+|---|---|
+| Internal-only container, loopback resolver on the host, an outside name | not found (25.0.5 and later) |
+| Outgoing connection that is open during "internet off" | stops carrying data; a connection inside a kept network keeps working |
+| Internet off before the first start; live swap; swap back; restart | as in D4; the host reaches the off address, two containers on the off bridge do not reach each other |
+| `db.shop.internal` as alias, musl and glibc | resolves on both |
+| `db` after leaving the network that had it | the question goes to the host's resolver (the reason for D2) |
+| A helper with `NetworkMode: container:<id>` | resolves and connects as the source; refused while the source is stopped |
+| Connect to a network the container is on, disconnect from one it is not on | an error on both: the agent inspects first, so the op is idempotent |
+| Connect or disconnect on a stopped or never-started container | works; inspect shows no address, only the configured one |
+| Stopped container whose network was removed | start fails; after the network is made again **with the same name it starts**, so the repair needs no deploy |
+| A host route over a network's range | Docker makes the network anyway; a more specific route cuts the host off from its members, not the members from each other. ServerDock's own overlap check is the only guard, also for the off bridge |
+| IPv6 link-local | **not measurable here: this kernel has no IPv6.** The earlier measurement in D5 stands, and the agent's check stays |
 
 ## Steps
 
