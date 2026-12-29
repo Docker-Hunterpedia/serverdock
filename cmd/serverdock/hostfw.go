@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/connproof"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostfw"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
-	"github.com/Docker-Hunterpedia/serverdock/internal/connproof"
 )
 
 // The server's firewall as root changes it (plan 0050): the job, the quick changes and the

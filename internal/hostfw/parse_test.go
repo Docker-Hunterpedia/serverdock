@@ -40,7 +40,9 @@ func TestRules(t *testing.T) {
 	s.Found = Found{SSH: []int{2222, 22}, Own: []string{"tcp/80", "tcp/443"}, Proxy: []string{"tcp/5000"}, WireGuard: []int{51820}}
 	s.Keep = []string{"tcp/25", "udp/53"}
 	got := string(Rules(s))
-	var v struct{ Nftables []map[string]map[string]map[string]any }
+	var v struct {
+		Nftables []map[string]map[string]map[string]any
+	}
 	if err := json.Unmarshal([]byte(got), &v); err != nil {
 		t.Fatal(err)
 	}
