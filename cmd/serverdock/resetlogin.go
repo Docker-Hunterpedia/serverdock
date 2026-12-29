@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
@@ -30,6 +31,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
 
 // `serverdock admin reset-login <name>` (plan 0055): a new password and authenticator for one
@@ -178,6 +180,72 @@ func peopleNames(ctx context.Context, db *sql.DB) string {
 	return peopleList(out)
 }
 
+// resetAccess is one look at the data: the open store, which holds the data lock, or a
+// read-only handle beside a running server.
+type resetAccess struct {
+	stor  *store.Store // nil: a server holds the lock
+	db    *sql.DB
+	close func() // safe to call twice
+}
+
+// startingOrOld is said when the lock is held and the database is not yet one to read.
+const startingOrOld = "ServerDock is starting, or older than this program. Wait a minute and try again; if it stays, restart it (systemctl restart serverdock)"
+
+func openForReset(ctx context.Context, data string, log *slog.Logger) (resetAccess, error) {
+	a := resetAccess{close: func() {}}
+	// An ADR 0018 update trial that is not over: its rollback puts back the database from
+	// before the reset, and the old login with it. Read before the store is opened (which may
+	// migrate) and again under its lock.
+	if msg := unfinishedUpdate(data); msg != "" {
+		return a, errors.New(msg)
+	}
+	// store.Open first: after a kill the database has a log that only a writer may merge, and
+	// reading it would fail. Only a held lock means that a server runs.
+	stor, err := store.Open(ctx, data)
+	if errors.Is(err, store.ErrLocked) {
+		ro, err := store.OpenReadOnly(data, store.ReadOnlyOptions{})
+		if err != nil {
+			return a, fmt.Errorf("%s: %w", startingOrOld, err)
+		}
+		var has bool
+		if err := ro.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'login_resets')`).Scan(&has); err != nil || !has {
+			_ = ro.Close()
+			return a, errors.Join(errors.New(startingOrOld), err)
+		}
+		a.db, a.close = ro.DB, sync.OnceFunc(func() { _ = ro.Close() })
+		return a, nil
+	}
+	if err != nil {
+		return a, err
+	}
+	closeStore := sync.OnceFunc(func() { _ = stor.Close() })
+	if msg := unfinishedUpdate(data); msg != "" {
+		closeStore()
+		return a, errors.New(msg)
+	}
+	if rec, err := recoverKeyFiles(ctx, stor, data, true, log); err != nil {
+		closeStore()
+		return a, err
+	} else if rec.Row == 5 {
+		closeStore()
+		return a, errors.New(rec.Note)
+	}
+	a.stor, a.db, a.close = stor, stor.R, closeStore
+	return a, nil
+}
+
+// unfinishedUpdate says why a reset must wait for an update, or "".
+func unfinishedUpdate(data string) string {
+	s, err := update.Read(data)
+	if err != nil {
+		return "update.json cannot be read: " + err.Error()
+	}
+	if s != nil && !s.Terminal() {
+		return fmt.Sprintf("an update to %s is in its trial (phase %s); a rollback would undo the reset. Start ServerDock, wait until the update is done or rolled back, and run this again", s.To, s.Phase)
+	}
+	return ""
+}
+
 func adminResetLogin(args []string, env resetLoginEnv, stdout, stderr io.Writer) int {
 	say := func(format string, a ...any) { _, _ = fmt.Fprintf(stdout, format+"\n", a...) }
 	fail := func(format string, a ...any) int {
@@ -227,37 +295,12 @@ func adminResetLogin(args []string, env resetLoginEnv, stdout, stderr io.Writer)
 	ctx := context.Background()
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	// store.Open first: after a kill the database has a log that only a writer may merge, and
-	// reading it would fail. Only a held lock means that a server runs.
-	stor, err := store.Open(ctx, *data)
-	running := errors.Is(err, store.ErrLocked)
-	if err != nil && !running {
+	acc, err := openForReset(ctx, *data, log)
+	if err != nil {
 		return fail("%v", err)
 	}
-	var db *sql.DB
-	if running {
-		ro, err := store.OpenReadOnly(*data, store.ReadOnlyOptions{})
-		if err != nil {
-			return fail("%v", err)
-		}
-		defer func() { _ = ro.Close() }()
-		db = ro.DB
-		var has bool
-		if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE name = 'login_resets')`).Scan(&has); err != nil {
-			return fail("%v", err)
-		}
-		if !has {
-			return fail("the running ServerDock is older than this program; restart ServerDock first (systemctl restart serverdock)")
-		}
-	} else {
-		defer func() { _ = stor.Close() }()
-		if rec, err := recoverKeyFiles(ctx, stor, *data, true, log); err != nil {
-			return fail("%v", err)
-		} else if rec.Row == 5 {
-			return fail("%s", rec.Note)
-		}
-		db = stor.R
-	}
+	defer func() { acc.close() }()
+	db := acc.db
 	key, err := secretbox.CheckKey(ctx, *data, secretbox.SQLMeta{R: db})
 	if err != nil {
 		return fail("checking the master key: %v", err)
@@ -273,6 +316,9 @@ func adminResetLogin(args []string, env resetLoginEnv, stdout, stderr io.Writer)
 	if err != nil {
 		return fail("%v", err)
 	}
+	// Never hold the data lock while a person reads: a server that restarts would fail on it
+	// until systemd gives up.
+	acc.close()
 	tokens := "none"
 	if len(target.tokens) > 0 {
 		tokens = strings.Join(target.tokens, ", ")
@@ -293,6 +339,13 @@ func adminResetLogin(args []string, env resetLoginEnv, stdout, stderr io.Writer)
 		return fail("not confirmed; nothing was changed")
 	}
 
+	// Nothing stayed open while the person read: a server that started meanwhile has the lock
+	// now, and an update may have begun.
+	if acc, err = openForReset(ctx, *data, log); err != nil {
+		return fail("%v", err)
+	}
+	running := acc.stor == nil
+
 	code, hash, err := auth.NewResetCode()
 	if err != nil {
 		return fail("%v", err)
@@ -300,9 +353,11 @@ func adminResetLogin(args []string, env resetLoginEnv, stdout, stderr io.Writer)
 	in := auth.LoginResetArgs{Username: target.name, CodeHash: hash, RequestedAt: env.now().UnixNano()}
 	var state resetState
 	if running {
+		acc.close()
 		state, err = requestReset(ctx, *data, in, env.wait, log)
 	} else {
-		state, err = resetStopped(ctx, stor, in, env.now, log)
+		state, err = resetStopped(ctx, acc.stor, in, env.now, log)
+		acc.close()
 	}
 	if err != nil {
 		return fail("It failed; nothing was changed: %v", err)
@@ -311,7 +366,7 @@ func adminResetLogin(args []string, env resetLoginEnv, stdout, stderr io.Writer)
 	case resetDone:
 		say("\nDone. The old login of %s no longer works.", target.name)
 	case resetWaiting:
-		say("\nRequested, NOT DONE YET: the old login of %s still works. It is carried out when the code is used, or within 10 minutes.", target.name)
+		say("\nRequested, NOT DONE YET: the old login of %s still works. It is carried out when the code is used, within 10 minutes, or when ServerDock starts.", target.name)
 	case resetFailed:
 		return fail("It failed; nothing was changed. See the server's log")
 	case resetUnknown:
@@ -468,7 +523,7 @@ func loginResetDeps(a *auth.LoginApplier, eng *alerts.Engine) api.LoginResetDeps
 	record := func(ctx context.Context, tx *sql.Tx, user int64, name string) error {
 		return alerts.Record(ctx, tx, alerts.NewLogin(user, name, time.Now().UnixNano()), time.Now())
 	}
-	return api.LoginResetDeps{Apply: a.ApplyThrottled, Record: record, Done: func(int64, string) {
+	return api.LoginResetDeps{Apply: a.ApplyThrottled, Retry: a.Retry, Record: record, Done: func(int64, string) {
 		if err := eng.SendRecorded(context.Background(), alerts.KindLoginReset); err != nil {
 			a.Log.Warn("alerts: a recorded alert could not be sent", "err", err.Error())
 		}

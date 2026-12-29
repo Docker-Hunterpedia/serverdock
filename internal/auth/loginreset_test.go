@@ -346,3 +346,24 @@ func TestResetCodeEndsWithWhatTakesAccessAway(t *testing.T) {
 		})
 	}
 }
+
+// A reset made while the clock was wrong does not block the resets after it (plan 0055).
+func TestResetAfterTheClockWasAheadStillWorks(t *testing.T) {
+	a := newAEnv(t)
+	a.clk.Add(72 * time.Hour)
+	if res, err := a.s.ResetLogin(ctx, a.request("admin"), LoginResetHooks{}); err != nil || !res.Applied {
+		t.Fatal(res, err)
+	}
+	a.clk.Add(-72 * time.Hour)
+	code, hash, err := NewResetCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := a.s.ResetLogin(ctx, LoginResetArgs{Username: "admin", CodeHash: hash, RequestedAt: a.clk.Now().UnixNano()}, LoginResetHooks{})
+	if err != nil || !res.Applied {
+		t.Fatal("blocked by the row of the wrong clock:", res, err)
+	}
+	if _, _, err := a.s.ResetBegin(ctx, code); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -112,6 +113,26 @@ func (a *LoginApplier) ApplyThrottled(ctx context.Context) {
 	a.apply(ctx)
 }
 
+// Retry is for a code that was not found. When a waiting request carries this very code,
+// which proves that the caller holds it, it is applied again without the throttle: the
+// apply before may have failed for a moment. It reports whether the request still waits.
+func (a *LoginApplier) Retry(ctx context.Context, code string) (waiting bool) {
+	hash := hex.EncodeToString(hashSecret(strings.TrimSpace(code)))
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	holds := func() bool {
+		return slices.ContainsFunc(a.newest(), func(w waitingRequest) bool { return w.in.CodeHash == hash })
+	}
+	if !holds() {
+		return false
+	}
+	a.apply(ctx)
+	return holds()
+}
+
+// openLoginRequest is a variable so that a test can make the opening fail.
+var openLoginRequest = os.OpenFile
+
 type waitingRequest struct {
 	path string
 	in   LoginResetArgs
@@ -149,8 +170,15 @@ func (a *LoginApplier) remove(path string) {
 	}
 }
 
+// drop removes a request that will never be carried out, and says why. Never the hash.
+func (a *LoginApplier) drop(path, why string) {
+	a.Log.Warn("login reset: request removed", "reason", why)
+	a.remove(path)
+}
+
 // newest is the newest usable request of each person. Everything else under the names the
 // command makes is deleted: older ones, those out of their hour and what is not a request.
+// A file that cannot be read stays for the next look.
 func (a *LoginApplier) newest() []waitingRequest {
 	dir := filepath.Join(a.Data, LoginResetDir)
 	entries, err := os.ReadDir(dir)
@@ -170,11 +198,20 @@ func (a *LoginApplier) newest() []waitingRequest {
 			break
 		}
 		w := waitingRequest{path: filepath.Join(dir, e.Name())}
-		var ok bool
-		w.in, ok = readLoginRequest(w.path)
+		w.in, err = readLoginRequest(w.path)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case errors.Is(err, errNotARequest):
+			a.drop(w.path, "not a request of this user")
+			continue
+		case err != nil:
+			a.Log.Error("login reset: a request cannot be read; it is tried again", "err", err.Error())
+			continue
+		}
 		asked, now := time.Unix(0, w.in.RequestedAt), a.Now()
-		if !ok || !now.Before(asked.Add(ResetCodeTTL)) || asked.After(now.Add(resetSkew)) {
-			a.remove(w.path)
+		if !now.Before(asked.Add(ResetCodeTTL)) || asked.After(now.Add(resetSkew)) {
+			a.drop(w.path, "older than an hour, or dated in the future")
 			continue
 		}
 		i := slices.IndexFunc(out, func(o waitingRequest) bool { return strings.EqualFold(o.in.Username, w.in.Username) })
@@ -182,35 +219,49 @@ func (a *LoginApplier) newest() []waitingRequest {
 		case i < 0:
 			out = append(out, w)
 		case out[i].in.RequestedAt < w.in.RequestedAt:
-			a.remove(out[i].path)
+			a.drop(out[i].path, "a newer one of the same person")
 			out[i] = w
 		default:
-			a.remove(w.path)
+			a.drop(w.path, "a newer one of the same person")
 		}
 	}
 	return out
 }
 
+// errNotARequest marks a file that was looked at and is not a request.
+var errNotARequest = errors.New("auth: not a reset request")
+
 // readLoginRequest takes only a regular file of this user that nobody else can write, never
-// through a link, strictly decoded.
-func readLoginRequest(path string) (LoginResetArgs, bool) {
+// through a link, strictly decoded. An error other than errNotARequest says nothing about
+// the file.
+func readLoginRequest(path string) (LoginResetArgs, error) {
 	var in LoginResetArgs
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := openLoginRequest(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENXIO) {
+		return in, errNotARequest // a link or a socket
+	}
 	if err != nil {
-		return in, false
+		return in, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
-		return in, false
+	if err != nil {
+		return in, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {
+		return in, errNotARequest
 	}
 	if sys, ok := info.Sys().(*syscall.Stat_t); !ok || int(sys.Uid) != os.Geteuid() {
-		return in, false
+		return in, errNotARequest
 	}
-	d := json.NewDecoder(io.LimitReader(f, 1024))
+	b, err := io.ReadAll(io.LimitReader(f, 1024))
+	if err != nil {
+		return in, err
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if d.Decode(&in) != nil || d.More() || in.Validate() != nil {
-		return in, false
+		return in, errNotARequest
 	}
-	return in, true
+	return in, nil
 }

@@ -3,9 +3,12 @@ package api
 import (
 	"context"
 	"encoding/base32"
+	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
 )
@@ -166,5 +169,77 @@ func TestNewLoginWithAResetCode(t *testing.T) {
 	var leaked int
 	if err := f.st.R.QueryRow(`SELECT count(*) FROM audit_log WHERE args_json LIKE '%' || ? || '%' OR args_json LIKE '%' || ? || '%'`, code, hash).Scan(&leaked); err != nil || leaked != 0 {
 		t.Error("the code or its hash is in the audit log", leaked, err)
+	}
+}
+
+// A request that could not be applied is not a wrong code: the right code is tried again
+// without the one-second throttle, and while the request still waits the answer says so
+// and counts nothing against the address.
+func TestResetCodeWhoseRequestStillWaits(t *testing.T) {
+	f := newFlow(t)
+	f.setup()
+	var name string
+	if err := f.st.R.QueryRow(`SELECT username FROM users WHERE id = ?`, f.userID).Scan(&name); err != nil {
+		t.Fatal(err)
+	}
+	code, hash, err := auth.NewResetCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := t.TempDir()
+	fails := 1
+	ap := &auth.LoginApplier{Data: data, Auth: f.as, Now: f.clk.Now, Log: slog.New(slog.DiscardHandler)}
+	ap.Run = func(ctx context.Context, in auth.LoginResetArgs) error {
+		if fails > 0 {
+			fails--
+			return errors.New("the writer is busy")
+		}
+		_, err := f.as.ResetLogin(ctx, in, auth.LoginResetHooks{})
+		return err
+	}
+	f.reset.Apply, f.reset.Retry = ap.ApplyThrottled, ap.Retry
+	req, err := auth.WriteLoginRequest(data, auth.LoginResetArgs{Username: name, CodeHash: hash, RequestedAt: f.clk.Now().UnixNano()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := f.client("198.51.100.9")
+	begin := func(token string) resp {
+		return c.do("POST", "/api/v1/reset/begin", map[string]string{"token": token})
+	}
+	// The first apply fails inside the wrong code's request; the right code comes at once.
+	if r := begin(auth.ResetCodePrefix + "wrong"); r.Code != 401 {
+		t.Fatal(r.Code, r.Raw)
+	}
+	if r := begin(code); r.Code != 200 || req.Waiting() {
+		t.Fatal("right code just after a failed apply:", r.Code, r.Raw)
+	}
+
+	// Every apply fails.
+	code, hash, err = auth.NewResetCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.clk.Add(2 * time.Second)
+	fails = 1 << 20
+	if req, err = auth.WriteLoginRequest(data, auth.LoginResetArgs{Username: name, CodeHash: hash, RequestedAt: f.clk.Now().UnixNano()}); err != nil {
+		t.Fatal(err)
+	}
+	for range 40 {
+		for _, path := range []string{"/api/v1/reset/begin", "/api/v1/reset/complete"} {
+			body := map[string]string{"token": code}
+			if strings.HasSuffix(path, "complete") {
+				body["enrollment_id"], body["password"], body["code"] = "x", "a long enough password", "000000"
+			}
+			r := c.do("POST", path, body)
+			if r.Code != 503 || r.code() != "reset_not_applied" {
+				t.Fatal("a waiting request:", path, r.Code, r.Raw)
+			}
+		}
+	}
+	if !req.Waiting() {
+		t.Error("the request is gone")
+	}
+	if r := begin(auth.ResetCodePrefix + "wrong"); r.Code != 401 || r.code() != "invalid_token" {
+		t.Error("a wrong code meanwhile:", r.Code, r.Raw)
 	}
 }

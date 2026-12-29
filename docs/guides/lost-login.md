@@ -34,7 +34,7 @@ The account, its role and its history stay. Nobody else is touched and no app st
 
 The command shows a code that starts with `sdreset_`. It works once, for one hour.
 
-If it says **NOT DONE YET**, the old login still works: ServerDock carries the reset out when you use the code, or within 10 minutes.
+If it says **NOT DONE YET**, the old login still works: ServerDock carries the reset out when you use the code, within 10 minutes, or when it starts.
 
 ### Set up the new login
 
@@ -57,9 +57,12 @@ Every reset is written to Activity and sends an alert to your notification chann
 ### When it does not work
 
 - **The code is refused.** It was used, is older than an hour, or the person was signed out, removed or changed since. Run the command again.
-- **The panel refuses your address.** It only accepts sign-in on its own domain: see `serverdock access reset` on the server.
+- **The panel says to sign in at its own domain.** It refuses sign-in on an IP address or other name: open that domain.
+- **The panel refuses your address.** An allowed-addresses list shuts you out: `serverdock access reset` on the server clears the list.
+- **"The reset is not carried out yet".** The server could not apply it just then and the old login still works. Try again in a moment; if it stays, see the server's log.
+- **An update is in its trial.** Wait until it is done or rolled back (start ServerDock if it is stopped), then run the command again.
 - **"The master key is missing or damaged".** Restore it from a backup. Without it no new authenticator can be stored.
-- **After restoring a backup**, waiting codes are void. Run the command again.
+- **After restoring a backup**, codes made before the restore may no longer work. Run the command again.
 
 ## 4. Last resort: remove every account
 

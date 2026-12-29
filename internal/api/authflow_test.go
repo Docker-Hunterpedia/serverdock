@@ -110,6 +110,9 @@ func newFlow(t *testing.T) *flow {
 	f.srv = New(Config{
 		SPA: fstest.MapFS{"index.html": {Data: []byte("<html></html>")}}, Sessions: f.as, PanelHosts: []string{"panel.example.com"}, Log: log,
 		Auth: NewAuthHandlers(AuthDeps{Auth: f.as, Hasher: f.hasher, Audit: f.aud, Limits: f.lim, Log: log, PanelDomain: func() string { return f.panel }, Reset: LoginResetDeps{
+			Retry: func(ctx context.Context, code string) bool {
+				return f.reset.Retry != nil && f.reset.Retry(ctx, code)
+			},
 			Apply: func(ctx context.Context) {
 				if f.reset.Apply != nil {
 					f.reset.Apply(ctx)

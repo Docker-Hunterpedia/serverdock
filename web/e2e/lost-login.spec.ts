@@ -29,8 +29,11 @@ function askForReset(server: TestServer, username: string) {
 	return code;
 }
 
-test('A reset code gives a new password and authenticator', async ({ page, server, admin, allow5xx }) => {
-	allow5xx();
+test.afterEach(async ({ server }, info) => {
+	if (info.status !== info.expectedStatus) await info.attach('server.log', { body: server.log(), contentType: 'text/plain' });
+});
+
+test('A reset code gives a new password and authenticator', async ({ page, server, admin }) => {
 	const code = askForReset(server, admin.username);
 	await page.goto(`${server.baseURL}/login`);
 	await page.getByText("Can't sign in?").click();
@@ -76,4 +79,17 @@ test('A reset code gives a new password and authenticator', async ({ page, serve
 	await page.getByLabel('Reset code').fill(code);
 	await page.getByRole('button', { name: 'Continue' }).click();
 	await expect(alert(page)).toContainText('This reset code is wrong, was already used or has expired.');
+});
+
+test('A reset that is not carried out yet says so and keeps the typed code', async ({ page, server, allow5xx }) => {
+	allow5xx(); // the answer under test is a 503
+	await page.route('**/api/v1/reset/begin', (route) =>
+		route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: { code: 'reset_not_applied', message: 'not carried out yet', request_id: 'x' } }) })
+	);
+	await page.goto(`${server.baseURL}/reset`);
+	await page.getByLabel('Reset code').fill('sdreset_typed');
+	await page.getByRole('button', { name: 'Continue' }).click();
+	await expect(alert(page)).toContainText('your old login still works');
+	await expect(page.getByLabel('Reset code')).toHaveValue('sdreset_typed');
+	await expect(h1(page, 'Set up a new login')).toBeVisible();
 });

@@ -15,9 +15,11 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/auth"
+	"github.com/Docker-Hunterpedia/serverdock/internal/metrics"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/terminal"
+	"github.com/Docker-Hunterpedia/serverdock/internal/update"
 )
 
 // Plan 0055, A14: `serverdock admin reset-login`, with the server running and stopped.
@@ -414,5 +416,168 @@ func TestRekeyKeepsAWaitingResetSeed(t *testing.T) {
 	if _, err := as.ResetComplete(context.Background(), auth.ResetComplete{Code: secret, EnrollmentID: en.EnrollmentID,
 		Password: "another long battery staple", TOTP: auth.TOTPCode(seed, auth.TOTPCounter(time.Now()))}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// With the server stopped during an update trial, a rollback would put back the database from
+// before the reset, the old login with it (as for `admin rekey-master`).
+func TestResetLoginRefusedDuringAnUpdateTrial(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	hash := query[string](t, cfg.Data, `SELECT password_hash FROM users`)
+	for _, phase := range []string{update.PhaseTrial, update.PhaseRollingBack} {
+		if err := update.Write(cfg.Data, &update.State{Format: 1, From: "0.1.0", To: "0.2.0", Phase: phase, StartedAt: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errOut := resetLogin(resetEnv(name), name, "--data", cfg.Data)
+		if code != 1 || strings.Contains(out, auth.ResetCodePrefix) || !strings.Contains(errOut, "0.2.0") || !strings.Contains(errOut, "roll") {
+			t.Error(phase, code, out, errOut)
+		}
+		if query[string](t, cfg.Data, `SELECT password_hash FROM users`) != hash {
+			t.Error(phase, "changed the password")
+		}
+	}
+}
+
+// atPrompt answers the name question, after doing something while the command waits for it.
+type atPrompt struct {
+	do     func()
+	answer *strings.Reader
+}
+
+func (p *atPrompt) Read(b []byte) (int, error) {
+	if p.do != nil {
+		p.do()
+		p.do = nil
+	}
+	return p.answer.Read(b)
+}
+
+// The command must not hold the data lock while a person reads: a server that restarts then
+// would fail until systemd gives up.
+func TestResetLoginHoldsNoLockAtThePrompt(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	env := resetEnv(name)
+	env.in = &atPrompt{answer: strings.NewReader(name + "\n"), do: func() {
+		stor, err := store.Open(context.Background(), cfg.Data)
+		if err != nil {
+			t.Error("the data directory is locked at the prompt:", err)
+			return
+		}
+		_ = stor.Close()
+	}}
+	if code, out, errOut := resetLogin(env, name, "--data", cfg.Data); code != 0 || !strings.Contains(out, "Done.") {
+		t.Fatal(code, out, errOut)
+	}
+}
+
+func TestResetLoginWhenTheServerStartsDuringThePrompt(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	cfg.ControlSocket = "" // DATA/run/cp.sock, where the command looks
+	var stop func() error
+	var sessions int
+	env := resetEnv(name)
+	env.in = &atPrompt{answer: strings.NewReader(name + "\n"), do: func() {
+		addrs, s := startServer(t, cfg)
+		stop = s
+		_ = addrs.db.R.QueryRow(`SELECT count(*) FROM sessions`).Scan(&sessions)
+	}}
+	code, out, errOut := resetLogin(env, name, "--data", cfg.Data)
+	if stop != nil {
+		defer func() { _ = stop() }()
+	}
+	if code != 0 || !strings.Contains(out, "Done.") || strings.Contains(out, "is stopped") {
+		t.Fatal(code, out, errOut)
+	}
+}
+
+// An update that begins while the command waits for the name refuses it too.
+func TestResetLoginChecksTheUpdateAgainAfterThePrompt(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	env := resetEnv(name)
+	env.in = &atPrompt{answer: strings.NewReader(name + "\n"), do: func() {
+		if err := update.Write(cfg.Data, &update.State{Format: 1, From: "0.1.0", To: "0.2.0", Phase: update.PhaseTrial, StartedAt: time.Now().UTC()}); err != nil {
+			t.Error(err)
+		}
+	}}
+	if code, out, errOut := resetLogin(env, name, "--data", cfg.Data); code != 1 || strings.Contains(out, auth.ResetCodePrefix) || !strings.Contains(errOut, "trial") {
+		t.Fatal(code, out, errOut)
+	}
+}
+
+// The lock is held and the table is not there: a server that is starting, or an old one.
+func TestResetLoginWhileTheServerStarts(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	stor, err := store.Open(context.Background(), cfg.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stor.Close() }()
+	if _, err := stor.W.Exec(`DROP TABLE login_resets`); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errOut := resetLogin(resetEnv(name), name, "--data", cfg.Data); code != 1 || !strings.Contains(errOut, "is starting, or older than this program") {
+		t.Fatal(code, errOut)
+	}
+}
+
+// A request left while no server ran is applied at the start.
+func TestServerAppliesAResetLeftWhileItWasStopped(t *testing.T) {
+	cfg, name := stoppedServer(t)
+	_, hash, err := auth.NewResetCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := auth.WriteLoginRequest(cfg.Data, auth.LoginResetArgs{Username: name, CodeHash: hash, RequestedAt: time.Now().UnixNano()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, stop := startServer(t, cfg)
+	defer func() { _ = stop() }()
+	waitFor(t, "the request left at the start", func() bool { return !f.Waiting() })
+}
+
+// The 10-minute look applies what waits, and the wired applier does nothing while writes are
+// closed (an update trial).
+func TestResetRequestTriggersAndClosedWrites(t *testing.T) {
+	data := newData(t)
+	st, err := store.Open(context.Background(), data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	reg := actions.New(newAuditLog(t, st), quietLog())
+	as := auth.NewStore(st, nil, nil, auth.Options{})
+	auth.RegisterLoginReset(reg, as, auth.LoginResetHooks{})
+	closed := true
+	ap := newLoginApplier(data, as, reg.SystemInvoker(), func() bool { return closed }, quietLog())
+	_, hash, err := auth.NewResetCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Nobody has this name: the request is refused and removed, which shows that it was looked at.
+	f, err := auth.WriteLoginRequest(data, auth.LoginResetArgs{Username: "nobody", CodeHash: hash, RequestedAt: time.Now().UnixNano()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := 0
+	look := withLoginResets(func(context.Context, []metrics.Average) { next++ }, ap)
+	look(context.Background(), nil)
+	if !f.Waiting() || next != 1 {
+		t.Fatal("applied while writes are closed, or the next in line was not called", next)
+	}
+	closed = false
+	look(context.Background(), nil)
+	if f.Waiting() {
+		t.Error("the 10-minute look did not apply the request")
+	}
+	// And the server is wired so: the look, the trial's write gate and the start.
+	src, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"withLoginResets(", "newLoginApplier(cfg.Data, authStore, inv, gate.Closed, log)", "resets.Apply(ctx)"} {
+		if !strings.Contains(string(src), want) {
+			t.Error("server.go lacks", want)
+		}
 	}
 }

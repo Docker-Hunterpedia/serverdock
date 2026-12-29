@@ -110,6 +110,9 @@
 				}
 				deadWhy = e.message;
 				return go('dead');
+			case 'reset_not_applied':
+				// The code is right and stays where it is: the server has not carried the reset out yet.
+				return fail('Your code is right, but the reset is not carried out yet: your old login still works. Try again in a moment.');
 			case 'enrollment_replaced':
 				// The link was opened a second time (a reload, another tab): a new key, and the old one no longer works.
 				if (await begin()) {

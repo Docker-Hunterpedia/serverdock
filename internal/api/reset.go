@@ -19,6 +19,8 @@ import (
 type LoginResetDeps struct {
 	// Apply carries out what the console left waiting, at most once a second.
 	Apply func(ctx context.Context)
+	// Retry is for a code that was not found: see auth.LoginApplier.Retry.
+	Retry func(ctx context.Context, code string) (waiting bool)
 	// Record writes the alert of a new login in the completion's transaction.
 	Record func(ctx context.Context, tx *sql.Tx, userID int64, username string) error
 	// Done hears that a new login was made. It must not block.
@@ -26,6 +28,25 @@ type LoginResetDeps struct {
 }
 
 const resetWrong = "This reset code is wrong, was already used or has expired. Run the reset command on the server again."
+
+// resetWaiting answers for a right code whose reset is not carried out yet: no failed
+// attempt is counted, and the person is told that the old login still works.
+const resetWaiting = "The reset is not carried out yet: the old login still works. Try again in a moment."
+
+// retryReset runs read again when it did not find the code: the request that carries this
+// code may still wait. It answers 503 and returns false while it does.
+func (a *authAPI) retryReset(w http.ResponseWriter, r *http.Request, code string, read func() error) (error, bool) {
+	err := read()
+	if !errors.Is(err, auth.ErrResetInvalid) || a.Reset.Retry == nil {
+		return err, true
+	}
+	waiting := a.Reset.Retry(r.Context(), code)
+	if err = read(); errors.Is(err, auth.ErrResetInvalid) && waiting {
+		WriteError(w, http.StatusServiceUnavailable, "reset_not_applied", resetWaiting)
+		return err, false
+	}
+	return err, true
+}
 
 func (a *authAPI) resetError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, auth.ErrResetInvalid) {
@@ -69,7 +90,15 @@ func (a *authAPI) resetBegin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &in) || !a.resetGate(w, r, in.Token) {
 		return
 	}
-	name, res, err := a.Auth.ResetBegin(r.Context(), in.Token)
+	var name string
+	var res auth.EnrollResult
+	err, ok := a.retryReset(w, r, in.Token, func() (err error) {
+		name, res, err = a.Auth.ResetBegin(r.Context(), in.Token)
+		return err
+	})
+	if !ok {
+		return
+	}
 	if err != nil {
 		a.resetError(w, r, err)
 		return
@@ -97,7 +126,14 @@ func (a *authAPI) resetComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	req := auth.ResetComplete{Code: in.Token, EnrollmentID: in.EnrollmentID, Password: in.Password, TOTP: in.Code,
 		IPKey: limits.ClientIP(r), UserAgent: r.UserAgent(), HostKind: hostKind(r.Host), Record: a.Reset.Record}
-	name, err := a.Auth.PrecheckReset(r.Context(), req)
+	var name string
+	err, ok := a.retryReset(w, r, in.Token, func() (err error) {
+		name, err = a.Auth.PrecheckReset(r.Context(), req)
+		return err
+	})
+	if !ok {
+		return
+	}
 	if err != nil {
 		a.resetError(w, r, err)
 		return

@@ -153,7 +153,9 @@ func (s *Store) ResetLogin(ctx context.Context, in LoginResetArgs, h LoginResetH
 		return res, err
 	}
 	var after func()
-	err = s.write(ctx, func(tx *sql.Tx) error {
+	// Durable: the command says "Done" and the request file is removed, so a power loss must
+	// not bring the old login back.
+	err = s.st.WriteTxDurable(ctx, func(tx *sql.Tx) error {
 		after = nil // the transaction may be retried
 		res = LoginResetResult{Username: in.Username}
 		var done bool
@@ -176,7 +178,8 @@ func (s *Store) ResetLogin(ctx context.Context, in LoginResetArgs, h LoginResetH
 		}
 		res.UserID = id
 		var newer bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM login_resets WHERE user_id = ? AND requested_at > ?)`, id, in.RequestedAt).Scan(&newer); err != nil || newer {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM login_resets WHERE user_id = ? AND requested_at > ? AND requested_at <= ?)`,
+			id, in.RequestedAt, now.Add(resetSkew).UnixNano()).Scan(&newer); err != nil || newer {
 			return err
 		}
 		// Jobs first: the query finds them by the tokens' rows.

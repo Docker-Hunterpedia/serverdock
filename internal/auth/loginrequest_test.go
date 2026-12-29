@@ -2,14 +2,19 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/auth/webauthntest"
 )
 
 // Plan 0055 D10: one applier for every trigger. The file goes only after the commit.
@@ -217,5 +222,112 @@ func TestApplierDoesNothingWhileWritesAreClosed(t *testing.T) {
 	ap.ApplyThrottled(ctx)
 	if !f.Waiting() || applied.Load() != 0 {
 		t.Error("applied during a trial")
+	}
+}
+
+// Retry applies again only for the very code of a waiting request, without the throttle.
+func TestApplierRetryNeedsTheCode(t *testing.T) {
+	a := newAEnv(t)
+	ap, applied := a.applier()
+	code, hash, _ := NewResetCode()
+	other, _, _ := NewResetCode()
+	f := a.leave(LoginResetArgs{Username: "admin", CodeHash: hash, RequestedAt: a.clk.Now().UnixNano()})
+	run, runs, fail := ap.Run, 0, true
+	ap.Run = func(ctx context.Context, in LoginResetArgs) error {
+		runs++
+		if fail {
+			return errors.New("the writer is busy")
+		}
+		return run(ctx, in)
+	}
+	ap.ApplyThrottled(ctx)
+	if ap.Retry(ctx, other) || runs != 1 {
+		t.Error("a code that was not asked for ran the request:", runs)
+	}
+	if !ap.Retry(ctx, code) || runs != 2 {
+		t.Error("still waiting:", runs)
+	}
+	fail = false
+	if ap.Retry(ctx, " "+code+" ") || runs != 3 || applied.Load() != 1 || f.Waiting() {
+		t.Error("not applied:", runs, applied.Load())
+	}
+}
+
+// A request that cannot be READ is not a bad request: it stays for the next look.
+func TestApplierKeepsAFileItCannotRead(t *testing.T) {
+	a := newAEnv(t)
+	ap, applied := a.applier()
+	f := a.leave(a.request("admin"))
+	open := openLoginRequest
+	openLoginRequest = func(path string, _ int, _ os.FileMode) (*os.File, error) {
+		return nil, &os.PathError{Op: "open", Path: path, Err: syscall.EMFILE}
+	}
+	defer func() { openLoginRequest = open }()
+	ap.Apply(ctx)
+	if !f.Waiting() {
+		t.Fatal("an unreadable request was deleted")
+	}
+	if !strings.Contains(a.logs.String(), "login reset") {
+		t.Error("nothing was logged")
+	}
+	openLoginRequest = open
+	ap.Apply(ctx)
+	if f.Waiting() || applied.Load() != 1 {
+		t.Error("not applied at the next look")
+	}
+	// What is not a request is deleted, and that is logged.
+	bad := filepath.Join(a.dir, LoginResetDir, "junk")
+	if err := os.WriteFile(bad, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ap.Apply(ctx)
+	if _, err := os.Lstat(bad); err == nil {
+		t.Error("junk is left")
+	}
+	if !strings.Contains(a.logs.String(), "request removed") {
+		t.Error("the removal was not logged:", a.logs.String())
+	}
+}
+
+// A sign-in that was checked before a reset does not become a session after it.
+func TestResetBeatsSignInInFlight(t *testing.T) {
+	a := newAEnv(t)
+	u, ok, err := a.s.UserByName(ctx, "admin")
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	k := webauthntest.NewES256()
+	a.enrolPasskey(k)
+	use, err := a.s.checkPasskey(ctx, asr(k.Assert(a.loginChallenge(), webauthntest.Opts{Origin: pkOrigin, RPID: pkRP})), PurposeLogin, 0, pkRP, pkOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.s.ResetLogin(ctx, a.request("admin"), LoginResetHooks{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.s.CreatePendingFor(ctx, u, "1.2.3.4"); !errors.Is(err, ErrPendingInvalid) {
+		t.Error("a password checked before the reset:", err)
+	}
+	err = a.s.write(ctx, func(tx *sql.Tx) error { return use.record(ctx, tx, a.clk.Now().Unix()) })
+	if err == nil {
+		t.Error("a passkey checked before the reset still counts")
+	}
+}
+
+// The audit of the outcome can fail after the commit: the reset is done and the file goes.
+func TestApplierRemovesTheFileWhenOnlyTheOutcomeWasNotRecorded(t *testing.T) {
+	a := newAEnv(t)
+	ap, applied := a.applier()
+	f := a.leave(a.request("admin"))
+	run := ap.Run
+	ap.Run = func(ctx context.Context, in LoginResetArgs) error {
+		if err := run(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("the outcome row could not be written")
+	}
+	ap.Apply(ctx)
+	if f.Waiting() || applied.Load() != 1 {
+		t.Error("kept a request that was carried out")
 	}
 }
