@@ -406,6 +406,7 @@ func (in ServiceRefIn) Validate() error { _, _, err := splitRef(in.Service); ret
 
 // RedeployIn is the input of services.redeploy.
 type RedeployIn struct {
+	Start   bool   `json:"start,omitempty" doc:"of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator"`
 	Service string `json:"service" doc:"<project>/<service>"`
 	Deploy  int    `json:"deploy,omitempty" doc:"the number of the live deploy you saw; when another version runs now, nothing is deployed (409 live_changed). Without it, whatever runs when the call arrives is deployed again"`
 }

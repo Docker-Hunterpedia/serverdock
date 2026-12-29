@@ -53,6 +53,7 @@ type UploadBeginOut struct {
 
 // StartUploadIn is the input of builds.start_upload.
 type StartUploadIn struct {
+	Start   bool   `json:"start,omitempty" doc:"of a stopped service: also start it. An API token has to say true; what an administrator stopped needs an administrator"`
 	Service string `json:"service" doc:"<project>/<service>"`
 	Upload  string `json:"upload" doc:"the id of builds.upload_begin, after its archive arrived"`
 	SHA256  string `json:"sha256" sd:"audit" doc:"the SHA-256 of the gzip tar that was sent, in lowercase hex"`
@@ -211,6 +212,9 @@ func (e *BuildEngine) startUpload(ctx context.Context, c actions.Call, store *up
 	if err := mayRun(ctx, e.DB.R, e.svc.Hooks, r.id, 0, &c.Actor); err != nil {
 		return BuildStartOut{}, err
 	}
+	if err := mayStart(ctx, e.DB.R, r.id, c.Actor, saidStart(ctx)); err != nil {
+		return BuildStartOut{}, err
+	}
 	set, err := build.LoadSettings(ctx, e.DB.R)
 	if err != nil {
 		return BuildStartOut{}, err
@@ -313,7 +317,7 @@ func (e *BuildEngine) RegisterUploads(r *actions.Registry, store *uploads.Store)
 		Name: "builds.start_upload", Summary: "Build what was uploaded and, when the build succeeds, deploy it. An administrator, an admin token, or a token that may only upload to that app.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in StartUploadIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in StartUploadIn) (BuildStartOut, error) {
-			return e.startUpload(ctx, c, store, in)
+			return e.startUpload(withStart(ctx, in.Start), c, store, in)
 		},
 	})
 }

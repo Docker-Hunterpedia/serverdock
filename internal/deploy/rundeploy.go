@@ -312,6 +312,13 @@ func (r *Runner) runDeploy(ctx context.Context, c actions.Call, jobID int64) (ou
 	case err != nil:
 		return RunDeployOut{}, rn.finish(&failure{code: CodeDB, msg: "ServerDock's database could not be read, so the deploy stopped before changing anything"})
 	}
+	// Plan 0052: a deploy queued before a Stop never starts the service.
+	if err := stoppedCheck(ctx, r.cfg.DB.R, rn.svc.id, jobID, deploys); err != nil {
+		if errors.Is(err, actions.ErrConflict) {
+			return RunDeployOut{}, rn.finish(&failure{code: CodeCancelled, status: StatusCancelled, msg: refusal(err)})
+		}
+		return RunDeployOut{}, rn.finish(&failure{code: CodeDB, msg: "ServerDock's database could not be read, so the deploy stopped before changing anything"})
+	}
 	defer r.dropProgress(rn.deploy)
 	// A panic in a stage must not leave the candidate running or the row live: the
 	// clean-up runs on a fresh context, the row ends, and the job fails. It is
@@ -1626,6 +1633,12 @@ func (rn *run) start(ctx context.Context) *failure {
 	}
 	if f := rn.keepNewData(ctx); f != nil {
 		return f
+	}
+	if err := stoppedCheck(ctx, rn.r.cfg.DB.R, rn.svc.id, rn.job.ID, deploys); err != nil {
+		if errors.Is(err, actions.ErrConflict) {
+			return &failure{code: CodeCancelled, status: StatusCancelled, msg: refusal(err)}
+		}
+		return rn.dbFailure(ctx, err)
 	}
 	for _, c := range rn.cands {
 		if err := rn.r.cfg.Ops.ContainerStart(ctx, c.cid); err != nil {

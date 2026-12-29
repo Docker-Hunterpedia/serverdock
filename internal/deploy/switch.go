@@ -71,6 +71,8 @@ type RouteControl interface {
 	DeleteRoutes(ctx context.Context, service int64, mutate func() error) error
 	// portsConfirm: see ports.go.
 	portsConfirm(ctx context.Context, service int64) error
+	// ApplyRoutes sends the routes as the database has them (a Stop or a Start).
+	ApplyRoutes(ctx context.Context, mutate func() error) error
 	// Rest takes one copy of a service out of its pool for a restart ("" puts it back).
 	Rest(ctx context.Context, service int64, ip string) error
 	// RestartProgress records which container a restart is at, for the service's page.
@@ -406,6 +408,12 @@ func (rn *run) commitTx(ctx context.Context) error {
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
 			return errors.New("the service changed while this deploy was running")
+		}
+		// Plan 0052: a deploy queued after the Stop brings the service up, from here on. One
+		// queued before it (past its switch when the Stop came) leaves it stopped.
+		if _, err := tx.ExecContext(ctx, `UPDATE services SET stopped_at = NULL, stop_job_id = NULL, stopped_by_kind = NULL, stopped_by_id = NULL,
+			stopped_by_admin = 0 WHERE id = ? AND stopped_at IS NOT NULL AND stop_job_id < ?`, rn.svc.id, rn.job.ID); err != nil {
+			return err
 		}
 		// A redeploy or a rollback puts no pushed version live: the note of a refused push stays.
 		if rn.svc.kind != "redeploy" && rn.svc.kind != deployKindRollback {

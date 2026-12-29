@@ -39,6 +39,9 @@ func (s ruleSet) size() int {
 	return len(raw)
 }
 
+// StoppedPageMessage is what a visitor of a stopped service is told (with status 503).
+const StoppedPageMessage = "This service is stopped"
+
 // loadRules reads the rules of every app on one server ("" is this one), in a fixed order.
 func loadRules(ctx context.Context, q queryer, server string) (ruleSet, error) {
 	by := map[int64]*proxyspec.SiteRules{}
@@ -96,7 +99,20 @@ func loadRules(ctx context.Context, q queryer, server string) (ruleSet, error) {
 			return nil
 		}),
 	)
-	if err != nil {
+	// Plan 0052: a stopped service answers 503, sent as the maintenance rule that every
+	// agent knows. It wins over the app's own text, login and redirects. While the Stop job
+	// still waits (a backup runs) the app runs, so its own rules hold until the job starts.
+	stopped := each(`SELECT s.id FROM services s`+on+` AND s.stopped_at IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.kind = 'service_stop' AND j.state = 'queued') ORDER BY s.id`,
+		func(rows *sql.Rows) error {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			*get(id) = proxyspec.SiteRules{Maintenance: true, Message: StoppedPageMessage}
+			return nil
+		})
+	if err = errors.Join(err, stopped); err != nil {
 		return ruleSet{}, err
 	}
 	out := ruleSet{at: map[int64]int{}}
