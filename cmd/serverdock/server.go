@@ -44,6 +44,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/datadir"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	appdeps "github.com/Docker-Hunterpedia/serverdock/internal/deps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
 	"github.com/Docker-Hunterpedia/serverdock/internal/fetch"
@@ -793,6 +794,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var hostUpd *hostupdate.Deps          // set below, before the scheduler runs (plan 0030)
 	var hostJobs *hostjob.Deps            // set below, before the scheduler runs (plan 0049)
 	var secur *security.Deps              // set below, before the scheduler runs (plan 0059)
+	var appDeps *appdeps.Deps             // as secur (plan 0061)
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
@@ -840,6 +842,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return serverSync.Load().RunOfflineCheck(ctx, j)
 		case jobs.KindSecurityCheck:
 			return secur.Run(ctx, j)
+		case jobs.KindDepsCheck:
+			return appDeps.Run(ctx, j)
 		}
 		if jobs.IsSystemKind(j.Kind) {
 			return runSystemJob(ctx, sysInv, j)
@@ -870,6 +874,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}()
 			if j.Kind == jobs.KindHostUpdate && secur != nil {
 				secur.AfterUpdates(context.WithoutCancel(ctx)) // plan 0059 D5
+			}
+			if j.Kind == jobs.KindDeploy && appDeps != nil {
+				appDeps.AfterDeploy(context.WithoutCancel(ctx), j.ID) // plan 0061 D2: it only queues
 			}
 			if j.Kind == jobs.KindAdoptReturn {
 				sendAdoptionAlerts(context.WithoutCancel(ctx), alertEngine, log)
@@ -1495,6 +1502,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		}}
 	security.Register(reg, secur)
 	maint.vulnerabilities = secur.Task
+	// Plan 0061: the dependency check of an app, off until an administrator switches it on.
+	appDeps = &appdeps.Deps{DB: st, Data: cfg.Data, Queue: sched, Episodes: shieldDeps.Episodes, Log: log,
+		OSV:     &appdeps.OSV{Base: appdeps.Host, Client: fetch.Client(notifyPolicy(st, docker)(ctx), 30*time.Second)},
+		Files:   builds.engine.ReadLockFiles,
+		MayRead: func(context.Context) error { return secur.MayRead() },
+		Used:    secur.UsedInAttacks}
+	appdeps.Register(reg, appDeps)
+	maint.dependencies = appDeps.Task
 	liveLogs = &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService, Servers: ss, Deploys: logs}
 	deploy.RegisterLogActions(reg, liveLogs)
 	// Plan 0040: each registers nothing until its track fills it.

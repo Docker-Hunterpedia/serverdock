@@ -41,6 +41,7 @@ const SHOTS = [
 	['app-protection-bans', '/shield/bans', null, panel('Active bans')],
 	['vulnerabilities-list', '/shield/vulnerabilities', null, main],
 	['end-of-support-list', '/shield/end-of-support', null, main],
+	['app-dependencies-list', '/shield/dependencies', null, main],
 	['builds-elsewhere-builders', '/settings/builds', null, panel('Builder servers')],
 	['cli-create-token', '/settings/security/tokens', press(/Create a token/), dialog],
 	['cloudflare-tunnel-card', '/servers/web1', null, panel('Cloudflare tunnel')],

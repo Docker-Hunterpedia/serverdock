@@ -52,6 +52,8 @@ var previewRules = map[string]previewRule{
 	"volumes.restore": previewRefused, "volumes.switch": previewRefused,
 	// Previews of previews are not made, and CI deploys no preview. previews.settings_get,
 	// list and compose_diff are reads.
+	// A preview runs a pull request: its packages are never sent out (plan 0061).
+	"dependencies.set": previewRefused, "dependencies.check": previewRefused,
 	"previews.settings_set": previewRefused, "previews.hook_reset": previewRefused, "previews.approve": previewRefused,
 	"previews.rebuild": previewRefused, "previews.remove": previewRefused, "previews.event": previewRefused,
 	"image_hooks.create": previewRefused, "services.deploy_image": previewRefused, "ci.workflow": previewRefused,

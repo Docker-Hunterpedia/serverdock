@@ -38,3 +38,40 @@ export function vulnLine(v: VulnState): string {
 }
 
 export const supportWord: Record<string, string> = { supported: 'Supported', ending: 'Ends soon', ended: 'Ended', unknown: 'Unknown' };
+
+// App dependencies (plan 0061). Only the state "ok" may say "no known problems".
+export type DepApps = components['schemas']['DependenciesStatusOutput'];
+export type DepApp = DepApps['apps'][number];
+export type DepFindings = components['schemas']['DependenciesFindingsOutput'];
+export type DepFinding = DepFindings['items'][number];
+
+export const depStatus = (signal?: AbortSignal) => runAction<DepApps>('dependencies.status', {}, signal);
+export const depFindings = (service: string, signal?: AbortSignal) => runAction<DepFindings>('dependencies.findings', { service }, signal);
+export const depSet = (service: string, on: boolean) => runAction<{ queued: boolean }>('dependencies.set', { service, on });
+export const depCheck = (service: string) => runAction<{ queued: boolean }>('dependencies.check', { service });
+
+export const DEP_WORDS: Record<DepApp['state'], string> = {
+	unavailable: 'Cannot be checked',
+	off: 'Not checked',
+	waiting: 'Waiting for an administrator',
+	checking: 'Being checked',
+	unchecked: 'Not checked',
+	outdated: 'Old results',
+	unknown: 'Unknown',
+	incomplete: 'Incomplete',
+	ok: 'Checked'
+};
+
+/** What the table says in "Problems": never "none" unless the answer is complete and current. */
+export function depProblems(a: DepApp): string {
+	const c = a.counts;
+	if (c && c.total > 0) return `${c.total}${c.harmful ? ` (${c.harmful} harmful)` : ''}`;
+	if (a.state === 'ok') return `No known problems in ${a.packages ?? 0} packages`;
+	return 'Unknown';
+}
+
+/** What "Copy for your AI" copies: names, versions, ids and fixed versions, and nothing else. */
+export function depQuestion(items: DepFinding[]): string {
+	const lines = items.slice(0, 50).map((f) => `- ${f.ecosystem} ${f.package} ${f.version}: ${f.cve || f.id}, ${f.fixed?.length ? `fixed in ${f.fixed.join(' or ')}` : 'no fixed version listed'}`);
+	return ['These packages of my app have known security problems. How do I update them safely?', ...lines].join('\n');
+}

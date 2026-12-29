@@ -375,12 +375,14 @@ Tried by hand as the account on PostgreSQL 17 and 18, outside a read-only transa
 - Turning off never raises rights: nothing the reader owns is given to another role. If it owns something it is shut (no login, no password, no memberships in either direction, no role attributes) and keeps it.
 - Redis has no transactions, limits or connection limit for one user: the account's command list holds no write command.
 
-## Security lists (plan 0059)
+## Security lists and app dependencies (plans 0059 and 0061)
 
-The check is off until an administrator switches it on, in a signed-in session; no token or AI can.
+Both are off until an administrator switches them on, in a signed-in session; no token or AI can.
 
-- **What leaves the server.** The vulnerability check only downloads public files (the hosts are named in the dialog); nothing about what is installed is sent.
-- **Downloaded lists are untrusted.** They are parsed only in a short-lived child process with a memory and time limit, so a file made to eat memory costs one failed check. Text from them is cleaned and shown as text.
+- **What leaves the server.** The vulnerability check only downloads public files (the hosts are named in the dialog); nothing about what is installed is sent. The dependency check sends ecosystem, package name and version of one app to OSV.dev and nothing else ([ADR 0057](decisions/0057-dependency-names-to-osv.md)). Private names are sent when the file does not show where they come from.
+- **Downloaded lists and lock files are untrusted.** They are parsed only in a short-lived child process with a memory and time limit, never by a TOML library, so a file made to eat memory costs one failed check. Text from them is cleaned and shown as text.
+- **A lock file is written by whoever can push.** Names and versions pass one strict check before they are sent, stored or shown; a version that holds an address (with a password) is counted and dropped. A file that names another package source sends nothing. The builder copies fixed file names only and refuses a link that leads out of the repository.
+- **A decision is about one repository.** When the app's repository changes, or the state is restored, the check waits for an administrator.
 - **Unknown is not "none".** An old, incomplete, missing or unreadable answer is never shown as "no known problems".
 
 ## Rules (non-negotiable)

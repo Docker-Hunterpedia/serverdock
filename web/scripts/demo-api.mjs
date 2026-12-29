@@ -162,6 +162,14 @@ const READS = {
 		{ id: 'CVE-2026-28372', source: 'openssl', installed: '3.0.13-0ubuntu3.5', fixed: '3.0.13-0ubuntu3.6', priority: 'medium', action: 'restart', summary: 'A flaw in OpenSSL.', binaries: ['libssl3t64'] },
 		{ id: 'CVE-2025-40909', source: 'perl', installed: '5.38.2-3.2', priority: 'low', action: 'no_fix', summary: 'A flaw in Perl.', binaries: [] }
 	] }),
+	'dependencies.status': () => ({ apps: [
+		{ service: 'shop/web', on: true, state: 'ok', deploy: 18, result_deploy: 18, file: 'package-lock.json', packages: 412, asked_at: ago(400), counts: { total: 2, harmful: 0, critical_high: 1 } },
+		{ service: 'blog/web', on: false, state: 'off', deploy: 4 },
+		{ service: 'monitoring/grafana', on: false, state: 'unavailable', reason: 'This app is not built from a Git repository, so its lock file cannot be read.' }
+	] }),
+	'dependencies.findings': () => ({ app: { service: 'shop/web', on: true, state: 'ok' }, more: 0, items: [
+		{ id: 'GHSA-35jh-r3h4-6jhm', cve: 'CVE-2021-23337', ecosystem: 'npm', package: 'lodash', version: '4.17.20', severity: 'high', summary: 'Command injection in lodash', fixed: ['4.17.21'], link: 'https://osv.dev/vulnerability/GHSA-35jh-r3h4-6jhm' }
+	] }),
 	'docker.inventory': () => ({
 		sampled_at: ago(0),
 		containers: [

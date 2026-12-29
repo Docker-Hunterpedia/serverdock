@@ -10,6 +10,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 ### Security checks
 - **ShieldDock › Vulnerabilities** compares the server's packages with Ubuntu's or Debian's security list and CISA's list of problems used in attacks. Off until you switch it on; only public files are downloaded. [Guide](docs/guides/vulnerabilities.md).
 - **ShieldDock › End of support** shows until when the system, Docker, databases and apps get security fixes. [Guide](docs/guides/end-of-support.md).
+- **ShieldDock › App dependencies** checks an app's lock file against OSV.dev. Off for every app until an administrator switches it on, because names and versions of the packages are sent. [Guide](docs/guides/app-dependencies.md).
 
 ### Your server without SSH
 - **The page of a server has tabs:** Overview, Services, Logs, Updates, Disk, Terminal and Settings, with a **Server** and a **Free space** menu. Restart a service, read the system's logs, free space, set the time zone, make a swap file, set automatic security updates, allow a backup folder, and add or remove SSH keys with buttons. For the server ServerDock runs on; other servers follow.

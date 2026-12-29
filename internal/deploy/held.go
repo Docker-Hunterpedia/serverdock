@@ -76,7 +76,8 @@ var heldRules = map[string]heldRef{
 
 	// The server, the panel, accounts and settings: no app.
 	"security.check": heldNone, "security.set_daily": heldNone, "security.run_check": heldNone, // the server, no app
-	"access.confirm": heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,
+	"dependencies.run_check": heldNone, // the job names its app itself
+	"access.confirm":         heldNone, "access.disable": heldNone, "access.set": heldNone, "access.set_hooks": heldNone,
 	"acme.set": heldNone, "attention.dismiss": heldNone,
 	"auth.passkey_register": heldNone, "auth.passkey_register_begin": heldNone, "auth.passkey_remove": heldNone,
 	"auth.password_change": heldNone, "auth.recovery_regenerate": heldNone, "auth.sessions_revoke": heldNone,

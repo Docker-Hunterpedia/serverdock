@@ -17,6 +17,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	appdeps "github.com/Docker-Hunterpedia/serverdock/internal/deps"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -74,6 +75,8 @@ type maintenance struct {
 	shieldDigest func(ctx context.Context) (string, error)
 	// vulnerabilities is plan 0059's daily task: it queues the job. Nil: no task.
 	vulnerabilities func(ctx context.Context) (string, error)
+	// dependencies is plan 0061's daily task: it queues jobs. Nil: no task.
+	dependencies func(ctx context.Context) (string, error)
 	// announce sends the loud alert that goes before a change to how alerts are
 	// delivered (the digest switch). Nil in tests.
 	announce housekeeping.Announcer
@@ -178,6 +181,9 @@ func (m *maintenance) tasks() []housekeeping.Task {
 	}
 	if m.vulnerabilities != nil {
 		t = append(t, housekeeping.Task{Name: security.TaskName, Run: m.vulnerabilities})
+	}
+	if m.dependencies != nil {
+		t = append(t, housekeeping.Task{Name: appdeps.TaskName, Run: m.dependencies})
 	}
 	if m.shieldDigest != nil {
 		t = append(t, housekeeping.Task{Name: housekeeping.TaskShieldDigest, Run: m.shieldDigest})

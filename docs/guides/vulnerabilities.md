@@ -29,7 +29,7 @@ The button **Install all N waiting updates** opens the Updates page of your serv
 
 ## 3. What is not checked
 
-Only the system's own packages are checked. Packages from other sources (for example Docker's own repository) are counted and named as "not checked". What is inside your app images is not checked.
+Only the system's own packages are checked. Packages from other sources (for example Docker's own repository) are counted and named as "not checked". What is inside your app images is not checked. For the packages your apps use, see [App dependencies](app-dependencies.md).
 
 "No known problems" means nothing is published for your versions. It does not mean the server is safe.
 

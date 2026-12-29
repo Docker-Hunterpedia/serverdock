@@ -5,6 +5,7 @@
 		['/shield', 'Overview'],
 		['/shield/vulnerabilities', 'Vulnerabilities'],
 		['/shield/end-of-support', 'End of support'],
+		['/shield/dependencies', 'App dependencies'],
 		['/shield/apps', 'App protection'],
 		['/shield/bans', 'Bans'],
 		['/shield/network', 'Network data'],

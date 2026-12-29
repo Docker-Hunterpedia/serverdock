@@ -42,6 +42,10 @@ func HoldRestored(ctx context.Context, db *store.Store, now time.Time) (held int
 			return err
 		}
 		held, _ = res.RowsAffected()
+		// Sending dependency names out was decided for the installation as it was (plan 0061).
+		if _, err := tx.ExecContext(ctx, `UPDATE dependency_checks SET waiting = 'restored'`); err != nil {
+			return err
+		}
 		// The restored state may call an authority active that was replaced since (plan 0046 G).
 		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key, value) SELECT ?, id FROM internal_ca WHERE state = 'active'
 			ON CONFLICT(key) DO UPDATE SET value = excluded.value`, domainstore.CAUnconfirmedKey); err != nil {

@@ -1,0 +1,552 @@
+// Package deps is the dependency check of an app (plan 0061): off until an administrator
+// switches it on, then the names and versions in the app's lock file are sent to OSV.dev
+// after each deploy and once a day. An old, missing or unread list is "unknown", never "no
+// known problems".
+//
+// Nothing runs by itself here: a job (deps_check), a daily housekeeping task that only
+// queues jobs, and a hook after a deploy. Nothing of this package runs at load.
+package deps
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/lockfile"
+	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
+	"github.com/Docker-Hunterpedia/serverdock/internal/store"
+)
+
+// SourceAlert is the alert source: one episode for each app.
+const SourceAlert = "app_dependencies"
+
+// TaskName is the daily housekeeping task: it only queues jobs.
+const TaskName = "dependency_check"
+
+const (
+	maxTexts = 200
+	stale    = 72 * time.Hour
+)
+
+// Queue is the part of the scheduler this package uses.
+type Queue interface {
+	EnqueueDeps(ctx context.Context, p jobs.DepsPayload) error
+	Cancel(ctx context.Context, id int64, reason string) error
+}
+
+// Deps is what the check needs.
+type Deps struct {
+	DB    *store.Store
+	Data  string
+	Queue Queue
+	OSV   *OSV
+	// Files writes the lock files of the service's repository at commit into dir.
+	Files func(ctx context.Context, service int64, commit, dir string) ([]lockfile.File, error)
+	// Read parses them; nil: in a child process.
+	Read func(context.Context, lockfile.Task) (lockfile.Answer, error)
+	// MayRead refuses the child on a server where it could harm the panel (plan 0059).
+	MayRead func(context.Context) error
+	// Used is CISA's list of problems used in attacks; known false: nothing is said.
+	Used     func(context.Context) (map[string]string, bool)
+	Episodes *shield.Episodes
+	Log      *slog.Logger
+	Now      func() time.Time
+}
+
+func (d *Deps) now() time.Time {
+	if d.Now != nil {
+		return d.Now()
+	}
+	return time.Now()
+}
+
+func (d *Deps) log() *slog.Logger {
+	if d.Log != nil {
+		return d.Log
+	}
+	return slog.New(slog.DiscardHandler)
+}
+
+// app is a service as the check sees it.
+type app struct {
+	id            int64
+	project, name string
+	repo, dir     string // "": it does not build from Git
+	deploy        int    // the number of the active deploy, 0 none
+	commit        string // "" when it is not known
+}
+
+func (a app) ref() string { return a.project + "/" + a.name }
+
+// commitOf: the commit of the active deploy is that of its snapshot, else that of the build
+// that made its image.
+const appQuery = `SELECT s.id, p.name, s.name, COALESCE(g.repo_url, ''), COALESCE(g.context_dir, ''), COALESCE(d.number, 0),
+	COALESCE(NULLIF(json_extract(d.snapshot_json, '$.commit'), ''),
+		(SELECT b.commit_sha FROM builds b WHERE b.service_id = s.id AND b.image_id = d.image_id AND b.commit_sha IS NOT NULL AND b.source <> 'upload' ORDER BY b.id DESC LIMIT 1), '')
+	FROM services s JOIN projects p ON p.id = s.project_id
+	LEFT JOIN git_sources g ON g.service_id = s.id
+	LEFT JOIN deploys d ON d.id = s.active_deploy_id
+	WHERE NOT EXISTS (SELECT 1 FROM previews v WHERE v.project_id = p.id)`
+
+func (d *Deps) apps(ctx context.Context, where string, args ...any) ([]app, error) {
+	rows, err := d.DB.R.QueryContext(ctx, appQuery+where+` ORDER BY p.name, s.name`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []app
+	for rows.Next() {
+		var a app
+		if err := rows.Scan(&a.id, &a.project, &a.name, &a.repo, &a.dir, &a.deploy, &a.commit); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+var errNoApp = errors.New("deps: no such app")
+
+func (d *Deps) app(ctx context.Context, where string, args ...any) (app, error) {
+	l, err := d.apps(ctx, where, args...)
+	if err != nil {
+		return app{}, err
+	}
+	if len(l) == 0 {
+		return app{}, errNoApp
+	}
+	return l[0], nil
+}
+
+// row is dependency_checks.
+type row struct {
+	repo, waiting, commit, file     string
+	problem, problemSHA, incomplete string
+	deploy, count, leftOut          int
+	resultDeploy, resultCount       int
+	wholeRepo                       bool
+	readAt, askedAt                 string
+	packages                        []byte
+}
+
+// load reports on false when the check is off for the service.
+func (d *Deps) load(ctx context.Context, service int64) (r row, on bool, err error) {
+	err = d.DB.R.QueryRowContext(ctx, `SELECT repo_url, waiting, commit_sha, file, problem, problem_sha, incomplete, deploy_number, package_count, left_out,
+		result_deploy, result_count, whole_repo, COALESCE(read_at, ''), COALESCE(asked_at, ''), packages FROM dependency_checks WHERE service_id = ?`, service).
+		Scan(&r.repo, &r.waiting, &r.commit, &r.file, &r.problem, &r.problemSHA, &r.incomplete, &r.deploy, &r.count, &r.leftOut,
+			&r.resultDeploy, &r.resultCount, &r.wholeRepo, &r.readAt, &r.askedAt, &r.packages)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, false, nil
+	}
+	return r, err == nil, err
+}
+
+// errOff ends a run whose check was switched off.
+var errOff = errors.New("deps: the check was switched off")
+
+// still is asked before every request.
+func (d *Deps) still(service int64) func(context.Context) error {
+	return func(ctx context.Context) error {
+		var n int
+		if err := d.DB.R.QueryRowContext(ctx, `SELECT count(*) FROM dependency_checks WHERE service_id = ? AND waiting = ''`, service).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return errOff
+		}
+		return nil
+	}
+}
+
+func (d *Deps) exec(ctx context.Context, q string, args ...any) error {
+	return d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, q, args...)
+		return err
+	})
+}
+
+// Run is the deps_check job.
+func (d *Deps) Run(ctx context.Context, j jobs.Job) error {
+	var p jobs.DepsPayload
+	if err := json.Unmarshal(j.Payload, &p); err != nil {
+		return errors.New("deps: the job's payload is not readable")
+	}
+	err := d.check(ctx, p.Service, p.Read)
+	if errors.Is(err, errOff) || errors.Is(err, errNoApp) {
+		return nil
+	}
+	return err
+}
+
+// check reads the lock file when it must and asks about it. What goes wrong outside is
+// recorded on the row, in fixed words; the job fails only when the panel itself does.
+func (d *Deps) check(ctx context.Context, service int64, read bool) error {
+	r, on, err := d.load(ctx, service)
+	if err != nil || !on || r.waiting != "" {
+		return err
+	}
+	a, err := d.app(ctx, ` AND s.id = ?`, service)
+	if err != nil {
+		return err
+	}
+	if a.repo != r.repo {
+		return nil // waits for an administrator; status says so
+	}
+	problem := func(why, sha string) error {
+		return d.exec(ctx, `UPDATE dependency_checks SET problem = ?, problem_sha = ? WHERE service_id = ?`, why, sha, service)
+	}
+	// A file that could not be read is not tried again by itself for the same commit.
+	if a.commit != "" && a.commit == r.problemSHA && !read {
+		return nil
+	}
+	if read || r.packages == nil || a.commit != r.commit {
+		if a.commit == "" {
+			return problem("nocommit", "")
+		}
+		if err := d.read(ctx, a); err != nil {
+			var rf readFailed
+			if errors.As(err, &rf) {
+				if rf.forever {
+					return problem(rf.why, a.commit)
+				}
+				return problem(rf.why, "")
+			}
+			return err
+		}
+		if r, on, err = d.load(ctx, service); err != nil || !on {
+			return err
+		}
+	}
+	return d.ask(ctx, a, r)
+}
+
+type readFailed struct {
+	why     string
+	forever bool // not tried again until the next commit or "Check now"
+}
+
+func (e readFailed) Error() string { return e.why }
+
+// read reads the lock file at the app's commit and stores the list.
+func (d *Deps) read(ctx context.Context, a app) error {
+	if d.MayRead != nil {
+		if err := d.MayRead(ctx); err != nil {
+			return readFailed{why: err.Error()}
+		}
+	}
+	base := filepath.Join(d.Data, "deps")
+	if err := os.MkdirAll(base, 0o700); err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp(base, "read-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	if err := d.still(a.id)(ctx); err != nil {
+		return err
+	}
+	files, err := d.Files(ctx, a.id, a.commit, dir)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if errors.Is(err, deploy.ErrBuiltElsewhere) {
+			return readFailed{why: "elsewhere"}
+		}
+		d.log().Warn("dependencies: the repository could not be read", "service", a.ref(), "err", err.Error())
+		return readFailed{why: "git"}
+	}
+	if len(files) == 0 {
+		return readFailed{why: "nofile", forever: true}
+	}
+	parse := d.Read
+	if parse == nil {
+		parse = lockfile.ReadInChild
+	}
+	ans, err := parse(ctx, lockfile.Task{Files: files, Owner: owner(a.repo)})
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return readFailed{why: "Could not be read", forever: true}
+	}
+	var used, bad []string
+	for _, f := range ans.Files {
+		if f.Why == "" {
+			used = append(used, f.Name)
+		} else {
+			bad = append(bad, fileProblem(f.Name, f.Why))
+		}
+	}
+	if len(used) == 0 {
+		if len(bad) == 0 {
+			return readFailed{why: "nofile", forever: true}
+		}
+		return readFailed{why: strings.Join(bad, "; "), forever: true}
+	}
+	var buf bytes.Buffer
+	z := gzip.NewWriter(&buf)
+	if err := json.NewEncoder(z).Encode(ans.Packages); err != nil {
+		return err
+	}
+	if err := z.Close(); err != nil {
+		return err
+	}
+	return d.exec(ctx, `UPDATE dependency_checks SET commit_sha = ?, deploy_number = ?, file = ?, whole_repo = ?, packages = ?, package_count = ?, left_out = ?,
+		read_at = ?, incomplete = ?, problem = '', problem_sha = '' WHERE service_id = ?`,
+		a.commit, a.deploy, strings.Join(used, ", "), ans.WholeRepo, buf.Bytes(), len(ans.Packages), ans.LeftOut, jobs.FormatTime(d.now()), strings.Join(bad, "; "), a.id)
+}
+
+func fileProblem(name, why string) string {
+	if why == lockfile.ErrOtherSource.Error() {
+		return name + " uses another package source; nothing of it was sent"
+	}
+	return name + ": " + why
+}
+
+// owner is "host/owner" of a repository address.
+func owner(repo string) string {
+	s := strings.TrimPrefix(repo, "https://")
+	parts := strings.Split(s, "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	return parts[0] + "/" + parts[1]
+}
+
+func packages(b []byte) ([]lockfile.Package, error) {
+	if b == nil {
+		return nil, nil
+	}
+	z, err := gzip.NewReader(bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	var out []lockfile.Package
+	err = json.NewDecoder(io.LimitReader(z, 4<<20)).Decode(&out)
+	return out, err
+}
+
+// found is one finding before it is stored.
+type found struct {
+	id string
+	p  lockfile.Package
+}
+
+// ask asks OSV about the stored list and replaces the findings.
+func (d *Deps) ask(ctx context.Context, a app, r row) error {
+	list, err := packages(r.packages)
+	if err != nil {
+		return fmt.Errorf("deps: the stored list: %w", err)
+	}
+	fail := func(err error) error {
+		if errors.Is(err, errOff) || ctx.Err() != nil {
+			return err
+		}
+		return d.exec(ctx, `UPDATE dependency_checks SET problem = 'osv' WHERE service_id = ?`, a.id)
+	}
+	keys := make([]Key, len(list))
+	for i, p := range list {
+		keys[i] = Key{p.Ecosystem, p.Name, p.Version}
+	}
+	before := d.still(a.id)
+	refs, complete, err := d.OSV.Query(ctx, keys, before)
+	if err != nil {
+		return fail(err)
+	}
+	var finds []found
+	modified := map[string]string{}
+	for i, p := range list {
+		for _, ref := range refs[keys[i]] {
+			finds = append(finds, found{ref.ID, p})
+			modified[ref.ID] = ref.Modified
+		}
+	}
+	records, err := d.texts(ctx, modified, before)
+	if err != nil {
+		return fail(err)
+	}
+	partial := ""
+	if !complete {
+		partial = "partial"
+	}
+	now := jobs.FormatTime(d.now())
+	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
+		// An answer that is not complete never moves "asked": it cannot say "none".
+		res, err := tx.ExecContext(ctx, `UPDATE dependency_checks SET result_deploy = ?, result_count = ?, problem = ?,
+			asked_at = CASE WHEN ? THEN ? ELSE asked_at END WHERE service_id = ? AND waiting = ''`, r.deploy, len(list), partial, complete, now, a.id)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			return errOff
+		}
+		first := map[string]string{}
+		rows, err := tx.QueryContext(ctx, `SELECT osv_id || ' ' || ecosystem || ' ' || package, first_seen FROM dependency_findings WHERE service_id = ?`, a.id)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var k, at string
+			if err := rows.Scan(&k, &at); err != nil {
+				rows.Close()
+				return err
+			}
+			first[k] = at
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM dependency_findings WHERE service_id = ?`, a.id); err != nil {
+			return err
+		}
+		for _, f := range finds {
+			at := first[f.id+" "+f.p.Ecosystem+" "+f.p.Name]
+			if at == "" {
+				at = now
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO dependency_findings(service_id, osv_id, package, version, ecosystem, dev, first_seen) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				a.id, f.id, f.p.Name, f.p.Version, f.p.Ecosystem, f.p.Dev, at); err != nil {
+				return err
+			}
+		}
+		for _, rec := range records {
+			fixed, err := json.Marshal(rec.Fixed)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO osv_records(osv_id, modified, cve, summary, severity, withdrawn, fixed) VALUES (?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(osv_id) DO UPDATE SET modified = excluded.modified, cve = excluded.cve, summary = excluded.summary,
+				severity = excluded.severity, withdrawn = excluded.withdrawn, fixed = excluded.fixed`,
+				rec.ID, rec.Modified, rec.CVE, rec.Summary, rec.Severity, rec.Withdrawn, string(fixed)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	d.alert(ctx, a)
+	return nil
+}
+
+// texts reads the records that are new or changed, at most maxTexts in a run; the rest are
+// shown by id until a later day.
+func (d *Deps) texts(ctx context.Context, modified map[string]string, before func(context.Context) error) ([]Record, error) {
+	var out []Record
+	ids := make([]string, 0, len(modified))
+	for id := range modified {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		var have string
+		err := d.DB.R.QueryRowContext(ctx, `SELECT modified FROM osv_records WHERE osv_id = ?`, id).Scan(&have)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil && have == modified[id] {
+			continue
+		}
+		if len(out) == maxTexts {
+			break
+		}
+		if err := before(ctx); err != nil {
+			return nil, err
+		}
+		rec, err := d.OSV.Record(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		rec.Modified = modified[id]
+		out = append(out, rec)
+	}
+	return out, nil
+}
+
+// AfterDeploy queues the check of the app whose deploy just ended well. It only queues, so
+// a deploy is neither slower nor failed by it; a missed one is made up by the daily task.
+func (d *Deps) AfterDeploy(ctx context.Context, job int64) {
+	var service int64
+	err := d.DB.R.QueryRowContext(ctx, `SELECT d.service_id FROM deploys d JOIN dependency_checks c ON c.service_id = d.service_id WHERE d.job_id = ? AND d.status = 'succeeded' AND c.waiting = ''`, job).Scan(&service)
+	if err != nil {
+		return
+	}
+	a, err := d.app(ctx, ` AND s.id = ?`, service)
+	if err != nil {
+		return
+	}
+	r, on, err := d.load(ctx, service)
+	if err != nil || !on || a.commit != "" && a.commit == r.commit {
+		return
+	}
+	if err := d.Queue.EnqueueDeps(ctx, jobs.DepsPayload{Service: service, Read: true}); err != nil {
+		d.log().Warn("dependencies: the check could not be queued", "service", a.ref(), "err", err.Error())
+	}
+}
+
+// Task is the daily run: it compares what was read with what runs, oldest asked first, and
+// only queues.
+func (d *Deps) Task(ctx context.Context) (string, error) {
+	if err := d.exec(ctx, `DELETE FROM osv_records WHERE osv_id NOT IN (SELECT osv_id FROM dependency_findings)`); err != nil {
+		return "", err
+	}
+	d.closeGone(ctx)
+	rows, err := d.DB.R.QueryContext(ctx, `SELECT service_id FROM dependency_checks WHERE waiting = '' ORDER BY COALESCE(asked_at, ''), service_id`)
+	if err != nil {
+		return "", err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return "", err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return "", err
+	}
+	if len(ids) == 0 {
+		return "No app has the check switched on.", nil
+	}
+	n := 0
+	for _, id := range ids {
+		a, err := d.app(ctx, ` AND s.id = ?`, id)
+		if errors.Is(err, errNoApp) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		r, on, err := d.load(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		if !on || a.repo != r.repo {
+			continue
+		}
+		d.alert(ctx, a) // an answer that grew old stays as it is; a removed app's is closed below
+		if err := d.Queue.EnqueueDeps(ctx, jobs.DepsPayload{Service: id, Read: a.commit != r.commit && a.commit != r.problemSHA}); err != nil {
+			return "", err
+		}
+		n++
+	}
+	return fmt.Sprintf("Queued %d checks.", n), nil
+}
