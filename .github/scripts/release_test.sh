@@ -457,7 +457,13 @@ W=$root
 world "a tracked sesign"
 git_ add -f bin/sesign
 release "" --check "$V"
-stops "bin/sesign is a tracked file"
+stops "bin/ holds a tracked file"
+
+world "a tracked sesign in another spelling"
+blob=$(echo x | git_ hash-object -w --stdin)
+git_ update-index --add --cacheinfo "100755,$blob,Bin/Sesign"
+release "" --check "$V"
+stops "bin/ holds a tracked file"
 
 world "a final release marked as a pre-release"
 echo 'touch "$S/prerelease"' >"$W/gh/after-edit"
@@ -870,6 +876,9 @@ two_runs failure success 20 >"$W/gh/runs/templates.yml"
 release "" --check "$V"
 stops "templates.yml run of this commit is red"
 two_runs "" failure 20 >"$W/gh/runs/templates.yml"
+release "" --check "$V"
+stops "running: templates.yml"
+two_runs "" success 20 >"$W/gh/runs/templates.yml"
 release "" --check "$V"
 stops "running: templates.yml"
 }

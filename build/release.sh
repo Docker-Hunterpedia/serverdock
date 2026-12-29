@@ -70,8 +70,9 @@ preconditions() {
 		*) die "the origin of this repository is not $SLUG." ;;
 		esac
 	done
-	if g ls-files --error-unmatch -- bin/sesign >/dev/null 2>&1; then
-		die "bin/sesign is a tracked file, so a commit can replace the program that signs. Do not go on; find out who added it."
+	# Any spelling: the Mac's disk does not tell Bin/sesign from bin/sesign.
+	if g ls-files --error-unmatch -- ':(icase)bin' >/dev/null 2>&1; then
+		die "bin/ holds a tracked file, so a commit can replace the program that signs. Do not go on; find out who added it."
 	fi
 	[ -x "$REPO_DIR/bin/sesign" ] || die "bin/sesign is missing. Build it as RELEASING.md says (\"current: your Mac's Secure Enclave\")."
 	[ -f "$HOME/.serverdock-release/current.sekey" ] || die "$HOME/.serverdock-release/current.sekey is missing. See RELEASING.md (\"current: your Mac's Secure Enclave\")."
@@ -245,7 +246,7 @@ gate_state() {
 		# A newer run that is still going is waited for.
 		ids=$(printf '%s' "$list" | jq -r '
 			([.[] | .status == "completed"] | index(true)) as $i
-			| if $i != null and .[$i].conclusion == "success" then "ok \(.[$i].url)"
+			| if $i == 0 and .[0].conclusion == "success" then "ok \(.[0].url)"
 			  elif length > 0 and $i != 0 then "running \(.[0].url)"
 			  elif $i == 0 and (.[0].conclusion | . == "failure" or . == "timed_out" or . == "startup_failure") then "red \(.[0].url)"
 			  else "missing" end')
