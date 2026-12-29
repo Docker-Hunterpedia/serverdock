@@ -35,17 +35,20 @@ const (
 )
 
 // cappedBuffer takes at most max bytes of a child's output; more is an error.
+// The buffer is a field and not embedded: io.Copy would use its ReadFrom and pass the limit.
 type cappedBuffer struct {
-	bytes.Buffer
+	b   bytes.Buffer
 	max int
 }
 
 func (c *cappedBuffer) Write(p []byte) (int, error) {
-	if c.Len()+len(p) > c.max {
+	if c.b.Len()+len(p) > c.max {
 		return 0, errors.New("too much output")
 	}
-	return c.Buffer.Write(p)
+	return c.b.Write(p)
 }
+
+func (c *cappedBuffer) Bytes() []byte { return c.b.Bytes() }
 
 // childReasons are what a child may give as the reason of a failure.
 var childReasons = []string{"", hostjob.ReasonBadValue, hostjob.ReasonKeyFile, hostjob.ReasonKeyModes, hostjob.ReasonKeyThere,

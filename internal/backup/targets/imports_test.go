@@ -16,7 +16,7 @@ import (
 // fingerprint are read with x/crypto/ssh. The server's own SSH keys (plan 0049 D8) are public
 // keys that are parsed and fingerprinted there too.
 func TestOnlyThisPackageSpeaksSSH(t *testing.T) {
-	allowed := map[string]bool{"internal/backup/target.go": true, "internal/hostjob/access.go": true}
+	allowed := map[string]bool{"internal/backup/target.go": true, "internal/hostssh/hostssh.go": true}
 	root := "../../.."
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

@@ -41,19 +41,21 @@ const (
 )
 
 type limited struct {
-	bytes.Buffer
+	b   bytes.Buffer // not embedded: io.Copy would use its ReadFrom and pass the limit
 	cut bool
 }
 
 func (l *limited) Write(p []byte) (int, error) {
-	if room := explorerOutput - l.Len(); len(p) > room {
-		l.Buffer.Write(p[:max(room, 0)])
+	if room := explorerOutput - l.b.Len(); len(p) > room {
+		l.b.Write(p[:max(room, 0)])
 		l.cut = true
 	} else {
-		l.Buffer.Write(p)
+		l.b.Write(p)
 	}
 	return len(p), nil
 }
+
+func (l *limited) String() string { return l.b.String() }
 
 type clientRun struct {
 	out, errText string
