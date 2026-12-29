@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math/big"
 	"net/url"
 	"os"
@@ -365,6 +366,9 @@ type RestoreConfig struct {
 	KnownSchema int
 	Now         func() time.Time
 	FreeSpace   func(string) (uint64, error)
+	// LiveIsHealthy is set by the running server: a failed read of the live database then
+	// stops the restore. The console, which also restores over a broken one, leaves it off.
+	LiveIsHealthy bool
 	// atStep, set by a test, is called at each point of the restore where it can stop.
 	atStep func(step string) error
 }
@@ -440,14 +444,89 @@ func (r Restored) RaiseNewIDs(ctx context.Context, db *sql.DB) error {
 	return tx.Commit()
 }
 
-// Restore puts an archive's database, keys and certificates in place. It extracts
-// and checks first (authentic, schema known, database readable), makes the extracted
-// database safe to serve (prepareRestored), moves the keys and certificates it
-// replaces to DATA/backups/pre-restore-<utc>/ and renames the archive's into place,
-// and puts the database in place last, in the snapshot restore order. The old
-// database stays where it is until that rename, so a killed restore never leaves a
-// directory that looks like a fresh install. Nothing is destroyed.
+// Restore puts an archive's database, keys and certificates in place: Stage, then Place under
+// the journal, so that a stop at any point is finished by the next start or undone by the next
+// restore. It moves what it replaces to DATA/backups/pre-restore-<utc>/. Nothing is destroyed.
 func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	// A restore that was left unfinished is returned first: its kept folder holds the original
+	// state, which must be the live one again before anything else is done.
+	if err := Abandon(cfg.Data, cfg.Now()); err != nil {
+		return Restored{}, fmt.Errorf("statebackup: the unfinished restore could not be undone: %w", err)
+	}
+	out, err := Stage(ctx, cfg)
+	if err != nil {
+		_ = os.RemoveAll(NewDir(cfg.Data))
+		return out, err
+	}
+	if err := cfg.step(stepPrepared); err != nil {
+		return out, err
+	}
+	journal, err := NewJournal(cfg.Data, KindRestore, out.now)
+	if err != nil {
+		return out, err
+	}
+	journal.Source, journal.BackupTime, journal.BackupVersion = "console", out.Facts.Created, out.Facts.Version
+	journal.Phase = PhasePlacing
+	if err := syncTree(NewDir(cfg.Data)); err != nil {
+		return out, err
+	}
+	if err := WriteJournal(cfg.Data, journal); err != nil {
+		return out, err
+	}
+	kept := filepath.Join(cfg.Data, "backups", journal.Kept)
+	err = Place(cfg.Data, journal, func(point string) error {
+		if point == stepKeysMoved || point == stepKeysPlaced || point == stepBeforeDatabase || point == stepDone {
+			return cfg.step(point)
+		}
+		return nil
+	})
+	if len(journal.Old) > 0 {
+		if there, _ := exists(kept); there {
+			out.Kept = kept
+		}
+	}
+	if err != nil {
+		return out, err
+	}
+	journal.Phase, journal.Ended = PhaseDone, cfg.Now().UTC()
+	if err := WriteJournal(cfg.Data, journal); err != nil {
+		return out, err
+	}
+	if len(journal.Old) == 0 {
+		_ = os.Remove(kept) // empty
+	}
+	_ = os.RemoveAll(NewDir(cfg.Data))
+	return out, nil
+}
+
+// Abandon returns the state that an unfinished journal was replacing and ends it. Without one
+// it does nothing. The caller holds the data-directory lock and has no database open.
+func Abandon(data string, now time.Time) error {
+	j, err := ReadJournal(data)
+	if err != nil || j == nil || j.Finished() {
+		return err
+	}
+	j.Phase = PhaseReturning
+	if err := WriteJournal(data, j); err != nil {
+		return err
+	}
+	if err := Return(data, j, nil); err != nil {
+		return err
+	}
+	j.Phase, j.Ended = PhaseReturned, now.UTC()
+	if err := WriteJournal(data, j); err != nil {
+		return err
+	}
+	return os.RemoveAll(NewDir(data))
+}
+
+// Stage prepares the state of an archive in DATA/restore/new: decrypted, checked, and its
+// database made safe to serve. Nothing that is live is changed. On an error the caller removes
+// DATA/restore/new.
+func Stage(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -464,12 +543,13 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if err != nil {
 		return Restored{}, err
 	}
-	work, err := tmpDir(cfg.Data, "restore-")
-	if err != nil {
+	src := NewDir(cfg.Data)
+	if err := os.RemoveAll(src); err != nil {
 		return Restored{}, err
 	}
-	defer os.RemoveAll(work)
-	src := filepath.Join(work, "copy")
+	if err := os.MkdirAll(RestoreDir(cfg.Data), 0o700); err != nil {
+		return Restored{}, err
+	}
 	facts, err := Extract(f, cfg.Passphrase, src, maxTotal)
 	if err != nil {
 		return Restored{}, err
@@ -487,13 +567,26 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 	if qerr != nil || qc != "ok" {
 		return Restored{Facts: facts}, fmt.Errorf("statebackup: the archived database failed its integrity check (%s %v)", qc, qerr)
 	}
-	// On the extracted copy, so a stop or a failure never leaves an unprepared
-	// database in service.
+	out, err := prepareStaged(ctx, cfg, src, facts.Created)
+	out.Facts = facts
+	if err != nil {
+		return out, fmt.Errorf("statebackup: preparing the archived database: %w; nothing was changed", err)
+	}
+	return out, nil
+}
+
+// prepareStaged makes the database in src, a private copy, safe to serve beside the live state
+// in cfg.Data. created is when the state in src was made.
+func prepareStaged(ctx context.Context, cfg RestoreConfig, src string, created time.Time) (Restored, error) {
 	now := cfg.Now()
-	// Read before anything is moved.
-	current, checked := currentCerts(ctx, cfg.Data, src)
+	current, checked, rerr := currentCerts(ctx, cfg.Data, src)
+	if rerr != nil && cfg.LiveIsHealthy {
+		// In the running server the live database is open and healthy: a read that failed
+		// must not let a revoked server's old certificate back in.
+		return Restored{}, fmt.Errorf("which server certificates are current could not be read: %w", rerr)
+	}
 	var revoked, unchecked []RevokedServer
-	ended, raised, err := prepareRestored(ctx, filepath.Join(src, dbName), now, facts.Created, func(tx *sql.Tx) (err error) {
+	ended, raised, err := prepareRestored(ctx, filepath.Join(src, dbName), now, created, func(tx *sql.Tx) (err error) {
 		named, err := checkServers(ctx, tx, current, checked, now)
 		if checked {
 			revoked = named
@@ -503,87 +596,19 @@ func Restore(ctx context.Context, cfg RestoreConfig) (Restored, error) {
 		return err
 	}, liveCounters(ctx, cfg.Data))
 	if err != nil {
-		return Restored{Facts: facts}, fmt.Errorf("statebackup: preparing the archived database: %w; nothing was changed", err)
+		return Restored{}, err
 	}
-	if err := cfg.step(stepPrepared); err != nil {
-		return Restored{Facts: facts}, err
-	}
-	// Keep what is replaced.
-	kept := filepath.Join(cfg.Data, "backups", "pre-restore-"+now.UTC().Format(nameTime))
-	moved := false
-	// keep puts a current file or directory into kept with put (a rename or a link).
-	keep := func(n string, put func(from, to string) error) error {
-		p := filepath.Join(cfg.Data, n)
-		if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
-			return nil
-		} else if err != nil {
+	return Restored{Ended: ended, ServersChecked: checked, Revoked: revoked, Unchecked: unchecked, now: now, created: created, raised: raised}, nil
+}
+
+// syncTree syncs every folder under dir, and dir: writeEntry syncs the files, not their names.
+func syncTree(dir string) error {
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
 			return err
 		}
-		if !moved {
-			if err := os.MkdirAll(kept, 0o700); err != nil {
-				return err
-			}
-			moved = true
-		}
-		if err := put(p, filepath.Join(kept, n)); err != nil {
-			return fmt.Errorf("statebackup: moving the current %s aside: %w", n, err)
-		}
-		return nil
-	}
-	for _, n := range []string{"keys", "pki"} {
-		if err := keep(n, os.Rename); err != nil {
-			return Restored{Facts: facts}, err
-		}
-	}
-	if err := cfg.step(stepKeysMoved); err != nil {
-		return Restored{Facts: facts}, err
-	}
-	for _, n := range []string{"keys", "pki"} {
-		p := filepath.Join(src, n)
-		if _, err := os.Lstat(p); errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err := os.Rename(p, filepath.Join(cfg.Data, n)); err != nil {
-			return Restored{Facts: facts}, fmt.Errorf("statebackup: putting the archive's %s in place: %w", n, err)
-		}
-	}
-	if err := cfg.step(stepKeysPlaced); err != nil {
-		return Restored{Facts: facts}, err
-	}
-	// A second name for the old database, which RestoreSnapshot then renames over. A
-	// file system without hard links gets the rename.
-	linkOrRename := func(from, to string) error {
-		if os.Link(from, to) == nil {
-			return nil
-		}
-		return os.Rename(from, to)
-	}
-	for _, n := range []string{store.FileName, store.FileName + "-wal", store.FileName + "-shm"} {
-		if err := keep(n, linkOrRename); err != nil {
-			return Restored{Facts: facts}, err
-		}
-	}
-	if moved {
-		// The old database's other name must be on disk before the rename over it.
-		if err := store.SyncDir(kept); err != nil {
-			return Restored{Facts: facts}, err
-		}
-	}
-	if err := cfg.step(stepBeforeDatabase); err != nil {
-		return Restored{Facts: facts}, err
-	}
-	if err := store.RestoreSnapshot(cfg.Data, filepath.Join(src, dbName)); err != nil {
-		return Restored{Facts: facts}, err
-	}
-	out := Restored{Facts: facts, Ended: ended, ServersChecked: checked, Revoked: revoked, Unchecked: unchecked, now: now, created: facts.Created, raised: raised}
-	if moved {
-		out.Kept = kept
-		_ = store.SyncDir(filepath.Dir(kept))
-	}
-	if err := cfg.step(stepDone); err != nil {
-		return out, err
-	}
-	return out, nil
+		return store.SyncDir(p)
+	})
 }
 
 // restoreCancelReason is what a job cancelled by a restore says about itself.
