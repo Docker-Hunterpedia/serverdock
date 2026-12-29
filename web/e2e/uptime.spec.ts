@@ -19,6 +19,9 @@ const CHECKS = [
 ];
 const SLOTS = Array.from({ length: 48 }, (_, i) => ({ at: ago((48 - i) * 30), good: 30, failed: 0, ms_avg: i === 20 ? null : 180 + (i % 5) * 9, ms_max: 320 }));
 
+// A state is a mark and a word in one badge. The table and the cards are both in the page; one of them is shown.
+const badge = (page: Page, word: string) => page.locator('.badge').filter({ hasText: word, visible: true }).first();
+
 async function fake(page: Page, failing: string[] = []) {
 	await page.route(/\/api\/v1\/actions\/uptime\.(list|get)$/, (route) => {
 		const name = route.request().url().split('.').pop();
@@ -40,7 +43,7 @@ test.describe('Uptime', () => {
 		await expect(page.getByText('All checks from this server fail.')).toBeVisible();
 		await expect(page.getByText('If this server is down, ServerDock cannot tell you')).toBeVisible();
 		await expect(page.getByText('This server checks itself.')).toBeVisible();
-		for (const word of ['Down', 'Up', 'Unknown']) await expect(page.getByText(word, { exact: true }).first()).toBeVisible();
+		for (const word of ['Down', 'Up', 'Unknown']) await expect(badge(page, word)).toBeVisible();
 		await expect(page.getByRole('img', { name: /^Shop: 1 day with an outage, data for 84 days of 90$/ })).toBeVisible();
 		await expect(page.getByRole('img', { name: /^Database port: No data yet$/ })).toBeVisible();
 		await expect(page.getByRole('img', { name: /^Answer time over 24 hours/ })).toBeVisible();
@@ -77,13 +80,13 @@ test.describe('Uptime', () => {
 		await dlg.getByRole('button', { name: 'Add check' }).click();
 		await expect(dlg).toBeHidden();
 		await expect(page.getByText('Its state is unknown until the first answer.')).toBeVisible();
-		await expect(page.getByText('Unknown', { exact: true }).first()).toBeVisible();
+		await expect(badge(page, 'Unknown')).toBeVisible();
 		await noScroll(page);
 
 		const menu = page.getByRole('button', { name: 'Actions for Shop' });
 		await menu.click();
 		await page.getByRole('button', { name: 'Pause', exact: true }).click();
-		await expect(page.getByText('Paused', { exact: true }).first()).toBeVisible();
+		await expect(badge(page, 'Paused')).toBeVisible();
 		await menu.click();
 		await page.getByRole('button', { name: 'Remove', exact: true }).click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Remove “Shop”' }).click();
