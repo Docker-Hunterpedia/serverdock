@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"go.yaml.in/yaml/v3"
 
@@ -62,7 +63,7 @@ func collect(t *testing.T, all map[string]blueprint) (src, logos string) {
 }
 
 // importInto runs the importer and returns the archive and what it printed.
-func importInto(t *testing.T, src, logos, out string) (*zip.Reader, string) {
+func importInto(t *testing.T, src, logos, out string) (fs.FS, string) {
 	t.Helper()
 	var log bytes.Buffer
 	if err := run(src, logos, "abc1234", out, "../../../templates", true, &log); err != nil {
@@ -76,7 +77,21 @@ func importInto(t *testing.T, src, logos, out string) (*zip.Reader, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return z, log.String()
+	texts, err := templates.Texts(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The files of the archive: its own entries, and the texts its parts hold.
+	all := fstest.MapFS{}
+	for name, data := range texts {
+		all[name] = &fstest.MapFile{Data: data}
+	}
+	index, err := fs.ReadFile(z, "index.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	all["index.json"] = &fstest.MapFile{Data: index}
+	return all, log.String()
 }
 
 func read(t *testing.T, fsys fs.FS, name string) string {

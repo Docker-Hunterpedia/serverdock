@@ -249,6 +249,11 @@ func readTemplate(fsys fs.FS, id string, lock map[string]string, community bool)
 	if err != nil {
 		return nil, err
 	}
+	return parseTemplate(id, meta, file, lock, community)
+}
+
+// parseTemplate checks the two files of a template and makes it.
+func parseTemplate(id string, meta, file []byte, lock map[string]string, community bool) (*Template, error) {
 	t := &Template{ID: id, Origin: OriginServerDock, file: string(file)}
 	if community {
 		t.Origin = OriginCommunity

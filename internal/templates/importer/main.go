@@ -3,13 +3,17 @@
 //
 //	go run ./internal/templates/importer -src <checkout> -logos <dir of <id>.webp> -commit <sha>
 //
+// The layout of the archive is in internal/templates/community.go.
+//
 // Nothing of the checkout is run, and it is never linked into the server. A template is taken
 // only when it can be said in our format without guessing and the Compose reader accepts it.
 package main
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -179,12 +183,7 @@ func run(src, logos, commit, out, ours string, verbose bool, log io.Writer) erro
 		files = append(files, file{id + "/logo.webp", ourLogo[id]})
 	}
 	slices.SortFunc(idx.Templates, func(a, b templates.Entry) int { return strings.Compare(a.ID, b.ID) })
-	index, err := json.Marshal(idx)
-	if err != nil {
-		return err
-	}
-	files = append(files, file{"index.json", index})
-	if err := write(out, files); err != nil {
+	if err := write(out, idx, files); err != nil {
 		return err
 	}
 	fmt.Fprintf(log, "taken: %d of %d templates (%d values rewritten from fixed passwords), %d pictures for tested templates\n", len(idx.Templates), len(dirs), rewritten, len(idx.Logos))
@@ -194,42 +193,104 @@ func run(src, logos, commit, out, ours string, verbose bool, log io.Writer) erro
 	return nil
 }
 
-// write makes the archive the same, byte for byte, from the same files.
-func write(path string, files []file) error {
-	slices.SortFunc(files, func(a, b file) int { return strings.Compare(a.name, b.name) })
+// partSize is how many templates a part of the texts holds: enough to compress well (deflate
+// looks back 32 KB), small enough that opening one template unpacks little.
+const partSize = 64
+
+// write makes the archive the same, byte for byte, from the same index and files. files
+// holds the texts and the pictures, in any order.
+func write(path string, idx templates.Index, files []file) error {
+	idx.PartSize = partSize
+	index, err := json.Marshal(idx)
+	if err != nil {
+		return err
+	}
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
-	for _, f := range files {
-		method := zip.Deflate
-		if strings.HasSuffix(f.name, ".webp") {
-			method = zip.Store // it is compressed already
+	z.RegisterCompressor(zip.Deflate, func(w io.Writer) (io.WriteCloser, error) { return flate.NewWriter(w, flate.BestCompression) })
+	add := func(name string, method uint16, data []byte) error {
+		w, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: method})
+		if err == nil {
+			_, err = w.Write(data)
 		}
-		w, err := z.CreateHeader(&zip.FileHeader{Name: f.name, Method: method})
-		if err != nil {
+		return err
+	}
+	if err := add("index.json", zip.Deflate, index); err != nil {
+		return err
+	}
+	byName := map[string][]byte{}
+	for _, f := range files {
+		byName[f.name] = f.data
+	}
+	// The parts follow the order of the index: that is how a template is found.
+	n := 0
+	for part := range slices.Chunk(idx.Templates, partSize) {
+		var tarred bytes.Buffer
+		t := tar.NewWriter(&tarred)
+		for _, e := range part {
+			for _, name := range []string{e.ID + "/compose.yaml", e.ID + "/template.toml"} {
+				data, ok := byName[name]
+				if !ok {
+					return fmt.Errorf("%s is missing", name)
+				}
+				if err := t.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data)), Format: tar.FormatUSTAR}); err != nil {
+					return err
+				}
+				if _, err := t.Write(data); err != nil {
+					return err
+				}
+			}
+		}
+		if err := t.Close(); err != nil {
 			return err
 		}
-		if _, err := w.Write(f.data); err != nil {
+		if err := add(templates.PartName(n), zip.Deflate, tarred.Bytes()); err != nil {
+			return err
+		}
+		n++
+	}
+	for _, name := range slices.Sorted(maps.Keys(byName)) {
+		if !strings.HasSuffix(name, ".webp") {
+			continue
+		}
+		if err := add(name, zip.Store, byName[name]); err != nil { // compressed already
 			return err
 		}
 	}
 	if err := z.Close(); err != nil {
 		return err
 	}
+	// What the server would refuse to read is not written.
+	made, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		return err
+	}
+	if _, err := templates.Texts(made); err != nil {
+		return err
+	}
 	return os.WriteFile(path, buf.Bytes(), 0o644)
 }
 
-// readPrevious is the archive that is there, for the versions of the templates: nothing of
-// it when there is none.
+// readPrevious is the texts of the archive that is there, for the versions of the templates:
+// nothing of it when there is none.
 func readPrevious(path string) fs.FS {
+	out := fstest.MapFS{}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fstest.MapFS{}
+		return out
 	}
 	z, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return fstest.MapFS{}
+		return out
 	}
-	return z
+	texts, err := templates.Texts(z)
+	if err != nil {
+		return out
+	}
+	for name, data := range texts {
+		out[name] = &fstest.MapFile{Data: data}
+	}
+	return out
 }
 
 // check gives the template its version and reads it as the installer does. The version

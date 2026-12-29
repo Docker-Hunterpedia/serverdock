@@ -1,14 +1,20 @@
 package templates
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	catalogfiles "github.com/Docker-Hunterpedia/serverdock/templates"
 )
@@ -74,9 +80,13 @@ func TestCommunityTemplatesReadAsTheIndexSays(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	texts := allTexts(t, z)
 	seen := map[string]bool{"index.json": true}
+	for n := 0; n*idx.PartSize < len(idx.Templates); n++ {
+		seen[PartName(n)] = true
+	}
 	for _, e := range idx.Templates {
-		x, err := CheckCommunity(z, e.ID)
+		x, err := CheckCommunity(texts, e.ID)
 		if err != nil {
 			t.Errorf("%s: %v", e.ID, err)
 			continue
@@ -95,7 +105,7 @@ func TestCommunityTemplatesReadAsTheIndexSays(t *testing.T) {
 		if len([]rune(e.Summary)) > 160 || strings.ContainsAny(e.Summary, "\n\r\t") {
 			t.Errorf("%s: summary %q", e.ID, e.Summary)
 		}
-		seen[e.ID+"/compose.yaml"], seen[e.ID+"/template.toml"], seen[e.ID+"/logo.webp"] = true, true, e.Logo
+		seen[e.ID+"/logo.webp"] = e.Logo
 	}
 	for _, id := range idx.Logos {
 		seen[id+"/logo.webp"] = true
@@ -106,9 +116,121 @@ func TestCommunityTemplatesReadAsTheIndexSays(t *testing.T) {
 			t.Errorf("nothing reads %s", f.Name)
 		}
 	}
+	// Nor in a part of the texts.
+	if len(texts) != 2*len(idx.Templates) {
+		t.Errorf("%d texts for %d templates", len(texts), len(idx.Templates))
+	}
 	for _, id := range idx.Logos {
 		if _, err := fs.Stat(z, id+"/logo.webp"); err != nil {
 			t.Errorf("%s: %v", id, err)
+		}
+	}
+}
+
+func allTexts(t *testing.T, z *zip.Reader) fstest.MapFS {
+	t.Helper()
+	all, err := Texts(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := fstest.MapFS{}
+	for name, data := range all {
+		out[name] = &fstest.MapFile{Data: data}
+	}
+	return out
+}
+
+// The repacking of commit 9e71cec into parts changed no byte of a template, a picture or the
+// index: the digest was taken of the archive as it was before, one entry per file. An import
+// of another commit has nothing to compare with.
+func TestTheRepackedCatalogIsTheImportedOne(t *testing.T) {
+	z, idx, done, err := community(catalogfiles.FS)
+	defer done()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idx.Commit != "9e71cec" {
+		t.Logf("commit %s was not repacked", idx.Commit)
+		return
+	}
+	files := allTexts(t, z)
+	for _, f := range z.File {
+		if strings.HasSuffix(f.Name, ".webp") {
+			data, err := fs.ReadFile(z, f.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			files[f.Name] = &fstest.MapFile{Data: data}
+		}
+	}
+	partSize := idx.PartSize
+	idx.PartSize = 0
+	raw, err := json.Marshal(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["index.json"] = &fstest.MapFile{Data: raw}
+	h := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		fmt.Fprintf(h, "%s\x00%d\x00", name, len(files[name].Data))
+		h.Write(files[name].Data)
+	}
+	const before = "b4676392322e92f353acf706d7cb0a0d5d26a63c3ebedb17d250cd596c0a3fb7"
+	if got := hex.EncodeToString(h.Sum(nil)); got != before || len(files) != 1308 {
+		t.Errorf("%d files, %s", len(files), got)
+	}
+	// One template as the server opens it is the same as in the whole.
+	idx.PartSize = partSize
+	for i, e := range idx.Templates {
+		meta, file, err := texts(z, idx, i)
+		if err != nil || !bytes.Equal(meta, files[e.ID+"/template.toml"].Data) || !bytes.Equal(file, files[e.ID+"/compose.yaml"].Data) {
+			t.Fatalf("%s: %v", e.ID, err)
+		}
+	}
+}
+
+// A damaged archive is an error: not a panic, not a large read and not another text.
+func TestADamagedArchiveIsRefused(t *testing.T) {
+	tarred := func(name string, data []byte) []byte {
+		var b bytes.Buffer
+		w := tar.NewWriter(&b)
+		_ = w.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(data))})
+		_, _ = w.Write(data)
+		_ = w.Close()
+		return b.Bytes()
+	}
+	// open makes an archive of one template and reads it and its picture.
+	open := func(partSize int, part, logo []byte) error {
+		var b bytes.Buffer
+		w := zip.NewWriter(&b)
+		index := marshalled(Index{Templates: []Entry{{ID: "a", Logo: true}}, PartSize: partSize})
+		for name, data := range map[string][]byte{"index.json": []byte(index), PartName(0): part, "a/logo.webp": logo} {
+			f, err := w.Create(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = f.Write(data)
+		}
+		_ = w.Close()
+		fsys := fstest.MapFS{CommunityFile: {Data: b.Bytes()}, lockFile: {Data: []byte("[images]\n")}}
+		if _, _, err := Logo(fsys, "a"); err != nil {
+			return err
+		}
+		_, err := lookup(fsys, "a")
+		return err
+	}
+	small := tarred("a/template.toml", []byte("x"))
+	for what, err := range map[string]error{
+		"no part size":    open(0, small, nil),
+		"a missing text":  open(1, small, nil),
+		"not a tar":       open(1, bytes.Repeat([]byte("x"), 2048), nil),
+		"a cut off tar":   open(1, tarred("a/compose.yaml", make([]byte, 4096))[:1000], nil),
+		"a large text":    open(1, tarred("a/compose.yaml", make([]byte, maxText+1)), nil),
+		"a large part":    open(1, tarred("b/compose.yaml", make([]byte, maxPart)), nil),
+		"a large picture": open(1, small, make([]byte, maxLogo+1)),
+	} {
+		if err == nil {
+			t.Errorf("%s is read", what)
 		}
 	}
 }
