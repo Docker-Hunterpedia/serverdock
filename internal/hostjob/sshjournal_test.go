@@ -3,6 +3,7 @@ package hostjob
 import (
 	"encoding/json"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -78,16 +79,17 @@ func TestSSHKeepAfterSignInOfTheJournal(t *testing.T) {
 		if len(j.signIns.Keys) != 2 || j.signIns.Failed != 2 {
 			t.Fatalf("%s: %d key sign-ins, %d failed", image, len(j.signIns.Keys), j.signIns.Failed)
 		}
-		proof, other := newSignIns(c, j.signIns.Keys)
+		proof, other := newSignIns(c, j.signIns.Keys, nowhere)
 		if proof == nil || other != nil || proof.PID != j.signIns.Keys[1].PID || proof.Account != "ops" {
 			t.Fatalf("%s: proof %+v, other %+v", image, proof, other)
 		}
-		if p, o := newSignIns(c, j.signIns.Keys[:1]); p != nil || o != nil {
+		if p, o := newSignIns(c, j.signIns.Keys[:1], nowhere); p != nil || o != nil {
 			t.Errorf("%s: the sign-in before the reload counted: %+v %+v", image, p, o)
 		}
 
 		for name, seen := range map[string]SSHSignIns{"after": j.signIns, "only before": {Known: true, Keys: j.signIns.Keys[:1]}} {
 			r := newRig(t)
+			r.d.OwnNetworks = func() ([]netip.Prefix, error) { return nil, nil }
 			r.boot(c.BootID)
 			state, err := json.Marshal(c)
 			if err != nil {

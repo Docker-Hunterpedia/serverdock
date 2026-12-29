@@ -106,6 +106,8 @@ type SSHSignInsOut struct {
 	SSHSignIns
 	Proof *KeySignIn `json:"proof,omitempty" doc:"a new sign-in with a key of an account that can act as root"`
 	Other *KeySignIn `json:"other,omitempty" doc:"a new sign-in that does not count for Keep"`
+	// OtherFromHere: other came from this server or a container on it.
+	OtherFromHere bool `json:"other_from_here,omitempty"`
 }
 
 type signInCache struct {
@@ -130,15 +132,15 @@ func (d *Deps) signIns(ctx context.Context) (SSHSignIns, error) {
 }
 
 // newSignIns are the sign-ins with a key that began after SSH loaded the change: the newest
-// that counts for Keep, and the newest that does not.
-func newSignIns(c SSHChange, keys []KeySignIn) (proof, other *KeySignIn) {
+// that counts for Keep, and the newest that does not. One from here (fromHere) never counts.
+func newSignIns(c SSHChange, keys []KeySignIn, fromHere func(string) bool) (proof, other *KeySignIn) {
 	boot := strings.ReplaceAll(c.BootID, "-", "")
 	for i := range keys {
 		k := keys[i]
 		if c.LoadNS <= 0 || k.Boot != boot || k.Mono <= c.LoadNS/1000 || slices.Contains(c.Before, k.PID) {
 			continue
 		}
-		if slices.ContainsFunc(c.Provers, func(p SSHProver) bool {
+		if !fromHere(k.Address) && slices.ContainsFunc(c.Provers, func(p SSHProver) bool {
 			return p.Account == k.Account && slices.Contains(p.Fingerprints, k.Fingerprint)
 		}) {
 			proof = &k
@@ -156,7 +158,9 @@ func (d *Deps) sshSignIns(ctx context.Context) (SSHSignInsOut, error) {
 	}
 	out := SSHSignInsOut{SSHSignIns: data}
 	if c, waiting, err := ReadSSHChange(d.FS, d.currentBootID()); err == nil && waiting {
-		out.Proof, out.Other = newSignIns(c, data.Keys)
+		here := d.fromThisServer()
+		out.Proof, out.Other = newSignIns(c, data.Keys, here)
+		out.OtherFromHere = out.Other != nil && here(out.Other.Address)
 	}
 	d.judgeSignIns(ctx, data)
 	return out, nil
@@ -284,7 +288,7 @@ func registerSSH(r *actions.Registry, d *Deps) {
 					if err != nil {
 						return SSHDone{}, err
 					}
-					if proof, _ := newSignIns(change, data.Keys); proof == nil {
+					if proof, _ := newSignIns(change, data.Keys, d.fromThisServer()); proof == nil {
 						return SSHDone{}, actions.Conflict("%s", TextSSHNoSignIn)
 					}
 				}

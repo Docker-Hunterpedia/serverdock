@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -352,7 +353,10 @@ type Deps struct {
 		SSHFailuresOver()
 	}
 	// Mono is CLOCK_MONOTONIC (nil: the real one).
-	Mono        func() int64
+	Mono func() int64
+	// OwnNetworks reads this server's addresses and its containers' networks (nil: the
+	// interfaces).
+	OwnNetworks func() ([]netip.Prefix, error)
 	signInCache signInCache
 	Log         *slog.Logger
 	Now         func() time.Time

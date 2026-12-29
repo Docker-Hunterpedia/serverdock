@@ -228,7 +228,7 @@
 				<p><StatusIcon name="info" /> A sign-in with a key was seen at {when(signIns.proof.at / 1000)}, account {signIns.proof.account}, from {signIns.proof.address}. Was that you?</p>
 			{:else}
 				<p class="note">No new sign-in with a key has been seen yet.</p>
-				{#if signIns?.other}<p class="note">A sign-in of {signIns.other.account} from {signIns.other.address} was seen. It does not count: that account cannot act as root with a key that was checked.</p>{/if}
+				{#if signIns?.other}<p class="note">A sign-in of {signIns.other.account} from {signIns.other.address} was seen. It does not count: {signIns.other_from_here ? 'it came from this server or one of its containers, not from your computer.' : 'that account cannot act as root with a key that was checked.'}</p>{/if}
 				<label class="chk"><input type="checkbox" bind:checked={ticked} /> I did not test SSH. If it does not work, I can get in through my provider’s console.</label>
 			{/if}
 			<div class="actions">

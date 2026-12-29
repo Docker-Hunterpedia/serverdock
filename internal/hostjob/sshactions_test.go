@@ -27,7 +27,7 @@ func TestSSHNewSignIns(t *testing.T) {
 	c := SSHChange{BootID: "aaaa-bbbb", LoadNS: 5_000_000, Before: []int{10},
 		Provers: []SSHProver{{Account: "ops", Fingerprints: []string{"SHA256:ok"}}}}
 	good := KeySignIn{Boot: "aaaabbbb", Mono: 6000, PID: 11, Account: "ops", Fingerprint: "SHA256:ok"}
-	if p, o := newSignIns(c, []KeySignIn{good}); p == nil || o != nil {
+	if p, o := newSignIns(c, []KeySignIn{good}, nowhere); p == nil || o != nil {
 		t.Fatalf("%v %v", p, o)
 	}
 	for name, change := range map[string]func(*KeySignIn){
@@ -37,7 +37,7 @@ func TestSSHNewSignIns(t *testing.T) {
 	} {
 		k := good
 		change(&k)
-		if p, o := newSignIns(c, []KeySignIn{k}); p != nil || o != nil {
+		if p, o := newSignIns(c, []KeySignIn{k}, nowhere); p != nil || o != nil {
 			t.Errorf("%s: %v %v", name, p, o)
 		}
 	}
@@ -47,12 +47,12 @@ func TestSSHNewSignIns(t *testing.T) {
 	} {
 		k := good
 		change(&k)
-		if p, o := newSignIns(c, []KeySignIn{k}); p != nil || o == nil {
+		if p, o := newSignIns(c, []KeySignIn{k}, nowhere); p != nil || o == nil {
 			t.Errorf("%s: %v %v", name, p, o)
 		}
 	}
 	c.LoadNS = 0
-	if p, _ := newSignIns(c, []KeySignIn{good}); p != nil {
+	if p, _ := newSignIns(c, []KeySignIn{good}, nowhere); p != nil {
 		t.Error("SSH was not reloaded yet, and a sign-in counted")
 	}
 }
@@ -82,3 +82,5 @@ func TestSSHSetRecorded(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func nowhere(string) bool { return false }
