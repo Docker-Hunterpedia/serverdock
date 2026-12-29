@@ -63,6 +63,9 @@ func (d *Deps) Refuse(ctx context.Context, kind string, jobID int64) string {
 	if d.Paused != nil && d.Paused() {
 		return TextPaused
 	}
+	if d.EndOverdue != nil {
+		d.EndOverdue(ctx)
+	}
 	if checks.HostChangeArmed(d.FS) {
 		return TextDeadman
 	}

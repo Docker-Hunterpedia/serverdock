@@ -20218,6 +20218,9 @@
                   },
                   "seconds_left": {
                     "type": "integer"
+                  },
+                  "unfinished": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -20256,6 +20259,83 @@
               "password": {
                 "description": "ServerDock's setting of password sign-in: off, or own (the server's own setting counts)",
                 "type": "string"
+              },
+              "provers": {
+                "additionalProperties": false,
+                "properties": {
+                  "password_off": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "account": {
+                          "type": "string"
+                        },
+                        "fingerprints": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "account",
+                        "fingerprints"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "root_keys": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "account": {
+                          "type": "string"
+                        },
+                        "fingerprints": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "account",
+                        "fingerprints"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "root_off": {
+                    "items": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "account": {
+                          "type": "string"
+                        },
+                        "fingerprints": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "account",
+                        "fingerprints"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "password_off",
+                  "root_keys",
+                  "root_off"
+                ],
+                "type": "object"
               },
               "refusals": {
                 "additionalProperties": false,
@@ -20303,6 +20383,7 @@
               "seen",
               "notice",
               "refusals",
+              "provers",
               "listens",
               "configured"
             ],
@@ -20311,6 +20392,10 @@
           "ssh": {
             "additionalProperties": false,
             "properties": {
+              "accepts_passwords": {
+                "description": "on (SSH takes a password from someone), off (from nobody) or unknown",
+                "type": "string"
+              },
               "authorized_keys_command": {
                 "description": "an AuthorizedKeysCommand also gives keys",
                 "type": "boolean"
@@ -20324,6 +20409,10 @@
               },
               "changeable": {
                 "description": "false: keys are only shown (another AuthorizedKeysFile, an AuthorizedKeysCommand, or settings that cannot be read)",
+                "type": "boolean"
+              },
+              "other_server": {
+                "description": "another SSH server listens on this server; ServerDock does not change it",
                 "type": "boolean"
               },
               "password_login": {
@@ -20344,6 +20433,8 @@
             },
             "required": [
               "password_login",
+              "accepts_passwords",
+              "other_server",
               "changeable",
               "authorized_keys_files",
               "authorized_keys_command",
@@ -20630,6 +20721,9 @@
               },
               "seconds_left": {
                 "type": "integer"
+              },
+              "unfinished": {
+                "type": "boolean"
               }
             },
             "required": [

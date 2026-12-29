@@ -127,7 +127,7 @@
 
 	const p = $derived(keys?.protection);
 	const change = $derived(wait?.change ?? undefined);
-	const passwordLogin = $derived(keys?.ssh.password_login);
+	const passwordLogin = $derived(keys?.ssh.accepts_passwords);
 	const stateProblem = $derived(
 		p?.state === 'foreign'
 			? 'The file 00-serverdock.conf on the server was not written by ServerDock, so it is left as it is and nothing can be changed here.'
@@ -142,7 +142,27 @@
 		not_loaded: 'The old settings are saved, but SSH did not load them.',
 		not_answering: 'SSH does not answer after the last change went back.'
 	};
-	const provers = $derived((keys?.accounts ?? []).filter((a) => a.keys.length));
+	const withKeys = $derived((keys?.accounts ?? []).filter((a) => a.keys.length));
+	const keyName = (account: string, fp: string) => keys?.accounts.find((a) => a.name === account)?.keys.find((k) => k.fingerprint === fp)?.name || `${fp.slice(0, 18)}…`;
+	const day = (ms: number) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' }).format(new Date(ms));
+	const OTHER_SERVER = 'Another SSH server runs on this server. ServerDock does not change it, and it may still take passwords.';
+
+	/** What a person reads before a stricter setting: who passed the check, and who loses a way in (plan 0060 D2). */
+	function checked(who: { account: string; fingerprints: string[] }[], lead: string, sudo = false): string[] {
+		const since = signIns?.known && signIns.password_since ? day(signIns.password_since * 1000) : '';
+		return [
+			lead,
+			...who.map((w) => `${w.account}: ${w.fingerprints.map((f) => keyName(w.account, f)).join(', ')}`),
+			'Check that one of these keys is on your computer.',
+			...(sudo ? ['ServerDock checks the rule that lets this account use sudo, not your password for it.'] : []),
+			!since
+				? 'The server’s log could not be read, so ServerDock cannot say who signs in with a password.'
+				: signIns!.password_accounts.length
+					? `Signed in with a password since ${since}: ${signIns!.password_accounts.join(', ')}. A password that is refused no longer lets them in.`
+					: `Nobody has signed in with a password since ${since}, as far back as the log goes.`,
+			...(keys?.ssh.other_server ? [OTHER_SERVER] : [])
+		];
+	}
 	const waitWords = (w: { password: string; root: string }) =>
 		`${w.password === 'off' ? 'Password sign-in off' : 'Password sign-in as the server sets it'}, ${w.root === 'off' ? 'root sign-in off' : w.root === 'keys' ? 'root with a key only' : 'root as the server sets it'}.`;
 
@@ -220,9 +240,11 @@
 
 	{#if change}
 		<div class="keep" role="group" aria-label="Keep this change" tabindex="-1" bind:this={barEl} data-testid="ssh-keep">
-			<p><StatusIcon name="warn" /> <b>{waitWords(change)} Keep it?</b> It goes back by itself in <span class="clock">{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</span></p>
-			<p>{NEW_WINDOW}</p>
-			{#if !wait?.mine}
+			<p><StatusIcon name="warn" /> <b>{waitWords(change)}{change.unfinished ? '' : ' Keep it?'}</b> It goes back by itself in <span class="clock">{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</span></p>
+			{#if !change.unfinished}<p>{NEW_WINDOW}</p>{/if}
+			{#if change.unfinished}
+				<p>This change is not finished. If it does not finish, it goes back by itself.</p>
+			{:else if !wait?.mine}
 				<p>Another session made this change, so only it can keep it. You can take it back.</p>
 			{:else if signIns?.proof}
 				<p><StatusIcon name="info" /> A sign-in with a key was seen at {when(signIns.proof.at / 1000)}, account {signIns.proof.account}, from {signIns.proof.address}. Was that you?</p>
@@ -232,7 +254,7 @@
 				<label class="chk"><input type="checkbox" bind:checked={ticked} /> I did not test SSH. If it does not work, I can get in through my provider’s console.</label>
 			{/if}
 			<div class="actions">
-				<button type="button" class={canKeep ? 'primary' : ''} aria-disabled={canKeep && !busy ? undefined : 'true'} onclick={() => canKeep && answer('keep')}>Keep</button>
+				{#if !change.unfinished}<button type="button" class={canKeep ? 'primary' : ''} aria-disabled={canKeep && !busy ? undefined : 'true'} onclick={() => canKeep && answer('keep')}>Keep</button>{/if}
 				<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => answer('back')}>Go back</button>
 			</div>
 		</div>
@@ -252,13 +274,14 @@
 			<Card id="pw" title="Password sign-in" landmark={false}>
 				<p class="state">
 					{#if passwordLogin === 'on'}<Badge icon="warn" word="On" /> <span>Passwords work, so they can be guessed.</span>
-					{:else if passwordLogin === 'off'}<Badge icon="ok" word="Off" /> <span>No account that can act as root signs in with a password.</span>
+					{:else if passwordLogin === 'off'}<Badge icon="ok" word="Off" /> <span>SSH takes no password from anyone, only keys.</span>
 					{:else}<Badge symbol="?" word="Unknown" tone="dashed" /> <span>ServerDock cannot tell whether passwords work here.</span>{/if}
 				</p>
+				{#if keys.ssh.other_server}<p class="hint">{OTHER_SERVER}</p>{/if}
 				{#if p.password === 'off'}
 					<button type="button" disabled={!ready} onclick={() => ask({ password: 'own', root: p!.root as 'keys' | 'off' | 'own' }, 'Use the server’s own password setting again?', `ServerDock takes its line away. The server’s own setting then counts; it is now: ${p!.own_password}.`, 'Use the server’s setting')}>Use the server’s own setting <span class="small">(now: {p.own_password})</span></button>
 				{:else}
-					<button type="button" disabled={!ready || !!p.refusals.password_off} aria-describedby={p.refusals.password_off ? 'pw-why' : undefined} onclick={() => ask({ password: 'off', root: p!.root as 'keys' | 'off' | 'own' }, 'Turn password sign-in off?', 'From then on only keys can sign in over SSH, also by keyboard-interactive.', 'Turn password sign-in off', provers.map((a) => `${a.name}: ${a.keys.map((k) => k.name || k.fingerprint.slice(0, 18)).join(', ')}`))}>Turn password sign-in off</button>
+					<button type="button" disabled={!ready || !!p.refusals.password_off} aria-describedby={p.refusals.password_off ? 'pw-why' : undefined} onclick={() => ask({ password: 'off', root: p!.root as 'keys' | 'off' | 'own' }, 'Turn password sign-in off?', 'From then on only keys can sign in over SSH, also by keyboard-interactive.', 'Turn password sign-in off', checked(p!.provers.password_off, 'These accounts have a key that was checked:'))}>Turn password sign-in off</button>
 					{#if p.refusals.password_off}<p class="hint" id="pw-why">{p.refusals.password_off}</p>{/if}
 				{/if}
 			</Card>
@@ -273,10 +296,10 @@
 				</p>
 				<div class="btns">
 					{#if p.root !== 'keys' && p.root !== 'off'}
-						<button type="button" disabled={!ready || !!p.refusals.root_keys} onclick={() => ask({ password: p!.password as 'off' | 'own', root: 'keys' }, 'Allow root with a key only?', 'Root cannot sign in with a password any more.', 'Allow root with a key only')}>Root with a key only</button>
+						<button type="button" disabled={!ready || !!p.refusals.root_keys} onclick={() => ask({ password: p!.password as 'off' | 'own', root: 'keys' }, 'Allow root with a key only?', 'Root cannot sign in with a password any more.', 'Allow root with a key only', checked(p!.provers.root_keys, 'These accounts have a key that was checked:'))}>Root with a key only</button>
 					{/if}
 					{#if p.root !== 'off'}
-						<button type="button" disabled={!ready || !!p.refusals.root_off} onclick={() => ask({ password: p!.password as 'off' | 'own', root: 'off' }, 'Turn root sign-in off?', 'Nobody can sign in as root over SSH. Sign in with another account and use sudo.', 'Turn root sign-in off')}>Turn root sign-in off</button>
+						<button type="button" disabled={!ready || !!p.refusals.root_off} onclick={() => ask({ password: p!.password as 'off' | 'own', root: 'off' }, 'Turn root sign-in off?', 'Nobody can sign in as root over SSH. Sign in with another account and use sudo.', 'Turn root sign-in off', checked(p!.provers.root_off, 'Sign in afterwards with one of these and use sudo:', true))}>Turn root sign-in off</button>
 					{/if}
 					{#if p.root !== 'own'}
 						<button type="button" disabled={!ready} onclick={() => ask({ password: p!.password as 'off' | 'own', root: 'own' }, 'Use the server’s own setting for root again?', 'ServerDock takes its line away. The server’s own setting then counts, which may allow more.', 'Use the server’s setting')}>Use the server’s own setting<span class="sr"> for root</span></button>
@@ -287,9 +310,9 @@
 		</div>
 
 		<Card id="keys" title="Keys on this server" landmark={false}>
-			{#if provers.length}
+			{#if withKeys.length}
 				<ul class="plain" role="list">
-					{#each provers as a (a.name)}<li><b>{a.name}</b> <span>{a.keys.map((k) => k.name || `${k.fingerprint.slice(0, 18)}…`).join(', ')}</span></li>{/each}
+					{#each withKeys as a (a.name)}<li><b>{a.name}</b> <span>{a.keys.map((k) => k.name || `${k.fingerprint.slice(0, 18)}…`).join(', ')}</span></li>{/each}
 				</ul>
 			{:else}<p>No account has a key.</p>{/if}
 			<p><a href="/servers/local/settings">Add or remove keys</a></p>

@@ -274,8 +274,10 @@ func (e *installEnv) removeSSH(ctx context.Context) error {
 }
 
 // changeArmed says a change of the server's protection waits for Keep: upgrade and uninstall
-// do not start then.
+// do not start then. One that is past its time goes back first, so that "it goes back by
+// itself" is true.
 func (e *installEnv) changeArmed() bool {
+	e.sshGuard().overdue(context.Background())
 	return checks.HostChangeArmed(checks.OSFS{Root: e.Root})
 }
 

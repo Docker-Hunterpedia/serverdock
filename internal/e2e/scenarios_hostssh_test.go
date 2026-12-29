@@ -15,11 +15,18 @@ import (
 // server is the worst case, so every path ends with the same question: does SSH answer, and
 // does the sign-in that should work, work?
 //
-// TestE2EHostSSH runs with SSH started as a service and by its socket. The restarts are
-// three scenarios with a restart of the machine between them (SERVERDOCK_E2E_SSH_MODE says
-// how SSH is started): TestE2EHostSSHBootWaiting leaves a change waiting,
-// TestE2EHostSSHBootAfter proves the old settings are back and keeps a change, and
-// TestE2EHostSSHBootKept proves it stayed.
+// TestE2EHostSSH runs with SSH started as a service and by its socket; the workflow runs it.
+//
+// The restarts are three tests with a restart of the machine between them, which a runner of
+// the workflow cannot do: they are run by hand in a system container that keeps /var/lib and
+// its root file system over `docker restart`, each with the environment of a scenario plus
+// SERVERDOCK_E2E_SSH_MODE=service or socket, in this order:
+//
+//	e2e.test -test.run '^TestHostSSHBootWaiting$'   # leaves a change waiting
+//	docker restart
+//	e2e.test -test.run '^TestHostSSHBootAfter$'     # the old settings are back; keeps a change
+//	docker restart
+//	e2e.test -test.run '^TestHostSSHBootKept$'      # the kept change stayed
 
 const (
 	sshOurFile  = "/etc/ssh/sshd_config.d/00-serverdock.conf"
@@ -147,6 +154,41 @@ func (r *sshRig) answers() bool {
 	return r.h.rootSh(`timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/22 && head -c 4 <&3' | grep -q SSH-`).Code == 0
 }
 
+// rootKey and rootTypes are the same sign-ins as root.
+func (r *sshRig) rootKey() bool {
+	return r.h.rootSh("ssh -i "+sshWork+"/key -o BatchMode=yes"+strings.Replace(sshOpts, "sdops@", "root@", 1)+"id -un").Code == 0
+}
+
+func (r *sshRig) rootTypes() bool {
+	return r.h.rootSh("SSH_ASKPASS="+sshWork+"/askpass SSH_ASKPASS_REQUIRE=force setsid -w ssh -o PubkeyAuthentication=no"+
+		" -o NumberOfPasswordPrompts=1"+strings.Replace(sshOpts, "sdops@", "root@", 1)+"id -un </dev/null").Code == 0
+}
+
+// fill fills the disks under dirs; small puts each folder on a disk of its own first.
+func (r *sshRig) small(dirs ...string) func() {
+	r.h.t.Helper()
+	for _, d := range dirs {
+		r.sh("mkdir -p "+d+" && rm -rf /tmp/sd-keep && cp -a "+d+" /tmp/sd-keep && mount -t tmpfs -o size=256k,mode=0755 tmpfs "+d+
+			" && cp -a /tmp/sd-keep/. "+d+"/ && chown --reference=/tmp/sd-keep "+d+" && chmod --reference=/tmp/sd-keep "+d, "a small disk at "+d)
+	}
+	return func() {
+		for _, d := range dirs {
+			r.h.rootSh("rm -f " + d + "/sd-fill; rm -rf /tmp/sd-keep; cp -a " + d + " /tmp/sd-keep; umount " + d + "; rm -rf " + d + "/*; cp -a /tmp/sd-keep/. " + d + "/")
+		}
+	}
+}
+
+func (r *sshRig) fill(dirs ...string) {
+	r.h.t.Helper()
+	for _, d := range dirs {
+		r.h.rootSh("dd if=/dev/zero of=" + d + "/sd-fill bs=1k 2>/dev/null")
+		if r.h.rootSh("echo more >> "+d+"/sd-full-probe && sync "+d+"/sd-full-probe && [ -s "+d+"/sd-full-probe ]").Code == 0 {
+			r.h.t.Error("the disk at " + d + " is not full")
+		}
+		r.h.rootSh("rm -f " + d + "/sd-full-probe; dd if=/dev/zero bs=1k 2>/dev/null >> " + d + "/sd-fill")
+	}
+}
+
 // open: SSH answers, the key works and the password works both ways.
 func (r *sshRig) open(what string) {
 	r.h.t.Helper()
@@ -211,6 +253,7 @@ func (r *sshRig) prepare() {
 	r.sh("rm -rf "+sshWork+" && mkdir -m 700 "+sshWork+" && ssh-keygen -q -t ed25519 -N '' -f "+sshWork+"/key && "+
 		"printf '#!/bin/sh\\necho "+sshPassword+"\\n' > "+sshWork+"/askpass && chmod 700 "+sshWork+"/askpass && "+
 		"install -d -o sdops -g sdops -m 700 /home/sdops/.ssh && install -o sdops -g sdops -m 600 "+sshWork+"/key.pub /home/sdops/.ssh/authorized_keys", "the key")
+	r.sh("echo 'root:"+sshPassword+"' | chpasswd", "a password of root")
 	// No other key on this machine counts.
 	r.sh("for f in /root/.ssh/authorized_keys /home/runner/.ssh/authorized_keys; do rm -f $f; done", "other keys")
 	r.ownSettings()
@@ -295,6 +338,10 @@ func TestE2EHostSSH(t *testing.T) {
 			id, reason := r.set("off", "off")
 			r.want("password and root off", reason, "")
 			r.closed("while it waits")
+			r.sh("install -d -m 700 /root/.ssh && install -m 600 "+sshWork+"/key.pub /root/.ssh/authorized_keys", "a key of root")
+			if r.rootKey() || r.rootTypes() {
+				h.t.Error("root signs in though its sign-in is off")
+			}
 			start := time.Now()
 			h.waitFor("the timer", 4*time.Minute, 3*time.Second, func() bool { return !r.pending() })
 			if d := time.Since(start); d < 150*time.Second || d > 200*time.Second {
@@ -302,7 +349,18 @@ func TestE2EHostSSH(t *testing.T) {
 			}
 			time.Sleep(3 * time.Second)
 			r.open("after the timer")
+			if !r.rootKey() || !r.rootTypes() {
+				h.t.Error("root does not sign in as before")
+			}
 			r.want("keep after the timer", r.keep(id), "ssh_gone")
+			// "Keys only": the key of root works, its password does not.
+			id, reason = r.set("own", "keys")
+			r.want("root with a key only", reason, "")
+			if !r.rootKey() || r.rootTypes() {
+				h.t.Errorf("root: key %v, password %v", r.rootKey(), r.rootTypes())
+			}
+			r.want("go back", r.back(id), "")
+			r.sh("rm /root/.ssh/authorized_keys", "as before")
 		})
 
 		h.sub(mode+"-keep-in-the-last-second", func() {
@@ -338,28 +396,90 @@ func TestE2EHostSSH(t *testing.T) {
 
 		h.sub(mode+"-a-full-disk", func() {
 			dirs := []string{"/etc/ssh/sshd_config.d", sshStateDir}
-			for _, d := range dirs {
-				r.sh("mkdir -p "+d+" && rm -rf /tmp/sd-keep && cp -a "+d+" /tmp/sd-keep && mount -t tmpfs -o size=256k,mode=0755 tmpfs "+d+
-					" && cp -a /tmp/sd-keep/. "+d+"/ && chown --reference=/tmp/sd-keep "+d+" && chmod --reference=/tmp/sd-keep "+d, "a small disk at "+d)
+			defer r.small(dirs...)()
+			seen := r.protection().Seen
+			r.fill(dirs...)
+			a, _ := r.ask("ssh.set", map[string]string{"password": "off", "root": "own", "seen": seen, "session": sshSession})
+			if a.State == "succeeded" || r.pending() {
+				h.t.Errorf("a change on a full disk: %+v, waiting %v", a, r.pending())
 			}
-			defer func() {
-				for _, d := range dirs {
-					h.rootSh("rm -f " + d + "/sd-fill; rm -rf /tmp/sd-keep; cp -a " + d + " /tmp/sd-keep; umount " + d + "; rm -rf " + d + "/*; cp -a /tmp/sd-keep/. " + d + "/")
-				}
-			}()
+			r.open("nothing was changed on a full disk")
+			h.rootSh("rm -f " + strings.Join(dirs, "/sd-fill ") + "/sd-fill")
 			_, reason := r.set("off", "own")
 			r.want("passwords off", reason, "")
-			for _, d := range dirs {
-				h.rootSh("dd if=/dev/zero of=" + d + "/sd-fill bs=1k 2>/dev/null")
-				if h.rootSh("echo more >> "+d+"/sd-full-probe && sync "+d+"/sd-full-probe && [ -s "+d+"/sd-full-probe ]").Code == 0 {
-					h.t.Error("the disk at " + d + " is not full")
-				}
-				h.rootSh("rm -f " + d + "/sd-full-probe; dd if=/dev/zero bs=1k 2>/dev/null >> " + d + "/sd-fill")
-			}
+			r.fill(dirs...)
 			r.expire()
 			r.open("going back on a full disk")
 			if r.pending() {
 				h.t.Error("something is left waiting")
+			}
+			h.rootSh("rm -f " + strings.Join(dirs, "/sd-fill ") + "/sd-fill")
+			id, reason := r.set("off", "own")
+			r.want("passwords off again", reason, "")
+			r.fill(dirs...)
+			r.want("keep on a full disk", r.keep(id), "")
+			r.expire()
+			r.closed("kept on a full disk")
+			h.rootSh("rm -f " + strings.Join(dirs, "/sd-fill ") + "/sd-fill")
+			_, reason = r.set("own", "own")
+			r.want("back to the server's own", reason, "")
+		})
+
+		h.sub(mode+"-another-file-breaks-during-the-wait", func() {
+			_, reason := r.set("off", "own")
+			r.want("passwords off", reason, "")
+			r.sh("echo 'NotAnOption yes' > /etc/ssh/sshd_config.d/99-sd-e2e-broken.conf", "breaking it")
+			r.expire()
+			if strings.Contains(h.rootSh("cat "+sshOurFile).Out, "PasswordAuthentication") {
+				h.t.Error("the old file is not back")
+			}
+			if mode == "service" {
+				// The running sshd answers, with the new settings: the page says that it did not load the old ones.
+				if !r.answers() || !r.keyWorks() {
+					h.t.Error("SSH stopped answering")
+				}
+			}
+			r.sh("rm /etc/ssh/sshd_config.d/99-sd-e2e-broken.conf", "repairing it")
+			if p := r.protection(); p.Notice == "" {
+				h.t.Errorf("no notice: %+v", p)
+			}
+			// What the person is told to run.
+			r.sh("systemctl reset-failed ssh.service ssh.socket; systemctl restart ssh.service", "loading it by hand")
+			_, reason = r.set("own", "own")
+			r.want("the next change", reason, "")
+			if p := r.protection(); p.Notice != "" {
+				h.t.Errorf("the notice stays: %+v", p)
+			}
+			r.open("after the repair")
+		})
+
+		// SIGKILL of the real helper: in the reload, and just after SSH read the new file.
+		h.sub(mode+"-the-helper-is-killed", func() {
+			for _, at := range []string{"in the load", "after the load"} {
+				if at == "in the load" {
+					r.sh("mkdir -p /etc/systemd/system/ssh.service.d && printf '[Service]\\nExecReload=\\nExecReload=/bin/sleep 20\\nExecStartPre=/bin/sleep 8\\n' > /etc/systemd/system/ssh.service.d/zz-sd-e2e.conf && systemctl daemon-reload", "a slow load")
+				}
+				// Waits for the new file and, for "after", for sshd to listen again, then kills.
+				wait := "until grep -q '^PasswordAuthentication' " + sshOurFile + " 2>/dev/null; do sleep 0.05; done; sleep 2"
+				if at == "after the load" {
+					wait = "since=$(date +%s); until journalctl -q -u ssh.service --since=@$since | grep -q 'Server listening'; do sleep 0.05; done; sleep 0.3"
+				}
+				r.sh("rm -f "+sshWork+"/killed; nohup sh -c \""+strings.ReplaceAll(wait, "$", "\\$")+"; systemctl kill -s KILL 'serverdock-host-job@*.service' && touch "+sshWork+"/killed\" >/dev/null 2>&1 &", "a killer")
+				seen := r.protection().Seen
+				r.n++
+				b, err := json.Marshal(map[string]any{"id": jobID(r.n), "job": "ssh.set", "values": map[string]string{"password": "off", "root": "own", "seen": seen, "session": sshSession}})
+				if err != nil {
+					h.t.Fatal(err)
+				}
+				a, _ := h.send("serverdock", jobSocket, string(b), false)
+				r.h.rootSh("rm -rf /etc/systemd/system/ssh.service.d/zz-sd-e2e.conf; systemctl daemon-reload")
+				if a.State != "" || !h.exists(sshWork+"/killed") || !r.pending() {
+					h.t.Fatalf("%s: the helper was not killed: %+v, waiting %v", at, a, r.pending())
+				}
+				r.want(at+": keep", r.keep(jobID(r.n)), "ssh_gone")
+				h.waitFor("the timer", 4*time.Minute, 3*time.Second, func() bool { return !r.pending() })
+				time.Sleep(3 * time.Second)
+				r.open(at + ": after the timer")
 			}
 		})
 	}
@@ -415,7 +535,9 @@ func TestE2EHostSSH(t *testing.T) {
 		_, reason = r.set("off", "own")
 		r.want("a foreign file", reason, "foreign_file")
 		r.sh("rm "+sshOurFile, "as before")
-		refused("a stale view", "off", "bogus", "bad_value")
+		a, _ := r.ask("ssh.set", map[string]string{"password": "off", "root": "own", "seen": strings.Repeat("0", 32), "session": sshSession})
+		r.want("a stale view", a.Reason, "ssh_changed")
+		refused("a bad word", "off", "bogus", "bad_value")
 	})
 
 	h.sub("old-settings-never-come-back", func() {
@@ -430,31 +552,6 @@ func TestE2EHostSSH(t *testing.T) {
 		r.want("root off", reason, "")
 		r.want("go back", r.back(id), "")
 		r.open("an old password-off did not return")
-	})
-
-	h.sub("another-file-breaks-during-the-wait", func() {
-		r.startAs("service")
-		_, reason := r.set("off", "own")
-		r.want("passwords off", reason, "")
-		r.sh("echo 'NotAnOption yes' > /etc/ssh/sshd_config.d/99-sd-e2e-broken.conf", "breaking it")
-		r.expire()
-		if h.rootSh("cat "+sshOurFile).Out != "" && strings.Contains(h.rootSh("cat "+sshOurFile).Out, "PasswordAuthentication") {
-			h.t.Error("the old file is not back")
-		}
-		// The running sshd answers, with the new settings: the page says that it did not load the old ones.
-		if !r.answers() || !r.keyWorks() {
-			h.t.Error("SSH stopped answering")
-		}
-		r.sh("rm /etc/ssh/sshd_config.d/99-sd-e2e-broken.conf", "repairing it")
-		if p := r.protection(); p.Notice != "not_loaded" {
-			h.t.Errorf("the notice: %+v", p)
-		}
-		_, reason = r.set("own", "own")
-		r.want("the next change", reason, "")
-		if p := r.protection(); p.Notice != "" {
-			h.t.Errorf("the notice stays: %+v", p)
-		}
-		r.open("after the repair")
 	})
 
 	h.sub("ssh-dies-at-the-reload", func() {
@@ -473,37 +570,88 @@ func TestE2EHostSSH(t *testing.T) {
 		}
 	})
 
-	h.sub("the-units", func() {
-		h.must(h.rootSh("cd /etc/systemd/system && systemd-analyze verify "+sshUnits+" 2>&1 | grep -i 'cycle' ; test $? = 1"), "no ordering cycle")
+	// ssh.service is restarted in socket mode: a restart that fails is said, and not as
+	// "the old settings were put back".
+	h.sub("a-restart-that-fails", func() {
+		r.startAs("socket")
+		r.sh("systemctl start ssh.service", "the service too")
+		r.sh("mkdir -p /etc/systemd/system/ssh.service.d && printf '[Service]\\nExecStartPre=/bin/false\\nRestart=no\\n' > /etc/systemd/system/ssh.service.d/zz-sd-e2e.conf && systemctl daemon-reload", "a start that fails")
+		_, reason := r.set("off", "own")
+		h.logf("a restart that fails: %q", reason)
+		if reason != "ssh_back_failed" && reason != "ssh_not_restored" {
+			h.t.Errorf("the change: %q", reason)
+		}
+		if p := r.protection(); p.Notice == "" {
+			h.t.Errorf("no notice: %+v", p)
+		}
+		r.sh("rm /etc/systemd/system/ssh.service.d/zz-sd-e2e.conf && systemctl daemon-reload && systemctl reset-failed ssh.service ssh.socket", "as before")
+		r.startAs("socket")
+		r.open("after the repair")
+		if h.rootSh("grep -c '^PasswordAuthentication' "+sshOurFile+" 2>/dev/null").Out == "1\n" {
+			h.t.Error("the old file is not back")
+		}
 	})
 
-	h.sub("the-console", func() {
-		r.startAs("service")
-		_, reason := r.set("off", "off")
-		r.want("password and root off", reason, "")
-		r.sh("systemctl stop serverdock", "ServerDock stopped")
-		h.expectCode(h.sd("ssh", "reset"), 0, "ssh reset")
-		r.sh("systemctl start serverdock", "ServerDock started")
-		h.waitReady(2 * time.Minute)
-		r.open("after reset")
-		if r.pending() || h.exists(sshOurFile) || !h.exists(sshOff) {
-			h.t.Error("reset left something, or no marker")
-		}
-		r.expire()
-		r.open("a late timer after reset")
-		_, reason = r.set("off", "own")
-		r.want("after reset", reason, "ssh_console_off")
-		h.expectCode(h.sd("ssh", "enable"), 0, "ssh enable")
-		if h.exists(sshOurFile) || h.exists(sshOff) {
-			h.t.Error("enable changed something, or the marker stays")
-		}
-		id, reason := r.set("off", "own")
-		r.want("after enable", reason, "")
-		r.want("keep", r.keep(id), "")
-		r.closed("kept")
+	h.sub("the-units", func() {
+		h.must(h.rootSh("cd /etc/systemd/system && ls "+sshUnits+" && systemd-analyze verify "+sshUnits+" > /tmp/sd-verify 2>&1; r=$?; cat /tmp/sd-verify; [ $r = 0 ] && ! grep -qi 'ordering cycle' /tmp/sd-verify"), "the units verify")
 	})
+
+	for _, mode := range []string{"service", "socket"} {
+		h.sub(mode+"-the-console", func() {
+			r.startAs(mode)
+			_, reason := r.set("off", "off")
+			r.want("password and root off", reason, "")
+			r.sh("systemctl stop serverdock", "ServerDock stopped")
+			h.expectCode(h.sd("ssh", "reset"), 0, "ssh reset")
+			r.sh("systemctl start serverdock", "ServerDock started")
+			h.waitReady(2 * time.Minute)
+			r.open("after reset")
+			if r.pending() || h.exists(sshOurFile) || !h.exists(sshOff) {
+				h.t.Error("reset left something, or no marker")
+			}
+			r.expire()
+			r.open("a late timer after reset")
+			_, reason = r.set("off", "own")
+			r.want("after reset", reason, "ssh_console_off")
+			h.expectCode(h.sd("ssh", "enable"), 0, "ssh enable")
+			if h.exists(sshOurFile) || h.exists(sshOff) {
+				h.t.Error("enable changed something, or the marker stays")
+			}
+			id, reason := r.set("off", "own")
+			r.want("after enable", reason, "")
+			r.want("keep", r.keep(id), "")
+			r.closed("kept")
+
+			// While the timer fires: the way back gets the lock, and nothing of it fails.
+			_, reason = r.set("own", "own")
+			r.want("back", reason, "")
+			_, reason = r.set("off", "own")
+			r.want("passwords off", reason, "")
+			h.rootSh("systemctl start --no-block " + sshTimer + ".service")
+			h.expectCode(h.sd("ssh", "reset"), 0, "ssh reset while the timer fires")
+			r.open("after both")
+			if h.rootSh("systemctl is-failed serverdock-ssh-restore.service").Out == "failed\n" {
+				h.t.Error("the way back did not get the lock")
+			}
+			// An SSH that the owner turned off is not turned on.
+			r.sh("systemctl disable --now ssh.socket ssh.service", "turned off")
+			res := h.sd("ssh", "reset")
+			if res.Code == 0 || r.answers() {
+				h.t.Errorf("reset of an SSH that is off: %d, answers %v\n%s", res.Code, r.answers(), res.All())
+			}
+			h.expectCode(h.sd("ssh", "enable"), 0, "ssh enable")
+			r.startAs(mode)
+		})
+	}
 
 	h.sub("uninstall", func() {
+		r.startAs("socket")
+		_, reason := r.set("off", "own")
+		r.want("passwords off", reason, "")
+		h.rootSh("systemctl start " + sshTimer + ".service && sleep 3")
+		id, reason := r.set("off", "own")
+		r.want("passwords off", reason, "")
+		r.want("keep", r.keep(id), "")
 		h.expectText(h.sd("uninstall", "--yes"), "uninstall", "Password sign-in follows the server's own setting again")
 		r.open("after uninstall")
 		if h.exists(sshOurFile) || h.exists(sshOldFile) || h.exists("/etc/systemd/system/serverdock-ssh-restore.service") {
@@ -523,7 +671,7 @@ func bootHost(t *testing.T) *sshRig {
 	return &sshRig{h: h, n: 900, mode: os.Getenv("SERVERDOCK_E2E_SSH_MODE")}
 }
 
-func TestE2EHostSSHBootWaiting(t *testing.T) {
+func TestHostSSHBootWaiting(t *testing.T) {
 	if os.Getenv(gateEnv) != "1" || os.Getenv("SERVERDOCK_E2E_SSH_MODE") == "" {
 		t.Skip("run around a restart of a throw-away machine")
 	}
@@ -548,7 +696,7 @@ func (r *sshRig) booted() {
 	}
 }
 
-func TestE2EHostSSHBootAfter(t *testing.T) {
+func TestHostSSHBootAfter(t *testing.T) {
 	r := bootHost(t)
 	r.booted()
 	r.h.useSocketClient()
@@ -562,7 +710,7 @@ func TestE2EHostSSHBootAfter(t *testing.T) {
 	r.sh("sync", "writing to disk")
 }
 
-func TestE2EHostSSHBootKept(t *testing.T) {
+func TestHostSSHBootKept(t *testing.T) {
 	r := bootHost(t)
 	r.booted()
 	r.closed("a kept change after a restart without a waiting one")

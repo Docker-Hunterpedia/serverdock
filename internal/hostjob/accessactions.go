@@ -154,6 +154,7 @@ func (d *Deps) sshKeys(ctx context.Context) (SSHData, error) {
 	if err := d.askRoot(ctx, RootReadKeys, &out); err != nil {
 		return SSHData{}, err
 	}
+	d.judgeNotice(out.Protection)
 	// The helper answers with reason codes; a person reads words.
 	for _, s := range []*string{&out.Protection.Refusals.PasswordOff, &out.Protection.Refusals.RootKeys, &out.Protection.Refusals.RootOff} {
 		if *s != "" {
@@ -349,7 +350,7 @@ func (d *Deps) alert(job int64, p Payload, state string) {
 	case p.Job == JobFolderAdd:
 		title, detail = AlertFolder, "Folder "+v["path"]+"."
 	case p.Job == JobSSHSet:
-		title, detail = AlertSSHChanged, "Password sign-in: "+v["password"]+", root sign-in: "+v["root"]+" (own: the server's own setting)."
+		title, detail = AlertSSHChanged, "Password sign-in: "+v["password"]+", root sign-in: "+v["root"]+" (own: the server's own setting). A stricter setting goes back by itself unless it is kept within 3 minutes."
 		if p.Weakens {
 			title = AlertSSHWeakened
 		}

@@ -36,7 +36,7 @@ const (
 	SSHWaitSeconds = 180
 
 	SSHFormat  = 1
-	maxSSHFile = 32 << 10
+	MaxSSHFile = 32 << 10
 )
 
 // The settings (D1). "own" means ServerDock writes nothing and the server's setting counts.
@@ -94,7 +94,7 @@ func ParseSSHFile(b []byte) (SSHSettings, bool) {
 // ReadSSHSettings reads ServerDock's file; without it both are the server's own. ok is
 // false for a file that is not ours, or cannot be read.
 func ReadSSHSettings(fsys checks.FS) (s SSHSettings, ok bool) {
-	b, err := fsys.ReadFileNoFollow(SSHDropIn, maxSSHFile)
+	b, err := fsys.ReadFileNoFollow(SSHDropIn, MaxSSHFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return SSHSettings{Password: SSHOwn, Root: SSHOwn}, true
 	}
@@ -157,7 +157,7 @@ var SSHUnits = []string{"ssh.service", "ssh.socket"}
 var errSSHState = errors.New("the SSH state is not what root writes")
 
 func readSSHJSON(fsys checks.FS, path string, v any) error {
-	b, err := fsys.ReadFileNoFollow(path, maxSSHFile)
+	b, err := fsys.ReadFileNoFollow(path, MaxSSHFile)
 	if err != nil {
 		return err
 	}
@@ -231,6 +231,8 @@ type SSHWait struct {
 	SecondsLeft int    `json:"seconds_left"`
 	Password    string `json:"password"`
 	Root        string `json:"root"`
+	// Unfinished: SSH was not seen to load it yet, so it cannot be kept.
+	Unfinished bool `json:"unfinished,omitempty"`
 }
 
 // SSHRefusals is why each choice would be refused now ("" when it would not).
@@ -240,6 +242,14 @@ type SSHRefusals struct {
 	RootOff     string `json:"root_off"`
 }
 
+// SSHChoiceProvers are, for each choice, the accounts and keys that passed its check: the
+// ones a person can still get in with.
+type SSHChoiceProvers struct {
+	PasswordOff []SSHProver `json:"password_off"`
+	RootKeys    []SSHProver `json:"root_keys"`
+	RootOff     []SSHProver `json:"root_off"`
+}
+
 // SSHProtection is ServerDock's two settings and what stands in their way.
 type SSHProtection struct {
 	State    string `json:"state" doc:"ready, waiting (a change waits for Keep), console_off, foreign (a file ServerDock did not write is in the way) or unknown"`
@@ -247,11 +257,12 @@ type SSHProtection struct {
 	Root     string `json:"root" doc:"ServerDock's setting of root's sign-in: keys, off or own"`
 	RootNow  string `json:"root_now" doc:"what sshd does with root now: yes, keys, forced, no or unknown"`
 	// OwnPassword is read from the files without ServerDock's.
-	OwnPassword string      `json:"own_password" doc:"the server's own password sign-in, without ServerDock's file: on, off or unknown"`
-	Seen        string      `json:"seen" doc:"send it back with a change: the change is refused when the settings differ"`
-	Change      *SSHWait    `json:"change,omitempty"`
-	Notice      string      `json:"notice" doc:"empty, restore_failed, not_loaded or not_answering"`
-	Refusals    SSHRefusals `json:"refusals"`
+	OwnPassword string           `json:"own_password" doc:"the server's own password sign-in, without ServerDock's file: on, off or unknown"`
+	Seen        string           `json:"seen" doc:"send it back with a change: the change is refused when the settings differ"`
+	Change      *SSHWait         `json:"change,omitempty"`
+	Notice      string           `json:"notice" doc:"empty, restore_failed, not_loaded or not_answering"`
+	Refusals    SSHRefusals      `json:"refusals"`
+	Provers     SSHChoiceProvers `json:"provers"`
 	// Listens and Configured differ when sshd's files were changed and not loaded.
 	Listens    []string `json:"listens" doc:"where SSH listens now (\"*\" is every address)"`
 	Configured []string `json:"configured" doc:"where sshd's files say it listens"`

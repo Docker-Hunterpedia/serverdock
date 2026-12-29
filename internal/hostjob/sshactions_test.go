@@ -1,6 +1,11 @@
 package hostjob
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"slices"
 	"testing"
 )
 
@@ -84,3 +89,62 @@ func TestSSHSetRecorded(t *testing.T) {
 }
 
 func nowhere(string) bool { return false }
+
+// toldSSH records what the alerts are told.
+type toldSSH struct{ told []string }
+
+func (s *toldSSH) SSHGuessed(a, u string) { s.told = append(s.told, "guessed "+a+" "+u) }
+func (s *toldSSH) SSHGuessedOver()        { s.told = append(s.told, "guessed over") }
+func (s *toldSSH) SSHFailures(n int)      { s.told = append(s.told, fmt.Sprintf("failures %d", n)) }
+func (s *toldSSH) SSHFailuresOver()       { s.told = append(s.told, "failures over") }
+func (s *toldSSH) SSHUnjudged()           { s.told = append(s.told, "unjudged") }
+func (s *toldSSH) SSHJudged()             { s.told = append(s.told, "judged") }
+func (s *toldSSH) SSHWayFailed(n string)  { s.told = append(s.told, "way failed "+n) }
+func (s *toldSSH) SSHWayFine()            { s.told = append(s.told, "way fine") }
+
+// What is told of the sign-ins and of a way back.
+func TestSSHAlertsTold(t *testing.T) {
+	two := []GuessedSignIn{{Address: "198.51.100.7", Account: "deploy"}, {Address: "203.0.113.9", Account: "root"}}
+	for name, c := range map[string]struct {
+		data    SSHSignIns
+		accepts string
+		want    []string
+	}{
+		"quiet":                  {SSHSignIns{Known: true, Judged: true, Failed: 3}, "", []string{"judged", "guessed over", "failures over"}},
+		"two guessed":            {SSHSignIns{Known: true, Judged: true, Guessed: two}, "", []string{"guessed 198.51.100.7 deploy", "guessed 203.0.113.9 root", "judged", "failures over"}},
+		"a flood":                {SSHSignIns{Known: true, More: true, Failed: 3}, "", []string{"unjudged"}},
+		"many, passwords on":     {SSHSignIns{Known: true, Judged: true, Failed: 501}, PasswordOn, []string{"judged", "guessed over", "failures 501"}},
+		"many, nobody's account": {SSHSignIns{Known: true, Judged: true, Failed: 501}, PasswordUnknown, []string{"judged", "guessed over", "failures 501"}},
+		"many, passwords off":    {SSHSignIns{Known: true, Judged: true, Failed: 501}, PasswordOff, []string{"judged", "guessed over", "failures over"}},
+		"no log":                 {SSHSignIns{}, "", nil},
+	} {
+		r := newRig(t)
+		told := &toldSSH{}
+		r.d.SSHAlerts = told
+		data, err := json.Marshal(SSHData{SSH: SSHInfo{AcceptsPasswords: c.accepts, PasswordLogin: PasswordOff}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.helper(func(_ Request, conn net.Conn) {
+			_, _ = conn.Write([]byte(`{"result":{"state":"succeeded","data":` + string(data) + `}}` + "\n"))
+		})
+		r.d.judgeSignIns(context.Background(), c.data)
+		if !slices.Equal(told.told, c.want) {
+			t.Errorf("%s: %q", name, told.told)
+		}
+	}
+	for name, c := range map[string]struct {
+		p    SSHProtection
+		want []string
+	}{
+		"fine":    {SSHProtection{State: SSHReady}, []string{"way fine"}},
+		"waiting": {SSHProtection{State: SSHWaiting}, nil},
+		"failed":  {SSHProtection{State: SSHReady, Notice: SSHNoticeNoAnswer}, []string{"way failed not_answering"}},
+	} {
+		told := &toldSSH{}
+		(&Deps{SSHAlerts: told}).judgeNotice(c.p)
+		if !slices.Equal(told.told, c.want) {
+			t.Errorf("%s: %q", name, told.told)
+		}
+	}
+}

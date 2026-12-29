@@ -43,6 +43,8 @@ type sshRig struct {
 	loaded bool
 	// own are sshd's settings from the server's own files.
 	ownRoot string
+	// killMode is ssh.service's KillMode.
+	killMode string
 	// onCall runs before systemd does a call.
 	onCall func(key string)
 }
@@ -51,7 +53,7 @@ const sshSession = "session-1"
 
 func newSSHRig(t *testing.T) *sshRig {
 	t.Helper()
-	r := &sshRig{accessRig: newAccessRig(t), mono: int64(time.Hour), ownRoot: "without-password", wayFailed: map[string]bool{},
+	r := &sshRig{accessRig: newAccessRig(t), mono: int64(time.Hour), ownRoot: "without-password", killMode: "process", wayFailed: map[string]bool{},
 		units: map[string]*unitState{"ssh.socket": {active: true, enabled: true}, "ssh.service": {active: true}}}
 	// The state is given to the service's group, which must be one this test may give to.
 	u := r.shell.users[serviceUser]
@@ -232,6 +234,8 @@ func (r *sshRig) systemd(argv []string) {
 		} else {
 			set(1, "inactive")
 		}
+	case key == "systemctl show -p KillMode ssh.service":
+		set(0, "KillMode="+r.killMode)
 	case key == "systemctl show -p Listen ssh.socket":
 		set(0, "Listen=0.0.0.0:22 (Stream)")
 	case key == "systemctl stop "+hostjob.SSHTimer+".timer":

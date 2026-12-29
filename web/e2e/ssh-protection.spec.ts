@@ -42,6 +42,10 @@ async function turnRootOff(page: Page) {
 	const dlg = page.getByRole('dialog');
 	await expect(dlg).toContainText('sudo serverdock ssh reset');
 	await expect(dlg).toContainText('within 3 minutes');
+	await expect(dlg).toContainText('deploy: laptop');
+	await expect(dlg).toContainText('Check that one of these keys is on your computer.');
+	await expect(dlg).toContainText('use sudo, not your password for it');
+	await expect(dlg).toContainText('Signed in with a password since');
 	await dlg.getByRole('button', { name: 'Turn root sign-in off' }).click();
 	await expect(page.getByTestId('run-result')).toContainText('press Keep');
 	await page.keyboard.press('Escape');

@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -218,11 +219,24 @@ func (e *installEnv) unitFileToRead(abs string) string {
 	return e.p(target)
 }
 
-// setsOptions says a command line of sshd has -o or -f.
+// setsOptions says a command line of sshd has -o or -f, alone or grouped with other flags,
+// as in "-Df file".
 func setsOptions(command string) bool {
 	args := strings.Fields(command)
 	return len(args) > 1 && slices.ContainsFunc(args[1:], func(a string) bool {
-		return strings.HasPrefix(a, "-o") || strings.HasPrefix(a, "-f")
+		flags, ok := strings.CutPrefix(a, "-")
+		if !ok || strings.HasPrefix(flags, "-") {
+			return false
+		}
+		for _, f := range flags {
+			switch {
+			case f == 'f' || f == 'o':
+				return true
+			case strings.ContainsRune("bCcEghkpu", f):
+				return false // the rest is its value
+			}
+		}
+		return false
 	})
 }
 
@@ -451,6 +465,68 @@ func passwordLogin(s sshState, accounts []sshAccount) string {
 	return hostjob.PasswordOff
 }
 
+// acceptsPasswords says whether sshd takes a password from anyone: it asks no account,
+// for one that ServerDock does not count may be root all the same. "off" only when neither
+// way of asking works.
+func acceptsPasswords(s sshState) string {
+	c := s.conf
+	if !c.OK || len(s.unsure) > 0 {
+		return hostjob.PasswordUnknown
+	}
+	// Named: a list of AuthenticationMethods has the method, or there is none.
+	named := func(method string) bool {
+		return len(c.AuthMethods) == 0 || slices.ContainsFunc(c.AuthMethods, func(list string) bool {
+			return list == "any" || slices.ContainsFunc(strings.Split(list, ","), func(m string) bool {
+				m, _, _ = strings.Cut(m, ":")
+				return m == method
+			})
+		})
+	}
+	asked := named("keyboard-interactive") && c.KbdInteractive != "no"
+	switch {
+	case c.PasswordAuth && named("password"), asked && c.KbdInteractive == "yes" && c.UsePAM:
+		return hostjob.PasswordOn
+	case asked:
+		return hostjob.PasswordUnknown
+	}
+	return hostjob.PasswordOff
+}
+
+// otherSSHServer says an sshd that is not SSH's own listens on the server: ServerDock does
+// not change that one. A session's forwarded ports (its parent is sshd) and an sshd in a
+// container's own network are not one.
+func (g sshGuard) otherSSHServer(ctx context.Context) bool {
+	legit := g.listens(ctx, g.active(ctx))
+	main := 0
+	if lines, err := g.run(ctx, "systemctl", "show", "-p", "MainPID", "ssh.service"); err == nil && len(lines) > 0 {
+		main, _ = strconv.Atoi(strings.TrimPrefix(strings.TrimSpace(lines[0]), "MainPID="))
+	}
+	procs := g.sshdProcesses()
+	for _, pid := range procs {
+		if pid == main || slices.Contains(procs, g.parent(pid)) {
+			continue
+		}
+		if slices.ContainsFunc(g.listeningOf(pid), func(p string) bool { return !slices.Contains(legit, p) }) {
+			return true
+		}
+	}
+	return false
+}
+
+func (g sshGuard) parent(pid int) int {
+	b, err := readCapped(g.e.p("/proc/"+strconv.Itoa(pid)+"/stat"), 1<<10)
+	if err != nil {
+		return 0
+	}
+	// The name is in brackets and may hold blanks: the fields are counted after it.
+	f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+	if len(f) < 2 {
+		return 0
+	}
+	n, _ := strconv.Atoi(f[1])
+	return n
+}
+
 // usableKeys counts the keys that are sure to let somebody in who can act as root.
 func usableKeys(s sshState, a sshAccount, files []keysFile, without string) int {
 	return len(usableFingerprints(s, a, files, without))
@@ -489,7 +565,13 @@ func sshKeys(ctx context.Context, h *hostJobEnv) (any, string) {
 	if err != nil {
 		return nil, hostjob.ReasonCommand
 	}
+	other := h.sshGuard().otherSSHServer(ctx)
+	accepts := acceptsPasswords(s)
+	if other {
+		accepts = hostjob.PasswordUnknown
+	}
 	out := hostjob.SSHData{Accounts: []hostjob.SSHAccount{}, SSH: hostjob.SSHInfo{
+		AcceptsPasswords: accepts, OtherServer: other,
 		PasswordLogin: passwordLogin(s, accounts), Changeable: s.changeable, KeyCommand: s.conf.KeysCommand != "",
 		PubkeyOff: s.conf.OK && !s.conf.PubkeyAuth, KeyFiles: []string{}, Unsure: append([]string{}, s.unsure...)}}
 	for _, f := range s.conf.KeyFiles {

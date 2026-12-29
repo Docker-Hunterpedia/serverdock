@@ -326,6 +326,12 @@ func (g sshGuard) listens(ctx context.Context, active []string) []string {
 	if err != nil || pid < 2 {
 		return nil
 	}
+	return g.listeningOf(pid)
+}
+
+// listeningOf are the places where the process pid listens in the server's own network.
+func (g sshGuard) listeningOf(pid int) []string {
+	var found []string
 	dir := g.e.p("/proc/" + strconv.Itoa(pid) + "/fd")
 	mine := map[string]bool{}
 	for _, name := range g.e.listNames("/proc/" + strconv.Itoa(pid) + "/fd") {
@@ -428,6 +434,16 @@ func (g sshGuard) load(ctx context.Context) error {
 	}
 	_, err := g.run(ctx, "systemctl", "restart", "ssh.service")
 	return err
+}
+
+// restartKeepsSessions says the restart that socket mode needs leaves open sessions: the
+// unit kills only the daemon itself.
+func (g sshGuard) restartKeepsSessions(ctx context.Context, active []string) bool {
+	if !slices.Contains(active, "ssh.socket") {
+		return true
+	}
+	lines, err := g.run(ctx, "systemctl", "show", "-p", "KillMode", "ssh.service")
+	return err == nil && len(lines) > 0 && strings.TrimSpace(lines[0]) == "KillMode=process"
 }
 
 // healthy says what ran before still does, and SSH answers. A socket starts the service on a
@@ -537,10 +553,14 @@ func (g sshGuard) sshdListen(ctx context.Context) []string {
 }
 
 // overdue runs the way back for a change that is past its time: a helper was killed before
-// it armed the timer.
+// it armed the timer. So does it for a record that cannot be read: it is root's own, and
+// nothing else would ever end it.
 func (g sshGuard) overdue(ctx context.Context) {
 	c, waiting, err := hostjob.ReadSSHChange(g.fsys(), g.bootID())
-	if err != nil || !waiting || g.mono() <= c.Deadline+int64(sshOverdue) {
+	switch {
+	case err != nil:
+		c.Active = hostjob.ReadSSHLast(g.fsys()).Active
+	case !waiting || g.mono() <= c.Deadline+int64(sshOverdue):
 		return
 	}
 	unlock, err := g.lock(ctx)
@@ -639,6 +659,23 @@ func provers(s sshState, c hostjob.SSHDConfig, accounts []sshAccount, keys map[s
 	return out
 }
 
+// maxProverKeys bounds the keys of the record: a record that cannot be read again (32 KB)
+// could never be kept. A key past it does not count as a proof; the tick remains.
+const maxProverKeys = 250
+
+func capProvers(in []hostjob.SSHProver) []hostjob.SSHProver {
+	out, left := []hostjob.SSHProver{}, maxProverKeys
+	for _, p := range in {
+		if left == 0 {
+			break
+		}
+		p.Fingerprints = p.Fingerprints[:min(len(p.Fingerprints), left)]
+		left -= len(p.Fingerprints)
+		out = append(out, p)
+	}
+	return out
+}
+
 // adminKeys reads the keys of the accounts that count.
 func (g sshGuard) adminKeys(ctx context.Context, s sshState, accounts []sshAccount) map[string][]keysFile {
 	out := map[string][]keysFile{}
@@ -691,14 +728,15 @@ func seenDigest(file []byte, c hostjob.SSHDConfig) string {
 // apply is D3. It returns a reason of a refusal or a failure, "" when the change is made: it
 // then waits for Keep, or, when nothing became stricter, is done.
 func (g sshGuard) apply(ctx context.Context, id, session, seen string, next hostjob.SSHSettings, step func(string)) string {
-	if g.marker() {
-		return hostjob.ReasonSSHConsole
-	}
 	unlock, err := g.lock(ctx)
 	if err != nil {
 		return hostjob.ReasonBusy
 	}
 	defer unlock()
+	// Under the lock: a `ssh reset` that was running has written its marker.
+	if g.marker() {
+		return hostjob.ReasonSSHConsole
+	}
 	if checks.HostChangeArmed(g.fsys()) {
 		return hostjob.ReasonChangeWaiting
 	}
@@ -717,6 +755,9 @@ func (g sshGuard) apply(ctx context.Context, id, session, seen string, next host
 	active := g.active(ctx)
 	if len(active) == 0 {
 		return hostjob.ReasonSSHNoAnswer
+	}
+	if !g.restartKeepsSessions(ctx, active) {
+		return hostjob.ReasonSSHUnsure
 	}
 	listening := g.listens(ctx, active)
 	if len(listening) > 0 && !sameListen(s.conf.Listen, listening) {
@@ -839,7 +880,7 @@ func (g sshGuard) apply(ctx context.Context, id, session, seen string, next host
 		return hostjob.ReasonCommand
 	}
 	change.LoadNS, change.Before = g.mono(), g.sshdProcesses()
-	change.Provers = provers(after, after.conf, accounts, keys)
+	change.Provers = capProvers(provers(after, after.conf, accounts, keys))
 	if !stricter(s.conf, after.conf) && !mixed(old, next) {
 		// Nothing lets fewer in than before: kept at once.
 		if err := g.commit(); err != nil {
@@ -992,7 +1033,7 @@ func (g sshGuard) protection(ctx context.Context, s sshState, accounts []sshAcco
 	case waiting:
 		p.State = hostjob.SSHWaiting
 		p.Change = &hostjob.SSHWait{ID: c.ID, SecondsLeft: int(max(0, c.Deadline-g.mono()) / int64(time.Second)),
-			Password: c.New.Password, Root: c.New.Root}
+			Password: c.New.Password, Root: c.New.Root, Unfinished: c.LoadNS <= 0}
 	case g.marker():
 		p.State = hostjob.SSHConsoleOff
 	case !ours:
@@ -1010,6 +1051,9 @@ func (g sshGuard) protection(ctx context.Context, s sshState, accounts []sshAcco
 		if len(p.Listens) == 0 {
 			return hostjob.ReasonSSHNoAnswer
 		}
+		if !g.restartKeepsSessions(ctx, active) {
+			return hostjob.ReasonSSHUnsure
+		}
 		if !sameListen(s.conf.Listen, p.Listens) {
 			return hostjob.ReasonSSHUnloaded
 		}
@@ -1019,6 +1063,14 @@ func (g sshGuard) protection(ctx context.Context, s sshState, accounts []sshAcco
 		PasswordOff: why(hostjob.SSHSettings{Password: hostjob.SSHOff, Root: cur.Root}),
 		RootKeys:    why(hostjob.SSHSettings{Password: cur.Password, Root: hostjob.SSHKeys}),
 		RootOff:     why(hostjob.SSHSettings{Password: cur.Password, Root: hostjob.SSHOff}),
+	}
+	passed := func(next hostjob.SSHSettings) []hostjob.SSHProver {
+		return provers(s, wanted(s.conf, next), accounts, keys)
+	}
+	p.Provers = hostjob.SSHChoiceProvers{
+		PasswordOff: passed(hostjob.SSHSettings{Password: hostjob.SSHOff, Root: cur.Root}),
+		RootKeys:    passed(hostjob.SSHSettings{Password: cur.Password, Root: hostjob.SSHKeys}),
+		RootOff:     passed(hostjob.SSHSettings{Password: cur.Password, Root: hostjob.SSHOff}),
 	}
 	return p
 }

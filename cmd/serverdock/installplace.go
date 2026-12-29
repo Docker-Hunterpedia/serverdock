@@ -220,6 +220,11 @@ func runInstall(ctx context.Context, e *installEnv, o installOpts) int {
 		return ref.Exit
 	}
 	defer unlock()
+	// Under the lock: a change may have been asked for while the release was downloaded.
+	if e.changeArmed() {
+		e.say("serverdock: %s", textChangeWaits)
+		return 1
+	}
 
 	tgt := e.verifyTarget(o)
 	st, endCode, ended, err := e.gatherSettled(ctx, o)

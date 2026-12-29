@@ -1249,6 +1249,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Codes:    authStore, Alert: alertEngine.ServerAccess, FolderInUse: folderInUse(st), FolderProblem: folderProblem(dirs), Own: ownChecks(cfg.Data)}
 	wireHostAccess(hostJobs)
 	hostJobs.SSHAlerts = alertEngine
+	hostUpd.EndOverdue = hostJobs.EndOverdue
+	go hostJobs.CheckSSHWayBack(ctx) // once: a way back may have failed while ServerDock was down
 	hostUpd.EnableOutcome = hostJobs.EnableOutcome
 	hostjob.Register(reg, hostJobs)
 	if n := hostJobs.SettleInterrupted(ctx, jobStore, sched.BootID()); n > 0 {

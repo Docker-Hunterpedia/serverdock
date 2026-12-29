@@ -87,7 +87,10 @@ type Queue interface {
 
 // Deps are what the actions, the job and the settle pass need.
 type Deps struct {
-	FS checks.FS
+	// EndOverdue ends a change of the server's protection that is past its time (nil:
+	// nothing to end).
+	EndOverdue func(context.Context)
+	FS         checks.FS
 	// Dir is the updates directory and Requests the request directory (the defaults are the
 	// production paths; a test points them into a temporary root through its FS and these).
 	Dir      string

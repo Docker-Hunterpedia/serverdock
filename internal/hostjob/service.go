@@ -351,6 +351,10 @@ type Deps struct {
 		SSHGuessedOver()
 		SSHFailures(count int)
 		SSHFailuresOver()
+		SSHUnjudged()
+		SSHJudged()
+		SSHWayFailed(notice string)
+		SSHWayFine()
 	}
 	// Mono is CLOCK_MONOTONIC (nil: the real one).
 	Mono func() int64
@@ -577,7 +581,9 @@ func (d *Deps) busy(ctx context.Context, jobID int64) string {
 		return TextSelfUpdate
 	case d.Paused != nil && d.Paused():
 		return TextPaused
-	case checks.HostChangeArmed(d.FS):
+	}
+	d.EndOverdue(ctx)
+	if checks.HostChangeArmed(d.FS) {
 		return TextDeadman
 	}
 	if jobID == 0 && d.Jobs != nil {

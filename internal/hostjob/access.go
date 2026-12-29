@@ -339,6 +339,9 @@ const (
 // SSHInfo is how the server's SSH lets people in, as far as it can be said.
 type SSHInfo struct {
 	PasswordLogin string `json:"password_login" doc:"on (an account that is root or may use sudo can sign in with a password), off or unknown"`
+	// AcceptsPasswords is sshd's alone, whatever the account: what "Off" is shown from.
+	AcceptsPasswords string `json:"accepts_passwords" doc:"on (SSH takes a password from someone), off (from nobody) or unknown"`
+	OtherServer      bool   `json:"other_server" doc:"another SSH server listens on this server; ServerDock does not change it"`
 	// Changeable: keys can be added and removed here.
 	Changeable bool     `json:"changeable" doc:"false: keys are only shown (another AuthorizedKeysFile, an AuthorizedKeysCommand, or settings that cannot be read)"`
 	KeyFiles   []string `json:"authorized_keys_files" doc:"AuthorizedKeysFile as sshd reports it"`

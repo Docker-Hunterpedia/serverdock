@@ -36,6 +36,8 @@ const (
 
 	// signInsEvery is how often the journal is read at most (D4).
 	signInsEvery = 5 * time.Second
+	// sshOverdueAfter is root's own grace after the deadline.
+	sshOverdueAfter = time.Minute
 	// FailedQuiet is the number of failed connections in 24 hours that is told when
 	// passwords are not off.
 	FailedQuiet = 500
@@ -172,12 +174,17 @@ func (d *Deps) judgeSignIns(ctx context.Context, data SSHSignIns) {
 	if d.SSHAlerts == nil || !data.Known {
 		return
 	}
-	switch {
-	case len(data.Guessed) > 0:
-		g := data.Guessed[0]
+	for _, g := range data.Guessed {
 		d.SSHAlerts.SSHGuessed(g.Address, g.Account)
+	}
+	switch {
 	case data.Judged:
-		d.SSHAlerts.SSHGuessedOver()
+		d.SSHAlerts.SSHJudged()
+		if len(data.Guessed) == 0 {
+			d.SSHAlerts.SSHGuessedOver()
+		}
+	default:
+		d.SSHAlerts.SSHUnjudged()
 	}
 	if data.Failed <= FailedQuiet {
 		if !data.More {
@@ -190,11 +197,55 @@ func (d *Deps) judgeSignIns(ctx context.Context, data SSHSignIns) {
 	if d.askRoot(ctx, RootReadKeys, &keys) != nil {
 		return
 	}
-	if keys.SSH.PasswordLogin == PasswordOff {
+	if keys.SSH.AcceptsPasswords == PasswordOff {
 		d.SSHAlerts.SSHFailuresOver()
 		return
 	}
 	d.SSHAlerts.SSHFailures(data.Failed)
+}
+
+// EndOverdue asks root once when a change waits past its time, or its record cannot be
+// read: that read runs the way back. Nothing else would, when its timer was never armed: the
+// change refuses every job (D3).
+func (d *Deps) EndOverdue(ctx context.Context) {
+	c, waiting, err := ReadSSHChange(d.FS, d.currentBootID())
+	mono := Monotonic
+	if d.Mono != nil {
+		mono = d.Mono
+	}
+	if err == nil && (!waiting || mono() <= c.Deadline+int64(sshOverdueAfter)) {
+		return
+	}
+	var keys SSHData
+	if err := d.askRoot(ctx, RootReadKeys, &keys); err != nil {
+		d.log().Warn("a change of SSH that is past its time could not be ended", "err", err.Error())
+	}
+}
+
+// judgeNotice tells of a way back that failed, from what root says of it (D3).
+func (d *Deps) judgeNotice(p SSHProtection) {
+	switch {
+	case d.SSHAlerts == nil:
+	case p.Notice != "":
+		d.SSHAlerts.SSHWayFailed(p.Notice)
+	case p.State == SSHReady:
+		d.SSHAlerts.SSHWayFine()
+	}
+}
+
+// CheckSSHWayBack asks root once when the last change was not kept: whoever asked for it may
+// have closed the browser. It is called at the start and daily.
+func (d *Deps) CheckSSHWayBack(ctx context.Context) {
+	if checks.HostJobsAvailability(d.FS) != checks.HostJobsOn {
+		return
+	}
+	last := ReadSSHLast(d.FS)
+	if last.ID == "" || SSHKept(d.FS, last, last.ID) {
+		return
+	}
+	if _, err := d.sshKeys(ctx); err != nil {
+		d.log().Warn("the last SSH change could not be looked at", "err", err.Error())
+	}
 }
 
 // DailySSH is the daily look at the sign-ins. It does nothing without the server buttons.
@@ -202,6 +253,7 @@ func (d *Deps) DailySSH(ctx context.Context) {
 	if checks.HostJobsAvailability(d.FS) != checks.HostJobsOn {
 		return
 	}
+	d.CheckSSHWayBack(ctx)
 	data, err := d.signIns(ctx)
 	if err != nil {
 		d.log().Warn("the SSH sign-ins could not be looked at", "err", err.Error())
@@ -223,7 +275,7 @@ func (d *Deps) sshWait(c actions.Call) SSHWaitOut {
 			mono = d.Mono
 		}
 		out.Change = &SSHWait{ID: change.ID, SecondsLeft: int(max(0, change.Deadline-mono()) / int64(time.Second)),
-			Password: change.New.Password, Root: change.New.Root}
+			Password: change.New.Password, Root: change.New.Root, Unfinished: change.LoadNS <= 0}
 		out.Mine = change.Session == c.Actor.SessionID()
 	}
 	return out

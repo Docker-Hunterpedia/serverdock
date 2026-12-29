@@ -12832,6 +12832,7 @@ export interface components {
                     password: string;
                     root: string;
                     seconds_left: number;
+                    unfinished?: boolean;
                 } | null;
                 /** @description where sshd's files say it listens */
                 configured: string[];
@@ -12843,6 +12844,20 @@ export interface components {
                 own_password: string;
                 /** @description ServerDock's setting of password sign-in: off, or own (the server's own setting counts) */
                 password: string;
+                provers: {
+                    password_off: {
+                        account: string;
+                        fingerprints: string[];
+                    }[];
+                    root_keys: {
+                        account: string;
+                        fingerprints: string[];
+                    }[];
+                    root_off: {
+                        account: string;
+                        fingerprints: string[];
+                    }[];
+                };
                 refusals: {
                     password_off: string;
                     root_keys: string;
@@ -12858,12 +12873,16 @@ export interface components {
                 state: string;
             };
             ssh: {
+                /** @description on (SSH takes a password from someone), off (from nobody) or unknown */
+                accepts_passwords: string;
                 /** @description an AuthorizedKeysCommand also gives keys */
                 authorized_keys_command: boolean;
                 /** @description AuthorizedKeysFile as sshd reports it */
                 authorized_keys_files: string[];
                 /** @description false: keys are only shown (another AuthorizedKeysFile, an AuthorizedKeysCommand, or settings that cannot be read) */
                 changeable: boolean;
+                /** @description another SSH server listens on this server; ServerDock does not change it */
+                other_server: boolean;
                 /** @description on (an account that is root or may use sudo can sign in with a password), off or unknown */
                 password_login: string;
                 /** @description sshd accepts no keys (PubkeyAuthentication no) */
@@ -12941,6 +12960,7 @@ export interface components {
                 password: string;
                 root: string;
                 seconds_left: number;
+                unfinished?: boolean;
             } | null;
             console_off: boolean;
             last_id: string;

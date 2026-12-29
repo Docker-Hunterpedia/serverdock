@@ -1391,6 +1391,10 @@ func Register(r *actions.Registry, db *store.Store) {
 				if a.Kind == KindAdoption && !full {
 					a.Detail = "Open Docker, then Adopt running containers, in the panel."
 				}
+				// Who signed in from where with a guessed password is the administrator's (plan 0060).
+				if a.Kind == KindSSHGuessed && !full {
+					a.Detail = "Open ShieldDock, then SSH protection, in the panel."
+				}
 				a.Handled = a.SendState == SendDigest
 				a.NeedsAction = quiet == 0 && !a.Handled
 				if sentTo != "" {
