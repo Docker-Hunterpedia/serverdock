@@ -7,35 +7,37 @@
 	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
 	import UfwTakeover from '../../../../../lib/host/UfwTakeover.svelte';
 	import HostRun from '../../../../../lib/host/HostRun.svelte';
+	import KeepBar from '../../../../../lib/host/KeepBar.svelte';
+	import { KEPT, NOT_KNOWN_BACK, NOT_KNOWN_KEPT, WAIT_OVER, WENT_BACK } from '../../../../../lib/host/keep';
 	import JobsGate from '../../../../../lib/host/JobsGate.svelte';
 	import { srv } from '../../../../../lib/host/current.svelte';
-	import { addressList, closing, keepChange, portName, portWords, readFirewall, ruleLines, type Firewall, type FwPort, type FwSet } from '../../../../../lib/host/firewall';
+	import { addressList, closing, goBackFirewall, keepChange, portName, portWords, readFirewall, ruleLines, type Firewall, type FwPort, type FwSet } from '../../../../../lib/host/firewall';
 	import { followJob } from '../../../../../lib/host/jobs';
 	import { ApiError, runAction } from '../../../../../lib/api';
 	import { loadErrorMessage, mutationMessage } from '../../../../../lib/services';
 
 	let run: HostRun | undefined = $state();
 	let f: Firewall | undefined = $state();
+	// What a read said, and what Keep or Go back said: a later read does not wipe the second.
 	let error = $state('');
+	let actionError = $state('');
 	let said = $state('');
-	let announce = $state('');
-	let left = $state(0);
 	let busy = $state(false);
 	let ssh = $state('everybody');
 	let addresses = $state('');
 	let sshError = $state('');
-	let keepButton: HTMLButtonElement | undefined = $state();
+	let bar: KeepBar | undefined = $state();
 	let edited = false;
+	// The rules before the change that waits, "" when this page did not see them.
+	let before = '';
 	const ctrl = new AbortController();
-	let tickTimer: ReturnType<typeof setInterval> | undefined;
-	onDestroy(() => {
-		ctrl.abort();
-		clearInterval(tickTimer);
-	});
+	onDestroy(() => ctrl.abort());
 
 	const waiting = $derived(f?.state === 'waiting');
 	const on = $derived(f?.state === 'on');
-	const clock = $derived(`${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`);
+	// Ours is off and another firewall is on: what gets in is that one's to say.
+	const other = $derived(!!f && f.state === 'off' && (!!f.ufw || f.blocker === 'other'));
+	const rules = (x: Firewall) => JSON.stringify([x.state, x.on, x.ssh, x.addresses, x.keep]);
 	// Why the switch is inactive, "" when it is not.
 	const stuck = $derived.by(() => {
 		if (!f) return 'Reading…';
@@ -47,42 +49,41 @@
 		on: ['ok', 'On', 'Only the ports listed below get in.'],
 		off: ['warn', 'Off', 'Every open port can be reached from the internet.'],
 		waiting: ['warn', 'Waiting', 'A change is in place and waits for Keep.'],
-		removed: ['error', 'Gone', 'The firewall should be on, and its rules are gone. Something on the server removed them.'],
+		removed: ['error', 'Off: rules removed', 'The firewall should be on, and its rules are gone. Something on the server removed them.'],
 		not_loaded: ['error', 'Not loaded', 'The firewall should be on, and its rules were not loaded at boot.'],
 		restore_failed: ['error', 'Off', 'The old rules could not be loaded; the firewall is off.'],
 		console_off: ['warn', 'Off', 'Turned off at the server. Only the server allows it again: sudo serverdock firewall enable'],
 		unknown: ['info', 'Unknown', 'The server could not say whether the firewall is on.']
 	};
-	const shown = $derived(STATE[f?.state ?? 'unknown'] ?? STATE.unknown);
+	const shown = $derived(other ? (['warn', 'Off', 'ServerDock’s firewall is off. Another firewall is on (see below), so it decides what gets in.'] as const) : (STATE[f?.state ?? 'unknown'] ?? STATE.unknown));
 
-	async function load(quiet = false) {
+	// One read at a time: a second asker waits for the first one's answer.
+	let running: Promise<boolean> | undefined;
+	/** Reads the state; false when there was no answer. */
+	function load(quiet = false): Promise<boolean> {
+		running ??= ask(quiet).finally(() => (running = undefined));
+		return running;
+	}
+	async function ask(quiet: boolean): Promise<boolean> {
 		try {
 			const r = await readFirewall(ctrl.signal);
-			if (ctrl.signal.aborted) return;
+			if (ctrl.signal.aborted) return false;
+			const waited = f?.state === 'waiting';
 			f = r;
 			error = '';
 			if (!edited) {
 				ssh = r.ssh;
 				addresses = r.addresses.join(', ') || (r.address ?? '');
 			}
-			countdown(r.state === 'waiting' ? (r.seconds_left ?? 0) : 0);
+			// It ended by itself: "back" is said only when the old rules are seen.
+			if (waited && r.state !== 'waiting' && !busy && !said) said = before && rules(r) === before ? WENT_BACK : WAIT_OVER;
+			return true;
 		} catch (e) {
-			if (ctrl.signal.aborted) return;
+			if (ctrl.signal.aborted) return false;
 			if (!quiet) error = (await loadErrorMessage(e)) ?? '';
 			// Nothing answers while a change waits: the person may be locked out, and it goes back.
+			return false;
 		}
-	}
-	function countdown(seconds: number) {
-		clearInterval(tickTimer);
-		tickTimer = undefined;
-		left = seconds;
-		if (!waiting) return;
-		let n = 0;
-		tickTimer = setInterval(() => {
-			left = Math.max(0, left - 1);
-			if (left === 30 || left === 10) announce = `${left} seconds left to keep the change.`;
-			if (!busy && (++n % 5 === 0 || left === 0)) void load(true).then(() => !waiting && !said && (said = 'The change was not kept. The old rules are back.'));
-		}, 1000);
 	}
 	let first = true;
 	$effect(() => {
@@ -93,17 +94,26 @@
 
 	async function applied(ok: boolean, next: FwSet) {
 		edited = false;
-		await load();
+		let answered = await load();
+		if (!answered && ok && next.on) {
+			// The new rules may be what keeps the answer away.
+			said = 'ServerDock is not answering. If you did not press Keep, the old rules come back by themselves.';
+			for (let i = 0; i < 35 && !answered && !ctrl.signal.aborted; i++) {
+				await new Promise((res) => setTimeout(res, 2000));
+				answered = await load(true);
+			}
+			if (answered) said = waiting ? '' : WAIT_OVER;
+		}
 		if (ok && next.on && waiting) {
 			run?.close();
-			announce = 'Keep this change? It goes back by itself in 60 seconds.';
-			await tick();
-			keepButton?.focus();
+			await bar?.focus();
 		}
 	}
 	function change(title: string, confirm: string, happens: string, next: FwSet, lines = ruleLines(f!, next), warnings: string[] = []) {
 		if (!f || waiting) return;
 		said = '';
+		actionError = '';
+		before = rules(f);
 		void run?.ask({
 			title,
 			happens,
@@ -140,7 +150,7 @@
 	async function saveSsh(e: SubmitEvent) {
 		e.preventDefault();
 		sshError = '';
-		if (!f || waiting) return;
+		if (!f || waiting || f.state === 'unknown' || f.state === 'console_off') return;
 		const list = addressList(addresses);
 		if (ssh === 'these' && !list.length) {
 			sshError = 'Give at least one address.';
@@ -152,11 +162,24 @@
 		change('Change who may use SSH?', 'Change SSH access', ssh === 'everybody' ? 'Every address may try to sign in.' : 'Only the addresses below may sign in with SSH. Open sessions go on.', next,
 			f.on ? ruleLines(f, next) : [], f.on ? warnLocal(next) : []);
 	}
+	const number = (p: FwPort) => (p.proto === 'udp' ? `${p.port} UDP` : `${p.port}`);
 	function keepOpen(p: FwPort, open: boolean) {
 		const name = portName(p);
 		const keep = open ? [...f!.keep.filter((k) => k !== name), name] : f!.keep.filter((k) => k !== name);
-		change(`${open ? 'Keep port' : 'Close port'} ${p.port}?`, `${open ? 'Keep open' : 'Close'} port ${p.port}`,
-			open ? `${portWords(p).title} stays reachable from the internet, also for whatever listens there later.` : 'The firewall no longer lets anybody from outside reach it. The program keeps running.', current({ keep }));
+		const n = number(p);
+		const [title, confirm] = f!.on
+			? open
+				? [`Open port ${n}?`, `Open port ${n}`]
+				: [`Close port ${n}?`, `Close port ${n}`]
+			: open
+				? [`Keep port ${n} open when the firewall is on?`, `Keep open when on`]
+				: [`Do not keep port ${n} open when the firewall is on?`, `Do not keep open`];
+		const happens = !f!.on
+			? `The firewall is off, so port ${n} stays reachable now. This is used when you turn it on.`
+			: open
+				? `${portWords(p).title} stays reachable from the internet, also for whatever listens there later.`
+				: 'The firewall no longer lets anybody from outside reach it. The program keeps running.';
+		change(title, confirm, happens, current({ keep }));
 	}
 	// A port of an app is ServerDock's own: closing it removes the forward, with the app's own action.
 	function closeApp(p: FwPort) {
@@ -179,38 +202,42 @@
 		});
 	}
 
-	async function keep() {
+	async function keep(stillWaiting: () => boolean) {
 		if (busy || !f?.change_id) return;
 		busy = true;
-		error = '';
+		actionError = '';
 		said = 'Keeping the change…';
 		try {
-			const msg = await keepChange(f.change_id, () => left > 0);
-			said = msg || 'The change is kept.';
+			const msg = await keepChange(f.change_id, ctrl.signal, stillWaiting);
+			said = msg || KEPT;
 		} catch (e) {
 			said = '';
 			if (!(e instanceof ApiError)) throw e;
-			error = `Not kept: ${mutationMessage(e)}`;
+			actionError = e.code === 'network' ? NOT_KNOWN_KEPT : `Not kept: ${mutationMessage(e)}`;
 		} finally {
-			busy = false;
+			// A read that started before this is not the answer to it.
+			await running;
 			await load(true);
+			busy = false;
 		}
 	}
 	async function goBack() {
 		if (busy || !f?.change_id) return;
 		busy = true;
-		error = '';
+		actionError = '';
 		said = 'Going back…';
 		try {
-			await runAction('host.firewall_back', { id: f.change_id });
-			said = 'The old rules are back.';
+			await goBackFirewall(f.change_id, ctrl.signal);
+			said = 'The old settings are back.';
 		} catch (e) {
 			said = '';
 			if (!(e instanceof ApiError)) throw e;
-			error = mutationMessage(e);
+			actionError = e.code === 'network' ? NOT_KNOWN_BACK : mutationMessage(e);
 		} finally {
-			busy = false;
+			// A read that started before this is not the answer to it.
+			await running;
 			await load(true);
+			busy = false;
 		}
 	}
 	const REACH: Record<string, [string, string]> = { open: ['●', 'Open'], limited: ['◐', 'Limited'], closed: ['○', 'Closed'] };
@@ -220,29 +247,23 @@
 
 <JobsGate>
 	<HostRun bind:this={run} />
-	{#if waiting}
-		<div class="keep" role="group" aria-label="Keep this change" data-testid="fw-keep">
-			<p><StatusIcon name="warn" /> <b>Keep this change?</b> <span>It goes back by itself in <span class="clock">{clock}</span></span></p>
-			<div class="btns">
-				{#if f?.can_keep}<button type="button" class="primary" bind:this={keepButton} onclick={keep} aria-disabled={busy ? 'true' : undefined}>Keep</button>{/if}
-				<button type="button" onclick={goBack} aria-disabled={busy ? 'true' : undefined}>Go back</button>
-			</div>
-			{#if f && !f.can_keep}<p class="full">Only the session that made the change can keep it.</p>{/if}
-		</div>
-	{/if}
+	<KeepBar bind:this={bar} state={f ? { waiting, seconds: f.seconds_left ?? 0, canKeep: !!f.can_keep } : undefined} read={() => load(true)} error={actionError} {busy} returnTo="fw-title" onkeep={keep} onback={goBack}>
+		<p>First check that a new sign-in works: open a new terminal window on your computer and connect with SSH. Do not close the one that is open. If it does not work, press Go back.</p>
+		{#if f && !f.address}<p>ServerDock cannot see your address (a tunnel or Cloudflare is in between), so Keep proves your browser only, not SSH.</p>{/if}
+	</KeepBar>
 	<p class="said" role="status">{#if said}<StatusIcon name="info" /> {said}{/if}</p>
-	<p class="sr" role="status">{announce}</p>
 	<div role="alert">{#if error}<p class="note"><StatusIcon name="error" /> {error} <button type="button" onclick={() => void load()}>Try again</button></p>{/if}</div>
 
 	<div class="stack">
 		<Card id="fw" title="Firewall" landmark={false} testid="fw-state">
+			<p class="hint">A port is a numbered door of the server.</p>
 			{#if f}
 				<div class="textrow">
 					<p class="state"><Badge icon={shown[0] as 'ok'} word={shown[1]} /> <span>{shown[2]}</span></p>
-					<button type="button" class={on || waiting || stuck ? '' : 'primary'} onclick={power} aria-disabled={waiting || stuck ? 'true' : undefined} aria-describedby={stuck ? 'fw-why' : undefined}>Turn firewall {f.on ? 'off' : f.state === 'removed' || f.state === 'not_loaded' ? 'on again' : 'on'}</button>
+					<button type="button" class={on || waiting || stuck ? '' : 'primary'} onclick={power} aria-disabled={waiting || stuck ? 'true' : undefined} aria-describedby={stuck ? 'fw-why fw-warnings' : undefined}>Turn firewall {f.on ? 'off' : f.state === 'removed' || f.state === 'not_loaded' ? 'on again' : 'on'}</button>
 				</div>
 				{#if stuck}<p class="hint" id="fw-why">{stuck}</p>{/if}
-				{#each f.warnings as w (w)}<p class="honest"><StatusIcon name="warn" /> {w}</p>{/each}
+				<div id="fw-warnings">{#each f.warnings as w (w)}<p class="honest"><StatusIcon name="warn" /> {w}</p>{/each}</div>
 			{:else}<p class="note">{error ? 'The firewall is unknown.' : 'Reading…'}</p>{/if}
 		</Card>
 	</div>
@@ -258,12 +279,12 @@
 							<li>
 								<code>{p.port}</code>
 								<span class="who">{w.title}<span class="small">{[p.proto === 'udp' ? 'UDP' : '', w.detail, p.owner === 'ssh' && f.on && f.ssh === 'these' ? 'These addresses only' : '', p.one_address ? 'Listens on one address, let in on every address' : ''].filter(Boolean).join(' · ')}</span></span>
-								<Badge symbol={REACH[p.reach]?.[0] ?? '?'} word={REACH[p.reach]?.[1] ?? 'Unknown'} />
+								<Badge symbol={other ? '?' : (REACH[p.reach]?.[0] ?? '?')} word={other ? 'Unknown' : (REACH[p.reach]?.[1] ?? 'Unknown')} />
 								{#if !waiting && (p.app || p.owner === 'other')}
 									<div class="choices">
-										{#if p.app}<button type="button" onclick={() => closeApp(p)}>Close<span class="sr"> port {p.port}</span></button>
-										{:else if p.kept}<button type="button" onclick={() => keepOpen(p, false)}>Close<span class="sr"> port {p.port}</span></button>
-										{:else}<button type="button" onclick={() => keepOpen(p, true)}>Keep open<span class="sr"> port {p.port}</span></button>{/if}
+										{#if p.app}<button type="button" onclick={() => closeApp(p)}>Close<span class="sr"> port {number(p)}</span></button>
+										{:else if p.kept}<button type="button" onclick={() => keepOpen(p, false)}>{f.on ? 'Close' : 'Do not keep open'}<span class="sr"> port {number(p)}</span></button>
+										{:else}<button type="button" onclick={() => keepOpen(p, true)}>{f.on ? 'Keep open' : 'Keep open when on'}<span class="sr"> port {number(p)}</span></button>{/if}
 									</div>
 								{/if}
 							</li>
@@ -294,7 +315,7 @@
 						</div>
 					{/if}
 					{#if !f.on}<p class="hint">This starts to apply when the firewall is on.</p>{/if}
-					<button type="submit" aria-disabled={waiting || f.state === 'unknown' || f.state === 'console_off' ? 'true' : undefined}>Save</button>
+					<button type="submit" aria-disabled={waiting || f.state === 'unknown' || f.state === 'console_off' ? 'true' : undefined} aria-describedby={f.state === 'unknown' || f.state === 'console_off' ? 'fw-warnings fw-title' : undefined}>Save</button>
 				</form>
 			</Card>
 		</div>
@@ -302,35 +323,6 @@
 </JobsGate>
 
 <style>
-	.keep {
-		position: sticky;
-		top: calc(var(--bar-height) + 0.5rem);
-		z-index: 6;
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
-		margin: 0 0 1.125rem;
-		padding: 0.75rem 1rem;
-		border: 2px solid var(--amber);
-		border-radius: 0.75rem;
-		background: var(--surface);
-	}
-	.keep p {
-		margin: 0;
-	}
-	.full {
-		flex-basis: 100%;
-	}
-	.clock {
-		font-weight: 700;
-		font-variant-numeric: tabular-nums;
-	}
-	.btns {
-		display: flex;
-		gap: 0.5rem;
-	}
 	.said {
 		margin: 0;
 	}

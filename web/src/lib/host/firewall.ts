@@ -2,12 +2,14 @@
 // connection until the server took it or the change went back.
 import { ApiError, runAction } from '../api';
 import type { components } from '../api-types';
+import { limited } from './keep';
 
 export type Firewall = components['schemas']['HostFirewallOutput'];
 export type FwPort = Firewall['ports'][number];
 export type FwSet = { on: boolean; ssh: string; addresses: string[]; keep: string[]; replace_ufw?: boolean; ufw_seen?: string; ufw_wider?: string[]; ufw_lost?: number };
 
-export const readFirewall = (signal?: AbortSignal) => runAction<Firewall>('host.firewall', {}, signal);
+export const readFirewall = (signal: AbortSignal) => runAction<Firewall>('host.firewall', {}, limited(signal));
+export const goBackFirewall = (id: string, signal: AbortSignal) => runAction('host.firewall_back', { id }, limited(signal));
 
 export const portName = (p: { proto: string; port: number }) => `${p.proto}/${p.port}`;
 export const addressList = (text: string) => text.split(/[\s,]+/).filter(Boolean);
@@ -60,10 +62,10 @@ const TRIES = 20;
  * Keep, sent again while the connection is older than the new rules (the server closes it, so the next one is new), while
  * the server is busy, or when nothing answered.
  */
-export async function keepChange(id: string, stillWaiting: () => boolean, pause = 1000): Promise<string> {
+export async function keepChange(id: string, signal: AbortSignal, stillWaiting: () => boolean, pause = 1000): Promise<string> {
 	for (let i = 1; ; i++) {
 		try {
-			return (await runAction<{ done: boolean; message?: string }>('host.firewall_keep', { id })).message ?? '';
+			return (await runAction<{ done: boolean; message?: string }>('host.firewall_keep', { id }, limited(signal))).message ?? '';
 		} catch (e) {
 			const again = e instanceof ApiError && (e.code === 'keep_retry' || e.code === 'rate_limited' || e.code === 'network');
 			if (!again || i >= TRIES || !stillWaiting()) throw e;

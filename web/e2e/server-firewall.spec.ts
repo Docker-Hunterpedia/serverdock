@@ -36,14 +36,7 @@ async function fake(page: Page, over: Record<string, Answer>): Promise<Sent> {
 	return sent;
 }
 const bodies = (s: Sent, name: string) => s.filter((x) => x.name === name).map((x) => x.body);
-// Nothing of this page's own content is wider than the screen. The server's header above it is shared by every tab
-// and is not measured here.
-const noScroll = async (page: Page) =>
-	expect(
-		await page.evaluate(() =>
-			[...document.querySelectorAll('.keep, .keep *, .stack, .stack *, .duo, .duo *')].filter((e) => !e.closest('.sr') && e.getBoundingClientRect().right > document.documentElement.clientWidth + 1).map((e) => `${e.tagName} ${e.textContent?.slice(0, 40)}`)
-		)
-	).toEqual([]);
+const noScroll = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
 test.describe('The firewall of the server', () => {
 	test('it fits, axe finds nothing, and Turn on waits for Keep, which is sent again on a new connection', async ({ page, server, admin }) => {
@@ -76,15 +69,15 @@ test.describe('The firewall of the server', () => {
 		await expect(dlg).toContainText('within 60 seconds');
 		await dlg.getByRole('button', { name: 'Turn firewall on' }).click();
 
-		const keep = page.getByTestId('fw-keep').getByRole('button', { name: 'Keep' });
+		const keep = page.getByTestId('keep-bar').getByRole('button', { name: 'Keep' });
 		await expect(keep).toBeFocused();
-		await expect(page.getByTestId('fw-keep')).toContainText(/goes back by itself in 0:\d\d/);
+		await expect(page.getByTestId('keep-bar')).toContainText(/goes back by itself in 0:\d\d/);
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'a change that waits');
 		await keep.press('Enter');
 		await expect(page.getByText('The change is kept.')).toBeVisible();
 		await expect(page.getByTestId('fw-state')).toContainText('Only the ports listed below get in.');
-		await expect(page.getByTestId('fw-keep')).toHaveCount(0);
+		await expect(page.getByTestId('keep-bar')).toHaveCount(0);
 		expect(bodies(s, 'host.firewall_keep')).toHaveLength(2);
 		expect(bodies(s, 'host.firewall_set')).toEqual([{ on: true, ssh: 'everybody', addresses: [], keep: [] }]);
 	});
@@ -100,13 +93,24 @@ test.describe('The firewall of the server', () => {
 		});
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/servers/local/firewall`);
-		const bar = page.getByTestId('fw-keep');
-		await expect(bar).toContainText('Only the session that made the change can keep it.');
+		const bar = page.getByTestId('keep-bar');
+		await expect(bar).toContainText('Another session made this change. Only it can keep it.');
 		await expect(bar.getByRole('button', { name: 'Keep' })).toHaveCount(0);
 		await bar.getByRole('button', { name: 'Go back' }).click();
-		await expect(page.getByText('The old rules are back.')).toBeVisible();
+		await expect(page.getByText('The old settings are back.')).toBeVisible();
 		await expect(bar).toHaveCount(0);
 		expect(bodies(s, 'host.firewall_back')).toEqual([{ id: 'c'.repeat(32) }]);
+	});
+
+	test('with another firewall on, no port is said to be reachable', async ({ page, server, admin }) => {
+		await fake(page, { 'host.firewall': () => fw({ blocker: 'other', warnings: ['firewalld is on.'], ports: [port(6379, 'other', 'redis-server', 'open', { kept: true })] }) });
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/servers/local/firewall`);
+		await expect(page.getByTestId('fw-state')).toContainText('it decides what gets in');
+		await expect(page.getByTestId('fw-ports')).toContainText('Unknown');
+		await expect(page.getByTestId('fw-ports')).not.toContainText('Open ●');
+		await page.getByRole('button', { name: 'Do not keep open port 6379' }).click();
+		await expect(page.getByRole('dialog')).toContainText('stays reachable now');
 	});
 
 	test('SSH addresses need one address, and saving while off waits for no Keep', async ({ page, server, admin }) => {
@@ -125,7 +129,7 @@ test.describe('The firewall of the server', () => {
 		await expect(dlg).not.toContainText('60 seconds');
 		await dlg.getByRole('button', { name: 'Change SSH access' }).click();
 		await expect(page.getByTestId('run-result')).toContainText('Saved.');
-		await expect(page.getByTestId('fw-keep')).toHaveCount(0);
+		await expect(page.getByTestId('keep-bar')).toHaveCount(0);
 		expect(bodies(s, 'host.firewall_set')).toEqual([{ on: false, ssh: 'these', addresses: ['203.0.113.4', '2001:db8::/64'], keep: [] }]);
 	});
 
@@ -140,7 +144,7 @@ test.describe('The firewall of the server', () => {
 		await expectNoAxeViolations(page, 'ufw is on');
 		await card.getByRole('button', { name: 'Turn ufw off and use this firewall' }).click();
 		await expect(card).toContainText('Tick each line above that you accept.');
-		await card.getByLabel(/tcp\/22 becomes open to everybody/).check();
+		await card.getByLabel(/tcp\/22 \(SSH\) becomes open to everybody/).check();
 		await card.getByLabel('ufw limit 2000/tcp').check();
 		await card.getByRole('button', { name: 'Turn ufw off and use this firewall' }).click();
 		await page.getByRole('dialog').getByRole('button', { name: 'Use this firewall' }).click();
