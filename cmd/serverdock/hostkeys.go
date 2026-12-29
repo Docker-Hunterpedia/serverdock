@@ -17,6 +17,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostssh"
 )
 
 // An account's key files (plan 0049 D8). The home directory is the person's: a name in it
@@ -47,7 +48,7 @@ type keysFile struct {
 	Name string `json:"name"`
 	// ID is the file's device and inode: two accounts that read one file are seen.
 	ID    string            `json:"id,omitempty"`
-	Keys  []hostjob.KeyLine `json:"keys,omitempty"`
+	Keys  []hostssh.KeyLine `json:"keys,omitempty"`
 	Other int               `json:"other,omitempty"`
 	// Unreadable: not a file that is read (a link, too large, not a plain file).
 	Unreadable bool `json:"unreadable,omitempty"`
@@ -257,7 +258,7 @@ func (t keysTask) read() keysAnswer {
 		case err != nil:
 			a.Files = append(a.Files, keysFile{Name: name, Unreadable: true})
 		case c.exists:
-			keys, other := hostjob.ParseAuthorizedKeys(c.b)
+			keys, other := hostssh.ParseAuthorizedKeys(c.b)
 			a.Files = append(a.Files, keysFile{Name: name, ID: fmt.Sprintf("%d:%d", uint64(c.st.Dev), uint64(c.st.Ino)), Keys: keys, Other: other, Unsafe: !safe || !strictOK(c.st, t.UID, t.RootUID)})
 		}
 	}
@@ -266,10 +267,10 @@ func (t keysTask) read() keysAnswer {
 
 // change adds or removes one line of authorized_keys and keeps every other byte.
 func (t keysTask) change(beforeRename func()) (reason string) {
-	var key hostjob.NewKey
+	var key hostssh.NewKey
 	if t.Op == keysAdd {
 		var err error
-		if key, err = hostjob.ParseNewKey(t.Line); err != nil || key.Line != t.Line {
+		if key, err = hostssh.ParseNewKey(t.Line); err != nil || key.Line != t.Line {
 			return hostjob.ReasonBadValue
 		}
 		t.Fingerprint = key.Fingerprint
@@ -332,8 +333,8 @@ func (t keysTask) change(beforeRename func()) (reason string) {
 	if old.exists && !strictOK(old.st, t.UID, t.RootUID) {
 		return hostjob.ReasonKeyModes
 	}
-	keys, _ := hostjob.ParseAuthorizedKeys(old.b)
-	var held []hostjob.KeyLine
+	keys, _ := hostssh.ParseAuthorizedKeys(old.b)
+	var held []hostssh.KeyLine
 	for _, k := range keys {
 		if k.Fingerprint == t.Fingerprint {
 			held = append(held, k)

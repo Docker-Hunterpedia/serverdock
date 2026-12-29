@@ -106,12 +106,13 @@ No finding: "Nothing stands out in this reading." Not "Healthy".
 
 ### B1 — Staging is an environment
 
-No new concept. `environments.create` gets a choice "With data". The result is an environment of the project, with its name, its list and its comparison (plan 0039). The old way without data stays.
+No new concept. The result is an environment of the project, with its name, its list and its comparison (plan 0039). It is made by an action of its own, `environments.create_with_data`, because session and code rules are fixed for each action (`internal/actions/pinned.go`). `environments.create` stays as it is and refuses the new fields.
 
 ### B2 — Which server
 
 - A project **with** a managed database: the panel's server only, because databases exist only there.
 - A project **without** one: any connected server that the agent supports for volumes (`volume_in`).
+- A project with a ClickHouse database: refused with that reason until step S7 has a test that copies one.
 
 The dialog shows the others as not choosable, with this reason.
 
@@ -119,52 +120,84 @@ The dialog shows the others as not choosable, with this reason.
 
 | Part | In the copy |
 |---|---|
-| Services, versions, variables | Yes. The same images, not built again |
+| Services from a registry, variables | Yes, with the same image |
+| Services from git | Their settings. `cloneService` gives them no image, because "the images of the original belong to the original". They are **built again** at the first deploy, from the commit that is live now. If that commit cannot be pinned: from the newest commit of the branch, and the dialog says so. To be proven (S5) |
 | Databases | Yes, by a backup (B5), with new passwords |
-| Volumes | Yes, one tick each with its size |
-| Secrets | A choice for each (B4) |
+| Volumes of the other services | Yes, one tick each with its size |
+| Volumes of managed databases | Never. They would bring the live passwords back over the checked data |
+| Secret variables and secret files | A choice for each (B4) |
+| The stored Compose state (`compose_stacks.applied`) | Never: it holds the values of secrets. The code path without secrets exists (`cloneStack`) |
 | Domains | No. One new name, with a sign-in in front |
 | Schedules, backup plans | Copied and **off** |
 | Public ports, webhooks, folders of the server, shared networks | No. The page lists them |
 
+For a project from a template, `cloneProject` sets sign-up variables back and marks the account "unclaimed", since a clone is empty. A copy with data skips both. Otherwise strangers could register beside real users.
+
 ### B4 — Secrets: the part that can do harm
 
-A copy with a live mail or payment key sends real mail and takes real money. So each secret gets one of three: **empty**, **a new value**, or **keep the real one**. Nothing is chosen beforehand, and the copy cannot start before every secret has an answer. "Keep all" does not exist.
+A copy with a live mail or payment key sends real mail and takes real money. So **each secret variable and each secret file** gets one of three: **empty**, **a new value**, or **keep the real one**. Nothing is chosen beforehand. "Keep all" does not exist.
 
-If a name looks like mail, payment or storage (a fixed list: `SMTP`, `MAIL`, `STRIPE`, `S3` and so on), the page adds a hint: "With this key the copy may send real mail." It is a hint from the name only, and the page says so. A name without a hint is not called safe.
-
-Passwords of managed databases are always new and are put into the other values, as `cloneProject` does today.
-
-**Plain variables** can point to the live system too, for example an address of an outside database. The page lists plain values that hold a host name outside of the project, and asks for one tick: "I have looked at these."
+- **Hints.** If a name looks like mail, payment or storage (a fixed list: `SMTP`, `MAIL`, `STRIPE`, `S3` and so on), the page adds: "With this key the copy may send real mail." It is a hint from the name only, and the page says so. A name without a hint is not called safe.
+- **Where a value points.** ServerDock looks for addresses in plain values, plain files, commands **and secret values**: host names, IP addresses, and the live project's own names, domains and published ports. The page gets the name, the service and **host and port only**, never the value: "`DATABASE_URL` of `web` points to db.example.com:5432". A plain `DATABASE_URL` often holds a password, and a secret one is the most dangerous to keep.
+- One tick: "I have looked at these." It belongs to this list. If the list has changed at the start, the copy is refused and shows the new one.
+- **Asked again in the transaction** that makes the copy: a secret added or changed since the page was read, or one without an answer, refuses with its name.
+- **New values are sealed in that same transaction.** Neither the job nor `project_copies` ever holds one.
+- **Passwords of managed databases** are always new and are put into the other values (`swapPasswords`). A value that held one and could not be changed is left out and named, also with "keep the real one".
 
 ### B5 — The order
 
-1. Check: rights, room (1.2 times the size, and 1 GB that stays free), a backup target, the name's DNS.
-2. Make the environment, everything stopped, with the sign-in in front.
-3. **Write the mark** "real data from project X" on it, before the first byte. It is never taken away. With it, the sign-in cannot be turned off without a dialog that says that real data is behind it.
-4. Databases: a new backup of each, checked, then `CopyInto`.
-5. Volumes: `volume_out` to `volume_in`, counted at both ends.
-6. Start the databases, then the apps.
-7. Say what ran, what did not, and what was left out.
+1. **Check:** rights, room (B7), a backup target, the name's DNS.
+2. **Make the environment.** Nothing is deployed. The name has its sign-in from the first moment.
+3. **Write the mark** "real data from project X", with `WriteTxDurable`. The same transaction checks again that no service of the copy has a name without a login, as `beginCopy` in `internal/previews/seed.go` does.
+4. **Deploy the databases only** and wait until they answer. `CopyInto` needs a running target.
+5. **Databases:** the job asks once more if its person is still an administrator. Then a new backup of each, read back, then `CopyInto`. Its texts speak of a "preview" today; they become neutral.
+6. **Volumes:** a new empty volume for each tick, then `volume_out` with `Live: true` into `volume_in`. As in a move, the number of files that changed meanwhile is shown, and `enoughArrived` decides.
+7. **Write `done`** (B6).
+8. Only if the person chose it: deploy the apps. Else they stay undeployed. This needs nothing of plan 0052.
+9. Say what was copied, what changed meanwhile and what was left out.
 
-**The live project keeps running.** Its files can change while they are copied, and database and files are from slightly different moments. The dialog says so and offers "Stop the live project while copying", with the expected time. Default: keep it running.
+**The live project keeps running.** The copy only reads it. Database and files are from slightly different moments, and the dialog says so. Stopping the live project for this is not offered: a stopped database cannot be backed up, and a crash of ServerDock would leave the live project down.
 
-**The first start:** many apps run their work (mail queues, migrations) at the start. The dialog's last choice is "Start the copy now" or "Leave it stopped, so I can look first". Default: leave it stopped.
+**The first start:** many apps send mail or run their work at the start. The dialog's last choice is "Leave it stopped, so I can look first" (default) or "Start the copy now".
 
-### B6 — If it fails
+### B6 — If it fails: what may be deleted
 
-The copy is removed: containers, volumes, environment. The source was only read, and a stopped live project is started again **first**. If something cannot be removed, the page names it and an alert is sent. A restart of ServerDock in the middle does the same clean-up; it does not go on.
+`project_copies` holds the **id** of the copy's project and a state: `making → loading → done`, or `removing`, or `attention`.
 
-### B7 — Room on 1 GB
+- The clean-up works only on that id, only before `done`, and only while the row was written by the same job. It never looks for a project by name.
+- `done` is one transaction, before any start of the apps. An app that fails to start afterwards never deletes the copy.
+- Until `done`, other actions on that project are refused: "This copy is still being made."
+- A stop of ServerDock in the middle: after its start the copy is removed. It does not go on. A clean-up that was cut goes on.
+- What cannot be removed is named, the state is `attention`, and an alert is sent.
+- The job counts as running work for an update of ServerDock, as a restore does. The source is never changed.
 
-A second copy of everything may not fit into memory. The check compares the memory that the project uses now with what is free, and warns. It does not refuse, because the live project may be stopped or the copy used only for a short time.
+### B7 — Room
+
+**Disk:** one function for `copy_plan` and `CopyInto`, so that a copy is not refused after the backup: 3 times the largest database (`copyRoom`), plus all databases and ticked volumes, plus the new backups if their target is on this disk, plus 1 GB that stays free. The dialog shows this sum.
+
+**Memory:** a second copy of everything may not fit into 1 GB. The check compares what the project uses now with what is free, and warns. It does not refuse. While copying, the databases of both projects run; the dialog says that.
+
+### B8 — The mark is kept by the server, not by a dialog
+
+Logins belong to a **service** (`site_logins.service_id`). So a second name on another service of the copy would have none, and today an API token could add it. The mark `data_from` is therefore judged where previews are judged: `internal/deploy/previewguard.go` gets a second table with a decision for **every** registered action, and a test over the registry fails for one without a decision.
+
+| For a project with real data | Rule |
+|---|---|
+| `domains.add`, `domains.move`, `domains.set_via`, `tunnel.*`, `services.create`, `compose.deploy`, `templates.install` | A service gets or keeps a name only while it has a login. Checked in the same transaction |
+| `services.remove_login` (the last one), `ports.set`, `ports.confirm`, `services.set_public_port`, `databases.open_access` | A signed-in session only, with the field `real_data_public: true`. Without it the refusal names the mark. Never by token or MCP |
+| `environments.set` | Keeps the mark |
+| `moves.*`, `projects.clone`, `environments.create`, `environments.create_with_data` and previews **from** it | Refused: "This project holds real data from X." Carrying the mark along is more to get wrong, and nobody needs it for staging |
+| `backups.run`, `backups.schedule_set`, `volumes.backup`, `volumes.schedule_set` | Refused, as for previews: a backup would outlive the copy |
+| `environments.delete` | Deletes the volumes too, unless unticked. What stays is named "real data from X" |
+
+The mark is never taken away.
 
 ## Data model
 
 Migration: next free number.
 
 - A: `databases.slow_queries`: the library list the start needs, empty when off.
-- B: `projects.data_from` (id and name of the source, time): the mark. `project_copies`: job, source, copy, state, choices without values, what was left out.
+- B: `projects.data_from` (id and name of the source, time): the mark. `project_copies`: job, source, the copy's project id, state (B6), choices without values, what was left out. Its own migration, with S6.
 
 No secret and no query text is stored by this plan. New values go to where secrets are kept today.
 
@@ -177,9 +210,9 @@ No secret and no query text is stored by this plan. New values go to where secre
 | `databases.slow_queries_set` | Administrator, session only, always a fresh code. Postgres only |
 | `databases.health_reset` | Administrator, session only |
 | `environments.copy_plan` (reads only) | Administrator, session only |
-| `environments.create` with data | Administrator, session only, a fresh code |
+| `environments.create_with_data` | Administrator, `SessionOnly`, `Sensitive`, `RecentCode`, pinned. One code for the whole copy |
 
-No API token or MCP client gets any of them. `environments.create` without data keeps its rules.
+No API token or MCP client gets any of them. `environments.create` keeps its rules and refuses the new fields.
 
 ## The approved screens: what cannot be true
 
@@ -190,6 +223,7 @@ Mock: `routes/(shell)/preview/fleet`.
 | Staging of a project with Postgres on `web1` or `db1` | Databases are on the panel's server only (B2) |
 | A text for each secret that says exactly what it does | A hint from the name only (B4) |
 | One staging copy, always started | A choice, and stopped by default (B5) |
+| Needs 1.2 times the size | The sum of B7 |
 | "Usual time" and "Slowest" for each query of each engine | Postgres: average and slowest. MySQL: the same. Redis: single commands, no average |
 | "Longest query" with its text | Time and kind, no text (A4) |
 | Turning on slow queries is a switch | On Postgres it is a restart |
@@ -201,10 +235,11 @@ Mock: `routes/(shell)/preview/fleet`.
 |---|---|---|---|
 | T1 | Query texts show personal data | A4 | An administrator who asks sees them |
 | T2 | `db_health` runs something else, or the app's code as superuser | Constants, pinned by a test; empty `search_path`, qualified names, database `postgres`, own schema checked in the catalogue (A3); read-only; time limit | An app whose account is itself a superuser, as in ServerDock's own template, can do this without ServerDock |
-| T3 | Staging with real data becomes public | Sign-in before the data, the mark, a dialog on every change | An app's public port that somebody adds later; the dialog there names the mark too |
-| T4 | The copy sends mail, takes money, or writes to a live system | B4, schedules off, stopped at first | Keys and addresses inside volumes or in the database itself. The dialog says that ServerDock cannot see those |
+| T3 | Staging with real data becomes public | Sign-in before the data, and B8 on every way out | An administrator who says `real_data_public: true` |
+| T4 | The copy sends mail, takes money, or writes to a live system | B4 (also files and addresses inside secrets), schedules off, stopped at first | Keys and addresses inside volumes or in the database itself. The dialog says that ServerDock cannot see those |
 | T5 | More people see real data | Environments follow the project's members. The dialog names how many people can open the copy | — |
-| T6 | A secret goes into a log or the record | Choices are stored without values | — |
+| T6 | A secret goes into a log, the record or the answer of `copy_plan` | Choices without values, new values sealed in the first transaction, host and port only, `applied` not copied | — |
+| T7 | The clean-up deletes the wrong project | Only the recorded id, only before `done`, only by the same job (B6) | — |
 
 ## Failure modes
 
@@ -216,7 +251,10 @@ Mock: `routes/(shell)/preview/fleet`.
 | ServerDock restarts while turning on | The stored list stays; the page reads from the database whether it records. A later deploy that fails with it is taken back by the deploy |
 | No backup target | The copy is not offered, with a link to set one |
 | The disk fills while copying | Stopped at 1 GB free, copy removed |
-| ServerDock restarts while copying | Live project started if it was stopped, copy removed, an alert |
+| ServerDock restarts while copying | Copy removed, an alert. The live project was never touched |
+| A secret was added since the page was read | Refused with its name; the page shows it |
+| The copy cannot be removed fully | "Needs attention", with what is left. Nothing else is deleted |
+| An app of the copy does not start afterwards | The copy stays, and the app shows its error |
 
 ## Footprint
 
@@ -232,11 +270,13 @@ Mock: `routes/(shell)/preview/fleet`.
 | **S2** (S) | A: Redis and MongoDB, findings | Rules as table tests; a new database has no finding; no Redis argument in an answer |
 | **S3** (M) | A: actions, slow queries on and off, texts, reset | Appended to a second library; a database that does not start comes back |
 | **S4** (M) | A: the page, guide, links | Accessibility review. **Part A can be released** |
-| **S5** (M) | B: `copy_plan`: parts, sizes, secrets, addresses, what is left out | Reads only. No value in its answer |
-| **S6** (M) | B: extend `cloneProject`: a choice per secret, all stopped, the mark, sign-in first | A test that no byte is copied before the mark |
-| **S7** (M) | B: databases by `CopyInto` (its texts say "preview" today), then volumes | Counted at both ends; source unchanged |
-| **S8** (M) | B: failure and restart in every state | Nothing is left; the live project runs |
-| **S9** (M) | B: the dialog, guide, links | Accessibility review; footprint run on 1 GB |
+| **S5** (M) | B: `copy_plan`: parts, room (B7), secrets and files, addresses, the commit of git services, what is left out | Reads only. Known passwords in plain and secret values, files and commands are in no answer |
+| **S6** (L) | B: the mark and B8 for every action; `cloneProject` with a choice per secret, checked in its transaction; `environments.create_with_data` without the data part, not yet offered | The test over the registry. A name without a login is refused on every way, by token too. No `applied` in the copy |
+| **S7** (M) | B: deploy the databases, `CopyInto`, then volumes | No byte before the mark; source unchanged; a volume of a database is never copied; ClickHouse copied or refused |
+| **S8** (M) | B: states of `project_copies`, clean-up, restart in every state | Nothing is left; a project with the same name is not touched; after `done` nothing is deleted |
+| **S9** (M) | B: the dialog, guide, links | Accessibility review; footprint run on 1 GB with the databases of both projects running |
+
+S5 can be merged alone. S6 is useful alone too: from then on the mark protects. Nothing of part B is shown to users before S9.
 
 ## Tests
 
@@ -276,6 +316,23 @@ Security (S1, S3, S5, S6), systems (S7, S8), footprint (S3, S9), accessibility (
 
 - A real app with mail and payment keys: does the dialog stop a tired person?
 - A real busy database: are the findings right and useful?
+
+## Review changes, part B
+
+| Change | Solved in |
+|---|---|
+| Security R4: the mark on every way out | B5.3, B8, S6 |
+| Security R5: secret files, `applied`, changed secrets | B3, B4, S6 |
+| Security R6: plain values and addresses | B4, S5 |
+| Security R7: an action of its own; asked again before the first byte | B1, Actions, B5.5 |
+| Systems 3: the order | B5, S7 |
+| Systems 4: do not stop the live project | B5, B6 |
+| Systems 5: services from git are built again | B3, S5 |
+| Systems 6: one room check | B7, S5 |
+| Systems 7: what the clean-up may delete | B6, T7, S8 |
+| "Should" points: sign-up, database volumes, deleting, sealed values, 1 GB run | B3, B4, B8, S9 |
+
+Where a review left a choice, the simpler one is taken: moves, clones, previews and backups of a project with real data are refused, not marked.
 
 ## Questions for the maintainer
 

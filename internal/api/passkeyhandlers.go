@@ -131,12 +131,12 @@ func (a *authAPI) passkeyLogin(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, auth.ErrPasskeyCounter):
 			a.failIP(r, known)
 			a.Limits.Account2FA.Fail(acct, false)
-			a.denied(ctx, "auth.login", username, r, "passkey_counter")
+			a.denied(ctx, "auth.login", username, r, "passkey_counter", "counter")
 			WriteError(w, http.StatusUnauthorized, "passkey_counter", "This passkey's signature counter went backwards, so it may have been copied. Sign in another way, then check your passkeys in Settings › Security.")
 		case errors.Is(err, auth.ErrPasskeyInvalid), errors.Is(err, auth.ErrPasskeyUnavailable):
 			a.failIP(r, known)
 			a.Limits.Account2FA.Fail(acct, false)
-			a.denied(ctx, "auth.login", username, r, "passkey_only")
+			a.denied(ctx, "auth.login", username, r, "passkey_only", auth.PasskeyRefusalReason(err))
 			WriteError(w, http.StatusUnauthorized, "passkey_invalid", "That passkey was not accepted. Try another one, or sign in with your password.")
 		default:
 			a.Log.Error("passkey sign-in failed", "err", err.Error())
