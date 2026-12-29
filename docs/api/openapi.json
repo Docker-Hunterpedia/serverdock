@@ -99394,7 +99394,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Save where the cards stand on a project's canvas, or arrange them again. It changes layout only.",
+        "summary": "Save where the cards stand on a project's canvas, or arrange them again. It changes layout only; one audit row stands for up to 5 minutes of moves by the same person in a project.",
         "tags": [
           "projects"
         ],

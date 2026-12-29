@@ -65,7 +65,16 @@ func TestLayoutSet(t *testing.T) {
 	if len(at()) != 1 {
 		t.Fatalf("a deleted service kept its position: %v", at())
 	}
+	before := rows()
 	if _, err := set(m{"project": "p", "arrange": true}); err != nil || len(at()) != 0 {
 		t.Fatalf("arrange: %v %v", err, at())
+	}
+	// Forgetting everyone's places is not merged into the row of a move.
+	var target string
+	if err := e.st.R.QueryRow(`SELECT target FROM audit_log WHERE action = 'projects.layout_set' ORDER BY id DESC LIMIT 1`).Scan(&target); err != nil {
+		t.Fatal(err)
+	}
+	if rows() == before || target != "p#arrange" {
+		t.Fatalf("arrange has no row of its own: %d rows, was %d, last %q", rows(), before, target)
 	}
 }

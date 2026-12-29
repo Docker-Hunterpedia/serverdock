@@ -23,3 +23,19 @@ test('200 services have 200 places, none covered', () => {
 	assert.equal(pos.size, 200);
 	assert.ok(apart(pos));
 });
+
+test('saving one card leaves all others where they are', () => {
+	const names = ['api', 'web', 'db', 'cache', 'a', 'b', 'c'];
+	const links = [link('web', 'api'), link('api', 'db'), link('api', 'cache')];
+	const was = place(names, links, new Map());
+	for (const moved of names) {
+		const now = place(names, links, new Map([[moved, { x: -3000, y: -3000 }]]));
+		for (const n of names.filter((n) => n !== moved)) assert.deepEqual(now.get(n), was.get(n), `${moved} moved ${n}`);
+	}
+});
+test('a covered card goes elsewhere, and not while the other is still held', () => {
+	const was = place(['a', 'b'], [], new Map());
+	const on = new Map([['a', was.get('b')]]);
+	assert.ok(apart(place(['a', 'b'], [], on)));
+	assert.deepEqual(place(['a', 'b'], [], on, 'a').get('b'), was.get('b'));
+});

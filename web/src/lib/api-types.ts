@@ -4093,7 +4093,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Save where the cards stand on a project's canvas, or arrange them again. It changes layout only. */
+        /** Save where the cards stand on a project's canvas, or arrange them again. It changes layout only; one audit row stands for up to 5 minutes of moves by the same person in a project. */
         post: operations["projects.layout_set"];
         delete?: never;
         options?: never;

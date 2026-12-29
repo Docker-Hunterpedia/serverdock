@@ -887,6 +887,10 @@ func (r *Registry) run(ctx context.Context, actor Actor, executor, name string, 
 	}
 	if act.mergeAudit && !opts.DryRun && r.merged(ctx, actor, act.name, p.auditTarget) {
 		res, err := protect(ctx, run)
+		if err != nil {
+			// The row before it says ok: the failure is at least in the server's log.
+			r.log.Warn("repeated action failed, with no audit row of its own", "action", act.name, "target", p.target, "request_id", call.RequestID)
+		}
 		return res, redactExec(p.rd, err)
 	}
 	intent := audit.Entry{ActorKind: string(actor.kind), ActorID: actor.id, Executor: executor, Action: act.name, Target: p.auditTarget,

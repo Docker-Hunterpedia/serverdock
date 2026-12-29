@@ -251,7 +251,7 @@ of variables in the code.
 | Action | Risk, scope | Member | Pin and notes |
 |---|---|---|---|
 | `projects.links` (changed) | read, write | yes | adds positions; only names leave |
-| `projects.layout_set` | mutate, write | yes | audited: project and count, repeats merged (below) |
+| `projects.layout_set` | mutate, write | yes | audited: project, repeats merged (below); arrange has a row of its own |
 | `projects.about_set` | mutate, admin | no | title (60) and description (500), plain text, no control or bidi characters |
 | `projects.variables` | read, write | yes | names, ids, used by, stale; **never a value** |
 | `projects.variables_set` | mutate, admin | no | sensitive, session only; `scope`, `base_version` (409), `set`, `remove`; values `sd:"secret"`; audit names |

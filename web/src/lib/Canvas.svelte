@@ -17,8 +17,9 @@
 
 	// ---- places ------------------------------------------------------------
 	let moved = $state.raw(new Map<string, Point>());
+	let dragging = $state('');
 	const saved = $derived(new Map([...(ctx.positions ?? []).map((p) => [p.service, { x: p.x, y: p.y }] as const), ...moved]));
-	const pos = $derived(place(ctx.list.map((s) => s.name), ctx.links, saved));
+	const pos = $derived(place(ctx.list.map((s) => s.name), ctx.links, saved, dragging));
 	const at = (name: string): Point => pos.get(name) ?? { x: 0, y: 0 };
 	let size = $state<Record<string, { w: number; h: number }>>({});
 	const sizeOf = (name: string) => size[name] ?? { w: CARD_W, h: CARD_H };
@@ -38,10 +39,16 @@
 		const names = [...unsaved];
 		unsaved.clear();
 		const positions = names.slice(0, 100).map((n) => ({ service: n, x: Math.round(at(n).x), y: Math.round(at(n).y) }));
+		const sent = new Map(names.map((n) => [n, moved.get(n)]));
+		// Once the server has answered, its places count again, also a move made elsewhere later.
+		const settle = () => (moved = new Map([...moved].filter(([n, p]) => !sent.has(n) || sent.get(n) !== p || unsaved.has(n))));
 		try {
 			await runAction('projects.layout_set', { project: ctx.project, positions });
+			ctx.positions = [...(ctx.positions ?? []).filter((p) => !sent.has(p.service)), ...positions];
+			settle();
 			failed = '';
 		} catch (e) {
+			settle();
 			if (!(e instanceof ApiError) || (await loadErrorMessage(e)) === undefined) return;
 			failed = `The new place was not saved: ${mutationMessage(e)}`;
 		}
@@ -104,7 +111,6 @@
 	let el: HTMLElement | undefined = $state();
 	let view = $state({ x: 0, y: 0, k: 1 });
 	let panning = $state(false);
-	let dragging = $state('');
 	const clampK = (k: number) => Math.min(2, Math.max(0.3, k));
 	function zoomAt(k: number, px: number, py: number) {
 		const next = clampK(k);

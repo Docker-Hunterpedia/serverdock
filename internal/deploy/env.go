@@ -211,9 +211,15 @@ func RegisterEnvActions(r *actions.Registry, deps EnvDeps) {
 		},
 	})
 	actions.Register(r, actions.Def[LayoutSetIn, LayoutSetOut]{
-		Name: "projects.layout_set", Summary: "Save where the cards stand on a project's canvas, or arrange them again. It changes layout only.",
+		Name: "projects.layout_set", Summary: "Save where the cards stand on a project's canvas, or arrange them again. It changes layout only; one audit row stands for up to 5 minutes of moves by the same person in a project.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeWrite,
-		Target:     func(in LayoutSetIn) string { return in.Project },
+		// Arrange forgets everyone's places: it has a row of its own, never one of the moves'.
+		Target: func(in LayoutSetIn) string {
+			if in.Arrange {
+				return in.Project + "#arrange"
+			}
+			return in.Project
+		},
 		MergeAudit: true,
 		Execute: func(ctx context.Context, _ actions.Call, in LayoutSetIn) (LayoutSetOut, error) {
 			return e.layoutSet(ctx, in)
