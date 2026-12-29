@@ -122,7 +122,7 @@ test.describe('Backups and updates', () => {
 		const dialog = page.getByRole('dialog');
 		await expect(dialog).toContainText('Apps keep running');
 		await expect(dialog).toContainText('puts the current version back by itself');
-		await dialog.getByRole('button', { name: 'Cancel' }).click();
+		await dialog.getByRole('button', { name: 'Later' }).click();
 		await expect(dialog).toBeHidden();
 
 		await mockServices(page, []);
