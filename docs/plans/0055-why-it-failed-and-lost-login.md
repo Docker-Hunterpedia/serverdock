@@ -177,7 +177,7 @@ CREATE TABLE login_resets (
 | What | Administrator | Member | API token, MCP |
 |---|---|---|---|
 | See the reason and copy the question | yes | yes | the reason through `investigate.deploy`, as today |
-| Deploy again | yes | as today; on a Git app the branch's newest commit, never a named one | unchanged |
+| Deploy again | yes | as today; no button on a Git app (D4a) | unchanged |
 | Raise the limit | yes | no, "An administrator can raise the limit" | unchanged |
 | `auth.login_reset` | no | no | no; console only |
 | `/reset` with a code | whoever holds the code | | no |
@@ -220,7 +220,7 @@ Idle RAM and CPU: 0. No goroutine, timer or dependency. One query at start. One 
 |---|---|---|
 | S1 | `whyfailed.ts` with table and question | Unit test for each code. It reads the `Code…` constants from an explicit list of Go files and fails on one that is neither in the table nor in the list "stored reason only" nor in the short list "not a deploy code". Codes written as literals to deploys and builds (`interrupted`, `job_failed`, `image_gone`, `deploy_not_queued`) become constants. A secret in `reason` for every code, build codes too, never reaches the question |
 | S2 | Card on the deploy page: sentence, Ask your AI, links; the old hints go | Playwright: copy, refused clipboard, member and administrator, keyboard and status text |
-| S3 | Raise the limit and Deploy again (D3, D4) | Playwright: CPU limit and switch unchanged; every "not offered" case; second request fails; a member on a Git app (no commit, the dialog says so). Integration with real Docker: an app that needs more than its limit fails, the button is used, the new version runs; with an older version live, the **failed** version is the one that runs |
+| S3 | Raise the limit and Deploy again (D3, D4) | Playwright: CPU limit and switch unchanged; every "not offered" case; second request fails; a member on a Git app (no button, D4a). Integration with real Docker: an app that needs more than its limit fails, the button is used, the new version runs; with an older version live, the **failed** version is the one that runs |
 | S4 | The card on the Builds page | Playwright, two codes |
 | S5 | Migration, `auth.ResetLogin`, `ResetBegin`, `ResetComplete`, secretbox entry, the deletes in `AdminReset`, `Remove` and restore | Go tests: each row of D8, both columns; the only administrator reset, server started: setup stays closed; twenty completions, one wins; role and `setup_ip` kept; expired code: old and new login both refused; rekey with a waiting seed |
 | S6 | Routes and `/reset` page, sign-in texts | Route matrix, limits, same bytes for known and unknown name; Playwright for the whole flow |
