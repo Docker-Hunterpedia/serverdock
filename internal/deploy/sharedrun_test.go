@@ -28,7 +28,6 @@ func TestSharedValuesThroughDeploys(t *testing.T) {
 	old := sharedAt(c, "p", "3000")
 	env := c.envVersion(1, envDocVar{Name: "PORT_X", Value: "${{project.PW}}", Ref: true})
 	c.pointAt(env)
-	c.sched.OpenGate()
 	run := func(job int64, want string) {
 		t.Helper()
 		if s := c.wait(job); s != jobs.StateSucceeded {
@@ -39,6 +38,9 @@ func TestSharedValuesThroughDeploys(t *testing.T) {
 		}
 	}
 	_, job := c.deploy(c.svc, sv(env, 1), func(s *Snapshot) { s.V, s.SharedProjectID = SnapshotVersion, old })
+	// A change made while the deploy waits is not for it.
+	sharedAt(c, "p", "changed-while-queued")
+	c.sched.OpenGate()
 	run(job, "PORT_X=3000")
 	sharedAt(c, "p", "new-password-2")
 	run(c.deployOut(c.invoke(rigWrite, "services.redeploy", m{"service": "p/web"})).Job, "PORT_X=new-password-2")
