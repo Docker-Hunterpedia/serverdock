@@ -560,8 +560,8 @@ test.describe('Deploy detail: configuration and out of memory', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/services/${REF}/deploys/13`);
 		await expect(page.getByTestId('deploy-reason')).toContainText('ran out of memory (its memory limit is 256 MB)');
-		await expect(page.getByTestId('oom-hint')).toContainText('Raise the limit under Settings › Resources');
-		await expect(page.getByTestId('oom-hint').getByRole('link')).toHaveAttribute('href', /\/services\/shop\/api\/settings$/);
+		await expect(page.getByTestId('why-sentence')).toHaveText('The app stopped because it reached its 256 MB memory limit.');
+		await expect(page.getByTestId('why-note')).toHaveText('The app has no memory limit now.');
 		await expect(page.getByTestId('deploy-env')).toContainText('Version 6');
 		await expect(page.getByTestId('deploy-memory')).toHaveText('256 MB');
 		await expect(page.getByTestId('deploy-cpus')).toHaveText('0.5 CPUs');

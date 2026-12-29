@@ -63,7 +63,7 @@ test.describe('Deploy detail: stage grid', () => {
 		for (const s of seen.filter((x) => !/Failed/.test(x.text))) expect(s.width).toBeLessThanOrEqual(1);
 		for (const s of seen.filter((x) => /Skipped/.test(x.text))) expect(s.style).toBe('dashed');
 		await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['What happened', 'This deploy', 'Stages', 'Container log (last 40 lines)']);
+		await expect(page.getByRole('heading', { level: 2 })).toHaveText(['Why it failed', 'What happened', 'This deploy', 'Stages', 'Container log (last 40 lines)']);
 	});
 });
 

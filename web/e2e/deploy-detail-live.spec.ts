@@ -78,14 +78,14 @@ test.describe('Deploy detail: what each screen state shows', () => {
 		['healthGate', 'Running', all(stage('pull', 'ok'), stage('check', 'ok'), stage('start', 'ok'), stage('health', 'running'), absent('pull-progress'), cancelEnabled)],
 		['switching', 'Running', all(visible('cancel-reason'), text('cancel-reason', /cannot be stopped safely/), stage('switch', 'running'))],
 		['succeeded', 'Live', all(visible('redeploy', 'log-section'), absent('rollback', 'cancel-deploy', 'pull-progress', 'status-unknown'), text('app-safety', /the new version is live/), text('deploy-result', /Live/))],
-		['failedAppSafe', 'Failed · app safe', all(stage('health', 'failed'), text('stage-health', /no answer on port 8080/), text('deploy-reason', /did not become healthy within 60 s/), absent('cancel-deploy', 'redeploy', 'rollback', 'disk-full', 'interrupted'))],
+		['failedAppSafe', 'Failed · app safe', all(stage('health', 'failed'), text('stage-health', /no answer on port 8080/), text('deploy-reason', /did not become healthy within 60 s/), text('why-sentence', /did not answer its health check in time/), absent('cancel-deploy', 'redeploy', 'rollback'))],
 		['failedNotSafe', 'Failed · app not safe', all(text('app-safety', /not safe/), text('deploy-reason', /did not come back/), text('this-deploy', /Stop-first|stop-first/i), absent('cancel-deploy'))],
-		['interrupted', 'Interrupted', all(visible('interrupted'), text('interrupted', /cannot say how far it got/), absent('disk-full', 'cancel-deploy'))],
+		['interrupted', 'Interrupted', all(visible('why-failed'), text('why-sentence', /cannot say how far it got/), absent('cancel-deploy'))],
 		['superseded', 'Superseded by #4', all(text('deploy-reason', /^Replaced in the queue by #4 before it started\.$/), text('app-safety', /not changed: this deploy never started/), text('no-stages', /No stage ran/), absent('cancel-deploy', 'stages'))],
 		['supersededStarted', 'Superseded by #4', all(text('deploy-reason', /^Stopped and replaced by #4\.$/), text('app-safety', /unknown: ServerDock could not confirm/), stage('start', 'skipped'), absent('cancel-deploy'))],
 		['cancelled', 'Cancelled', all(text('deploy-reason', /It was cancelled\./), text('app-safety', /unknown: ServerDock could not confirm/), stage('pull', 'skipped'), absent('cancel-deploy'))],
 		['cancelledNotSafe', 'Cancelled', all(text('app-safety', /not safe: the previous version is not serving/), absent('cancel-deploy'))],
-		['diskFull', 'Failed', all(visible('disk-full'), text('disk-full', /Free some space/), text('stage-pull', /no space left on device/), stage('pull', 'failed'), absent('interrupted'))]
+		['diskFull', 'Failed', all(text('why-sentence', /disk is full/), text('why-note', /Free some space/), text('stage-pull', /no space left on device/), stage('pull', 'failed'))]
 	];
 	for (const [state, word, check] of cases) {
 		test(`${state}: shows what it should, with its stages and actions`, async ({ page, server, admin }) => {

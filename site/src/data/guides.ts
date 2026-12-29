@@ -23,6 +23,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['previews', 'Preview pull requests', 'Run a copy of your project for each pull request, at its own address.'],
 		['workers-and-copies', 'Run workers and several copies', 'Share visitors between containers and run background programs beside the app.'],
 		['migrations', 'Run database migrations on deploy', 'Run your migration command before the new version goes live.'],
+		['why-a-deploy-failed', 'When a deploy fails', 'What the reasons mean, the buttons that fix them, and the question for your AI.'],
 	]],
 	['Domains and HTTPS', [
 		['dns-cloudflare', 'Manage DNS with Cloudflare', 'Let ServerDock make your DNS records and get wildcard certificates.'],
