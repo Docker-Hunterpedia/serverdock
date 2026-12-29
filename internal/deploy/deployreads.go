@@ -157,7 +157,9 @@ type DeploysGetOut struct {
 	FromFile    *FromFileOut     `json:"config_file,omitempty" doc:"what the deploy took from serverdock.toml: names of settings and numbers that were lowered"`
 	WaitsFor    []string         `json:"waits_for,omitempty" doc:"while queued: the apps (<project>/<service>) whose deploys have to succeed first"`
 	Ahead       *BuildAhead      `json:"waits_for_build,omitempty" doc:"while queued: the running build of this app that has to end first"`
-	by          string           // the queuing actor's id, for Deploy.By
+	// ChangesData: an upgrade, a restore, a switch of a volume or a move. Running it again is not a redeploy.
+	ChangesData bool   `json:"changes_data,omitempty" doc:"this deploy changes the app's data (upgrade, restore, volume switch or move); services.redeploy does not run it again"`
+	by          string // the queuing actor's id, for Deploy.By
 }
 
 // DeploysLogOut is the output of deploys.log.
@@ -381,6 +383,10 @@ func (d *deployReads) get(ctx context.Context, in DeploysGetIn) (DeploysGetOut, 
 		}
 	}
 	out.Cancellable = live && hasJob && !cancelAsked && CancellableStage(r.item.Stage)
+	if err := d.DB.R.QueryRowContext(ctx, `SELECT json_extract(snapshot_json, '$.switch') IS NOT NULL OR COALESCE(json_extract(snapshot_json, '$.move'), 0) > 0
+		FROM deploys WHERE id = ?`, r.id).Scan(&out.ChangesData); err != nil {
+		return DeploysGetOut{}, err
+	}
 	var raw string
 	var active sql.NullString
 	if err := d.DB.R.QueryRowContext(ctx, `SELECT d.snapshot_json, l.snapshot_json FROM deploys d JOIN services s ON s.id = d.service_id
