@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -16,6 +17,7 @@ import (
 const (
 	MaxPasskeysPerUser = 20
 	maxPasskeyName     = 64
+	userHandleLen      = 16
 )
 
 // ErrNoSuchPasskey: no passkey with that id belongs to the user.
@@ -84,7 +86,7 @@ func (s *Store) userHandle(ctx context.Context, userID int64) ([]byte, error) {
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	h = make([]byte, 16)
+	h = make([]byte, userHandleLen)
 	_, err = rand.Read(h)
 	return h, err
 }
@@ -285,6 +287,9 @@ type passkeyUse struct {
 	id, userID int64
 	oldCount   int64
 	newCount   uint32
+	// settle is the user handle to store for a passkey saved before ADR 0057, whose
+	// stored handle may be a wrong one. nil: nothing to settle.
+	settle []byte
 }
 
 func (u passkeyUse) record(ctx context.Context, tx *sql.Tx, now int64) error {
@@ -294,6 +299,20 @@ func (u passkeyUse) record(ctx context.Context, tx *sql.Tx, now int64) error {
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
 		return ErrPasskeyCounter // another sign-in moved the counter first
+	}
+	if u.settle == nil {
+		return nil
+	}
+	// Once, and never the handle of somebody else. A sign-in beside this one may have
+	// settled the same handle already.
+	res, err = tx.ExecContext(ctx, `UPDATE passkeys SET user_handle = ?1, handle_unsure = 0
+		WHERE id = ?2 AND (handle_unsure = 1 OR user_handle = ?1)
+		AND NOT EXISTS (SELECT 1 FROM passkeys o WHERE o.user_handle = ?1 AND o.user_id <> passkeys.user_id)`, u.settle, u.id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		return refusedHandle
 	}
 	return nil
 }
@@ -317,23 +336,34 @@ func (s *Store) checkPasskey(ctx context.Context, in PasskeyAssertion, p Passkey
 	}
 	var spki, handle []byte
 	var alg int
-	err = s.st.R.QueryRowContext(ctx, `SELECT p.id, p.user_id, p.public_key, p.algorithm, p.sign_count, p.user_handle FROM passkeys p
+	var unsure bool
+	err = s.st.R.QueryRowContext(ctx, `SELECT p.id, p.user_id, p.public_key, p.algorithm, p.sign_count, p.user_handle, p.handle_unsure FROM passkeys p
 		JOIN users u ON u.id = p.user_id AND u.password_hash IS NOT NULL AND u.totp_confirmed_at IS NOT NULL
-		WHERE p.credential_id = ? AND p.rp_id = ?`, d.credID, rpID).Scan(&u.id, &u.userID, &spki, &alg, &u.oldCount, &handle)
+		WHERE p.credential_id = ? AND p.rp_id = ?`, d.credID, rpID).Scan(&u.id, &u.userID, &spki, &alg, &u.oldCount, &handle, &unsure)
 	if errors.Is(err, sql.ErrNoRows) {
-		return passkeyUse{}, ErrPasskeyInvalid
+		return passkeyUse{}, refusedCredential
 	}
 	if err != nil {
 		return passkeyUse{}, err
 	}
 	if wantUser != 0 && u.userID != wantUser {
-		return passkeyUse{}, ErrPasskeyInvalid
+		return passkeyUse{}, refusedOtherUser
 	}
-	if err := checkAssertion(d, rpID, p == PurposeLogin, spki, alg, handle); err != nil {
+	if err := checkAssertion(d, rpID, p == PurposeLogin, spki, alg); err != nil {
 		return passkeyUse{}, err
 	}
 	if !counterOK(u.oldCount, d.ad.counter) {
 		return u, ErrPasskeyCounter
+	}
+	// Last, when all that the passkey signs has passed. The handle is not signed, and one that
+	// is not sent is accepted: the credential id names the account. So this finds a mix-up,
+	// it does not prove who signs in, and settling it once opens nothing (ADR 0057).
+	switch {
+	case len(d.userHandle) == 0:
+	case unsure && len(d.userHandle) == userHandleLen:
+		u.settle = d.userHandle
+	case !bytes.Equal(d.userHandle, handle):
+		return passkeyUse{}, refusedHandle
 	}
 	u.newCount = d.ad.counter
 	return u, nil
@@ -365,7 +395,7 @@ func (s *Store) PasskeyLogin(ctx context.Context, in PasskeyAssertion, rpID, ori
 			return err
 		}
 		if !canSignIn {
-			return ErrPasskeyInvalid
+			return refusedAccount
 		}
 		if err := u.record(ctx, tx, now); err != nil {
 			return err

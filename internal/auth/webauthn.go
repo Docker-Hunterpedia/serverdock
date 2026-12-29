@@ -75,6 +75,47 @@ var (
 	ErrPasskeyBusy        = errors.New("auth: too many passkey requests are in progress; try again in a moment")
 )
 
+// passkeyRefusal is ErrPasskeyInvalid with the check that failed. The text is the same for
+// every check, so that no answer can tell them apart; the reason is for the audit log only.
+type passkeyRefusal string
+
+func (passkeyRefusal) Error() string        { return ErrPasskeyInvalid.Error() }
+func (passkeyRefusal) Is(target error) bool { return target == ErrPasskeyInvalid }
+
+// The checks a passkey can fail at sign-in. Fixed words: never a handle, a key or a credential id.
+const (
+	refusedMalformed  passkeyRefusal = "malformed"
+	refusedClientData passkeyRefusal = "client_data"
+	refusedCredential passkeyRefusal = "unknown_or_cannot_sign_in" // no such passkey here, or its account has no password or authenticator
+	refusedOtherUser  passkeyRefusal = "other_user"
+	refusedRPID       passkeyRefusal = "rp_id"
+	refusedPresence   passkeyRefusal = "user_presence"
+	refusedVerified   passkeyRefusal = "user_verification"
+	refusedSignature  passkeyRefusal = "signature"
+	refusedHandle     passkeyRefusal = "user_handle"
+	refusedAccount    passkeyRefusal = "cannot_sign_in"
+)
+
+// PasskeyRefusalReason says which check refused a passkey, for the audit log. It is never
+// sent to the browser. "" when err is not a refusal.
+func PasskeyRefusalReason(err error) string {
+	var r passkeyRefusal
+	var le *LoginError
+	switch {
+	case errors.As(err, &r):
+		return string(r)
+	case errors.As(err, &le) && le.passkey != "":
+		return le.passkey
+	case errors.Is(err, ErrPasskeyInvalid):
+		return string(refusedMalformed)
+	case errors.Is(err, ErrPasskeyChallenge):
+		return "challenge"
+	case errors.Is(err, ErrPasskeyCounter):
+		return "counter"
+	}
+	return ""
+}
+
 // PasskeyPurpose binds a challenge to one ceremony.
 type PasskeyPurpose string
 
@@ -206,7 +247,7 @@ func checkClientData(raw []byte, wantType, origin string) (string, error) {
 		return "", ErrPasskeyInvalid
 	}
 	if cd.Type != wantType || cd.CrossOrigin || cd.TopOrigin != "" || subtle.ConstantTimeCompare([]byte(cd.Origin), []byte(origin)) != 1 || cd.Challenge == "" {
-		return "", ErrPasskeyInvalid
+		return "", refusedClientData
 	}
 	return strings.TrimRight(cd.Challenge, "="), nil
 }
@@ -299,7 +340,7 @@ func verifyPasskeySig(spki []byte, alg int, authDataRaw, clientDataRaw, sig []by
 		ok = rsa.VerifyPKCS1v15(p, crypto.SHA256, digest[:], sig) == nil
 	}
 	if !ok {
-		return ErrPasskeyInvalid
+		return refusedSignature
 	}
 	return nil
 }
@@ -441,13 +482,16 @@ func decodeAssertion(in PasskeyAssertion, origin string) (decodedAssertion, erro
 }
 
 // checkAssertion checks the authenticator data and the signature against a stored
-// passkey. needUV is true for a passkey-only sign-in.
-func checkAssertion(d decodedAssertion, rpID string, needUV bool, spki []byte, alg int, userHandle []byte) error {
-	if subtle.ConstantTimeCompare(d.ad.rpIDHash, rpHash(rpID)) != 1 || d.ad.flags&flagUP == 0 || (needUV && d.ad.flags&flagUV == 0) {
-		return ErrPasskeyInvalid
-	}
-	if len(d.userHandle) > 0 && !bytes.Equal(d.userHandle, userHandle) {
-		return ErrPasskeyInvalid
+// passkey. needUV is true for a passkey-only sign-in. The user handle is not signed:
+// the caller checks it after everything else (checkPasskey).
+func checkAssertion(d decodedAssertion, rpID string, needUV bool, spki []byte, alg int) error {
+	switch {
+	case subtle.ConstantTimeCompare(d.ad.rpIDHash, rpHash(rpID)) != 1:
+		return refusedRPID
+	case d.ad.flags&flagUP == 0:
+		return refusedPresence
+	case needUV && d.ad.flags&flagUV == 0:
+		return refusedVerified
 	}
 	return verifyPasskeySig(spki, alg, d.adRaw, d.cdRaw, d.sig)
 }
