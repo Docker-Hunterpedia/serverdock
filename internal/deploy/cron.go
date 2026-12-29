@@ -459,6 +459,9 @@ func (c *Cron) spec(ctx context.Context, j cronJob) (s taskSpec, srv Server, ski
 	} else {
 		err = mayRunUnattended(ctx, r.cfg.DB.R, r.cfg.Hooks, j.service, 0)
 	}
+	if err == nil {
+		err = refuseStopped(ctx, r.cfg.DB.R, j.service)
+	}
 	if err != nil {
 		return s, srv, refusal(err), nil
 	}

@@ -38,7 +38,7 @@ type Plan struct {
 }
 
 const configSQL = `SELECT json_array(s.env_version_id, s.file_version_id, s.image_ref, s.container_port, s.health_kind, s.health_path, s.health_timeout_s, s.health_passes,
-	s.strategy, s.drain_s, s.stop_grace_s, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.command_json, s.run_json, s.before_deploy_json, s.after_deploy_json, p.server_name,
+	s.strategy, s.drain_s, s.stop_grace_s, s.memory_mb, s.cpus_milli, s.no_new_privileges, s.command_json, s.run_json, s.before_deploy_json, s.after_deploy_json, p.server_name, s.stopped_at,
 	(SELECT json_array(kind, repo_url, branch, dockerfile, context_dir, credential_id, github_repo, config_path, static_folder, method) FROM git_sources WHERE service_id = s.id),
 	(SELECT json_group_array(json_array(id, kind, name, host_path, target, read_only, part)) FROM service_volumes WHERE service_id = s.id AND detached_at IS NULL))
 	FROM services s JOIN projects p ON p.id = s.project_id WHERE s.id = ?`
@@ -250,7 +250,7 @@ func (s *Service) plan(ctx context.Context, actor actions.Actor, action string, 
 		if !found {
 			return 0, Plan{}, actions.NotFound("no job %s", in.Name)
 		}
-	case "services.restart", "backups.run":
+	case "services.restart", "services.stop", "services.start", "backups.run":
 	default:
 		return 0, Plan{}, actions.InvalidInput("this action can't be asked for")
 	}

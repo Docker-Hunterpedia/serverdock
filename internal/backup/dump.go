@@ -16,6 +16,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/redact"
 )
 
@@ -314,6 +315,11 @@ func (r *Runner) backup(ctx context.Context, service int64, kind string, job int
 		return 0, err
 	}
 	fail := d.failBackup(ctx, id)
+	// Plan 0052: a stopped database is not dumped. It is recorded as skipped, never as a
+	// success, and the "backup is old" alert still counts from the last one that was.
+	if jobs.RefuseStopped(ctx, d.DB.R, service) != nil {
+		return fail("skipped: the database is stopped")
+	}
 	p, perr := r.prepare(ctx, service, id)
 	if perr != nil {
 		return fail(perr.Error())

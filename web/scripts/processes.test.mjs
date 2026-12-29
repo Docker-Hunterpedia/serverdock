@@ -12,7 +12,7 @@ test('the badge: the usual word when all run or there is one container, else a c
 	assert.equal(severalMark(all), undefined);
 	assert.equal(severalMark(workerDown).word, '2 of 3 running');
 	assert.equal(severalMark(webDown).word, 'Web is down, worker running');
-	assert.equal(severalMark([at('web.1', 'exited'), at('web.2', 'missing')]).word, 'Stopped');
+	assert.equal(severalMark([at('web.1', 'exited'), at('web.2', 'missing')]).word, 'Exited');
 });
 
 test('the saved set and the running set are said in the same words', () => {
