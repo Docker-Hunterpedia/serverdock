@@ -11,7 +11,7 @@ export type PowerService = {
 	move_left?: string;
 	environment?: string;
 	environment_of?: string;
-	stop?: { at?: string; by_admin?: boolean; reason?: string; waiting_for?: string };
+	stop?: { at?: string; by_admin?: boolean; reason?: string; waiting_for?: string } | null;
 	domains?: { name: string; unicode?: string }[] | null;
 	public_port?: number | null;
 };

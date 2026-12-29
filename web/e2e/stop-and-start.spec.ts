@@ -74,7 +74,8 @@ test('The list of services offers Stop or Start in the menu of a row, by keyboar
 	const menu = page.getByRole('button', { name: 'Actions for shop/web' });
 	await menu.focus();
 	await page.keyboard.press('Enter');
-	await expect(page.getByRole('menuitem', { name: 'Start' })).toBeFocused();
-	await expect(page.getByRole('menuitem', { name: 'Stop' })).toHaveCount(0);
+	await page.keyboard.press('ArrowDown');
+	await expect(page.getByRole('button', { name: 'Start', exact: true })).toBeFocused();
+	await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveCount(0);
 	await sound(page, 'the list with a menu open');
 });
