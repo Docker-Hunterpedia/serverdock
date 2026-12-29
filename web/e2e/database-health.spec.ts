@@ -105,16 +105,15 @@ test('turning on asks first, then for a code, and says so only when it is done',
 	expect(sent).toEqual([{ service: 'shop/db', on: true }]);
 });
 
-test('a stale code is asked for, and a refusal is shown in the server’s words', async ({ page, server, admin }) => {
+test('an old code is asked for again, and Cancel changes nothing', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
 	await answers(page, 'databases.health', health({ slow: { state: 'off', can_turn: 'on' } }));
 	expireStepUp(server);
 	await open(page, server);
 	await page.getByRole('button', { name: 'Turn on slow queries…' }).click();
 	await page.getByRole('dialog').getByRole('button', { name: 'Turn on and restart' }).click();
-	// The real server refuses the old code; the shell's dialog asks for a new one.
-	const code = page.getByRole('dialog').getByRole('textbox');
-	await expect(code).toBeVisible();
+	// The real server refuses the old code, and the page asks for a new one.
+	await expect(page.getByRole('dialog', { name: 'Confirm it is you' })).toBeVisible();
 	await page.keyboard.press('Escape');
 	await expect(announced(page)).toHaveText('Cancelled. Nothing was changed.');
 });

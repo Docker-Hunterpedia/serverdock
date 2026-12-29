@@ -2,9 +2,9 @@
 	// Database › Health (plan 0064 A): one reading when the page is opened and when asked again. Nothing is read
 	// otherwise, and nothing is stored: there is no history. Query texts are asked for by a button of their own and
 	// stay only while the page is open.
-	import { onDestroy, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { page } from '$app/state';
-	import { ApiError, Cancelled, runAction, withStepUp } from '../../../../../../lib/api';
+	import { ApiError, Cancelled, runAction, setStepUpHandler, withStepUp } from '../../../../../../lib/api';
 	import Card from '../../../../../../lib/Card.svelte';
 	import ConfirmDialog from '../../../../../../lib/ConfirmDialog.svelte';
 	import GuideLink from '../../../../../../lib/GuideLink.svelte';
@@ -12,6 +12,7 @@
 	import PageHeading from '../../../../../../lib/PageHeading.svelte';
 	import ResponsiveTable from '../../../../../../lib/ResponsiveTable.svelte';
 	import StatusIcon from '../../../../../../lib/StatusIcon.svelte';
+	import StepUpDialog from '../../../../../../lib/StepUpDialog.svelte';
 	import { figures, lasted, took, type Health, type SlowQuery } from '../../../../../../lib/dbhealth';
 	import { isAdmin } from '../../../../../../lib/me.svelte';
 	import { docUrl } from '../../../../../../lib/site';
@@ -28,8 +29,12 @@
 	let readAt = $state('');
 	let confirm: ConfirmDialog | undefined = $state();
 	let slowCard: HTMLElement | undefined = $state();
+	let stepUp: StepUpDialog | undefined = $state();
 	let ctrl: AbortController | undefined;
+	// Turning slow queries on or off asks for a fresh code.
+	onMount(() => setStepUpHandler(() => stepUp!.ask('This changes how the database starts, and restarts it.', 'Confirm')));
 	onDestroy(() => {
+		setStepUpHandler(undefined);
 		ctrl?.abort();
 	});
 	$effect(() => {
@@ -267,6 +272,7 @@
 {/if}
 
 <ConfirmDialog bind:this={confirm} />
+<StepUpDialog bind:this={stepUp} />
 
 <style>
 	.found,
