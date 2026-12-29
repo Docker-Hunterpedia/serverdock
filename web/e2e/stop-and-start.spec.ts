@@ -112,3 +112,26 @@ test('A member finds the reason an administrator\u2019s Stop is not theirs to en
 	expect(await page.evaluate(() => [...document.querySelectorAll('.pop')].every((p) => p.scrollWidth <= p.clientWidth))).toBe(true);
 	await sound(page, 'a refused Start in the menu');
 });
+
+test('Leaving the page while the question before a Stop is being read asks nothing later', async ({ page, server, admin }) => {
+	await signIn(page, server, admin);
+	await mockServiceDetail(page, running, live);
+	let release = () => {};
+	const held = new Promise<void>((r) => (release = r));
+	await page.route('**/api/v1/actions/projects.links', async (route) => {
+		await held;
+		await route.fulfill({ json: { data: { links: [], unread: [] } } });
+	});
+	await page.goto(`${server.baseURL}/services/shop/api`);
+	await page.getByRole('button', { name: 'Stop', exact: true }).click();
+	await expect(page.getByRole('status').filter({ hasText: 'Checking which services use shop/api' })).toBeVisible();
+	await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Projects' }).click();
+	await expect(page).toHaveURL(`${server.baseURL}/`);
+	const answered = page.waitForResponse((r) => r.url().endsWith('/api/v1/actions/projects.links'));
+	release();
+	await answered;
+	// Long enough for a dialog to open, were it going to.
+	await page.waitForTimeout(500);
+	await expect(page.locator('h1')).not.toContainText('api');
+	await expect(page.getByRole('dialog')).toHaveCount(0);
+});
