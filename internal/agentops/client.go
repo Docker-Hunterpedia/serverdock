@@ -545,8 +545,18 @@ func (c *Client) VolumeRemove(ctx context.Context, name string, service int64) e
 // ProjectNetworkEnsure makes sure a project's internal network exists with the
 // given /25 (idempotent). name is ProjectNetworkName(install id, project).
 func (c *Client) ProjectNetworkEnsure(ctx context.Context, name, subnet string, project int64) (ProjectNetworkResult, error) {
+	return c.projectNetworkEnsure(ctx, ProjectNetworkArgs{Name: name, Subnet: subnet, Project: project})
+}
+
+// ProjectNetworkEnsureAvoiding has an enrolled server's agent pick the range, clear of the
+// recorded ones. Only for an agent with networks/1.
+func (c *Client) ProjectNetworkEnsureAvoiding(ctx context.Context, name string, project int64, avoid []string) (ProjectNetworkResult, error) {
+	return c.projectNetworkEnsure(ctx, ProjectNetworkArgs{Name: name, Project: project, Avoid: avoid})
+}
+
+func (c *Client) projectNetworkEnsure(ctx context.Context, a ProjectNetworkArgs) (ProjectNetworkResult, error) {
 	var r ProjectNetworkResult
-	if err := c.call(ctx, agent.OpProjectNetworkEnsure, ProjectNetworkArgs{Name: name, Subnet: subnet, Project: project}, &r, nil); err != nil {
+	if err := c.call(ctx, agent.OpProjectNetworkEnsure, a, &r, nil); err != nil {
 		return ProjectNetworkResult{}, err
 	}
 	r.ID = agent.CleanText(r.ID, 80)

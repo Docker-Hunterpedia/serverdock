@@ -58,6 +58,9 @@ var previewRules = map[string]previewRule{
 
 	// A preview is a throwaway copy of an app: it can adopt nothing (plan 0044). adopt.list
 	// names nothing.
+	// Plan 0053: a preview's own networks may change; a shared one is refused by the action.
+	"networks.save": previewAllowed, "networks.delete": previewAllowed, "networks.preset": previewAllowed,
+	"services.networks_set": previewAllowed, "networks.test": previewAllowed,
 	"adopt.plan": previewRefused, "adopt.start": previewRefused, "adopt.go_back": previewRefused,
 	"adopt.close": previewRefused, "jobs.run_adopt": previewRefused, "adopt.list": previewAllowed,
 

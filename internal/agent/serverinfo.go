@@ -64,6 +64,8 @@ const (
 	CapSiteCerts = "site_certs/1"
 	// CapLogs (plan 0047): the one-shot logs op takes since, until and timestamps.
 	CapLogs = "logs/1"
+	// CapNetworks (plan 0053): own and shared networks, "no internet" and the connection test.
+	CapNetworks = "networks/1"
 	// MaxCaps and MaxCapLen bound the capability list. A hub refuses the whole answer of an
 	// agent that lists more, so the limit has to be raised a release before it is needed.
 	MaxCaps   = 32

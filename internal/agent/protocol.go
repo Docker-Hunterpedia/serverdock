@@ -44,6 +44,11 @@ const (
 	OpVolumeRemove         = "volume_remove"
 	OpProjectNetworkEnsure = "project_network_ensure"
 	OpNetworkRemove        = "network_remove"
+	// Plan 0053: own and shared networks, leaving and joining them, and the connection test.
+	OpOwnNetworkEnsure = "own_network_ensure"
+	OpNetworkApply     = "network_apply"
+	OpNetworkSweep     = "network_sweep"
+	OpNetProbe         = "net_probe"
 	// Plan 0006 step 5: uploaded certificates and certificate state. Local-only.
 	OpTLSCertPut  = "tls_cert_put"
 	OpTLSCertDrop = "tls_cert_drop"
@@ -253,6 +258,10 @@ var opSpecs = []OpSpec{
 	{Name: OpVolumeRemove, EnrolledOK: true, Timeout: volumeRemoveOpTimeout},      // inspect + a remove of up to 5 min (dockerapi.VolumeRemoveTimeout)
 	{Name: OpProjectNetworkEnsure, EnrolledOK: true, Timeout: 3 * shortOpTimeout}, // inspect + create + inspect
 	{Name: OpNetworkRemove, EnrolledOK: true, Timeout: 3 * shortOpTimeout},        // inspect + container list + remove
+	{Name: OpOwnNetworkEnsure, EnrolledOK: true, MaxResult: 4 << 10, Timeout: shortOpTimeout},
+	{Name: OpNetworkApply, EnrolledOK: true, MaxResult: 32 << 10, Timeout: shortOpTimeout},
+	{Name: OpNetworkSweep, EnrolledOK: true, MaxResult: 32 << 10, Timeout: shortOpTimeout},
+	{Name: OpNetProbe, EnrolledOK: true, MaxResult: 4 << 10, Timeout: shortOpTimeout},
 	// Plan 0006 step 5. They touch memory only (no Docker call): a short bound.
 	{Name: OpTLSCertPut, Timeout: certOpTimeout},
 	{Name: OpTLSCertDrop, Timeout: certOpTimeout},

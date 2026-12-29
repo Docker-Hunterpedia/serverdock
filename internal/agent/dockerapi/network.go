@@ -42,6 +42,8 @@ type NetworkSpec struct {
 	// Subnet6, when set, makes a network that is created here one with outgoing IPv6 on this
 	// private /64 (plan 0043, E). An existing network is never changed or judged by it.
 	Subnet6 string
+	// Internal makes a network without a way out (the bridge of services without internet).
+	Internal bool
 }
 
 // NetworkInfo is a network as ServerDock sees it.
@@ -138,6 +140,8 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 			return NetworkInfo{}, fmt.Errorf("%w: IPRange is %q, not %s", ErrNetworkSettings, agent.CleanText(info.IPRange, 64), rng)
 		case info.ICC != "false":
 			return NetworkInfo{}, fmt.Errorf("%w: inter-container traffic is not disabled", ErrNetworkSettings)
+		case spec.Internal && !info.Internal:
+			return NetworkInfo{}, fmt.Errorf("%w: the network is not internal", ErrNetworkSettings)
 		}
 		return info, nil
 	}
@@ -151,8 +155,9 @@ func (c *Client) NetworkEnsure(ctx context.Context, spec NetworkSpec) (NetworkIn
 		IPAM: createIPAM{Driver: "default", Config: []createIPAMConfig{
 			{Subnet: spec.Subnet, IPRange: rng.String(), Gateway: gw.String()},
 		}},
-		Options: c.gatewayModeOptions(map[string]string{"com.docker.network.bridge.enable_icc": "false"}),
-		Labels:  spec.Labels,
+		Options:  c.gatewayModeOptions(map[string]string{"com.docker.network.bridge.enable_icc": "false"}),
+		Labels:   spec.Labels,
+		Internal: spec.Internal,
 	}
 	if spec.Subnet6 != "" {
 		create.EnableIPv6 = true

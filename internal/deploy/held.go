@@ -20,11 +20,15 @@ const (
 	heldProject                    // "project": every service of it
 	heldFrom                       // "from": a project that is copied
 	heldDomain                     // "name": the app a domain sends to
+	heldMembers                    // "members": the services put in a shared network
 )
 
 // heldRules holds every registered action that is not a read and takes no "service". A test
 // goes over the registry, so a new one fails until someone decides here.
 var heldRules = map[string]heldRef{
+	// Plan 0053: a held app's networks are not changed.
+	"networks.save": heldProject, "networks.delete": heldProject, "networks.preset": heldProject,
+	"networks.shared_create": heldMembers, "networks.shared_delete": heldNone, "networks.test": heldNone,
 	"compose.deploy":      heldProject,
 	"databases.create":    heldProject,
 	"services.create":     heldProject,
@@ -186,6 +190,16 @@ func (d *svcDeps) actionServices(ctx context.Context, name string, in any) ([]in
 				if err := ofProject(source); err != nil {
 					return nil, err
 				}
+			}
+		}
+	case heldMembers:
+		members, _ := refs["members"].([]any)
+		for _, m := range members {
+			f, _ := m.(map[string]any)
+			project, _ := f["project"].(string)
+			service, _ := f["service"].(string)
+			if err := add(`SELECT s.id FROM services s JOIN projects p ON p.id = s.project_id WHERE p.name = ? AND s.name = ?`, project, service); err != nil {
+				return nil, err
 			}
 		}
 	case heldFrom:

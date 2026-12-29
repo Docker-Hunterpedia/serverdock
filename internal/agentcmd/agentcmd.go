@@ -28,6 +28,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
+	"github.com/Docker-Hunterpedia/serverdock/internal/netprobe"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
 
@@ -141,6 +142,10 @@ func (a Agent) ParseFlags(args []string, stderr io.Writer) (Config, error) {
 
 // Main runs the agent command: `enroll`, or the agent itself (also spelled `run`).
 func (a Agent) Main(args []string, stderr io.Writer) int {
+	// The helper of a connection test runs this program (plan 0053).
+	if len(args) > 0 && args[0] == "net-probe" {
+		return netprobe.Main(args[1:], os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "enroll" {
 		return a.enrollMain(args[1:], stderr)
 	}

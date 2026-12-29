@@ -65,8 +65,10 @@ type HostConfig struct {
 	// CapDrop is ["NET_RAW"] on every app, task and database container (plan 0043, D).
 	CapDrop []string `json:"CapDrop,omitempty"`
 	// Init runs Docker's init as PID 1; ShmSize is /dev/shm in bytes (plan 0044).
-	Init    bool  `json:"Init,omitempty"`
-	ShmSize int64 `json:"ShmSize,omitempty"`
+	Init bool `json:"Init,omitempty"`
+	// ReadonlyRootfs is set on the connection test's helper only (plan 0053).
+	ReadonlyRootfs bool  `json:"ReadonlyRootfs,omitempty"`
+	ShmSize        int64 `json:"ShmSize,omitempty"`
 
 	// A restore test only: it gets little CPU while others want it, and goes first when memory runs out.
 	CPUShares   int64 `json:"CpuShares,omitempty"`
@@ -299,6 +301,10 @@ type ContainerState struct {
 type ContainerNet struct {
 	IPAddress      string // the current address ("" when not connected)
 	ConfiguredIPv4 string // the static address from IPAMConfig ("" when none)
+	// Aliases and IPv6 are filled by ContainerInspect only: the extra names of the endpoint,
+	// and whether it has an IPv6 address.
+	Aliases []string
+	IPv6    bool
 }
 
 // ContainerInfo is an inspected container.
@@ -379,8 +385,10 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 		}
 		Network struct {
 			Networks map[string]struct {
-				IPAddress  string
-				IPAMConfig *struct{ IPv4Address string }
+				IPAddress         string
+				Aliases           []string
+				GlobalIPv6Address string
+				IPAMConfig        *struct{ IPv4Address string }
 			}
 		} `json:"NetworkSettings"`
 	}
@@ -414,7 +422,7 @@ func (c *Client) ContainerInspect(ctx context.Context, idOrName string) (Contain
 		info.State.StartedAt = t
 	}
 	for n, e := range r.Network.Networks {
-		cn := ContainerNet{IPAddress: e.IPAddress}
+		cn := ContainerNet{IPAddress: e.IPAddress, Aliases: e.Aliases, IPv6: e.GlobalIPv6Address != ""}
 		if e.IPAMConfig != nil {
 			cn.ConfiguredIPv4 = e.IPAMConfig.IPv4Address
 		}

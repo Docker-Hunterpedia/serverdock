@@ -91,6 +91,9 @@ func (ss *ServerSync) ForJob(ctx context.Context, name string) (*JobBundle, erro
 		Projects: NewProjectNets(ProjectNetsConfig{DB: ss.cfg.DB, Instance: instance, Ops: lease.Ops, Remote: true, Log: ss.cfg.Log}),
 		Host:     serverHost{mem: st.MemBytes, cpus: st.CPUs},
 	}
+	if ss.cfg.Nets != nil {
+		jb.Ops = ss.cfg.Nets.Ops(lease.Ops, jb.Projects, instance, row.Name)
+	}
 	if ss.cfg.Registries != nil {
 		jb.Registries = &serverRegistries{inner: ss.cfg.Registries, server: row.Name}
 	}

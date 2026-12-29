@@ -39,6 +39,9 @@ type TaskStartArgs struct {
 	// Files are the config files to write before the task starts. They are not part of the
 	// request: Client.TaskStart sends each one with files_put.
 	Files []FileMount `json:"-"`
+	// Before, when set, runs between the create and the start: a task of a service with
+	// networks of its own joins them there (plan 0053). Not part of the request.
+	Before func(ctx context.Context, id string) error `json:"-"`
 }
 
 // TaskStartResult is the task_start result.
@@ -358,7 +361,9 @@ func (t *tailBuffer) text() (string, bool) {
 // it by its task id and ends it.
 func (c *Client) TaskStart(ctx context.Context, a TaskStartArgs) (string, error) {
 	op := agent.OpTaskStart
-	if len(a.Files) > 0 {
+	// Files go in, and Before runs, between the create and the start.
+	apart := len(a.Files) > 0 || a.Before != nil
+	if apart {
 		op = agent.OpTaskCreate
 	}
 	var r TaskStartResult
@@ -368,11 +373,18 @@ func (c *Client) TaskStart(ctx context.Context, a TaskStartArgs) (string, error)
 	if !okID(r.ID) {
 		return "", bad(op, "container id")
 	}
-	if len(a.Files) == 0 {
+	if !apart {
 		return r.ID, nil
 	}
-	if err := c.FilesPut(ctx, r.ID, a.Files); err != nil {
-		return "", err
+	if len(a.Files) > 0 {
+		if err := c.FilesPut(ctx, r.ID, a.Files); err != nil {
+			return "", err
+		}
+	}
+	if a.Before != nil {
+		if err := a.Before(ctx, r.ID); err != nil {
+			return "", err
+		}
 	}
 	id := r.ID
 	if err := c.call(ctx, agent.OpTaskBegin, IDArgs{ID: id}, &r, nil); err != nil {

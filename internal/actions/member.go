@@ -12,8 +12,11 @@ import (
 // memberApps: the action's normal scope check must pass as well, with at most write scope.
 var memberApps = map[string]bool{
 	// See the apps.
-	"projects.list":        true,
-	"projects.links":       true,
+	"projects.list":     true,
+	"projects.links":    true,
+	"projects.networks": true,
+	// The connection test opens one connection from an app of theirs (plan 0053).
+	"networks.test":        true,
 	"environments.get":     true,
 	"environments.diff":    true,
 	"services.list":        true,

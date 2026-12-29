@@ -482,9 +482,9 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 	// A service that builds from git starts without an image, like a new one: the images of the
 	// original belong to the original.
 	res, err := tx.ExecContext(ctx, `INSERT INTO services(project_id, name, image_ref, container_port, health_kind, health_path, health_timeout_s, health_passes,
-			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, run_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, config_file_off, created_at, updated_at)
+			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, run_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, config_file_off, no_internet, created_at, updated_at)
 		SELECT ?1, name, CASE WHEN ?2 THEN ?3 ELSE image_ref END, container_port, health_kind, health_path, health_timeout_s, health_passes,
-			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, run_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, config_file_off, ?4, ?4
+			strategy, drain_s, stop_grace_s, memory_mb, cpus_milli, no_new_privileges, command_json, run_json, keep_versions, before_deploy_json, after_deploy_json, replicas, processes_json, static_json, config_file_off, no_internet, ?4, ?4
 		FROM services WHERE id = ?5`, project, s.git, placeholderImage, now, s.id)
 	if err != nil {
 		return err
@@ -554,6 +554,51 @@ func (d *svcDeps) cloneService(ctx context.Context, tx *sql.Tx, c actions.Call, 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE services SET file_version_id = ? WHERE id = ?`, fid, id); err != nil {
+			return err
+		}
+	}
+	return copyNetworks(ctx, tx, s.id, id, project, now, note)
+}
+
+// copyNetworks puts the new service in networks of its project that have the names of the
+// original's own ones, making those that are not there (plan 0053 D7). A shared network is
+// not copied: a copy does not reach another project's data by itself.
+func copyNetworks(ctx context.Context, tx *sql.Tx, source, clone, project int64, now string, note func(string, ...any)) error {
+	rows, err := tx.QueryContext(ctx, `SELECT n.name, n.project_id IS NULL FROM network_members m JOIN networks n ON n.id = m.network_id WHERE m.service_id = ? ORDER BY n.name`, source)
+	if err != nil {
+		return err
+	}
+	var own []string
+	for rows.Next() {
+		var name string
+		var shared bool
+		if err := rows.Scan(&name, &shared); err != nil {
+			rows.Close()
+			return err
+		}
+		if shared {
+			note("the shared network %s is not copied: the copy reaches nothing through it", name)
+			continue
+		}
+		own = append(own, name)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, name := range own {
+		var id int64
+		err := tx.QueryRowContext(ctx, `SELECT id FROM networks WHERE project_id = ? AND name = ?`, project, name).Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			res, ierr := tx.ExecContext(ctx, `INSERT INTO networks(server_name, project_id, name, created_at) SELECT server_name, id, ?, ? FROM projects WHERE id = ?`, name, now, project)
+			if ierr != nil {
+				return ierr
+			}
+			id, err = res.LastInsertId()
+		}
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO network_members(network_id, service_id) VALUES (?, ?)`, id, clone); err != nil {
 			return err
 		}
 	}

@@ -53,6 +53,7 @@ var exemptActions = map[string]string{
 	"environments.diff":             "reads",
 	"logs.search":                   "reads",
 	"notify.set":                    "from is a mail address",
+	"networks.test":                 "from and to name services; a fixed helper opens one connection",
 	"previews.event":                "a pull request event names its repository to be compared with the settings; it sets nothing that runs",
 	"previews.settings_set":         "a preview is a copy, and a copy gets no bind mount; needs a fresh code",
 	"push.subscribe":                "a browser's push address: it chooses nothing that runs",

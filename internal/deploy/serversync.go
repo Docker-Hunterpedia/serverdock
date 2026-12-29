@@ -50,6 +50,8 @@ type SyncRegistry interface {
 
 // SyncConfig builds a ServerSync.
 type SyncConfig struct {
+	// Nets repairs a server's own networks after its sync (plan 0053); nil: none.
+	Nets     *Nets
 	DNS      *DNS // the tunnel of a server is checked after its sync (plan 0041); nil: none
 	DB       *store.Store
 	Servers  SyncRegistry
@@ -470,6 +472,14 @@ func (ss *ServerSync) Run(ctx context.Context, s *hub.Session) error {
 	// do not know. Neither may block: they hold this sync's slot and its lease, which is
 	// released on return, so work that outlasts the call takes its own.
 	if err == nil && !st.TooOld && !st.Changed {
+		if ss.cfg.Nets != nil && lease.HasCap(agent.CapNetworks) {
+			h, err := NetHosts{DB: ss.cfg.DB, Servers: ss.cfg.Servers, Log: ss.cfg.Log}.remote(ctx, s.ID, lease)
+			if err != nil {
+				ss.cfg.Log.Warn("the networks of a server could not be repaired", "server", s.ID, "err", agent.CleanText(err.Error(), 120))
+			} else {
+				ss.cfg.Nets.RepairOn(ctx, s.ID, h)
+			}
+		}
 		ss.syncDNS01(s.ID, lease)
 		ss.ensureTunnel(ctx, s.ID, lease)
 		if ss.cfg.QueueNetdata != nil && lease.HasCap(agent.CapGuard) { // plan 0040, 40-E

@@ -33,6 +33,7 @@ const busyMessage = "a deploy, restart or other job of this app is queued or run
 const (
 	tickImage    = "image_unconfirmed"
 	tickSiblings = "siblings"
+	tickShared   = "leaves_shared"     // shared networks cannot follow to another server
 	tickTwice    = "runs_twice"        // a copy only
 	tickLive     = "files_may_not_fit" // a copy of volumes only
 	tickSource   = "source_changed"
@@ -457,6 +458,9 @@ func (d *svcDeps) judgeMove(ctx context.Context, q moveQuerier, in MoveIn, own i
 		return out, s, err
 	}
 	s.volumes = len(out.Volumes)
+	if err := d.judgeNetworks(ctx, q, &out, s); err != nil {
+		return out, s, err
+	}
 	if s.mode == modeCopy {
 		out.Outage = fmt.Sprintf("%s keeps running on %s; nothing of it is stopped or changed.", in.Service, out.From)
 		if s.volumes > 0 {
@@ -808,6 +812,43 @@ func (d *svcDeps) moveSiblings(ctx context.Context, q moveQuerier, out *MovePlan
 		out.Ticks = append(out.Ticks, MoveTick{tickSiblings, strings.Join(found[:min(len(found), 10)], "; ") + ". They will not reach each other across servers."})
 	}
 	return nil
+}
+
+// judgeNetworks says what a move or copy does to the app's networks (plan 0053 D7): own
+// networks go along, shared ones cannot, and the new server must be able to keep them.
+func (d *svcDeps) judgeNetworks(ctx context.Context, q moveQuerier, out *MovePlanOut, s moveSubject) error {
+	var own, shared, offline int
+	if err := q.QueryRowContext(ctx, `SELECT count(n.project_id), count(*) - count(n.project_id), (SELECT no_internet FROM services WHERE id = ?1)
+		FROM network_members m JOIN networks n ON n.id = m.network_id WHERE m.service_id = ?1`, s.app).Scan(&own, &shared, &offline); err != nil {
+		return err
+	}
+	if (own > 0 || offline > 0) && s.to != "" && s.to != s.from && d.Gate != nil {
+		if err := d.Gate.Check(ctx, RemoteServer(s.to), agent.CapDeploy, agent.CapNetworks); err != nil {
+			out.Blocks = append(out.Blocks, "the app has networks of its own or no internet, and "+s.to+" cannot keep that: update its agent")
+		}
+	}
+	if shared == 0 || s.mode == modeCopy {
+		return nil
+	}
+	rows, err := q.QueryContext(ctx, `SELECT n.name, ifnull((SELECT group_concat(p.name || '/' || v.name, ', ') FROM network_members o JOIN services v ON v.id = o.service_id
+			JOIN projects p ON p.id = v.project_id WHERE o.network_id = n.id AND o.service_id <> ?1), 'nothing else')
+		FROM network_members m JOIN networks n ON n.id = m.network_id WHERE m.service_id = ?1 AND n.project_id IS NULL ORDER BY n.name`, s.app)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var lost []string
+	for rows.Next() {
+		var name, others string
+		if err := rows.Scan(&name, &others); err != nil {
+			return err
+		}
+		lost = append(lost, "the shared network "+name+" (with "+others+")")
+	}
+	if len(lost) > 0 {
+		out.Ticks = append(out.Ticks, MoveTick{tickShared, "It leaves " + strings.Join(lost, ", ") + ". They will not reach each other across servers."})
+	}
+	return rows.Err()
 }
 
 // namesHost reports whether value names the app as a host: the name with no other letter,

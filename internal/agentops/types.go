@@ -493,6 +493,8 @@ type ProjectNetworkArgs struct {
 	Name    string `json:"name"`
 	Subnet  string `json:"subnet"`
 	Project int64  `json:"project"`
+	// Avoid are recorded ranges the agent keeps clear of when it picks one (plan 0053).
+	Avoid []string `json:"avoid,omitempty"`
 }
 
 // ProjectNetworkResult is the project_network_ensure result.

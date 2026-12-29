@@ -214,10 +214,12 @@ func (h *handlers) ownRunningAddrs(ctx context.Context, op string) (map[netip.Ad
 		return nil, h.fail(ctx, op, err)
 	}
 	out := map[netip.Addr]bool{}
+	view := h.offView(ctx)
 	for _, s := range all {
 		if s.Labels[LabelInstance] != h.Instance || s.State != "running" {
 			continue
 		}
+		view(s.Networks)
 		n, ok := s.Networks[h.network]
 		if !ok {
 			continue
@@ -284,7 +286,7 @@ func (h *handlers) pickAppSubnet(ctx context.Context) (string, error) {
 // pickProjectSubnet is pickAppSubnet for a project network: an existing own network's
 // subnet, else the wanted one (the range the hub recorded for a network that is gone) while
 // it is a free /25 of the pool, else the first free one.
-func (h *handlers) pickProjectSubnet(ctx context.Context, name, wanted string) (string, error) {
+func (h *handlers) pickProjectSubnet(ctx context.Context, name, wanted string, recorded []string) (string, error) {
 	n, err := h.Docker.NetworkInspect(ctx, name)
 	switch {
 	case err == nil:
@@ -295,6 +297,11 @@ func (h *handlers) pickProjectSubnet(ctx context.Context, name, wanted string) (
 	avoid, err := h.avoidRanges(ctx, name, agent.OpProjectNetworkEnsure)
 	if err != nil {
 		return "", err
+	}
+	for _, s := range recorded {
+		if p, err := netip.ParsePrefix(s); err == nil {
+			avoid = append(avoid, p)
+		}
 	}
 	pool := netip.MustParsePrefix(netpolicy.DefaultPool)
 	if w, err := netip.ParsePrefix(wanted); err == nil && w.Bits() == 25 && w == w.Masked() && pool.Contains(w.Addr()) &&

@@ -1287,6 +1287,20 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	defer routes.StopPorts()
 	projects := deploy.NewProjectNets(deploy.ProjectNetsConfig{DB: st, Instance: installID, Ops: opsClient, Docker: docker, Pool: pool, Log: log, Made: routes.ResendPorts})
 	projectLocks := &deploy.ProjectLocks{}
+	// Own and shared networks (plan 0053): nothing runs unless a service has settings of
+	// its own, and everything that starts a container applies them first.
+	netHosts := deploy.NetHosts{DB: st, Resolver: resolver, Servers: serverReg, Log: log,
+		Local: deploy.NetHost{Ops: opsClient, Instance: installID, Projects: projects},
+		Engine: func(ctx context.Context) string {
+			v, _, err := docker.Info(ctx)
+			if err != nil {
+				return ""
+			}
+			return v
+		}}
+	nets := deploy.NewNets(deploy.NetsConfig{DB: st, Audit: auditLog, Log: log, Host: netHosts.Host})
+	startOps := nets.Ops(opsClient, projects, installID, "")
+	deploy.RegisterNetworkActions(reg, deploy.NetworkDeps{Nets: nets, Box: box, Log: log})
 	// Deploy logs (step 11): the tail of a container's output is kept before it is removed.
 	logs := &deploy.DeployLogs{Root: filepath.Join(cfg.Data, "deploy-logs"), DB: st, Src: localLogs{h: h}, Log: log, Secrets: secrets.For}
 	restartWatch = deploy.NewRestartWatch(deploy.RestartWatchDeps{FS: checks.OSFS{}, DB: st, Act: inv, Log: log,
@@ -1297,10 +1311,15 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		},
 		Report: func(r deploy.RestartCheckReport) { alertEngine.RestartChecked(restartAlert(r)) }})
 	gateOpen := make(chan struct{}) // closed once the agent has answered and the job queue runs
-	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: opsClient, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
+	rec = deploy.NewReconciler(deploy.ReconcilerConfig{DB: st, Ops: startOps, Routes: routes, Locks: locks, Act: inv, Proxy: cfg.Proxy,
 		OpenGate: sync.OnceFunc(func() { sched.OpenGate(); close(gateOpen) }), PanelUp: panelUp, Since: processStart, Audit: auditLog, KeepLog: logs.Keep, SweepLogs: logs.Sweep,
 		ServiceSecrets: secrets.ForService, Box: box, Projects: projects, ProjectLocks: projectLocks, OOM: oom, Engine: engine,
-		OnContainer: alertEngine.ContainerChanged, OnConnected: restartWatch.OnConnected, Log: log, Instance: installID, Hooks: tr.Hooks, Late: lateLooks})
+		OnContainer: alertEngine.ContainerChanged, OnConnected: func(ctx context.Context, first, dockerEnded bool) {
+			restartWatch.OnConnected(ctx, first, dockerEnded)
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			nets.Repair(rctx, "")
+		}, Log: log, Instance: installID, Hooks: tr.Hooks, Late: lateLooks})
 	deploy.RegisterReconcilerActions(reg, rec)
 	var caPEM func() []byte
 	if mgr != nil {
@@ -1315,7 +1334,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			resyncApp(a.Server, a.Service)
 		}
 	}
-	ss := deploy.NewServerSync(deploy.SyncConfig{DNS: dnsSide, DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
+	ss := deploy.NewServerSync(deploy.SyncConfig{Nets: nets, DNS: dnsSide, DB: st, Servers: serverReg, Resolver: resolver, Locks: locks, Audit: auditLog,
 		Logs: logs, Registries: registries, ServiceSecrets: secrets.ForService, Instance: installID, Hooks: tr.Hooks,
 		Domains: domStore, DNS01: dnsSide, ACME: domainACME(st, cfg), PanelHosts: func() []string { return cfg.PanelHosts }, Slot: h.SyncSlot, Raise: alertEngine.Raise, Resolve: alertEngine.Resolve,
 		Renew: serverReg, Disconnect: h.CloseSession, CAPEM: caPEM,
@@ -1352,14 +1371,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	afterAutoUpdate := func(context.Context) {} // set below, once the housekeeping that queues the next update exists
 	deploy.RegisterRestartActions(reg, restartWatch)
 	runner = deploy.NewRunner(deploy.RunnerConfig{DB: st, Jobs: jobStore, Inv: inv, Refresh: authStore, Locks: locks, Log: log,
-		Ops: opsClient, Alloc: deploy.NewAllocator(st, opsClient, appNet), Tracker: routes, Routes: routes, Stopping: sched.Stopping, Net: booter, AppNet: appNet,
+		Ops: startOps, Alloc: deploy.NewAllocator(st, opsClient, appNet), Tracker: routes, Routes: routes, Stopping: sched.Stopping, Net: booter, AppNet: appNet,
 		DeleteSignal: sched.DeleteSignal, CancelWork: sched.CancelServiceWork, LogRoot: logs.Root,
 		ServiceDeleted: func(service int64) {
 			terminals.EndFor(terminal.Of{Service: service}, terminal.ContainerStopped)
 		}, KeepLog: logs.Keep, KeepLogNote: logs.KeepWithNote, PruneLogs: logs.Prune,
 		Instance: installID, Policy: cfg.policyOptions(),
 		Secrets: secrets.For, ServiceSecrets: secrets.ForService, Registries: registries, Box: box,
-		Projects: projects, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: func(service int64, number int, status, stage, code string, final bool) {
+		Projects: projects, Nets: nets, ProjectLocks: projectLocks, Binds: binds, Host: engine, OOM: oom, OnFinished: func(service int64, number int, status, stage, code string, final bool) {
 			alertEngine.DeployFinished(service, number, status, stage, code, final)
 			templateDeployed(service, status)
 			if previewHooks.Deployed != nil {
