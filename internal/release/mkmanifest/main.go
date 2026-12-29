@@ -26,11 +26,12 @@ func run(args []string, stdout, stderr io.Writer, keys func() (*release.KeySet, 
 	dir := fs.String("dir", "dist", "directory that holds the four artifacts")
 	out := fs.String("out", "", "manifest path (default DIR/serverdock-release.txt, or DIR/serverdock-agent-release.txt with --agent)")
 	agent := fs.Bool("agent", false, "write the slim agent's manifest (serverdock-agent-linux-amd64 and -arm64) instead")
+	host := fs.Bool("host", false, "write the manifest of the connected server's root helper (serverdock-host-linux-amd64 and -arm64) instead")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 0 || *version == "" || *floor == "" {
-		fmt.Fprintln(stderr, "usage: mkmanifest --version X.Y.Z --floor X.Y.Z [--agent] [--dir dist] [--out FILE]")
+	if fs.NArg() != 0 || *version == "" || *floor == "" || *agent && *host {
+		fmt.Fprintln(stderr, "usage: mkmanifest --version X.Y.Z --floor X.Y.Z [--agent|--host] [--dir dist] [--out FILE]")
 		return 2
 	}
 	ks, err := keys()
@@ -45,6 +46,9 @@ func run(args []string, stdout, stderr io.Writer, keys func() (*release.KeySet, 
 	gen, name := release.Generate, "serverdock-release.txt"
 	if *agent {
 		gen, name = release.GenerateAgent, release.AgentManifestName
+	}
+	if *host {
+		gen, name = release.GenerateHost, release.HostManifestName
 	}
 	b, err := gen(*version, *floor, *dir)
 	if err != nil {

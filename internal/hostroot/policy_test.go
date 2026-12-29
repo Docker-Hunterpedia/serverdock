@@ -82,10 +82,10 @@ func TestJobsOfThePanelsServerAreRefused(t *testing.T) {
 
 // The exact names of each level (a name is added only with a security review).
 func TestListIsPinned(t *testing.T) {
-	if got := Allowed(LevelUpdates); !slices.Equal(got, []string{"ping", "services"}) {
+	if got := Allowed(LevelUpdates); !slices.Equal(got, []string{"helper.update", "ping", "services"}) {
 		t.Errorf("updates: %v", got)
 	}
-	if got := Allowed(LevelCare); !slices.Equal(got, []string{"autoupdates.set", "disk.clean", "journal", "ping", "services",
+	if got := Allowed(LevelCare); !slices.Equal(got, []string{"autoupdates.set", "disk.clean", "helper.update", "journal", "ping", "services",
 		"settings", "swap.make", "swap.remove", "timezone.set", "unit.restart", "unit.start", "unit.stop"}) {
 		t.Errorf("care: %v", got)
 	}

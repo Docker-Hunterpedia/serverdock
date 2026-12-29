@@ -149,9 +149,11 @@ var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, Reas
 const (
 	ReasonLevel    = "level"
 	ReasonOwnPanel = "own_panel"
+	// ReasonTooSoon: it ran a short time ago.
+	ReasonTooSoon = "too_soon"
 )
 
-func init() { reasons = append(reasons, ReasonLevel, ReasonOwnPanel) }
+func init() { reasons = append(reasons, ReasonLevel, ReasonOwnPanel, ReasonTooSoon) }
 
 // Request is the one JSON object a caller sends.
 type Request struct {

@@ -357,12 +357,12 @@ Security (code of S2 to S7), systems (S7 to S9), footprint (S2, S5, S12), access
 
 ## Built so far (branch wip/rollout)
 
-- **S1:** done. `hostjob` (protocol, lists, record, client), `hostpanel` (the panel's side), `hostssh` (keys). `internal/checks` stayed as it is.
-- **S2:** only the list by level and the refusals (`internal/hostroot/policy.go`). **Not done:** moving the root side out of `cmd/serverdock`, `cmd/serverdock-host`, the size. The move rewrites files that plan 0050 also changes, so do it after that is merged.
-- **S3:** the manifest and the function that fetches and swaps. **Not done:** the program's own check, `ping` as the agent's user, the release job.
-- **S4:** the level file, the fingerprint, `on`, `off`, the installer's level. **Not done:** the commands themselves, `--host`, the journal user, units, uninstall, `status`, the panel installer's side of two homes. `unit.stop` has its rule (`Refused`) but no caller yet.
-- **S5:** not started.
-- Differences: the refusals have the reasons `level` and `own_panel`; the off marker is `/etc/serverdock-agent/host-off` and the floor `/etc/serverdock-agent/host-floor`. The lists hold only the jobs and reads that exist; S5 and S7 add theirs.
+- **S1:** done and merged.
+- **S2:** the list by level and the refusals; `cmd/serverdock-host` with `version`, `selfcheck` and `ping` only, its import test. **Waits for plan 0050 to be merged:** moving the root side out of `cmd/serverdock`, serving the sockets, the unit texts. Size without serving: 2.2 MB gzip (amd64) of the 2.5 MB.
+- **S3:** manifest, `mkmanifest --host`, fetch and swap, own check, `ping` as the agent's user, with the changes of the code review. **Not done:** the release job. It waits until the program can serve: a release before that would publish, signed, a root program that does not work.
+- **S4:** level file, fingerprint, what `on`, `off` and the installer's level write; the agent installer removes a level given to another panel. **Not done:** the commands, `--host`, journal user, units, uninstall, `status`, the panel installer's side of two homes, the ADR.
+- **S5:** decoders (the panel uses them for its own server too), result file and request hash in the record, `helper.update`'s function and name. **Not done:** the three agent ops and capability, and, with the move: writing the result, answering a repeated id, running `helper.update`. The check's list has its decoder with S7.
+- Differences: reasons `level`, `own_panel`, `too_soon`; the off marker is `/etc/serverdock-agent/host-off`, the floor `/etc/serverdock-agent/host-floor`; the floor is raised to the installed version, not the manifest's floor (code review); the lists hold only jobs and reads that exist.
 
 ## Questions for the maintainer
 

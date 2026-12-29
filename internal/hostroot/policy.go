@@ -41,18 +41,19 @@ const (
 // lowest is every name serverdock-host answers, jobs and reads, with the lowest level that
 // may ask for it. A name that is not here does not exist there.
 var lowest = map[string]Level{
-	hostjob.ReadPing:       LevelUpdates,
-	hostjob.ReadServices:   LevelUpdates,
-	hostjob.ReadJournal:    LevelCare,
-	hostjob.ReadSettings:   LevelCare,
-	hostjob.JobUnitStart:   LevelCare,
-	hostjob.JobUnitStop:    LevelCare,
-	hostjob.JobUnitRestart: LevelCare,
-	hostjob.JobTimeZone:    LevelCare,
-	hostjob.JobDiskClean:   LevelCare,
-	hostjob.JobSwapMake:    LevelCare,
-	hostjob.JobSwapRemove:  LevelCare,
-	hostjob.JobAutoUpdates: LevelCare,
+	hostjob.ReadPing:        LevelUpdates,
+	hostjob.ReadServices:    LevelUpdates,
+	hostjob.JobHelperUpdate: LevelUpdates,
+	hostjob.ReadJournal:     LevelCare,
+	hostjob.ReadSettings:    LevelCare,
+	hostjob.JobUnitStart:    LevelCare,
+	hostjob.JobUnitStop:     LevelCare,
+	hostjob.JobUnitRestart:  LevelCare,
+	hostjob.JobTimeZone:     LevelCare,
+	hostjob.JobDiskClean:    LevelCare,
+	hostjob.JobSwapMake:     LevelCare,
+	hostjob.JobSwapRemove:   LevelCare,
+	hostjob.JobAutoUpdates:  LevelCare,
 }
 
 func (l Level) covers(need Level) bool {
