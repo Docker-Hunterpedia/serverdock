@@ -116,9 +116,9 @@ var heldRules = map[string]heldRef{
 	"tunnel.create": heldNone, "tunnel.remove": heldNone, "tunnel.retry": heldNone,
 	// Only the scheduler runs these, for a job that was judged when it was queued and picked.
 	"backups.run_scheduled": heldNone, "backups.run_scheduled_test": heldNone, "volumes.run_scheduled": heldNone, "autoupdate.run": heldNone,
-	"jobs.run_backup": heldNone, "jobs.run_restart": heldNone, "jobs.run_restore_test": heldNone,
+	"jobs.run_backup": heldNone, "jobs.run_restart": heldNone, "jobs.run_stop": heldNone, "jobs.run_start": heldNone, "jobs.run_restore_test": heldNone,
 	"jobs.run_volume_backup": heldNone, "jobs.run_volume_restore": heldNone, "jobs.run_preview_step": heldNone,
-	"reconciler.remove_network": heldNone, "reconciler.finish_deploy": heldNone, "reconciler.stop_stopped": heldNone, "services.stop": heldNone, "services.start": heldNone, "reconciler.remove_container": heldNone, // the resync leaves a held app alone
+	"reconciler.remove_network": heldNone, "reconciler.finish_deploy": heldNone, "reconciler.stop_stopped": heldNone, "reconciler.remove_container": heldNone, // the resync leaves a held app alone
 }
 
 // HeldDecided reports whether the guard knows how a changing action without a "service" in

@@ -71,8 +71,6 @@ type RouteControl interface {
 	DeleteRoutes(ctx context.Context, service int64, mutate func() error) error
 	// portsConfirm: see ports.go.
 	portsConfirm(ctx context.Context, service int64) error
-	// ApplyRoutes sends the routes as the database has them (a Stop or a Start).
-	ApplyRoutes(ctx context.Context, mutate func() error) error
 	// Rest takes one copy of a service out of its pool for a restart ("" puts it back).
 	Rest(ctx context.Context, service int64, ip string) error
 	// RestartProgress records which container a restart is at, for the service's page.

@@ -347,7 +347,13 @@ func (r *Runner) serviceName(ctx context.Context, service int64) string {
 func (r *Runner) applyStoppedRoutes(ctx context.Context) {
 	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ApplyBound)
 	defer cancel()
-	if err := r.cfg.Routes.ApplyRoutes(actx, func() error { return nil }); err != nil && !errors.Is(err, ErrRoutesNotReady) {
+	routes, ok := r.cfg.Routes.(interface {
+		ApplyRoutes(context.Context, func() error) error
+	})
+	if !ok {
+		return
+	}
+	if err := routes.ApplyRoutes(actx, func() error { return nil }); err != nil && !errors.Is(err, ErrRoutesNotReady) {
 		r.cfg.Log.Warn("the routes could not be applied; the next change does it", "err", err.Error())
 	}
 }
