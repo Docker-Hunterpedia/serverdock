@@ -96,7 +96,7 @@ var previewRules = map[string]previewRule{
 	"notify.set": previewAllowed, "system.lifecycle_recorded": previewAllowed, "system.record_update_rollback": previewAllowed,
 	// Jobs that were judged when they were queued, and the system's own work.
 	"jobs.run_build": previewAllowed, "jobs.run_deploy": previewAllowed, "jobs.run_data_deploy": previewAllowed,
-	"jobs.run_auto_update": previewAllowed, "jobs.run_restore": previewAllowed, "jobs.run_service_delete": previewAllowed,
+	"jobs.run_auto_update": previewAllowed, "jobs.run_restore": previewAllowed, "jobs.run_database_load": previewAllowed, "jobs.run_service_delete": previewAllowed,
 	"previews.remove_closed":      previewAllowed,
 	"jobs.run_move_cleanup":       previewAllowed,
 	"reconciler.finish_deploy":    previewAllowed,

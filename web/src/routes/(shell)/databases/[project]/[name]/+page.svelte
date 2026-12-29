@@ -438,7 +438,7 @@
 				{/if}
 				{#if loaded.state !== 'running' && stillStopped.length}
 					<p class="wrap"><StatusIcon name="warn" /> Left stopped by the load: {stillStopped.map((s) => s.ref).join(', ')}.</p>
-					<div class="actions"><button type="button" onclick={startAgain}>Start them anyway</button></div>
+					<div class="actions loadend"><button type="button" onclick={startAgain}>Start them anyway</button></div>
 				{/if}
 			{/if}
 			<ResponsiveTable
@@ -558,6 +558,9 @@
 		stroke-linecap: round;
 	}
 	/* A restore is one sentence led by its state badge, not the symbol-column grid of .rows. */
+	.loadend {
+		margin-bottom: 1rem;
+	}
 	.restores > li {
 		display: block;
 	}

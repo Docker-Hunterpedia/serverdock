@@ -15,6 +15,17 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
 )
 
+func init() {
+	const id = "0123456789abcdef0123456789abcdef"
+	validInputs["jobs.run_database_load"] = `{"job":1,"service":"p/x"}`
+	validInputs["jobs.run_volume_load"] = `{"job":1}`
+	validInputs["loads.begin"] = `{"service":"p/x","name":"dump.sql","bytes":10}`
+	validInputs["loads.cancel"] = `{"upload":"` + id + `"}`
+	validInputs["loads.get"] = `{"service":"p/x"}`
+	validInputs["databases.load"] = `{"service":"p/x","upload":"` + id + `"}`
+	validInputs["volumes.load"] = `{"service":"p/x","upload":"` + id + `","owner":"archive"}`
+}
+
 // The file of "Load data" is taken from the signed-in session that asked for the id, with its
 // CSRF token and on the panel's own page, and from nobody else (plan 0057 D1).
 func TestTheLoadRouteTakesTheFileOfTheIdsSessionOnly(t *testing.T) {
@@ -83,7 +94,7 @@ func TestTheLoadRouteTakesTheFileOfTheIdsSessionOnly(t *testing.T) {
 		f    func(*http.Request)
 	}{
 		"no sign-in": {401, func(r *http.Request) { r.Header.Del("Cookie") }},
-		"an API token": {401, func(r *http.Request) {
+		"an API token": {400, func(r *http.Request) {
 			r.Header.Del("Cookie")
 			r.Header.Set("Authorization", "Bearer "+f.tokens["token admin"])
 		}},

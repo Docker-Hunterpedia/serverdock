@@ -83,6 +83,8 @@ var copyTables = map[string]string{
 	"image_hooks": noted,
 	// Plan 0047: a terminal belongs to the containers it ran in, and the copy's new database has no reader account.
 	"terminal_sessions": reset, "database_readers": reset,
+	// Plan 0057: a load was of the original's database or volume; nothing of it is the copy's.
+	"loads": reset,
 }
 
 func TestEveryColumnAndTableIsDecidedByACopy(t *testing.T) {
