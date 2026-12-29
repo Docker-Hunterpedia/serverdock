@@ -325,6 +325,7 @@
 				<p><Badge symbol="?" word="Unknown" tone="dashed" /> The server’s log could not be read. This does not mean there were none.</p>
 			{:else if signIns}
 				<p><b>{signIns.more ? 'More than ' : ''}{signIns.failed}</b> connections did not get in. This is normal for a server on the internet.</p>
+				{#if !signIns.judged}<p><StatusIcon name="warn" /> There were too many lines to say whether a password was guessed.</p>{/if}
 				{#if signIns.since * 1000 > Date.now() - 23 * 3600_000}<p class="note">The log only goes back to {when(signIns.since * 1000)}.</p>{/if}
 				{#if signIns.top.length}
 					<ul class="plain" role="list" aria-label="Addresses with the most failures">

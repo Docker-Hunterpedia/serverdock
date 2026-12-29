@@ -9,7 +9,8 @@
 - The panel asks root's helper for one of two settings: password sign-in (`off` or the server's own) and root's sign-in (`keys`, `off` or the server's own). Root renders one file, `00-serverdock.conf`, from these words. No text of the caller reaches sshd.
 - The change is refused unless a key sign-in of an account that can act as root is sure to work and SSH is healthy.
 - A stricter change goes back by itself after 3 minutes: the old file is renamed back by a timer, or by a unit at boot before SSH starts. It needs no free space and no ServerDock program.
-- Keep is a short request of the session that made the change. It needs a sign-in the journal shows, or a tick that SSH was not tested.
+- Keep is a short request of the session that made the change. It needs a sign-in the journal shows, from outside the server and its containers, or a tick that SSH was not tested.
+- What a change came to is read from the files and from what sshd answers: nothing stores "kept".
 - The way out is `sudo serverdock ssh reset`, or removing the one file by hand.
 
 **Consequences.** The `serverdock ssh` hardening commands of 0015 are not built; only `reset` and `enable` exist. Address blocking (fail2ban, CrowdSec) is not part of this. ServerDock cannot prove from a browser that SSH works from outside, and says so.

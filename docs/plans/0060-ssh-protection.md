@@ -303,6 +303,29 @@ S3 is the risky one: `security` and `systems` see it before it is merged, with t
 - **Socket activation (found in the containers):** sshd of Debian 12 and 13 exits on a reload while `ssh.socket` holds the port. With `ssh.socket` active, ServerDock and its units restart `ssh.service` after `sshd -t` instead of reloading it, and health means the socket is active and SSH answers.
 - **Found in the containers:** going back from the job held the lock the restore unit takes, so the open unit ran instead. Fixed; the lock is released first, and SSH is started plainly if it is still down.
 
+## Code review changes, and where they are solved
+
+| Review change | Where |
+|---|---|
+| Security 1, `ssh reset` ends with SSH running or says it is not | `sshprotectunits.go` `reset`/`bringUp`; `TestSSHResetEndsWithSSHRunning` |
+| Security 2 / systems 8, "keys" never loosens | `sshRefusal`; `TestSSHNeverLoosensTheServersOwn` |
+| Security 3, "Off" from sshd alone | `acceptsPasswords`, `SSHInfo.AcceptsPasswords`; `TestSSHAcceptsPasswords` |
+| Security 4, other sshd and grouped options | `otherSSHServer`, `setsOptions`; `TestSSHAnotherServer`, `TestSSHGroupedOptions` |
+| Security 5, a sign-in from here is no proof | `fromhere.go`, `newSignIns`; `TestSSHSignInFromThisServer` |
+| Security 6, the dialog's warnings | `SSHProtection.Provers`, `shield/ssh`; `TestSSHProtectionListsWhoPassed`, the page's spec |
+| Security 7 / systems 1, words when going back fails | `goBack`, reasons `ssh_back_failed`, `ssh_not_restored`; `TestSSHDiedForGood`, `TestSSHBackFailed` |
+| Security 8, address and account | `alerts.go`; `TestSSHGuessedIsNeutralForReadTokens` |
+| Systems 2, the timer stays | `goBack`; `TestSSHBackKeepsTheTimer` |
+| Systems 3, "kept" is read | `SSHKept`, `last.json` written once before arming; `TestSSHKeptIsWhatTheFilesSay`, `TestSSHKeepBeatsBack`, `TestSSHKeepOnAFullDisk` |
+| Systems 4, overdue is reachable | `changeArmed`, `EndOverdue`; `TestSSHOverdueWithoutAPage`, `TestSSHOverdueAskedByThePanel` |
+| Systems 5, `reset` lets the lock go | `reset`; `TestSSHResetWhileTheTimerFires`, `TestSSHSetEndsBeforeTheTimer` |
+| Systems 6, an SSH turned off stays off | `bringUp`; `TestSSHTurnedOffStaysOff` |
+| Systems 7, a failed way back alerts | `judgeNotice`, `CheckSSHWayBack`, `SSHWayFailed`; `TestSSHAlertsTold`, `TestSSHEpisodes` |
+| Systems 9, tests | the played systemd answers as the real one; `TestE2EHostSSH` in the workflow; the restarts are `TestHostSSHBoot*` |
+| Should: marker under the lock, upgrade asks again, unfinished change, `KillMode`, record size, alert per address and "not judged" | done |
+
+The piece shared with the firewall (one gate without exemptions, one overdue rule, `internal/hostpanel`) is built after the firewall is merged.
+
 ## Guide
 
 `docs/guides/ssh-protection.md`: make a key, add it, turn passwords off, test in a new window, the way out through the console, what the failed count means and that the alert can be a day late.

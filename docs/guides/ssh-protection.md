@@ -15,6 +15,8 @@ Press **Turn password sign-in off**. ServerDock refuses, and says why, when it c
 
 ![The question before a change, with the command to keep for your provider's console.](images/ssh-protection-confirm.webp)
 
+Before you confirm, the question names the accounts and keys that passed the check. Make sure one of those keys is on **your** computer: a key of a deploy tool passes the check and does not let you in. It also names who signed in with a password lately, because they lose that way in.
+
 It turns off both `PasswordAuthentication` and `KbdInteractiveAuthentication`, so SSH does not ask for the password another way.
 
 ## Keep the change
@@ -24,6 +26,8 @@ A stricter change goes back by itself after **3 minutes** unless you keep it. Yo
 1. Open a **new** terminal window and sign in with your key. A window that shares an earlier connection (`ControlMaster` in your SSH settings) makes no new sign-in.
 2. When the page says it saw the sign-in, press **Keep**.
 
+A sign-in from the server itself or from one of its containers does not count: some panels sign in to their own server with a key all the time, and that says nothing about your computer.
+
 If you do not use SSH, tick **I did not test SSH** and press **Keep**. The activity log keeps which of the two it was. Only the session that made the change can keep it; any administrator can press **Go back**.
 
 Sessions that are already open stay open.
@@ -32,7 +36,11 @@ Sessions that are already open stay open.
 
 - **Root with a key only:** root cannot sign in with a password.
 - **Turn root sign-in off:** sign in with another account and use `sudo`. It is offered only when such an account has a working key.
-- **Use the server's own setting:** ServerDock takes its line away, and the server's own files count again.
+- **Use the server's own setting:** ServerDock takes its line away, and the server's own files count again. From "off" to "with a key only", choose this first: ServerDock never loosens a `no` of your own.
+
+## When the page says Unknown
+
+**Password sign-in** shows **Off** only when SSH takes a password from no account at all. It shows **Unknown** when ServerDock cannot tell, for example with `Match` rules, or when a second SSH server listens on this server. ServerDock changes only the first one, `ssh.service`.
 
 ## Failed sign-ins
 
@@ -48,7 +56,7 @@ From your provider's console:
 sudo serverdock ssh reset
 ```
 
-It takes ServerDock's settings away, and keeps the buttons from setting them again until you run `sudo serverdock ssh enable`.
+It takes ServerDock's settings away, has SSH load what is left, and keeps the buttons from setting them again until you run `sudo serverdock ssh enable`. When SSH does not load it or does not answer, the command says so and gives the next one to type: run it before you close the console. An SSH that you turned off (`systemctl disable`) stays off.
 
 Without ServerDock, and only when no change is waiting for Keep:
 
