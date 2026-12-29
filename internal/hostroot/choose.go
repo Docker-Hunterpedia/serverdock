@@ -32,6 +32,12 @@ func (g Gate) there(abs string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
+// OwnPanel says this machine has a panel of its own.
+func (g Gate) OwnPanel() bool { return g.there(PanelUnit) }
+
+// TurnedOff says `off` was chosen here.
+func (g Gate) TurnedOff() bool { return g.there(OffMarker) }
+
 // write records the level for the panel this server is connected to now.
 func (g Gate) write(l Level) error {
 	if l != LevelUpdates && l != LevelCare {

@@ -358,10 +358,11 @@ Security (code of S2 to S7), systems (S7 to S9), footprint (S2, S5, S12), access
 ## Built so far (branch wip/rollout)
 
 - **S1:** done and merged.
-- **S2:** the list by level and the refusals; `cmd/serverdock-host` with `version`, `selfcheck` and `ping` only, its import test. **Waits for plan 0050 to be merged:** moving the root side out of `cmd/serverdock`, serving the sockets, the unit texts. Size without serving: 2.2 MB gzip (amd64) of the 2.5 MB.
+- **S2:** the list by level and the refusals; `cmd/serverdock-host` with `version`, `selfcheck` and `ping` only, its import test. **Waits for plan 0050 to be merged:** moving the root side out of `cmd/serverdock`, serving the sockets, the unit texts.
+- **Size now:** 2.33 MB gzip (amd64), without the download and without serving.
 - **S3:** manifest, `mkmanifest --host`, fetch and swap, own check, `ping` as the agent's user, with the changes of the code review. **Not done:** the release job. It waits until the program can serve: a release before that would publish, signed, a root program that does not work.
-- **S4:** level file, fingerprint, what `on`, `off` and the installer's level write; the agent installer removes a level given to another panel. **Not done:** the commands, `--host`, journal user, units, uninstall, `status`, the panel installer's side of two homes, the ADR.
-- **S5:** decoders (the panel uses them for its own server too), result file and request hash in the record, `helper.update`'s function and name. **Not done:** the three agent ops and capability, and, with the move: writing the result, answering a repeated id, running `helper.update`. The check's list has its decoder with S7.
+- **S4:** level file, fingerprint; `serverdock-host on`, `off`, `status`; the journal user (made by `on`, removed by `off`, never on a machine with its own panel, never a foreign account); the agent installer removes a level given to another panel; ADR 0062. There is no uninstall of the agent to hook into, so removing the helper is `serverdock-host uninstall` (the level, floor, stamp, program and journal user go; `off` stays). **Not done:** `--host` of the agent installer (it must write the level, fetch the program and have it answer on its sockets; there are no units and no serving before the move, so the flag could only fail), the units, the units' extra protection (`Refused` has no caller), the panel installer's side of two homes (`cmd/serverdock/hostjobunits.go`).
+- **S5:** `host_job`, `host_read`, `host_record`, the capability `hostjob/1`, the result file, the same-id rule and the decoders (both security reviews of the code worked in). **Not done:** `ping` with version, level, names and boot id, and root's side of the result file and the same id: they come with serving.
 - Differences: reasons `level`, `own_panel`, `too_soon`; the off marker is `/etc/serverdock-agent/host-off`, the floor `/etc/serverdock-agent/host-floor`; the floor is raised to the installed version, not the manifest's floor (code review); the lists hold only jobs and reads that exist.
 
 ## To tick off as the rest is built (security review of the second part)
@@ -372,7 +373,7 @@ Security (code of S2 to S7), systems (S7 to S9), footprint (S2, S5, S12), access
 - [ ] A damaged record is an empty one. For `server.restart` and `updates.install`, D9.5 holds: no resend after 10 minutes.
 - [ ] `ping` on the job socket is answered without the run lock (`helper.update` holds it while it asks).
 - [ ] The installer writes the level before it calls `Updater.Install`; while off, the message says that it is off.
-- [ ] Uninstall removes `host-level`, `host-floor`, `host-updated`, the program and its `.old`.
+- [x] Uninstall removes `host-level`, `host-floor`, `host-updated`, the program and its `.old`.
 - [ ] A `WriteResult` that fails does not keep `End` from being written.
 
 ## Size of serverdock-host, measured early (amd64, -trimpath -s -w, gzip -9; limit 2.5 MB)
@@ -380,7 +381,8 @@ Security (code of S2 to S7), systems (S7 to S9), footprint (S2, S5, S12), access
 | Build (probe programs through `go build -overlay`, Go 1.27.5) | MB gzip |
 |---|---|
 | An empty Go program | 0.59 |
-| Today (`ping` only) | 2.21 |
+| `ping` only, when first measured | 2.21 |
+| With `on`, `off`, `status`, `uninstall` | 2.33 |
 | With the download (`Updater.Install`) | 3.09 |
 | With the download and the parts that serving needs | **3.13** |
 | The same with `GOEXPERIMENT=nojsonv2` | 2.94 |

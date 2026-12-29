@@ -4,6 +4,7 @@
 package hostroot
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -69,6 +70,8 @@ type Gate struct {
 	// Root is "" on a real host; RootUID is 0 there.
 	Root    string
 	RootUID int
+	// Run runs one program of the system (nil: the real one). Tests replace it.
+	Run func(ctx context.Context, name string, args ...string) error
 }
 
 func (g Gate) p(abs string) string { return filepath.Join(g.Root, abs) }
