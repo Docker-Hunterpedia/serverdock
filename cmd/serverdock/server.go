@@ -1479,12 +1479,19 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	guardSync.Store(guardDeps)
 	dailyHK.Guard = guardDeps
 	deploy.RegisterGuardActions(reg, guardDeps)
+	// Plan 0055: `admin reset-login` beside a running server. Console only, run by the one
+	// applier: at a reset attempt, in the 10-minute look and at start. No timer of its own.
+	auth.RegisterLoginReset(reg, authStore, auth.LoginResetHooks{Jobs: sched, Record: recordLoginReset(time.Now),
+		After: func(r auth.LoginResetResult, asked int64) {
+			alertEngine.Raise(alerts.LoginReset(r.UserID, r.Username, asked))
+		}})
+	resets := newLoginApplier(cfg.Data, authStore, inv, gate.Closed, log)
 	deploy.RegisterRequestActions(reg, guardDeps)
 	deploy.RegisterNetdataActions(reg, guardDeps)
 	cfanalytics.Register(reg, cfanalytics.Deps{DB: st, Box: box, Log: log,
 		HidePath: func(p string) string { return reqlog.HidePath(p, nil, false) }})
 	collector = metrics.New(metrics.Config{Targets: routes.RunningTargets, DB: st.R, Exec: st.WriteTx, Log: log,
-		OnRollup: withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps)})
+		OnRollup: withLoginResets(withGuardRead(rollupHook(alertEngine, engine, cfg.Data), guardDeps), resets)})
 	deploy.RegisterMetricsActions(reg, deploy.MetricsDeps{DB: st, Collector: collector})
 	deploy.RegisterRuntimeActions(reg, deploy.RuntimeDeps{DB: st, Routes: routes, Collector: collector, Inspect: opsClient.ContainerInspect, Servers: ss})
 	// The base config of the proxy (plan 0006 D4): uploaded certificates first, the
@@ -1540,9 +1547,14 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	changes.Register(reg, asked)
 	mcpConfig := mcp.Config{Actions: reg, Audit: auditLog, Version: version, Log: log, Changes: asked, LogCalls: auditLog.Recent}
 	tr.MCP(&mcpConfig)
+	// Reset requests left while no server ran, then every reset alert that a stop left unsent.
+	resets.Apply(ctx)
+	if err := alertEngine.SendRecorded(ctx, alerts.KindLoginReset); err != nil {
+		log.Warn("alerts: a recorded alert could not be sent", "err", err.Error())
+	}
 	srv := api.New(api.Config{
 		SPA: web.FS(), Sessions: authStore, Actions: reg, Tokens: api.NewTokenVerifier(authStore), PanelHosts: cfg.PanelHosts, Panel: routes,
-		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine)}),
+		Auth:       api.NewAuthHandlers(api.AuthDeps{Auth: authStore, Hasher: hasher, Audit: auditLog, Limits: lim, Log: log, SignInFailed: shieldDeps.SignInFailed, PanelDomain: routes.PanelDomain, Joined: joinedAlert(alertEngine), Reset: loginResetDeps(resets, alertEngine)}),
 		Access:     shieldDeps.Access,
 		DebugExtra: []func(*http.ServeMux){h.DebugRoutes}, Log: log, WritesClosed: gate.Closed, Hooks: builds.hooks,
 		RefusedPush: func(ctx context.Context, service, commit string) error {
