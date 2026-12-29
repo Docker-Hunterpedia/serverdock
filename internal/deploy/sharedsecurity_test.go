@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -137,5 +138,33 @@ func TestShortSharedValuesAreNotSearched(t *testing.T) {
 		if got != line {
 			t.Errorf("%s: %s", who, got)
 		}
+	}
+}
+
+// Beside a server folder, a rollback is compared as the variables are filled in: an old PATH
+// behind a reference is seen, though the variable's text is the same.
+func TestRollbackToAnOldPathBehindAReference(t *testing.T) {
+	c := newCfgRig(t)
+	g := c.svcRig()
+	admin := seedSession(t, g, "rbksession")
+	old := sharedAt(c, "p", "/srv/bind/x/bin")
+	now := sharedAt(c, "p", "/usr/bin:/bin")
+	env := c.envVersion(1, envDocVar{Name: "PATH", Value: "${{project.PW}}", Ref: true})
+	with := func(id int64) Snapshot {
+		s := snapWith(sv(env, 1))
+		s.SharedProjectID = id
+		return s
+	}
+	c.fixture(1, with(old), false)
+	c.fixture(2, with(now), true)
+	c.pointAt(env)
+	c.addBind("/srv/bind/x", "/x", false)
+	stale := actions.UserSessionActor("1", "rbksession", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(-time.Minute))
+	var de *actions.DeniedError
+	if _, err := c.invoke(stale, "services.rollback", m{"service": "p/web", "to": 1}); !errors.As(err, &de) || de.Code != "mfa_required" {
+		t.Errorf("without a fresh code: %v", err)
+	}
+	if _, err := c.invoke(admin, "services.rollback", m{"service": "p/web", "to": 1}); err != nil {
+		t.Errorf("an administrator with a fresh code: %v", err)
 	}
 }
