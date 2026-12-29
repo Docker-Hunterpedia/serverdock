@@ -1,0 +1,233 @@
+# Plan 0059 — Known vulnerabilities and end of support (Phase 3C: C1, C2)
+
+**Status:** DRAFT, for review. Nothing built. **Author:** AI · **Date:** 2026-12-29
+**Parent:** [plan 0048](0048-phase-3.md), 3C. **Rules:** [features](../features.md) §15, [ADR 0007](../decisions/0007-telemetry.md), [ADR 0053](../decisions/0053-ai-through-mcp-only.md), [ADR 0054](../decisions/0054-root-helper-for-buttons.md). **Sister plans:** 0060 (SSH), 0061 (app dependencies). **Screens:** ShieldDock tabs Overview, Vulnerabilities and End of support of the approved mock.
+
+## Goal
+
+ShieldDock names the known vulnerabilities in this server's own packages, worst first. It marks those used in attacks and says whether a waiting update fixes them. A second page says when support ends for the system, Docker, databases and apps. Roadmap: Phase 3C, C1 and C2, v0.5.0.
+
+**Done when:** a known old package is named with the update that fixes it, and without its source the page says "unknown".
+
+## Out of scope
+
+- Connected servers (3D). Every page says "On this server only".
+- Packages inside container images (needs a build server; not built now). App dependencies: plan 0061.
+- Installing only some updates. The existing button installs all waiting updates.
+- Distributions other than Ubuntu LTS and Debian stable; packages from other repositories.
+- A second program (`debsecan`, Trivy, `pro`), and any call to an AI provider.
+
+## What exists
+
+| Piece | Where |
+|---|---|
+| Waiting updates: name, from, to, security; at most 500 | `internal/checks/aptparse.go`, `hostupdates.go`; actions in `internal/hostupdate/` |
+| Install all waiting updates, with the hash of the list seen | `host.updates_upgrade` |
+| Daily work with switches, no timer of its own | `internal/housekeeping/housekeeping.go`, `cmd/serverdock/maintenance.go` |
+| Downloads with a cap, no redirect, last error, old file kept | `internal/deploy/netdata.go` (`fetch`, `newNetdataHub`), `internal/netdata/files.go` |
+| Outgoing requests to public addresses only | `internal/netpolicy` (`HTTPClient`) |
+| A short-lived child of our own program | `cmd/serverdock/hostkeys_linux.go` (`execKeysChild`, `runBounded`) |
+| One alert per episode | `internal/shield/episodes.go` |
+| The system's name and version | `internal/checks/parse.go` (`ParseOSRelease`; it has no code name yet) |
+| Database versions, and versions read from an image's own settings | `internal/databases/versions.go`, `agentops.ImageInfo.Engines` |
+
+Nothing reads `/var/lib/dpkg/status`, compares Debian versions or knows a CVE today.
+
+## The sources
+
+Looked at on the web on 2026-12-29. All addresses are constants in the program, never a setting.
+
+| Source | Address | Size and format | Licence |
+|---|---|---|---|
+| Ubuntu, **CVE file** | `security-metadata.canonical.com/oval/com.ubuntu.<release>.cve.oval.xml.bz2` | bzip2, OVAL XML. jammy 15.24 MB, noble 13.63 MB, resolute 7.06 MB | CC BY-SA 4.0 |
+| Ubuntu, **PKG file** | the same folder, `….pkg.oval.xml.bz2` | 2.81, 2.28 and 0.83 MB. **Not described in Ubuntu's documentation** | the same |
+| Debian | `security-tracker.debian.org/tracker/debsecan/release/1/<bookworm or trixie>` | zlib, plain text "VERSION 1", about 2 MB | To be proven (S1) |
+| Used in attacks | `www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` | JSON, 2.0 MB, 1,870 entries | CC0 |
+| End of support | `endoflife.date/api/v1/products/full` | JSON, about 3.1 MB, all products | MIT |
+
+Rejected: Ubuntu's USN file (2 MB, only what is fixed, so nothing about open problems); Ubuntu's OSV archive (73 MB for all releases); asking a service about each package (that would reveal the package list).
+
+**What leaves the server:** its address and the release name in the file's name. CISA and endoflife.date get the same request from everybody. No package name, version or host name. User-Agent is "ServerDock".
+
+## Design
+
+### D1 — Off until one button is pressed
+
+ADR 0007 and features §15 say nothing leaves unasked. The page starts with one card, "Turn on the daily check". It names the four hosts, what they learn, and the size of a day's download. After that it runs daily until switched off. The end-of-support page works at once from the copy inside the program (D8).
+
+### D2 — Download
+
+A housekeeping task `vulnerability_check`: the distribution's file and CISA daily, endoflife.date weekly. "Check now" queues the same work as a job of a new kind `security_check`, a member of `jobs.LongKinds`, so it never runs beside a build or backup.
+
+- Reuse the `fetch` rules: HTTPS, status 200, no redirect, time limit 3 minutes. Caps: 32 MB for Ubuntu, 8 MB for the others. `fetch` moves to a small shared package; `netdata` keeps its behaviour.
+- The body goes to a temporary file, never into memory. The old file stays in force until the new one was read well (as `internal/netdata/files.go`).
+- `If-None-Match`/`If-Modified-Since` save a repeated download. **To be proven (S2)** that the hosts answer 304. If not, Ubuntu costs up to about 15 MB a day, and the page says so.
+- A file is refused when it is cut, for another release, or has under half the entries of the last good one.
+- After a good read the raw distribution file is **kept**: re-reading after an update (D5) needs no download.
+
+### D3 — Read in a short-lived child
+
+The panel starts `/proc/self/exe vuln-read-child`, as `execKeysChild` does, with file paths and the release on stdin. It answers strict JSON of at most 1 MB on stdout. No network use, no database, `nice` 19, one at a time, 5 minutes at most.
+
+**A danger found while planning.** The child lives in the service's control group. `serverdock.service` sets no `OOMPolicy`. systemd's usual default is `stop`: one process killed for memory **stops the whole panel** (to be proven on each supported system, S3). So:
+
+1. The child limits itself: `GOMEMLIMIT` at 48 MB, and it ends with "too large" when its own use passes 96 MB (checked while reading). A hard limit by `RLIMIT_DATA` as well, if it works with Go: **to be proven (S1)**.
+2. It raises its own `oom_score_adj` to 1000, so it is chosen before an app or the panel.
+3. The unit template gets `OOMPolicy=continue` (`cmd/serverdock/installtmpl.go`). A dead main process is still restarted by `Restart=always`: **to be proven (S3)**. Servers with an older unit get it at the next root install run.
+4. It does not start with under 200 MB of `MemAvailable`. The page says "Not checked: too little free memory", with the time of the last good answer.
+
+**Reading Ubuntu's file in two passes**, so that only what concerns installed packages is held. Pass 1 reads tests, objects, states and variables: package names → object → test → "less than" version. Pass 2 reads the definitions and keeps those whose tests matter.
+
+### D4 — Measure first, then choose Ubuntu's file
+
+**S1 comes before everything else.** On a 1 GB, 1 CPU server, for the CVE and the PKG file of all three releases: peak RSS, CPU time, unpacked size.
+
+| | CVE file | PKG file |
+|---|---|---|
+| Problems without a fix | Yes | **Probably missing** (its generator leaves them out by default): to be proven |
+| Description | Yes | No |
+| Priority | Yes | Yes |
+
+**Pass mark, set beforehand: peak RSS at most 64 MB and at most 120 seconds of CPU.**
+
+- The CVE file passes: use it. The plan is written on this.
+- Only the PKG file passes: use it, and the page says "Problems without a fix are not listed" and drops the "No fix yet" state.
+- Neither passes: stop and come back to the maintainer. No larger limit is chosen quietly.
+
+S1 also compares the findings with Ubuntu's `pro security-status` and Debian's `debsecan` on the same machine. Every difference is explained in the research note.
+
+### D5 — Matching
+
+- **Installed packages:** `/var/lib/dpkg/status`, readable without root. Only `install ok installed`. Name, version, source name and source version.
+- **By source package.** Ubuntu's file already lists the binary names of each source. Debian's file is by source, with an extra list where binary names differ; the *source* version is compared.
+- **Version order:** a new small package `internal/debver` (epoch, version, revision, `~`). About 80 lines, no dependency. Tested against `dpkg --compare-versions`.
+- **Debian's rule** (fixed version for unstable, plus fixed versions of other branches) is written from the file's format. No code of `debsecan` (GPL) is copied.
+- **Fixable now:** the waiting update's version is at or above the fixed version. When the update list is older than a day or cut at 500, the answer is "not known".
+- **Needs Ubuntu Pro:** only when the source says so. The CVE file's text names the Pro product; whether that is reliable for each package is **to be proven (S1)**. Without it: "A fix exists, but it is not among your waiting updates".
+- **Kernel:** the running kernel counts, not older ones that are only installed. A fixed kernel that is installed but not running: "Needs a restart".
+- **From another repository** (Docker's own packages, for example): not in the source, so it is counted under "Not checked", with names.
+- After a good update check or installation the child runs again on the kept file, so a fixed problem goes away the same day.
+
+### D6 — What is never said
+
+"No known problems" appears only when the distribution's file was read well within 3 days and everything matched. Otherwise the state is "Unknown" with the reason and the time of the last good answer; old results stay visible, marked old. The Overview number is a dash, never 0.
+
+| Situation | What the page says |
+|---|---|
+| Never turned on | "Not checked yet" and the button |
+| Other or newer release without a file | "Unknown: there is no list for <name version>" |
+| Download failed | Last results, "Last read 2 days ago", the reason |
+| Older than 3 days | "Unknown. The last list is from …", results marked old |
+| Child ended early | "The list could not be read: too little memory / took too long / not in the expected form" |
+| CISA missing | "Used in attacks: unknown"; the rest works |
+
+### D7 — Alerts
+
+One new episode source `known_vulnerability` with one key for the server, looked at after each check. **Loud** when a problem is used in attacks, or is high or critical **and** a waiting update fixes it. The text gives counts and at most three package names. High or critical without a fix is shown, not alerted: nobody can act on it. A newly listed problem while the episode is open makes no second alert, except that the first "used in attacks" raises its own key once. `Unknown` neither opens nor closes an episode.
+
+The words are the distribution's: "critical" is Ubuntu's priority. Debian gives low, medium, high or nothing; nothing is shown as "Not rated".
+
+### D8 — End of support
+
+**Dates.** A reduced copy (product, release, dates) is built into the program and carries its date. With the daily check on, the weekly download replaces it. The **whole** product list is fetched, so no request tells what is in use. It is read as a stream and only our fixed product list is kept, about 40 KB.
+
+**What runs here:**
+
+| Thing | How the version is known |
+|---|---|
+| Ubuntu, Debian | `os-release` |
+| Docker | The version the panel already holds |
+| Databases ServerDock runs | `databases.engine_version` |
+| Node.js, Python, PHP and others in apps | The image's **own** settings (`NODE_VERSION`, `PYTHON_VERSION`, `PHP_VERSION`), read as `ImageInfo.Engines` is. Which official images set them, and that built apps inherit them: **to be proven (S6)** |
+| Everything else | "Unknown". Never guessed from a name |
+
+Read when the page opens, at most 200 images, no timer.
+
+**States:** Supported; Ends soon (within **90 days**, features §15); Ended; Unknown. Alerts: one quiet episode for "ends soon", a loud one for "ended", for the system, Docker and databases. Apps only show on the page.
+
+- **Debian** has two dates. Debian 12's regular support ended on 2026-07-11 and LTS runs to 2028-06-30. Shown: "Long-term support until 30 June 2028", state Supported.
+- **Ubuntu** shows the standard date, with "Ubuntu Pro extends this" as text. ServerDock does not know whether Pro is attached.
+- A built-in copy older than 180 days: "These dates are from <date>", and "Supported" becomes "Supported, as of <date>".
+
+## Data model
+
+- Migration, next free number: `security_sources (source PRIMARY KEY, last_try, last_good, etag, entries, error)`. The switch is a housekeeping switch.
+- Files in `/var/lib/serverdock/vulns/`: the distribution's file, a reduced CISA file, a reduced dates file, `result.json` (at most 2,000 findings and a count of the rest). All can be made again, so **none is in the state backup**.
+
+## Actions
+
+| Action | Who | Token and MCP |
+|---|---|---|
+| `security.status`: counts, times, sources, end-of-support list | Read | Yes, read only |
+| `security.vulnerabilities`: the list | Administrator, risk read | Yes, with an administrator's token; also an MCP tool (features §15) |
+| `security.check`: check now | Administrator, session only | No |
+| `housekeeping.set_task` with `vulnerability_check` | As today; the new task is refused to tokens because it starts outgoing requests | No |
+
+The list helps an attacker, so members do not get it. Descriptions come from outside: cleaned with `agent.CleanText`, shown as text, marked untrusted in the MCP answer. No agent message changes.
+
+## The approved screens: what cannot be true
+
+| On the screen | Fact | Smallest change |
+|---|---|---|
+| A server picker with a second server | 3D | Remove it; "On this server only" |
+| "Install N security updates", "Other waiting updates are not installed" | The job installs **all** waiting updates | "Install all N waiting updates (M fix a listed problem)". It opens the Updates page's own dialog |
+| A plain sentence for each problem | Ubuntu's CVE file and Debian's have technical descriptions; the PKG file has none | The source's text, cut at 200 characters, under Details. CISA's name where there is one |
+| "Checking the apps" as a step | No app is checked here | Remove it |
+| Priority always there | Debian often has none | "Not rated" |
+| "Ends in 10 months" as Ends soon | The rule is 90 days | Supported, with the date |
+| Node.js, PHP and others always known | Only when the image says so | "Unknown: the image does not say" |
+| Overview: SSH log and OSV lines | Plans 0060 and 0061 | Each line comes with its plan |
+
+## Threats
+
+| # | Threat | Answer | What stays |
+|---|---|---|---|
+| T1 | A false or changed list | HTTPS, fixed hosts, no redirect, size and entry checks. No signature is checked | Whoever controls the publisher can hide a problem or invent one. Nothing is installed because of a list |
+| T2 | A file built to eat memory or time | Caps on packed and unpacked bytes, depth, entries; the child's own limits | One failed check |
+| T3 | A bug in reading XML | Go's own readers, in a child. It is **not** a sandbox: it has the service's rights | Accepted; fuzz tests |
+| T4 | Text that attacks the page or an AI client | Cleaned, text only, marked untrusted | A misleading sentence |
+| T5 | The list in the wrong hands | Administrator only; never in alerts beyond three names | A stolen administrator token can read it |
+
+No new port, secret or root right.
+
+## Footprint
+
+- **Idle: nothing.** No process, no timer. Results are read from the file when the page opens.
+- Once a day: at most 15 MB of download, then one child, at most 64 MB for at most 2 minutes at the lowest priority. This is written in `docs/architecture.md` ("Background work").
+- Disk: under 25 MB. The free-space reserve of 64 MB applies.
+- Server program: at most +60 KB gzip, including the dates. Page: at most +8 KB gzip. Estimates; measured in S8. The agent gets nothing.
+
+## Steps
+
+| Step | Content | Proof |
+|---|---|---|
+| **S1** (M) | Measuring program outside the product, research note: both Ubuntu files, Debian, limits, Pro marks, Debian's licence, comparison with `pro` and `debsecan` | Numbers from a 1 GB server against D4's pass mark. **Nothing else starts before** |
+| **S2** (S) | Shared `fetch`, sources, table, files, 304 | Tests with a local server: cut, redirect, too large, wrong release, half the entries |
+| **S3** (M) | `internal/debver`, dpkg reader, child, its limits, `OOMPolicy` | Same order as `dpkg` on 10,000 pairs; a child killed for memory leaves the panel running on real systemd |
+| **S4** (M) | Ubuntu and Debian readers, matching, CISA, fixable, kernel | Golden results on cut real files; an old `openssl` is named with its update |
+| **S5** (S) | Task, job, actions, alerts, MCP tool | Pin tests; one alert per episode; unknown never closes one |
+| **S6** (M) | End of support: built-in copy, weekly file, versions from images | Each product against a real image; a clock set forward |
+| **S7** (M) | Pages Overview, Vulnerabilities, End of support | Every row of D6; keyboard, 390 px, dark mode |
+| **S8** (S) | Two guides with pictures, website, Guide links, `docs/security.md`, sizes | Guide rule met; budgets hold |
+
+## Tests
+
+- **Unit and fuzz:** version order, dpkg file (removed packages, `Source:` with its own version, cut file), OVAL and Debian readers, CISA, dates around 90 days, truncated bzip2 and zlib, unpacking bombs.
+- **Integration:** containers of Ubuntu 22.04, 24.04, 26.04, Debian 12 and 13 with an old package held back; after the update the finding goes. A third-party package counts as "not checked".
+- **Honesty:** each source missing on its own; no state says "none" or 0.
+- **1 GB server, by hand:** a check while two apps run; `MemAvailable`, the panel's answer time, no kill in the kernel log.
+
+**Only a person can test:** a server with Ubuntu Pro attached; whether the words are understood; a week of real daily runs.
+
+## Guide
+
+`docs/guides/vulnerabilities.md` and `docs/guides/end-of-support.md`: what is sent, where the words come from, what "unknown" means, what is not checked, how to turn it off.
+
+## Reviews required
+
+`security` (D1 to D3, actions, texts from outside), `systems` (D3, D4, D6), `footprint` (S1 and S8), `accessibility` (S7), `reviewer`.
+
+## Questions for the maintainer
+
+1. **Off until one button is pressed, or on from the start?** Recommended: off, as ADR 0007 says. On from the start would need that ADR changed.
+2. **The install button installs all waiting updates.** Recommended: yes, and say so. Installing only some needs a new root job and can leave half-updated packages.

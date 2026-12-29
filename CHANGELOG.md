@@ -18,8 +18,10 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - Linux updates moved from Settings › Updates to the server's **Updates** tab. The server's name is not typed any more; a two-factor code is asked instead when the last one is too old.
 - The terminal on the server can be turned on and off in the dashboard, with a code. Turned off at the server, only the server turns it on again.
 - New guide: [Manage your server from the dashboard](docs/guides/your-server.md).
+- The panel stays up when only a helper process of it is stopped for lack of memory (`OOMPolicy=continue`). Installed servers get it with `sudo serverdock upgrade --reinstall`.
 
 ### Fixes
+- **The first passkey of an account can sign in.** It was always refused ("That passkey was not accepted"), as the only step and as the second factor, because ServerDock stored another user handle than the one it gave the password manager. Passkeys you already have start to work at their next use; you do not need to add them again. A refused passkey as the second factor is no longer called a wrong code, and the activity log says which check refused it. [Decision](docs/decisions/0057-user-handle-of-a-passkey.md).
 - Adding a new subdomain offers **Create record** when its zone is stored.
 - A template can make the domain's DNS record as it installs (`create_dns`).
 - The panel says when the server's public address is missing, instead of leaving out the DNS choice without a word.
