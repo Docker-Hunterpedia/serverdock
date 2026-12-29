@@ -164,7 +164,7 @@ announced. Cards follow while stopping or starting, as for a deploy.
 
 ### D9. Downgrade
 
-v0.2.0 refuses the migrated database. After restoring the pre-migration backup, the old program
+v0.2.1 and older refuse the migrated database. After restoring the pre-migration backup, the old program
 **starts stopped services again**. The guide and release notes say so.
 
 ## Security notes

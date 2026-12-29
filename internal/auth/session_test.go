@@ -704,7 +704,7 @@ func TestAPasswordChangedWhileItWasCheckedStartsNoSecondStep(t *testing.T) {
 	if _, err := e.s.CreatePendingFor(ctx, u, "x"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.s.ChangePassword(ctx, 1, "$fake$another", true); err != nil {
+	if _, _, err := e.s.ChangePassword(ctx, 1, e.phcOf(1), "$fake$another", true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.s.CreatePendingFor(ctx, u, "x"); !errors.Is(err, ErrPendingInvalid) {

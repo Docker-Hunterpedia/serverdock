@@ -234,7 +234,9 @@ func shellEnv(a shellAccount) []string {
 		p = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	}
 	return []string{"HOME=" + a.Home, "USER=" + a.Name, "LOGNAME=" + a.Name, "SHELL=" + a.Shell,
-		"PATH=" + p, "TERM=xterm-256color", "LANG=C.UTF-8"}
+		"PATH=" + p, "TERM=xterm-256color", "LANG=C.UTF-8",
+		// `admin reset-login` refuses in here: the reset would end this terminal.
+		serverTerminalEnv + "=1"}
 }
 
 // killGroup ends a process group, HUP first as a lost terminal does.

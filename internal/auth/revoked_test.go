@@ -177,7 +177,7 @@ func TestRevokedSessionsTakeTheirDevices(t *testing.T) {
 	step("revoking one", e.s.RevokeSessionByPublicID(ctx, 1, b.PublicID), []string{"c", "gone", "other"}, Revoked{Session: b.PublicID})
 	_, err := e.s.RevokeOtherSessions(ctx, 1, c.PublicID)
 	step("revoking the others", err, []string{"c", "other"}, Revoked{User: 1, Except: c.PublicID})
-	_, _, err = e.s.ChangePassword(ctx, 1, "y", false)
+	_, _, err = e.s.ChangePassword(ctx, 1, e.phcOf(1), "y", false)
 	step("a new password", err, []string{"other"}, Revoked{User: 1})
 	_, err = e.s.RevokeUserSessions(ctx, 2)
 	step("revoking all", err, nil, Revoked{User: 2})
