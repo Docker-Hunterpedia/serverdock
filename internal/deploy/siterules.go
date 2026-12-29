@@ -103,6 +103,7 @@ func loadRules(ctx context.Context, q queryer, server string) (ruleSet, error) {
 	// agent knows. It wins over the app's own text, login and redirects. While the Stop job
 	// still waits (a backup runs) the app runs, so its own rules hold until the job starts.
 	stopped := each(`SELECT s.id FROM services s`+on+` AND s.stopped_at IS NOT NULL
+		AND NOT `+restoredStop+`
 		AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.kind = 'service_stop' AND j.state = 'queued') ORDER BY s.id`,
 		func(rows *sql.Rows) error {
 			var id int64

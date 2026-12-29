@@ -37,6 +37,12 @@ const (
 	deployFailedStopped = "The deploy failed. The service is still stopped."
 )
 
+// restoredStop is true of a Stop that came with a restored state and was not asked for since:
+// the backup may be older than a Start, so nothing is stopped and no domain answers 503 on
+// its word alone. HoldRestored forgets who asked (stopped_by_kind), and the next Stop by a
+// person writes it again.
+const restoredStop = `(s.restore_hold = 1 AND s.stopped_by_kind IS NULL)`
+
 // stopState is the wanted state of one service.
 type stopState struct {
 	stopped bool

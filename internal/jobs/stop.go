@@ -125,7 +125,7 @@ func (s *Store) enqueuePower(ctx context.Context, kind string, n PowerJob) (Powe
 		// A member's Stop never replaces the record of an administrator's.
 		_, err = tx.ExecContext(ctx, `UPDATE services SET
 			stopped_at = COALESCE(stopped_at, ?2), stop_job_id = ?3,
-			stopped_by_kind = CASE WHEN stopped_by_admin = 1 AND ?6 = 0 THEN stopped_by_kind ELSE ?4 END,
+			stopped_by_kind = CASE WHEN stopped_by_admin = 1 AND ?6 = 0 THEN COALESCE(stopped_by_kind, ?4) ELSE ?4 END,
 			stopped_by_id = CASE WHEN stopped_by_admin = 1 AND ?6 = 0 THEN stopped_by_id ELSE ?5 END,
 			stopped_by_admin = max(stopped_by_admin, ?6),
 			needs_attention = CASE WHEN needs_attention = 'previous_version_down' THEN NULL ELSE needs_attention END

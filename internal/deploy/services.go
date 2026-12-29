@@ -919,7 +919,7 @@ const serviceCols = `s.id, p.name, s.name, s.image_ref, s.container_port, s.publ
 	s.refused_push_at, s.refused_push_commit, s.refused_push_reason,
 	(SELECT m.id FROM app_moves m WHERE m.from_service_id = s.id AND (m.state = 'switched' AND m.mode = 'move' OR m.state = 'failed' AND m.reason_code = 'restored')
 		OR m.to_service_id = s.id AND m.state = 'failed' ORDER BY m.id DESC LIMIT 1),
-	s.stopped_at, s.stopped_by_admin, s.refused_push_stopped,
+	s.stopped_at, s.stopped_by_admin, s.refused_push_stopped, ` + restoredStop + `,
 	(SELECT j.kind || char(31) || j.state || char(31) || COALESCE(j.error, '') FROM jobs j WHERE j.lock_key = 'service:' || s.id
 		AND j.kind IN ('service_stop', 'service_start') ORDER BY j.id DESC LIMIT 1),
 	(SELECT j.kind FROM jobs j WHERE j.lock_key = 'service:' || s.id AND j.state = 'running' LIMIT 1),
@@ -996,6 +996,7 @@ type svcRow struct {
 	// the kind of the job that runs now, and whether a deploy queued after the Stop waits or runs.
 	stoppedAt, power, runningJob               sql.NullString
 	stoppedByAdmin, refusedStopped, startingUp bool
+	restoredStop                               bool
 }
 
 // lastRow is the newest deploy of a service (every field null when there is none).
@@ -1016,7 +1017,7 @@ func scanService(s rowScanner) (svcRow, error) {
 		&r.activeSnap, &lost, &r.memoryMB, &r.cpusMilli, &nnp, &r.envID, &r.envNumber, &r.lastOOM, &r.lastOK, &r.oomDeploy, &r.oomNumber, &r.oomSnap, &r.command, &r.keepVersions, &r.server,
 		&maint, &r.maintenanceMsg, &r.beforeDeploy, &r.afterDeploy, &r.logins, &r.fileID, &r.filesLost, &r.engine,
 		&r.environment, &r.environmentOf, &r.replicas, &r.processes, &r.static, &r.databaseOpen, &r.unchecked, &r.run, &r.instances, &r.moved, &r.restoreHeld, &r.leftOn, &r.refusedAt, &r.refusedCommit, &r.refusedReason, &r.moveID,
-		&r.stoppedAt, &r.stoppedByAdmin, &r.refusedStopped, &r.power, &r.runningJob, &r.startingUp)
+		&r.stoppedAt, &r.stoppedByAdmin, &r.refusedStopped, &r.restoredStop, &r.power, &r.runningJob, &r.startingUp)
 	r.envLost, r.nnp, r.maintenance = lost == 1, nnp == 1, maint == 1
 	r.database = r.engine != ""
 	if r.database { // plan 0042: the older ones too

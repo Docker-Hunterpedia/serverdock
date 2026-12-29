@@ -111,6 +111,9 @@ func (d *svcDeps) powerState(ctx context.Context, o *ServiceOut, r svcRow) {
 		o.State = ServiceStarting
 	case !runs:
 		o.State = ServiceStopped
+	case r.restoredStop:
+		// Both are offered: Start keeps it running, Retry stop stops it.
+		o.State, o.Stop.Reason = ServiceStopFailed, stoppedInBackup
 	case kind == jobs.KindServiceStop && state == jobs.StateFailed:
 		o.State, o.Stop.Reason = ServiceStopFailed, reason
 	default:
@@ -134,6 +137,7 @@ const (
 const stopTimeoutSlack = 30
 
 const (
+	stoppedInBackup   = "the restored backup says it was stopped, but it runs: press Start to keep it running, or Retry stop to stop it"
 	stopNeverDeployed = "%s was never deployed: there is nothing to stop"
 	stopRunningTask   = "a scheduled job or a one-off command of this service is running: wait for it, or stop it"
 	stopBusyData      = "the service's data is being restored or switched: stop it when that has ended"

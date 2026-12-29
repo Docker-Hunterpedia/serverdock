@@ -5,8 +5,10 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/statebackup"
 )
 
 // Findings of the systems and security reviews of plan 0052, each with the case that showed it.
@@ -46,5 +48,52 @@ func TestAStopOnAServerThatIsAwayFails(t *testing.T) {
 	g.until("the failure to be told", func() bool { return failed.Load() == 1 })
 	if done.Load() != 0 {
 		t.Error("the app was reported stopped")
+	}
+}
+
+// R3: a restored state may say "stopped" about an app that was started since. The restore
+// hold leaves it alone: the resync does not stop it and its domains do not answer 503, until
+// a person presses Start or Stop.
+func TestARestoredStopNeitherStopsNorClosesARunningApp(t *testing.T) {
+	g := newRecRig(t, nil)
+	g.routes.px = rulesProxy{g.px}
+	_, id := g.activeDeploy(g.svc, 1, "10.250.0.2", true)
+	markStopped(t, g.st, g.svc)
+	mustExec(t, g.st, `INSERT INTO meta(key, value) VALUES (?, 'x')`, statebackup.RestoredAtKey)
+	if _, err := HoldRestored(context.Background(), g.st, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	g.resync(true)
+	if c := g.ops.find(id); c == nil || !c.running {
+		t.Fatalf("the resync stopped a live app of a restored state: %+v", c)
+	}
+	closed := func() bool {
+		rules, err := loadRules(context.Background(), g.st.R, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rules.at[g.svc] != 0
+	}
+	if closed() {
+		t.Error("its domains answer 503")
+	}
+	// A Stop by a person, during the hold, is a new wish: the 503 and the resync apply.
+	g.start(false)
+	g.services()
+	if _, err := g.power(stopAdmin, "services.stop"); err != nil {
+		t.Fatal(err)
+	}
+	if !closed() || g.ops.find(id).running {
+		t.Error("the person's Stop did not take")
+	}
+	g.ops.mu.Lock()
+	g.ops.cs[id].running = true
+	g.ops.mu.Unlock()
+	g.resync(true)
+	if g.ops.find(id).running {
+		t.Error("the resync left a stopped app running")
+	}
+	if g.rows(`SELECT restore_hold FROM services WHERE id = ?`, g.svc) != 1 {
+		t.Error("the hold ended")
 	}
 }
