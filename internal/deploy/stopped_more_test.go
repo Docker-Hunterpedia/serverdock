@@ -3,6 +3,8 @@ package deploy
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -166,4 +168,36 @@ func TestNoScheduledRunIsRecordedForAStoppedService(t *testing.T) {
 	markStopped(t, g.st, g.svc)
 	_, err := insertTask(context.Background(), g.st, taskSpec{Service: g.svc, Kind: TaskCron, Cron: 1, Timeout: time.Minute}, time.Now())
 	wantRefused(t, err, stoppedMessage)
+}
+
+type oldAgent struct{}
+
+func (oldAgent) Check(_ context.Context, srv Server, _ ...string) error {
+	return &ServerError{Server: srv.Name, Err: ErrAgentTooOld}
+}
+
+// An agent that does not know Stop: the Stop is refused, nothing is written, and the state of
+// a service that is wanted stopped there is not claimed.
+func TestAnAgentWithoutStopIsNotAsked(t *testing.T) {
+	g := newRRig(t)
+	g.start(false)
+	RegisterServiceActions(g.reg, ServiceDeps{DB: g.st, Routes: g.routes, Jobs: g.sched, Gate: oldAgent{}, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	mustExec(t, g.st, `UPDATE services SET active_deploy_id = ? WHERE id = ?`, addDeploy(t, g.st, g.svc, 1, "succeeded", "10.250.0.2"), g.svc)
+	mustExec(t, g.st, `INSERT INTO servers(name, state, cert_serial, cert_sha256, cert_not_after, enrolled_at, created_at, updated_at) VALUES ('web1', 'enrolled', '01', '01', 'x', 'x', 'x', 'x')`)
+	mustExec(t, g.st, `DROP TRIGGER projects_server_fixed`)
+	mustExec(t, g.st, `UPDATE projects SET server_name = 'web1' WHERE id = 1`)
+	if _, err := g.invoke(stopAdmin, "services.stop", m{"service": "p/web"}); err == nil {
+		t.Error("an old agent was asked to stop")
+	}
+	if g.wantedStop() {
+		t.Error("the wanted state was written")
+	}
+	markStopped(t, g.st, g.svc)
+	out, err := g.invoke(rigRead, "services.get", m{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := out.(ServiceOut); o.State != ServiceUnknown || o.LastKnownState != ServiceStopped {
+		t.Errorf("%s, last known %s", o.State, o.LastKnownState)
+	}
 }
