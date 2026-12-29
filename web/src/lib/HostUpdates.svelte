@@ -295,7 +295,7 @@
 
 <HostRun bind:this={dialog} />
 {#snippet refresh()}<button type="button" aria-label="Refresh server updates" onclick={() => poll()}>Refresh</button>{/snippet}
-<div bind:this={root}>
+<div bind:this={root} data-updates>
 	{#if s && on}
 		{#if reconnect}
 			<div class="box" data-testid="host-reconnect"><p><StatusIcon name="info" /> <b>Restarting {host}.</b> This page reconnects by itself.{downSince ? ` The server is not answering yet (since ${clock(downSince)}).` : ''}</p></div>

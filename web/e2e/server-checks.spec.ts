@@ -50,7 +50,7 @@ test.describe('Server checks', () => {
 				if (text.includes('Free disk space') && !text.startsWith('Unknown')) {
 					// Low disk space has a button to the page that frees some, and no other link.
 					await expect(li.getByRole('link')).toHaveCount(1);
-					await expect(li.getByRole('link', { name: 'Clean up disk space', exact: true })).toHaveAttribute('href', '/settings/housekeeping#disk-use');
+					await expect(li.getByRole('link', { name: 'Clean up disk space', exact: true })).toHaveAttribute('href', '/servers/local/disk');
 					continue;
 				}
 				const link = li.getByRole('link', { name: /Read about .* \(opens the website\)/ });

@@ -15,7 +15,7 @@ const ON = { enabled: true, account: 'deploy', server_name: 'box.example.com' };
 const row = { id: ID, kind: 'host', user: 'ada', target: 'deploy', state: 'open', created_at: '2026-01-01T10:00:00Z', may_still_run: false };
 
 const list = (page: Page, shell: object, terminals: object[] = []) => mockAction(page, 'terminal.list', { shell, terminals });
-const open = async (page: Page, server: TestServer) => page.goto(`${server.baseURL}/servers/local`);
+const open = async (page: Page, server: TestServer) => page.goto(`${server.baseURL}/servers/local/terminal`);
 const card = (page: Page) => page.getByTestId('host-shell');
 const nameBox = (page: Page) => page.getByLabel('Type box.example.com to confirm');
 const codeBox = (page: Page) => card(page).getByLabel('Code from your authenticator');

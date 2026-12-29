@@ -1,9 +1,9 @@
 import type { Page } from '@playwright/test';
 import { refusal } from './domains-helpers';
-import { expect, expectNoAxeViolations, signIn, test, expectDialogStart } from './fixtures';
+import { expect, expectNoAxeViolations, signIn, test } from './fixtures';
 import { mockAction, mockExposure, mockServices } from './seed';
 
-// Plan 0030 (server updates from the panel): the "Server (Linux) updates" card on Settings > Updates and the ShieldDock row link.
+// Plan 0030 (server updates from the panel): the "Waiting updates" card on the server's Updates tab (plan 0049) and the ShieldDock row link.
 // Every answer is mocked: the card follows what root writes, and a test server has no root. E1-E7 of the plan.
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -37,8 +37,8 @@ async function serve(page: Page, cur: { s: St; log?: unknown; calls: Record<stri
 }
 async function open(page: Page, server: { baseURL: string }, admin: Parameters<typeof signIn>[2], srv: Parameters<typeof signIn>[1]) {
 	await signIn(page, srv, admin);
-	await page.goto(`${server.baseURL}/settings/updates`);
-	return page.locator('#server-updates-title').locator('xpath=ancestor::section');
+	await page.goto(`${server.baseURL}/servers/local/updates`);
+	return page.locator('#server-updates-title').locator('xpath=ancestor::*[@data-updates][1]');
 }
 const running = (kind: string, over: Partial<Run> = {}): Run => ({ seq: 4, kind, state: 'running', started_at: AT, interrupted: false, ...over });
 
@@ -48,8 +48,7 @@ test.describe('Server (Linux) updates', () => {
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
 		await expect(card.getByTestId('host-off')).toContainText('Turned off on this server');
-		await expect(card.getByRole('link', { name: 'How to update the server safely (opens the website)' })).toHaveAttribute('href', /\/docs\/guides\/safe-server-updates\/$/);
-		await expect(card.getByRole('button', { name: 'Check for server updates' })).toHaveCount(0);
+		await expect(card.getByRole('button', { name: 'Check for updates' })).toHaveCount(0);
 		for (const [state, text] of [['not_set_up', 'Not set up on this server yet'], ['unavailable', 'Not available on this system']] as const) {
 			cur.s = base({ state });
 			await card.getByRole('button', { name: 'Refresh server updates' }).click();
@@ -57,13 +56,10 @@ test.describe('Server (Linux) updates', () => {
 		}
 		cur.s = base({ last_refusal: { kind: 'check', reason: 'too_soon', message: 'The lists were refreshed a moment ago. Try again in a few minutes.', at: AT } });
 		await card.getByRole('button', { name: 'Refresh server updates' }).click();
-		await expect(card.getByTestId('host-pending')).toHaveText('12 updates, 3 security');
+		await expect(card.getByTestId('host-pending')).toContainText('12 updates, 3 security. Last check:');
 		await expect(card.getByTestId('host-refusal')).toContainText('The server refused the last check');
 		await expect(card.getByTestId('host-refusal')).toContainText('Try again in a few minutes.');
 		await expect(card.getByText('Automatic security updates')).toBeVisible();
-		await expect(card.getByText('Check looks for new Linux packages')).toBeVisible();
-		// The two Refresh buttons and the two check buttons have different names.
-		await expect(page.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(1);
 		await expectNoAxeViolations(page, 'Settings Updates, server updates on');
 	});
 
@@ -71,7 +67,7 @@ test.describe('Server (Linux) updates', () => {
 		const cur = { s: base({ checked: false, pending: 0, last_check_at: undefined }) as St, log: { text: '', seq: 4, running: true, cut: false }, calls: {} as Record<string, number> };
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
-		await card.getByRole('button', { name: 'Check for server updates' }).click();
+		await card.getByRole('button', { name: 'Check for updates' }).click();
 		await expect(step(page)).toHaveCount(0);
 		await expect(said(card)).toContainText('Requested. Waiting for the server to start it.');
 		cur.s = base({ job: job(1, 'running'), run: running('check'), checked: false, pending: 0, last_check_at: undefined });
@@ -111,36 +107,28 @@ test.describe('Server (Linux) updates', () => {
 		await expectNoAxeViolations(page, 'Settings Updates, live log');
 	});
 
-	test('E3: the Install dialog needs the typed name and says so; it sends the list that was shown; Docker only when flagged; a changed list says so once and shows the list', async ({ page, server, admin }) => {
+	test('E3: the Install dialog names the server; it sends the list that was shown; Docker only when flagged; a changed list says so once and shows the list', async ({ page, server, admin }) => {
 		const cur = { s: base() as St, calls: {} as Record<string, number> };
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
-		await card.getByRole('button', { name: 'Install updates…' }).click();
+		await card.getByRole('button', { name: 'Install 12 updates' }).click();
 		let dlg = page.getByRole('dialog', { name: 'Install 12 updates on vps-1?' });
 		await expect(dlg).toBeVisible();
-		await expect(dlg).toContainText('Changed configuration files you edited are kept, and nothing is removed.');
+		await expect(dlg).toContainText('Your apps keep running. Configuration files you edited are kept, and nothing is removed.');
 		await expect(dlg).toContainText('It can take several minutes.');
 		await expect(dlg).not.toContainText('Docker is in this update');
-		const go = dlg.getByRole('button', { name: 'Install updates' });
-		await expect(go).toHaveAttribute('aria-disabled', 'true');
-		await expect(dlg.getByText('Type vps-1 exactly to turn this on.')).toBeVisible();
-		await expect(go).toHaveAttribute('aria-describedby', /form-hint-/);
-		await dlg.getByLabel('Type vps-1 to confirm').fill('vps');
-		await expect(go).toHaveAttribute('aria-disabled', 'true');
-		await dlg.getByLabel('Type vps-1 to confirm').fill('vps-1');
-		await expect(go).not.toHaveAttribute('aria-disabled', 'true');
+		await expect(dlg.getByRole('button', { name: 'Install 12 updates' })).toBeVisible();
 		await expectNoAxeViolations(page, 'Install dialog');
 		await dlg.getByRole('button', { name: 'Cancel' }).click();
-		await expect(card.getByRole('button', { name: 'Install updates…' })).toBeFocused();
+		await expect(card.getByRole('button', { name: 'Install 12 updates' })).toBeFocused();
 		expect(cur.calls['host.updates_upgrade']).toBeUndefined();
 		cur.s = base({ docker: true });
 		await card.getByRole('button', { name: 'Refresh server updates' }).click();
-		await expect(card.getByText('Docker is in this update.')).toBeVisible();
-		await card.getByRole('button', { name: 'Install updates…' }).click();
+		await expect(card.getByText('Docker is in this update.').first()).toBeVisible();
+		await card.getByRole('button', { name: 'Install 12 updates' }).click();
 		dlg = page.getByRole('dialog', { name: 'Install 12 updates on vps-1?' });
 		await expect(dlg).toContainText('Docker is in this update. Installing it restarts Docker');
-		await dlg.getByLabel('Type vps-1 to confirm').fill('vps-1');
-		await dlg.getByRole('button', { name: 'Install updates' }).click();
+		await dlg.getByRole('button', { name: 'Install 12 updates' }).click();
 		await expect(said(card)).toContainText('Requested. Waiting for the server to start it.');
 		expect(cur.calls['host.updates_upgrade']).toBe(1);
 		expect(cur.bodies!['host.updates_upgrade']).toEqual({ list_sha256: SHA });
@@ -148,26 +136,26 @@ test.describe('Server (Linux) updates', () => {
 		cur.s = base({ job: job(1, 'failed', 'The list changed. Review the new list below and install again.'), run: { seq: 5, kind: 'upgrade', state: 'failed', reason: 'changed', message: 'The list changed. Review the new list below and install again.', started_at: AT, finished_at: AT, interrupted: false } });
 		await expect(alerted(card)).toContainText('The list changed. Review the new list below and install again.', { timeout: 10_000 });
 		await expect(card.getByText('The list changed. Review the new list below and install again.')).toHaveCount(2); // the alert and the standing warning, never a third time
-		await expect(card.getByTestId('host-packages')).toContainText('libc6 2.39-0ubuntu8.3 to 2.39-0ubuntu8.4');
+		await expect(card.getByTestId('host-packages')).toContainText(/libc6[\s\S]*2\.39-0ubuntu8\.3[\s\S]*2\.39-0ubuntu8\.4/);
 	});
 
 	test('E3b: a job that failed before any run says its fixed text, and the buttons work again', async ({ page, server, admin }) => {
 		const cur = { s: base() as St, calls: {} as Record<string, number>, jobId: 7 };
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
-		await card.getByRole('button', { name: 'Check for server updates' }).click();
+		await card.getByRole('button', { name: 'Check for updates' }).click();
 		await expect(said(card)).toContainText('Requested.');
-		await expect(card.getByRole('button', { name: 'Check for server updates' })).toHaveAttribute('aria-disabled', 'true');
+		await expect(card.getByRole('button', { name: 'Check for updates' })).toHaveAttribute('aria-disabled', 'true');
 		await expect(card.getByTestId('host-busy')).toHaveText('A request is waiting for the server to start it.');
-		await expect(card.getByRole('button', { name: 'Check for server updates' })).toHaveAttribute('aria-describedby', 'host-why');
+		await expect(card.getByRole('button', { name: 'Check for updates' })).toHaveAttribute('aria-describedby', 'host-why');
 		const text = 'The server did not pick up the request. Check `sudo systemctl status serverdock-host-update-check.path`; if it failed, run `sudo systemctl reset-failed serverdock-host-update-check.path`.';
 		cur.s = base({ job: job(7, 'failed', text) });
 		await expect(alerted(card)).toContainText('The server did not pick up the request.', { timeout: 10_000 });
-		await expect(card.getByRole('button', { name: 'Check for server updates' })).not.toHaveAttribute('aria-disabled', 'true');
+		await expect(card.getByRole('button', { name: 'Check for updates' })).not.toHaveAttribute('aria-disabled', 'true');
 		// A new request clears the old words. The server gives it a new job id, as a real one does: a reused id would be
 		// the failed job 7, which the page rightly reports again on its next poll.
 		cur.jobId = 8;
-		await card.getByRole('button', { name: 'Check for server updates' }).click();
+		await card.getByRole('button', { name: 'Check for updates' }).click();
 		await expect(alerted(card)).toHaveText('');
 		await expect(said(card)).toContainText('Requested.');
 	});
@@ -176,16 +164,15 @@ test.describe('Server (Linux) updates', () => {
 		const cur = { s: base() as St, calls: {} as Record<string, number> };
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
-		await expect(card.getByRole('button', { name: 'Restart server…' })).toHaveCount(0);
+		await expect(card.getByRole('button', { name: 'Restart server' })).toHaveCount(0);
 		cur.s = base({ restart_needed: 'on' });
 		await card.getByRole('button', { name: 'Refresh server updates' }).click();
-		await card.getByRole('button', { name: 'Restart server…' }).click();
+		await card.getByRole('button', { name: 'Restart server' }).click();
 		const dlg = page.getByRole('dialog', { name: 'Restart vps-1?' });
-		await expect(dlg).toContainText('Every app stops, usually for a minute or two.');
+		await expect(dlg).toContainText('Every app on it stops for 1 to 3 minutes, then starts again.');
 		await expect(dlg).toContainText('If the server does not come back, use your provider');
-		await dlg.getByLabel('Type vps-1 to confirm').fill('vps-1');
 		await page.evaluate(() => ((window as unknown as { marker: number }).marker = 1));
-		await dlg.getByRole('button', { name: 'Restart server' }).click();
+		await dlg.getByRole('button', { name: 'Restart vps-1' }).click();
 		cur.s = base({ restart_needed: 'on', job: job(1, 'running'), run: running('reboot', { state: 'rebooting' }) });
 		const screen = card.getByTestId('host-reconnect');
 		await expect(screen).toContainText('Restarting vps-1. This page reconnects by itself.', { timeout: 10_000 });
@@ -203,9 +190,9 @@ test.describe('Server (Linux) updates', () => {
 		await serve(page, cur);
 		await page.waitForEvent('load', { timeout: 20_000 });
 		await expect.poll(() => page.evaluate(() => (window as unknown as { marker?: number }).marker)).toBeUndefined();
-		const heading = page.getByRole('heading', { name: 'Server (Linux) updates' });
+		const heading = page.getByRole('heading', { name: 'Waiting updates' });
 		await expect(heading).toBeFocused();
-		await expect(said(page.locator('#server-updates-title').locator('xpath=ancestor::section'))).toContainText('Back online after a restart. Services are being checked.');
+		await expect(said(page.locator('#server-updates-title').locator('xpath=ancestor::*[@data-updates][1]'))).toContainText('Back online after a restart. Services are being checked.');
 		await expect(page.getByTestId('host-reconnect')).toHaveCount(0);
 		await expect(page.getByTestId('host-run')).toContainText('Restart finished: the server is back');
 	});
@@ -218,7 +205,7 @@ test.describe('Server (Linux) updates', () => {
 		// The server answers with another boot without a failed probe in between: that proves the restart.
 		cur.s = base({ boot_id: 'boot-c', job: job(1, 'running'), run: running('reboot', { state: 'rebooting' }) });
 		await page.waitForEvent('load', { timeout: 20_000 });
-		await expect(page.getByRole('heading', { name: 'Server (Linux) updates' })).toBeFocused();
+		await expect(page.getByRole('heading', { name: 'Waiting updates' })).toBeFocused();
 	});
 
 	test('E4c: still not back after 10 minutes: an alert names the provider console', async ({ page, server, admin }) => {
@@ -238,23 +225,21 @@ test.describe('Server (Linux) updates', () => {
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
 		await expect(card.getByRole('log', { name: 'Update output' })).toContainText('Unpacking libc6');
-		await expect(card.getByRole('button', { name: 'Check for server updates' })).toHaveAttribute('aria-disabled', 'true');
+		await expect(card.getByRole('button', { name: 'Check for updates' })).toHaveAttribute('aria-disabled', 'true');
 		await expect(card.getByTestId('host-busy')).toHaveText('A run is in progress.');
 		// The run fails: it is an alert with its reason, not a quiet status.
 		cur.s = base({ restart_needed: 'on', job: job(1, 'failed', 'The update failed. See the output of the run.'), run: running('upgrade', { state: 'failed', reason: 'apt_failed', message: 'The update failed. See the output of the run.', finished_at: AT }) });
 		await expect(alerted(card)).toContainText('Install failed. The update failed. See the output of the run.', { timeout: 10_000 });
-		const restart = card.getByRole('button', { name: 'Restart server…' });
+		const restart = card.getByRole('button', { name: 'Restart server' });
 		await restart.focus();
 		await page.keyboard.press('Enter');
 		const dlg = page.getByRole('dialog', { name: 'Restart vps-1?' });
-		// from the heading of a tall dialog, the field and Cancel come first
-		if (await expectDialogStart(dlg)) {
-			await page.keyboard.press('Tab');
-			await page.keyboard.press('Tab');
-			await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
-		}
+		// nothing to fill in: it starts at the heading, and Cancel comes first
+		await expect(dlg.getByRole('heading')).toBeFocused();
 		await page.keyboard.press('Tab');
-		await expect(dlg.getByRole('button', { name: 'Restart server' })).toBeFocused();
+		await expect(dlg.getByRole('button', { name: 'Cancel' })).toBeFocused();
+		await page.keyboard.press('Tab');
+		await expect(dlg.getByRole('button', { name: 'Restart vps-1' })).toBeFocused();
 		await page.keyboard.press('Shift+Tab');
 		await page.keyboard.press('Shift+Tab');
 		expect(await page.evaluate(() => !!document.activeElement?.closest('dialog'))).toBe(true);
@@ -269,15 +254,14 @@ test.describe('Server (Linux) updates', () => {
 		const cur = { s: base() as St, calls: {} as Record<string, number> };
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
-		await card.getByRole('button', { name: 'Install updates…' }).click();
+		await card.getByRole('button', { name: 'Install 12 updates' }).click();
 		const dlg = page.getByRole('dialog', { name: 'Install 12 updates on vps-1?' });
-		await dlg.getByLabel('Type vps-1 to confirm').fill('vps-1');
-		await dlg.getByRole('button', { name: 'Install updates' }).click();
-		await expect(card.getByRole('button', { name: 'Install updates…' })).toBeFocused();
+		await dlg.getByRole('button', { name: 'Install 12 updates' }).click();
+		await expect(card.getByRole('button', { name: 'Install 12 updates' })).toBeFocused();
 		cur.s = base({ checked: true, pending: 0, security: 0, list_sha256: undefined, job: job(1, 'succeeded'), run: running('upgrade', { state: 'succeeded', finished_at: AT }) });
 		await expect(said(card)).toHaveText('Install finished', { timeout: 10_000 });
 		await expect(card.getByText('Nothing to install at the last check.')).toBeVisible();
-		await expect(page.getByRole('heading', { name: 'Server (Linux) updates' })).toBeFocused();
+		await expect(page.getByRole('heading', { name: 'Waiting updates' })).toBeFocused();
 	});
 
 	test('E5c: a poll that fails says so with the time and recovers; the first load never stays on "Loading"', async ({ page, server, admin }) => {
@@ -285,8 +269,8 @@ test.describe('Server (Linux) updates', () => {
 		await serve(page, cur);
 		await signIn(page, server, admin);
 		await page.route('**/api/v1/actions/host.updates_status', (r) => r.abort());
-		await page.goto(`${server.baseURL}/settings/updates`);
-		const card = page.locator('#server-updates-title').locator('xpath=ancestor::section');
+		await page.goto(`${server.baseURL}/servers/local/updates`);
+		const card = page.locator('#server-updates-title').locator('xpath=ancestor::*[@data-updates][1]');
 		await expect(card.getByText('Could not read the state of the server updates.')).toBeVisible();
 		await expect(card.getByText('Loading…')).toHaveCount(0);
 		await expect(card.getByTestId('host-stale')).toContainText('Could not reach the server since');
@@ -306,12 +290,12 @@ test.describe('Server (Linux) updates', () => {
 		await serve(page, cur);
 		const card = await open(page, server, admin, server);
 		await expect(card.getByText('The last check is more than 24 hours old. Check again to install.')).toBeVisible();
-		await expect(card.getByRole('button', { name: 'Install updates…' })).toHaveCount(0);
+		await expect(card.getByRole('button', { name: 'Install 12 updates' })).toHaveCount(0);
 		cur.s = base({ hostname: '', restart_needed: 'on' });
 		await card.getByRole('button', { name: 'Refresh server updates' }).click();
 		await expect(card.getByText('The server name is unknown.')).toBeVisible();
-		await expect(card.getByRole('button', { name: 'Install updates…' })).toHaveCount(0);
-		await expect(card.getByRole('button', { name: 'Restart server…' })).toHaveCount(0);
+		await expect(card.getByRole('button', { name: 'Install 12 updates' })).toHaveCount(0);
+		await expect(card.getByRole('button', { name: 'Restart server' })).toHaveCount(0);
 	});
 
 	test('E6: the layout fits the viewport, in every state; on a phone the buttons are full width', async ({ page, server, admin }) => {
@@ -322,18 +306,18 @@ test.describe('Server (Linux) updates', () => {
 		await expect(card.getByRole('log', { name: 'Update output' })).toBeVisible();
 		await noScroll(page);
 		if ((page.viewportSize()?.width ?? 1280) <= 480) {
-			const w = await card.getByRole('button', { name: 'Check for server updates' }).evaluate((b) => b.getBoundingClientRect().width);
-			const cw = await card.locator('.hostacts').evaluate((b) => b.getBoundingClientRect().width);
+			const w = await card.getByRole('button', { name: 'Check for updates' }).evaluate((b) => b.getBoundingClientRect().width);
+			const cw = await card.locator('.actions').first().evaluate((b) => b.getBoundingClientRect().width);
 			expect(w).toBeGreaterThanOrEqual(cw - 1);
 		}
 		await card.getByRole('log', { name: 'Update output' }).focus();
 		await expectNoAxeViolations(page, 'Settings Updates, a failed run, log focused');
-		await card.getByRole('button', { name: 'Restart server…' }).click();
+		await card.getByRole('button', { name: 'Restart server' }).click();
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'Settings Updates, a failed run');
 	});
 
-	test('E7: the ShieldDock updates row links to Settings > Updates when the panel can install; the packages load when the list is opened and a failure shows inside it', async ({ page, server, admin, allow5xx }) => {
+	test('E7: the ShieldDock updates row links to the updates of the server when the panel can install; the packages load and a failure shows in their place', async ({ page, server, admin, allow5xx }) => {
 		allow5xx();
 		const cur = { s: base() as St, calls: {} as Record<string, number> };
 		await serve(page, cur);
@@ -344,29 +328,27 @@ test.describe('Server (Linux) updates', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/shield`);
 		const upd = page.locator('li[data-shield-check="updates"]');
-		await expect(upd.getByRole('link', { name: 'Install updates' })).toHaveAttribute('href', '/settings/updates#server-updates');
+		await expect(upd.getByRole('link', { name: 'Install updates' })).toHaveAttribute('href', '/servers/local/updates');
 		await expect(page.locator('li[data-shield-check="firewall"]').getByRole('link', { name: 'Install updates' })).toHaveCount(0);
 		cur.s = base({ state: 'off' });
 		await page.reload();
 		await expect(page.locator('li[data-shield-check="firewall"]')).toBeVisible();
 		await expect(page.locator('li[data-shield-check="updates"]').getByRole('link', { name: 'Install updates' })).toHaveCount(0);
 		cur.s = base();
-		await page.goto(`${server.baseURL}/settings/updates`);
-		const card = page.locator('#server-updates-title').locator('xpath=ancestor::section');
+		await page.goto(`${server.baseURL}/servers/local/updates`);
+		const card = page.locator('#server-updates-title').locator('xpath=ancestor::*[@data-updates][1]');
 		await expect(card.getByTestId('host-pending')).toBeVisible();
-		expect(cur.calls['host.updates_packages']).toBeUndefined();
-		await card.getByText('Show the 12 packages').click();
-		await expect(card.getByTestId('host-packages')).toContainText('libc6 2.39-0ubuntu8.3 to 2.39-0ubuntu8.4');
+		await expect(card.getByTestId('host-packages')).toContainText(/libc6[\s\S]*2\.39-0ubuntu8\.3[\s\S]*2\.39-0ubuntu8\.4/);
 		await expect(card.getByTestId('host-packages')).toContainText('Security');
 		expect(cur.calls['host.updates_packages']).toBe(1);
-		// A new list (another hash) clears the old one and loads again while the disclosure is open.
+		// A new list (another hash) clears the old one and loads again.
 		cur.s = base({ list_sha256: 'cd'.repeat(32), pending: 13 });
 		await card.getByRole('button', { name: 'Refresh server updates' }).click();
 		await expect.poll(() => cur.calls['host.updates_packages']).toBe(2);
-		// A failed load is said inside the disclosure.
+		// A failed load is said in the place of the list.
 		await page.route('**/api/v1/actions/host.updates_packages', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify(refusal('internal', 'The list could not be read.')) }));
 		cur.s = base({ list_sha256: 'ef'.repeat(32), pending: 14 });
 		await card.getByRole('button', { name: 'Refresh server updates' }).click();
-		await expect(card.locator('details').getByRole('alert')).toBeVisible();
+		await expect(card.getByRole('alert').filter({ hasText: 'The list could not be read.' })).toBeVisible();
 	});
 });

@@ -20,7 +20,7 @@ const SHIELD = {
 	app_protection: 'not_available',
 	alerts: [opened('updates'), opened('restart-needed')]
 };
-const HREF = '/settings/updates#server-updates';
+const HREF = '/servers/local/updates';
 
 const UNREAD = 'Could not read whether the panel can do this.';
 const OFF = 'Server updates from the panel are turned off. Turn them on with sudo serverdock host-updates enable';
@@ -76,10 +76,10 @@ test.describe('Warnings lead to their fix', () => {
 
 		await entry(page, 'Restart needed').getByRole('link', { name: 'Restart server', exact: true }).click();
 		await expect(page).toHaveURL(`${server.baseURL}${HREF}`);
-		const heading = page.getByRole('heading', { name: 'Server (Linux) updates' });
+		const heading = page.getByRole('heading', { name: 'Waiting updates' });
 		await expect(heading).toBeFocused();
 		await expect(heading).toBeInViewport();
-		await expect(page.getByRole('button', { name: 'Restart server…' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Restart server' })).toBeVisible();
 	});
 
 	for (const [name, host, updates, restart] of CASES) {
@@ -123,7 +123,7 @@ test.describe('Warnings lead to their fix', () => {
 		await signIn(page, server, admin);
 		await page.goto(`${server.baseURL}/shield`);
 		const own = page.locator('li[data-check="disk-data"]');
-		await expect(own.getByRole('link', { name: 'Clean up disk space', exact: true })).toHaveAttribute('href', '/settings/housekeeping#disk-use');
+		await expect(own.getByRole('link', { name: 'Clean up disk space', exact: true })).toHaveAttribute('href', '/servers/local/disk');
 		await expect(own).not.toContainText('docker image prune');
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'ShieldDock, low disk');
