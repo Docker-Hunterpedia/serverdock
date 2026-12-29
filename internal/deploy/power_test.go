@@ -232,3 +232,23 @@ func TestAPushToAStoppedServiceIsRecorded(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 }
+
+// A stopped service whose container runs again (Docker restarted it, or a Stop was cut) is
+// stopped again by the next resync; a resync never starts it.
+func TestTheResyncKeepsAStoppedServiceStopped(t *testing.T) {
+	g := newRecRig(t, nil)
+	g.routes.px = rulesProxy{g.px}
+	_, id := g.activeDeploy(g.svc, 1, "10.250.0.2", false)
+	mustExec(t, g.st, `UPDATE services SET stopped_at = 'x', stop_job_id = 1000, stopped_by_admin = 1 WHERE id = ?`, g.svc)
+	g.resync(true)
+	if c := g.ops.find(id); c == nil || c.running {
+		t.Fatalf("the resync started a stopped service: %+v", c)
+	}
+	g.ops.mu.Lock()
+	g.ops.cs[id].running = true
+	g.ops.mu.Unlock()
+	g.resync(true)
+	if c := g.ops.find(id); c == nil || c.running {
+		t.Fatalf("a running container of a stopped service stays running: %+v", c)
+	}
+}
