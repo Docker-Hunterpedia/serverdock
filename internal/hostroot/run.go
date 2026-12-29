@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"slices"
@@ -26,7 +27,18 @@ const (
 	updateEvery = 10 * time.Minute
 )
 
-func run(ctx context.Context, cred *syscall.Credential, path, command string) error {
+// maxStamp bounds what is read of a program's own check.
+const maxStamp = 256
+
+// capped keeps the first bytes written to it, one more than maxStamp at most.
+type capped struct{ b []byte }
+
+func (c *capped) Write(p []byte) (int, error) {
+	c.b = append(c.b, p[:min(len(p), maxStamp+1-len(c.b))]...)
+	return len(p), nil
+}
+
+func run(ctx context.Context, cred *syscall.Credential, path, command string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, runLimit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, command)
@@ -35,15 +47,25 @@ func run(ctx context.Context, cred *syscall.Credential, path, command string) er
 	if cred != nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: cred}
 	}
-	// What it prints is not passed on.
+	cmd.Stdout = out // nil: what it prints is not read
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s failed: %w", command, err)
 	}
 	return nil
 }
 
-// SelfCheck runs the new program's own check.
-func SelfCheck(ctx context.Context, path string) error { return run(ctx, nil, path, "selfcheck") }
+// SelfCheck runs the new program's own check, which prints "VERSION OS ARCH".
+func SelfCheck(ctx context.Context, path string) (Stamp, error) {
+	var out capped
+	if err := run(ctx, nil, path, "selfcheck", &out); err != nil {
+		return Stamp{}, err
+	}
+	f := strings.Fields(string(out.b))
+	if len(out.b) > maxStamp || len(f) != 3 {
+		return Stamp{}, errors.New("selfcheck did not say what the program is")
+	}
+	return Stamp{f[0], f[1], f[2]}, nil
+}
 
 // PingAs runs `ping` of the program at path in a child that has given up root for the
 // agent's user and group, with no other groups. Root itself is refused.
@@ -52,28 +74,53 @@ func PingAs(path string, uid, gid uint32) func(context.Context) error {
 		if uid == 0 || gid == 0 {
 			return errors.New("the agent's user must not be root")
 		}
-		return run(ctx, &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}}, path, "ping")
+		return run(ctx, &syscall.Credential{Uid: uid, Gid: gid, Groups: []uint32{}}, path, "ping", nil)
 	}
 }
 
-// PingSockets asks each socket for "ping" and wants an answer from all.
+const pingTries = 3
+
+// pingPause is between two tries; a test shortens it.
+var pingPause = time.Second
+
+// PingSockets asks each socket for "ping" and wants an answer from all. A socket has few
+// places, so one dropped or busy connection is asked again.
 func PingSockets(ctx context.Context, sockets ...string) error {
 	for _, s := range sockets {
-		b := make([]byte, 16)
-		if _, err := rand.Read(b); err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(ctx, hostjob.ReadTimeout)
-		res, err := hostjob.Call(ctx, s, hostjob.Request{ID: hex.EncodeToString(b), Job: hostjob.ReadPing}, nil)
-		cancel()
-		if err != nil {
-			return fmt.Errorf("%s: %w", s, err)
-		}
-		if res.State != hostjob.StateSucceeded {
-			return fmt.Errorf("%s: %s %s", s, res.State, res.Reason)
+		for try := 1; ; try++ {
+			again, err := ping(ctx, s)
+			if err == nil {
+				break
+			}
+			if !again || try == pingTries {
+				return fmt.Errorf("%s: %w", s, err)
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(pingPause):
+			}
 		}
 	}
 	return nil
+}
+
+// ping asks one socket; again says that asking once more may help.
+func ping(ctx context.Context, socket string) (again bool, err error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, hostjob.ReadTimeout)
+	defer cancel()
+	res, err := hostjob.Call(ctx, socket, hostjob.Request{ID: hex.EncodeToString(b), Job: hostjob.ReadPing}, nil)
+	if err != nil {
+		return errors.Is(err, hostjob.ErrNoAnswer), err
+	}
+	if res.State != hostjob.StateSucceeded {
+		return res.Reason == hostjob.ReasonBusy, fmt.Errorf("%s %s", res.State, res.Reason)
+	}
+	return false, nil
 }
 
 // Update is the job helper.update: Install, at most once in 10 minutes.

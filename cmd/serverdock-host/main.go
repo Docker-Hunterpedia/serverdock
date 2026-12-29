@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostroot"
+	"github.com/Docker-Hunterpedia/serverdock/internal/release"
 )
 
 var version = "dev"
@@ -30,7 +32,13 @@ func run(args []string, stdout, stderr io.Writer, sockets ...string) int {
 	case "version":
 		fmt.Fprintln(stdout, version)
 	case "selfcheck":
-		err = hostroot.CheckList()
+		// What the updater compares with the signed manifest before it puts a file in place.
+		if _, err = release.ParseSemVer(version); err == nil {
+			err = hostroot.CheckList()
+		}
+		if err == nil {
+			fmt.Fprintln(stdout, version, runtime.GOOS, runtime.GOARCH)
+		}
 	case "ping":
 		err = hostroot.PingSockets(context.Background(), sockets...)
 	default:

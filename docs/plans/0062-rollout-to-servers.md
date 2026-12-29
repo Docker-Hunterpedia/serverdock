@@ -364,6 +364,17 @@ Security (code of S2 to S7), systems (S7 to S9), footprint (S2, S5, S12), access
 - **S5:** decoders (the panel uses them for its own server too), result file and request hash in the record, `helper.update`'s function and name. **Not done:** the three agent ops and capability, and, with the move: writing the result, answering a repeated id, running `helper.update`. The check's list has its decoder with S7.
 - Differences: reasons `level`, `own_panel`, `too_soon`; the off marker is `/etc/serverdock-agent/host-off`, the floor `/etc/serverdock-agent/host-floor`; the floor is raised to the installed version, not the manifest's floor (code review); the lists hold only jobs and reads that exist.
 
+## To tick off as the rest is built (security review of the second part)
+
+- [ ] One function in `hostroot` runs `Gate.Check` and then `CheckHostJob`; nothing else on root's side calls `CheckHostJob`.
+- [ ] `Repeat` is asked before the run lock and again under it, before `Begin`; `Begin` gets `Hash`.
+- [ ] A "running" answer of `Repeat` goes through `Decide`: a killed helper is not running.
+- [ ] A damaged record is an empty one. For `server.restart` and `updates.install`, D9.5 holds: no resend after 10 minutes.
+- [ ] `ping` on the job socket is answered without the run lock (`helper.update` holds it while it asks).
+- [ ] The installer writes the level before it calls `Updater.Install`; while off, the message says that it is off.
+- [ ] Uninstall removes `host-level`, `host-floor`, `host-updated`, the program and its `.old`.
+- [ ] A `WriteResult` that fails does not keep `End` from being written.
+
 ## Size of serverdock-host, measured early (amd64, -trimpath -s -w, gzip -9; limit 2.5 MB)
 
 | Build (probe programs through `go build -overlay`, Go 1.27.5) | MB gzip |

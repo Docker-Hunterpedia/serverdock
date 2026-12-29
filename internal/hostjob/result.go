@@ -46,20 +46,18 @@ func newest(lines []string) []string {
 	return lines[from:]
 }
 
-// cleanOutput cleans and cuts lines that another side sent.
-func cleanOutput(lines []string) []string {
-	var out []string
-	for _, l := range lines {
-		if s := Clean(l, MaxLine); s != "" {
-			out = append(out, s)
-		}
-	}
-	return newest(out)
-}
-
 // WriteResult writes what a job found and said.
 func (w Writer) WriteResult(id string, data json.RawMessage, output []string) error {
-	if !ValidID(id) || len(data) > maxResultPart {
+	// Measured as it is written: encoding turns "<" and the like into six bytes each.
+	var encoded []byte
+	if data != nil {
+		b, err := json.Marshal(data)
+		if err != nil {
+			return err
+		}
+		encoded = b
+	}
+	if !ValidID(id) || len(encoded) > maxResultPart {
 		return errors.New("not a result that can be kept")
 	}
 	return w.write(resultFile(id), JobResult{Format: recordFormat, Data: data, Output: newest(output)})
@@ -80,8 +78,13 @@ func ReadResult(fsys checks.FS, dir, id string, uid, gid uint32) (JobResult, err
 	return r, nil
 }
 
-// pruneResults removes the results of jobs that left the record.
+// pruneResults removes the results of jobs that left the record, and what a killed helper
+// left half written: it runs under the run lock, so nothing is being written.
 func (w Writer) pruneResults(r *Record) {
+	half, _ := filepath.Glob(filepath.Join(w.Dir, ".r-*.tmp"))
+	for _, f := range half {
+		_ = os.Remove(f)
+	}
 	files, _ := filepath.Glob(filepath.Join(w.Dir, "r-*.json"))
 	for _, f := range files {
 		id := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "r-"), ".json")

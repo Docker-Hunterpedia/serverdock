@@ -53,7 +53,7 @@ func readCapped(path string, limit int) ([]byte, error) {
 // verifyManifestMain implements
 //
 //	serverdock verify-manifest --manifest F --sig F --version V --os linux --arch A
-//	    [--file NAME --sha256 H] [--allow-below-floor]
+//	    [--file NAME --sha256 H] [--allow-below-floor] [--agent | --host]
 //
 // It checks the signature with this binary's embedded keys, parses the manifest strictly,
 // and checks that its version is V, that V is not below this binary's floor, that it has
@@ -71,11 +71,13 @@ func verifyManifestMain(args []string, stdout, stderr io.Writer, keys func() (*r
 	file := fs.String("file", "", "optional: an artifact name from the manifest to check against --sha256")
 	sum := fs.String("sha256", "", "with --file: the SHA-256 (lower-case hex) the file must have")
 	allowBelow := fs.Bool("allow-below-floor", false, "accept a release below this binary's security floor (recorded by the caller)")
+	agentM := fs.Bool("agent", false, "the manifest of the agent's programs")
+	hostM := fs.Bool("host", false, "the manifest of serverdock-host")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if fs.NArg() != 0 || *manifest == "" || *sig == "" || *want == "" || *goos == "" || *arch == "" || (*file == "") != (*sum == "") {
-		fmt.Fprintln(stderr, "usage: serverdock verify-manifest --manifest FILE --sig FILE --version X.Y.Z --os linux --arch amd64|arm64 [--file NAME --sha256 HEX] [--allow-below-floor]")
+	if fs.NArg() != 0 || *manifest == "" || *sig == "" || *want == "" || *goos == "" || *arch == "" || (*file == "") != (*sum == "") || (*agentM && *hostM) {
+		fmt.Fprintln(stderr, "usage: serverdock verify-manifest --manifest FILE --sig FILE --version X.Y.Z --os linux --arch amd64|arm64 [--file NAME --sha256 HEX] [--allow-below-floor] [--agent | --host]")
 		return 2
 	}
 	fail := func(err error) int {
@@ -94,7 +96,14 @@ func verifyManifestMain(args []string, stdout, stderr io.Writer, keys func() (*r
 	if err != nil {
 		return fail(err)
 	}
-	m, id, err := release.Check(mb, sb, ks)
+	check := release.Check
+	switch {
+	case *agentM:
+		check = release.CheckAgent
+	case *hostM:
+		check = release.CheckHost
+	}
+	m, id, err := check(mb, sb, ks)
 	if err != nil {
 		return fail(err)
 	}

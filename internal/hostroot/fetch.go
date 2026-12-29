@@ -44,8 +44,9 @@ type Updater struct {
 	// serverdock-host gives its version, the installer its build floor. The floor file
 	// counts too; the higher of the two holds.
 	MinVersion string
-	// SelfCheck runs the new file's own check before it replaces anything.
-	SelfCheck func(ctx context.Context, path string) error
+	// SelfCheck runs the new file's own check before it replaces anything, and says what the
+	// file is.
+	SelfCheck func(ctx context.Context, path string) (Stamp, error)
 	// Ping asks both sockets of the installed program, as the agent's user.
 	Ping func(ctx context.Context) error
 	// Hook is called after "fetched" and "renamed"; an error ends the run there (a test's cut).
@@ -166,6 +167,9 @@ func (u *Updater) removeLeftovers(dir string) {
 	}
 }
 
+// Stamp is what a build of the helper says it is.
+type Stamp struct{ Version, OS, Arch string }
+
 // Install fetches the newest helper, checks it and puts it in place. When it does not
 // answer afterwards, the last program that did comes back. The file ".old" is there only
 // while a program has not answered yet.
@@ -196,6 +200,20 @@ func (u *Updater) Install(ctx context.Context) error {
 	}
 	defer unlock()
 	u.removeLeftovers(dir)
+
+	// ".old" is left by a cut run. When the program in place answers, it is the good one and
+	// ".old" must not come back later; else ".old" is kept.
+	old := target + ".old"
+	answered := false
+	if _, err := os.Lstat(old); err == nil && u.Ping(ctx) == nil {
+		if err := os.Remove(old); err != nil {
+			return err
+		}
+		if err := syncDir(dir); err != nil {
+			return err
+		}
+		answered = true
+	}
 
 	floor := u.floor()
 	// A floor that is there and cannot be read stops the run: nothing older may slip in.
@@ -244,19 +262,25 @@ func (u *Updater) Install(ctx context.Context) error {
 	if err := os.Chmod(fresh, 0o755); err != nil {
 		return err
 	}
-	if err := u.SelfCheck(ctx, fresh); err != nil {
+	stamp, err := u.SelfCheck(ctx, fresh)
+	if err != nil {
 		return fmt.Errorf("the new program failed its own check: %w", err)
+	}
+	// The floor rests on the manifest's version, the next run's lowest on the program's own.
+	if want := (Stamp{m.Version, u.GOOS, u.GOARCH}); stamp != want {
+		return fmt.Errorf("the new program says it is %q, but %q was signed", stamp, want)
 	}
 	if err := u.hook("fetched"); err != nil {
 		return err
 	}
 
-	old := target + ".old"
-	// ".old" left by a cut run is the last program that answered: it is kept, and the one
-	// in place, which never answered, is not linked over it.
+	// The program in place is linked as ".old" when it has answered before: a floor file or
+	// an answer in this run says so. A ".old" that is still there is the last that did.
 	had := true
 	if _, err := os.Lstat(old); errors.Is(err, fs.ErrNotExist) {
-		if err := os.Link(target, old); errors.Is(err, fs.ErrNotExist) {
+		if floor == "" && !answered {
+			had = false
+		} else if err := os.Link(target, old); errors.Is(err, fs.ErrNotExist) {
 			had = false
 		} else if err != nil {
 			return err
@@ -287,20 +311,25 @@ func (u *Updater) Install(ctx context.Context) error {
 			return fmt.Errorf("the new program does not answer (%v), and the old one could not be put back: %w", err, back)
 		}
 		_ = syncDir(dir)
+		if !had {
+			return fmt.Errorf("the new program did not answer, so it was removed: %w", err)
+		}
 		return fmt.Errorf("the new program did not answer, so the old one is back: %w", err)
 	}
 	if synced != nil {
 		return fmt.Errorf("the new program answers, but its folder could not be written to disk: %w", synced)
 	}
+	// Before ".old" goes: without the floor an older release would be taken again.
+	if err := u.raiseFloor(floor, m.Version); err != nil {
+		return fmt.Errorf("the new program is in place and answers, but its version could not be recorded: %w", err)
+	}
 	if had {
 		if err := os.Remove(old); err != nil {
 			return err
 		}
-		if err := syncDir(dir); err != nil {
-			return err
-		}
+		return syncDir(dir)
 	}
-	return u.raiseFloor(floor, m.Version)
+	return nil
 }
 
 // raiseFloor records the installed version, when it is higher than what is recorded. An

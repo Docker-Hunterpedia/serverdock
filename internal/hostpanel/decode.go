@@ -13,7 +13,7 @@ func decodeAnswer(b []byte, into any) (err error) {
 	case *ServicesData:
 		*p, err = DecodeServices(b)
 	case *JournalData:
-		*p, err = DecodeJournal(b, WideOutput)
+		*p, err = DecodeJournal(b, WideOutput, MaxOwnAnswer)
 	case *Settings:
 		*p, err = DecodeSettings(b)
 	default:

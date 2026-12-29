@@ -24,6 +24,8 @@ type published struct {
 	key   releasetest.Key
 	u     *Updater
 	pings int
+	// version is the last published one.
+	version string
 }
 
 func newPublished(t *testing.T) *published {
@@ -49,8 +51,11 @@ func newPublished(t *testing.T) *published {
 		t.Fatal(err)
 	}
 	p.u = &Updater{Gate: g, GOOS: "linux", GOARCH: "amd64", MinVersion: "0.4.0",
-		SelfCheck: func(context.Context, string) error { return nil },
-		Ping:      func(context.Context) error { p.pings++; return nil }}
+		Ping: func(context.Context) error { p.pings++; return nil }}
+	// The new program says what the manifest says, unless a test makes it lie.
+	p.u.SelfCheck = func(context.Context, string) (Stamp, error) {
+		return Stamp{p.version, "linux", "amd64"}, nil
+	}
 	return p
 }
 
@@ -63,6 +68,7 @@ func (p *published) trust(k releasetest.Key) {
 }
 
 func (p *published) publish(version, floor, program string, k releasetest.Key) {
+	p.version = version
 	m := &release.Manifest{Version: version, Floor: floor}
 	for _, arch := range []string{"amd64", "arm64"} {
 		m.Files = append(m.Files, release.File{Name: release.HostBinaryName("linux", arch), OS: "linux", Arch: arch,
@@ -289,7 +295,7 @@ func TestInstallRefuses(t *testing.T) {
 		},
 		"its own check fails": func(p *published) {
 			p.publish("0.7.0", "0.5.0", "bad", p.key)
-			p.u.SelfCheck = func(context.Context, string) error { return errors.New("no") }
+			p.u.SelfCheck = func(context.Context, string) (Stamp, error) { return Stamp{}, errors.New("no") }
 		},
 		"no keys": func(p *published) {
 			p.publish("0.7.0", "0.5.0", "bad", p.key)

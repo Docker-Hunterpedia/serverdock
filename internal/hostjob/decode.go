@@ -1,6 +1,7 @@
 package hostjob
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"regexp"
@@ -20,8 +21,75 @@ var errAnswer = errors.New("the server's answer is not one that is understood")
 const (
 	maxZones   = 1000
 	maxOrigins = 50
+	maxMasked  = 100
 	maxSwaps   = 32
 )
+
+// The largest answers, checked before anything is unpacked.
+const (
+	// MaxAnswerData is the data of one read of a connected server, MaxOwnAnswer what the
+	// panel takes from its own server.
+	MaxAnswerData = 1400 << 10
+	MaxOwnAnswer  = maxAnswer
+	// maxListAnswer bounds services and settings: MaxServices units with names and
+	// descriptions at their longest take about 650 KiB.
+	maxListAnswer = 768 << 10
+)
+
+// each reads a list one entry at a time, so that a long one costs no more than what is
+// kept of it. f says whether to go on.
+func each[T any](raw json.RawMessage, f func(T) bool) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := d.Token(); err != nil || t != json.Delim('[') {
+		return errAnswer
+	}
+	var v, zero T
+	for d.More() {
+		v = zero
+		if d.Decode(&v) != nil {
+			return errAnswer
+		}
+		if !f(v) {
+			break
+		}
+	}
+	return nil
+}
+
+// first reads at most max entries of a list.
+func first[T any](raw json.RawMessage, max int, f func(T)) error {
+	n := 0
+	return each(raw, func(v T) bool {
+		if n++; n > max {
+			return false
+		}
+		f(v)
+		return true
+	})
+}
+
+// tail holds the newest entries of a list; dropFirst gives up the oldest.
+type tail[T any] struct {
+	all   []T
+	start int
+}
+
+func (t *tail[T]) add(v T)    { t.all = append(t.all, v) }
+func (t *tail[T]) items() []T { return t.all[t.start:] }
+func (t *tail[T]) len() int   { return len(t.all) - t.start }
+
+func (t *tail[T]) dropFirst() {
+	var zero T
+	t.all[t.start] = zero
+	if t.start++; t.start >= MaxLogRead {
+		n := copy(t.all, t.items())
+		clear(t.all[n:])
+		t.all, t.start = t.all[:n], 0
+	}
+}
 
 var (
 	wordShape = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9-]{0,40}$`) })
@@ -36,35 +104,53 @@ func word(s string) string {
 }
 
 // DecodeServices reads the answer of "services". A unit whose name is not one a request may
-// hold is left out. A code is asked for when the panel's own rule or the server says so.
+// hold is left out, and one that is listed twice is listed once. A code is asked for when
+// the panel's own rule or the server says so.
 func DecodeServices(b []byte) (ServicesData, error) {
-	var in ServicesData
-	if json.Unmarshal(b, &in) != nil {
+	var in struct {
+		Services json.RawMessage `json:"services"`
+		More     bool            `json:"more"`
+	}
+	if len(b) > maxListAnswer || json.Unmarshal(b, &in) != nil {
 		return ServicesData{}, errAnswer
 	}
 	out := ServicesData{Services: []ServiceInfo{}, More: in.More}
-	for _, s := range in.Services {
-		if !ValidUnit(s.Name) {
-			continue
+	seen, n := map[string]bool{}, 0
+	err := each(in.Services, func(s ServiceInfo) bool {
+		// A list of names that cannot be used is left after twice the largest list.
+		if n++; n > 2*MaxServices {
+			out.More = true
+			return false
+		}
+		if !ValidUnit(s.Name) || seen[s.Name] {
+			return true
 		}
 		if len(out.Services) == MaxServices {
 			out.More = true
-			break
+			return false
 		}
+		seen[s.Name] = true
 		s.Description = Clean(s.Description, maxName)
 		s.Active, s.Sub, s.FileState = word(s.Active), word(s.Sub), word(s.FileState)
 		s.Important = s.Important || Important(s.Name)
 		s.CutsOff = s.CutsOff || CutsOff(s.Name)
 		out.Services = append(out.Services, s)
+		return true
+	})
+	if err != nil {
+		return ServicesData{}, err
 	}
 	return out, nil
 }
 
-// DecodeJournal reads the answer of "journal", with at most budget bytes of text: the newest
-// lines are kept, and truncated says so.
-func DecodeJournal(b []byte, budget int) (JournalData, error) {
-	var in JournalData
-	if json.Unmarshal(b, &in) != nil {
+// DecodeJournal reads the answer of "journal", of at most limit bytes, with at most budget
+// bytes of text: the newest lines are kept, and truncated says so.
+func DecodeJournal(b []byte, budget, limit int) (JournalData, error) {
+	var in struct {
+		JournalData
+		Lines json.RawMessage `json:"lines"`
+	}
+	if len(b) > limit || json.Unmarshal(b, &in) != nil {
 		return JournalData{}, errAnswer
 	}
 	out := JournalData{Lines: []LogLine{}, Truncated: in.Truncated, Persistent: in.Persistent}
@@ -74,29 +160,55 @@ func DecodeJournal(b []byte, budget int) (JournalData, error) {
 	if in.Since < 1<<40 {
 		out.Since = in.Since
 	}
+	var kept tail[LogLine]
 	size := 0
-	for _, l := range slices.Backward(in.Lines) {
+	err := each(in.Lines, func(l LogLine) bool {
 		l.Source, l.Text = Clean(l.Source, maxName), Clean(l.Text, MaxJournalText)
-		if size += len(l.Source) + len(l.Text); len(out.Lines) == MaxLogRead || size > budget {
-			out.Truncated = true
-			break
-		}
-		if _, err := time.Parse(time.RFC3339Nano, l.Time); err != nil {
-			l.Time = ""
+		// Written again, as root's helper writes it: Go reads any number of digits.
+		// An empty one is not parsed: each error would be a value of its own.
+		if l.Time != "" {
+			if at, err := time.Parse(time.RFC3339Nano, l.Time); err != nil {
+				l.Time = ""
+			} else {
+				l.Time = at.UTC().Format(time.RFC3339Nano)
+			}
 		}
 		if l.Priority < -1 || l.Priority > 7 {
 			l.Priority = -1
 		}
-		out.Lines = append(out.Lines, l)
+		kept.add(l)
+		for size += len(l.Source) + len(l.Text); kept.len() > MaxLogRead || size > budget; kept.dropFirst() {
+			size -= len(kept.items()[0].Source) + len(kept.items()[0].Text)
+			out.Truncated = true
+		}
+		return true
+	})
+	if err != nil {
+		return JournalData{}, err
 	}
-	slices.Reverse(out.Lines)
+	out.Lines = append(out.Lines, kept.items()...)
 	return out, nil
 }
 
-// DecodeSettings reads the answer of "settings". The fields the panel fills stay empty.
+// DecodeSettings reads the answer of "settings". The fields the panel fills stay empty, and
+// are not unpacked.
 func DecodeSettings(b []byte) (Settings, error) {
-	var in Settings
-	if json.Unmarshal(b, &in) != nil {
+	var in struct {
+		TimeZone     string          `json:"time_zone"`
+		TimeZones    json.RawMessage `json:"time_zones"`
+		JournalBytes uint64          `json:"journal_bytes"`
+		CacheBytes   uint64          `json:"package_cache_bytes"`
+		AutoUpdates  struct {
+			AutoState
+			Origins json.RawMessage `json:"origins"`
+			Masked  json.RawMessage `json:"masked_timers"`
+		} `json:"auto_updates"`
+		Swap struct {
+			SwapState
+			Other json.RawMessage `json:"other"`
+		} `json:"swap"`
+	}
+	if len(b) > maxListAnswer || json.Unmarshal(b, &in) != nil {
 		return Settings{}, errAnswer
 	}
 	a, s := in.AutoUpdates, in.Swap
@@ -104,18 +216,30 @@ func DecodeSettings(b []byte) (Settings, error) {
 	if ValidZone(in.TimeZone) {
 		out.TimeZone = in.TimeZone
 	}
-	for _, z := range in.TimeZones {
-		if ValidZone(z) && len(out.TimeZones) < maxZones {
-			out.TimeZones = append(out.TimeZones, z)
-		}
-	}
 	out.AutoUpdates = AutoState{Installed: a.Installed, On: a.On, SecurityOnly: a.SecurityOnly, ByHand: a.ByHand, Ours: a.Ours,
 		Reboot: a.Reboot, DockerDistro: a.DockerDistro, Origins: []string{}, Masked: []string{}}
-	for _, o := range a.Origins[:min(len(a.Origins), maxOrigins)] {
-		out.AutoUpdates.Origins = append(out.AutoUpdates.Origins, Clean(o, maxName))
+	out.Swap = SwapState{Active: s.Active, SizeBytes: s.SizeBytes, Leftover: s.Leftover, Supported: s.Supported,
+		Memory: s.Memory, Free: s.Free, Other: []SwapInfo{}}
+	masked := map[string]bool{}
+	err := errors.Join(
+		first(in.TimeZones, maxZones, func(z string) {
+			if ValidZone(z) {
+				out.TimeZones = append(out.TimeZones, z)
+			}
+		}),
+		first(a.Origins, maxOrigins, func(o string) {
+			out.AutoUpdates.Origins = append(out.AutoUpdates.Origins, Clean(o, maxName))
+		}),
+		first(a.Masked, maxMasked, func(t string) { masked[t] = true }),
+		first(s.Other, maxSwaps, func(o SwapInfo) {
+			out.Swap.Other = append(out.Swap.Other, SwapInfo{Path: Clean(o.Path, maxName), SizeBytes: o.SizeBytes})
+		}),
+	)
+	if err != nil {
+		return Settings{}, errAnswer
 	}
 	for _, t := range []string{"apt-daily.timer", "apt-daily-upgrade.timer"} {
-		if slices.Contains(a.Masked, t) {
+		if masked[t] {
 			out.AutoUpdates.Masked = append(out.AutoUpdates.Masked, t)
 		}
 	}
@@ -124,11 +248,6 @@ func DecodeSettings(b []byte) (Settings, error) {
 	}
 	if ValidHour(a.Hour) {
 		out.AutoUpdates.Hour = a.Hour
-	}
-	out.Swap = SwapState{Active: s.Active, SizeBytes: s.SizeBytes, Leftover: s.Leftover, Supported: s.Supported,
-		Memory: s.Memory, Free: s.Free, Other: []SwapInfo{}}
-	for _, o := range s.Other[:min(len(s.Other), maxSwaps)] {
-		out.Swap.Other = append(out.Swap.Other, SwapInfo{Path: Clean(o.Path, maxName), SizeBytes: o.SizeBytes})
 	}
 	return out, nil
 }
@@ -159,28 +278,52 @@ func (a RecordAnswer) State(id string) string {
 	return state
 }
 
-// DecodeRecordAnswer reads the answer about id. Data is left for the decoder of the job's
-// kind.
-func DecodeRecordAnswer(b []byte, id string) (RecordAnswer, error) {
-	var a RecordAnswer
-	if len(b) > maxRecordAnswer || json.Unmarshal(b, &a) != nil {
+// DecodeRecordAnswer reads the answer about id, which was asked for job: an answer that
+// names another job is refused, so that the server does not pick how Data is read. Data is
+// left for the decoder of that kind.
+func DecodeRecordAnswer(b []byte, id, job string) (RecordAnswer, error) {
+	// The two lists are not unpacked with the rest: what was found is not taken at all.
+	var in struct {
+		RecordAnswer
+		Entry *struct {
+			Entry
+			Found json.RawMessage `json:"found"`
+		} `json:"entry"`
+		Output json.RawMessage `json:"output"`
+	}
+	if len(b) > maxRecordAnswer || json.Unmarshal(b, &in) != nil {
 		return RecordAnswer{}, errAnswer
 	}
+	a := in.RecordAnswer
+	a.Entry, a.Output = nil, nil
 	if !bootShape().MatchString(a.BootID) {
 		a.BootID = ""
 	}
-	a.Output = cleanOutput(a.Output)
-	if a.Entry == nil {
-		a.Data, a.Output = nil, nil
+	if in.Entry == nil {
+		a.Data = nil
 		return a, nil
 	}
-	e := *a.Entry
+	var lines tail[string]
+	err := each(in.Output, func(l string) bool {
+		if l = Clean(l, MaxLine); l != "" {
+			lines.add(l)
+			if lines.len() > MaxLogRead {
+				lines.dropFirst()
+			}
+		}
+		return true
+	})
+	if err != nil {
+		return RecordAnswer{}, err
+	}
+	a.Output = newest(lines.items())
+	e := in.Entry.Entry
 	switch e.State {
 	case StateRunning, StateSucceeded, StateFailed, StateInterrupted, StateUnknown:
 	default:
 		return RecordAnswer{}, errAnswer
 	}
-	if e.ID != id || !knownJob(e.Job) {
+	if e.ID != id || e.Job != job || !knownJob(e.Job) {
 		return RecordAnswer{}, errAnswer
 	}
 	if !slices.Contains(reasons, e.Reason) {

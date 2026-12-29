@@ -61,11 +61,11 @@ func TestProgramRuns(t *testing.T) {
 		}
 	}
 	script := dir + "/p"
-	text := "#!/bin/sh\ncase \"$1\" in selfcheck) exit 0;; ping) [ \"$(id -u):$(id -G)\" = 65534:65534 ] ;; *) exit 1;; esac\n"
+	text := "#!/bin/sh\ncase \"$1\" in selfcheck) echo 0.7.0 linux amd64;; ping) [ \"$(id -u):$(id -G)\" = 65534:65534 ] ;; *) exit 1;; esac\n"
 	if err := os.WriteFile(script, []byte(text), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := SelfCheck(context.Background(), script); err != nil {
+	if _, err := SelfCheck(context.Background(), script); err != nil {
 		t.Error(err)
 	}
 	if err := PingAs(script, 65534, 65534)(context.Background()); err != nil {

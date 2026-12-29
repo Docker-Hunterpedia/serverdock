@@ -43,12 +43,12 @@ func run(args []string, stdout, stderr io.Writer, keys func() (*release.KeySet, 
 		fmt.Fprintln(stderr, "mkmanifest: the committed release keys (internal/release/keys) are placeholders; the maintainer commits both public keys before a release can be made (docs/decisions/0017-release-signing.md)")
 		return 1
 	}
-	gen, name := release.Generate, "serverdock-release.txt"
+	gen, name, check := release.Generate, "serverdock-release.txt", ""
 	if *agent {
-		gen, name = release.GenerateAgent, release.AgentManifestName
+		gen, name, check = release.GenerateAgent, release.AgentManifestName, " --agent"
 	}
 	if *host {
-		gen, name = release.GenerateHost, release.HostManifestName
+		gen, name, check = release.GenerateHost, release.HostManifestName, " --host"
 	}
 	b, err := gen(*version, *floor, *dir)
 	if err != nil {
@@ -63,6 +63,6 @@ func run(args []string, stdout, stderr io.Writer, keys func() (*release.KeySet, 
 		fmt.Fprintln(stderr, "mkmanifest:", err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "wrote %s (%d bytes); sign it with the hardware key and check it with: serverdock verify-manifest\n", path, len(b))
+	fmt.Fprintf(stdout, "wrote %s (%d bytes); sign it with the hardware key and check it with: serverdock verify-manifest%s\n", path, len(b), check)
 	return 0
 }

@@ -49,7 +49,7 @@ func TestDecodeServicesBelievesNothing(t *testing.T) {
 func TestDecodeJournal(t *testing.T) {
 	in := JournalData{Cursor: "s=abc", Lines: []LogLine{{Time: "yesterday" + hostile, Source: hostile, Priority: 99, Text: hostile}}}
 	b, _ := json.Marshal(in)
-	got, err := DecodeJournal(b, WideOutput)
+	got, err := DecodeJournal(b, WideOutput, MaxAnswerData)
 	l := got.Lines[0]
 	if err != nil || got.Cursor != "s=abc" || l.Time != "" || l.Priority != -1 || !visible(l.Text) || !visible(l.Source) {
 		t.Errorf("%+v %v", got, err)
@@ -59,7 +59,7 @@ func TestDecodeJournal(t *testing.T) {
 		in.Lines = append(in.Lines, LogLine{Text: strings.Repeat("y", 1000)})
 	}
 	b, _ = json.Marshal(in)
-	got, err = DecodeJournal(b, MaxOutput)
+	got, err = DecodeJournal(b, MaxOutput, MaxOwnAnswer)
 	size := 0
 	for _, l := range got.Lines {
 		size += len(l.Text)
@@ -93,7 +93,7 @@ func TestDecodeRecordAnswer(t *testing.T) {
 	good := RecordAnswer{Entry: &Entry{ID: id, Job: JobUnitStop, BootID: "11111111-1111-1111-1111-111111111111", State: StateFailed,
 		Reason: ReasonCommand, Detail: hostile}, Output: []string{hostile}, BootID: "x" + hostile}
 	b, _ := json.Marshal(good)
-	got, err := DecodeRecordAnswer(b, id)
+	got, err := DecodeRecordAnswer(b, id, JobUnitStop)
 	if err != nil || got.Entry.Detail != "" || got.BootID != "" || !visible(got.Output[0]) || got.Entry.Reason != ReasonCommand {
 		t.Errorf("%+v %v", got, err)
 	}
@@ -105,7 +105,7 @@ func TestDecodeRecordAnswer(t *testing.T) {
 		e := *good.Entry
 		spoil(&e)
 		b, _ := json.Marshal(RecordAnswer{Entry: &e})
-		if _, err := DecodeRecordAnswer(b, id); err == nil {
+		if _, err := DecodeRecordAnswer(b, id, JobUnitStop); err == nil {
 			t.Errorf("%s was taken", name)
 		}
 	}
@@ -124,9 +124,9 @@ func FuzzDecoders(f *testing.F) {
 				}
 			}
 		}
-		if j, err := DecodeJournal(b, MaxOutput); err == nil {
+		if j, err := DecodeJournal(b, MaxOutput, MaxAnswerData); err == nil {
 			for _, l := range j.Lines {
-				if !visible(l.Text) || !visible(l.Source) || len(l.Text) > MaxJournalText {
+				if !visible(l.Text) || !visible(l.Source) || len(l.Text) > MaxJournalText || len(l.Time) > 40 {
 					t.Fatalf("%+v", l)
 				}
 			}
@@ -138,7 +138,7 @@ func FuzzDecoders(f *testing.F) {
 				}
 			}
 		}
-		if r, err := DecodeRecordAnswer(b, "0123456789abcdef0123456789abcdef"); err == nil {
+		if r, err := DecodeRecordAnswer(b, "0123456789abcdef0123456789abcdef", JobSwapMake); err == nil {
 			for _, l := range r.Output {
 				if !visible(l) {
 					t.Fatal(l)
