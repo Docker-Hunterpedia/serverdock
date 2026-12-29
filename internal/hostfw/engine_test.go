@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostchange"
 )
 
 func TestApplyKeep(t *testing.T) {
@@ -139,7 +141,7 @@ var errKill = errors.New("killed")
 
 // A kill after any step of apply leaves nothing applied or the timer armed.
 func TestKillAtEachStepOfApply(t *testing.T) {
-	for _, step := range []string{"pending", "armed", "loaded"} {
+	for _, step := range []string{"armed", "pending", "loaded"} {
 		t.Run(step, func(t *testing.T) {
 			f := newFake(t)
 			f.h.Hook = func(s string) error {
@@ -162,6 +164,16 @@ func TestKillAtEachStepOfApply(t *testing.T) {
 				if f.loaded != "" {
 					t.Fatal("the old rules did not come back")
 				}
+			}
+			// Nothing is left that blocks the next change (systems review 4).
+			if !f.armed && f.waiting() {
+				t.Fatal("waits without a timer")
+			}
+			if f.waiting() {
+				t.Fatal("still waits after the timer")
+			}
+			if got := f.apply(idB, rule(t, true, SSHEverybody, nil, nil)); got != "" {
+				t.Fatal(got)
 			}
 		})
 	}
@@ -352,7 +364,7 @@ func TestLockIsRootsAlone(t *testing.T) {
 	if err := os.WriteFile(p, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	release, err := lockFile(context.Background(), p, 0)
+	release, err := hostchange.Lock(context.Background(), p, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -361,7 +373,7 @@ func TestLockIsRootsAlone(t *testing.T) {
 	if err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatal(st.Mode(), err)
 	}
-	if _, err := lockFile(context.Background(), p, 0); err == nil {
+	if _, err := hostchange.Lock(context.Background(), p, 0); err == nil {
 		t.Fatal("two holders")
 	}
 }

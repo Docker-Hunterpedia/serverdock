@@ -28,6 +28,7 @@ type fake struct {
 	out    map[string]string // answers by the command's text
 	fail   map[string]bool
 	ufw    bool
+	wg     bool
 	// forward is the FORWARD policy by program; stubborn: setting it changes nothing.
 	forward  map[string]string
 	stubborn bool
@@ -43,7 +44,9 @@ func newFake(t *testing.T) *fake {
 	f := &fake{t: t, root: t.TempDir(), mono: 1000, boot: "boot-1", out: map[string]string{}, fail: map[string]bool{}, nextSock: 100,
 		forward: map[string]string{"iptables": "ACCEPT", "ip6tables": "ACCEPT"}}
 	sys := &Sys{Root: f.root, RootUID: os.Getuid(), GID: os.Getgid(), Run: f.run,
-		Has: func(n string) bool { return n == "nft" || n == "ufw" && f.ufw }}
+		Has: func(n string) bool {
+			return n == "nft" || n == "ufw" && f.ufw || n == "wg" && f.out["wg show all listen-port"] != "" || n == "wg" && f.wg
+		}}
 	f.h = &Host{Sys: sys, Header: testHeader, BootID: func() string { return f.boot }, Mono: func() int64 { f.mono += 10; return f.mono }}
 	f.write("/proc/net/tcp", "  sl  local_address rem_address   st\n")
 	f.write("/usr/sbin/sshd", "x")

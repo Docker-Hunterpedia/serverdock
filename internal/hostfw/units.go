@@ -1,6 +1,8 @@
 package hostfw
 
 import (
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostchange"
+
 	"context"
 	"errors"
 	"fmt"
@@ -109,7 +111,7 @@ func (h *Host) WriteUnits(ctx context.Context) error {
 	if !changed {
 		return nil
 	}
-	if err := syncDir(h.Sys.P(UnitDir)); err != nil {
+	if err := hostchange.SyncDir(h.Sys.P(UnitDir)); err != nil {
 		return err
 	}
 	return h.systemctl(ctx, "daemon-reload")

@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostchange"
 )
 
 // The files (D4): root:serverdock, 0750 and 0640, written without links, to a temporary file
@@ -133,48 +134,12 @@ func (h *Host) prepare(dir string) error {
 	return nil
 }
 
-func syncDir(path string) error {
-	d, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	return d.Sync()
-}
-
 // write replaces the file name of dir atomically.
 func (h *Host) write(dir, name string, b []byte) error {
 	if err := h.prepare(dir); err != nil {
 		return err
 	}
-	to := filepath.Join(h.Sys.P(dir), name)
-	tmp := filepath.Join(h.Sys.P(dir), fmt.Sprintf(".%s.%d.tmp", name, os.Getpid()))
-	_ = os.Remove(tmp)
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp) }()
-	err = f.Chown(h.Sys.RootUID, h.Sys.GID)
-	if err == nil {
-		err = f.Chmod(0o640)
-	}
-	if err == nil {
-		_, err = f.Write(b)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, to); err != nil {
-		return err
-	}
-	return syncDir(h.Sys.P(dir))
+	return hostchange.WriteFile(filepath.Join(h.Sys.P(dir), name), b, h.Sys.RootUID, h.Sys.GID, 0o640)
 }
 
 func (h *Host) writeJSON(dir, name string, v any) error {
@@ -189,7 +154,7 @@ func (h *Host) rename(from, to string) error {
 	if err := os.Rename(h.Sys.P(from), h.Sys.P(to)); err != nil {
 		return err
 	}
-	return syncDir(h.Sys.P(filepath.Dir(to)))
+	return hostchange.SyncDir(h.Sys.P(filepath.Dir(to)))
 }
 
 // commit puts rules and their settings in place. A kill between the two is put right by

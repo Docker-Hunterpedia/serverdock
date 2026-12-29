@@ -1,15 +1,17 @@
 package hostfw
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostchange"
 )
 
 // Host is the server's firewall as root changes it.
@@ -125,28 +127,78 @@ func (h *Host) trustedDefaultRoute(ctx context.Context) (string, error) {
 }
 
 func (h *Host) stopTimer(ctx context.Context) {
-	// A unit that is not there is not an error worth saying.
-	_, _ = h.Sys.Run(ctx, "systemctl", "stop", UndoTimer)
+	hostchange.StopTimer(ctx, h.Sys.Run, UndoUnit)
 }
 
 func (h *Host) armTimer(ctx context.Context) error {
-	for _, args := range [][]string{{"stop", UndoTimer, UndoUnit + ".service"}, {"reset-failed", UndoTimer, UndoUnit + ".service"}} {
-		_, _ = h.Sys.Run(ctx, append([]string{"systemctl"}, args...)...)
-	}
-	// Without AccuracySec systemd may make 60 s into 84 s (research 10).
-	out, err := h.Sys.Run(ctx, "systemd-run", "--collect", "--quiet", "--unit="+UndoUnit,
-		"--on-active="+strconv.Itoa(WaitSeconds)+"s", "--timer-property=AccuracySec=100ms",
-		"systemctl", "start", Unit)
+	out, err := hostchange.ArmTimer(ctx, h.Sys.Run, UndoUnit, WaitSeconds, "systemctl", "start", Unit)
 	if err != nil {
 		h.say("the timer could not be armed: %s", cleanName(string(out)))
 	}
 	return err
 }
 
+// shows says whether the kernel has our table exactly when on. A reading that fails shows
+// nothing.
+func (h *Host) shows(ctx context.Context, on bool) bool {
+	if !h.Sys.has("nft") {
+		return !on
+	}
+	loaded, err := h.loaded(ctx)
+	return err == nil && loaded == on
+}
+
+// settle takes a waiting change back: the confirmed rules are loaded and, only once the
+// kernel shows them, the timer is stopped and the change forgotten. Otherwise both stay.
+// The caller holds the lock. Settings that cannot be read count as off.
+func (h *Host) settle(ctx context.Context) bool {
+	ctx = context.WithoutCancel(ctx)
+	cur, err := h.settings()
+	if err != nil {
+		cur = DefaultSettings()
+	}
+	// Off and no table of ours: that is the old state already.
+	if cur.On || !h.shows(ctx, false) {
+		if h.load(ctx, Dir+"/"+ActiveFile) != nil || !h.shows(ctx, cur.On) {
+			return false
+		}
+	}
+	h.stopTimer(ctx)
+	return h.removePending() == nil
+}
+
+// overdueAfter is how long after its time a change still is the timer's to take back.
+const overdueAfter = 5 * time.Second
+
+// overdue takes back a change whose time has passed, or one that cannot be read: a helper
+// that was killed or a timer that was lost blocks nothing. The caller holds the lock.
+func (h *Host) overdue(ctx context.Context) {
+	change, _, waiting, err := h.pending()
+	if err == nil && (!waiting || h.Mono() <= change.Deadline+int64(overdueAfter)) {
+		return
+	}
+	h.say("a change waited past its time and is taken back")
+	h.settle(ctx)
+}
+
+// Overdue is overdue for who does not hold the lock.
+func (h *Host) Overdue(ctx context.Context) {
+	if _, _, waiting, err := h.pending(); err == nil && !waiting {
+		return
+	}
+	unlock, err := h.lock(ctx)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	h.recover()
+	h.overdue(ctx)
+}
+
 func (h *Host) removePending() error {
 	err := os.RemoveAll(h.Sys.P(PendingDir))
 	if err == nil {
-		err = syncDir(h.Sys.P(Dir))
+		err = hostchange.SyncDir(h.Sys.P(Dir))
 		if errors.Is(err, fs.ErrNotExist) {
 			err = nil
 		}
@@ -181,6 +233,7 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 		return ReasonConsoleOff
 	}
 	h.recover()
+	h.overdue(ctx)
 	if _, _, waiting, err := h.pending(); err != nil || waiting {
 		return ReasonPending
 	}
@@ -265,6 +318,15 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 	next.Rules = Digest(rules)
 	change := Change{Format: Format, ID: in.ID, BootID: h.BootID(), Session: in.Session,
 		Deadline: h.Mono() + int64(WaitSeconds*time.Second)}
+	h.step("applying")
+	// The way back first, before anything waits: a helper that is killed at any moment
+	// after this leaves nothing that stays.
+	if err := h.armTimer(ctx); err != nil {
+		return ReasonCommand
+	}
+	if h.hook("armed") != nil {
+		return ReasonCommand
+	}
 	_ = h.removePending()
 	err = h.write(PendingDir, ActiveFile, rules)
 	if err == nil {
@@ -275,30 +337,15 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 	}
 	if err != nil {
 		h.say("the change could not be written: %v", err)
+		h.stopTimer(ctx) // nothing was loaded
 		_ = h.removePending()
 		return ReasonCommand
 	}
 	if h.hook("pending") != nil {
 		return ReasonCommand
 	}
-	h.step("applying")
-	// The way back first. Without it nothing is applied.
-	if err := h.armTimer(ctx); err != nil {
-		_ = h.removePending()
-		return ReasonCommand
-	}
-	if h.hook("armed") != nil {
-		return ReasonCommand
-	}
 	undo := func() string {
-		if loaded, err := h.loaded(ctx); err == nil && loaded {
-			// Only when the load got that far: back to the confirmed rules now.
-			if h.load(ctx, Dir+"/"+ActiveFile) != nil {
-				return ReasonCommand // the timer is still armed
-			}
-		}
-		h.stopTimer(ctx)
-		_ = h.removePending()
+		h.settle(ctx) // what it cannot show as taken back, the timer still holds
 		return ReasonCommand
 	}
 	if err := h.systemctl(ctx, "enable", Unit); err != nil {
@@ -337,6 +384,7 @@ func (h *Host) Keep(ctx context.Context, id, session string) string {
 		return ReasonConsoleOff
 	}
 	h.recover()
+	h.overdue(ctx)
 	change, _, waiting, err := h.pending()
 	if err != nil {
 		return ReasonCommand
@@ -347,7 +395,7 @@ func (h *Host) Keep(ctx context.Context, id, session string) string {
 			return ReasonGone
 		}
 		// A Keep that was cut short after the files were in place.
-		if h.load(ctx, Dir+"/"+ActiveFile) != nil {
+		if h.load(ctx, Dir+"/"+ActiveFile) != nil || !h.shows(ctx, s.On) {
 			return ReasonCommand
 		}
 		h.stopTimer(ctx)
@@ -388,14 +436,15 @@ func (h *Host) Keep(ctx context.Context, id, session string) string {
 	if err := h.removePending(); err != nil {
 		return ReasonCommand
 	}
-	if h.load(ctx, Dir+"/"+ActiveFile) != nil {
+	if h.load(ctx, Dir+"/"+ActiveFile) != nil || !h.shows(ctx, s.On) {
 		return ReasonCommand
 	}
 	h.stopTimer(ctx)
 	return h.dropUFW(ctx, s)
 }
 
-// Back starts the restore unit, which takes the lock itself, then stops the timer.
+// Back starts the restore unit, which takes the lock itself, then stops the timer once the
+// kernel shows the old rules.
 func (h *Host) Back(ctx context.Context, id string) string {
 	unlock, err := h.lock(ctx)
 	if err != nil {
@@ -408,6 +457,14 @@ func (h *Host) Back(ctx context.Context, id string) string {
 	}
 	if err := h.systemctl(ctx, "start", Unit); err != nil {
 		h.say("%v", err)
+		return ReasonCommand
+	}
+	s, err := h.settings()
+	if err == nil && s.ChangeID == id {
+		return ReasonGone // Keep came first
+	}
+	_, _, waiting, perr := h.pending()
+	if err != nil || perr != nil || waiting || !h.shows(ctx, s.On) {
 		return ReasonCommand
 	}
 	h.stopTimer(ctx)
@@ -431,6 +488,12 @@ func foundNames(f Found) []string {
 	return sortNames(out)
 }
 
+func union[E cmp.Ordered](a, b []E) []E {
+	out := slices.Concat(a, b)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
 // Sync reads the listeners again and rewrites the rules from the confirmed settings (D2).
 // It takes no values, so it can only let in what SSH, ServerDock, docker-proxy or WireGuard
 // listen on now. It does nothing unless our table is loaded, nothing waits, there is no
@@ -449,6 +512,7 @@ func (h *Host) Sync(ctx context.Context) (Synced, string) {
 		return out, ""
 	}
 	h.recover()
+	h.overdue(ctx)
 	if _, _, waiting, err := h.pending(); err != nil || waiting {
 		return out, ""
 	}
@@ -472,12 +536,18 @@ func (h *Host) Sync(ctx context.Context) (Synced, string) {
 		return out, ReasonScan
 	}
 	next := cur
-	next.Found = scan.Found
-	if scan.SSHBroken {
-		next.Found.SSH = cur.Found.SSH
-	}
+	// Only ServerDock's own ports are closed here. SSH, a VPN or a container may not be up
+	// yet: their ports stay until a change with a way back (D2).
+	next.Found = Found{Own: scan.Found.Own,
+		SSH:       union(cur.Found.SSH, scan.Found.SSH),
+		Proxy:     sortNames(union(cur.Found.Proxy, scan.Found.Proxy)),
+		WireGuard: union(cur.Found.WireGuard, scan.Found.WireGuard)}
 	rules := Rules(next)
 	if Digest(rules) == cur.Rules {
+		// Loaded again: an earlier sync may have saved these and been cut before the load.
+		if h.load(ctx, Dir+"/"+ActiveFile) != nil {
+			return out, ReasonCommand
+		}
 		return out, ""
 	}
 	old, now := foundNames(cur.Found), foundNames(next.Found)
@@ -514,11 +584,13 @@ func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 		return errors.New("another change of the firewall holds its lock; try again")
 	}
 	defer unlock()
-	h.stopTimer(ctx)
-	// Before the settings that remember it are removed.
+	// Read before the settings that remember it are removed.
+	var forward []string
 	if s, err := h.settings(); err == nil {
-		h.settleForward(ctx, &s)
+		forward = s.ForwardDrop
 	}
+	// The timer is stopped after the table is gone: while it cannot be removed, a waiting
+	// change still goes back. The lock holds the timer's unit back meanwhile.
 	if h.Sys.has("nft") {
 		if loaded, err := h.loaded(ctx); err != nil || loaded {
 			if _, err := h.Sys.Run(ctx, "nft", "delete", "table", "inet", Table); err != nil {
@@ -526,6 +598,10 @@ func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 			}
 		}
 	}
+	if !h.shows(ctx, false) {
+		return errors.New("it cannot be told whether the rules are removed: run sudo nft delete table inet " + Table)
+	}
+	h.stopTimer(ctx)
 	if err := h.removePending(); err != nil {
 		return err
 	}
@@ -539,12 +615,15 @@ func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 			return err
 		}
 	}
+	var marked error
 	if mark != nil {
 		if err := mark(); err != nil {
-			return fmt.Errorf("%w: %v", ErrMarker, err)
+			marked = fmt.Errorf("%w: %v", ErrMarker, err)
 		}
 	}
-	return nil
+	// Last: nothing of this stands between a locked-out person and the open server.
+	h.restoreForward(context.WithoutCancel(ctx), forward)
+	return marked
 }
 
 // Remove is uninstall's part: the table, the units, the files and the marker.
