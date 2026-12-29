@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -247,5 +248,87 @@ func TestOrphanedJobOfARollbackSaysRolledBack(t *testing.T) {
 	var state, msg string
 	if err := st.R.QueryRow(`SELECT state, COALESCE(error, '') FROM jobs WHERE id = 9`).Scan(&state, &msg); err != nil || state != jobs.StateFailed || !strings.HasPrefix(msg, "rolled back") {
 		t.Fatalf("%v %v %q", err, state, msg)
+	}
+}
+
+type noPause struct{}
+
+func (noPause) Pause()         {}
+func (noPause) Resume()        {}
+func (noPause) BootID() string { return "this-boot" }
+
+// The steps after the download: backing up and restarting, and waiting for a job that does not end.
+func TestUpdateStepsAfterTheDownload(t *testing.T) {
+	f := newRelFixture(t, suNew, newBinary, nil)
+	for _, wait := range []bool{false, true} {
+		t.Run(fmt.Sprint("waits=", wait), func(t *testing.T) {
+			data := installedData(t)
+			withVersion(t, suOld)
+			st, err := store.Open(context.Background(), data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer st.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var seen []string
+			u := &updater{Data: data, Version: suOld, BaseURL: f.srv.URL, HTTP: f.srv.Client(), RootKeys: f.rootKeys, GOOS: "linux", GOARCH: "amd64",
+				Keys: func() (*release.KeySet, error) { return f.keys, nil }, SelfCheck: selfCheckOK(suNew),
+				DB: st, Jobs: jobs.NewStore(st, time.Now), Sched: noPause{}, Gate: &writeGate{}, Wait: time.Millisecond, Poll: time.Millisecond}
+			u.beforeSnapshot = func() { seen = append(seen, u.stepOf(7)) }
+			u.Exit = func() { seen = append(seen, u.stepOf(7)); cancel() }
+			if wait {
+				now := jobs.FormatTime(time.Now())
+				if _, err := st.W.Exec(`INSERT INTO jobs(id, kind, lock_key, state, boot_id, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, attempt, max_attempts, run_after, timeout_s, created_at, low_priority)
+					VALUES (3, 'deploy', 'service:1', 'running', 'this-boot', 'user', '1', '{}', ?, '{}', 1, 1, ?, 60, ?, 0)`, now, now, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = u.run(ctx, jobs.Job{ID: 7})
+			if wait {
+				if err == nil || u.stepOf(7) != stepJobs || len(seen) != 0 {
+					t.Fatalf("%v %q %v", err, u.stepOf(7), seen)
+				}
+				return
+			}
+			if !slices.Equal(seen, []string{stepBackup, stepRestart}) {
+				t.Fatalf("%v %v", err, seen)
+			}
+			if _, err := os.Stat(filepath.Join(data, update.ReserveName)); err != nil {
+				t.Fatal("no space was set aside:", err)
+			}
+		})
+	}
+}
+
+// A full disk when the trial has passed: the snapshot makes room, and since even that does not
+// help here, the server still opens (the trial has passed; the next start records it).
+func TestTrialThatPassedOnAFullDiskOpens(t *testing.T) {
+	f := newRelFixture(t, suNew, newBinary, nil)
+	data := installedData(t)
+	withVersion(t, suOld)
+	ready, done, _ := runUntilExit(t, suConfig(t, data, f, selfCheckOK(suNew)))
+	a := waitReady(t, ready, done)
+	queueUpdate(t, a)
+	if err := waitExit(t, done); err != nil {
+		t.Fatal(err)
+	}
+	withVersion(t, suNew)
+	was := update.WriteFile
+	t.Cleanup(func() { update.WriteFile = was })
+	update.WriteFile = func(path string, b []byte, mode os.FileMode) error {
+		if bytes.Contains(b, []byte(`"phase": "done"`)) {
+			return &fs.PathError{Op: "write", Path: path, Err: syscall.ENOSPC}
+		}
+		return was(path, b, mode)
+	}
+	ready, done, _ = runUntilExit(t, suConfig(t, data, f, selfCheckOK(suNew)))
+	waitReady(t, ready, done)
+	s, err := update.Read(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s != nil && !update.SnapshotGone(data, s) {
+		t.Fatalf("the trial's snapshot is still there: %+v", s)
 	}
 }
