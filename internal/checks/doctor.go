@@ -42,6 +42,8 @@ func unitWanted() [][2]string {
 		{"LockPersonality", "yes"}, {"MemoryDenyWriteExecute", "yes"},
 		{"SystemCallArchitectures", "native"}, {"SystemCallErrorNumber", "1"}, {"UMask", "0077"},
 		{"MemoryHigh", "268435456"}, {"MemoryMax", "402653184"}, {"OOMScoreAdjust", "-500"},
+		// A helper process killed for memory must not take the panel, and every site, with it.
+		{"OOMPolicy", "continue"},
 		{"AmbientCapabilities", "cap_net_bind_service"}, {"CapabilityBoundingSet", "cap_net_bind_service"},
 		{"RestrictAddressFamilies", "AF_INET AF_INET6 AF_NETLINK AF_UNIX"},
 	}

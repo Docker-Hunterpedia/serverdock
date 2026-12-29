@@ -19,3 +19,4 @@
 
 - A web app that is broken into cannot reach the database when the project says so.
 - More states to show, to check and to clean up.
+- Point 5 comes in two parts. Moving in from an old panel (3B) keeps separating networks. Compose files and adoption keep them in a later release; until then they are refused with the reason, and nothing is merged.

@@ -64,6 +64,11 @@ func ParseShow(lines []string) []Unit {
 	var u Unit
 	end := func() {
 		if UnitLike(u.ID) {
+			// Without --description, systemd-run makes the command line the description, and a
+			// command line can hold a password.
+			if u.FileState == "transient" || strings.HasPrefix(u.Fragment, "/run/systemd/transient/") {
+				u.Description = "Started by hand with systemd-run"
+			}
 			out = append(out, u)
 		}
 		u = Unit{}

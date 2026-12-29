@@ -40,6 +40,7 @@ TimeoutStartSec=120s
 TimeoutStopSec=60s
 MemoryHigh=256M
 MemoryMax=384M
+OOMPolicy=continue
 OOMScoreAdjust=-500
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
