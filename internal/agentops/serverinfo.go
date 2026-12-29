@@ -53,6 +53,9 @@ func (h *handlers) serverInfo(ctx context.Context, raw json.RawMessage, _ *agent
 			}
 		}
 	}
+	if h.Remote {
+		r.Caps = append(r.Caps, agent.CapHostJob)
+	}
 	if instancesSupported {
 		r.Caps = append(r.Caps, agent.CapInstances)
 	}

@@ -44,6 +44,8 @@ type Deps struct {
 	DiskFree  build.DiskFree
 	imageWait time.Duration // tests
 	Docker    *dockerapi.Client
+	// Host is where the root helper of a connected server is (the zero value: the real paths).
+	Host HostPaths
 	// Instance is this install's id (lowercase hex). The agent sets
 	// serverdock.instance to it itself and derives the app network's name from
 	// it; the caller never names either.
@@ -361,6 +363,11 @@ func Handlers(d Deps) (map[string]agent.Handler, error) {
 	}
 	if d.Remote && d.Upgrade != nil {
 		table[agent.OpAgentUpgrade] = h.agentUpgrade
+	}
+	if d.Remote { // plan 0062 D5: on the panel's own server the panel asks its helper itself
+		table[agent.OpHostJob] = h.hostJob
+		table[agent.OpHostRead] = h.hostRead
+		table[agent.OpHostRecord] = h.hostRecord
 	}
 	if d.Remote && d.Identity != nil {
 		table[agent.OpIdentityCSR] = h.identityCSR

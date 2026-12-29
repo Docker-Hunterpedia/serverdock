@@ -40,7 +40,10 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 		// serves none of them.
 		OpImageRemove, OpDiskUsage, OpDockerInventory, OpDockerVolumeSizes, OpDockerPrunePreview, OpDockerRemove,
 		// Plan 0046 D: a key made on the server and the chain signed for it; no key moves.
-		OpSiteCertRequest, OpSiteCertInstall} {
+		OpSiteCertRequest, OpSiteCertInstall,
+		// Plan 0062 D5: the root helper of a connected server. The names that pass are a
+		// fixed list, root there chooses a level, and the panel's answers are decoded.
+		OpHostJob, OpHostRead, OpHostRecord} {
 		want[n] = true
 	}
 	got := map[string]bool{}
@@ -65,6 +68,12 @@ func TestEnrolledAllowlistPinned(t *testing.T) {
 	}
 	if s, _ := SpecFor(OpServerInfo); s.MaxResult != 4<<10 || s.Timeout != 10*time.Second {
 		t.Errorf("server_info spec: %+v", s)
+	}
+	for op, want := range map[string]OpSpec{OpHostJob: {MaxResult: 4 << 10, Timeout: 30 * time.Second},
+		OpHostRead: {MaxResult: 1536 << 10, Timeout: time.Minute}, OpHostRecord: {MaxResult: 384 << 10, Timeout: 30 * time.Second}} {
+		if s, _ := SpecFor(op); s.MaxResult != want.MaxResult || s.Timeout != want.Timeout || !s.EnrolledOK || s.RemoteOK {
+			t.Errorf("%s spec: %+v", op, s)
+		}
 	}
 	// Plan 0032 D5: agent_upgrade, a 1 KiB result and ten minutes.
 	if s, _ := SpecFor(OpAgentUpgrade); s.MaxResult != 1<<10 || s.Timeout != 10*time.Minute || !s.EnrolledOK || s.RemoteOK {

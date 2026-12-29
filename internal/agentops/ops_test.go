@@ -80,6 +80,12 @@ func TestEveryLocalOpHasAHandlerAndNoRemoteOpDoes(t *testing.T) {
 			if has {
 				t.Errorf("%s has a handler before its track", sp.Name)
 			}
+		case sp.Name == agent.OpHostJob || sp.Name == agent.OpHostRead || sp.Name == agent.OpHostRecord:
+			// Only an enrolled agent serves them (plan 0062 D5); on its own server the panel
+			// asks its helper itself.
+			if has {
+				t.Errorf("%s has a handler here", sp.Name)
+			}
 		case sp.Name == agent.OpBuildRun || sp.Name == agent.OpImageIn || sp.Name == agent.OpBuiltImagesRemove:
 			// In the protocol for plan 0045; track 45-C serves them.
 			if has {

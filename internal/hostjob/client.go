@@ -46,6 +46,11 @@ func readAnswer(ctx context.Context, conn io.Reader, onStep func(string)) (Resul
 // Call sends one request to the socket at path and reads the answer to its result. Any
 // error other than ErrNotReached leaves open what the helper did: the record says.
 func Call(ctx context.Context, path string, req Request, onStep func(string)) (Result, error) {
+	return CallLimit(ctx, path, req, onStep, maxAnswer)
+}
+
+// CallLimit is Call that reads at most limit bytes of the answer; a longer one is an error.
+func CallLimit(ctx context.Context, path string, req Request, onStep func(string), limit int64) (Result, error) {
 	b, err := json.Marshal(req)
 	if err != nil {
 		return Result{}, ErrNotReached
@@ -65,8 +70,8 @@ func Call(ctx context.Context, path string, req Request, onStep func(string)) (R
 	}
 	if _, err := conn.Write(b); err != nil {
 		// A helper that answered and ended before it read everything: its answer may be there.
-		return readAnswer(ctx, conn, onStep)
+		return readAnswer(ctx, io.LimitReader(conn, limit), onStep)
 	}
 	_ = conn.CloseWrite()
-	return readAnswer(ctx, conn, onStep)
+	return readAnswer(ctx, io.LimitReader(conn, limit), onStep)
 }

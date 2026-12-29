@@ -22,8 +22,8 @@ type Level string
 
 // The two levels of D4. LevelCare includes LevelUpdates.
 const (
-	LevelUpdates Level = "updates"
-	LevelCare    Level = "care"
+	LevelUpdates Level = hostjob.LowestUpdates
+	LevelCare    Level = hostjob.LowestCare
 )
 
 // Files of a connected server, all root's.
@@ -39,22 +39,14 @@ const (
 )
 
 // lowest is every name serverdock-host answers, jobs and reads, with the lowest level that
-// may ask for it. A name that is not here does not exist there.
-var lowest = map[string]Level{
-	hostjob.ReadPing:        LevelUpdates,
-	hostjob.ReadServices:    LevelUpdates,
-	hostjob.JobHelperUpdate: LevelUpdates,
-	hostjob.ReadJournal:     LevelCare,
-	hostjob.ReadSettings:    LevelCare,
-	hostjob.JobUnitStart:    LevelCare,
-	hostjob.JobUnitStop:     LevelCare,
-	hostjob.JobUnitRestart:  LevelCare,
-	hostjob.JobTimeZone:     LevelCare,
-	hostjob.JobDiskClean:    LevelCare,
-	hostjob.JobSwapMake:     LevelCare,
-	hostjob.JobSwapRemove:   LevelCare,
-	hostjob.JobAutoUpdates:  LevelCare,
-}
+// may ask for it (hostjob.Connected). A name that is not here does not exist there.
+var lowest = func() map[string]Level {
+	out := map[string]Level{}
+	for name, level := range hostjob.Connected() {
+		out[name] = Level(level)
+	}
+	return out
+}()
 
 func (l Level) covers(need Level) bool {
 	return l == LevelCare || l == LevelUpdates && need == LevelUpdates

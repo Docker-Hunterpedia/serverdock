@@ -92,6 +92,11 @@ const (
 	// hub issued for it. Neither carries a secret (the key never leaves the agent).
 	OpIdentityCSR     = "identity_csr"
 	OpIdentityInstall = "identity_install"
+	// Plan 0062 D5: the root helper of a connected server. EnrolledOK; the agent passes on
+	// only the names of hostjob.Connected, and root on that server decides.
+	OpHostJob    = "host_job"
+	OpHostRead   = "host_read"
+	OpHostRecord = "host_record"
 	// Plan 0042, all local-only. volume_out and volume_in carry one volume's tar over the op's
 	// own stream in frames (internal/agentops); B7 makes these two EnrolledOK (capability
 	// volume_stream/1). The other seven are the server's own (internal/localops).
@@ -212,6 +217,9 @@ var opSpecs = []OpSpec{
 	// directory (an enrolled remote agent), and lists identity/1 in server_info.
 	{Name: OpIdentityCSR, EnrolledOK: true, MaxResult: MaxIdentityCSRResult, Timeout: identityOpTimeout},
 	{Name: OpIdentityInstall, EnrolledOK: true, MaxResult: MaxIdentityInstallResult, Timeout: identityOpTimeout},
+	{Name: OpHostJob, EnrolledOK: true, MaxResult: 4 << 10, Timeout: 30 * time.Second},
+	{Name: OpHostRead, EnrolledOK: true, MaxResult: 1536 << 10, Timeout: time.Minute},
+	{Name: OpHostRecord, EnrolledOK: true, MaxResult: 384 << 10, Timeout: 30 * time.Second},
 
 	// Local-only (RemoteOK false): they change Docker state or read it widely.
 	// Every one except `events` has a Timeout; `events` is bounded by its
