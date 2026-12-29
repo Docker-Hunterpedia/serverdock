@@ -9,7 +9,7 @@ export const updateState = $state({
 	newer: false,
 	latest: '',
 	/** Opens the update dialog; the shell sets it. `closed` runs when the dialog is closed. */
-	open: (_closed?: () => void): void => {}
+	open: (_closed?: () => unknown): void => {}
 });
 
 let flying: Promise<Maintenance> | undefined;

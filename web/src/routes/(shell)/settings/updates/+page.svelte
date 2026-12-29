@@ -55,7 +55,7 @@
 			'Could not check for updates: '
 		);
 	// The dialog is the shell's, the same as the top bar opens; what happened shows here when it is closed.
-	const update = () => updateState.open(() => void view.load());
+	const update = () => updateState.open(() => view.load());
 </script>
 
 <SettingsSection section="Updates" description="The version running, the daily check and the last update." />
@@ -86,7 +86,7 @@
 		{#if m.update.stale_file}<p class="txt"><StatusIcon name="warn" /> An update file for another version was found and ignored. Run <code>sudo serverdock status</code> on the server.</p>{/if}
 		{#if m.update.newer && !job?.busy}
 			{#if m.update.self_update}
-				<p class="txt">Apps keep running. The proxy and this panel are away for a few seconds while ServerDock restarts. A failed trial rolls back by itself.
+				<p class="txt">Your apps keep running, but visitors may not reach them while ServerDock restarts. A failed trial rolls back by itself.
 					{#if notes}<a href={notes} target="_blank" rel="noopener noreferrer">Release notes for {m.update.latest} (opens GitHub)</a>{/if}</p>
 			{:else}
 				<p class="txt"><span aria-hidden="true">◇</span> This install cannot update itself (its program is not in the data directory). Update it with <code>sudo serverdock upgrade</code> on the server.</p>

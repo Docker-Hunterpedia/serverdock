@@ -68,10 +68,20 @@
 	// The pages' own reads come first (their onMount runs before this one), so the shell asks with them.
 	let Update: typeof UpdateDialog | undefined = $state();
 	let updater: UpdateDialog | undefined = $state();
-	async function openUpdate(closed?: () => void) {
-		Update ??= (await import('../../lib/UpdateDialog.svelte')).default;
+	async function openUpdate(closed?: () => unknown) {
+		try {
+			Update ??= (await import('../../lib/UpdateDialog.svelte')).default;
+		} catch {
+			// The file has another name in a newer version, which this page is older than: load anew.
+			return void location.assign('/settings/updates');
+		}
 		await tick();
-		updater?.show(closed);
+		updater?.show(async () => {
+			await closed?.();
+			await tick();
+			// The button that opened it can be gone, after an update that worked: focus is not left on the page.
+			if (document.activeElement === document.body) document.querySelector<HTMLElement>('h1[tabindex="-1"]')?.focus();
+		});
 	}
 	const offer = $derived(updateState.newer && isAdmin());
 	onMount(() => {
