@@ -41,6 +41,7 @@ const SHOTS = [
 	['app-protection-apps', '/shield/apps', null, panel('Your apps')],
 	['app-protection-service', '/services/shop/web/protection', null, panel('Protection', 'Under attack')],
 	['app-protection-bans', '/shield/bans', null, panel('Active bans')],
+	['why-a-deploy-failed-card', '/services/monitoring/grafana/deploys/3', press('Ask your AI'), panel('Why it failed')],
 	['builds-elsewhere-builders', '/settings/builds', null, panel('Builder servers')],
 	['cli-create-token', '/settings/security/tokens', press(/Create a token/), dialog],
 	['cloudflare-tunnel-card', '/servers/web1', null, panel('Cloudflare tunnel')],
