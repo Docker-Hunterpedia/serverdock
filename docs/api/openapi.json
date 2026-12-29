@@ -71720,7 +71720,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "The same reading with the texts of the slow queries. Comments and strings are removed as far as ServerDock can tell; other values can be personal data.",
+        "summary": "The same reading with the texts of the slow queries. Comments are removed, and strings and numbers are replaced, as far as ServerDock can tell. Names stay, also those in double quotes.",
         "tags": [
           "databases"
         ],

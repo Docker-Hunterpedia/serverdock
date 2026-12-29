@@ -1,6 +1,7 @@
 package localops
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -13,16 +14,16 @@ func TestSafeQueryText(t *testing.T) {
 		mysql    bool
 	}{
 		{in: `SELECT * FROM t WHERE a = $1`, want: `SELECT * FROM t WHERE a = $1`},
-		{in: `select /* user=joe@example.com */ 1`, want: `select 1`},
-		{in: "SELECT 1 -- joe@example.com\n, 2", want: `SELECT 1 , 2`},
-		{in: `SELECT /* a /* b */ joe@example.com */ 1`, want: `SELECT 1`},
+		{in: `select /* user=joe@example.com */ 1`, want: `select ?`},
+		{in: "SELECT 1 -- joe@example.com\n, 2", want: `SELECT ? , ?`},
+		{in: `SELECT /* a /* b */ joe@example.com */ 1`, want: `SELECT ?`},
 		{in: `SELECT 'joe@example.com', 'it''s', E'a\'b', x'ff', N'x'`, want: `SELECT ?, ?, ?, ?, ?`},
 		{in: `SELECT $$joe@example.com$$, $tag$ $$ ' $tag$`, want: `SELECT ?, ?`},
 		{in: `SELECT "odd -- name" FROM a$b`, want: `SELECT "odd -- name" FROM a$b`},
 		{in: `INSERT INTO t VALUES ('x');  `, want: `INSERT INTO t VALUES (?);`},
 		{in: "SELECT `a#b` FROM `t` WHERE x = ? # joe@example.com", want: "SELECT `a#b` FROM `t` WHERE x = ?", mysql: true},
 		{in: `SELECT "joe@example.com"`, want: `SELECT ?`, mysql: true},
-		{in: `WITH a AS (SELECT 1) SELECT * FROM a`, want: `WITH a AS (SELECT 1) SELECT * FROM a`},
+		{in: `WITH a AS (SELECT 1) SELECT * FROM a`, want: `WITH a AS (SELECT ?) SELECT * FROM a`},
 		// Never shown: what is no statement of rows, and what the scanner is not certain of.
 		{in: `ALTER ROLE app PASSWORD 'hunter2secret'`},
 		{in: `CREATE USER a IDENTIFIED BY 'hunter2secret'`, mysql: true},
@@ -40,6 +41,13 @@ func TestSafeQueryText(t *testing.T) {
 		{in: `(SELECT 1)`},
 		{in: ""},
 		{in: "SELECT \x00"},
+		// Numbers are values too: a phone, card or ID number. PostgreSQL does not always write
+		// $1 for them. Parameters and digits inside names stay.
+		{in: `SELECT 963912345678, 4.5, -1, 0xff, 1e5, .5, 2.5e-7 FROM t1 WHERE a = $12`, want: `SELECT ?, ?, -?, ?, ?, ?, ? FROM t1 WHERE a = $12`},
+		{in: `SELECT 963912345678, 4.5, -1, 0xff, 1E+5, 0b101 FROM t1 WHERE a = ?`, want: `SELECT ?, ?, -?, ?, ?, ? FROM t1 WHERE a = ?`, mysql: true},
+		{in: `SELECT * FROM table2 WHERE card=4111111111111111 AND id IN (7,8, 9)`, want: `SELECT * FROM table2 WHERE card=? AND id IN (?,?, ?)`},
+		{in: `INSERT INTO t2 VALUES (1, 2), (3_000, 4)`, want: `INSERT INTO t2 VALUES (?, ?), (?, ?)`},
+		{in: `SELECT 1-2, a1.b2 FROM s3.t4 LIMIT 10`, want: `SELECT ?-?, a1.b2 FROM s3.t4 LIMIT ?`},
 	} {
 		got, ok := safeQueryText(c.in, c.mysql)
 		if got != c.want || ok != (c.want != "") {
@@ -61,6 +69,25 @@ func FuzzSafeQueryText(f *testing.F) {
 		lit := "SELECT '" + strings.ReplaceAll(a+mark+b, "'", "''") + "' FROM t"
 		if got, ok := safeQueryText(lit, false); ok && strings.Contains(got, mark) {
 			t.Errorf("%q: %q", lit, got)
+		}
+	})
+}
+
+// No number of a statement is in the answer, however it is written.
+func FuzzSafeQueryTextNumbers(f *testing.F) {
+	f.Add(uint64(963912345678), uint64(5))
+	f.Fuzz(func(t *testing.T, a, b uint64) {
+		in := fmt.Sprintf("SELECT %d, -%d, %d.%d, 0x%x, %de%d, .%d FROM t1 WHERE p IN (%d,%d) AND q = $3", a, b, a, b, a, a, b%300, b, a, b)
+		for _, mysql := range []bool{false, true} {
+			got, ok := safeQueryText(in, mysql)
+			rest := strings.NewReplacer("t1", "", "$3", "").Replace(got)
+			if mysql {
+				rest = strings.Replace(got, "t1", "", 1)
+				rest = strings.Replace(rest, "$?", "", 1)
+			}
+			if !ok || strings.ContainsAny(rest, "0123456789") {
+				t.Errorf("%q (mysql %v): %q %v", in, mysql, got, ok)
+			}
 		}
 	})
 }

@@ -1475,7 +1475,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The same reading with the texts of the slow queries. Comments and strings are removed as far as ServerDock can tell; other values can be personal data. */
+        /** The same reading with the texts of the slow queries. Comments are removed, and strings and numbers are replaced, as far as ServerDock can tell. Names stay, also those in double quotes. */
         post: operations["databases.health_texts"];
         delete?: never;
         options?: never;

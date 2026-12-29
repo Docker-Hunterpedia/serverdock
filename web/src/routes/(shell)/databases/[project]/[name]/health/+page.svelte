@@ -216,7 +216,7 @@
 						<p class="note">The last commands that Redis found slow. Only the command’s name is read, never its arguments.</p>
 					{:else}
 						<p class="note">
-							{#if view.texts}Values are removed as far as ServerDock can tell. Look before you share a text: it can still hold personal data.
+							{#if view.texts}Strings and numbers are replaced by ? as far as ServerDock can tell; names stay. Look before you share a text: it can still hold personal data.
 							{:else}Query text can hold personal data, so it is hidden. Showing it is recorded in the audit log.{/if}
 						</p>
 					{/if}

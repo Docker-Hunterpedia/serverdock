@@ -11,7 +11,8 @@ import (
 
 // The filter of query texts (plan 0064, A4). A database's own record of queries keeps
 // comments and some literals, among them the password of ALTER ROLE. Only statements that
-// read or change rows are shown, without comments, with every string replaced. Where the
+// read or change rows are shown, without comments, with every string and number replaced
+// (PostgreSQL stores some statements as they were sent, not with $1). Where the
 // scanner is not certain how the database read a byte, there is no text at all.
 
 var shownStatements = []string{"SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", "WITH"}
@@ -19,6 +20,22 @@ var shownStatements = []string{"SELECT", "INSERT", "UPDATE", "DELETE", "MERGE", 
 // wordByte is a byte of a name or keyword; every byte of a letter beyond ASCII is one.
 func wordByte(c byte) bool {
 	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= utf8.RuneSelf
+}
+
+func digit(c byte) bool { return c >= '0' && c <= '9' }
+
+// numberEnd returns the index after the number that begins at i, in any of its spellings (4.5,
+// .5, 1e-5, 0xff, 3_000). A name that begins with a digit goes with it.
+func numberEnd(s string, i int) int {
+	hex := strings.HasPrefix(s[i:], "0x") || strings.HasPrefix(s[i:], "0X")
+	j := i + 1
+	for ; j < len(s); j++ {
+		sign := (s[j] == '+' || s[j] == '-') && !hex && (s[j-1] == 'e' || s[j-1] == 'E')
+		if !wordByte(s[j]) && s[j] != '.' && !sign {
+			break
+		}
+	}
+	return j
 }
 
 // quoted returns the index after the closing quote of the literal or name that opens at i. A
@@ -139,9 +156,10 @@ func safeQueryText(s string, mysql bool) (string, bool) {
 			}
 			out = append(out, s[i:end]...)
 		case c == '$' && !mysql:
-			if i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9' { // $1
-				end = i + 1
-				out = append(out, c)
+			if i+1 < len(s) && digit(s[i+1]) { // $1, a parameter's place
+				for end = i + 1; end < len(s) && digit(s[end]); end++ {
+				}
+				out = append(out, s[i:end]...)
 				break
 			}
 			tag, ok := dollarTag(s, i)
@@ -153,6 +171,9 @@ func safeQueryText(s string, mysql bool) (string, bool) {
 				return "", false
 			}
 			end = i + 2*len(tag) + n
+			out = append(out, '?')
+		case digit(c) || c == '.' && i+1 < len(s) && digit(s[i+1]) && (i == 0 || !wordByte(s[i-1])):
+			end = numberEnd(s, i)
 			out = append(out, '?')
 		case wordByte(c):
 			for end = i + 1; end < len(s) && (wordByte(s[end]) || s[end] == '$'); end++ {

@@ -48,7 +48,7 @@ func RegisterActions(r *actions.Registry, h *Health) {
 		},
 	})
 	actions.Register(r, actions.Def[ServiceIn, Out]{
-		Name: "databases.health_texts", Summary: "The same reading with the texts of the slow queries. Comments and strings are removed as far as ServerDock can tell; other values can be personal data.",
+		Name: "databases.health_texts", Summary: "The same reading with the texts of the slow queries. Comments are removed, and strings and numbers are replaced, as far as ServerDock can tell. Names stay, also those in double quotes.",
 		Risk: actions.RiskRead, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, AuditRead: true, Target: target,
 		Execute: func(ctx context.Context, _ actions.Call, in ServiceIn) (Out, error) {
 			return h.read(ctx, in.Service, true)
