@@ -97,3 +97,49 @@ func TestARestoredStopNeitherStopsNorClosesARunningApp(t *testing.T) {
 		t.Error("the hold ended")
 	}
 }
+
+// R4: a deploy of a stopped stop-first service that was cut off leaves versions_kept. Once
+// nothing of the service runs the flag says nothing, and the next deploy is not refused.
+func TestAnInterruptedDeployOfAStoppedServiceDoesNotLeaveItStuck(t *testing.T) {
+	var stopped atomic.Int32
+	g := newRecRig(t, func(_ *recRig, c *ReconcilerConfig) { c.OnStopped = func(int64) { stopped.Add(1) } })
+	g.routes.px = rulesProxy{g.px}
+	_, id := g.activeDeploy(g.svc, 1, "10.250.0.2", false)
+	markStopped(t, g.st, g.svc)
+	mustExec(t, g.st, `UPDATE services SET strategy = 'stop_first', needs_attention = ? WHERE id = ?`, AttentionVersionsKept, g.svc)
+	g.resync(true)
+	if c := g.ops.find(id); c == nil || c.running {
+		t.Fatalf("%+v", c)
+	}
+	if g.rows(`SELECT COUNT(*) FROM services WHERE id = ? AND needs_attention IS NULL`, g.svc) != 1 {
+		t.Error("the flag stayed")
+	}
+	// R5: the reconciler says that it saw nothing of it running, which ends a "failed to stop".
+	if stopped.Load() == 0 {
+		t.Error("nobody was told that the app is down")
+	}
+}
+
+// R5: a Stop that a shutdown cuts off has not failed: the next start finishes it.
+func TestAShutdownDoesNotRaiseAFailedStop(t *testing.T) {
+	var told atomic.Int32
+	g := newRRig(t, func(c *RunnerConfig) { c.OnStop = func(int64, bool, string) { told.Add(1) } })
+	g.routes.px = rulesProxy{g.px}
+	g.start(false)
+	g.services()
+	g.liveVia()
+	unlock, err := g.runner.cfg.Locks.Lock(context.Background(), g.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	out, err := g.sched.EnqueueStop(context.Background(), jobs.PowerJob{ServiceID: g.svc, Actor: jobs.ActorOf(stopAdmin), TimeoutS: 60, ByAdmin: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.until("the job to run", func() bool { return g.rows(`SELECT COUNT(*) FROM jobs WHERE id = ? AND state = 'running'`, out.JobID) == 1 })
+	g.stop()
+	if told.Load() != 0 {
+		t.Error("the shutdown was told as a failed Stop")
+	}
+}

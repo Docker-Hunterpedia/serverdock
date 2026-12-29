@@ -35,3 +35,17 @@ func TestAStoppedServiceAlertsNobodyButSaysWhoStoppedIt(t *testing.T) {
 		t.Fatalf("open alerts of a failed Stop: %d %v", open, err)
 	}
 }
+
+// R5 of the systems review: the resync stopped what a failed Stop left running.
+func TestAFailedStopIsResolvedWhenTheAppIsSeenDown(t *testing.T) {
+	e, _, _, st := rig(t)
+	seedService(t, st)
+	exec(t, st, `UPDATE services SET stopped_at = 'x' WHERE id = 1`)
+	e.StopEnded(1, false, "user", "1")
+	e.Stopped(1)
+	e.Wait()
+	var open int
+	if err := st.R.QueryRow(`SELECT count(*) FROM alerts WHERE key LIKE '%:stop' AND resolved_at IS NULL`).Scan(&open); err != nil || open != 0 {
+		t.Fatalf("open alerts: %d %v", open, err)
+	}
+}

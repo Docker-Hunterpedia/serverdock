@@ -418,7 +418,9 @@ func (r *Runner) runStop(ctx context.Context, jobID int64) (RunPowerOut, error) 
 		return out, nil
 	})
 	final := err == nil || !jobs.IsRetryable(err) || j.Attempt >= j.MaxAttempts
-	if r.cfg.OnStop != nil && final && (err != nil || out.Status == "stopped") {
+	// A job cut off because ServerDock is shutting down has not failed: the next start and the
+	// resync finish it.
+	if r.cfg.OnStop != nil && final && ctx.Err() == nil && (err != nil || out.Status == "stopped") {
 		r.cfg.OnStop(service, err == nil, j.Actor.Kind+":"+j.Actor.ID)
 	}
 	return out, err

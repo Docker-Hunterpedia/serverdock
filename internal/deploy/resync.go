@@ -829,9 +829,20 @@ func (p *pass) keepStopped(sv *rsvc, mine []*rcItem) {
 	isUp := func(it *rcItem) bool {
 		return !it.gone && (it.c.State == StateRunning || it.c.State == StateRestarting || it.c.State == "paused")
 	}
+	// Nothing of the service runs: a flag about two versions says nothing any more (a deploy
+	// that was cut off left it, and it would refuse every deploy and Stop from here on).
+	down := func() {
+		if sv.attention == AttentionVersionsKept || sv.attention == AttentionPreviousDown {
+			p.setAttention(sv, "")
+		}
+		if p.rc.cfg.OnStopped != nil {
+			p.rc.cfg.OnStopped(sv.id)
+		}
+	}
 	p.refresh(mine)
 	if !slices.ContainsFunc(mine, isUp) {
 		p.rc.cfg.Routes.State().ClearUnknown(sv.id)
+		down()
 		return
 	}
 	raw, _ := json.Marshal(StopStoppedIn{Service: sv.id})
@@ -842,6 +853,9 @@ func (p *pass) keepStopped(sv *rsvc, mine []*rcItem) {
 		p.rc.cfg.Log.Warn("a stopped app still runs; the next resync tries again", "service", sv.id, "err", agent.CleanText(err.Error(), 200))
 	}
 	p.refresh(mine)
+	if !slices.ContainsFunc(mine, isUp) {
+		down()
+	}
 }
 
 // helperRetryAfter is the first wait before a helper that could not be removed is tried again;
