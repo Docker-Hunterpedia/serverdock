@@ -11,7 +11,7 @@ DIST ?= dist
 comma := ,
 GOVULNCHECK_VERSION := v1.10.0
 
-.PHONY: build test lint vuln fmt bench guard-bench guard-load openapi web dev web-types e2e release-build release-manifest release-install-script release-verify
+.PHONY: build test lint vuln fmt bench guard-bench guard-load openapi web dev web-types e2e release-build release-manifest release-install-script release-verify release
 # build embeds the real app when web/build exists (run `make web` first); without
 # it the binary has the placeholder page and `serverdock version` says ui=placeholder.
 # The other tags are Caddy's own release tags: its certificate library then links no Badger, MySQL or PostgreSQL
@@ -94,6 +94,12 @@ release-build:
 		-e VERSION_STAMP="$(VERSION_STAMP)" -e FLOOR="$(FLOOR)" -e DIST="$(DIST)" \
 		-e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
 		"$(RELEASE_IMAGE)" sh build/release-inner.sh
+
+# The whole release in one command (RELEASING.md, "The one command"), run in your own terminal. It stops
+# where only you can go on, and running it again continues. CHECK=1 only looks: no tag, no workflow.
+release:
+	$(need_release_version)
+	bash build/release.sh $(if $(CHECK),--check) "$(VERSION)"
 
 # Check a local rebuild against the CI draft before signing (RELEASING.md): the tag is signed by a key
 # listed in docs/release-keys/tag-signers, the draft was built from the commit that the tag and this clone

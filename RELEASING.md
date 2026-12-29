@@ -1,6 +1,6 @@
 # Releasing ServerDock
 
-This is the maintainer's runbook for a release (plan 0009, decisions D3 and D21, ADR 0017). Only the maintainer follows it. **No agent creates, sees or handles a signing key, a token or a GitHub setting.** Everything below that touches a key, a tag or a setting is yours to do by hand.
+This is the maintainer's runbook for a release (plan 0009, decisions D3 and D21, ADR 0017). Only the maintainer follows it. **No agent creates, sees or handles a signing key, a token or a GitHub setting.** Everything below that touches a key, a tag or a setting is yours to do by hand, or through [the one command](#the-one-command), which you run yourself.
 
 The idea in one paragraph: CI builds a **draft** from a tag you signed and holds no key. You rebuild the same tag **on your own machine from your own clone**, compare your manifest with CI's byte for byte, and sign **your** manifest with your own key. A compromised GitHub account or Action can change the draft, but it cannot get an unreviewed build signed, because you sign only what you rebuilt from the commit you reviewed.
 
@@ -73,6 +73,29 @@ There is no YubiKey (the maintainer's choice, 2026-12-11). `next` is a software 
 
 ## Releasing
 
+### The one command
+
+```sh
+make release VERSION=X.Y.Z CHECK=1   # only look: the gates and what would be released; no tag, no workflow
+make release VERSION=X.Y.Z           # the release, in your normal terminal
+```
+
+It does steps 1 to 6 below. It checks that your local `main` is `origin/main`, that `CHANGELOG.md` and `build/FLOOR` fit, and that the commit has a full green `ci` run and a green `templates` run (it offers to start a missing one). It shows what is released, signs the tag and pushes it, rebuilds in a clean clone of your repository (`~/.cache/serverdock-release/vX.Y.Z`, so an old `dist/` does not matter), runs `make release-verify`, signs and uploads both manifests, runs the preflight, checks that the draft still holds the verified bytes, publishes and waits for `release-check.yml`. When every failed job of the preflight or of `release-check.yml` only met a port 80 or 443 held by GitHub's own machine, it asks and re-runs those jobs, at most 3 times.
+
+Yours, and nothing does them for you:
+
+- read the changes, then type the version;
+- the passphrase of your tag key;
+- the approval on GitHub, in the browser, after checking tag and commit;
+- Touch ID for the two signatures;
+- the final `publish X.Y.Z`. It cannot be undone.
+
+The command itself runs from your working copy, so it stops unless `HEAD` is your local `main` (or the tag's commit), no tracked file is changed, and nothing untracked lies under `build/`, `internal/`, `cmd/`, `vendor/` or at the top where `make` or `go` would read it; other untracked files are fine. The previous release, up to which you read the changes, is the newest lower version whose tag is the same as on `origin` and signed by a key listed in `tag-signers` both at that tag and now (so after removing a key from the list, the tags it signed no longer count). The draft's text must stay the `CHANGELOG.md` section until it is published.
+
+It needs `bin/sesign` and `~/.serverdock-release/current.sekey`, `gh` signed in, Docker running, `jq`, `go`, `openssl` and `gpg`. When it stops, it says why and what to do; **run the same command again to continue**. It looks at git, GitHub and the files each time, so it does not tag, sign or upload twice. "Before every release" still applies, `bench.txt` is still yours to upload before the final word, and step 7 comes after.
+
+The steps below are the way when the command cannot be used (the `next` key, for example: the command signs with `current` only).
+
 Work in your normal clone, with `main` up to date and clean. **Never** build the release from a fresh clone of GitHub: the rebuild must come from the commit you reviewed.
 
 ### 1. Review, then create the signed tag locally
@@ -92,7 +115,7 @@ The tag is on a commit in your local `main` that you have reviewed (SEC C1). A l
 
 ### 2. Approve the workflow; CI builds the draft
 
-`release.yml` waits for your approval of the `release` environment **twice**: at the `attest` job and again at the `draft` job (each job that uses the environment asks). Before approving, check that the run is for your tag. It then:
+`release.yml` waits for your approval of the `release` environment **once**, at the `attest` job; the `draft` job follows it without asking again. Before approving, check that the run is for your tag and your commit. It then:
 
 - checks the version is SemVer and the floor fits (`reltool check-version`), takes the notes from `CHANGELOG.md`;
 - builds both binaries in the pinned image (`make release-build`) and writes the manifest (`make release-manifest`);
