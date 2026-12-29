@@ -81,7 +81,7 @@ type Deps struct {
 	MemAvailable func() (uint64, bool)
 	// Docker is the version of the engine here; ok false: not known.
 	Docker func(context.Context) (string, bool)
-	// Image is what an image says it runs (agentops.ImageInfo.Engines).
+	// Image is what an image of this server says it runs (dockerapi.ImageInfo.Runtimes).
 	Image func(context.Context, string) (map[string]string, error)
 	// Read runs the reader; nil: in a child process.
 	Read  func(context.Context, vuln.Task) (vuln.Answer, error)
@@ -256,6 +256,7 @@ func Register(r *actions.Registry, d *Deps) {
 	actions.Register(r, actions.Def[actions.None, Queued]{
 		Name: "security.check", Summary: "Queue a check for known vulnerabilities now. The daily check must be on. The answer says queued, not done.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
+		Target: func(actions.None) string { return "security" },
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (Queued, error) {
 			if !d.On(ctx) {
 				return Queued{}, actions.Conflict("turn on the daily check first")
@@ -269,12 +270,14 @@ func Register(r *actions.Registry, d *Deps) {
 	actions.Register(r, actions.Def[SetIn, Queued]{
 		Name: "security.set_daily", Summary: "Switch the daily check for known vulnerabilities and end of support on or off. On contacts security-metadata.canonical.com or security-tracker.debian.org, www.cisa.gov and endoflife.date; off deletes what was downloaded. Needs a signed-in session.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
+		Target:  func(SetIn) string { return "security" },
 		Execute: func(ctx context.Context, _ actions.Call, in SetIn) (Queued, error) { return d.set(ctx, in.On) },
 	})
 	actions.Register(r, actions.Def[actions.None, Queued]{
 		Name: "security.run_check", Summary: "System only (the security_check job): download the lists that are due and read them.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, ConsoleOnly: true,
 		System:  "downloads only from the addresses in the binary, and only while an admin switched the daily check on",
+		Target:  func(actions.None) string { return "security" },
 		Execute: func(ctx context.Context, _ actions.Call, _ actions.None) (Queued, error) { return Queued{}, nil },
 	})
 }

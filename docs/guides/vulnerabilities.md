@@ -1,0 +1,40 @@
+# Check your server for known security problems
+
+Software has mistakes, and many of them are published. ServerDock can compare what is installed on your server with those published lists and tell you what to do. It is off until you switch it on.
+
+## 1. Turn on the daily check
+
+Open **ShieldDock › Vulnerabilities** and click **Turn on the daily check**. It needs a signed-in administrator.
+
+Once a day ServerDock downloads public lists and compares them on your server. These hosts see your server's address:
+
+- `security-metadata.canonical.com` (Ubuntu) or `security-tracker.debian.org` (Debian). The name of your release is in the name of the file.
+- `www.cisa.gov`: the list of problems used in attacks.
+- `endoflife.date`: end of support dates, once a week.
+
+No package name, version or host name is sent. A day's download is up to 17 MB.
+
+## 2. Read the page
+
+![The list of known problems with their fixes.](images/vulnerabilities-list.webp)
+
+- **Used in attacks** means the problem is on CISA's list. Fix these first.
+- **A waiting update fixes it**: install the updates.
+- **Needs a restart**: the fixed version is installed, but the old one still runs.
+- **Fix needs Ubuntu Pro**: Canonical gives this fix only to Pro users.
+- **No fix yet**: nothing to install today.
+- **Unknown** means ServerDock could not check, or its list is old. It never means "no problems".
+
+The button **Install all N waiting updates** opens the Updates page of your server, where you confirm.
+
+## 3. What is not checked
+
+Only the system's own packages are checked. Packages from other sources (for example Docker's own repository) are counted and named as "not checked". What is inside your app images is not checked.
+
+"No known problems" means nothing is published for your versions. It does not mean the server is safe.
+
+## 4. Turn it off
+
+At the bottom of the page, click **Turn off the daily check**. Nothing is downloaded any more, and the lists and results are deleted.
+
+The check needs some free memory for a minute or two. On a busy small server it may wait for the next day and say so. An older ServerDock service file needs **Repair ServerDock** once, and the page tells you.

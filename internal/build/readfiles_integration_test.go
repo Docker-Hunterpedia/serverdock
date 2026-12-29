@@ -23,7 +23,7 @@ func TestRealReadRepoFiles(t *testing.T) {
 	read := func(appDir string, names ...string) (map[string]string, error) {
 		log := NewLogBuffer(req.Secrets())
 		start := time.Now()
-		files, err := r.b.ReadRepoFiles(ctx, req, appDir, names, t.TempDir(), log)
+		files, err := r.b.filesFromGit(ctx, r.id, req, appDir, names, t.TempDir(), log)
 		text, _ := log.Text()
 		t.Logf("read took %s", time.Since(start))
 		r.clean("the log of the read", []byte(text))

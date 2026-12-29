@@ -87,6 +87,7 @@ const SERVERS = [
 const backup = (id, min, over = {}) => ({ id, kind: 'scheduled', state: 'succeeded', started_at: ago(min), finished_at: ago(min - 1), dump_bytes: 48 * MIB, stored_bytes: 12 * MIB, sha256: sha(id).slice(7), ...over });
 
 /** Every read the panel makes. A function gets the request body. */
+const VULNS = { on: true, state: 'ok', checking: false, packages: 643, used_known: true, updates_known: true, pending: 4, counts: { total: 3, used: 1, critical: 0, high: 1, fixable: 1 }, not_checked: ['docker-ce', 'containerd.io'], not_checked_count: 2 };
 const READS = {
 	...SERVER_READS,
 	'system.info': () => ({ version: '0.1.1', uptime_seconds: 9 * 86400, cpu_seconds: 412 + Date.now() / 1e6, goroutines: 48, rss_bytes: 38 * MIB, audit_head: 'demo', audit_rows: 214 }),
@@ -149,6 +150,18 @@ const READS = {
 	'shield.status': () => ({ access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [], alerts_delivered: true, app_protection: 'not_available', checks }),
 	'access.get': () => ({ active: [], allowed_now: true, allowed_pending: false, behind_cdn: false, hooks_strict: false, loopback: false, max_entries: 100, pending: [], reset_command: 'sudo -u serverdock serverdock access reset --data /var/lib/serverdock', unreadable: false, window_seconds: 600, your_address: '203.0.113.7' }),
 	'alerts.recent': () => ({ alerts: [] }),
+	'security.status': () => ({ on: true, dates_from: '2026-12-21', sources: [], vulnerabilities: VULNS, end_of_support: [
+		{ kind: 'system', name: 'Ubuntu 24.04', state: 'supported', date: '2029-05-31', extended: '2034-04-30' },
+		{ kind: 'docker', name: 'Docker', version: '29.7.2', state: 'supported' },
+		{ kind: 'database', project: 'shop', name: 'db', product: 'postgresql', version: '17', state: 'supported', date: '2029-11-08' },
+		{ kind: 'app', project: 'shop', name: 'web', product: 'nodejs', version: '20', state: 'ended', date: '2026-04-30' },
+		{ kind: 'app', project: 'blog', name: 'web', state: 'unknown', reason: 'The version cannot be told from the image.' }
+	] }),
+	'security.vulnerabilities': () => ({ vulnerabilities: VULNS, more: 0, items: [
+		{ id: 'CVE-2026-31431', source: 'linux', installed: '6.8.0-90.91', fixed: '6.8.0-100.100', priority: 'high', used: true, action: 'update_waiting', summary: 'A flaw in the kernel.', binaries: [] },
+		{ id: 'CVE-2026-28372', source: 'openssl', installed: '3.0.13-0ubuntu3.5', fixed: '3.0.13-0ubuntu3.6', priority: 'medium', action: 'restart', summary: 'A flaw in OpenSSL.', binaries: ['libssl3t64'] },
+		{ id: 'CVE-2025-40909', source: 'perl', installed: '5.38.2-3.2', priority: 'low', action: 'no_fix', summary: 'A flaw in Perl.', binaries: [] }
+	] }),
 	'docker.inventory': () => ({
 		sampled_at: ago(0),
 		containers: [

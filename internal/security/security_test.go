@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/fetch"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
@@ -301,5 +302,14 @@ func TestOffRemovesTheFiles(t *testing.T) {
 	left, err := os.ReadDir(r.d.dir())
 	if err != nil || len(left) != 0 {
 		t.Fatal(left, err)
+	}
+}
+
+// The end-of-support list names the apps of all projects: no member may run the reads.
+func TestMembersAreRefused(t *testing.T) {
+	for _, name := range []string{"security.status", "security.vulnerabilities", "security.check", "security.set_daily"} {
+		if actions.MemberMay(name) {
+			t.Error(name, "is in a member's list")
+		}
 	}
 }

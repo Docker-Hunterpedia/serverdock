@@ -306,10 +306,17 @@ type ImageInfo struct {
 	// variable or label the official image sets (engineEnv), cleaned, at most 32 bytes (plan
 	// 0042, D). Nothing else of the image's environment is returned.
 	Engines map[string]string
+	// Runtimes is what a language image says it runs, by runtime (runtimeEnv), as Engines.
+	// It is not part of any agent message.
+	Runtimes map[string]string
 }
 
 // engineEnv is the variable of an official database image that names what it runs.
 var engineEnv = map[string]string{"PG_MAJOR": "postgres", "MYSQL_VERSION": "mysql", "REDIS_VERSION": "redis", "MONGO_VERSION": "mongodb"}
+
+// runtimeEnv is the same for an official language image (plan 0059, D8). It is apart from
+// Engines, which also says that an image is a database.
+var runtimeEnv = map[string]string{"NODE_VERSION": "nodejs", "PYTHON_VERSION": "python", "PHP_VERSION": "php", "RUBY_VERSION": "ruby", "GOLANG_VERSION": "go"}
 
 // clickhouseLabel is what the ClickHouse image has instead.
 const clickhouseLabel = "com.clickhouse.build.version"
@@ -372,6 +379,12 @@ func (c *Client) ImageInspect(ctx context.Context, ref string) (ImageInfo, error
 		engines := map[string]string{}
 		for _, kv := range r.Config.Env {
 			name, value, _ := strings.Cut(kv, "=")
+			if runtime, ok := runtimeEnv[name]; ok {
+				if info.Runtimes == nil {
+					info.Runtimes = map[string]string{}
+				}
+				info.Runtimes[runtime] = agent.CleanText(value, 32)
+			}
 			if engine, ok := engineEnv[name]; ok {
 				engines[engine] = agent.CleanText(value, 32)
 			}

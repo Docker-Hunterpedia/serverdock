@@ -360,3 +360,20 @@ func (d *Deps) dates() eol.Dates {
 	}
 	return got
 }
+
+// UsedInAttacks is CISA's list as the daily check last read it, by CVE id. known false: the
+// check is off or has no list, so nothing may be said about it.
+func (d *Deps) UsedInAttacks(ctx context.Context) (list map[string]string, known bool) {
+	if d == nil || !d.On(ctx) {
+		return nil, false
+	}
+	b, err := os.ReadFile(d.path(fileCISA))
+	if err != nil {
+		return nil, false
+	}
+	var k vuln.Known
+	if json.Unmarshal(b, &k) != nil || len(k.Known) == 0 {
+		return nil, false
+	}
+	return k.Known, true
+}

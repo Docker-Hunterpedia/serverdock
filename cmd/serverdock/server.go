@@ -46,6 +46,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/domainstore"
+	"github.com/Docker-Hunterpedia/serverdock/internal/fetch"
 	"github.com/Docker-Hunterpedia/serverdock/internal/guardops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"github.com/Docker-Hunterpedia/serverdock/internal/hostupdate"
@@ -64,6 +65,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/reqlog"
 	"github.com/Docker-Hunterpedia/serverdock/internal/sdnotify"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
+	"github.com/Docker-Hunterpedia/serverdock/internal/security"
 	"github.com/Docker-Hunterpedia/serverdock/internal/servers"
 	"github.com/Docker-Hunterpedia/serverdock/internal/settingssum"
 	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
@@ -790,6 +792,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	var restartWatch *deploy.RestartWatch // set below, before the scheduler runs (plan 0023)
 	var hostUpd *hostupdate.Deps          // set below, before the scheduler runs (plan 0030)
 	var hostJobs *hostjob.Deps            // set below, before the scheduler runs (plan 0049)
+	var secur *security.Deps              // set below, before the scheduler runs (plan 0059)
 	gate := &writeGate{}
 	// Builds (plan 0007): the builder, the GitHub App and the webhook verifier.
 	builds := newBuildWiring(st, box, docker, installID, log)
@@ -835,6 +838,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			return hostJobs.RunJob(ctx, j)
 		case jobs.KindServerOffline:
 			return serverSync.Load().RunOfflineCheck(ctx, j)
+		case jobs.KindSecurityCheck:
+			return secur.Run(ctx, j)
 		}
 		if jobs.IsSystemKind(j.Kind) {
 			return runSystemJob(ctx, sysInv, j)
@@ -863,6 +868,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 					previewHooks.JobDone(j)
 				}
 			}()
+			if j.Kind == jobs.KindHostUpdate && secur != nil {
+				secur.AfterUpdates(context.WithoutCancel(ctx)) // plan 0059 D5
+			}
 			if j.Kind == jobs.KindAdoptReturn {
 				sendAdoptionAlerts(context.WithoutCancel(ctx), alertEngine, log)
 			}
@@ -1469,6 +1477,24 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	dockerview.RegisterReads(reg, dockerView)
 	dockerview.RegisterPrune(reg, dockerView)
 	maint.daily = dailyHK
+	// Plan 0059: known vulnerabilities and end of support. Nothing is downloaded until an
+	// administrator switches the daily check on.
+	secur = &security.Deps{DB: st, Data: cfg.Data, Queue: sched, Jobs: jobStore, Episodes: shieldDeps.Episodes, Log: log,
+		Client: func(ctx context.Context, timeout time.Duration) *http.Client {
+			return fetch.Client(notifyPolicy(st, docker)(ctx), timeout)
+		},
+		Updates: hostUpd.Status, Kernel: kernelRelease, MemAvailable: memAvailable, Paths: security.SystemPaths(), URLs: security.Sources(),
+		Docker: func(ctx context.Context) (string, bool) {
+			f, err := engine.Facts(ctx)
+			return f.Version, err == nil && f.Version != ""
+		},
+		Image: func(ctx context.Context, id string) (map[string]string, error) {
+			// Docker here is asked directly: the runtimes are in no agent message.
+			info, err := docker.ImageInspect(ctx, id)
+			return info.Runtimes, err
+		}}
+	security.Register(reg, secur)
+	maint.vulnerabilities = secur.Task
 	liveLogs = &deploy.LiveLogs{DB: st, Routes: routes, Src: localLogs{h: h}, Secrets: secrets.ForService, Servers: ss, Deploys: logs}
 	deploy.RegisterLogActions(reg, liveLogs)
 	// Plan 0040: each registers nothing until its track fills it.

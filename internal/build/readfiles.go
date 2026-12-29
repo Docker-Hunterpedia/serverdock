@@ -110,6 +110,11 @@ func (b *Builder) ReadRepoFiles(ctx context.Context, req Request, appDir string,
 	if err := b.precheck(bctx, id, req.Repo); err != nil {
 		return nil, b.ctxFailure(bctx, err)
 	}
+	return b.filesFromGit(bctx, id, req, appDir, names, dir, log)
+}
+
+// filesFromGit is the run itself, on a builder that is running.
+func (b *Builder) filesFromGit(bctx context.Context, id string, req Request, appDir string, names []string, dir string, log *LogBuffer) ([]RepoFile, error) {
 	specs := fileSpecs(appDir, names)
 	failed := &Failure{Code: CodeConfig, Msg: "the repository could not be read"}
 	write := "mkdir -p " + filesDir + " && printf '%s' '" + filesDockerfile(specs) + "' > " + filesDir + "/Dockerfile"
