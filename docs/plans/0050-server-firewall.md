@@ -310,3 +310,4 @@ Review S1 to S2 together, S3 to S4 together, S5 to S6 together. S3 is the risky 
 - A change that went back while ServerDock was not running is not put into the activity log at the next start; the in-process timer records the others.
 - `serverdock firewall off` also removes `settings.json`.
 - `host.firewall_recorded` is the system action behind the activity entries.
+- **Sizes** (built without the web files): the program grew by about 132 KB gzip (364 KB uncompressed), more than the 60 KB expected. JavaScript in normal use is 693.7 KB gzip of the 800 KB budget (about 8 KB more, 5 KB expected).
