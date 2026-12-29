@@ -15,6 +15,12 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - The terminal on the server can be turned on and off in the dashboard, with a code. Turned off at the server, only the server turns it on again.
 - New guide: [Manage your server from the dashboard](docs/guides/your-server.md).
 
+### The update button
+- When a newer ServerDock is out, administrators see **Update** in the top bar and in the phone menu. It opens one window with what is new, the steps as the server reports them, and what happened. Settings › Updates uses the same window.
+- A release can carry a small signed list of what is new (`serverdock-news.txt`). Without it the window shows the link to the release notes.
+- API: `system.maintenance` gives `update.news` and `update.job.step`.
+- New guide: [Update ServerDock](docs/guides/update-serverdock.md).
+
 ### Fixes
 - Adding a new subdomain offers **Create record** when its zone is stored.
 - A template can make the domain's DNS record as it installs (`create_dns`).
@@ -23,6 +29,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - A service's page follows a restart or a deploy by itself.
 - Checkboxes line up with their labels.
 - Domains behind Cloudflare's proxy are described correctly.
+- If ServerDock cannot record that an update finished (for example a full disk), the new version now stays closed and tries again, instead of opening and later going back to the old state.
 - Warnings about pending updates, a needed restart and low disk space have a button to the page that fixes them, on ShieldDock and the Projects page. A command shows only when the button cannot be used, with the reason.
 - API: `shield.status` checks and `system.checks` give the command in a new `command` field; it is no longer part of `detail`.
 - Help links in the panel that opened a guide, the install page or the Compose page on GitHub now open the same page on https://serverdock.oday-bakkour.com.
