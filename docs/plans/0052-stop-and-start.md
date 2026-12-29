@@ -202,3 +202,17 @@ accessibility, footprint).
 
 Reviewer (plan and each group), systems (D1 to D7, D9), security (D4, D6, D8), accessibility (S6),
 footprint. No questions for the maintainer.
+
+## Built differently, or read one way
+
+- **Going back a move** of a stopped app is refused ("start it first"), instead of coming back
+  stopped: the safest reading.
+- **"Moved or copied"** (D7, Moves) is read as a move. Copying a project's settings to a new
+  environment starts nothing and is not refused.
+- **A skipped scheduled database dump** is a backup row marked failed with "skipped: the database is
+  stopped" (the table has no skipped state), and raises no `backup_failed` alert. Restore tests read
+  dumps already made and run as before.
+- **The Services list** does not follow a Stop or Start by itself, as it follows no deploy: it says
+  to use Refresh. The service's page follows it.
+- **A container that exits** in a service of several containers, all of them down, now reads
+  "Exited" (it read "Stopped"), which now means stopped on purpose.
