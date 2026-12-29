@@ -464,7 +464,7 @@ func (g sshGuard) arm(ctx context.Context, active []string) error {
 }
 
 // goBack runs the way back now and starts what ran before. A reason when SSH is not as it
-// should be afterwards.
+// should be afterwards. The caller does not hold the lock: the restore unit takes it.
 func (g sshGuard) goBack(ctx context.Context, active, listening []string) string {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
@@ -473,8 +473,15 @@ func (g sshGuard) goBack(ctx context.Context, active, listening []string) string
 	if len(listening) == 0 {
 		listening = places(g.sshdListen(ctx))
 	}
+	up := g.healthy(ctx, active, listening)
+	if !up {
+		// A plain start, with no reload, of what ran before.
+		_, _ = g.run(ctx, append([]string{"systemctl", "reset-failed"}, active...)...)
+		_, _ = g.run(ctx, append([]string{"systemctl", "start"}, active...)...)
+		up = g.healthy(ctx, active, listening)
+	}
 	switch {
-	case !g.healthy(ctx, active, listening):
+	case !up:
 		return hostjob.ReasonSSHNoAnswer
 	case err != nil:
 		g.say("the way back reported an error: %v", err)
@@ -776,6 +783,7 @@ func (g sshGuard) apply(ctx context.Context, id, session, seen string, next host
 	_, err = g.run(ctx, "systemctl", "try-reload-or-restart", "ssh.service")
 	if err != nil || !g.healthy(ctx, active, listening) {
 		g.say("SSH did not come back from the reload: going back")
+		unlock() // the restore unit takes the lock
 		g.goBack(ctx, active, listening)
 		return hostjob.ReasonSSHDied
 	}
@@ -799,6 +807,7 @@ func (g sshGuard) apply(ctx context.Context, id, session, seen string, next host
 		err = g.writeState(hostjob.SSHChangeFile, change)
 	}
 	if err != nil {
+		unlock() // the restore unit takes the lock
 		g.goBack(ctx, active, listening)
 		return hostjob.ReasonCommand
 	}

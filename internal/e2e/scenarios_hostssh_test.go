@@ -449,6 +449,10 @@ func TestE2EHostSSH(t *testing.T) {
 		r.want("the change", reason, "ssh_died")
 		r.sh("rm /etc/systemd/system/ssh.service.d/zz-sd-e2e.conf && systemctl daemon-reload", "as before")
 		r.open("after SSH died")
+		// The way back must not have waited for the job's own lock and then opened SSH instead.
+		if h.rootSh("systemctl is-failed serverdock-ssh-restore.service").Out == "failed\n" {
+			h.t.Error("the old settings could not be put back")
+		}
 		if r.pending() {
 			h.t.Error("something is left waiting")
 		}
