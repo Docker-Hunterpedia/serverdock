@@ -75,6 +75,8 @@ type NetsConfig struct {
 	Log   *slog.Logger
 	// Host connects to a server ("" is this one). Release must be called.
 	Host func(ctx context.Context, server string) (NetHost, error)
+	// Alert tells what a repair could not do on a server; "" means it is well again. May be nil.
+	Alert func(server, why string)
 }
 
 // Nets brings containers to the networks their services should be on.
@@ -443,6 +445,16 @@ type netContainer struct {
 	task    bool
 	main    bool
 	ok      bool
+	// gone: removed since it was listed.
+	gone bool
+}
+
+// named says which container still has the old reach, when it is a task.
+func (c *netContainer) named(err error) error {
+	if !c.task {
+		return err
+	}
+	return fmt.Errorf("a task of it is still running with the networks it started with: %w", err)
 }
 
 func (c *netContainer) args(phase, instance string) agentops.NetworkApplyArgs {
@@ -561,28 +573,45 @@ func (n *Nets) applyOn(ctx context.Context, server string, h NetHost, ids []int6
 	if err != nil {
 		return all(err)
 	}
-	complete := len(failed) == 0
+	// Projects that share a network change together; the others do not wait for them.
+	group := groups(m)
+	broken := map[int64]error{}
+	for id, err := range failed {
+		if svc := m.services[id]; svc != nil {
+			broken[group(svc.Project)] = err
+		}
+	}
 	for _, c := range cs {
 		if _, err := apply(ctx, h.Ops, c.args(agentops.PhaseConnect, h.Instance)); err != nil {
-			failed[c.service.ID], complete = err, false
+			if agentops.IsCode(err, agent.CodeNotFound) {
+				c.gone = true // removed since it was listed: nothing of it reaches anything
+				continue
+			}
+			err = c.named(err)
+			failed[c.service.ID], broken[group(c.service.Project)] = err, err
 			continue
 		}
 		c.ok = true
 	}
 	for _, c := range cs {
 		phase := agentops.PhaseDisconnect
-		if !complete {
+		if broken[group(c.service.Project)] != nil {
 			if !c.ok || !c.service.NoInternet {
 				continue
 			}
 			phase = agentops.PhaseInternet
 		}
-		if _, err := apply(ctx, h.Ops, c.args(phase, h.Instance)); err != nil {
-			failed[c.service.ID] = err
+		if c.gone {
+			continue
+		}
+		if _, err := apply(ctx, h.Ops, c.args(phase, h.Instance)); err != nil && !agentops.IsCode(err, agent.CodeNotFound) {
+			failed[c.service.ID] = c.named(err)
 		}
 	}
-	if !complete {
-		return all(errors.New("another service of this change could not be joined, so nothing was disconnected"))
+	for id, s := range want {
+		if failed[id] == nil && broken[group(s.Project)] != nil {
+			failed[id] = errors.New("another service that shares a network with it could not be joined, so nothing was disconnected")
+		}
 	}
 	for id, s := range want {
 		if failed[id] != nil {
@@ -597,6 +626,33 @@ func (n *Nets) applyOn(ctx context.Context, server string, h NetHost, ids []int6
 		}
 	}
 	return failed
+}
+
+// groups says which projects of a server have to change together: those that have a shared
+// network in common, through any number of them.
+func groups(m *netModel) func(project int64) int64 {
+	root := map[int64]int64{}
+	var find func(int64) int64
+	find = func(p int64) int64 {
+		up, ok := root[p]
+		if !ok || up == p {
+			return p
+		}
+		root[p] = find(up)
+		return root[p]
+	}
+	first := map[int64]int64{}
+	for _, id := range m.ids() {
+		s := m.services[id]
+		for _, n := range s.Shared {
+			if other, ok := first[n.ID]; ok {
+				root[find(s.Project)] = find(other)
+			} else {
+				first[n.ID] = s.Project
+			}
+		}
+	}
+	return find
 }
 
 // inUse reports whether any service has networks of its own: while none has, nothing here
@@ -710,6 +766,23 @@ func (n *Nets) RepairOn(ctx context.Context, server string, h NetHost) {
 	failed := n.applyOn(ctx, server, h, ids)
 	for id, err := range failed {
 		n.cfg.Log.Warn("a service's networks are still pending", "service", id, "err", agent.CleanText(err.Error(), 200))
+		// What could not be repaired is pending, so that the page says so.
+		if werr := n.cfg.DB.WriteTx(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE services SET network_rev = network_rev + 1 WHERE id = ? AND network_rev = network_applied_rev`, id)
+			return err
+		}); werr != nil {
+			warn(werr)
+		}
+	}
+	if n.cfg.Alert != nil {
+		why := ""
+		switch {
+		case res.FilterOff != "" && len(ids) > 0:
+			why = filterDoubt(res.Filtering)
+		case len(failed) > 0:
+			why = fmt.Sprintf("The networks of %d services could not be applied: they still reach what they reached before. Open the project's Networks page.", len(failed))
+		}
+		n.cfg.Alert(server, why)
 	}
 	if n.cfg.Audit != nil && (pending > 0 || res.Removed > 0) {
 		e := audit.Entry{ActorKind: "system", ActorID: "system", Action: "networks.repair", Target: "server:" + cmpOr(server, "local"), Risk: "mutate",
@@ -728,6 +801,23 @@ func cmpOr(a, b string) string {
 		return b
 	}
 	return a
+}
+
+// Look asks a server what it says about its networks; nothing is changed.
+func (n *Nets) Look(ctx context.Context, server string) (agentops.NetworkSweepResult, error) {
+	h, err := n.cfg.Host(ctx, server)
+	if err != nil {
+		return agentops.NetworkSweepResult{}, err
+	}
+	if h.Release != nil {
+		defer h.Release()
+	}
+	if h.Unsupported != "" {
+		return agentops.NetworkSweepResult{}, errors.New(h.Unsupported)
+	}
+	ctx, cancel := bounded(ctx)
+	defer cancel()
+	return h.Ops.NetworkSweep(ctx, agentops.NetworkSweepArgs{Look: true})
 }
 
 // Sweep removes the own and shared networks of a server that have no row and no container.
@@ -766,6 +856,9 @@ type StartOps struct {
 	projects *ProjectNets
 	instance string
 	server   string
+	// SplitTasks: an enrolled server's agent has networks/1, so every task is applied to
+	// between its create and its start.
+	SplitTasks bool
 }
 
 // Ops returns c wrapped so that every start applies networks first.
@@ -811,15 +904,17 @@ func (o StartOps) ContainerRestart(ctx context.Context, id string, grace int) er
 func (o StartOps) TaskStart(ctx context.Context, a agentops.TaskStartArgs) (string, error) {
 	if o.nets != nil {
 		service, err := strconv.ParseInt(a.Spec.Labels[agentops.LabelService], 10, 64)
-		if err == nil {
-			var needs bool
-			if err := o.nets.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services WHERE id = ? AND (network_rev > 0 OR no_internet = 1))`, service).Scan(&needs); err != nil {
+		// Always between create and start where the agent can: a change saved while the task is
+		// made then finds its container, or is read by it. Elsewhere only when something is set.
+		split := err == nil && (o.server == "" || o.SplitTasks)
+		if err == nil && !split {
+			if err := o.nets.cfg.DB.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM services WHERE id = ? AND (network_rev > 0 OR no_internet = 1))`, service).Scan(&split); err != nil {
 				return "", err
 			}
-			if needs {
-				a.Before = func(ctx context.Context, id string) error {
-					return o.nets.applyContainer(ctx, o.Client, o.projects, o.instance, o.server, service, id, "", true)
-				}
+		}
+		if split {
+			a.Before = func(ctx context.Context, id string) error {
+				return o.nets.applyContainer(ctx, o.Client, o.projects, o.instance, o.server, service, id, "", true)
 			}
 		}
 	}

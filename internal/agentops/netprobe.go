@@ -75,6 +75,20 @@ func (h *handlers) netProbe(ctx context.Context, raw json.RawMessage, _ *agent.O
 		}
 		binary = exe
 	}
+	within := []string{}
+	for _, name := range slices.Sorted(mapsKeys(info.Networks)) {
+		n, err := h.Docker.NetworkInspect(ctx, name)
+		if err != nil {
+			return nil, h.fail(ctx, agent.OpNetProbe, err)
+		}
+		if n.Subnet != "" {
+			within = append(within, n.Subnet)
+		}
+	}
+	if len(within) == 0 {
+		return ProbeResult{Result: NotTested, Detail: "the app is on no network"}, nil
+	}
+	ranges := strings.Join(within, ",")
 	// One at a time on a server.
 	h.probeMu.Lock()
 	defer h.probeMu.Unlock()
@@ -85,7 +99,7 @@ func (h *handlers) netProbe(ctx context.Context, raw json.RawMessage, _ *agent.O
 	}
 	spec := dockerapi.CreateSpec{
 		Image: img, User: policy.ProbeUser,
-		Entrypoint: []string{policy.ProbePath, "net-probe", a.Target, strconv.Itoa(a.Port)},
+		Entrypoint: []string{policy.ProbePath, "net-probe", a.Target, strconv.Itoa(a.Port), ranges},
 		Labels:     map[string]string{LabelManaged: "1", LabelInstance: h.Instance, policy.LabelProbe: "1"},
 		HostConfig: dockerapi.HostConfig{
 			RestartPolicy: dockerapi.RestartPolicy{Name: "no"},
@@ -97,7 +111,7 @@ func (h *handlers) netProbe(ctx context.Context, raw json.RawMessage, _ *agent.O
 		},
 		NetworkingConfig: dockerapi.NetworkingConfig{EndpointsConfig: map[string]dockerapi.EndpointConfig{}},
 	}
-	exp := policy.ProbeExpect{Instance: h.Instance, ImageID: img, Source: info.ID, Binary: binary, Target: a.Target, Port: a.Port}
+	exp := policy.ProbeExpect{Instance: h.Instance, ImageID: img, Source: info.ID, Binary: binary, Target: a.Target, Port: a.Port, Within: ranges}
 	pctx, cancel := context.WithTimeout(ctx, probeBound)
 	defer cancel()
 	id, err := h.Docker.ContainerCreate(pctx, "sd-"+h.Instance[:8]+"-net-probe", spec, func(body []byte) error { return policy.CheckNetProbe(body, exp) })

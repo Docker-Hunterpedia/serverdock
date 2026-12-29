@@ -9,7 +9,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/netip"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -29,8 +32,10 @@ type Result struct {
 	Millis int64  `json:"ms"`
 }
 
-// Run probes name:port within limit.
-func Run(ctx context.Context, name string, port int, limit time.Duration) Result {
+// Run probes name:port within limit. It connects only to an address inside one of within, the
+// networks of the container whose place it takes: a name that goes nowhere there may be
+// answered by the server's own resolver with a stranger's address, which is "not found".
+func Run(ctx context.Context, name string, port int, limit time.Duration, within []netip.Prefix) Result {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	start := time.Now()
@@ -42,7 +47,16 @@ func Run(ctx context.Context, name string, port int, limit time.Duration) Result
 		}
 		return Result{Result: NotFound, Millis: time.Since(start).Milliseconds()}
 	}
-	ip := addrs[0].IP.String()
+	ip := ""
+	for _, a := range addrs {
+		if at, ok := netip.AddrFromSlice(a.IP); ok && slices.ContainsFunc(within, func(p netip.Prefix) bool { return p.Contains(at.Unmap()) }) {
+			ip = at.Unmap().String()
+			break
+		}
+	}
+	if ip == "" {
+		return Result{Result: NotFound, Millis: time.Since(start).Milliseconds()}
+	}
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
 	res := Result{Result: Reached, Addr: ip, Millis: time.Since(start).Milliseconds()}
 	switch {
@@ -56,17 +70,34 @@ func Run(ctx context.Context, name string, port int, limit time.Duration) Result
 	return res
 }
 
-// Main is "net-probe <name> <port>".
+// Main is "net-probe <name> <port> <range>[,<range>…]".
 func Main(args []string, out io.Writer) int {
-	if len(args) != 2 {
+	if len(args) != 3 {
 		return 2
 	}
 	port, err := strconv.Atoi(args[1])
 	if err != nil || port < 1 || port > 65535 {
 		return 2
 	}
-	if json.NewEncoder(out).Encode(Run(context.Background(), args[0], port, 5*time.Second)) != nil {
+	within, err := Ranges(args[2])
+	if err != nil {
+		return 2
+	}
+	if json.NewEncoder(out).Encode(Run(context.Background(), args[0], port, 5*time.Second, within)) != nil {
 		return 1
 	}
 	return 0
+}
+
+// Ranges reads "10.0.0.0/25,10.1.0.0/25": at least one, and nothing wider than a /8.
+func Ranges(s string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, part := range strings.Split(s, ",") {
+		p, err := netip.ParsePrefix(part)
+		if err != nil || p.Bits() < 8 {
+			return nil, errors.New("not a list of address ranges")
+		}
+		out = append(out, p.Masked())
+	}
+	return out, nil
 }

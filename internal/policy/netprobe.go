@@ -3,7 +3,9 @@ package policy
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"strconv"
+	"strings"
 )
 
 // The helper of a connection test (plan 0053 D6): it shares the network of one of this
@@ -26,13 +28,24 @@ type ProbeExpect struct {
 	Binary   string // ServerDock's own program on this server
 	Target   string // the name to probe
 	Port     int
+	// Within are the address ranges of the source's networks: nothing else is dialled.
+	Within string
+}
+
+func rangeList(s string) bool {
+	for _, part := range strings.Split(s, ",") {
+		if p, err := netip.ParsePrefix(part); err != nil || p.Bits() < 8 {
+			return false
+		}
+	}
+	return true
 }
 
 // CheckNetProbe judges the final create body of a connection test's helper: every key that
 // is not named here refuses the body.
 func CheckNetProbe(body []byte, exp ProbeExpect) error {
 	if !instanceRe().MatchString(exp.Instance) || !imageIDRe().MatchString(exp.ImageID) || len(exp.Source) != 64 || exp.Binary == "" ||
-		(ValidateName(exp.Target) != nil && !ValidSharedAlias(exp.Target)) || exp.Port < 1 || exp.Port > 65535 {
+		(ValidateName(exp.Target) != nil && !ValidSharedAlias(exp.Target)) || !rangeList(exp.Within) || exp.Port < 1 || exp.Port > 65535 {
 		return errors.New("incomplete expectations")
 	}
 	root, err := parseStrict(body)
@@ -45,7 +58,7 @@ func CheckNetProbe(body []byte, exp ProbeExpect) error {
 	if root["Image"] != exp.ImageID || root["User"] != ProbeUser {
 		return errors.New("Image and User must be the helper's")
 	}
-	want := []string{ProbePath, "net-probe", exp.Target, strconv.Itoa(exp.Port)}
+	want := []string{ProbePath, "net-probe", exp.Target, strconv.Itoa(exp.Port), exp.Within}
 	if ep, ok := root["Entrypoint"].([]any); !ok || fmt.Sprint(ep) != fmt.Sprint(want) {
 		return errors.New("Entrypoint must be the probe")
 	}

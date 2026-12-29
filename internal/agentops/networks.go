@@ -9,9 +9,11 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/dockerapi"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
 )
@@ -80,8 +82,39 @@ type NetworkApplyResult struct {
 	// KeepsNetRaw: the container was made without dropping NET_RAW, so it may not join a
 	// shared network.
 	KeepsNetRaw bool `json:"keeps_net_raw,omitempty"`
-	// Engine is Docker's version, told by a read: the floor of "no internet".
+	Filtering
+}
+
+// Filtering is what speaks against Docker keeping containers apart, read each time.
+type Filtering struct {
+	// Engine is Docker's version: the floor of "no internet".
 	Engine string `json:"engine,omitempty"`
+	// FilterOff: why it certainly does not. FilterUnknown: why it could not be checked.
+	FilterOff     string `json:"filter_off,omitempty"`
+	FilterUnknown string `json:"filter_unknown,omitempty"`
+}
+
+const msgIPv6Engine = "Docker 26.0.0 and 26.0.1 leave IPv6 on inside containers, which nothing separates (update Docker)"
+
+func (h *handlers) filtering(ctx context.Context) Filtering {
+	var f Filtering
+	f.FilterOff, f.FilterUnknown = checks.IPv4Filtering(hostFS)
+	engine, _, err := h.Docker.Info(ctx)
+	f.Engine = engine
+	switch v, _, _ := strings.Cut(engine, "-"); {
+	case err != nil:
+		f.FilterUnknown = "Docker did not say its version"
+	case v == "26.0.0" || v == "26.0.1":
+		f.FilterOff = msgIPv6Engine
+	}
+	return f
+}
+
+// appFiltered reports whether the app network's IPv6 passed the check of --app-ipv6 (plan
+// 0043): then its addresses are filtered like the IPv4 ones.
+func (h *handlers) appFiltered() bool {
+	st := h.ipv6Status()
+	return st != nil && st.On && st.Reason == ""
 }
 
 // NetworkSweepArgs lists the own and shared networks the control plane still has. With
@@ -103,7 +136,11 @@ type NetworkMember struct {
 type NetworkSweepResult struct {
 	Removed int             `json:"removed"`
 	Members []NetworkMember `json:"members"`
+	Filtering
 }
+
+// OthersNetwork stands for the name of a network that may not be told.
+const OthersNetwork = "a network ServerDock did not make"
 
 // maxSweepMembers bounds the list.
 const maxSweepMembers = 100
@@ -318,11 +355,7 @@ func (h *handlers) networkApply(ctx context.Context, raw json.RawMessage, _ *age
 		return nil, err
 	}
 	res.KeepsNetRaw = !dropsNetRaw(info.CapDrop)
-	if a.Phase == PhaseRead {
-		if engine, _, err := h.Docker.Info(ctx); err == nil {
-			res.Engine = engine
-		}
-	}
+	res.Filtering = h.filtering(ctx)
 	return res, nil
 }
 
@@ -535,6 +568,13 @@ func (h *handlers) networksOf(ctx context.Context, id string) (NetworkApplyResul
 			on.Internal = n.Internal
 			on.Ours = n.Labels[LabelInstance] == h.Instance
 		}
+		if on.Ours && name == policy.AppNetworkName(h.Instance) && h.appFiltered() {
+			on.IPv6 = false
+		}
+		// The panel is told no names of others' things (--docker-page own).
+		if !on.Ours && h.Remote && h.dockerMode() == DockerPageOwn {
+			on.Name = OthersNetwork
+		}
 		res.On = append(res.On, on)
 	}
 	return res, nil
@@ -549,7 +589,7 @@ func (h *handlers) networkSweep(ctx context.Context, raw json.RawMessage, _ *age
 	if err != nil {
 		return nil, h.fail(ctx, agent.OpNetworkSweep, err)
 	}
-	res := NetworkSweepResult{Members: []NetworkMember{}}
+	res := NetworkSweepResult{Members: []NetworkMember{}, Filtering: h.filtering(ctx)}
 	if !a.Look {
 		h.probeMu.Lock()
 		h.removeProbes(ctx) // left by a stop
@@ -567,6 +607,9 @@ func (h *handlers) networkSweep(ctx context.Context, raw json.RawMessage, _ *age
 			m := NetworkMember{Network: name}
 			if len(c.Names) > 0 {
 				m.Container = agent.CleanText(c.Names[0], 128)
+			}
+			if c.Labels[LabelInstance] != h.Instance && h.Remote && h.dockerMode() == DockerPageOwn {
+				m.Container = "a container ServerDock did not make"
 			}
 			if c.Labels[LabelInstance] == h.Instance {
 				m.Service = c.Labels[LabelService]

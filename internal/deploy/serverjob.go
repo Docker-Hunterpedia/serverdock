@@ -92,7 +92,9 @@ func (ss *ServerSync) ForJob(ctx context.Context, name string) (*JobBundle, erro
 		Host:     serverHost{mem: st.MemBytes, cpus: st.CPUs},
 	}
 	if ss.cfg.Nets != nil {
-		jb.Ops = ss.cfg.Nets.Ops(lease.Ops, jb.Projects, instance, row.Name)
+		ops := ss.cfg.Nets.Ops(lease.Ops, jb.Projects, instance, row.Name)
+		ops.SplitTasks = lease.HasCap(agent.CapNetworks)
+		jb.Ops = ops
 	}
 	if ss.cfg.Registries != nil {
 		jb.Registries = &serverRegistries{inner: ss.cfg.Registries, server: row.Name}

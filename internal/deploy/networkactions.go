@@ -80,7 +80,9 @@ type NetworkView struct {
 
 // NetworkServiceView is one service of the project.
 type NetworkServiceView struct {
-	Name string `json:"name"`
+	// Doubt: why "these two are apart" is not certain for a pair with this service.
+	Doubt string `json:"doubt,omitempty" doc:"why a separation of this service is not certain, in words"`
+	Name  string `json:"name"`
 	// Kind is app, database, pooler or static.
 	Kind string `json:"kind"`
 	Port int    `json:"port,omitempty"`
@@ -102,11 +104,14 @@ type ProjectNetworksOut struct {
 	Project string `json:"project"`
 	Server  string `json:"server" doc:"the server's name, empty for this one"`
 	// Unsupported says why the controls are off ("" they are on).
-	Unsupported string               `json:"unsupported,omitempty"`
-	Preview     bool                 `json:"preview"`
-	Services    []NetworkServiceView `json:"services"`
-	Networks    []NetworkView        `json:"networks" doc:"the project's own networks, and every shared network of its server"`
-	Elsewhere   []NetMember          `json:"elsewhere" doc:"the services of the server's other projects that can join a shared network"`
+	Unsupported string `json:"unsupported,omitempty"`
+	Preview     bool   `json:"preview"`
+	// Doubt says why no pair of this server can be promised to be apart ("" none).
+	Doubt     string               `json:"doubt,omitempty" doc:"why separation cannot be promised on this server, in words"`
+	Preset    string               `json:"preset,omitempty" doc:"open or database when the saved networks are exactly that preset"`
+	Services  []NetworkServiceView `json:"services"`
+	Networks  []NetworkView        `json:"networks" doc:"the project's own networks, and every shared network of its server"`
+	Elsewhere []NetMember          `json:"elsewhere" doc:"the services of the server's other projects that can join a shared network"`
 }
 
 // NetworkNew is a network to make, with its first members.
@@ -323,11 +328,13 @@ type DockerNetworkView struct {
 	Project string      `json:"project,omitempty"`
 	Subnet  string      `json:"subnet,omitempty"`
 	Members []NetMember `json:"members"`
+	Pending []string    `json:"pending,omitempty" doc:"members (project/service) whose saved networks are not applied yet"`
 }
 
 // DockerNetworksOut is the output of docker.networks.
 type DockerNetworksOut struct {
 	Unsupported string              `json:"unsupported,omitempty"`
+	Doubt       string              `json:"doubt,omitempty" doc:"why separation cannot be promised on this server, in words"`
 	Networks    []DockerNetworkView `json:"networks"`
 	Services    []NetMember         `json:"services" doc:"what can join a shared network of this server"`
 }
@@ -350,8 +357,8 @@ func RegisterNetworkActions(reg *actions.Registry, deps NetworkDeps) {
 		Name: "projects.networks", Summary: "Which services of a project can reach each other: its networks, the shared ones of its server, and what is not applied yet.",
 		Risk: actions.RiskRead, Scope: actions.ScopeRead,
 		Target: func(in ProjectNetworksIn) string { return "project:" + in.Project },
-		Execute: func(ctx context.Context, _ actions.Call, in ProjectNetworksIn) (ProjectNetworksOut, error) {
-			return a.read(ctx, in)
+		Execute: func(ctx context.Context, c actions.Call, in ProjectNetworksIn) (ProjectNetworksOut, error) {
+			return a.read(ctx, c.Actor.Role() == actions.RoleAdmin, in)
 		},
 	})
 	actions.Register(reg, actions.Def[NetworksSaveIn, NetworksChangeOut]{
@@ -462,7 +469,7 @@ func (a *netActions) host(ctx context.Context, server string) (NetHost, func(), 
 
 // ---- reading ----
 
-func (a *netActions) read(ctx context.Context, in ProjectNetworksIn) (ProjectNetworksOut, error) {
+func (a *netActions) read(ctx context.Context, admin bool, in ProjectNetworksIn) (ProjectNetworksOut, error) {
 	out := ProjectNetworksOut{Project: in.Project, Services: []NetworkServiceView{}, Networks: []NetworkView{}, Elsewhere: []NetMember{}}
 	p, err := a.project(ctx, in.Project)
 	if err != nil {
@@ -488,6 +495,9 @@ func (a *netActions) read(ctx context.Context, in ProjectNetworksIn) (ProjectNet
 	rctx, cancel := bounded(ctx)
 	defer cancel()
 	foreign := map[string][]string{}
+	if !connected {
+		out.Doubt = "The server could not be asked."
+	}
 	want := map[int64]*netService{}
 	for _, id := range m.ids() {
 		if s := m.services[id]; s.Project == p.id && s.needs() && !s.Static {
@@ -496,13 +506,19 @@ func (a *netActions) read(ctx context.Context, in ProjectNetworksIn) (ProjectNet
 	}
 	seen := map[int64][]agentops.NetworkOn{}
 	unknown := map[int64]bool{}
+	taskBehind := map[int64]bool{}
 	if connected {
-		if len(m.networks) > 0 {
+		{
+			// Read for every project: the preset is offered to one without networks too.
 			keep := []int64{}
 			for _, n := range m.networks {
 				keep = append(keep, n.ID)
 			}
-			if res, err := h.Ops.NetworkSweep(rctx, agentops.NetworkSweepArgs{Keep: keep, Look: true}); err == nil {
+			res, err := h.Ops.NetworkSweep(rctx, agentops.NetworkSweepArgs{Keep: keep, Look: true})
+			if err != nil {
+				out.Doubt = "The server's networks could not be read."
+			} else {
+				out.Doubt = filterDoubt(res.Filtering)
 				for _, mem := range res.Members {
 					if mem.Service == "" {
 						foreign[mem.Network] = append(foreign[mem.Network], mem.Container)
@@ -519,6 +535,9 @@ func (a *netActions) read(ctx context.Context, in ProjectNetworksIn) (ProjectNet
 					continue
 				}
 				seen[c.service.ID] = append(seen[c.service.ID], res.On...)
+				if c.task && c.service.pending() {
+					taskBehind[c.service.ID] = true
+				}
 			}
 			if err != nil {
 				for id := range want {
@@ -547,23 +566,53 @@ func (a *netActions) read(ctx context.Context, in ProjectNetworksIn) (ProjectNet
 		case s.IsDatabase:
 			v.Kind = "database"
 		}
+		if taskBehind[id] {
+			v.Warnings = append(v.Warnings, "A task of "+s.Name+" may still be running with the networks it started with.")
+		}
 		for _, on := range seen[id] {
+			if !admin && !on.Ours {
+				on.Name = agentops.OthersNetwork
+			}
 			switch {
 			case !on.Internal && !on.Ours && v.Through == "":
 				v.Through = on.Name
-			case !on.Ours && !slices.Contains(v.Warnings, "Also on "+on.Name+", which ServerDock did not make."):
-				v.Warnings = append(v.Warnings, "Also on "+on.Name+", which ServerDock did not make.")
+			case !on.Ours:
+				w := "Also on " + on.Name + ", which ServerDock did not make."
+				if on.Name == agentops.OthersNetwork {
+					w = "Also on " + on.Name + "."
+				}
+				if !slices.Contains(v.Warnings, w) {
+					v.Warnings = append(v.Warnings, w)
+				}
 			}
 			if on.IPv6 && on.Ours && !slices.Contains(v.Warnings, ipv6Warning) {
 				v.Warnings = append(v.Warnings, ipv6Warning)
 			}
+			// What can carry a connection the settings do not show.
+			switch {
+			case !on.Ours && on.Name == agentops.OthersNetwork:
+				v.Doubt = s.Name + " is also on " + on.Name
+			case !on.Ours:
+				v.Doubt = s.Name + " is also on " + on.Name + ", which ServerDock did not make"
+			case on.IPv6:
+				v.Doubt = s.Name + " has an IPv6 address, which the networks do not separate"
+			}
+		}
+		if !s.pending() && h.Instance != "" {
+			if extra := beyond(h.Instance, s, m, seen[id]); extra != "" {
+				v.Warnings = append(v.Warnings, "Also on "+extra+", though the settings say otherwise.")
+				v.Doubt = s.Name + " is also on " + extra
+			}
+		}
+		if unknown[id] {
+			v.Doubt = "the containers of " + s.Name + " could not be read"
 		}
 		switch {
 		case s.pending():
 			v.Internet = "not_applied"
 		case v.Through != "":
 			v.Internet = "through"
-		case s.NoInternet && (unknown[id] || !connected):
+		case s.NoInternet && (unknown[id] || !connected || out.Doubt != ""):
 			v.Internet = "unknown"
 		case s.NoInternet:
 			v.Internet = "no"
@@ -587,16 +636,33 @@ func (a *netActions) read(ctx context.Context, in ProjectNetworksIn) (ProjectNet
 			}
 		}
 		if h.Instance != "" {
-			v.Foreign = append(v.Foreign, foreign[policy.OwnNetworkName(h.Instance, n.ID)]...)
+			// Others' containers are named to administrators only, as on the Docker page.
+			if admin {
+				v.Foreign = append(v.Foreign, foreign[policy.OwnNetworkName(h.Instance, n.ID)]...)
+			} else if len(foreign[policy.OwnNetworkName(h.Instance, n.ID)]) > 0 {
+				v.Foreign = append(v.Foreign, "a container ServerDock did not make")
+			}
 		}
 		out.Networks = append(out.Networks, v)
 	}
+	out.Preset = a.presetNow(ctx, p, m)
 	slices.SortFunc(out.Services, func(x, y NetworkServiceView) int { return strings.Compare(x.Name, y.Name) })
 	slices.SortFunc(out.Elsewhere, func(x, y NetMember) int { return strings.Compare(x.Project+"/"+x.Service, y.Project+"/"+y.Service) })
 	return out, nil
 }
 
 const ipv6Warning = "Not separated over IPv6: this container has an IPv6 address."
+
+// filterDoubt is why separation cannot be promised on a server, in words; "" it can.
+func filterDoubt(f agentops.Filtering) string {
+	switch {
+	case f.FilterOff != "":
+		return "Networks do not separate anything on this server: " + agent.CleanText(f.FilterOff, 200)
+	case f.FilterUnknown != "":
+		return "Whether this server keeps networks apart could not be checked: " + agent.CleanText(f.FilterUnknown, 200)
+	}
+	return ""
+}
 
 func (s *netService) in(network int64) bool {
 	has := func(n netRow) bool { return n.ID == network }
@@ -818,6 +884,21 @@ func (d *draft) changes() []string {
 			out = append(out, "the network "+row.Name+" is removed")
 		}
 	}
+	// A network that is made is named with who goes in it, when anything else changes.
+	for _, row := range d.created {
+		if len(out) == 0 {
+			break
+		}
+		members := []string{}
+		for _, x := range ids {
+			if slices.Contains(d.members[x], row.ID) {
+				members = append(members, name(d.m.services[x]))
+			}
+		}
+		if len(members) > 0 {
+			out = append(out, "the network "+row.Name+" is made with "+strings.Join(members, ", "))
+		}
+	}
 	slices.Sort(out)
 	return out
 }
@@ -827,6 +908,11 @@ func cmpID(database, self int64) int64 {
 		return database
 	}
 	return self
+}
+
+// parts reports whether a line of changes takes reach away.
+func parts(line string) bool {
+	return strings.HasSuffix(line, " can no longer reach each other") || strings.HasSuffix(line, " will not reach the internet")
 }
 
 // commit checks a draft against its confirmation and the server, writes it and applies it.
@@ -839,6 +925,18 @@ func (a *netActions) commit(ctx context.Context, h NetHost, server string, d *dr
 	}
 	if h.Unsupported != "" && (len(lines) > 0 || len(d.created) > 0) {
 		return out, actions.Conflict("%s", h.Unsupported)
+	}
+	// Nothing new is promised to be apart where Docker does not filter.
+	if slices.ContainsFunc(lines, parts) {
+		rctx, cancel := bounded(ctx)
+		res, err := h.Ops.NetworkSweep(rctx, agentops.NetworkSweepArgs{Look: true})
+		cancel()
+		switch {
+		case err != nil:
+			return out, &actions.UserError{Kind: actions.ErrUnavailable, Msg: "the server did not answer; nothing was changed"}
+		case res.FilterOff != "":
+			return out, actions.Conflict("networks do not separate anything on this server: %s. Nothing was changed", agent.CleanText(res.FilterOff, 200))
+		}
 	}
 	// Every refusal comes before the change is stored.
 	if err := a.refuse(ctx, h, d); err != nil {
@@ -1120,6 +1218,61 @@ func (a *netActions) preset(ctx context.Context, in NetworksPresetIn) (NetworksC
 	})
 }
 
+// beyond names a network of ServerDock's that a service's container is on and its saved
+// settings do not give it: the project network beside an own one, or another own network.
+func beyond(instance string, s *netService, m *netModel, on []agentops.NetworkOn) string {
+	of := s
+	if s.Database != 0 {
+		if d := m.services[s.Database]; d != nil {
+			of = d
+		}
+	}
+	for _, o := range on {
+		if len(of.Own) > 0 && o.Name == policy.ProjectNetworkName(instance, s.Project) {
+			return "the project network"
+		}
+		if id, ok := policy.ParseOwnNetworkName(instance, o.Name); ok && !of.in(id) {
+			if n, known := m.network(id); known {
+				return "the network " + n.Name
+			}
+			return "a network that was removed"
+		}
+	}
+	return ""
+}
+
+// presetNow is the preset the saved networks are exactly, or "": a network a person named
+// "database" says nothing about what is in it.
+func (a *netActions) presetNow(ctx context.Context, p netProject, m *netModel) string {
+	own := map[string]int64{}
+	for _, n := range m.networks {
+		if n.Project == p.id {
+			own[n.Name] = n.ID
+		}
+	}
+	switch {
+	case len(own) == 0:
+		return "open"
+	case len(own) != 2 || own["database"] == 0 || own["app"] == 0:
+		return ""
+	}
+	d := newDraft(m)
+	for _, id := range own {
+		d.remove(id)
+	}
+	if err := a.protectDatabase(ctx, p, d); err != nil {
+		return ""
+	}
+	for _, c := range d.created {
+		for id, s := range m.services {
+			if s.Project == p.id && !s.Static && s.Database == 0 && s.in(own[c.Name]) != slices.Contains(d.members[id], c.ID) {
+				return ""
+			}
+		}
+	}
+	return "database"
+}
+
 // links are the project's "uses" links, from the variables.
 func (a *netActions) links(ctx context.Context, p netProject) ([]ServiceLink, error) {
 	if a.Box == nil {
@@ -1334,6 +1487,17 @@ func (a *netActions) docker(ctx context.Context, in DockerNetworksIn) (DockerNet
 		defer h.Release()
 	}
 	out.Unsupported = h.Unsupported
+	if h.Unsupported == "" {
+		keep := []int64{}
+		rctx, cancel := bounded(ctx)
+		res, err := h.Ops.NetworkSweep(rctx, agentops.NetworkSweepArgs{Keep: keep, Look: true})
+		cancel()
+		if err != nil {
+			out.Doubt = "The server's networks could not be read."
+		} else {
+			out.Doubt = filterDoubt(res.Filtering)
+		}
+	}
 	m, err := loadNetModel(ctx, a.Nets.cfg.DB.R, in.Server)
 	if err != nil {
 		return out, a.fail(err, "docker")
@@ -1392,6 +1556,19 @@ func (a *netActions) docker(ctx context.Context, in DockerNetworksIn) (DockerNet
 			}
 		}
 		out.Networks = append(out.Networks, v)
+	}
+	waiting := map[NetMember]bool{}
+	for _, id := range m.ids() {
+		if s := m.services[id]; s.pending() {
+			waiting[NetMember{s.ProjectName, s.Name}] = true
+		}
+	}
+	for i := range out.Networks {
+		for _, mem := range out.Networks[i].Members {
+			if waiting[mem] {
+				out.Networks[i].Pending = append(out.Networks[i].Pending, mem.Project+"/"+mem.Service)
+			}
+		}
 	}
 	return out, nil
 }

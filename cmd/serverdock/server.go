@@ -1111,7 +1111,10 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	builds.engine.Servers = resolver
 	previewKit := &deploy.PreviewKit{}
-	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Audit: auditLog, ResyncApp: resyncApp, PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
+	var nets *deploy.Nets // made below, once the servers can be reached
+	deploy.RegisterServiceActions(reg, deploy.ServiceDeps{Audit: auditLog, NetLook: func(ctx context.Context, server string) (agentops.NetworkSweepResult, error) {
+		return nets.Look(ctx, server)
+	}, ResyncApp: resyncApp, PreviewKit: previewKit, TemplateResets: templates.Resets(catalogfiles.FS), Hooks: tr.Hooks, DNS: dnsSide, Builds: builds.engine, Cron: cronJobs,
 		DB: st, Routes: routes, Check: domainCheck, DomainStore: domStore, Boot: booter.Run, NoProxy: !cfg.Proxy, Policy: cfg.policyOptions(), ReservedPorts: reserved, Box: box,
 		Exposure: opsClient, Binds: binds, Containers: opsClient, Images: opsClient, Host: engine, Jobs: sched, StreamUp: func() bool { return rec.Up() }, Kick: func() { rec.Kick() }, PanelAddrs: panelAddrs(cfg.HTTPSListen), Log: log, AutoUpdate: autoHub, ResolveAlert: alertEngine.Resolve, Gate: resolver, Servers: lateServers{&serverSync}, LogRoot: filepath.Join(cfg.Data, "deploy-logs"),
 	})
@@ -1298,7 +1301,8 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 			}
 			return v
 		}}
-	nets := deploy.NewNets(deploy.NetsConfig{DB: st, Audit: auditLog, Log: log, Host: netHosts.Host})
+	nets = deploy.NewNets(deploy.NetsConfig{DB: st, Audit: auditLog, Log: log, Host: netHosts.Host,
+		Alert: func(server, why string) { alertEngine.Networks(server, why) }})
 	startOps := nets.Ops(opsClient, projects, installID, "")
 	deploy.RegisterNetworkActions(reg, deploy.NetworkDeps{Nets: nets, Box: box, Log: log})
 	// Deploy logs (step 11): the tail of a container's output is kept before it is removed.

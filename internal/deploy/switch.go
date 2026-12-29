@@ -485,6 +485,11 @@ func (rn *run) commitTx(ctx context.Context) error {
 		rn.committed = true
 		rn.trace("commit")
 	}
+	// Names of projects may have been swapped, and with them a name in a shared network
+	// (plan 0053 D2): connected again now. What cannot be is shown as pending.
+	if err == nil && rn.snap.Move != 0 && rn.r.cfg.Nets != nil {
+		rn.r.cfg.Nets.Repair(context.WithoutCancel(ctx), rn.r.server.Name)
+	}
 	if err == nil && rn.snap.Switch != nil {
 		pausePoint("data_commit:after")
 		reportSwitch(ctx, rn.r.cfg.DB, rn.r.cfg.Hooks, rn.dataDeploy(), rn.r.cfg.Log)

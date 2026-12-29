@@ -25,6 +25,9 @@ type isoOps struct {
 	calls    []string
 	failOn   string
 	during   func()
+	// unfiltered and on are what the server answers when it is read.
+	filter agentops.Filtering
+	on     []agentops.NetworkOn
 }
 
 func (o *isoOps) ContainerList(context.Context) (agentops.ListResult, error) {
@@ -52,11 +55,11 @@ func (o *isoOps) NetworkApply(_ context.Context, a agentops.NetworkApplyArgs) (a
 	if a.Phase == agentops.PhaseConnect && a.Container == o.failOn {
 		return agentops.NetworkApplyResult{}, errors.New("docker said no")
 	}
-	return agentops.NetworkApplyResult{}, nil
+	return agentops.NetworkApplyResult{On: o.on}, nil
 }
 
 func (o *isoOps) NetworkSweep(context.Context, agentops.NetworkSweepArgs) (agentops.NetworkSweepResult, error) {
-	return agentops.NetworkSweepResult{}, nil // one look for orphans at a reconnect
+	return agentops.NetworkSweepResult{Filtering: o.filter}, nil // one look for orphans at a reconnect
 }
 
 func (o *isoOps) NetworkRemove(context.Context, string) error { return nil }
@@ -215,5 +218,110 @@ func TestNetworkActionsRolesAndConfirm(t *testing.T) {
 	}
 	if err := st.R.QueryRow(`SELECT count(*) FROM networks`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("the network stayed: %d %v", n, err)
+	}
+}
+
+// A "No" is promised only when nothing is known that breaks it, and a network a person
+// named "database" is not the preset.
+func TestTheViewSaysWhatItCannotPromise(t *testing.T) {
+	st, web, db := isoStore(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	al, err := audit.New(st, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec(t, st, `INSERT INTO networks(id, name, project_id, created_at) VALUES (1, 'database', 1, 'x')`)
+	mustExec(t, st, `INSERT INTO network_members(network_id, service_id) VALUES (1, ?)`, web)
+	mustExec(t, st, `UPDATE services SET network_rev = 1 WHERE id IN (?, ?)`, web, db)
+	ops := &isoOps{services: []int64{web, db}}
+	reg := actions.New(al, log)
+	RegisterNetworkActions(reg, NetworkDeps{Nets: isoNets(st, ops), Log: log})
+	read := func(action, in string, out any) {
+		res, err := reg.Invoke(context.Background(), actions.UserActor("u", actions.RoleAdmin, actions.ScopeAdmin, time.Now()), action, []byte(in), actions.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(res)
+		if err := json.Unmarshal(b, out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out ProjectNetworksOut
+	read("projects.networks", `{"project":"p"}`, &out)
+	if out.Doubt != "" || out.Preset != "" || out.Services[0].Doubt != "" {
+		t.Errorf("nothing is wrong: %+v", out)
+	}
+	ops.on = []agentops.NetworkOn{{Name: "theirs", Internal: true}}
+	read("projects.networks", `{"project":"p"}`, &out)
+	if !strings.Contains(out.Services[0].Doubt, "theirs") {
+		t.Errorf("a network ServerDock did not make: %+v", out.Services[0])
+	}
+	ops.on, ops.filter = nil, agentops.Filtering{FilterOff: "iptables is off"}
+	read("projects.networks", `{"project":"p"}`, &out)
+	if !strings.HasPrefix(out.Doubt, "Networks do not separate") {
+		t.Errorf("rules off: %q", out.Doubt)
+	}
+	var docker DockerNetworksOut
+	read("docker.networks", `{}`, &docker)
+	if !strings.HasPrefix(docker.Doubt, "Networks do not separate") || !slices.ContainsFunc(docker.Networks, func(n DockerNetworkView) bool { return len(n.Pending) > 0 }) {
+		t.Errorf("the Docker page: %+v", docker)
+	}
+}
+
+// Where Docker does not filter, a new separation is refused; where that cannot be checked
+// it is made, and the page says so.
+func TestASeparationIsRefusedWhereDockerDoesNotFilter(t *testing.T) {
+	st, web, db := isoStore(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	al, err := audit.New(st, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops := &isoOps{services: []int64{web, db}, filter: agentops.Filtering{FilterOff: "iptables is off"}}
+	reg := actions.New(al, log)
+	RegisterNetworkActions(reg, NetworkDeps{Nets: isoNets(st, ops), Log: log})
+	save := func(in string) error {
+		_, err := reg.Invoke(context.Background(), actions.UserActor("u", actions.RoleAdmin, actions.ScopeAdmin, time.Now()), "networks.save", []byte(in), actions.Options{})
+		return err
+	}
+	const change = `{"project":"p","create":[{"name":"back","services":["db"]}]`
+	var ue *actions.UserError
+	if err := save(change + `}`); !errors.As(err, &ue) || ue.Code != codeConfirmReach {
+		t.Fatalf("%v", err)
+	}
+	confirm, _ := json.Marshal(ue.Names)
+	if err := save(change + `,"confirm":` + string(confirm) + `}`); err == nil || !strings.Contains(err.Error(), "do not separate") {
+		t.Fatalf("a separation with the filter off: %v", err)
+	}
+	ops.filter = agentops.Filtering{FilterUnknown: "no unit"}
+	if err := save(change + `,"confirm":` + string(confirm) + `}`); err != nil {
+		t.Fatalf("not judged is no refusal: %v", err)
+	}
+}
+
+// One service that cannot be joined does not hold up a project that shares nothing with it,
+// and a repair that fails leaves it pending and says so.
+func TestAFailedServiceStopsOnlyItsOwnGroup(t *testing.T) {
+	st, web, _ := isoStore(t)
+	other := addProject(t, st, "other")
+	api := addServiceTo(t, st, other, "api")
+	mustExec(t, st, `UPDATE services SET network_rev = 1, network_applied_rev = 1 WHERE id IN (?, ?)`, web, api)
+	mustExec(t, st, `INSERT INTO networks(id, name, project_id, created_at) VALUES (1, 'back', 1, 'x'), (2, 'back', ?, 'x')`, other)
+	mustExec(t, st, `INSERT INTO network_members(network_id, service_id) VALUES (1, ?), (2, ?)`, web, api)
+	ops := &isoOps{services: []int64{web, api}, failOn: "c" + strconv.FormatInt(web, 10)}
+	var told []string
+	n := isoNets(st, ops)
+	n.cfg.Alert = func(_, why string) { told = append(told, why) }
+	n.Repair(context.Background(), "")
+	if !slices.Contains(ops.calls, "disconnect c"+strconv.FormatInt(api, 10)) || pendingNow(t, st, api) {
+		t.Errorf("the other project waited: %v", ops.calls)
+	}
+	if !pendingNow(t, st, web) || len(told) != 1 || told[0] == "" {
+		t.Errorf("the failure is not shown: %v %q", pendingNow(t, st, web), told)
+	}
+	ops.failOn = ""
+	n.Repair(context.Background(), "")
+	if pendingNow(t, st, web) || told[len(told)-1] != "" {
+		t.Errorf("well again: %q", told)
 	}
 }
