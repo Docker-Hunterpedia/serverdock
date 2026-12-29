@@ -6,16 +6,18 @@
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import EnvironmentSwitcher from '../../../../lib/EnvironmentSwitcher.svelte';
+	import GuideLink from '../../../../lib/GuideLink.svelte';
 	import MenuButton, { type MenuEntry } from '../../../../lib/MenuButton.svelte';
 	import PageHeading from '../../../../lib/PageHeading.svelte';
 	import PopMenu from '../../../../lib/PopMenu.svelte';
 	import RestoreHold from '../../../../lib/RestoreHold.svelte';
-	import { runAction } from '../../../../lib/api';
+	import { ApiError, runAction } from '../../../../lib/api';
 	import { isAdmin } from '../../../../lib/me.svelte';
 	import { previewNumber } from '../../../../lib/previews';
 	import { createEntries } from '../../../../lib/projectcreate';
 	import { ProjectCtx, setProject } from '../../../../lib/project.svelte';
 	import { screen } from '../../../../lib/screen.svelte';
+	import { docUrl } from '../../../../lib/site';
 	import { loadErrorMessage, mutationMessage, type Service } from '../../../../lib/services';
 	import { serviceEntries, type ServiceDo } from '../../../../lib/servicemenu';
 	import { builtHere } from '../../../../lib/versions';
@@ -65,6 +67,7 @@
 			await tick();
 			alerts?.focusStatus();
 		} catch (e) {
+			if (!(e instanceof ApiError)) throw e;
 			const msg = (await loadErrorMessage(e)) === undefined ? undefined : mutationMessage(e);
 			await ctx.load();
 			if (msg !== undefined) await ctx.alert(msg);
@@ -130,6 +133,7 @@
 	</div>
 	{#if ctx.known}
 		<div class="actions">
+			<GuideLink href={docUrl('guides/project-page/')} about="the project page" />
 			<button type="button" onclick={() => !ctx.loading && ctx.load(true)} aria-disabled={ctx.loading ? 'true' : undefined}>Refresh</button>
 			{#if isAdmin()}<div class="create"><MenuButton label="Create" icon="plus" items={create} /></div>{/if}
 		</div>

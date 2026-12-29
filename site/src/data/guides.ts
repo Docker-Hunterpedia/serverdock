@@ -19,6 +19,7 @@ const list: [title: string, guides: [slug: string, label: string, text: string][
 		['config-file', 'Configure an app with serverdock.toml', 'Keep the way your app runs in a file in your repository.'],
 	]],
 	['Run your app', [
+		['project-page', 'See a project on one page', 'Arrange the services of a project on a canvas, or list them in a grid.'],
 		['environments', 'Add staging and other environments', 'Try a version in one environment, then promote the same image to the next.'],
 		['previews', 'Preview pull requests', 'Run a copy of your project for each pull request, at its own address.'],
 		['workers-and-copies', 'Run workers and several copies', 'Share visitors between containers and run background programs beside the app.'],

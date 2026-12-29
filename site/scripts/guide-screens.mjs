@@ -60,6 +60,8 @@ const SHOTS = [
 	['people-list', '/settings/people', null, panel('People', 'Open invitations')],
 	['people-invite', '/settings/people', press(/Invite someone/), dialog],
 	['phone-app-devices', '/settings/devices', null, panel('Your devices')],
+	['project-page-canvas', '/projects/shop', null, main, 1048],
+	['project-page-grid', '/projects/shop/grid', null, main, 1048],
 	['previews-list', '/services/previews?project=shop', null, panel('Previews')],
 	['previews-settings', '/services/previews?project=shop', null, panel('Preview settings'), 848],
 	['public-ports-open', '/services/shop/web/settings?part=network', null, panel('TCP and UDP ports')],

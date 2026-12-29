@@ -7,7 +7,7 @@
 	import ConfirmDialog from './ConfirmDialog.svelte';
 	import Icon from './Icon.svelte';
 	import type { MenuEntry } from './MenuButton.svelte';
-	import { runAction } from './api';
+	import { ApiError, runAction } from './api';
 	import { CARD_H, CARD_W, place, type Point } from './canvaslayout';
 	import { openMenu } from './popmenu.svelte';
 	import type { ProjectCtx } from './project.svelte';
@@ -42,7 +42,7 @@
 			await runAction('projects.layout_set', { project: ctx.project, positions });
 			failed = '';
 		} catch (e) {
-			if ((await loadErrorMessage(e)) === undefined) return;
+			if (!(e instanceof ApiError) || (await loadErrorMessage(e)) === undefined) return;
 			failed = `The new place was not saved: ${mutationMessage(e)}`;
 		}
 	}
@@ -74,7 +74,7 @@
 			said = 'Arranged.';
 			fit();
 		} catch (e) {
-			if ((await loadErrorMessage(e)) !== undefined) failed = `The cards were not arranged: ${mutationMessage(e)}`;
+			if (e instanceof ApiError && (await loadErrorMessage(e)) !== undefined) failed = `The cards were not arranged: ${mutationMessage(e)}`;
 		}
 	}
 
@@ -368,7 +368,7 @@
 	</div>
 </div>
 <p class="hint">
-	{#if ctx.linksFailed}The connections between the services could not be read.{:else if links.length || ctx.unread.length}Lines are read from each app's variables.{#if ctx.unread.length} Not known for {ctx.unread.join(', ')}.{/if}{/if}
+	{#if ctx.linksFailed}The connections between the services could not be read.{:else if links.length || ctx.unread.length}Lines are read from each app's variables.{#if ctx.unread.length}{' '}Not known for {ctx.unread.join(', ')}.{/if}{/if}
 	Drag to move. Ctrl or ⌘ + scroll, or pinch, to zoom. The Grid tab shows the same as a list.
 </p>
 

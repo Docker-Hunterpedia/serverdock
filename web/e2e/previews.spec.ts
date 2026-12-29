@@ -65,7 +65,7 @@ async function open(page: Page, server: TestServer, admin: Admin) {
 }
 const goto = async (page: Page, server: TestServer) => {
 	await page.goto(`${server.baseURL}/services/previews?project=shop`);
-	await expect(page.getByRole('heading', { level: 1, name: 'Previews of shop' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'shop', exact: true })).toBeVisible();
 };
 
 /** A link of the page's own top that leaves it inside the app: the crumb on a phone, the name of the product on a wide screen. */
@@ -574,7 +574,7 @@ test('[mocked previews] the line at the top of a preview project', async ({ page
 	await page.goto(`${server.baseURL}/services/shop-pr-13/web`);
 	const line = page.getByTestId('preview-line');
 	await expect(line).toContainText('Preview of shop, pull request 13, from a fork or a bot. Deleted on');
-	await expect(line.getByRole('link', { name: 'shop' })).toHaveAttribute('href', '/services/previews?project=shop');
+	await expect(line.getByRole('link', { name: 'shop' })).toHaveAttribute('href', '/projects/shop/previews');
 	await expect(line.getByRole('link', { name: /Pull request 13/ })).toHaveAttribute('href', 'https://gitlab.example.com/acme/shop/-/merge_requests/13');
 	await expectNoAxeViolations(page, 'a preview project, the line');
 	// Reading the service again does not read the preview again.
@@ -638,7 +638,7 @@ async function twoProjects(page: Page, server: TestServer, admin: Admin) {
 }
 async function jump(page: Page) {
 	await page.evaluate(() => history.go(-2));
-	await expect(page.getByRole('heading', { level: 1, name: 'Previews of beta' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'beta', exact: true })).toBeVisible();
 	await expect(page.getByTestId('card-previews')).toBeVisible();
 }
 
@@ -650,7 +650,7 @@ test('[mocked previews] a question about one project does not stay over another'
 	await jump(page);
 	await expect(page.getByRole('dialog')).toHaveCount(0);
 	await page.evaluate(() => history.go(2));
-	await expect(page.getByRole('heading', { level: 1, name: 'Previews of shop' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'shop', exact: true })).toBeVisible();
 	await card.getByRole('button', { name: 'Approve pull request 12' }).click();
 	await expect(page.getByRole('dialog', { name: 'Approve this commit' })).toContainText('of shop, pull request 12');
 	await jump(page);
@@ -728,7 +728,7 @@ test('[mocked previews] a save that makes a new webhook secret holds the page un
 	await form.getByRole('button', { name: 'Save settings' }).click();
 	await page.evaluate(() => history.go(-2));
 	await expect(page.getByRole('status').filter({ hasText: 'Wait for the answer: a secret in it is shown once.' })).toBeVisible();
-	await expect(page.getByRole('heading', { level: 1, name: 'Previews of shop' })).toBeVisible();
+	await expect(page.getByRole('heading', { level: 1, name: 'shop', exact: true })).toBeVisible();
 	answer();
 	await expect(page.getByTestId('preview-secret')).toContainText('the-new-secret');
 });
