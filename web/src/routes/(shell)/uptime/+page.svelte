@@ -302,7 +302,7 @@
 	</Card>
 
 	{#if detail}
-		{@const c = detail.check}
+		{const c = $derived(detail.check)}
 		<div class="detail" bind:this={detailBox}>
 			<Card id="detail" title={c.name} landmark={false} subpage>
 				{#snippet actions()}<UptimeState check={c} />{/snippet}
