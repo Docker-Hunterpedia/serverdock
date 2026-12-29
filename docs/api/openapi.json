@@ -50999,6 +50999,13 @@
           "removed": {
             "description": "how many containers were removed; volumes stay",
             "type": "integer"
+          },
+          "unchecked": {
+            "description": "servers that could not be asked",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [

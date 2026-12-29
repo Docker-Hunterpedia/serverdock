@@ -92,6 +92,7 @@ var moreInputs = map[string]string{
 	`{"sha256":"abababababababababababababababababababababababababababababababab"}`: "netdata.tor_accept",
 	`{"name":"n"}`:                      "notify.delete notify.test",
 	`{"service":"p/x","instance":""}`:   "terminal.open",
+	`{"id":1,"name":"x"}`:               "state.outside_remove",
 	`{"id":"abcdefghijklmnopqrstuvwx"}`: "terminal.end",
 	`{"code":"123456"}`:                 "terminal.open_host",
 	`{"name":"n","kind":"ntfy","server":"https://ntfy.sh","topic":"t"}`: "notify.set",

@@ -23022,6 +23022,8 @@ export interface components {
         StateOutsideRemoveOutput: {
             /** @description how many containers were removed; volumes stay */
             removed: number;
+            /** @description servers that could not be asked */
+            unchecked?: string[];
         };
         StateSetPassphraseInput: {
             /** @description set the passphrase even when it is weak (the warnings were shown) */
