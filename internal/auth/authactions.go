@@ -364,7 +364,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			if err != nil {
 				return ChangedOut{}, err
 			}
-			sess, toks, err := s.ChangePassword(ctx, uid, newPHC, in.KeepTokens)
+			sess, toks, err := s.ChangePassword(ctx, uid, phc, newPHC, in.KeepTokens)
 			if err != nil {
 				return ChangedOut{}, err
 			}
@@ -385,7 +385,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 				return ReenrollBeginOut{}, err
 			}
 			name, _ := s.Username(ctx, uid)
-			res, err := s.ReenrollBegin(ctx, uid, name)
+			res, err := s.ReenrollBegin(ctx, uid, c.Actor.SessionID(), name)
 			if err == nil && d.OnReenrollBegun != nil && c.Actor.Admin() {
 				d.OnReenrollBegun(ctx, c.Actor.Host())
 			}
@@ -409,7 +409,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			if err != nil {
 				return ChangedOut{}, err
 			}
-			sess, toks, err := s.ReenrollConfirm(ctx, uid, in.EnrollmentID, in.Code, c.Actor.HostKind(), in.KeepTokens)
+			sess, toks, err := s.ReenrollConfirm(ctx, uid, c.Actor.SessionID(), in.EnrollmentID, in.Code, c.Actor.HostKind(), in.KeepTokens)
 			if err == nil && d.OnReenrolled != nil && c.Actor.Admin() {
 				d.OnReenrolled(ctx, c.Actor.Host())
 			}
@@ -426,7 +426,7 @@ func RegisterAuthActions(r *actions.Registry, s *Store, d ActionDeps) {
 			if err != nil {
 				return RecoveryOut{}, err
 			}
-			codes, err := s.RegenerateRecoveryCodes(ctx, uid)
+			codes, err := s.RegenerateRecoveryCodes(ctx, uid, c.Actor.SessionID())
 			return RecoveryOut{Codes: codes}, err
 		},
 	})
@@ -608,7 +608,7 @@ func registerPasskeyActions(r *actions.Registry, s *Store, d ActionDeps) {
 			if err != nil {
 				return PasskeyInfo{}, err
 			}
-			return s.RegisterPasskey(ctx, uid, rpID, origin, in.Name, in.Response)
+			return s.RegisterPasskey(ctx, uid, c.Actor.SessionID(), rpID, origin, in.Name, in.Response)
 		},
 	})
 

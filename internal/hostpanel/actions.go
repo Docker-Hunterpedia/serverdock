@@ -1,4 +1,4 @@
-package hostjob
+package hostpanel
 
 import (
 	"context"
@@ -17,6 +17,7 @@ import (
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
+	. "github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 )
 
 // The actions of the server's pages (plan 0049 D4 to D7 and D11). All are for a signed-in

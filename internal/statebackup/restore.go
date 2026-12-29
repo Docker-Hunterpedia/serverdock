@@ -1099,6 +1099,8 @@ func endOldAccess(ctx context.Context, tx *sql.Tx, now time.Time) (ended Ended, 
 		{"terminal_sessions", `UPDATE terminal_sessions SET state = 'ended', ended_at = ?, end_reason = 'signed_out', may_still_run = (kind = 'container' AND state = 'open')
 			WHERE state <> 'ended'`, []any{now.Unix()}, &ended.Terminals},
 		{"member_invites", `DELETE FROM member_invites`, nil, &ended.Invitations},
+		// Plan 0055: a reset code of the archive opens nothing here.
+		{"login_resets", `DELETE FROM login_resets`, nil, nil},
 		{"api_tokens", `UPDATE api_tokens SET revoked_at = ? WHERE revoked_at IS NULL`, []any{now.Unix()}, &ended.Tokens},
 		{"servers", `UPDATE servers SET enroll_hash = NULL, enroll_expires_at = NULL WHERE enroll_hash IS NOT NULL`, nil, &ended.Enrolments},
 		{"deploys", `UPDATE deploys SET status = 'cancelled', reason_code = 'cancelled', reason = ?, finished_at = ?
