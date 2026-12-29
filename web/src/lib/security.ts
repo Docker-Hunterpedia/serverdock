@@ -32,7 +32,7 @@ export function vulnLine(v: VulnState): string {
 	if (v.state === 'off') return 'Not checked yet.';
 	if (v.state !== 'ok' || !v.counts) return `Unknown. ${v.reason ?? ''}`.trim();
 	const c = v.counts;
-	if (c.total === 0) return `No known problems in ${v.packages} packages.`;
+	if (c.total === 0) return `No known problems in ${v.packages} packages; ${v.not_checked_count ?? 0} not checked.`;
 	const used = c.used === undefined ? 'used in attacks: unknown' : `${c.used} used in attacks`;
 	return `${c.total} known problems: ${used}, ${c.critical + c.high} critical or high.`;
 }
@@ -66,7 +66,7 @@ export const DEP_WORDS: Record<DepApp['state'], string> = {
 export function depProblems(a: DepApp): string {
 	const c = a.counts;
 	if (c && c.total > 0) return `${c.total}${c.harmful ? ` (${c.harmful} harmful)` : ''}`;
-	if (a.state === 'ok') return `No known problems in ${a.packages ?? 0} packages`;
+	if (a.state === 'ok') return `No known problems in ${a.packages ?? 0} packages; ${a.left_out} not checked`;
 	return 'Unknown';
 }
 

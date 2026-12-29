@@ -7,6 +7,7 @@ Your apps use packages written by others, and some of them have known security p
 For an app you switch on, the **names and versions** of its dependencies go to **OSV.dev**, a public database run by Google: now, after each deploy and once a day.
 
 - Names of private packages are sent too, if they are in the lock file.
+- If the app's folder has no lock file, the one at the root of the repository is used. It can hold the packages of other apps in the repository, and those are sent too, also of apps whose check is off.
 - Google sees your server's address.
 - Your code, variables and logs are not sent.
 - What was sent cannot be taken back.
@@ -23,15 +24,17 @@ The app must be built from a Git repository, on a branch. If the app's repositor
 
 `package-lock.json` (version 2 or 3), `pnpm-lock.yaml`, `yarn.lock`, `composer.lock`, `uv.lock`, `poetry.lock`, `requirements.txt` (only lines with `==`), `Cargo.lock` and `go.mod`.
 
-ServerDock looks in the app's folder first, then at the root of the repository.
+ServerDock looks in the app's folder first, then at the root of the repository. `Gemfile.lock` is not read yet, and the page says so.
 
-Left out, and counted as "not checked": packages from a folder of your repository, from a Git address or from another registry named in the file. A `requirements.txt` that names another package source sends nothing. For Go, your own modules and modules of the same owner are not sent. Private npm packages on the public npm registry, and files that do not name their registry, cannot be told apart.
+A package is checked only when ServerDock can read where it comes from and that is the public registry. Everything else is left out and counted as "not checked": folders of your repository, Git addresses, other registries, npm and classic Yarn entries without an address, and lines it does not understand. A `requirements.txt` that names another package source sends nothing. For Go, your own modules and modules of the same owner are not sent.
+
+Some files do not always name the source: pnpm, Yarn 2 and later, `requirements.txt`, Poetry and `go.mod`. A private package in them that looks like a public one is sent. So are private packages on the public npm registry.
 
 ## 4. Read the result
 
 Click **Details**. Each problem shows the package, your version and the versions that fix it. **Known to be harmful** means the package itself is malicious: remove it at once.
 
-**No known problems** appears only when every question was answered and the answer is current. It does not mean your app is safe.
+**No known problems** appears only when something was checked, every question was answered and the answer is current. It always says how many packages were not checked. It does not mean your app is safe. **Incomplete** stays until a whole check has run.
 
 ## 5. Fix a problem
 

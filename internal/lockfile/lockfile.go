@@ -39,10 +39,10 @@ const (
 )
 
 // Names are the files that are read, in the order of preference within an ecosystem.
-var Names = []string{"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "composer.lock", "uv.lock", "poetry.lock", "requirements.txt", "Cargo.lock", "go.mod"}
+var Names = []string{"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "composer.lock", "uv.lock", "poetry.lock", "requirements.txt", "Cargo.lock", "go.mod", "Gemfile.lock"}
 
 var ecosystemOf = map[string]string{"package-lock.json": NPM, "pnpm-lock.yaml": NPM, "yarn.lock": NPM, "composer.lock": Packagist,
-	"uv.lock": PyPI, "poetry.lock": PyPI, "requirements.txt": PyPI, "Cargo.lock": Cargo, "go.mod": Go}
+	"uv.lock": PyPI, "poetry.lock": PyPI, "requirements.txt": PyPI, "Cargo.lock": Cargo, "go.mod": Go, "Gemfile.lock": "Ruby"}
 
 // Package is one dependency.
 type Package struct {
@@ -58,6 +58,7 @@ var (
 	ErrOldNPM      = errors.New("made by an old npm; not read")
 	ErrTooMany     = errors.New("too large")
 	ErrOtherSource = errors.New("uses another package source")
+	ErrNotYet      = errors.New("not read yet")
 )
 
 type found struct {
@@ -166,7 +167,9 @@ func Run(t Task) Answer {
 		done[ecosystemOf[name]] = true
 		f := t.Files[i]
 		r := Read{Name: name, Why: f.Why}
-		if f.Why == "" {
+		if f.Why == "" && name == "Gemfile.lock" {
+			r.Why = ErrNotYet.Error()
+		} else if f.Why == "" {
 			got, err := readFile(name, f.Path, t.Owner)
 			if err == nil {
 				err = got.unique()

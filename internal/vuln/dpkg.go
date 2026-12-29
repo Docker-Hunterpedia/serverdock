@@ -96,6 +96,9 @@ func otherRepositories(dir string, pkgs []Package) (names map[string]bool, ok bo
 	if err != nil {
 		return nil, false
 	}
+	// A repository often lists only its newest version, so a package is another
+	// repository's by its name, unless the distribution's own lists have the installed
+	// version.
 	installed := make(map[string]string, len(pkgs))
 	for _, p := range pkgs {
 		installed[p.Name] = p.Version
@@ -133,37 +136,54 @@ func otherRepositories(dir string, pkgs []Package) (names map[string]bool, ok bo
 		return nil, false
 	}
 	names = map[string]bool{}
+	if len(others) == 0 {
+		return names, true
+	}
 	complete := true
-	for _, e := range entries {
-		n := e.Name()
-		if !strings.Contains(n, "_Packages") || !hasPrefix(others, n) {
-			continue
-		}
-		f, err := os.Open(filepath.Join(dir, n))
-		if err != nil {
-			return names, false
-		}
-		var r io.Reader = f
-		switch {
-		case strings.HasSuffix(n, ".gz"):
-			z, err := gzip.NewReader(f)
+	// read gives fn the packages of the lists that are, or are not, another repository's.
+	read := func(other bool, fn func(name, version string)) bool {
+		for _, e := range entries {
+			n := e.Name()
+			if !strings.Contains(n, "_Packages") || hasPrefix(others, n) != other {
+				continue
+			}
+			f, err := os.Open(filepath.Join(dir, n))
 			if err != nil {
-				_ = f.Close()
-				return names, false
+				return false
 			}
-			r = z
-		case !strings.HasSuffix(n, "_Packages"):
-			complete = false
-		}
-		err = stanzas(io.LimitReader(r, maxStatus), []string{"Package", "Version"}, func(v []string) {
-			if have, ok := installed[v[0]]; ok && have == v[1] {
-				names[v[0]] = true
+			var r io.Reader = f
+			switch {
+			case strings.HasSuffix(n, ".gz"):
+				z, err := gzip.NewReader(f)
+				if err != nil {
+					_ = f.Close()
+					return false
+				}
+				r = z
+			case !strings.HasSuffix(n, "_Packages"):
+				complete = false
 			}
-		})
-		_ = f.Close()
-		if err != nil {
-			complete = false
+			err = stanzas(io.LimitReader(r, maxList), []string{"Package", "Version"}, func(v []string) { fn(v[0], v[1]) })
+			_ = f.Close()
+			if err != nil {
+				complete = false
+			}
 		}
+		return true
+	}
+	if !read(true, func(name, _ string) {
+		if _, ok := installed[name]; ok {
+			names[name] = true
+		}
+	}) {
+		return names, false
+	}
+	if len(names) > 0 && !read(false, func(name, version string) {
+		if names[name] && installed[name] == version {
+			delete(names, name)
+		}
+	}) {
+		return names, false
 	}
 	return names, complete
 }

@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Docker-Hunterpedia/serverdock/internal/build"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/lockfile"
@@ -53,8 +54,9 @@ type Deps struct {
 	Data  string
 	Queue Queue
 	OSV   *OSV
-	// Files writes the lock files of the service's repository at commit into dir.
-	Files func(ctx context.Context, service int64, commit, dir string) ([]lockfile.File, error)
+	// Files writes the lock files of folder, and of the root, of the service's repository
+	// at commit into dir.
+	Files func(ctx context.Context, service int64, commit, folder, dir string) ([]lockfile.File, error)
 	// Read parses them; nil: in a child process.
 	Read func(context.Context, lockfile.Task) (lockfile.Answer, error)
 	// MayRead refuses the child on a server where it could harm the panel (plan 0059).
@@ -84,7 +86,7 @@ func (d *Deps) log() *slog.Logger {
 type app struct {
 	id            int64
 	project, name string
-	repo, dir     string // "": it does not build from Git
+	repo, dir     string // repo "": it does not build from Git; dir: the folder that is read
 	deploy        int    // the number of the active deploy, 0 none
 	commit        string // "" when it is not known
 }
@@ -93,7 +95,8 @@ func (a app) ref() string { return a.project + "/" + a.name }
 
 // commitOf: the commit of the active deploy is that of its snapshot, else that of the build
 // that made its image.
-const appQuery = `SELECT s.id, p.name, s.name, COALESCE(g.repo_url, ''), COALESCE(g.context_dir, ''), COALESCE(d.number, 0),
+const appQuery = `SELECT s.id, p.name, s.name, COALESCE(g.repo_url, ''), 
+	COALESCE(NULLIF(CASE WHEN g.static_folder THEN json_extract(s.static_json, '$.dir') END, ''), g.context_dir, ''), COALESCE(d.number, 0),
 	COALESCE(NULLIF(json_extract(d.snapshot_json, '$.commit'), ''),
 		(SELECT b.commit_sha FROM builds b WHERE b.service_id = s.id AND b.image_id = d.image_id AND b.commit_sha IS NOT NULL AND b.source <> 'upload' ORDER BY b.id DESC LIMIT 1), '')
 	FROM services s JOIN projects p ON p.id = s.project_id
@@ -131,27 +134,40 @@ func (d *Deps) app(ctx context.Context, where string, args ...any) (app, error) 
 	return l[0], nil
 }
 
-// row is dependency_checks.
+// row is dependency_checks. The list (folder, commit, ...) is what was last read; what is
+// shown of results comes only from the result fields, written with the findings.
 type row struct {
-	repo, waiting, commit, file     string
-	problem, problemSHA, incomplete string
-	deploy, count, leftOut          int
-	resultDeploy, resultCount       int
-	wholeRepo                       bool
-	readAt, askedAt                 string
-	packages                        []byte
+	repo, waiting, commit, folder, file      string
+	problem, problemSHA, problemFolder       string
+	incomplete                               string
+	deploy, leftOut                          int
+	wholeRepo                                bool
+	resultDeploy, resultCount, resultLeftOut int
+	resultCommit, resultFolder, resultFile   string
+	resultIncomplete, askedAt                string
+	resultWhole, partial                     bool
+	packages                                 []byte
 }
 
 // load reports on false when the check is off for the service.
 func (d *Deps) load(ctx context.Context, service int64) (r row, on bool, err error) {
-	err = d.DB.R.QueryRowContext(ctx, `SELECT repo_url, waiting, commit_sha, file, problem, problem_sha, incomplete, deploy_number, package_count, left_out,
-		result_deploy, result_count, whole_repo, COALESCE(read_at, ''), COALESCE(asked_at, ''), packages FROM dependency_checks WHERE service_id = ?`, service).
-		Scan(&r.repo, &r.waiting, &r.commit, &r.file, &r.problem, &r.problemSHA, &r.incomplete, &r.deploy, &r.count, &r.leftOut,
-			&r.resultDeploy, &r.resultCount, &r.wholeRepo, &r.readAt, &r.askedAt, &r.packages)
+	err = d.DB.R.QueryRowContext(ctx, `SELECT repo_url, waiting, commit_sha, folder, file, problem, problem_sha, problem_folder, incomplete, deploy_number, left_out, whole_repo,
+		result_deploy, result_count, result_left_out, result_commit, result_folder, result_file, result_incomplete, COALESCE(asked_at, ''), result_whole, partial, packages
+		FROM dependency_checks WHERE service_id = ?`, service).
+		Scan(&r.repo, &r.waiting, &r.commit, &r.folder, &r.file, &r.problem, &r.problemSHA, &r.problemFolder, &r.incomplete, &r.deploy, &r.leftOut, &r.wholeRepo,
+			&r.resultDeploy, &r.resultCount, &r.resultLeftOut, &r.resultCommit, &r.resultFolder, &r.resultFile, &r.resultIncomplete, &r.askedAt, &r.resultWhole, &r.partial, &r.packages)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, false, nil
 	}
 	return r, err == nil, err
+}
+
+// readOf reports whether the stored list is of what the app runs: the commit and the folder.
+func (r row) readOf(a app) bool { return a.commit == r.commit && a.dir == r.folder }
+
+// failedOn reports whether the file of exactly this commit and folder could not be read.
+func (r row) failedOn(a app) bool {
+	return a.commit != "" && a.commit == r.problemSHA && a.dir == r.problemFolder
 }
 
 // errOff ends a run whose check was switched off.
@@ -206,13 +222,13 @@ func (d *Deps) check(ctx context.Context, service int64, read bool) error {
 		return nil // waits for an administrator; status says so
 	}
 	problem := func(why, sha string) error {
-		return d.exec(ctx, `UPDATE dependency_checks SET problem = ?, problem_sha = ? WHERE service_id = ?`, why, sha, service)
+		return d.exec(ctx, `UPDATE dependency_checks SET problem = ?, problem_sha = ?, problem_folder = ? WHERE service_id = ?`, why, sha, a.dir, service)
 	}
 	// A file that could not be read is not tried again by itself for the same commit.
-	if a.commit != "" && a.commit == r.problemSHA && !read {
+	if r.failedOn(a) && !read {
 		return nil
 	}
-	if read || r.packages == nil || a.commit != r.commit {
+	if read || r.packages == nil || !r.readOf(a) {
 		if a.commit == "" {
 			return problem("nocommit", "")
 		}
@@ -259,7 +275,7 @@ func (d *Deps) read(ctx context.Context, a app) error {
 	if err := d.still(a.id)(ctx); err != nil {
 		return err
 	}
-	files, err := d.Files(ctx, a.id, a.commit, dir)
+	files, err := d.Files(ctx, a.id, a.commit, a.dir, dir)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -306,9 +322,9 @@ func (d *Deps) read(ctx context.Context, a app) error {
 	if err := z.Close(); err != nil {
 		return err
 	}
-	return d.exec(ctx, `UPDATE dependency_checks SET commit_sha = ?, deploy_number = ?, file = ?, whole_repo = ?, packages = ?, package_count = ?, left_out = ?,
-		read_at = ?, incomplete = ?, problem = '', problem_sha = '' WHERE service_id = ?`,
-		a.commit, a.deploy, strings.Join(used, ", "), ans.WholeRepo, buf.Bytes(), len(ans.Packages), ans.LeftOut, jobs.FormatTime(d.now()), strings.Join(bad, "; "), a.id)
+	return d.exec(ctx, `UPDATE dependency_checks SET commit_sha = ?, folder = ?, deploy_number = ?, file = ?, whole_repo = ?, packages = ?, package_count = ?, left_out = ?,
+		read_at = ?, incomplete = ?, problem = '', problem_sha = '', problem_folder = '' WHERE service_id = ?`,
+		a.commit, a.dir, a.deploy, strings.Join(used, ", "), ans.WholeRepo, buf.Bytes(), len(ans.Packages), ans.LeftOut, jobs.FormatTime(d.now()), strings.Join(bad, "; "), a.id)
 }
 
 func fileProblem(name, why string) string {
@@ -318,14 +334,14 @@ func fileProblem(name, why string) string {
 	return name + ": " + why
 }
 
-// owner is "host/owner" of a repository address.
+// owner is "host/owner" of a repository address, without a port: module paths have none.
 func owner(repo string) string {
-	s := strings.TrimPrefix(repo, "https://")
-	parts := strings.Split(s, "/")
-	if len(parts) < 2 {
+	r, err := build.ParseRepoURL(repo)
+	if err != nil {
 		return ""
 	}
-	return parts[0] + "/" + parts[1]
+	first, _, _ := strings.Cut(strings.TrimPrefix(r.Path, "/"), "/")
+	return r.Host + "/" + first
 }
 
 func packages(b []byte) ([]lockfile.Package, error) {
@@ -380,15 +396,13 @@ func (d *Deps) ask(ctx context.Context, a app, r row) error {
 	if err != nil {
 		return fail(err)
 	}
-	partial := ""
-	if !complete {
-		partial = "partial"
-	}
 	now := jobs.FormatTime(d.now())
 	err = d.DB.WriteTx(ctx, func(tx *sql.Tx) error {
-		// An answer that is not complete never moves "asked": it cannot say "none".
-		res, err := tx.ExecContext(ctx, `UPDATE dependency_checks SET result_deploy = ?, result_count = ?, problem = ?,
-			asked_at = CASE WHEN ? THEN ? ELSE asked_at END WHERE service_id = ? AND waiting = ''`, r.deploy, len(list), partial, complete, now, a.id)
+		// An answer that is not complete never moves "asked": it cannot say "none". What is
+		// said of the results is written with them, here and nowhere else.
+		res, err := tx.ExecContext(ctx, `UPDATE dependency_checks SET result_deploy = ?, result_count = ?, result_left_out = ?, result_commit = ?, result_folder = ?,
+			result_file = ?, result_whole = ?, result_incomplete = ?, partial = ?, problem = '', asked_at = CASE WHEN ? THEN ? ELSE asked_at END
+			WHERE service_id = ? AND waiting = ''`, r.deploy, len(list), r.leftOut, r.commit, r.folder, r.file, r.wholeRepo, r.incomplete, !complete, complete, now, a.id)
 		if err != nil {
 			return err
 		}
@@ -454,6 +468,7 @@ func (d *Deps) texts(ctx context.Context, modified map[string]string, before fun
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
+	failed := 0 // texts in a row that could not be read
 	for _, id := range ids {
 		var have string
 		err := d.DB.R.QueryRowContext(ctx, `SELECT modified FROM osv_records WHERE osv_id = ?`, id).Scan(&have)
@@ -471,8 +486,16 @@ func (d *Deps) texts(ctx context.Context, modified map[string]string, before fun
 		}
 		rec, err := d.OSV.Record(ctx, id)
 		if err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			// A removed or too large text hides no finding: it is shown by its id.
+			if failed++; failed == 5 {
+				break
+			}
+			continue
 		}
+		failed = 0
 		rec.Modified = modified[id]
 		out = append(out, rec)
 	}
@@ -492,7 +515,7 @@ func (d *Deps) AfterDeploy(ctx context.Context, job int64) {
 		return
 	}
 	r, on, err := d.load(ctx, service)
-	if err != nil || !on || a.commit != "" && a.commit == r.commit {
+	if err != nil || !on || a.commit != "" && r.readOf(a) {
 		return
 	}
 	if err := d.Queue.EnqueueDeps(ctx, jobs.DepsPayload{Service: service, Read: true}); err != nil {
@@ -543,7 +566,7 @@ func (d *Deps) Task(ctx context.Context) (string, error) {
 			continue
 		}
 		d.alert(ctx, a) // an answer that grew old stays as it is; a removed app's is closed below
-		if err := d.Queue.EnqueueDeps(ctx, jobs.DepsPayload{Service: id, Read: a.commit != r.commit && a.commit != r.problemSHA}); err != nil {
+		if err := d.Queue.EnqueueDeps(ctx, jobs.DepsPayload{Service: id, Read: !r.readOf(a) && !r.failedOn(a)}); err != nil {
 			return "", err
 		}
 		n++

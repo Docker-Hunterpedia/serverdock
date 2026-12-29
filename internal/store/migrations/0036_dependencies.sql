@@ -7,6 +7,7 @@ CREATE TABLE dependency_checks (
 	repo_url      TEXT NOT NULL,              -- the decision is about this repository
 	waiting       TEXT NOT NULL DEFAULT '' CHECK (waiting IN ('', 'restored')),
 	commit_sha    TEXT NOT NULL DEFAULT '',   -- the commit the stored list was read at
+	folder        TEXT NOT NULL DEFAULT '',   -- and the folder of the repository
 	deploy_number INTEGER NOT NULL DEFAULT 0, -- the deploy of that commit
 	file          TEXT NOT NULL DEFAULT '',
 	whole_repo    INTEGER NOT NULL DEFAULT 0 CHECK (whole_repo IN (0, 1)),
@@ -16,10 +17,18 @@ CREATE TABLE dependency_checks (
 	read_at       TEXT,
 	result_deploy INTEGER NOT NULL DEFAULT 0, -- the deploy the findings are for
 	result_count  INTEGER NOT NULL DEFAULT 0, -- the packages that were asked about
+	result_commit     TEXT NOT NULL DEFAULT '',   -- what the findings are of: written only with them
+	result_folder     TEXT NOT NULL DEFAULT '',
+	result_file       TEXT NOT NULL DEFAULT '',
+	result_whole      INTEGER NOT NULL DEFAULT 0 CHECK (result_whole IN (0, 1)),
+	result_left_out   INTEGER NOT NULL DEFAULT 0,
+	result_incomplete TEXT NOT NULL DEFAULT '',
+	partial           INTEGER NOT NULL DEFAULT 0 CHECK (partial IN (0, 1)), -- not every question was answered
 	asked_at      TEXT,                       -- the last time every question was answered
-	incomplete    TEXT NOT NULL DEFAULT '',   -- what is missing from the results
+	incomplete    TEXT NOT NULL DEFAULT '',   -- the files of the list that could not be read
 	problem       TEXT NOT NULL DEFAULT '',   -- why the last run failed, in fixed words
-	problem_sha   TEXT NOT NULL DEFAULT ''    -- the commit whose file could not be read: not tried again by itself
+	problem_sha    TEXT NOT NULL DEFAULT '',  -- the commit and folder whose file could not be read:
+	problem_folder TEXT NOT NULL DEFAULT ''   -- not tried again by itself
 ) STRICT;
 
 CREATE TABLE dependency_findings (

@@ -45,7 +45,7 @@ type AppStatus struct {
 	File         string  `json:"file,omitempty"`
 	WholeRepo    bool    `json:"whole_repo,omitempty" doc:"the file is at the root and covers the whole repository"`
 	Packages     int     `json:"packages,omitempty"`
-	LeftOut      int     `json:"left_out,omitempty" doc:"packages that were not checked"`
+	LeftOut      int     `json:"left_out" doc:"packages that were not checked"`
 	AskedAt      string  `json:"asked_at,omitempty"`
 	Counts       *Counts `json:"counts,omitempty" doc:"only when there are results"`
 }
@@ -213,9 +213,9 @@ func (d *Deps) status(ctx context.Context, a app) (AppStatus, []Finding, error) 
 	if err != nil {
 		return s, nil, err
 	}
-	s.ResultDeploy, s.File, s.WholeRepo, s.Packages, s.LeftOut, s.AskedAt = r.resultDeploy, r.file, r.wholeRepo, r.resultCount, r.leftOut, r.askedAt
+	s.ResultDeploy, s.File, s.WholeRepo, s.Packages, s.LeftOut, s.AskedAt = r.resultDeploy, r.resultFile, r.resultWhole, r.resultCount, r.resultLeftOut, r.askedAt
 	s.Counts = d.count(ctx, list)
-	current := a.commit != "" && a.commit == r.commit && r.resultDeploy == r.deploy
+	current := a.commit != "" && a.commit == r.resultCommit && a.dir == r.resultFolder
 	asked, _ := time.Parse(time.RFC3339Nano, r.askedAt)
 	old := r.askedAt != "" && d.now().Sub(asked) > stale
 	switch {
@@ -230,10 +230,14 @@ func (d *Deps) status(ctx context.Context, a app) (AppStatus, []Finding, error) 
 	case old:
 		s.State = StateUnknown
 		s.Reason = strings.TrimSpace("Last asked " + strconv.Itoa(int(d.now().Sub(asked)/(24*time.Hour))) + " days ago. " + words)
-	case r.incomplete != "":
-		s.State, s.Reason = StateIncomplete, "Incomplete: "+r.incomplete+"."
-	case r.askedAt == "" || r.problem == "partial":
-		s.State, s.Reason = StateIncomplete, "Incomplete: not every package was answered."
+	case r.resultCount == 0 && r.resultLeftOut > 0:
+		s.State, s.Reason = StateIncomplete, "None of the "+strconv.Itoa(r.resultLeftOut)+" packages could be checked."
+	case r.resultCount == 0:
+		s.State, s.Reason = StateIncomplete, "The lock file names no packages, so nothing was checked."
+	case r.resultIncomplete != "":
+		s.State, s.Reason = StateIncomplete, "Incomplete: "+r.resultIncomplete+"."
+	case r.partial || r.askedAt == "":
+		s.State, s.Reason = StateIncomplete, strings.TrimSpace("Incomplete: not every package was answered. "+words)
 	default:
 		s.State, s.Reason = StateOK, words
 	}

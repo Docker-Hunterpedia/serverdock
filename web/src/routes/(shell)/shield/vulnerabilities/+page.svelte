@@ -145,7 +145,7 @@
 				rows={rows.slice(0, limit)}
 				rowKey={(f) => `${f.id} ${f.source}`}
 				rowLabel={(f) => `${f.source} ${f.id}`}
-				empty={v.state === 'ok' && show === 'all' ? `No known problems in ${v.packages} packages.` : v.state === 'ok' ? 'Nothing in the list matches.' : 'Nothing to show. That does not mean there are no problems.'}
+				empty={v.state === 'ok' && show === 'all' ? `No known problems in ${v.packages} packages; ${v.not_checked_count ?? 0} not checked.` : v.state === 'ok' ? 'Nothing in the list matches.' : 'Nothing to show. That does not mean there are no problems.'}
 			>
 				{#snippet cell(f, key)}
 					{#if key === 'pkg'}<code>{f.source}</code>

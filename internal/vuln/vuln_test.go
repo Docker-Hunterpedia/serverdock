@@ -186,8 +186,16 @@ func TestOtherRepositories(t *testing.T) {
 	}
 	write("archive.ubuntu.com_ubuntu_dists_noble_InRelease", "Origin: Ubuntu\n")
 	write("download.docker.com_linux_dists_noble_InRelease", "Hash: x\nOrigin: Docker\n")
+	write("archive.ubuntu.com_ubuntu_dists_noble_main_binary-amd64_Packages", "Package: bash\nVersion: 5.2\n")
 	write("download.docker.com_linux_dists_noble_stable_binary-amd64_Packages", "Package: docker-ce\nVersion: 5:29.0\n\nPackage: bash\nVersion: 99\n")
 	names, ok := otherRepositories(dir, []Package{{Name: "docker-ce", Version: "5:29.0"}, {Name: "bash", Version: "5.2"}})
+	if !ok || len(names) != 1 || !names["docker-ce"] {
+		t.Fatal(names, ok)
+	}
+	// A repository that lists only its newest version: the outdated package is marked by
+	// its name, one that the distribution itself has is not.
+	write("download.docker.com_linux_dists_noble_stable_binary-amd64_Packages", "Package: docker-ce\nVersion: 5:30.0\n\nPackage: bash\nVersion: 99\n")
+	names, ok = otherRepositories(dir, []Package{{Name: "docker-ce", Version: "5:29.0"}, {Name: "bash", Version: "5.2"}})
 	if !ok || len(names) != 1 || !names["docker-ce"] {
 		t.Fatal(names, ok)
 	}

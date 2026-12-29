@@ -131,7 +131,7 @@ func Register(r *actions.Registry, d *Deps) {
 		},
 	})
 	actions.Register(r, actions.Def[SetIn, Queued]{
-		Name: "dependencies.set", Summary: "Switch an app's dependency check on or off. On sends the names and versions of its dependencies to OSV.dev, a public database run by Google, now, after each deploy and once a day. Off deletes what was found. Needs a signed-in administrator.",
+		Name: "dependencies.set", Summary: "Switch an app's dependency check on or off. On sends the names and versions of its dependencies to OSV.dev, a public database run by Google, now, after each deploy and once a day. If the app's folder has no lock file, the one at the root of the repository is used; it can hold the packages of other apps, and those are sent too. Off deletes what was found. Needs a signed-in administrator.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true,
 		Target:  func(in SetIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in SetIn) (Queued, error) { return d.set(ctx, c, in) },

@@ -313,3 +313,33 @@ func TestMembersAreRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestAnOldCISAListIsNotKnown(t *testing.T) {
+	r := newRig(t)
+	r.on(t)
+	r.run(t, true)
+	if _, known := r.d.UsedInAttacks(context.Background()); !known {
+		t.Fatal("not known after a check")
+	}
+	r.clock = r.clock.Add(31 * 24 * time.Hour)
+	if _, known := r.d.UsedInAttacks(context.Background()); known {
+		t.Fatal("a list of 31 days is called known")
+	}
+}
+
+func TestAListFromTheFutureIsRefused(t *testing.T) {
+	r := newRig(t)
+	r.files["/cisa"] = []byte(`{"dateReleased":"2099-01-01T00:00:00.000Z","vulnerabilities":[{"cveID":"CVE-2020-12351","vulnerabilityName":"x"}]}`)
+	r.on(t)
+	r.run(t, true)
+	if _, known := r.d.UsedInAttacks(context.Background()); known {
+		t.Fatal("a list dated 2099 was taken")
+	}
+	// And the list of packages, seen from ten days before it was made.
+	r = newRig(t)
+	r.clock = r.clock.Add(-10 * 24 * time.Hour)
+	r.on(t)
+	if v := r.run(t, true); v.State == StateOK {
+		t.Fatalf("%+v", v)
+	}
+}

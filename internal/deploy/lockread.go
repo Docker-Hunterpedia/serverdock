@@ -4,7 +4,6 @@ package deploy
 // D3). It builds nothing and runs where the app is built.
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -21,8 +20,9 @@ type repoFilesReader interface {
 	ReadRepoFiles(ctx context.Context, req build.Request, appDir string, names []string, dir string, log *build.LogBuffer) ([]build.RepoFile, error)
 }
 
-// ReadLockFiles writes the lock files of the service's repository at commit into dir.
-func (e *BuildEngine) ReadLockFiles(ctx context.Context, service int64, commit, dir string) ([]lockfile.File, error) {
+// ReadLockFiles writes the lock files of folder, and of the root, of the service's
+// repository at commit into dir.
+func (e *BuildEngine) ReadLockFiles(ctx context.Context, service int64, commit, folder, dir string) ([]lockfile.File, error) {
 	var g gitRow
 	var ok bool
 	var server string
@@ -74,7 +74,7 @@ func (e *BuildEngine) ReadLockFiles(ctx context.Context, service int64, commit, 
 			return nil, errors.New("the git token could not be read")
 		}
 	}
-	got, err := reader.ReadRepoFiles(ctx, req, cmp.Or(g.folder, g.contextDir), lockfile.Names, dir, build.NewLogBuffer(req.Secrets()))
+	got, err := reader.ReadRepoFiles(ctx, req, folder, lockfile.Names, dir, build.NewLogBuffer(req.Secrets()))
 	if err != nil {
 		return nil, err
 	}

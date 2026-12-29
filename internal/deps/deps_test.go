@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/lockfile"
+	"github.com/Docker-Hunterpedia/serverdock/internal/shield"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
 )
 
@@ -31,6 +33,11 @@ type rig struct {
 	page      bool   // the answer always has another page
 	during    func() // run while a question is being answered
 	lock      string
+	file      string   // the name of the lock file
+	folders   []string // the folders that were read
+	noText    bool     // the text of a problem cannot be read
+	gitDown   bool
+	alerts    []shield.Transition
 	clock     time.Time
 }
 
@@ -53,7 +60,7 @@ func (r *rig) exec(q string, args ...any) {
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	r := &rig{t: t, clock: time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC),
-		lock: `{"lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.17.20"},"node_modules/private":{"version":"1.0.0","resolved":"https://user:hunter2@npm.acme.test/p.tgz"}}}`}
+		file: "package-lock.json", lock: `{"lockfileVersion":3,"packages":{"node_modules/lodash":{"version":"4.17.20","resolved":"https://registry.npmjs.org/lodash/-/l.tgz"},"node_modules/private":{"version":"1.0.0","resolved":"https://user:hunter2@npm.acme.test/p.tgz"}}}`}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
 		body, _ := io.ReadAll(q.Body)
 		r.mu.Lock()
@@ -86,6 +93,10 @@ func newRig(t *testing.T) *rig {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"results": out})
 		case "/v1/vulns/GHSA-aaaa":
+			if r.noText {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
 			_, _ = io.WriteString(w, `{"id":"GHSA-aaaa","aliases":["CVE-2021-23337"],"summary":"Command\u0007 injection\nin lodash","database_specific":{"severity":"HIGH"},
 				"affected":[{"package":{"ecosystem":"npm","name":"lodash"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"4.17.21"},{"fixed":"https://bad"}]}]}]}`)
 		default:
@@ -97,12 +108,17 @@ func newRig(t *testing.T) *rig {
 	r.d = &Deps{DB: st, Data: t.TempDir(), Queue: r, OSV: &OSV{Client: srv.Client(), Base: srv.URL}, Now: func() time.Time { return r.clock }, Read: func(_ context.Context, task lockfile.Task) (lockfile.Answer, error) {
 		return lockfile.Run(task), nil
 	}}
-	r.d.Files = func(_ context.Context, _ int64, _, dir string) ([]lockfile.File, error) {
+	r.d.Episodes = shield.NewEpisodes(context.Background(), shield.EpisodesDeps{Now: r.d.Now, Notify: func(_ context.Context, tr shield.Transition) { r.alerts = append(r.alerts, tr) }})
+	r.d.Files = func(_ context.Context, _ int64, _, folder, dir string) ([]lockfile.File, error) {
+		if r.gitDown {
+			return nil, errors.New("no")
+		}
+		r.folders = append(r.folders, folder)
 		p := filepath.Join(dir, "lock")
 		if err := os.WriteFile(p, []byte(r.lock), 0o600); err != nil {
 			return nil, err
 		}
-		return []lockfile.File{{Name: "package-lock.json", Path: p}}, nil
+		return []lockfile.File{{Name: r.file, Path: p}}, nil
 	}
 	r.exec(`INSERT INTO projects(id, name, created_at) VALUES (1, 'shop', 'x')`)
 	r.exec(`INSERT INTO services(id, project_id, name, image_ref, health_kind, health_timeout_s, health_passes, strategy, drain_s, stop_grace_s, created_at, updated_at)
@@ -190,7 +206,7 @@ func TestCheckFindsAndSendsOnlyNamesAndVersions(t *testing.T) {
 
 func TestNeverNoProblemsWithoutACurrentAnswer(t *testing.T) {
 	r := newRig(t)
-	r.lock = `{"lockfileVersion":3,"packages":{"node_modules/clean":{"version":"1.0.0"}}}`
+	r.lock = `{"lockfileVersion":3,"packages":{"node_modules/clean":{"version":"1.0.0","resolved":"https://registry.npmjs.org/clean/-/c.tgz"}}}`
 	r.on()
 	r.down = true
 	r.run(true)
@@ -282,5 +298,108 @@ func TestMembersMayLookAndCheckButNotSwitch(t *testing.T) {
 		if actions.MemberMay(name) != want {
 			t.Error(name, !want)
 		}
+	}
+}
+
+func TestNothingCheckedIsNeverNoProblems(t *testing.T) {
+	for file, body := range map[string]string{
+		"package-lock.json": `{"lockfileVersion":3,"packages":{"node_modules/a":{"version":"1.0.0","resolved":"https://npm.acme.test/a.tgz"},"node_modules/b":{"version":"1.0.0","resolved":"https://npm.acme.test/b.tgz"}}}`,
+		"requirements.txt":  "flask>=2\nrequests\n",
+	} {
+		r := newRig(t)
+		r.on()
+		r.run(true)
+		if len(r.d.Episodes.Open()) != 1 {
+			t.Fatal("no episode to begin with")
+		}
+		r.file, r.lock = file, body
+		r.run(true)
+		if s := r.status(); s.State != StateIncomplete || s.Reason != "None of the 2 packages could be checked." || s.LeftOut != 2 {
+			t.Errorf("%s: %+v", file, s)
+		}
+		if len(r.d.Episodes.Open()) != 1 {
+			t.Errorf("%s: the alert was closed", file)
+		}
+	}
+	r := newRig(t)
+	r.lock = `{"lockfileVersion":3,"packages":{}}`
+	r.on()
+	r.run(true)
+	if s := r.status(); s.State != StateIncomplete {
+		t.Errorf("an empty file: %+v", s)
+	}
+}
+
+func TestPartialStaysUntilAWholeRun(t *testing.T) {
+	r := newRig(t)
+	r.lock = `{"lockfileVersion":3,"packages":{"node_modules/clean":{"version":"1.0.0","resolved":"https://registry.npmjs.org/clean/-/c.tgz"}}}`
+	r.on()
+	r.run(true)
+	r.page = true
+	r.run(false)
+	r.page, r.down = false, true
+	r.run(false)
+	if s := r.status(); s.State != StateIncomplete {
+		t.Fatalf("OSV down after half an answer: %+v", s)
+	}
+	r.down, r.gitDown = false, true
+	r.run(true)
+	if s := r.status(); s.State != StateIncomplete {
+		t.Fatalf("Git down after half an answer: %+v", s)
+	}
+	r.gitDown = false
+	r.run(true)
+	if s := r.status(); s.State != StateOK {
+		t.Fatalf("a whole run: %+v", s)
+	}
+	// What was read but not yet asked about says nothing of the results shown.
+	r.lock = `{"lockfileVersion":3,"packages":{"node_modules/clean":{"version":"1.0.0","resolved":"https://registry.npmjs.org/clean/-/c.tgz"},"node_modules/p":{"version":"1.0.0"}}}`
+	r.down = true
+	r.run(true)
+	if s := r.status(); s.LeftOut != 0 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestAnotherFolderIsLikeAnotherCommit(t *testing.T) {
+	r := newRig(t)
+	r.exec(`UPDATE git_sources SET context_dir = 'a'`)
+	r.on()
+	r.run(true)
+	r.exec(`UPDATE git_sources SET context_dir = 'b'`)
+	r.deploy(2, strings.Repeat("a", 40))
+	if s := r.status(); s.State != StateOutdated {
+		t.Fatalf("the list of another folder: %+v", s)
+	}
+	r.exec(`INSERT INTO jobs(id, kind, lock_key, state, actor_kind, actor_id, actor_blob, enqueued_at, payload_json, attempt, max_attempts, run_after, timeout_s, created_at)
+		VALUES (7, 'deploy', 'service:1', 'succeeded', 'user', '1', 'x', 'x', '{}', 1, 1, 'x', 300, 'x')`)
+	r.exec(`UPDATE deploys SET job_id = 7 WHERE id = 2`)
+	r.queued = nil
+	r.d.AfterDeploy(context.Background(), 7)
+	if _, err := r.d.Task(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.queued) != 2 || !r.queued[0].Read || !r.queued[1].Read {
+		t.Fatal(r.queued)
+	}
+	r.run(false)
+	if s := r.status(); s.State != StateOK || r.folders[len(r.folders)-1] != "b" {
+		t.Fatalf("%+v %v", s, r.folders)
+	}
+}
+
+func TestOneTextThatCannotBeReadHidesNothing(t *testing.T) {
+	r := newRig(t)
+	r.noText = true
+	r.on()
+	r.run(true)
+	if s := r.status(); s.State != StateOK || s.Counts.Total != 1 {
+		t.Fatalf("%+v", s)
+	}
+}
+
+func TestOwnerHasNoPort(t *testing.T) {
+	if got := owner("https://git.acme.test:8443/team/app"); got != "git.acme.test/team" {
+		t.Error(got)
 	}
 }

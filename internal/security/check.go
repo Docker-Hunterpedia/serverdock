@@ -268,6 +268,7 @@ func shorter(s *source, entries int, now time.Time) bool {
 const (
 	whyShorter = "refused: the list is much shorter than the one before"
 	whyOlder   = "refused: the list is older than the one before"
+	whyFuture  = "refused: the list is dated in the future"
 )
 
 func (d *Deps) get(ctx context.Context, s source, url, file string, max int64) (tmp, modified string, err error) {
@@ -325,6 +326,9 @@ func (d *Deps) fetchList(ctx context.Context, sys system) (fresh bool, err error
 		}
 	}
 	switch {
+	case future(content, now):
+		s.lastTry, s.err = now, whyFuture
+		return false, d.save(ctx, s)
 	case s.contentDate != "" && unstamp(content).Before(unstamp(s.contentDate)):
 		s.lastTry, s.err = now, whyOlder
 		return false, d.save(ctx, s)
@@ -341,6 +345,12 @@ func (d *Deps) fetchList(ctx context.Context, sys system) (fresh bool, err error
 	}
 	s.lastTry, s.lastGood, s.lastModified, s.contentDate, s.entries, s.smallTries, s.err = now, now, modified, content, a.Entries, 0, ""
 	return true, d.save(ctx, s)
+}
+
+// future: a date more than a day ahead. Taken once, it would never grow old and every
+// later list would be "older".
+func future(content string, now time.Time) bool {
+	return content != "" && unstamp(content).After(now.Add(24*time.Hour))
 }
 
 // small fetches one of the two JSON lists: reduce gives what is kept, its content date and
@@ -373,6 +383,8 @@ func (d *Deps) small(ctx context.Context, name, url, file string, reduce func(io
 	switch {
 	case err != nil:
 		return fail("refused: the list is not in the expected form")
+	case future(content, now):
+		return fail(whyFuture)
 	case s.contentDate != "" && unstamp(content).Before(unstamp(s.contentDate)):
 		return fail(whyOlder)
 	case shorter(&s, n, now):

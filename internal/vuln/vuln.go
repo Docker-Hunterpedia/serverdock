@@ -22,6 +22,7 @@ const (
 	maxToken     = 1 << 20
 	maxBlock     = 4 << 20
 	maxStatus    = 64 << 20
+	maxList      = 512 << 20 // one apt list; read as a stream
 	maxPackages  = 20000
 	maxTests     = 500000
 	MaxAnswer    = 2 << 20

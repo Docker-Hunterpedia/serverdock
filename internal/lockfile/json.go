@@ -44,11 +44,9 @@ func skip(d *json.Decoder) error {
 	return nil
 }
 
-// publicNPM reports whether an address of a tarball is the public registry's.
+// publicNPM reports whether an address of a tarball is the public registry's. No address
+// proves nothing.
 func publicNPM(address string) bool {
-	if address == "" {
-		return true // the file does not say
-	}
 	u, err := url.Parse(address)
 	return err == nil && u.Scheme == "https" && (u.Host == "registry.npmjs.org" || u.Host == "registry.yarnpkg.com")
 }

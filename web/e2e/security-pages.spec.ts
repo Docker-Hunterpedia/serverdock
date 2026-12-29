@@ -60,6 +60,7 @@ test.describe('The security pages', () => {
 		await page.keyboard.press('Enter');
 		const dlg = page.getByRole('dialog');
 		await expect(dlg).toContainText('OSV.dev, a public database run by Google');
+		await expect(dlg).toContainText('the one at the root of the repository is used');
 		await page.keyboard.press('Escape');
 		await expect(dlg).toBeHidden();
 		expect(sent).toHaveLength(0);

@@ -35,19 +35,20 @@ func TestReaders(t *testing.T) {
 	}{
 		{"package-lock.json", `{"lockfileVersion":3,"packages":{"":{"name":"app"},
 			"node_modules/a":{"version":"1.0.0","resolved":"https://registry.npmjs.org/a/-/a-1.0.0.tgz"},
-			"node_modules/x/node_modules/@s/b":{"version":"2.0.0","dev":true},
-			"node_modules/alias":{"name":"real","version":"3.0.0"},
+			"node_modules/x/node_modules/@s/b":{"version":"2.0.0","dev":true,"resolved":"https://registry.npmjs.org/x/-/x.tgz"},
+			"node_modules/alias":{"name":"real","version":"3.0.0","resolved":"https://registry.npmjs.org/x/-/x.tgz"},
+			"node_modules/noaddress":{"version":"1.0.0"},
 			"node_modules/local":{"link":true},"packages/w":{"version":"1.0.0"},
 			"node_modules/g":{"version":"git+ssh://git@github.com/acme/g.git#abc"},
 			"node_modules/p":{"version":"1.0.0","resolved":"https://user:pw@npm.acme.test/p.tgz"}}}`,
-			"@s/b 2.0.0 dev; a 1.0.0; real 3.0.0", 4, nil},
+			"@s/b 2.0.0 dev; a 1.0.0; real 3.0.0", 5, nil},
 		{"package-lock.json", `{"lockfileVersion":1,"dependencies":{"a":{"version":"1.0.0"}}}`, "", 0, ErrOldNPM},
 		{"package-lock.json", `{"lockfileVersion":3,"packages":{"node_modules/a":`, "", 0, ErrForm},
 		{"package-lock.json", `{"x":` + strings.Repeat("[", 20000), "", 0, ErrForm},
-		{"pnpm-lock.yaml", "lockfileVersion: 5.4\n\npackages:\n\n  /a/1.0.0:\n    dev: false\n  /@s/b/2.0.0_peer@1.0.0:\n    dev: true\n", "@s/b 2.0.0 dev; a 1.0.0", 0, nil},
+		{"pnpm-lock.yaml", "lockfileVersion: 5.4\n\npackages:\n\n  /a/1.0.0:\n    resolution: {integrity: sha512-x}\n    dev: false\n  /@s/b/2.0.0_peer@1.0.0:\n    resolution: {integrity: sha512-y}\n    dev: true\n", "@s/b 2.0.0 dev; a 1.0.0", 0, nil},
 		{"pnpm-lock.yaml", "lockfileVersion: '6.0'\n\npackages:\n\n  /a@1.0.0:\n    resolution: {integrity: sha512-x}\n  /@s/b@2.0.0(peer@1.0.0):\n    resolution: {tarball: https://user:pw@x.test/b.tgz}\n", "a 1.0.0", 1, nil},
 		{"pnpm-lock.yaml", "lockfileVersion: '9.0'\n\npackages:\n\n  a@1.0.0:\n    resolution: {integrity: sha512-x}\n  '@s/b@2.0.0':\n    resolution: {integrity: sha512-y}\n  c@https://codeload.github.com/o/c/tar.gz/abc:\n    version: 1.0.0\n\nsnapshots:\n\n  zz@1.0.0: {}\n", "@s/b 2.0.0; a 1.0.0", 1, nil},
-		{"yarn.lock", "# yarn lockfile v1\n\n\"@s/b@^2.0.0\", \"@s/b@^2.1.0\":\n  version \"2.1.0\"\n  resolved \"https://registry.yarnpkg.com/@s/b/-/b-2.1.0.tgz#abc\"\n\na@^1.0.0:\n  version \"1.0.0\"\n  dependencies:\n    zz \"^1\"\n\nalias@npm:real@^3:\n  version \"3.0.0\"\n\ng@git+https://github.com/acme/g.git:\n  version \"1.0.0\"\n\np@^1:\n  version \"1.0.0\"\n  resolved \"https://u:pw@npm.acme.test/p.tgz\"\n", "@s/b 2.1.0; a 1.0.0; real 3.0.0", 2, nil},
+		{"yarn.lock", "# yarn lockfile v1\n\n\"@s/b@^2.0.0\", \"@s/b@^2.1.0\":\n  version \"2.1.0\"\n  resolved \"https://registry.yarnpkg.com/@s/b/-/b-2.1.0.tgz#abc\"\n\na@^1.0.0:\n  version \"1.0.0\"\n  resolved \"https://registry.yarnpkg.com/a/-/a-1.0.0.tgz\"\n  dependencies:\n    zz \"^1\"\n\nalias@npm:real@^3:\n  version \"3.0.0\"\n  resolved \"https://registry.yarnpkg.com/real/-/real-3.0.0.tgz\"\n\nnoaddress@^1:\n  version \"1.0.0\"\n\ng@git+https://github.com/acme/g.git:\n  version \"1.0.0\"\n\np@^1:\n  version \"1.0.0\"\n  resolved \"https://u:pw@npm.acme.test/p.tgz\"\n", "@s/b 2.1.0; a 1.0.0; real 3.0.0", 3, nil},
 		{"yarn.lock", "__metadata:\n  version: 8\n\n\"a@npm:^1.0.0\":\n  version: 1.0.0\n  resolution: \"a@npm:1.0.0\"\n\n\"w@workspace:.\":\n  version: 0.0.0\n  resolution: \"w@workspace:.\"\n", "a 1.0.0", 1, nil},
 		{"composer.lock", `{"packages":[{"name":"a/b","version":"v1.2.0","notification-url":"https://packagist.org/downloads/"},
 			{"name":"acme/private","version":"1.0.0"},{"name":"a/c","version":"dev-main","notification-url":"https://packagist.org/downloads/"}],
@@ -62,6 +63,18 @@ func TestReaders(t *testing.T) {
 		{"requirements.txt", "a==1\n-i http://pypi.org/simple\n", "", 0, ErrOtherSource},
 		{"go.mod", "module github.com/acme/app\n\ngo 1.22\n\nrequire github.com/a/b v1.0.0\n\nrequire (\n\tgithub.com/acme/lib v1.0.0\n\tgithub.com/c/d v2.0.0+incompatible // indirect\n\tgithub.com/r/r v1.0.0\n)\n\nreplace github.com/r/r => ../r\n", "github.com/a/b 1.0.0; github.com/c/d 2.0.0+incompatible", 2, nil},
 		{"go.mod", "require a.com/b v1.0.0\n", "", 0, ErrForm},
+		// pnpm: only an entry whose resolution is a checksum and nothing else.
+		{"pnpm-lock.yaml", "lockfileVersion: '9.0'\n\npackages:\n\n  a@1.0.0:\n    resolution: {integrity: sha512-x}\n  b@1.0.0:\n    engines: {node: '>=1'}\n  c@1.0.0:\n    resolution: {integrity: sha512-x, type: other}\n  d@1.0.0:\n    resolution:\n      integrity: sha512-x\n      commit: abc\n  e@1.0.0:\n    resolution:\n      integrity: sha512-x\n  ? very-long-key@1.0.0\n  : resolution: {integrity: sha512-x}\n", "a 1.0.0; e 1.0.0", 4, nil},
+		// Yarn 2 and later records another address after "::".
+		{"yarn.lock", "__metadata:\n  version: 8\n\n\"@acme/secret@npm:1.0.0\":\n  version: 1.0.0\n  resolution: \"@acme/secret@npm:1.0.0::__archiveUrl=https%3A%2F%2Fnpm.pkg.github.com%2Fdownload%2Fx\"\n\n\"p@npm:1.0.0\":\n  version: 1.0.0\n  resolution: \"p@npm:1.0.0::__archiveUrl=https%3A%2F%2Fregistry.npmjs.org%2Fp%2F-%2Fp-1.0.0.tgz\"\n\n\"q@npm:1.0.0\":\n  version: 1.0.0\n  resolution: \"q@npm:1.0.0::registry=https%3A%2F%2Fnpm.acme.test\"\n", "p 1.0.0", 2, nil},
+		{"requirements.txt", "acme-secret==1.0\n--index-url https://pypi.org/simple --extra-index-url https://u:pw@pypi.acme.test/simple\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "acme-secret==1.0\n--pre --extra-index-url https://pypi.acme.test/simple\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "acme-secret==1.0\n--no-index --find-links ./wheels\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "acme-secret==1.0\n--extra-index https://pypi.acme.test/simple\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "acme-secret==1.0\n-ihttps://pypi.acme.test/simple\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "acme-secret==1.0 --hash=sha256:aa --index-url=https://pypi.acme.test/simple\n", "", 0, ErrOtherSource},
+		{"requirements.txt", "a==1\n--index-url=https://pypi.org/simple/\n--editable ./x\n-e .\n-c c.txt\n", "a 1", 3, nil},
+		{"go.mod", "module git.acme.test/team/app\n\nrequire a.test/b v1.0.0\n", "a.test/b 1.0.0", 0, nil},
 	} {
 		got, left, err := parse(t, c.file, c.body)
 		if c.err != nil {
@@ -76,6 +89,13 @@ func TestReaders(t *testing.T) {
 	}
 }
 
+func TestAFormatThatIsNotReadIsNamed(t *testing.T) {
+	a := Run(Task{Files: []File{{Name: "Gemfile.lock", Path: "unused"}}})
+	if len(a.Files) != 1 || a.Files[0].Why != ErrNotYet.Error() {
+		t.Fatalf("%+v", a)
+	}
+}
+
 func TestRunChoosesFilesAndLimits(t *testing.T) {
 	dir := t.TempDir()
 	write := func(name, body string) string {
@@ -85,8 +105,8 @@ func TestRunChoosesFilesAndLimits(t *testing.T) {
 		}
 		return p
 	}
-	npm := write("npm", `{"lockfileVersion":3,"packages":{"node_modules/a":{"version":"1.0.0"}}}`)
-	yarn := write("yarn", "b@^1:\n  version \"1.0.0\"\n")
+	npm := write("npm", `{"lockfileVersion":3,"packages":{"node_modules/a":{"version":"1.0.0","resolved":"https://registry.npmjs.org/a.tgz"}}}`)
+	yarn := write("yarn", "b@^1:\n  version \"1.0.0\"\n  resolved \"https://registry.yarnpkg.com/b.tgz\"\n")
 	mod := write("mod", "module x.test/y\nrequire a.test/b v1.0.0\n")
 	// The app folder's files, one for each ecosystem; the root's are not looked at.
 	a := Run(Task{Files: []File{{Name: "yarn.lock", Path: yarn}, {Name: "package-lock.json", Path: npm}, {Name: "go.mod", Root: true, Path: mod}}})

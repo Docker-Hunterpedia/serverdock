@@ -214,6 +214,13 @@ Plan 0059 S2 (shared `fetch`) and S3 (child, limits, unit check) come first. CIS
 - The app's page has no card of its own; the check is under ShieldDock.
 - Open: `ReadRepoFiles` was proven with a real BuildKit for missing files, app and root copies and a link that leads out, not for memory and time on a large repository; no end-to-end run with a real app.
 
+## Code review (security, 2026-12-29)
+
+- A package is sent only when the file shows it is the public registry's, where the format records that: npm and classic Yarn need the address, pnpm a resolution that is a checksum only. pnpm, Yarn 2 and later, `requirements.txt`, Poetry and `go.mod` do not record it in every case; D1's sentence about private names covers them, and the dialog names them.
+- "No known problems" needs at least one checked package and always gives the number left out.
+- "Partial" and everything said of the findings (commit, folder, file, left out) is stored with the findings and changed only with them.
+- Another folder counts like another commit.
+
 ## Review changes
 
 | Review change | Where solved |

@@ -64,8 +64,10 @@
 			title: `Check the dependencies of ${a.service}?`,
 			lines: [
 				'The names and versions of this app’s dependencies are sent to OSV.dev, a public database run by Google: now, after each deploy and once a day.',
+				'If the app’s folder has no lock file, the one at the root of the repository is used. It can hold the packages of other apps in the repository, and those are sent too.',
 				'This includes names of private packages if they are in the lock file. Google also sees this server’s address. Your code, variables and logs are not sent.',
-				'For a Go app, the names of private modules on other hosts or owners are sent too. What was sent cannot be taken back.'
+				'pnpm, Yarn 2 and later, requirements.txt and go.mod files do not always say where a package comes from, so private names in them can be sent. For a Go app, private modules on other hosts or owners are sent.',
+				'What was sent cannot be taken back.'
 			],
 			confirm: 'Turn on'
 		});
@@ -130,7 +132,7 @@
 								{:else if a.state === 'off' || a.state === 'unavailable'}<Badge symbol="○" word={DEP_WORDS[a.state]} tone="dashed" />
 								{:else}<Badge symbol="?" word={DEP_WORDS[a.state]} tone="dashed" />{/if}
 								{#if a.reason}{' '}<span class="small">{a.reason}</span>{/if}
-								{#if a.state === 'ok' && a.asked_at}{' '}<span class="small">Asked {absolute(a.asked_at)}{a.left_out ? `. ${a.left_out} packages were not checked` : ''}</span>{/if}
+								{#if a.state === 'ok' && a.asked_at}{' '}<span class="small">Asked {absolute(a.asked_at)}</span>{/if}
 							</span>
 						{:else if key === 'found'}{a.on ? depProblems(a) : 'Unknown'}
 						{:else if a.state === 'unavailable'}<span class="small">–</span>

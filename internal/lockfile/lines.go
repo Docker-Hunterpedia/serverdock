@@ -43,18 +43,23 @@ func splitAt(s string) (name, rest string, ok bool) {
 func pnpmLock(r io.Reader, out *found) error {
 	in, seen, version := false, false, ""
 	var cur *Package
-	tarball := false
+	proved, other, open := false, false, false // open: in a "resolution:" of several lines
 	flush := func() error {
 		if cur == nil {
 			return nil
 		}
-		p, other := *cur, tarball
-		cur, tarball = nil, false
-		if other {
+		p, public := *cur, proved && !other
+		cur, proved, other, open = nil, false, false, false
+		if !public {
 			out.leftOut++
 			return nil
 		}
 		return out.add(p)
+	}
+	// integrity: one "integrity: x" and nothing else.
+	integrity := func(s string) bool {
+		v, ok := strings.CutPrefix(s, "integrity: ")
+		return ok && v != "" && !strings.ContainsAny(v, ",{} ")
 	}
 	err := eachLine(r, func(line string) error {
 		if v, ok := strings.CutPrefix(line, "lockfileVersion:"); ok {
@@ -67,6 +72,12 @@ func pnpmLock(r io.Reader, out *found) error {
 		}
 		if !in {
 			return nil
+		}
+		// A very long key is written over several lines; it is not read.
+		if strings.HasPrefix(line, "  ? ") {
+			err := flush()
+			out.leftOut++
+			return err
 		}
 		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") && strings.HasSuffix(line, ":") {
 			if err := flush(); err != nil {
@@ -95,13 +106,31 @@ func pnpmLock(r io.Reader, out *found) error {
 			return nil
 		}
 		t := strings.TrimSpace(line)
+		if open && strings.HasPrefix(line, "      ") {
+			if integrity(t) {
+				proved = true
+			} else {
+				other = true
+			}
+			return nil
+		}
+		open = false
 		switch {
 		case t == "dev: true" && cur != nil:
 			cur.Dev = true
+		case t == "resolution:":
+			open = true
+		case strings.HasPrefix(t, "resolution:"):
+			v, ok := strings.CutPrefix(t, "resolution: {")
+			v, closed := strings.CutSuffix(v, "}")
+			if ok && closed && integrity(v) {
+				proved = true
+			} else {
+				other = true
+			}
 		// An address or a repository instead of the registry.
-		case strings.HasPrefix(t, "resolution:") && (strings.Contains(t, "tarball:") || strings.Contains(t, "repo:") || strings.Contains(t, "directory:")),
-			strings.HasPrefix(t, "tarball:") || strings.HasPrefix(t, "repo:"):
-			tarball = true
+		case strings.HasPrefix(t, "tarball:"), strings.HasPrefix(t, "repo:"):
+			other = true
 		}
 		return nil
 	})
@@ -126,6 +155,16 @@ func yarnLock(r io.Reader, out *found) error {
 		case n == "":
 			return nil
 		case from != "":
+			// After "::" Yarn records where it got the package from instead of the usual
+			// place. Only the public registry's address is taken.
+			from, extra, more := strings.Cut(from, "::")
+			if address, ok := strings.CutPrefix(extra, "__archiveUrl="); more {
+				decoded, err := url.QueryUnescape(address)
+				if !ok || err != nil || strings.Contains(address, "&") || !publicNPM(decoded) {
+					out.leftOut++
+					return nil
+				}
+			}
 			i := strings.Index(from, "@npm:")
 			if i < 1 {
 				out.leftOut++ // a folder of the repository, a patch, a Git address
@@ -284,15 +323,31 @@ var pinned = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[A-Za-z0-9._,\s-]*\])?\s*==\s*([A-Za-z0-9.+_!-]+)\s*(;.*)?$`)
 })
 
-// otherIndex: a line that names a package source other than PyPI's.
-func otherIndex(line string) bool {
-	for _, opt := range []string{"--index-url", "--extra-index-url", "--find-links", "-i", "-f"} {
-		v, ok := strings.CutPrefix(line, opt)
-		if !ok {
+// otherSource: a line with an option that may name a package source other than PyPI's.
+// pip takes several options on a line and shortened names, so every word is looked at, and
+// what is not exactly PyPI's index counts as another source.
+func otherSource(line string) bool {
+	words := strings.Fields(line)
+	for i, w := range words {
+		if !strings.HasPrefix(w, "-") || strings.HasPrefix(w, "--ed") {
 			continue
 		}
-		u, err := url.Parse(strings.TrimSpace(strings.TrimPrefix(v, "=")))
-		return err != nil || u.Scheme != "https" || u.Host != "pypi.org" || u.User != nil
+		name, value, has := strings.Cut(w, "=")
+		switch {
+		case name == "--no-index":
+			return true
+		case strings.HasPrefix(name, "--i"), strings.HasPrefix(name, "--e"), strings.HasPrefix(name, "--f"):
+		case strings.HasPrefix(w, "-i"), strings.HasPrefix(w, "-f"): // also "-ihttps://..."
+			value, has = w[2:], len(w) > 2
+		default:
+			continue
+		}
+		if !has && i+1 < len(words) {
+			value = words[i+1]
+		}
+		if strings.TrimSuffix(value, "/") != "https://pypi.org/simple" {
+			return true
+		}
 	}
 	return false
 }
@@ -318,14 +373,14 @@ func requirements(r io.Reader, out *found) error {
 		if line == "" || line[0] == '#' {
 			return nil
 		}
-		if otherIndex(line) {
+		if otherSource(line) {
 			other = true
 			return nil
 		}
 		line, _, _ = strings.Cut(line, " --hash")
 		m := pinned().FindStringSubmatch(strings.TrimSpace(line))
 		if m == nil {
-			if !strings.HasPrefix(line, "--") || strings.HasPrefix(line, "--requirement") {
+			if !strings.HasPrefix(line, "--") || strings.HasPrefix(line, "--requirement") || strings.HasPrefix(line, "--constraint") || strings.HasPrefix(line, "--ed") {
 				out.leftOut++
 			}
 			return nil

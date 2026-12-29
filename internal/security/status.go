@@ -367,6 +367,10 @@ func (d *Deps) UsedInAttacks(ctx context.Context) (list map[string]string, known
 	if d == nil || !d.On(ctx) {
 		return nil, false
 	}
+	row, err := d.source(ctx, sourceCISA)
+	if err != nil || older(row.contentDate, d.now(), maxCISAAge) {
+		return nil, false
+	}
 	b, err := os.ReadFile(d.path(fileCISA))
 	if err != nil {
 		return nil, false
