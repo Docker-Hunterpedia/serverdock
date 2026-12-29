@@ -30,7 +30,8 @@ func numberEnd(s string, i int) int {
 	hex := strings.HasPrefix(s[i:], "0x") || strings.HasPrefix(s[i:], "0X")
 	j := i + 1
 	for ; j < len(s); j++ {
-		sign := (s[j] == '+' || s[j] == '-') && !hex && (s[j-1] == 'e' || s[j-1] == 'E')
+		// A sign has a digit after it; without one, -- begins a comment.
+		sign := (s[j] == '+' || s[j] == '-') && !hex && (s[j-1] == 'e' || s[j-1] == 'E') && j+1 < len(s) && digit(s[j+1])
 		if !wordByte(s[j]) && s[j] != '.' && !sign {
 			break
 		}
@@ -84,7 +85,12 @@ func comment(s string, i int, mysql bool) (int, bool) {
 		line = line || !mysql || len(rest) == 2 || rest[2] <= ' '
 	}
 	if line {
-		if n := strings.IndexByte(rest, '\n'); n >= 0 {
+		// PostgreSQL ends it at a carriage return too, MySQL at a newline only.
+		ends := "\r\n"
+		if mysql {
+			ends = "\n"
+		}
+		if n := strings.IndexAny(rest, ends); n >= 0 {
 			return i + n + 1, true
 		}
 		return len(s), true
@@ -142,7 +148,7 @@ func safeQueryText(s string, mysql bool) (string, bool) {
 		case literal:
 			escapes := false
 			// E'...', B'...', X'...', N'...': the letter goes with the string.
-			if n := len(out); n > 0 && i > 0 && wordByte(s[i-1]) && (i < 2 || !wordByte(s[i-2])) {
+			if n := len(out); n > 0 && i > 0 && wordByte(s[i-1]) && (i < 2 || !wordByte(s[i-2]) && s[i-2] != '$') {
 				escapes = s[i-1] == 'e' || s[i-1] == 'E'
 				out = out[:n-1]
 			}
@@ -158,6 +164,13 @@ func safeQueryText(s string, mysql bool) (string, bool) {
 		case c == '$' && !mysql:
 			if i+1 < len(s) && digit(s[i+1]) { // $1, a parameter's place
 				for end = i + 1; end < len(s) && digit(s[end]); end++ {
+				}
+				// PostgreSQL 14 does not know 0x1F or 963_912: it reads a number and a name, and
+				// writes $1 for the number. What follows directly is the rest of the value.
+				if end < len(s) && wordByte(s[end]) {
+					end = numberEnd(s, i+1)
+					out = append(out, '?')
+					break
 				}
 				out = append(out, s[i:end]...)
 				break

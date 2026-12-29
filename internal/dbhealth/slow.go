@@ -269,7 +269,15 @@ func (h *Health) restart(ctx context.Context, c actions.Call, d database, list, 
 	back, err := h.redeploy(ctx, c, d, first.number, before)
 	switch {
 	case err != nil:
-		return actions.Conflict("%s Taking it back could not be queued (%s), so it still runs with it: turn it off here.", started, err.Error())
+		// The error may be the program's or the database's own: only a sentence for a person goes out.
+		reason := ""
+		var said *actions.UserError
+		if errors.As(err, &said) {
+			reason = " (" + said.Msg + ")"
+		} else {
+			h.c.Log.Warn("database health: taking the slow query setting back could not be queued", "service", d.ref, "err", err.Error())
+		}
+		return actions.Conflict("%s Taking it back could not be queued%s, so it still runs with it: turn it off here.", started, reason)
 	case !back.ended:
 		if h.stopWaiting(ctx, c, d, back) {
 			return actions.Conflict("%s Taking it back waited behind other work and was cancelled, so it still runs with it: turn it off here.", started)

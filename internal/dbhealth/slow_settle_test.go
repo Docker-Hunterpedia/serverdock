@@ -3,6 +3,7 @@ package dbhealth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -225,5 +226,16 @@ func TestAReadingDuringAChangeSaysSo(t *testing.T) {
 	_, _ = r.set(true)
 	if !strings.Contains(seen, "being turned on or off") {
 		t.Errorf("%q", seen)
+	}
+}
+
+// Only a sentence that was written for a person reaches the browser.
+func TestAnInnerErrorIsNotPartOfTheAnswer(t *testing.T) {
+	r := newRig(t)
+	r.agent.setupFails, r.unqueueable, r.queueError = 1<<30, 2, errors.New("SQL logic error: sentinel (1)")
+	_, err := r.set(true)
+	wantErr(t, err, "could not be queued, so it still runs with it")
+	if err != nil && strings.Contains(err.Error(), "sentinel") {
+		t.Error(err)
 	}
 }

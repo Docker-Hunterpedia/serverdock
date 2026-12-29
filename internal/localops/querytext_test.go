@@ -48,6 +48,20 @@ func TestSafeQueryText(t *testing.T) {
 		{in: `SELECT * FROM table2 WHERE card=4111111111111111 AND id IN (7,8, 9)`, want: `SELECT * FROM table2 WHERE card=? AND id IN (?,?, ?)`},
 		{in: `INSERT INTO t2 VALUES (1, 2), (3_000, 4)`, want: `INSERT INTO t2 VALUES (?, ?), (?, ?)`},
 		{in: `SELECT 1-2, a1.b2 FROM s3.t4 LIMIT 10`, want: `SELECT ?-?, a1.b2 FROM s3.t4 LIMIT ?`},
+		// PostgreSQL ends a -- comment at a lone carriage return too; MySQL does not. Read the
+		// other way, what is in a comment or a string comes out.
+		{in: "SELECT $1 --x\r , $2 AS b /* note\n phone 963912 joe */", want: `SELECT $1 , $2 AS b`},
+		{in: "SELECT 'x' --c\r, 'a\njoe secret -- '", want: `SELECT ? , ?`},
+		{in: "SELECT 1 --c\r\n, 2", want: `SELECT ? , ?`},
+		{in: "SELECT 1 -- joe\r phone\n, 2", want: `SELECT ? , ?`, mysql: true},
+		// The sign of an exponent has a digit after it: otherwise it begins a comment.
+		{in: `SELECT 1e--phone joe963`, want: `SELECT ?`},
+		{in: `SELECT 1E+-- joe`, want: `SELECT ?+`},
+		{in: `SELECT 1e-5, 2E+7`, want: `SELECT ?, ?`},
+		// PostgreSQL 14 reads 0x1F as 0 and a name, and writes $1 for the 0 only.
+		{in: `SELECT $1x1F, $2_912_345, $3::int, $4`, want: `SELECT ?, ?, $3::int, $4`},
+		// x$e is a name: its e begins no E'...' string.
+		{in: `SELECT x$e'a\' , 'joe secret --'`},
 	} {
 		got, ok := safeQueryText(c.in, c.mysql)
 		if got != c.want || ok != (c.want != "") {

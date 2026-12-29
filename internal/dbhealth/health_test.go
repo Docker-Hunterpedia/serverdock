@@ -81,6 +81,7 @@ type rig struct {
 	redeploys   []string
 	cancels     int
 	unqueueable int
+	queueError  error
 }
 
 type redeployIn struct {
@@ -130,6 +131,9 @@ func newRig(t *testing.T) *rig {
 		Name: "services.redeploy", Summary: "x", Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in redeployIn) string { return in.Service },
 		Execute: func(ctx context.Context, _ actions.Call, in redeployIn) (redeployOut, error) {
 			if r.unqueueable > 0 && len(r.redeploys)+1 >= r.unqueueable {
+				if r.queueError != nil {
+					return redeployOut{}, r.queueError
+				}
 				return redeployOut{}, actions.Conflict("deploys are held")
 			}
 			status := "succeeded"
