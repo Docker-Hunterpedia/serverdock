@@ -81,7 +81,9 @@ type View struct {
 	Findings json.RawMessage `json:"findings,omitempty"`
 	Result   json.RawMessage `json:"result,omitempty"`
 	// Outside is what access from outside was before the load turned it off.
-	Outside    json.RawMessage `json:"outside,omitempty"`
+	Outside json.RawMessage `json:"outside,omitempty"`
+	// Stopped are the apps the load stopped.
+	Stopped    json.RawMessage `json:"stopped,omitempty"`
 	Job        int64           `json:"job,omitempty"`
 	PreBackup  int64           `json:"pre_backup,omitempty"`
 	CreatedAt  string          `json:"created_at"`
@@ -197,7 +199,7 @@ func (s *Store) Register(r *actions.Registry, volumes Volumes) {
 			}
 			v := &View{Upload: l.ID, State: l.State, Stage: l.Stage, Name: l.Name, Bytes: l.Bytes, Format: l.Format, Message: l.Error,
 				Mine:     l.CreatedBy == c.Actor.ID() && l.Session == c.Actor.SessionID(),
-				Findings: l.Findings, Result: l.Result, Outside: l.Outside, Job: l.Job, PreBackup: l.PreBackup, CreatedAt: l.CreatedAt, FinishedAt: l.FinishedAt}
+				Findings: l.Findings, Result: l.Result, Outside: l.Outside, Stopped: l.Stopped, Job: l.Job, PreBackup: l.PreBackup, CreatedAt: l.CreatedAt, FinishedAt: l.FinishedAt}
 			return GetOut{Load: v}, nil
 		},
 	})

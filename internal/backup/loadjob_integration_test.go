@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -57,69 +58,8 @@ func TestIntegrationLoadJob(t *testing.T) {
 	} {
 		t.Run(c.engine, func(t *testing.T) {
 			engine, _, _ := strings.Cut(c.engine, " ")
-			b := make([]byte, 16)
-			_, _ = rand.Read(b)
-			inst := hex.EncodeToString(b)
-			g := newLoadRig(t, engine)
-			g.bucketTarget()
-			ops := &itOps{Client: itAgent(t, inst, g.deps.S3Dial), t: t, inst: inst}
-			g.deps.Ops = ops
-			g.run.openKeyFn = nil
-
-			tpl, _ := databases.TemplateFor(engine)
-			if exec.Command("docker", "image", "inspect", tpl.Image).Run() != nil {
-				itDocker(t, "pull", "-q", tpl.Image)
-			}
-			if _, err := g.st.W.Exec(`UPDATE deploys SET image_id = ? WHERE id = 7`, itDocker(t, "image", "inspect", "-f", "{{.Id}}", tpl.Image)); err != nil {
-				t.Fatal(err)
-			}
-			live, err := deploy.Live(context.Background(), g.st, g.deps.Box, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			args := []string{"run", "-d", "--network", "none", "--security-opt", "no-new-privileges", "--cap-drop", "NET_RAW", "--name", "sd-it-job-" + inst[:8]}
-			for _, l := range []string{"managed=1", "instance=" + inst, "project=1", "service=1", "deploy=7", "attempt=1"} {
-				args = append(args, "--label", "serverdock."+l)
-			}
-			for k, v := range live.Env {
-				args = append(args, "-e", k+"="+v)
-			}
-			t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", "sd-it-job-"+inst[:8]).Run() })
-			var ready []string
-			switch engine {
-			case databases.Redis:
-				args = append(args, "-e", "REDISCLI_AUTH="+live.Env[tpl.PassVar], tpl.Image, "redis-server", "--requirepass", live.Env[tpl.PassVar], "--appendonly", "no")
-				ready = []string{"sh", "-c", "redis-cli ping | grep PONG"}
-			default:
-				if mb := databases.MemoryLimitMB(engine); mb > 0 {
-					args = append(args, "--memory", strconv.Itoa(mb)+"m", "--memory-swap", strconv.Itoa(mb)+"m")
-				}
-				args = append(append(args, tpl.Image), tpl.Command...)
-				switch engine {
-				case databases.Postgres:
-					ready = []string{"psql", "-h", "127.0.0.1", "-U", "app", "-d", "app", "-c", "SELECT 1"}
-				case databases.MySQL:
-					ready = []string{"sh", "-c", `mysql -h127.0.0.1 --protocol=tcp -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SELECT 1"`}
-				default:
-					ready = []string{"bash", "-c", `[ "$(cat /proc/1/comm)" = mongod ] && mongosh --quiet --nodb --eval 'const c = connect("mongodb://127.0.0.1:27017/admin"); c.auth("app", process.env.MONGO_INITDB_ROOT_PASSWORD)'`}
-				}
-			}
-			cid := itDocker(t, args...)
-			in := func(argv []string) (string, error) {
-				out, err := exec.Command("docker", append([]string{"exec", cid}, argv...)...).Output()
-				return string(out), err
-			}
-			waitReady := func() {
-				for i := 0; ; i++ {
-					if _, err := in(ready); err == nil {
-						return
-					} else if i > 180 {
-						t.Fatal("the database did not start")
-					}
-					time.Sleep(time.Second)
-				}
-			}
-			waitReady()
+			box := newJobBox(t, engine)
+			g, in, waitReady := box.g, box.in, box.wait
 			must := func(argv []string) string {
 				out, err := in(argv)
 				if err != nil {
@@ -170,6 +110,167 @@ func TestIntegrationLoadJob(t *testing.T) {
 				if got := must([]string{"psql", "-At", "-U", "app", "-d", "postgres", "-c", "SELECT count(*) FROM pg_database WHERE datname LIKE 'app\\_sd%'"}); got != "0\n" {
 					t.Errorf("a database stayed beside: %s", got)
 				}
+			}
+		})
+	}
+}
+
+// jobBox is a live database as ServerDock runs it, with the frame of a load around it.
+type jobBox struct {
+	g    *loadRig
+	in   func(argv []string) (string, error)
+	wait func()
+}
+
+// newJobBox starts the database of engine; extra is added to Redis's own command.
+func newJobBox(t *testing.T, engine string, extra ...string) jobBox {
+	t.Helper()
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	inst := hex.EncodeToString(b)
+	g := newLoadRig(t, engine)
+	g.bucketTarget()
+	ops := &itOps{Client: itAgent(t, inst, g.deps.S3Dial), t: t, inst: inst}
+	g.deps.Ops = ops
+	g.run.openKeyFn = nil
+
+	tpl, _ := databases.TemplateFor(engine)
+	if exec.Command("docker", "image", "inspect", tpl.Image).Run() != nil {
+		itDocker(t, "pull", "-q", tpl.Image)
+	}
+	if _, err := g.st.W.Exec(`UPDATE deploys SET image_id = ? WHERE id = 7`, itDocker(t, "image", "inspect", "-f", "{{.Id}}", tpl.Image)); err != nil {
+		t.Fatal(err)
+	}
+	live, err := deploy.Live(context.Background(), g.st, g.deps.Box, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"run", "-d", "--network", "none", "--security-opt", "no-new-privileges", "--cap-drop", "NET_RAW", "--name", "sd-it-job-" + inst[:8]}
+	for _, l := range []string{"managed=1", "instance=" + inst, "project=1", "service=1", "deploy=7", "attempt=1"} {
+		args = append(args, "--label", "serverdock."+l)
+	}
+	for k, v := range live.Env {
+		args = append(args, "-e", k+"="+v)
+	}
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", "sd-it-job-"+inst[:8]).Run() })
+	var ready []string
+	switch engine {
+	case databases.Redis:
+		args = append(args, "-e", "REDISCLI_AUTH="+live.Env[tpl.PassVar], tpl.Image, "redis-server", "--requirepass", live.Env[tpl.PassVar])
+		if len(extra) == 0 {
+			extra = []string{"--appendonly", "no"}
+		}
+		args = append(args, extra...)
+		ready = []string{"sh", "-c", "redis-cli ping | grep PONG"}
+	default:
+		if mb := databases.MemoryLimitMB(engine); mb > 0 {
+			args = append(args, "--memory", strconv.Itoa(mb)+"m", "--memory-swap", strconv.Itoa(mb)+"m")
+		}
+		args = append(append(args, tpl.Image), tpl.Command...)
+		switch engine {
+		case databases.Postgres:
+			ready = []string{"psql", "-h", "127.0.0.1", "-U", "app", "-d", "app", "-c", "SELECT 1"}
+		case databases.MySQL:
+			ready = []string{"sh", "-c", `mysql -h127.0.0.1 --protocol=tcp -uroot -p"$MYSQL_ROOT_PASSWORD" -e "SELECT 1"`}
+		default:
+			ready = []string{"bash", "-c", `[ "$(cat /proc/1/comm)" = mongod ] && mongosh --quiet --nodb --eval 'const c = connect("mongodb://127.0.0.1:27017/admin"); c.auth("app", process.env.MONGO_INITDB_ROOT_PASSWORD)'`}
+		}
+	}
+	cid := itDocker(t, args...)
+	in := func(argv []string) (string, error) {
+		out, err := exec.Command("docker", append([]string{"exec", cid}, argv...)...).Output()
+		return string(out), err
+	}
+	wait := func() {
+		for i := 0; ; i++ {
+			if _, err := in(ready); err == nil {
+				return
+			} else if i > 180 {
+				t.Fatal("the database did not start")
+			}
+			time.Sleep(time.Second)
+		}
+	}
+	wait()
+	return jobBox{g: g, in: in, wait: wait}
+}
+
+// rdbOf is the RDB file of a Redis that was given these commands.
+func rdbOf(t *testing.T, seed string) string {
+	t.Helper()
+	tpl, _ := databases.TemplateFor(databases.Redis)
+	id := itDocker(t, "run", "-d", "--network", "none", tpl.Image)
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", id).Run() })
+	for i := 0; exec.Command("docker", "exec", id, "redis-cli", "ping").Run() != nil && i < 100; i++ {
+		time.Sleep(100 * time.Millisecond)
+	}
+	out, err := exec.Command("docker", "exec", id, "sh", "-c", seed+"\nredis-cli --rdb /tmp/d.rdb >/dev/null 2>&1 && cat /tmp/d.rdb").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What the commands printed stands before the file.
+	at := strings.Index(string(out), "REDIS0")
+	if at < 0 {
+		t.Fatal("no RDB file")
+	}
+	return string(out[at:])
+}
+
+// The count of the keys decides (D3 step 9): a file that holds keys and leaves none is a
+// failed load, keys of every numbered database count, and a file that is empty or whose keys
+// have all expired is not a failure.
+func TestIntegrationRedisKeyCount(t *testing.T) {
+	// Every kind of value, in two databases.
+	const all = `redis-cli -n 3 set s v; redis-cli -n 3 set n 12345; redis-cli -n 3 set long "$(head -c 500 /dev/zero | tr '\0' a)";
+		redis-cli -n 3 rpush l 1 2 3; for i in $(seq 1 200); do redis-cli -n 3 rpush biglist item-$i-$i; redis-cli -n 3 sadd bigset m$i; redis-cli -n 3 zadd bigz $i m$i; redis-cli -n 3 hset bigh f$i v$i; done;
+		redis-cli -n 3 sadd ints 1 2 3; redis-cli -n 3 sadd words a b; redis-cli -n 3 zadd z 1.5 a; redis-cli -n 3 hset h f v;
+		redis-cli -n 3 xadd st '*' f v; redis-cli -n 3 xgroup create st g 0; redis-cli -n 3 xreadgroup group g c1 count 1 streams st '>';
+		redis-cli -n 3 hset ttlh f v g w; redis-cli -n 3 hexpire ttlh 100000 fields 1 f; redis-cli -n 3 set later v ex 100000`
+	const allKeys = 15 // in database 3
+	for _, c := range []struct {
+		name, seed string
+		extra      []string
+		live       string // run in the live Redis first
+		state      string
+		keys       int64
+		says       string
+	}{
+		{name: "only database 3", seed: all, state: loads.Done, keys: allKeys},
+		{name: "databases 0 and 3", seed: "redis-cli set a 1; redis-cli -n 3 set b 2", state: loads.Done, keys: 2},
+		{name: "empty file", seed: "true", state: loads.Done, keys: 0},
+		{name: "all expired", seed: "redis-cli set a 1 px 1; sleep 0.1", state: loads.Done, keys: 0},
+		// A Redis started with appendonly yes that was switched off by hand does not read
+		// dump.rdb at its next start, and says nothing.
+		{name: "nothing arrives", seed: "redis-cli set a 1; redis-cli set b 2", extra: []string{"--appendonly", "yes"}, live: "redis-cli config set appendonly no",
+			state: loads.Failed, says: "append-only file on"},
+		// Switched on by hand: off again after the load's restart, and everything is there.
+		{name: "appendonly was on", seed: "redis-cli set a 1; redis-cli -n 3 set b 2", live: "redis-cli config set appendonly yes; sleep 1", state: loads.Done, keys: 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dump := rdbOf(t, c.seed)
+			box := newJobBox(t, databases.Redis, c.extra...)
+			if c.live != "" {
+				if out, err := box.in([]string{"sh", "-c", c.live}); err != nil {
+					t.Fatal(err, out)
+				}
+			}
+			l, err := box.g.press(person(true), box.g.upload(dump), map[string]any{"no_other_apps": true})
+			if l.State != c.state || (err == nil) != (c.state == loads.Done) || !strings.Contains(l.Error, c.says) {
+				t.Fatalf("%v: %s %q %s", err, l.State, l.Error, l.Result)
+			}
+			var rep LoadReport
+			_ = json.Unmarshal(l.Result, &rep)
+			if c.name == "appendonly was on" {
+				box.wait()
+				if got, err := box.in([]string{"redis-cli", "config", "get", "appendonly"}); err != nil || got != "appendonly\nno\n" || !rep.AppendOnlyWasOn {
+					t.Error(got, err, string(l.Result))
+				}
+			}
+			if c.name == "all expired" && rep.Expired != 1 {
+				t.Errorf("result %s", l.Result)
+			}
+			if c.state == loads.Done && rep.Keys != c.keys {
+				t.Errorf("result %s, want %d keys", l.Result, c.keys)
 			}
 		})
 	}

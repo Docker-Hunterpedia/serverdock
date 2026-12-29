@@ -83,6 +83,12 @@ type LoadInfo struct {
 	Settings []string `json:"settings,omitempty"`
 	// Unconfined: the container has a folder of the server, or may gain privileges.
 	Unconfined bool `json:"unconfined,omitempty"`
+	// AppendOnly: Redis writes an append-only file now.
+	AppendOnly bool `json:"append_only,omitempty"`
+	// Expired is how many keys of a loaded file Redis left out as expired; ExpiredUnknown:
+	// this version does not say.
+	Expired        int64 `json:"expired,omitempty"`
+	ExpiredUnknown bool  `json:"expired_unknown,omitempty"`
 	// Blocked says why the database cannot be replaced.
 	Blocked string `json:"blocked,omitempty"`
 	Count   int64  `json:"count,omitempty"` // tables, collections or keys
@@ -424,12 +430,12 @@ func (h *handlers) inspectLoad(ctx context.Context, a LoadArgs) (LoadInfo, error
 		return info, err
 	}
 	info.Empty = !strings.Contains(string(out.b), "keys=")
+	// An append-only file that was switched on by hand is off again after the load's restart,
+	// as after every restart: it is noted, to be said.
 	if out, err = h.redis(ctx, a, "CONFIG", "GET", "appendonly"); err != nil {
 		return info, err
 	}
-	if lastLine(out) != "no" {
-		info.Blocked = "Redis runs with an append-only file, which it would read instead of the RDB file: turn appendonly off"
-	}
+	info.AppendOnly = lastLine(out) == "yes"
 	return info, nil
 }
 
@@ -545,6 +551,22 @@ ALTER DATABASE :"db" ALLOW_CONNECTIONS true;
 		if err := h.portsMayStart(ctx, info); err != nil {
 			return nil, err
 		}
+	case LoadDiscard + " redis":
+		// Redis was empty before a load that failed: an RDB file with no key in the new
+		// file's place, and it starts empty again.
+		if err := h.portsMayStart(ctx, info); err != nil {
+			return nil, err
+		}
+		if err := h.Docker.Stop(ctx, a.Container, 30); err != nil {
+			return nil, h.fail(ctx, "container_stop", err)
+		}
+		file := dockerapi.ArchiveFile{Name: "dump.rdb", Size: int64(len(emptyRDB)), Mode: 0o600, UID: 999, GID: 1000}
+		if err := h.Docker.PutFile(ctx, a.Container, "/data", file, strings.NewReader(emptyRDB)); err != nil {
+			return nil, h.fail(ctx, "container_file", err)
+		}
+		if err := h.Docker.ContainerStart(ctx, a.Container); err != nil {
+			return nil, h.fail(ctx, "container_start", err)
+		}
 	case LoadEnd + " redis":
 		// Stopped or not, as found: a half file must not be read by a start of ours.
 	case LoadSetPassword + " postgres":
@@ -642,7 +664,7 @@ func (h *handlers) countLoad(ctx context.Context, a LoadArgs) (LoadInfo, error) 
 	default:
 		// A Redis that just started may still be reading the file.
 		for range 600 {
-			if out, err = h.redis(ctx, a, "DBSIZE"); err == nil {
+			if _, err = h.redis(ctx, a, "DBSIZE"); err == nil {
 				break
 			}
 			select {
@@ -655,8 +677,48 @@ func (h *handlers) countLoad(ctx context.Context, a LoadArgs) (LoadInfo, error) 
 	if err != nil {
 		return res, err
 	}
+	if a.Engine == "redis" {
+		return h.countRedis(ctx, a)
+	}
 	if res.Count, err = strconv.ParseInt(lastLine(out), 10, 64); err != nil {
 		return res, opErr(agent.CodeDocker, "what was loaded could not be counted")
+	}
+	return res, nil
+}
+
+// emptyRDB is an RDB file with no key and no checksum, which every Redis reads.
+const emptyRDB = "REDIS0009\xff\x00\x00\x00\x00\x00\x00\x00\x00"
+
+// countRedis asks Redis, which has read the file, what it got from it.
+func (h *handlers) countRedis(ctx context.Context, a LoadArgs) (LoadInfo, error) {
+	var res LoadInfo
+	// Started with an append-only file, Redis ignores dump.rdb and gives no error.
+	out, err := h.redis(ctx, a, "CONFIG", "GET", "appendonly")
+	if err != nil {
+		return res, err
+	}
+	if lastLine(out) != "no" {
+		return res, opErr(agent.CodeConflict, "Redis started with its append-only file on, so it did not read the file")
+	}
+	if out, err = h.redis(ctx, a, "INFO", "persistence"); err != nil {
+		return res, err
+	}
+	// From 7.0 it says how many keys of the file it loaded, over every numbered database,
+	// and how many had expired.
+	if loaded := loadedKeys.FindSubmatch(out.b); loaded != nil {
+		res.Count, _ = strconv.ParseInt(string(loaded[1]), 10, 64)
+		if expired := expiredKeys.FindSubmatch(out.b); expired != nil {
+			res.Expired, _ = strconv.ParseInt(string(expired[1]), 10, 64)
+		}
+		return res, nil
+	}
+	res.ExpiredUnknown = true
+	if out, err = h.redis(ctx, a, "INFO", "keyspace"); err != nil {
+		return res, err
+	}
+	for _, m := range keyspaceLine.FindAllSubmatch(out.b, -1) {
+		n, _ := strconv.ParseInt(string(m[1]), 10, 64)
+		res.Count += n
 	}
 	return res, nil
 }
@@ -664,9 +726,12 @@ func (h *handlers) countLoad(ctx context.Context, a LoadArgs) (LoadInfo, error) 
 // ---- database_load_in ----
 
 var (
-	psqlLine  = regexp.MustCompile(`(?m)^psql:<stdin>:(\d{1,12}): ERROR`)
-	mysqlLine = regexp.MustCompile(`(?m)^ERROR \d+ \([0-9A-Za-z]{5}\) at line (\d{1,12})`)
-	errTable  = regexp.MustCompile(`(?:relation|Table|table) ["'](?:[A-Za-z0-9_]+\.)?([A-Za-z_][A-Za-z0-9_]{0,62})["']`)
+	keyspaceLine = regexp.MustCompile(`(?m)^db\d{1,4}:keys=(\d{1,18})[,\r]`)
+	loadedKeys   = regexp.MustCompile(`(?m)^rdb_last_load_keys_loaded:(\d{1,18})`)
+	expiredKeys  = regexp.MustCompile(`(?m)^rdb_last_load_keys_expired:(\d{1,18})`)
+	psqlLine     = regexp.MustCompile(`(?m)^psql:<stdin>:(\d{1,12}): ERROR`)
+	mysqlLine    = regexp.MustCompile(`(?m)^ERROR \d+ \([0-9A-Za-z]{5}\) at line (\d{1,12})`)
+	errTable     = regexp.MustCompile(`(?:relation|Table|table) ["'](?:[A-Za-z0-9_]+\.)?([A-Za-z_][A-Za-z0-9_]{0,62})["']`)
 )
 
 // loadCommand is the program that reads the dump, its user in the container, and the lines

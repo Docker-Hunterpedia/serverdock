@@ -88,6 +88,7 @@ func tail(have, chunk []byte) []byte {
 type Text struct {
 	Version  string   // of the server it was made from
 	Tables   []string // names of the strict form only
+	Creates  bool     // it makes at least one table, whatever its name
 	Roles    []string // owners and definers it names
 	Database string   // MySQL: the one database a --databases dump names
 	MariaDB  bool
@@ -173,6 +174,9 @@ func (p *postgres) line(prefix, suffix []byte, n int) (bool, error) {
 	p.end = false // something follows the end mark
 	if strings.HasPrefix(s, "COPY ") && bytes.HasSuffix(suffix, []byte("FROM stdin;")) {
 		p.copying = true
+	}
+	if strings.HasPrefix(s, "CREATE TABLE ") || strings.HasPrefix(s, "CREATE UNLOGGED TABLE ") || strings.HasPrefix(s, "CREATE MATERIALIZED VIEW ") {
+		p.Creates = true
 	}
 	if m := pgTable.FindStringSubmatch(s); m != nil {
 		p.Tables = addName(p.Tables, m[1])
@@ -271,6 +275,9 @@ func (m *mysql) line(prefix, _ []byte, n int) (bool, error) {
 	}
 	if myDBStmt.MatchString(rest) {
 		return false, refuse("line %d chooses or changes a database: make a dump of one database, without --databases for it", n)
+	}
+	if strings.HasPrefix(s, "CREATE TABLE ") {
+		m.Creates = true
 	}
 	if x := myTable.FindStringSubmatch(s); x != nil {
 		m.Tables = addName(m.Tables, x[1])

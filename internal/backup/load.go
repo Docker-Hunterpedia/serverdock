@@ -44,6 +44,9 @@ type LoadSource struct {
 	Database string // MongoDB: the archive's database to take
 	// FileBytes is the size of the file, Unpacked of what the program reads (0: not known).
 	FileBytes, Unpacked int64
+	// Holds: the source has something in it; nil: not known. The count after the load is
+	// judged by it.
+	Holds *bool
 	// Check, when set, is asked before anything is changed.
 	Check func(ctx context.Context) error
 	Write func(ctx context.Context, w io.Writer) error
@@ -58,6 +61,8 @@ const (
 	stageExchanging = "exchanging"
 	stageExchanged  = "exchanged"
 	stageLoaded     = "loaded"
+	// A load that failed and was cleaned up: from here, too, the apps may write.
+	stageCleared = "cleared"
 )
 
 // StoppedApp is an app a load stopped, and by which job: one a person stopped or started
@@ -78,6 +83,13 @@ type ClosedAccess struct {
 // LoadReport is what a load says of itself.
 type LoadReport struct {
 	Tables int64 `json:"tables,omitempty"`
+	// Keys is what Redis loaded, over all its databases, and Expired how many of the file's
+	// had expired. CountUnknown: nothing is there, and ServerDock cannot tell whether the
+	// file holds anything. AppendOnlyWasOn: it was switched on by hand before the load.
+	Keys            int64 `json:"keys,omitempty"`
+	Expired         int64 `json:"expired,omitempty"`
+	CountUnknown    bool  `json:"count_unknown,omitempty"`
+	AppendOnlyWasOn bool  `json:"append_only_was_on,omitempty"`
 	// Accounts are named with their rights.
 	NewAccounts     []string `json:"new_accounts,omitempty"`
 	ChangedAccounts []string `json:"changed_accounts,omitempty"`
@@ -180,6 +192,28 @@ func (x *loadRun) step(ctx context.Context, step string) (agentops.LoadInfo, err
 	return x.ops.DatabaseLoad(ctx, a)
 }
 
+// written stores durably a stage after which no start of ServerDock empties the database.
+// Until it is on the disk the apps stay stopped, so it tries again; false: the job's time ran
+// out or ServerDock is stopping, and the next start settles the load.
+func (x *loadRun) written(ctx context.Context, stage string) bool {
+	for wait := time.Second; ; wait = min(2*wait, time.Minute) {
+		err := x.r.d.DB.WriteTxDurable(context.WithoutCancel(ctx), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE loads SET stage = ? WHERE id = ?`, stage, x.l.ID)
+			return err
+		})
+		if err == nil {
+			x.l.Stage = stage
+			return true
+		}
+		x.r.d.Log.Warn("the end of a load could not be written: its apps stay stopped", "service", x.l.Service, "err", agent.CleanText(err.Error(), 200))
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(wait):
+		}
+	}
+}
+
 // loadArgs builds the args every step of a load needs from the database's live variables.
 func (r *Runner) loadArgs(ctx context.Context, service int64, id string) (databases.Info, agentops.LoadArgs, map[string]string, error) {
 	var a agentops.LoadArgs
@@ -223,7 +257,7 @@ func appPassword(info databases.Info, env map[string]string) string {
 // fileSource reads an uploaded file again as the program is to get it.
 func fileSource(l loads.Load, path string, f loadfile.Findings, database string) LoadSource {
 	return LoadSource{
-		Format: l.Format, Database: database, FileBytes: l.Bytes, Unpacked: f.Unpacked,
+		Format: l.Format, Database: database, FileBytes: l.Bytes, Unpacked: f.Unpacked, Holds: f.Holds,
 		Check: func(ctx context.Context) error {
 			file, err := os.Open(path)
 			if err != nil {
@@ -358,6 +392,13 @@ func (r *Runner) LoadInto(ctx context.Context, x *loadRun, src LoadSource, stop 
 		}
 	}
 	finish := func(o outcome) outcome {
+		// Once the apps start, or anything else writes, a later start of ServerDock must not
+		// empty the database again: that the load is over is on the disk first.
+		if (x.l.Stage == stagePreparing || x.l.Stage == stageLoading) && o.state == loads.Failed {
+			if !x.written(ctx, stageCleared) {
+				return outcome{}
+			}
+		}
 		if o.state != loads.Incomplete {
 			o.report.NotStarted = x.startApps(context.WithoutCancel(ctx), stopped)
 		}
@@ -427,6 +468,10 @@ func (r *Runner) LoadInto(ctx context.Context, x *loadRun, src LoadSource, stop 
 	if err != nil {
 		return finish(x.failed(ctx, before, pre, "What was loaded could not be checked: "+loadErrText(err)+".", true))
 	}
+	// The count decides: what holds something and left nothing is never "done".
+	if why := nothingArrived(x.info.Engine, src, count); why != "" {
+		return finish(x.failed(ctx, before, pre, why, true))
+	}
 	if postgres {
 		if err := x.stage(ctx, stageExchanging); err != nil {
 			return finish(x.failed(ctx, before, pre, "The load could not be written down.", false))
@@ -440,15 +485,39 @@ func (r *Runner) LoadInto(ctx context.Context, x *loadRun, src LoadSource, stop 
 		if _, err := x.step(context.WithoutCancel(ctx), agentops.LoadDropOld); err != nil {
 			x.r.d.Log.Warn("the old database could not be removed", "service", x.args.Service, "err", loadErrText(err))
 		}
-	} else if err := x.stage(ctx, stageLoaded); err != nil {
-		x.r.d.Log.Warn("the end of a load could not be written", "service", x.args.Service)
+	} else if !x.written(ctx, stageLoaded) {
+		return outcome{}
 	}
 	out := x.after(context.WithoutCancel(ctx), before)
-	out.report.Tables = count.Count
+	if x.info.Engine == databases.Redis {
+		out.report.Keys, out.report.Expired = count.Count, count.Expired
+		out.report.AppendOnlyWasOn = before.AppendOnly
+	} else {
+		out.report.Tables = count.Count
+	}
+	out.report.CountUnknown = count.Count == 0 && count.Expired == 0 && src.Holds == nil
 	if out.state == loads.Done {
 		_, _ = d.DB.W.ExecContext(context.WithoutCancel(ctx), `UPDATE services SET needs_attention = NULL WHERE id = ? AND needs_attention = ?`, x.args.Service, deploy.AttentionRestoreInterrupted)
 	}
 	return finish(out)
+}
+
+// nothingArrived is why a load is a failed one when the database holds nothing afterwards,
+// and "" when that is what the file says, or cannot be told from it.
+func nothingArrived(engine string, src LoadSource, count agentops.LoadInfo) string {
+	if count.Count > 0 || count.Expired > 0 || src.Holds == nil || !*src.Holds {
+		return ""
+	}
+	switch engine {
+	case databases.Redis:
+		if count.ExpiredUnknown {
+			return "The file holds keys and Redis has none. They may all have expired, which this version of Redis does not tell."
+		}
+		return "The file holds keys and Redis loaded none: it did not read the file."
+	case databases.MongoDB:
+		return "The file holds collections and none is there after loading it."
+	}
+	return "The file holds tables and none is there after loading it."
 }
 
 // after looks at a database that was loaded: who can sign in now, and whether the app's own
@@ -539,8 +608,18 @@ func (x *loadRun) failed(ctx context.Context, before agentops.LoadInfo, pre int6
 			out.message = why + " Nothing was changed. The data in " + x.info.Ref + " is as it was."
 		}
 	case databases.Redis:
-		// A half file stays unread: Redis is left stopped.
-		return incomplete(" Redis was left stopped, so that the half file is not read.")
+		if before.Empty {
+			if _, err := x.step(ctx, agentops.LoadDiscard); err != nil {
+				return incomplete(" It could not be emptied again.")
+			}
+			out.message = why + " Nothing was loaded. The database is empty, as before."
+			break
+		}
+		if !ended {
+			// A half file stays unread: Redis is left stopped.
+			return incomplete(" Redis was left stopped, so that the half file is not read.")
+		}
+		return incomplete("")
 	default:
 		if !before.Empty {
 			return incomplete("")

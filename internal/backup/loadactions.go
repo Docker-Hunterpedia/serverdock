@@ -201,6 +201,9 @@ func (r *Runner) runLoad(ctx context.Context, job int64, actor actions.Actor) (r
 		}
 	}
 	end := func(o outcome) (runOut, error) {
+		if o.state == "" { // the row stays, for the next start to settle
+			return runOut{}, errors.New("the end of the load could not be written: it is settled at the next start")
+		}
 		if err := d.Loads.Finish(context.WithoutCancel(ctx), l.ID, o.state, o.message, o.report); err != nil {
 			d.Log.Error("the end of a load could not be written", "service", p.Service, "err", err.Error())
 		}
@@ -367,6 +370,14 @@ func (r *Runner) settleOnce(ctx context.Context, l loads.Load) error {
 	if l.Stage == stageStopping || l.Stage == stageClosing {
 		return finish(loads.Failed, restarted+" Nothing was changed.", LoadReport{})
 	}
+	// The load was over and written down: forward only. The apps may have written since.
+	const unchecked = " The accounts could not be compared: check them before you open access from outside."
+	switch l.Stage {
+	case stageLoaded:
+		return finish(loads.Done, restarted+" The data was loaded."+unchecked, LoadReport{ListsUnknown: true})
+	case stageCleared:
+		return finish(loads.Failed, restarted+" The load had failed. Nothing of the file is in use."+unchecked, LoadReport{ListsUnknown: true})
+	}
 	ops, err := r.loadOps()
 	if err != nil {
 		return err
@@ -381,12 +392,11 @@ func (r *Runner) settleOnce(ctx context.Context, l loads.Load) error {
 	}
 	// The accounts of before are not kept, so they cannot be compared now.
 	unknown := LoadReport{ListsUnknown: info.Engine != databases.Redis}
-	const check = " The accounts could not be compared: check them before you open access from outside."
+	check := unchecked
+	if info.Engine == databases.Redis {
+		check = ""
+	}
 	done := func() error {
-		if info.Engine == databases.Redis {
-			check := check[:0]
-			return finish(loads.Done, check, unknown)
-		}
 		return finish(loads.Done, restarted+" The data was loaded."+check, unknown)
 	}
 	nothing := func() error {
@@ -421,9 +431,6 @@ func (r *Runner) settleOnce(ctx context.Context, l loads.Load) error {
 			return err
 		}
 		return nothing()
-	}
-	if l.Stage == stageLoaded {
-		return done()
 	}
 	if info.Engine != databases.Redis && l.WasEmpty {
 		if _, err := x.step(ctx, agentops.LoadPrepare); err != nil {
@@ -478,6 +485,7 @@ func (r *Runner) Analyze(ctx context.Context, l loads.Load, path string) (string
 	if err != nil {
 		return format, f, nil
 	}
+	f.Empty = &held.Empty
 	if held.Blocked != "" {
 		return "", f, loads.Refuse("%s", held.Blocked)
 	}

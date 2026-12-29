@@ -25,12 +25,17 @@ const (
 
 // Findings is what the first reading found: names and numbers, never content.
 type Findings struct {
-	Gzip bool `json:"gzip,omitempty"`
+	// Empty: the database held nothing when the file was read; nil: not known.
+	Empty *bool `json:"empty,omitempty"`
+	Gzip  bool  `json:"gzip,omitempty"`
 	// Version is of the server or program the dump was made with, when the file says it.
 	Version string `json:"version,omitempty"`
 	// Unpacked is the size of what the loader is given; 0: not known.
 	Unpacked int64    `json:"unpacked,omitempty"`
 	Tables   []string `json:"tables,omitempty"`
+	// Holds: the file has tables, collections or keys in it, so a load that leaves none
+	// behind has failed. nil: the first reading cannot see that.
+	Holds *bool `json:"holds,omitempty"`
 	// Databases are the sources a MongoDB archive holds; Database is MySQL's one.
 	Databases []string `json:"databases,omitempty"`
 	Database  string   `json:"database,omitempty"`
@@ -152,6 +157,7 @@ func Database(path string, t Target) (string, Findings, error) {
 			return "", f, err
 		}
 		f.Version, f.Tables, f.Restrict, f.Unpacked = x.Version, x.Tables, x.Restrict, count.n
+		f.Holds = &x.Creates
 		if err := newer("Postgres", x.Version); err != nil {
 			return "", f, err
 		}
@@ -169,6 +175,7 @@ func Database(path string, t Target) (string, Findings, error) {
 			return "", f, err
 		}
 		f.Version, f.Tables, f.Database, f.MariaDB, f.Unpacked = x.Version, x.Tables, x.Database, x.MariaDB, count.n
+		f.Holds = &x.Creates
 		if x.MariaDB {
 			f.Version = ""
 			f.Warnings = append(f.Warnings, "This dump is from MariaDB, not MySQL. Most of it loads; if it does not, load MariaDB's data folder into a volume instead.")
@@ -191,6 +198,13 @@ func Database(path string, t Target) (string, Findings, error) {
 			f.Warnings = append(f.Warnings, "The file has no checksum, so ServerDock cannot tell whether it is complete.")
 		}
 		f.RDB, f.Unpacked = v, count.n
+		// Read once more, the start of it, for whether it holds anything.
+		again, err := Open(path)
+		if err != nil {
+			return "", f, err
+		}
+		defer again.Close()
+		f.Holds = rdbHolds(again.Reader)
 		return RedisRDB, f, nil
 	case t.Engine == "mongodb" && kind == MongoArchive:
 		a, err := mongoHead(body)
@@ -198,6 +212,9 @@ func Database(path string, t Target) (string, Findings, error) {
 			return "", f, err
 		}
 		f.Version, f.Databases = a.server, a.databases
+		// Each database of the list is there for a collection of it.
+		holds := true
+		f.Holds = &holds
 		if err := newer("MongoDB", a.server); err != nil {
 			return "", f, err
 		}

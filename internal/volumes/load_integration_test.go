@@ -98,7 +98,9 @@ func TestIntegrationVolumeLoad(t *testing.T) {
 	ops := loadAgent(t, inst)
 	g.d.Ops, g.d.Instance = ops, inst
 	store := loads.New(loads.Config{DB: g.d.DB, Dir: t.TempDir(), Free: func(string) (uint64, error) { return 1 << 40, nil }, Now: g.d.Now,
-		Analyze: func(ctx context.Context, l loads.Load, path string) (string, any, error) { return g.d.Analyze(ctx, l, path) }})
+		Analyze: func(ctx context.Context, l loads.Load, path string) (string, any, error) {
+			return g.d.Analyze(ctx, l, path)
+		}})
 	store.Register(g.reg, g.d.LoadTarget)
 	g.d.Loads = store
 	for _, q := range []string{

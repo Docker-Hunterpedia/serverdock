@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -432,5 +433,147 @@ func TestALoadStopsAndStartsTheApps(t *testing.T) {
 				t.Errorf("stopped %s", l.Stopped)
 			}
 		})
+	}
+}
+
+// starts is how many Start jobs a service has had.
+func (g *loadRig) starts(service int64) (n int) {
+	g.t.Helper()
+	if err := g.st.R.QueryRow(`SELECT count(*) FROM jobs WHERE kind = 'service_start' AND lock_key = 'service:' || ?`, service).Scan(&n); err != nil {
+		g.t.Fatal(err)
+	}
+	return n
+}
+
+// A stop of ServerDock after `loaded` was written: the load goes forward. The apps that do not
+// run yet are started and nothing is emptied, whatever the database was before: an app that
+// was started already may have written.
+func TestSettlingAfterLoadedNeverEmpties(t *testing.T) {
+	for _, started := range []int{0, 1} {
+		t.Run(fmt.Sprintf("%d started", started), func(t *testing.T) {
+			g := newLoadRig(t, databases.MySQL)
+			g.app()
+			// A second app, stopped by the same load.
+			if _, err := g.call(person(true), "services.create", map[string]any{"project": "shop", "name": "worker", "image_ref": "nginx:1.29"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.st.W.Exec(`INSERT INTO deploys(id, service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at, committed_at)
+				SELECT 9, 3, 1, 'deploy', snapshot_json, 'succeeded', 'user', '1', 'x', 'x' FROM deploys WHERE id = 7`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.st.W.Exec(`UPDATE services SET active_deploy_id = 9 WHERE id = 3`); err != nil {
+				t.Fatal(err)
+			}
+			// The load, up to the moment ServerDock dies.
+			id := g.upload(mysqlDump)
+			g.f.inspect = []agentops.LoadInfo{empty}
+			done := g.powerJobs()
+			defer done()
+			q, err := g.call(person(true), "databases.load", map[string]any{"service": "shop/db", "upload": id, "stop": []string{"shop/web", "shop/worker"}}, "shop/db")
+			if err != nil {
+				t.Fatal(err)
+			}
+			job := q.(QueuedOut).Job
+			x := &loadRun{r: g.run, l: loads.Load{ID: id}, job: job, actor: person(true)}
+			stopped, err := x.stopApps(context.Background(), []int64{2, 3})
+			if err != nil || len(stopped) != 2 {
+				t.Fatal(err, stopped)
+			}
+			for _, s := range stopped[:started] {
+				if failed := x.startApps(context.Background(), []StoppedApp{s}); len(failed) > 0 {
+					t.Fatal(failed)
+				}
+			}
+			if _, err := g.st.W.Exec(`UPDATE loads SET stage = 'loaded', was_empty = 1 WHERE id = ?`, id); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.st.W.Exec(`UPDATE jobs SET state = 'failed' WHERE id = ?`, job); err != nil {
+				t.Fatal(err)
+			}
+			before := len(g.f.did())
+			settle, err := g.run.SettleLoads(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			settle(context.Background())
+			l, err := g.store.Get(context.Background(), id)
+			if err != nil || l.State != loads.Done {
+				t.Fatalf("%v %s %q", err, l.State, l.Error)
+			}
+			if did := g.f.did()[before:]; len(did) != 0 {
+				t.Errorf("the database was touched: %v", did)
+			}
+			if g.starts(2) != 1 || g.starts(3) != 1 {
+				t.Errorf("starts: web %d, worker %d", g.starts(2), g.starts(3))
+			}
+		})
+	}
+}
+
+// While `loaded` cannot be written no app is started.
+func TestNoAppStartsBeforeLoadedIsWritten(t *testing.T) {
+	g := newLoadRig(t, databases.MySQL)
+	g.app()
+	g.f.inspect = []agentops.LoadInfo{empty}
+	id := g.upload(mysqlDump)
+	if _, err := g.st.W.Exec(`CREATE TRIGGER no_loaded BEFORE UPDATE OF stage ON loads WHEN NEW.stage = 'loaded' BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	defer g.powerJobs()()
+	ran := make(chan loads.Load, 1)
+	go func() {
+		l, _ := g.press(person(true), id, map[string]any{"stop": []string{"shop/web"}})
+		ran <- l
+	}()
+	deadline := time.Now().Add(20 * time.Second)
+	for !slices.Contains(g.f.did(), "check") {
+		if time.Now().After(deadline) {
+			t.Fatal(g.f.did())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case l := <-ran:
+		t.Fatalf("it ended: %s %q", l.State, l.Error)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	if n := g.starts(2); n != 0 {
+		t.Fatalf("%d starts before loaded was written", n)
+	}
+	if _, err := g.st.W.Exec(`DROP TRIGGER no_loaded`); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case l := <-ran:
+		if l.State != loads.Done || g.starts(2) != 1 {
+			t.Fatal(l.State, l.Error, g.starts(2))
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("it did not go on")
+	}
+}
+
+// What holds something and left nothing is failed; what cannot be told is said so.
+func TestTheCountDecides(t *testing.T) {
+	yes, no := true, false
+	for _, c := range []struct {
+		engine string
+		holds  *bool
+		count  agentops.LoadInfo
+		failed bool
+	}{
+		{databases.Redis, &yes, agentops.LoadInfo{}, true},
+		{databases.Redis, &yes, agentops.LoadInfo{Expired: 3}, false},
+		{databases.Redis, &yes, agentops.LoadInfo{ExpiredUnknown: true}, true},
+		{databases.Redis, &no, agentops.LoadInfo{}, false},
+		{databases.Redis, nil, agentops.LoadInfo{}, false},
+		{databases.Postgres, &yes, agentops.LoadInfo{}, true},
+		{databases.Postgres, nil, agentops.LoadInfo{}, false},
+		{databases.MySQL, &yes, agentops.LoadInfo{Count: 1}, false},
+		{databases.MongoDB, &yes, agentops.LoadInfo{}, true},
+	} {
+		if got := nothingArrived(c.engine, LoadSource{Holds: c.holds}, c.count); (got != "") != c.failed {
+			t.Errorf("%+v: %q", c, got)
+		}
 	}
 }
