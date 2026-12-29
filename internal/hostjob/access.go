@@ -172,10 +172,13 @@ func ParseAuthorizedKeys(b []byte) (keys []KeyLine, unreadable int) {
 // SSHDConfig is what `sshd -T` says is in force.
 type SSHDConfig struct {
 	// OK: the settings that decide were all there.
-	OK               bool
-	PubkeyAuth       bool
-	PasswordAuth     bool
-	PermitRootLogin  string
+	OK              bool
+	PubkeyAuth      bool
+	PasswordAuth    bool
+	PermitRootLogin string
+	// KbdInteractive is "yes", "no" or "" when not reported. With PAM it asks for a
+	// password, whatever PasswordAuthentication says.
+	KbdInteractive   string
 	KeyFiles         []string
 	KeysCommand      string
 	Algorithms       []string
@@ -210,6 +213,8 @@ func ParseSSHD(lines []string) SSHDConfig {
 			c.PasswordAuth = v == "yes"
 		case "permitrootlogin":
 			c.PermitRootLogin = v
+		case "kbdinteractiveauthentication":
+			c.KbdInteractive = v
 		case "authorizedkeysfile":
 			c.KeyFiles = strings.Fields(v)
 		case "authorizedkeyscommand":
@@ -244,7 +249,10 @@ func (c SSHDConfig) Alone(method string) bool {
 	if len(c.AuthMethods) == 0 {
 		return true
 	}
-	return slices.Contains(c.AuthMethods, "any") || slices.Contains(c.AuthMethods, method)
+	return slices.ContainsFunc(c.AuthMethods, func(list string) bool {
+		// A list may name a submethod, as in "keyboard-interactive:pam".
+		return list == "any" || list == method || strings.HasPrefix(list, method+":") && !strings.Contains(list, ",")
+	})
 }
 
 // Accepts says sshd takes signatures of a key of this type.

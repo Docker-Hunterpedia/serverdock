@@ -147,14 +147,12 @@ func (h *hostJobEnv) sshdState(ctx context.Context) sshState {
 	case err != nil:
 		add(hostjob.UnsureUnreadable)
 	default:
-		for l := range strings.Lines(string(b)) {
-			// The daemon's own arguments may set anything: `sshd -T` above did not get them.
-			if v, ok := strings.CutPrefix(strings.TrimSpace(l), "SSHD_OPTS="); ok && strings.Trim(v, `"' `) != "" {
-				add(hostjob.UnsureOptions)
-			}
+		// The daemon's own arguments may set anything: `sshd -T` above did not get them.
+		if hasSSHDOptions(b) {
+			add(hostjob.UnsureOptions)
 		}
 	}
-	if e.sshUnitOptions() {
+	if e.sshUnitOptions() || h.sshRunOptions(ctx) {
 		add(hostjob.UnsureOptions)
 	}
 	var standard bool
@@ -166,8 +164,9 @@ func (h *hostJobEnv) sshdState(ctx context.Context) sshState {
 	return s
 }
 
-// sshUnitOptions says a drop-in of sshd's unit starts it with arguments that set options
-// (-o) or name another configuration (-f), as cloud images do. `sshd -T` does not see them.
+// sshUnitOptions says a unit file of sshd's, or a drop-in of one, starts it with arguments
+// that set options (-o) or name another configuration (-f), as cloud images do. `sshd -T`
+// does not see them.
 func (e *installEnv) sshUnitOptions() bool {
 	for _, dir := range []string{"/etc/systemd/system", "/run/systemd/system"} {
 		for _, unit := range []string{"ssh.service", "sshd.service", "ssh@.service", "sshd@.service"} {
@@ -175,24 +174,105 @@ func (e *installEnv) sshUnitOptions() bool {
 			if err != nil {
 				return true
 			}
-			for _, f := range found {
+			// A whole unit file replaces the packaged one.
+			for _, f := range append(found, e.unitFileToRead(dir+"/"+unit)) {
+				if f == "" {
+					continue
+				}
 				b, err := readCapped(f, 64<<10)
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
 				if err != nil {
 					return true // what cannot be read cannot be ruled out
 				}
 				for l := range strings.Lines(strings.ReplaceAll(string(b), "\\\n", " ")) {
-					v, ok := strings.CutPrefix(strings.TrimSpace(l), "ExecStart=")
-					if !ok {
-						continue
-					}
-					args := strings.Fields(v)
-					if len(args) > 1 && slices.ContainsFunc(args[1:], func(a string) bool {
-						return strings.HasPrefix(a, "-o") || strings.HasPrefix(a, "-f")
-					}) {
+					if v, ok := strings.CutPrefix(strings.TrimSpace(l), "ExecStart="); ok && setsOptions(v) {
 						return true
 					}
 				}
 			}
+		}
+	}
+	return false
+}
+
+// unitFileToRead is the path to read for a unit file. A link to the packaged unit is an
+// alias (Debian's sshd.service) and a link to /dev/null a mask: neither sets anything, so
+// there is nothing to read (""). Another link is followed.
+func (e *installEnv) unitFileToRead(abs string) string {
+	target, err := os.Readlink(e.p(abs))
+	if err != nil {
+		return e.p(abs) // not a link
+	}
+	if !path.IsAbs(target) {
+		target = path.Join(path.Dir(abs), target)
+	}
+	switch path.Dir(target) {
+	case "/usr/lib/systemd/system", "/lib/systemd/system":
+		return ""
+	}
+	if target == "/dev/null" {
+		return ""
+	}
+	return e.p(target)
+}
+
+// setsOptions says a command line of sshd has -o or -f.
+func setsOptions(command string) bool {
+	args := strings.Fields(command)
+	return len(args) > 1 && slices.ContainsFunc(args[1:], func(a string) bool {
+		return strings.HasPrefix(a, "-o") || strings.HasPrefix(a, "-f")
+	})
+}
+
+// sshRunOptions asks systemd what it really runs: the command, its environment and the
+// files of it. SSHD_OPTS that is not empty, or a variable of another name, may set anything.
+func (h *hostJobEnv) sshRunOptions(ctx context.Context) bool {
+	e := h.Install
+	for _, unit := range []string{"ssh.service", "sshd.service"} {
+		lines, err := h.lines(ctx, hostProgEnv, "systemctl", "show", "-p", "ExecStart", "-p", "Environment", "-p", "EnvironmentFiles", "--", unit)
+		if err != nil {
+			return true
+		}
+		for _, l := range lines {
+			key, v, _ := strings.Cut(l, "=")
+			switch key {
+			case "ExecStart":
+				_, argv, ok := strings.Cut(v, "argv[]=")
+				if !ok {
+					continue
+				}
+				argv, _, _ = strings.Cut(argv, " ; ")
+				if setsOptions(argv) || strings.Contains(strings.NewReplacer("$SSHD_OPTS", "", "${SSHD_OPTS}", "").Replace(argv), "$") {
+					return true
+				}
+			case "Environment":
+				for _, f := range strings.Fields(v) {
+					if opts, ok := strings.CutPrefix(strings.Trim(f, `"`), "SSHD_OPTS="); ok && opts != "" {
+						return true
+					}
+				}
+			case "EnvironmentFiles":
+				file, _, _ := strings.Cut(v, " ")
+				b, err := readCapped(e.p(file), 16<<10)
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
+				}
+				if err != nil || hasSSHDOptions(b) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// hasSSHDOptions says an environment file gives the daemon arguments.
+func hasSSHDOptions(b []byte) bool {
+	for l := range strings.Lines(string(b)) {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "SSHD_OPTS="); ok && strings.Trim(v, `"' `) != "" {
+			return true
 		}
 	}
 	return false
@@ -344,14 +424,24 @@ func (h *hostJobEnv) readKeys(ctx context.Context, s sshState, a sshAccount) []k
 	return ans.Files
 }
 
-// passwordLogin says whether somebody who can act as root can sign in with a password.
+// passwordLogin says whether somebody who can act as root can sign in with a password:
+// with PasswordAuthentication, or with keyboard-interactive, where PAM asks for it. "off"
+// only when neither works.
 func passwordLogin(s sshState, accounts []sshAccount) string {
 	c := s.conf
-	switch {
-	case !c.OK || len(s.unsure) > 0:
+	if !c.OK || len(s.unsure) > 0 {
 		return hostjob.PasswordUnknown
-	case !c.PasswordAuth || !c.Alone("password"):
-		return hostjob.PasswordOff
+	}
+	plain := c.PasswordAuth && c.Alone("password")
+	asked := c.KbdInteractive == "yes" && c.Alone("keyboard-interactive")
+	if !plain {
+		switch {
+		case c.KbdInteractive == "no" || c.KbdInteractive == "yes" && !asked:
+			return hostjob.PasswordOff
+		case c.KbdInteractive != "yes" || !c.UsePAM:
+			// Not reported, or a way of asking that ServerDock does not know.
+			return hostjob.PasswordUnknown
+		}
 	}
 	for _, a := range accounts {
 		if a.password && (a.root && c.PermitRootLogin == "yes" || a.sudo) {

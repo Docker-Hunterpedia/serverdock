@@ -16,6 +16,7 @@ All notable changes are listed here. Each release has an honest **Breaking chang
 - New guide: [Manage your server from the dashboard](docs/guides/your-server.md).
 
 ### Fixes
+- **The server's page no longer says password sign-in is off while a password still works.** With `PasswordAuthentication no`, SSH can still ask for the password through PAM (`KbdInteractiveAuthentication yes`); it now says on. Arguments given to sshd by a whole unit file or by systemd's environment make the answer unknown.
 - Adding a new subdomain offers **Create record** when its zone is stored.
 - A template can make the domain's DNS record as it installs (`create_dns`).
 - The panel says when the server's public address is missing, instead of leaving out the DNS choice without a word.
