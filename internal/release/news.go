@@ -88,7 +88,9 @@ const newsMarker = "**What you get.**"
 var (
 	mdLink      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`) })
 	sentenceEnd = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[.!?] +`) })
-	plain       = strings.NewReplacer("`", "", "**", "", "›", ">", "‘", "'", "’", "'", "“", `"`, "”", `"`, "–", "-", "—", "-", "…", "...")
+	plain       = sync.OnceValue(func() *strings.Replacer {
+		return strings.NewReplacer("`", "", "**", "", "›", ">", "‘", "'", "’", "'", "“", `"`, "”", `"`, "–", "-", "—", "-", "…", "...")
+	})
 )
 
 // NewsFromChangelog makes the news file of a release from the "What you get." part of its
@@ -131,7 +133,7 @@ func NewsFromChangelog(changelog []byte, version string) ([]byte, error) {
 		items = append(items, text)
 	}
 	for i := range items {
-		items[i] = strings.TrimSpace(plain.Replace(mdLink().ReplaceAllString(items[i], "$1")))
+		items[i] = strings.TrimSpace(plain().Replace(mdLink().ReplaceAllString(items[i], "$1")))
 	}
 	b, err := MarshalNews(version, items)
 	if err != nil {
