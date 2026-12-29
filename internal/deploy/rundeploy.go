@@ -1563,7 +1563,9 @@ func (rn *run) panelEnv(ctx context.Context) ([]policy.EnvVar, *failure) {
 	}
 	env := make([]policy.EnvVar, len(doc.Vars))
 	for i, v := range doc.Vars {
-		env[i] = policy.EnvVar{Name: v.Name, Value: v.Value, Secret: v.Secret}
+		// A short shared value is allowed and is not searched for (ADR 0058): the rule that a
+		// secret has 8 bytes is for what env_set takes.
+		env[i] = policy.EnvVar{Name: v.Name, Value: v.Value, Secret: v.Secret && !(v.Ref && len(v.Value) < policy.MinSecretLen)}
 	}
 	return env, nil
 }
