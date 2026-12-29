@@ -16,7 +16,9 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/backup/targets"
+	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
+	"github.com/Docker-Hunterpedia/serverdock/internal/hostjob"
 	"github.com/Docker-Hunterpedia/serverdock/internal/housekeeping"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
 	"github.com/Docker-Hunterpedia/serverdock/internal/policy"
@@ -666,6 +668,9 @@ func (m *maintenance) startUpdate(ctx context.Context, ver string) (int64, error
 	}
 	if j, ok, err := m.jobs.LatestOfKind(ctx, jobs.KindUpdate); err == nil && ok && (j.State == jobs.StateQueued || j.State == jobs.StateRunning) {
 		return 0, actions.Conflict("an update job is already %s (job %d)", j.State, j.ID)
+	}
+	if checks.HostChangeArmed(checks.OSFS{}) {
+		return 0, actions.Conflict("%s", hostjob.TextDeadman)
 	}
 	if _, err := os.Stat(filepath.Join(m.data, update.BinDir, update.Binary)); err != nil {
 		return 0, actions.Conflict("this install cannot update itself: its program is not in %s/%s (an install made with install.sh is)", m.data, update.BinDir)

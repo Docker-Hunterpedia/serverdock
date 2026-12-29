@@ -60,7 +60,7 @@ const (
 	TextUpdate      = "A server update is running."
 	TextSelfUpdate  = "ServerDock is updating itself."
 	TextPaused      = "ServerDock is paused (an update or a restore is under way)."
-	TextDeadman     = "A ShieldDock change is waiting for confirmation."
+	TextDeadman     = "A change of the server's protection is waiting for Keep. Keep it or go back first."
 	TextAdopting    = "An app is being adopted. Try again when that has finished."
 	TextOtherJobs   = "Another job is running. A restart would cut it short."
 	TextAlreadyOn   = "Server buttons are already on."
@@ -207,6 +207,34 @@ func reasonText(job, reason string) string {
 		return "ServerDock did not come back, and taking the change back did not work either. On the server run `sudo systemctl status serverdock` and look at " + checks.HostFoldersDropIn + "."
 	case ReasonTimerMasked:
 		return "A timer that installs updates is masked on this server, so nothing was changed. On the server run: `sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer`"
+	case ReasonSSHUnsure:
+		return "ServerDock cannot tell who SSH lets in here (Match, AllowUsers, a forced command, arguments of the daemon or a file it cannot read), so nothing was changed. Change SSH on the server."
+	case ReasonSSHUnloaded:
+		return "SSH's settings were changed but not loaded: the port or address in its files is not the one it listens on. A reload would move SSH, so nothing was changed. Run `sudo systemctl reload ssh` on the server, or undo the change."
+	case ReasonSSHNoAnswer:
+		return "SSH is not running or does not answer on its own port, so nothing was changed."
+	case ReasonSSHNoInclude:
+		return "SSH did not take ServerDock's setting (its main file may set it before the files of sshd_config.d), so nothing was changed."
+	case ReasonSSHNoKey:
+		return "No account that can act as root has a key that is sure to work, so nothing was changed. Add a key first."
+	case ReasonSSHRootOnly:
+		return "No account but root has a key that works and may use `sudo`, so root's sign-in stays."
+	case ReasonSSHMethods:
+		return "A key alone is not enough to sign in here (PubkeyAuthentication or AuthenticationMethods), so passwords stay."
+	case ReasonSSHLoosens:
+		return "Root's sign-in is stricter than that already, so nothing was changed."
+	case ReasonSSHChanged:
+		return "The SSH settings are not the ones you saw, so nothing was changed. Look at them again."
+	case ReasonSSHConsole:
+		return "SSH protection was reset at the server, so only the server allows it again: sudo serverdock ssh enable"
+	case ReasonChangeWaiting:
+		return "A change of the server's protection waits for Keep, so nothing was changed."
+	case ReasonSSHDied:
+		return "SSH did not answer after the reload, so the old settings were put back."
+	case ReasonSSHGone:
+		return "That change already went back."
+	case ReasonSSHSession:
+		return "Only the session that made the change can keep it."
 	case ReasonInstall:
 		return "unattended-upgrades could not be installed. See `journalctl -u 'serverdock-host-job@*'`."
 	}
@@ -310,8 +338,18 @@ type Deps struct {
 	FolderProblem func(path string) string
 	// Alert tells the administrators of a change that outlives a session.
 	Alert func(job int64, title, detail string)
-	Log   *slog.Logger
-	Now   func() time.Time
+	// SSHAlerts tells of failed sign-ins (plan 0060 D5); nil: nothing is told.
+	SSHAlerts interface {
+		SSHGuessed(address, account string)
+		SSHGuessedOver()
+		SSHFailures(count int)
+		SSHFailuresOver()
+	}
+	// Mono is CLOCK_MONOTONIC (nil: the real one).
+	Mono        func() int64
+	signInCache signInCache
+	Log         *slog.Logger
+	Now         func() time.Time
 	// Sleep waits d or until ctx ends (nil: a timer that exists only while a job follows).
 	Sleep func(ctx context.Context, d time.Duration) error
 }
@@ -426,6 +464,8 @@ type Payload struct {
 	Values      map[string]string `json:"values,omitempty"`
 	RequestID   string            `json:"request_id"`
 	RequestedBy string            `json:"requested_by"`
+	// Weakens: the change of SSH's settings takes a limit away, which is told (plan 0060).
+	Weakens bool `json:"weakens,omitempty"`
 	// Follow: ServerDock restarted during the job. Ask for nothing; follow the record.
 	Follow bool `json:"follow,omitempty"`
 }
@@ -552,7 +592,12 @@ func (d *Deps) enqueue(ctx context.Context, c actions.Call, job string, values m
 	if _, err := rand.Read(b); err != nil {
 		return EnqueueOut{}, err
 	}
-	raw, _ := json.Marshal(Payload{Job: job, Values: values, RequestID: hex.EncodeToString(b), RequestedBy: c.Actor.ID()})
+	weak := false
+	if job == JobSSHSet {
+		old, ok := ReadSSHSettings(d.FS)
+		weak = ok && weakens(old, SSHSettings{Password: values["password"], Root: values["root"]})
+	}
+	raw, _ := json.Marshal(Payload{Job: job, Values: values, RequestID: hex.EncodeToString(b), RequestedBy: c.Actor.ID(), Weakens: weak})
 	id, err := d.Queue.EnqueueHostJob(ctx, raw)
 	if other := (*jobs.HostBusyError)(nil); errors.As(err, &other) {
 		return EnqueueOut{}, actions.Conflict("%s", busyText(other.Kind)+atConsole(job, values))

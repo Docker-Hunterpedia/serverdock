@@ -1248,6 +1248,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		DiskFree: func() (uint64, error) { _, free, err := statfs(cfg.Data); return free, err },
 		Codes:    authStore, Alert: alertEngine.ServerAccess, FolderInUse: folderInUse(st), FolderProblem: folderProblem(dirs), Own: ownChecks(cfg.Data)}
 	wireHostAccess(hostJobs)
+	hostJobs.SSHAlerts = alertEngine
 	hostUpd.EnableOutcome = hostJobs.EnableOutcome
 	hostjob.Register(reg, hostJobs)
 	if n := hostJobs.SettleInterrupted(ctx, jobStore, sched.BootID()); n > 0 {
@@ -1405,6 +1406,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	dailyHK.ServerCerts = ss.DailyServerCerts
 	restOfDaily := dailyHK.Daily
 	dailyHK.Daily = func(ctx context.Context) {
+		if hostJobs != nil {
+			hostJobs.DailySSH(ctx)
+		}
 		previewRows.Daily(ctx)
 		restOfDaily(ctx)
 	}

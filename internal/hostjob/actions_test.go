@@ -39,16 +39,22 @@ var inputs = map[string]struct {
 	ActionUpdatesSet:       {`{"on":false}`, true, true},
 	ActionEnable:           {`{}`, true, true},
 	ActionSSHKeys:          {`{}`, false, false},
-	ActionSSHKeyAdd:        {`{"account":"sdops","key":"` + testKey + `","code":"123456"}`, false, false},
-	ActionSSHKeyRemove:     {`{"account":"sdops","fingerprint":"` + testFingerprint + `"}`, true, true},
-	ActionTerminalOn:       {`{"account":"sdops","code":"123456"}`, false, false},
-	ActionTerminalOff:      {`{}`, true, true},
-	ActionFolderAllow:      {`{"path":"/srv/backups"}`, true, true},
-	ActionFolderRemove:     {`{"path":"/srv/backups"}`, true, true},
-	ActionCheck:            {`{}`, false, false},
-	ActionRepair:           {`{}`, true, true},
-	ActionRepairPackages:   {`{}`, true, true},
-	ActionRecorded:         {`{"job":"unit.restart","values":{"unit":"serverdock.service"},"state":"succeeded","request_id":"` + testID + `"}`, false, false},
+	ActionSSHSet:           {`{"password":"off","root":"keys","seen":"` + testID + `"}`, true, true},
+	// Keep and Go back are done in the request: nothing is queued (TestSSHActions).
+	ActionSSHKeep:        {`{"id":"` + testID + `","proof":"tick"}`, false, false},
+	ActionSSHBack:        {`{"id":"` + testID + `"}`, false, false},
+	ActionSSHWait:        {`{}`, false, false},
+	ActionSSHSignIns:     {`{}`, false, false},
+	ActionSSHKeyAdd:      {`{"account":"sdops","key":"` + testKey + `","code":"123456"}`, false, false},
+	ActionSSHKeyRemove:   {`{"account":"sdops","fingerprint":"` + testFingerprint + `"}`, true, true},
+	ActionTerminalOn:     {`{"account":"sdops","code":"123456"}`, false, false},
+	ActionTerminalOff:    {`{}`, true, true},
+	ActionFolderAllow:    {`{"path":"/srv/backups"}`, true, true},
+	ActionFolderRemove:   {`{"path":"/srv/backups"}`, true, true},
+	ActionCheck:          {`{}`, false, false},
+	ActionRepair:         {`{}`, true, true},
+	ActionRepairPackages: {`{}`, true, true},
+	ActionRecorded:       {`{"job":"unit.restart","values":{"unit":"serverdock.service"},"state":"succeeded","request_id":"` + testID + `"}`, false, false},
 }
 
 // Every button and page is for a signed-in administrator, with a recent code where D4 says.
@@ -56,7 +62,7 @@ func TestActionsPolicy(t *testing.T) {
 	r := newRig(t)
 	reg := registry(t, r.d)
 	end := time.Now().Add(time.Hour)
-	fresh := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, end).WithCode(end)
+	fresh := actions.UserSessionActor("1", "sess", actions.RoleAdmin, actions.ScopeAdmin, end).WithCode(end)
 	stale := actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, end)
 	var registered []string
 	for _, a := range reg.List() {

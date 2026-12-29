@@ -180,6 +180,7 @@ func (e *installEnv) placeHostJobUnits(ctx context.Context, o installOpts) error
 	if !e.hostSupported() {
 		return nil
 	}
+	e.refreshSSHUnits(ctx)
 	if o.NoHostJobs && !e.hostJobsMarker() {
 		if err := e.writeMarker(checks.HostJobsOffMarker, hostJobsOffText); err != nil {
 			return err
@@ -389,6 +390,7 @@ func (e *installEnv) unitsOnComplete(ctx context.Context, o upgradeOpts) (change
 	if !e.hostSupported() {
 		return false, nil
 	}
+	e.refreshSSHUnits(ctx)
 	if o.NoHostUpdates && (!e.hostMarker() || e.hostMarkerByPanel()) {
 		if err := e.writeHostMarker(); err != nil {
 			return false, err
@@ -574,6 +576,9 @@ func runHostJobsCmd(ctx context.Context, e *installEnv, action string) int {
 			return fail("the server buttons are NOT fully off: %v. The marker is written: ServerDock's helpers refuse every request.", err)
 		}
 		e.say("Server buttons are turned off. Turn them on with: sudo serverdock host-jobs enable")
+		if s, ok := hostjob.ReadSSHSettings(checks.OSFS{Root: e.Root}); ok && (s.Password != hostjob.SSHOwn || s.Root != hostjob.SSHOwn) {
+			e.say("SSH stays as ServerDock set it. To undo it: sudo serverdock ssh reset")
+		}
 		return 0
 	}
 	if _, ok, err := e.LookupUser(serviceUser); err != nil || !ok || !e.ourWrapper() {

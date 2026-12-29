@@ -451,16 +451,21 @@ func passwordLogin(s sshState, accounts []sshAccount) string {
 	return hostjob.PasswordOff
 }
 
-// usableKeys counts the keys that are sure to let somebody in who can act as root: no
-// options, in a file sshd reads and would not ignore, of an account that sshd lets in and
-// that is root or may use sudo. What cannot be said for sure counts as none.
-func usableKeys(s sshState, a sshAccount, files []keysFile, without string) (n int) {
+// usableKeys counts the keys that are sure to let somebody in who can act as root.
+func usableKeys(s sshState, a sshAccount, files []keysFile, without string) int {
+	return len(usableFingerprints(s, a, files, without))
+}
+
+// usableFingerprints are those keys: no options, in a file sshd reads and would not ignore,
+// of an account that sshd lets in and that is root or may use sudo. What cannot be said for
+// sure counts as none.
+func usableFingerprints(s sshState, a sshAccount, files []keysFile, without string) (out []string) {
 	c := s.conf
 	if !c.OK || len(s.unsure) > 0 || !c.PubkeyAuth || !c.Alone("publickey") || !a.admin() || a.bang && !c.UsePAM {
-		return 0
+		return nil
 	}
-	if a.root && c.PermitRootLogin != "yes" && c.PermitRootLogin != "prohibit-password" && c.PermitRootLogin != "without-password" {
-		return 0
+	if a.root && rootRank(c.PermitRootLogin) < rankKeys {
+		return nil
 	}
 	for _, f := range files {
 		if f.Unreadable || f.Unsafe && c.StrictModes {
@@ -468,15 +473,17 @@ func usableKeys(s sshState, a sshAccount, files []keysFile, without string) (n i
 		}
 		for _, k := range f.Keys {
 			if !k.Restricted && k.Fingerprint != without && c.Accepts(k.Type) && (k.Type != "ssh-rsa" || k.Bits >= 1024) {
-				n++
+				out = append(out, k.Fingerprint)
 			}
 		}
 	}
-	return n
+	return out
 }
 
 // sshKeys is the root read "sshkeys.list".
 func sshKeys(ctx context.Context, h *hostJobEnv) (any, string) {
+	// A change that is past its time with no timer left goes back now (plan 0060 D3).
+	h.sshGuard().overdue(ctx)
 	s := h.sshdState(ctx)
 	accounts, err := h.signInAccounts(ctx, s)
 	if err != nil {
@@ -519,6 +526,7 @@ func sshKeys(ctx context.Context, h *hostJobEnv) (any, string) {
 		}
 		out.Accounts = append(out.Accounts, acc)
 	}
+	out.Protection = h.sshGuard().protection(ctx, s, accounts)
 	// Out of time, what sudo and the children did not say reads as "no": nothing is shown.
 	if ctx.Err() != nil {
 		return nil, hostjob.ReasonStopped

@@ -136,16 +136,19 @@ func FuzzRequest(f *testing.F) {
 func TestListsArePinned(t *testing.T) {
 	if got := Jobs(); !slices.Equal(got, []string{"unit.start", "unit.stop", "unit.restart", "timezone.set", "disk.clean",
 		"swap.make", "swap.remove", "autoupdates.set", "updates.set", "sshkeys.add", "sshkeys.remove", "terminal.set",
-		"folder.allow", "folder.remove", "repair.serverdock", "repair.packages"}) {
+		"folder.allow", "folder.remove", "repair.serverdock", "repair.packages", "ssh.set"}) {
 		t.Errorf("jobs %v", got)
 	}
-	if got := Reads(); !slices.Equal(got, []string{"ping", "services", "journal", "settings", "key_uses"}) {
+	if got := Reads(); !slices.Equal(got, []string{"ping", "services", "journal", "settings", "key_uses", "ssh.signins"}) {
 		t.Errorf("reads %v", got)
 	}
 	if got := RootReads(); !slices.Equal(got, []string{"sshkeys.list", "check.run"}) {
 		t.Errorf("reads of root %v", got)
 	}
-	for _, j := range jobTable {
+	if got := Quicks(); !slices.Equal(got, []string{"ssh.keep", "ssh.back"}) {
+		t.Errorf("quick changes %v", got)
+	}
+	for _, j := range slices.Concat(jobTable, quickTable) {
 		if j.Timeout <= 0 {
 			t.Errorf("%s has no time limit", j.Name)
 		}

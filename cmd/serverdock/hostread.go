@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"os"
 	"slices"
 	"strconv"
@@ -38,6 +40,7 @@ var hostReads = map[string]readFunc{
 	hostjob.ReadJournal:  readJournal,
 	hostjob.ReadSettings: readSettings,
 	hostjob.ReadKeyUses:  readKeyUses,
+	hostjob.ReadSignIns:  readSignIns,
 }
 
 // maxKeyUses bounds the keys whose last sign-in is reported.
@@ -65,6 +68,105 @@ func readKeyUses(ctx context.Context, h *hostJobEnv, _ map[string]string) (any, 
 	// Out of time is not an error: what was found holds, the rest is "not known".
 	if ctx.Err() == nil && (err != nil || exit != 0) {
 		return nil, hostjob.ReasonCommand
+	}
+	return out, ""
+}
+
+// The sign-ins of SSH (plan 0060 D5): what is counted, how long it may take and how far
+// back the accounts that used a password are looked for.
+const (
+	signInSpan    = 24 * time.Hour
+	signInPast    = 30 * 24 * time.Hour
+	signInBudget  = 4 * time.Second
+	maxPwAccounts = 20
+)
+
+// sshdMatches take only what the journal itself marks as root's sshd. OpenSSH 10 has more
+// than one program.
+var sshdMatches = []string{"_UID=0", "_COMM=sshd", "_COMM=sshd-session", "_COMM=sshd-auth"}
+
+type sshdEntry struct {
+	at, mono int64
+	boot     string
+	pid      int
+	msg      string
+}
+
+func parseSSHDEntry(raw string) (sshdEntry, bool) {
+	var j struct {
+		Message  any    `json:"MESSAGE"`
+		PID      string `json:"_PID"`
+		Boot     string `json:"_BOOT_ID"`
+		Realtime string `json:"__REALTIME_TIMESTAMP"`
+		Mono     string `json:"__MONOTONIC_TIMESTAMP"`
+	}
+	if json.Unmarshal([]byte(raw), &j) != nil {
+		return sshdEntry{}, false
+	}
+	msg, ok := j.Message.(string)
+	e := sshdEntry{msg: msg, boot: j.Boot}
+	e.at, _ = strconv.ParseInt(j.Realtime, 10, 64)
+	e.at /= 1e6
+	e.mono, _ = strconv.ParseInt(j.Mono, 10, 64)
+	e.pid, _ = strconv.Atoi(j.PID)
+	return e, ok
+}
+
+func readSignIns(ctx context.Context, h *hostJobEnv, _ map[string]string) (any, string) {
+	now := h.Install.now()
+	ctx, cancel := context.WithTimeout(ctx, signInBudget)
+	defer cancel()
+	journal := func(ctx context.Context, line func(string), args ...string) error {
+		argv := append([]string{"journalctl", "--no-pager", "--quiet", "--output=json", "--output-fields=MESSAGE,_PID,_BOOT_ID"}, args...)
+		exit, err := h.Prog.RunProg(ctx, argv, readProgEnv, func(raw, cutSum string) {
+			if cutSum == "" {
+				line(raw)
+			}
+		})
+		if err == nil && exit != 0 {
+			err = errExit
+		}
+		return err
+	}
+	// The oldest entry of the journal: a young one says only since when it knows.
+	oldest := int64(0)
+	first, stop := context.WithCancel(ctx)
+	_ = journal(first, func(raw string) {
+		if e, ok := parseSSHDEntry(raw); ok && oldest == 0 {
+			oldest = e.at
+			stop()
+		}
+	})
+	stop()
+
+	count := hostjob.NewSignInCounter()
+	err := journal(ctx, func(raw string) {
+		if e, ok := parseSSHDEntry(raw); ok {
+			if ev, ok := hostjob.ParseSignIn(e.msg); ok {
+				count.Add(ev, e.at, e.mono, strings.ReplaceAll(e.boot, "-", ""), e.pid)
+			}
+		}
+	}, append([]string{"--since=@" + strconv.FormatInt(now.Add(-signInSpan).Unix(), 10)}, sshdMatches...)...)
+	if err != nil && ctx.Err() == nil || oldest == 0 {
+		return hostjob.SSHSignIns{Top: []hostjob.AddressCount{}, Guessed: []hostjob.GuessedSignIn{}, Keys: []hostjob.KeySignIn{}, PasswordAccounts: []string{}}, ""
+	}
+	out := count.Result(ctx.Err() == nil)
+	out.Since = max(oldest, now.Add(-signInSpan).Unix())
+
+	accounts := []string{}
+	err = journal(ctx, func(raw string) {
+		e, ok := parseSSHDEntry(raw)
+		if !ok {
+			return
+		}
+		if ev, ok := hostjob.ParseSignIn(e.msg); ok && ev.Accepted && ev.Method != "publickey" &&
+			len(accounts) < maxPwAccounts && !slices.Contains(accounts, ev.Account) {
+			accounts = append(accounts, ev.Account)
+		}
+	}, append([]string{"--since=@" + strconv.FormatInt(now.Add(-signInPast).Unix(), 10), "--grep=^Accepted (password|keyboard)"}, sshdMatches...)...)
+	// journalctl --grep ends with status 1 when nothing matches.
+	if ctx.Err() == nil && (err == nil || errors.Is(err, errExit)) {
+		out.PasswordAccounts, out.PasswordSince = accounts, max(oldest, now.Add(-signInPast).Unix())
 	}
 	return out, ""
 }

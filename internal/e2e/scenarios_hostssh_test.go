@@ -421,7 +421,7 @@ func TestE2EHostSSH(t *testing.T) {
 		r.want("passwords off", reason, "")
 		r.sh("echo 'NotAnOption yes' > /etc/ssh/sshd_config.d/99-sd-e2e-broken.conf", "breaking it")
 		r.expire()
-		if h.rootSh("cat " + sshOurFile).Out != "" && strings.Contains(h.rootSh("cat "+sshOurFile).Out, "PasswordAuthentication") {
+		if h.rootSh("cat "+sshOurFile).Out != "" && strings.Contains(h.rootSh("cat "+sshOurFile).Out, "PasswordAuthentication") {
 			h.t.Error("the old file is not back")
 		}
 		// The running sshd answers, with the new settings: the page says that it did not load the old ones.

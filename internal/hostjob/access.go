@@ -178,7 +178,9 @@ type SSHDConfig struct {
 	PermitRootLogin string
 	// KbdInteractive is "yes", "no" or "" when not reported. With PAM it asks for a
 	// password, whatever PasswordAuthentication says.
-	KbdInteractive   string
+	KbdInteractive string
+	// Listen are the "listenaddress" lines: address and port.
+	Listen           []string
 	KeyFiles         []string
 	KeysCommand      string
 	Algorithms       []string
@@ -213,6 +215,8 @@ func ParseSSHD(lines []string) SSHDConfig {
 			c.PasswordAuth = v == "yes"
 		case "permitrootlogin":
 			c.PermitRootLogin = v
+		case "listenaddress":
+			c.Listen = append(c.Listen, v)
 		case "kbdinteractiveauthentication":
 			c.KbdInteractive = v
 		case "authorizedkeysfile":
@@ -376,6 +380,8 @@ const (
 type SSHData struct {
 	SSH      SSHInfo      `json:"ssh"`
 	Accounts []SSHAccount `json:"accounts"`
+	// Protection is ServerDock's two settings of sshd (plan 0060).
+	Protection SSHProtection `json:"protection"`
 }
 
 // KeyUses is the answer of the read "key_uses": when a key was last seen signing in.

@@ -37,9 +37,12 @@ const (
 	StepChecking   = "checking"
 	StepRestarting = "restarting"
 	StepWorking    = "working"
+	StepSaving     = "saving"
+	StepApplying   = "applying"
+	StepVerifying  = "verifying"
 )
 
-var steps = []string{StepChecking, StepRestarting, StepWorking}
+var steps = []string{StepChecking, StepRestarting, StepWorking, StepSaving, StepApplying, StepVerifying}
 
 // The states. A record holds running, succeeded, failed or interrupted; an answer ends with
 // succeeded, failed or refused (nothing was changed); unknown is only the service's.
@@ -128,6 +131,24 @@ const (
 	ReasonPackagesBroken = "packages_broken"
 	ReasonNoCompare      = "not_compared"
 
+	// SSH protection (plan 0060 D2).
+	ReasonSSHUnsure     = "ssh_unsure"
+	ReasonSSHUnloaded   = "ssh_unloaded"
+	ReasonSSHNoAnswer   = "ssh_no_answer"
+	ReasonSSHNoInclude  = "ssh_no_include"
+	ReasonSSHNoKey      = "ssh_no_key"
+	ReasonSSHRootOnly   = "ssh_root_only"
+	ReasonSSHMethods    = "ssh_methods"
+	ReasonSSHLoosens    = "ssh_loosens"
+	ReasonSSHChanged    = "ssh_changed"
+	ReasonSSHConsole    = "ssh_console_off"
+	ReasonChangeWaiting = "change_waiting"
+	// ReasonSSHDied: SSH did not answer after the reload, so the old settings went back.
+	ReasonSSHDied = "ssh_died"
+	// ReasonSSHGone: the change to keep or take back is not there any more.
+	ReasonSSHGone    = "ssh_gone"
+	ReasonSSHSession = "ssh_session"
+
 	// DetailNoDocker goes with ReasonDockerRoot: there is no docker command on root's PATH.
 	DetailNoDocker = "docker-command-missing"
 )
@@ -142,7 +163,9 @@ var reasons = []string{"", ReasonBadRequest, ReasonTooLarge, ReasonTimeout, Reas
 	ReasonNoKey, ReasonKeyTwice, ReasonKeyFixed, ReasonLastKey, ReasonUnsureKey, ReasonShellConsole, ReasonNeedsRoot,
 	ReasonShellLeft, ReasonFolderPath, ReasonFolderTaken, ReasonFolderOwner, ReasonFolderFull, ReasonNoFolder,
 	ReasonDockerRoot, ReasonRestart, ReasonRestartLeft,
-	ReasonDownload, ReasonUnfinished, ReasonStillDiffers, ReasonPackagesBroken, ReasonNoCompare}
+	ReasonDownload, ReasonUnfinished, ReasonStillDiffers, ReasonPackagesBroken, ReasonNoCompare,
+	ReasonSSHUnsure, ReasonSSHUnloaded, ReasonSSHNoAnswer, ReasonSSHNoInclude, ReasonSSHNoKey, ReasonSSHRootOnly, ReasonSSHMethods,
+	ReasonSSHLoosens, ReasonSSHChanged, ReasonSSHConsole, ReasonChangeWaiting, ReasonSSHDied, ReasonSSHGone, ReasonSSHSession}
 
 // Request is the one JSON object a caller sends.
 type Request struct {

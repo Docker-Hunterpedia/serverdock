@@ -26,7 +26,10 @@ var pinnedReads = map[string]pinned{
 	"host.logs_follow":     {scope: ScopeAdmin, sessionOnly: true},
 	"host.server_settings": {scope: ScopeAdmin, sessionOnly: true},
 	"host.ssh_keys":        {scope: ScopeAdmin, sessionOnly: true},
-	"host.check":           {scope: ScopeAdmin, sessionOnly: true},
+	// Plan 0060: the change that waits, and the sign-ins with their addresses.
+	"host.ssh_wait":    {scope: ScopeAdmin, sessionOnly: true},
+	"host.ssh_signins": {scope: ScopeAdmin, sessionOnly: true},
+	"host.check":       {scope: ScopeAdmin, sessionOnly: true},
 }
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
@@ -41,6 +44,9 @@ var pinnedChanges = map[string]pinned{
 	"host.service_control":     {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	"host.timezone_set":        {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	"host.disk_clean_packages": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	// Plan 0060: Keep and Go back follow the change by seconds, after its code.
+	"host.ssh_keep": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
+	"host.ssh_back": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// An SSH key and the terminal outlive the session: a code of their own each time (D4).
 	"host.ssh_key_add": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
 	"host.terminal_on": {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true, ownCode: true},
@@ -82,6 +88,7 @@ var pinnedRecentCode = map[string]pinned{
 	"host.autoupdates_set":           handOver,
 	"host.updates_set":               handOver,
 	"host.ssh_key_remove":            handOver,
+	"host.ssh_set":                   handOver,
 	"host.terminal_off":              handOver,
 	"host.folder_allow":              handOver,
 	"host.folder_remove":             handOver,

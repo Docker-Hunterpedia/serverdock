@@ -36,6 +36,12 @@ const (
 	// is no job: nothing is recorded and nothing changes.
 	RootReadKeys = "sshkeys.list"
 
+	// SSH protection (plan 0060 D6). ssh.set is a job; keep and back are quick changes of
+	// the job socket, under the SSH lock only, so that Keep is not held up.
+	JobSSHSet    = "ssh.set"
+	QuickSSHKeep = "ssh.keep"
+	QuickSSHBack = "ssh.back"
+
 	UnitServerDock = "serverdock.service"
 
 	// ReadPing says which user read the request; the others are what the pages show.
@@ -44,6 +50,7 @@ const (
 	ReadJournal  = "journal"
 	ReadSettings = "settings"
 	ReadKeyUses  = "key_uses"
+	ReadSignIns  = "ssh.signins"
 )
 
 // The values of the jobs.
@@ -96,6 +103,12 @@ var jobTable = []Job{
 	{Name: JobRepair, Timeout: 30 * time.Minute, values: noValues},
 	// Long: stopping dpkg half way is worse than waiting.
 	{Name: JobPackages, Timeout: 90 * time.Minute, values: noValues},
+	{Name: JobSSHSet, Timeout: 3 * time.Minute, values: sshSetValues},
+}
+
+var quickTable = []Job{
+	{Name: QuickSSHKeep, Timeout: 40 * time.Second, values: sshKeepValues},
+	{Name: QuickSSHBack, Timeout: 40 * time.Second, values: sshBackValues},
 }
 
 var rootReadTable = []Job{
@@ -110,6 +123,8 @@ var readTable = []Job{
 	{Name: ReadJournal, Timeout: 5 * time.Second, values: journalValues},
 	{Name: ReadSettings, Timeout: 8 * time.Second, values: noValues},
 	{Name: ReadKeyUses, Timeout: 5 * time.Second, values: noValues},
+	// It streams 24 hours of sshd's lines and says when it stopped early.
+	{Name: ReadSignIns, Timeout: 5 * time.Second, values: noValues},
 }
 
 // strs reads every value as a text, and accepts no key that is not listed.
@@ -257,6 +272,12 @@ func check(t []Job, r Request) (Job, map[string]string, error) {
 	}
 	return Job{}, nil, &Refusal{ReasonUnknownJob}
 }
+
+// Quicks are the names of the quick changes.
+func Quicks() []string { return names(quickTable) }
+
+// CheckQuick is CheckJob for the quick changes.
+func CheckQuick(r Request) (Job, map[string]string, error) { return check(quickTable, r) }
 
 // CheckRootRead is CheckJob for the reads that the job socket answers.
 func CheckRootRead(r Request) (Job, map[string]string, error) { return check(rootReadTable, r) }

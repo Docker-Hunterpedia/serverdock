@@ -115,6 +115,7 @@ type uninstallPlan struct {
 	HostUnits bool // our server update units or the opt-out marker (plan 0030 D6)
 	HostShell bool // the server shell's permission file or units (plan 0047 B)
 	HostJobs  bool
+	SSH       bool     // SSH protection's file, units or marker (plan 0060 D7)
 	DropIns   bool     // left alone, only named
 	Bin       []string // names in DATA/bin to remove
 	Wrapper   bool
@@ -128,7 +129,7 @@ type uninstallPlan struct {
 }
 
 func (p uninstallPlan) empty() bool {
-	return !p.Unit && !p.HostUnits && !p.HostShell && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
+	return !p.Unit && !p.HostUnits && !p.HostShell && !p.SSH && len(p.Bin) == 0 && !p.Wrapper && !p.AppArmor && !p.Cache && len(p.KeyFiles) == 0 && !p.Data && !p.Etc && !p.User && len(p.Tunnel) == 0
 }
 
 var (
@@ -212,6 +213,7 @@ func (e *installEnv) planUninstall(st hostState, o uninstallOpts) uninstallPlan 
 		p.HostShell = e.shellLeft(ctx)
 	}
 	p.HostJobs = e.hostJobsLeft()
+	p.SSH = e.sshLeft()
 	p.Wrapper = e.ourWrapper()
 	p.AppArmor = e.ourAppArmorProfile()
 	ck, _, _ := lstatKind(e.p(instCLI))
@@ -248,6 +250,9 @@ func (e *installEnv) printUninstallPlan(p uninstallPlan, o uninstallOpts) {
 	}
 	if p.HostShell {
 		e.say("  - the shell on the server: it is turned off, open shells end, and its two units are removed")
+	}
+	if p.SSH {
+		e.say("  - ServerDock's SSH settings: password and root sign-in follow the server's own settings again")
 	}
 	if p.HostJobs {
 		e.say("  - the server buttons (serverdock-host-read and serverdock-host-job): their sockets are stopped, the four unit files, the user %s and the \"turned off\" markers in %s are removed", checks.JournalUser, instEtc)
@@ -400,6 +405,10 @@ func runUninstall(ctx context.Context, e *installEnv, o uninstallOpts) int {
 			return ref.Exit
 		}
 		defer unlock()
+	}
+	if !o.DryRun && e.changeArmed() {
+		e.say("serverdock uninstall: %s", textChangeWaits)
+		return 1
 	}
 	st, err := e.gather(ctx, installOpts{})
 	if err != nil {
@@ -680,6 +689,9 @@ func (e *installEnv) uninstallSteps(ctx context.Context, st hostState, p uninsta
 			}
 			return removeIfExists(e.p(checks.HostUpdatesOffMarker))
 		}})
+	}
+	if p.SSH {
+		steps = append(steps, step{name: "ssh-protection", fn: func() error { return e.removeSSH(ctx) }})
 	}
 	if p.HostJobs {
 		steps = append(steps, step{name: "host-jobs", fn: func() error { return e.removeHostJobs(ctx) }})

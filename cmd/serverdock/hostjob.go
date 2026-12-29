@@ -52,6 +52,8 @@ type hostJobEnv struct {
 	note func(found []string) bool
 	// Hook is called after each step of a job; an error ends the process there (a test's kill).
 	Hook func(step string) error
+	// requestID is the id of the job that runs: a change of SSH is named by it.
+	requestID string
 }
 
 func (h *hostJobEnv) hook(step string) error {
@@ -129,6 +131,7 @@ var jobRuns = map[string]jobFunc{
 	hostjob.JobFolderDrop:  runFolderRemove,
 	hostjob.JobRepair:      runRepair,
 	hostjob.JobPackages:    runRepairPackages,
+	hostjob.JobSSHSet:      runSSHSet,
 }
 
 // rootReads is what each read of the job socket does; a test holds it to hostjob's table.
@@ -142,7 +145,31 @@ func checkRootRequest(r hostjob.Request) (hostjob.Job, map[string]string, error)
 	if slices.Contains(hostjob.RootReads(), r.Job) {
 		return hostjob.CheckRootRead(r)
 	}
+	if slices.Contains(hostjob.Quicks(), r.Job) {
+		return hostjob.CheckQuick(r)
+	}
 	return hostjob.CheckJob(r)
+}
+
+// answerQuick does a quick change (plan 0060): the journal says it was asked and how it
+// ended; there is no record and no install lock, so that Keep is not held up.
+func (h *hostJobEnv) answerQuick(ctx context.Context, job hostjob.Job, id string, values map[string]string, answer *hostjob.Answer) int {
+	e := h.Install
+	ctx, cancel := context.WithTimeout(ctx, job.Timeout)
+	defer cancel()
+	run := quickRuns[job.Name]
+	if run == nil {
+		answer.Result(hostjob.Result{State: hostjob.StateRefused, Reason: hostjob.ReasonUnknownJob})
+		return 1
+	}
+	reason := run(ctx, h, values)
+	e.say("host-job: %s request %s: %s", job.Name, id, reason)
+	if reason != "" {
+		answer.Result(hostjob.Result{State: hostjob.StateFailed, Reason: reason})
+		return 1
+	}
+	answer.Result(hostjob.Result{State: hostjob.StateSucceeded})
+	return 0
 }
 
 // answerRootRead answers a read: nothing is recorded, nothing changes and nothing of what it
@@ -210,6 +237,12 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 		}
 		return h.answerRootRead(context.WithoutCancel(ctx), job, answer)
 	}
+	if slices.Contains(hostjob.Quicks(), job.Name) {
+		if e.hostJobsMarker() {
+			return refuse(hostjob.ReasonConsoleOff, nil)
+		}
+		return h.answerQuick(context.WithoutCancel(ctx), job, req.ID, values, answer)
+	}
 	run := jobRuns[job.Name]
 	if run == nil {
 		return refuse(hostjob.ReasonUnknownJob, nil)
@@ -224,6 +257,12 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 	// Root reads the marker itself: a socket that could not be closed does nothing.
 	if e.hostJobsMarker() {
 		return refuse(hostjob.ReasonConsoleOff, nil)
+	}
+	// A change past its time with no timer left goes back first; while one waits, nothing
+	// else runs (plan 0060 D3).
+	h.sshGuard().overdue(context.WithoutCancel(ctx))
+	if job.Name != hostjob.JobSSHSet && checks.HostChangeArmed(checks.OSFS{Root: e.Root}) {
+		return refuse(hostjob.ReasonChangeWaiting, nil)
 	}
 	dropAlive, err := holdAlive(e.p(checks.HostJobAlivePath), e.RootUID, svc.GID)
 	if err != nil {
@@ -262,7 +301,9 @@ func runHostJob(ctx context.Context, h *hostJobEnv, conn net.Conn) int {
 		if err := e.refreshHostJobUnits(ctx); err != nil {
 			e.say("host-job: the units could not be written again: %v", err)
 		}
+		e.refreshSSHUnits(ctx)
 	}
+	h.requestID = req.ID
 	h.note = func(found []string) bool {
 		err := rec.Found(req.ID, found)
 		if err != nil {

@@ -522,6 +522,6 @@ func TestHostUpdatesAvailability(t *testing.T) {
 		}
 	}
 	if HostChangeArmed(newMemFS()) {
-		t.Error("the deadman is not built yet")
+		t.Error("nothing waits")
 	}
 }

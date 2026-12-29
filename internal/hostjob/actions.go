@@ -442,6 +442,7 @@ func Register(r *actions.Registry, d *Deps) {
 		func(actions.None) string { return "server buttons" },
 		func(ctx context.Context, c actions.Call, _ actions.None) (EnqueueOut, error) { return d.enable(ctx, c) })
 	registerAccess(r, d)
+	registerSSH(r, d)
 	registerCheck(r, d)
 
 	actions.Register(r, actions.Def[RecordedIn, RecordedOut]{
