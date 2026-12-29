@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -324,47 +323,106 @@ func (h *Host) checkUFW(ctx context.Context, in ApplyInput) string {
 	return ""
 }
 
-// dropUFW turns ufw off after a kept change that replaces it. `ufw disable` leaves the
-// FORWARD policy at ACCEPT, also where Docker had set DROP, and a restart of Docker does not
-// bring DROP back (measured, plan 0050 D9). So the policy it was before is put back.
+// dropUFW turns ufw off after a kept change that replaces it. The caller holds the lock.
+//
+// `ufw disable` leaves the FORWARD policy at ACCEPT, also where Docker had set DROP, and a
+// restart of Docker does not bring DROP back (measured, plan 0050 D9). So which policies were
+// DROP is written down first, they are set again whatever `ufw disable` answered, and success
+// is said only once they were read back. What is written down is settled by the next run too.
 func (h *Host) dropUFW(ctx context.Context, s Settings) string {
 	if !s.ReplaceUFW {
 		return ""
 	}
+	// The request's limit must not leave the server half way.
+	ctx = context.WithoutCancel(ctx)
 	active, err := h.ufwActive(ctx)
-	var drop []string
 	if err == nil && active {
-		for _, prog := range []string{"iptables", "ip6tables"} {
-			var out []byte
-			if out, err = h.Sys.Run(ctx, prog, "-S", "FORWARD"); err != nil {
+		drop := slices.Clone(s.ForwardDrop)
+		for _, prog := range forwardProgs {
+			policy, perr := h.forwardPolicy(ctx, prog)
+			if perr != nil {
 				// What cannot be read cannot be put back.
-				break
+				h.say("ufw was not turned off: the FORWARD policy could not be read")
+				return ReasonUFWStillOn
 			}
-			if first, _, _ := strings.Cut(string(out), "\n"); strings.TrimSpace(first) == "-P FORWARD DROP" {
+			if policy == "DROP" && !slices.Contains(drop, prog) {
 				drop = append(drop, prog)
 			}
 		}
-		if err == nil {
-			if _, err = h.Sys.Run(ctx, "ufw", "disable"); err == nil {
-				active, err = h.ufwActive(ctx)
-			}
+		s.ForwardDrop = drop
+		if err := h.writeJSON(Dir, SettingsFile, s); err != nil {
+			h.say("ufw was not turned off: %v", err)
+			return ReasonUFWStillOn
 		}
+		if _, err := h.Sys.Run(ctx, "ufw", "disable"); err != nil {
+			h.say("ufw disable failed")
+		}
+		if h.hook("ufw-disabled") != nil {
+			return ReasonCommand
+		}
+		active, err = h.ufwActive(ctx)
 	}
-	if err != nil || active {
-		h.say("ufw disable did not succeed (%s)", strconv.FormatBool(active))
+	restored := h.restoreForward(ctx, s.ForwardDrop)
+	switch {
+	case err != nil || active:
 		return ReasonUFWStillOn
-	}
-	var failed string
-	for _, prog := range drop {
-		if _, err := h.Sys.Run(ctx, prog, "-P", "FORWARD", "DROP"); err != nil {
-			h.say("The FORWARD policy could not be set again. Run: sudo %s -P FORWARD DROP", prog)
-			failed = ReasonUFWForward
-		}
+	case !restored:
+		return ReasonUFWForward
 	}
 	// Once: ufw that somebody turns on later is theirs.
-	s.ReplaceUFW = false
-	if rules, err := h.Sys.read(Dir+"/"+ActiveFile, maxFile); err == nil {
-		_ = h.commit(rules, s)
+	s.ReplaceUFW, s.ForwardDrop = false, nil
+	if err := h.writeJSON(Dir, SettingsFile, s); err != nil {
+		h.say("the settings could not be written: %v", err)
 	}
-	return failed
+	return ""
+}
+
+var forwardProgs = []string{"iptables", "ip6tables"}
+
+func (h *Host) forwardPolicy(ctx context.Context, prog string) (string, error) {
+	out, err := h.Sys.Run(ctx, prog, "-S", "FORWARD")
+	if err != nil {
+		return "", err
+	}
+	first, _, _ := strings.Cut(string(out), "\n")
+	policy, ok := strings.CutPrefix(strings.TrimSpace(first), "-P FORWARD ")
+	if !ok {
+		return "", errUFW
+	}
+	return policy, nil
+}
+
+// restoreForward sets DROP where it was, and says whether it could be read back.
+func (h *Host) restoreForward(ctx context.Context, drop []string) bool {
+	ok := true
+	for _, prog := range forwardProgs {
+		if !slices.Contains(drop, prog) {
+			continue
+		}
+		_, _ = h.Sys.Run(ctx, prog, "-P", "FORWARD", "DROP")
+		if policy, err := h.forwardPolicy(ctx, prog); err != nil || policy != "DROP" {
+			h.say("The FORWARD policy could not be set again. Run: sudo %s -P FORWARD DROP", prog)
+			ok = false
+		}
+	}
+	return ok
+}
+
+// settleForward finishes what an interrupted `ufw disable` left: the next run of anything
+// that holds the lock does it. s is changed and saved when it is done.
+func (h *Host) settleForward(ctx context.Context, s *Settings) {
+	if len(s.ForwardDrop) == 0 {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	if !h.restoreForward(ctx, s.ForwardDrop) {
+		return
+	}
+	if active, err := h.ufwActive(ctx); err != nil || active {
+		return // ufw is still to be turned off: Keep again does it
+	}
+	s.ReplaceUFW, s.ForwardDrop = false, nil
+	if err := h.writeJSON(Dir, SettingsFile, *s); err != nil {
+		h.say("the settings could not be written: %v", err)
+	}
 }

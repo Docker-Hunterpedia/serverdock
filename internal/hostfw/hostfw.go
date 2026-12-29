@@ -93,6 +93,9 @@ type Settings struct {
 	ChangeID  string   `json:"change_id,omitempty"`
 	// ReplaceUFW: `ufw disable` runs after this change is kept (D9).
 	ReplaceUFW bool `json:"replace_ufw,omitempty"`
+	// ForwardDrop: the programs whose FORWARD policy was DROP when ufw was turned off, and
+	// is put back. Written before `ufw disable`, dropped once it was read back.
+	ForwardDrop []string `json:"forward_drop,omitempty"`
 	// Rules is the SHA-256 of the active.json these settings belong to.
 	Rules string `json:"rules_sha256,omitempty"`
 }

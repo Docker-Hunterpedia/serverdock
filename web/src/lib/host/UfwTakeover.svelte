@@ -43,7 +43,7 @@
 	<Card id="ufw" title="ufw is on" landmark={false} testid="fw-ufw">
 		{#if ufw.docker}
 			<p><StatusIcon name="warn" /> ufw guards ports that Docker publishes (DOCKER-USER or route rules), or its rules could not be read. Nothing here replaces that, so ufw is not turned off from the dashboard.</p>
-			<p>To do it yourself, first check which containers publish ports and who must not reach them, then run on the server: <code>sudo ufw disable</code></p>
+			<p>To do it yourself, first check which containers publish ports and who must not reach them, then run on the server: <code>sudo ufw disable</code>. That leaves the FORWARD policy at ACCEPT, so then run <code>sudo iptables -P FORWARD DROP</code> and <code>sudo ip6tables -P FORWARD DROP</code>.</p>
 		{:else}
 			<p>A packet must pass ufw and this firewall, so only one of them can be on. You can turn ufw off and use this one.</p>
 			<form onsubmit={go} novalidate>

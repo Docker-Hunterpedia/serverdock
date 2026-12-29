@@ -189,8 +189,9 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 		// Damaged settings: the choice that was made now replaces them.
 		cur = DefaultSettings()
 	}
+	h.settleForward(ctx, &cur)
 	next := Settings{Format: Format, On: in.Rule.On, SSH: in.Rule.SSH, Addresses: in.Rule.Addresses,
-		Keep: in.Rule.Keep, Found: cur.Found, ChangeID: in.ID}
+		Keep: in.Rule.Keep, Found: cur.Found, ChangeID: in.ID, ForwardDrop: cur.ForwardDrop}
 
 	// Turning off only removes our rules, so it cannot lock anybody out: it does not wait.
 	if !in.Rule.On {
@@ -331,8 +332,7 @@ func (h *Host) Keep(ctx context.Context, id, session string) string {
 	if err != nil {
 		return ReasonBusy
 	}
-	release := unlockOnce(unlock)
-	defer release()
+	defer unlock()
 	if h.marker() {
 		return ReasonConsoleOff
 	}
@@ -391,19 +391,8 @@ func (h *Host) Keep(ctx context.Context, id, session string) string {
 	if h.load(ctx, Dir+"/"+ActiveFile) != nil {
 		return ReasonCommand
 	}
-	release()
 	h.stopTimer(ctx)
 	return h.dropUFW(ctx, s)
-}
-
-func unlockOnce(f func()) func() {
-	done := false
-	return func() {
-		if !done {
-			done = true
-			f()
-		}
-	}
 }
 
 // Back starts the restore unit, which takes the lock itself, then stops the timer.
@@ -464,6 +453,9 @@ func (h *Host) Sync(ctx context.Context) (Synced, string) {
 		return out, ""
 	}
 	cur, err := h.settings()
+	if err == nil {
+		h.settleForward(ctx, &cur)
+	}
 	if err != nil || !cur.On || cur.Format != Format {
 		return out, ""
 	}
@@ -523,6 +515,10 @@ func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 	}
 	defer unlock()
 	h.stopTimer(ctx)
+	// Before the settings that remember it are removed.
+	if s, err := h.settings(); err == nil {
+		h.settleForward(ctx, &s)
+	}
 	if h.Sys.has("nft") {
 		if loaded, err := h.loaded(ctx); err != nil || loaded {
 			if _, err := h.Sys.Run(ctx, "nft", "delete", "table", "inet", Table); err != nil {
