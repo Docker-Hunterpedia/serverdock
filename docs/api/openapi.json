@@ -7912,6 +7912,483 @@
         ],
         "type": "object"
       },
+      "DatabasesHealthInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "DatabasesHealthOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "engine": {
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "try": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "try"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "read_at": {
+            "type": "string"
+          },
+          "reading": {
+            "additionalProperties": false,
+            "properties": {
+              "cache_hit_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "cache_reads": {
+                "description": "how many reads the hits are of",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "connections": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "evicted_keys": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "idle_transaction_s": {
+                "description": "the oldest transaction that is open and idle",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lock_waits": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "longest_query_s": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_connections": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "memory_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "memory_max_bytes": {
+                "description": "0: no limit is set",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "running": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "SELECT, INSERT, UPDATE, DELETE, MERGE, WITH or other",
+                      "type": "string"
+                    },
+                    "seconds": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "seconds"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "size_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "slow": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "at": {
+                      "type": "integer"
+                    },
+                    "calls": {
+                      "type": "integer"
+                    },
+                    "command": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "description": "the database's own number of the query",
+                      "type": "string"
+                    },
+                    "max_ms": {
+                      "type": "number"
+                    },
+                    "mean_ms": {
+                      "type": "number"
+                    },
+                    "text": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "max_ms"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "slow_state": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "running",
+              "slow"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "service": {
+            "type": "string"
+          },
+          "slow": {
+            "additionalProperties": false,
+            "properties": {
+              "can_reset": {
+                "type": "boolean"
+              },
+              "can_turn": {
+                "description": "on or off: what databases.slow_queries_set can do",
+                "type": "string"
+              },
+              "state": {
+                "description": "on, off or unavailable; empty: this engine has none here",
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "texts": {
+            "description": "query texts were asked for",
+            "type": "boolean"
+          },
+          "unavailable": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "engine",
+          "findings",
+          "slow",
+          "texts"
+        ],
+        "type": "object"
+      },
+      "DatabasesHealthResetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "DatabasesHealthResetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "reset": {
+            "type": "boolean"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "reset"
+        ],
+        "type": "object"
+      },
+      "DatabasesHealthTextsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service"
+        ],
+        "type": "object"
+      },
+      "DatabasesHealthTextsOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "engine": {
+            "type": "string"
+          },
+          "findings": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "try": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "try"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "read_at": {
+            "type": "string"
+          },
+          "reading": {
+            "additionalProperties": false,
+            "properties": {
+              "cache_hit_pct": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "cache_reads": {
+                "description": "how many reads the hits are of",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "connections": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "evicted_keys": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "idle_transaction_s": {
+                "description": "the oldest transaction that is open and idle",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "lock_waits": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "longest_query_s": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_connections": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "memory_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "memory_max_bytes": {
+                "description": "0: no limit is set",
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "running": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "SELECT, INSERT, UPDATE, DELETE, MERGE, WITH or other",
+                      "type": "string"
+                    },
+                    "seconds": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "seconds"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "size_bytes": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "slow": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "at": {
+                      "type": "integer"
+                    },
+                    "calls": {
+                      "type": "integer"
+                    },
+                    "command": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "description": "the database's own number of the query",
+                      "type": "string"
+                    },
+                    "max_ms": {
+                      "type": "number"
+                    },
+                    "mean_ms": {
+                      "type": "number"
+                    },
+                    "text": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "max_ms"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "slow_state": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "running",
+              "slow"
+            ],
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "service": {
+            "type": "string"
+          },
+          "slow": {
+            "additionalProperties": false,
+            "properties": {
+              "can_reset": {
+                "type": "boolean"
+              },
+              "can_turn": {
+                "description": "on or off: what databases.slow_queries_set can do",
+                "type": "string"
+              },
+              "state": {
+                "description": "on, off or unavailable; empty: this engine has none here",
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
+          "texts": {
+            "description": "query texts were asked for",
+            "type": "boolean"
+          },
+          "unavailable": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "engine",
+          "findings",
+          "slow",
+          "texts"
+        ],
+        "type": "object"
+      },
       "DatabasesListInput": {
         "additionalProperties": false,
         "properties": {},
@@ -8555,6 +9032,43 @@
           "engine",
           "version",
           "notice"
+        ],
+        "type": "object"
+      },
+      "DatabasesSlowQueriesSetInput": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "type": "boolean"
+          },
+          "service": {
+            "description": "\u003cproject\u003e/\u003cservice\u003e",
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "on"
+        ],
+        "type": "object"
+      },
+      "DatabasesSlowQueriesSetOutput": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          },
+          "service": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "service",
+          "on",
+          "note"
         ],
         "type": "object"
       },
@@ -70680,6 +71194,543 @@
         "x-sd-session-only": false
       }
     },
+    "/api/v1/actions/databases.health": {
+      "post": {
+        "operationId": "databases.health",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesHealthInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DatabasesHealthOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Read once what makes a managed database slow or full: connections, size, memory, long and slow queries (numbers only, no query text), and what stands out. Nothing is stored.",
+        "tags": [
+          "databases"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/databases.health_reset": {
+      "post": {
+        "operationId": "databases.health_reset",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesHealthResetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DatabasesHealthResetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Start the numbers of the slow queries of a PostgreSQL or MySQL database again from zero.",
+        "tags": [
+          "databases"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": false,
+        "x-sd-session-only": true
+      }
+    },
+    "/api/v1/actions/databases.health_texts": {
+      "post": {
+        "operationId": "databases.health_texts",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesHealthTextsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DatabasesHealthTextsOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "The same reading with the texts of the slow queries. Comments and strings are removed as far as ServerDock can tell; other values can be personal data.",
+        "tags": [
+          "databases"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "read",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
+      }
+    },
     "/api/v1/actions/databases.list": {
       "post": {
         "operationId": "databases.list",
@@ -71767,6 +72818,185 @@
         "x-sd-scope": "admin",
         "x-sd-sensitive": true,
         "x-sd-session-only": false
+      }
+    },
+    "/api/v1/actions/databases.slow_queries_set": {
+      "post": {
+        "operationId": "databases.slow_queries_set",
+        "parameters": [
+          {
+            "description": "1: report what the action would do, run nothing (only for actions with a dry run)",
+            "in": "header",
+            "name": "SD-Dry-Run",
+            "required": false,
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabasesSlowQueriesSetInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "audit": {
+                      "enum": [
+                        "recorded",
+                        "unrecorded",
+                        "not_audited"
+                      ],
+                      "type": "string"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/DatabasesSlowQueriesSetOutput"
+                    },
+                    "plan": {
+                      "properties": {
+                        "steps": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "summary": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "request_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "request_id",
+                    "audit"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The action ran (or, with SD-Dry-Run, its plan)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (invalid_input)."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unauthenticated, token_expired, idle_expired, absolute_expired or revoked)."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (denied, mfa_required, confirm, csrf or origin)."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (unknown_action or not_found)."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (conflict or needs_ack)."
+          },
+          "421": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (misdirected)."
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (rate_limited)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (action_failed)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Error (audit_unavailable, busy or unavailable)."
+          }
+        },
+        "security": [
+          {
+            "cookieAuth": []
+          }
+        ],
+        "summary": "Turn the record of slow queries of a PostgreSQL database on or off. The database restarts unless it loads the module already: its apps lose their connection for some seconds. A database that does not start with it is started as before. Answers when the database runs again.",
+        "tags": [
+          "databases"
+        ],
+        "x-sd-removes-access": false,
+        "x-sd-risk": "mutate",
+        "x-sd-scope": "admin",
+        "x-sd-sensitive": true,
+        "x-sd-session-only": true
       }
     },
     "/api/v1/actions/databases.upgrade": {

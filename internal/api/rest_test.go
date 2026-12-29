@@ -33,6 +33,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/checks"
 	"github.com/Docker-Hunterpedia/serverdock/internal/compose"
 	"github.com/Docker-Hunterpedia/serverdock/internal/databases"
+	"github.com/Docker-Hunterpedia/serverdock/internal/dbhealth"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/dockerview"
 	"github.com/Docker-Hunterpedia/serverdock/internal/explorer"
@@ -225,6 +226,10 @@ func registerServiceActions(reg *actions.Registry, st *store.Store, now func() t
 			return 0, "", actions.NotFound("no such service")
 		},
 		Lock: func(context.Context, int64) (func(), error) { return func() {}, nil }}))
+	dbhealth.RegisterActions(reg, dbhealth.New(dbhealth.Config{DB: st, Box: box, Log: slogDiscard(), Registry: reg,
+		Target: func(context.Context, string) (int64, string, error) {
+			return 0, "", actions.NotFound("no such service")
+		}}))
 	compose.Register(reg, compose.Deps{Registry: reg, DB: st, Box: box})
 	push.RegisterActions(reg, &push.Notifier{DB: st, Box: box, Keys: &push.Keys{DB: st, Box: box}, Sender: &push.Sender{}, Now: now})
 	databases.Register(reg, databases.Deps{DB: st, Registry: reg, Now: now})
@@ -384,7 +389,9 @@ func validInput(name string) string {
 		return `{"service":"p/x","backup":1}`
 	case "volumes.accept_copy":
 		return `{"service":"p/x","backup":1}`
-	case "explorer.enable", "explorer.disable", "explorer.tables", "explorer.keys":
+	case "databases.slow_queries_set":
+		return `{"service":"p/x","on":true}`
+	case "explorer.enable", "explorer.disable", "explorer.tables", "explorer.keys", "databases.health", "databases.health_texts", "databases.health_reset":
 		return `{"service":"p/x"}`
 	case "explorer.rows":
 		return `{"service":"p/x","schema":"public","table":"t"}`
@@ -779,7 +786,7 @@ func TestRESTActionPolicyMatrix(t *testing.T) {
 						want = 404 // the fixture has no preview
 					case "terminal.open", "terminal.end":
 						want = 404 // the fixture's target finds no container, and there is no such terminal
-					case "explorer.enable", "explorer.disable":
+					case "explorer.enable", "explorer.disable", "databases.health", "databases.health_texts":
 						want = 404 // the fixture's target finds no container
 					case "explorer.rows", "explorer.keys", "explorer.key":
 						want = 409 // the explorer is off for the fixture's database, which has no keys
