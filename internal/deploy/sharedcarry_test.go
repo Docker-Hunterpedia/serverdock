@@ -145,3 +145,48 @@ func TestSharedCopy(t *testing.T) {
 		t.Errorf("names only: %v", notes)
 	}
 }
+
+// An environment copy whose apps would reach a source database through a project variable
+// is refused until the name is accepted; a move names what the destination fills in
+// differently.
+func TestSharedRefusalsOfCopyAndMove(t *testing.T) {
+	e := newEnvRig(t)
+	admin := seedSession(t, e.svcRig, "carrysession")
+	mustExec(t, e.st, `INSERT INTO projects(id, name, created_at) VALUES (90, 'src', 'x'), (91, 'dst', 'x')`)
+	setShared(t, e, admin, "src", "project", 0, "PW", "source-db-password")
+	setShared(t, e, admin, "dst", "project", 0, "PW", "other-db-password")
+	d := &svcDeps{ServiceDeps: ServiceDeps{DB: e.st, Box: e.box, Now: time.Now}}
+	ctx := context.Background()
+	sources := []cloneSource{{name: "web", vars: []envDocVar{{Name: "URL", Value: "${{project.PW}}", Ref: true}}}}
+	swaps := []swap{{old: "source-db-password", new: "new-db-password", of: []string{"db"}}}
+	if err := e.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		err := d.sharedPasswords(ctx, tx, 90, sources, swaps, nil)
+		if err == nil || !strings.Contains(err.Error(), "PW") || strings.Contains(err.Error(), "db-password") {
+			t.Errorf("not accepted: %v", err)
+		}
+		return d.sharedPasswords(ctx, tx, 90, sources, swaps, []string{"PW"})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The app of p/web refers to PW; p's and dst's differ.
+	setShared(t, e, admin, "p", "project", 0, "PW", "source-db-password")
+	if err := e.st.WriteTx(ctx, func(tx *sql.Tx) error {
+		id, err := insertEnvVersion(ctx, tx, e.box, e.svc, 1, []envDocVar{sharedRef}, admin, "x")
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE services SET env_version_id = ? WHERE id = ?`, id, e.svc)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	have, _, err := currentSharedIDs(ctx, e.st.R, e.svc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	differ, err := d.sharedMissing(ctx, e.st.R, e.svc, 91, have)
+	if err != nil || len(differ) != 1 || !strings.Contains(differ[0], "PW") || strings.Contains(differ[0], "password") {
+		t.Errorf("differ %v %v", differ, err)
+	}
+}

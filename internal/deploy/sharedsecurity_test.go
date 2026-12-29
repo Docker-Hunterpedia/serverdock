@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -166,5 +167,15 @@ func TestRollbackToAnOldPathBehindAReference(t *testing.T) {
 	}
 	if _, err := c.invoke(admin, "services.rollback", m{"service": "p/web", "to": 1}); err != nil {
 		t.Errorf("an administrator with a fresh code: %v", err)
+	}
+}
+
+// A managed database reads its variables as saved, so none of them is a reference.
+func TestManagedDatabaseRefusesSharedReferences(t *testing.T) {
+	c := newCfgRig(t)
+	mustExec(t, c.st, `INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (?, 'postgres', 'a', 'a', 'x')`, c.svc)
+	err := checkDatabaseVars(context.Background(), c.st.R, c.svc, []envDocVar{sharedRef})
+	if err == nil || !strings.Contains(err.Error(), "cannot use shared variables") {
+		t.Fatal(err)
 	}
 }
