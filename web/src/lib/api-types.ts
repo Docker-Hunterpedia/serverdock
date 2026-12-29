@@ -23102,6 +23102,8 @@ export interface components {
             swap_free_bytes?: number | null;
             /** @description swap in the host, in bytes; 0 means no swap is set up; present together with swap_free_bytes or not at all */
             swap_total_bytes?: number | null;
+            /** @description the zone of the server's clock, such as Europe/Berlin; left out when ServerDock runs in a container or when it cannot be read */
+            time_zone?: string;
             /** @description seconds since the host started (/proc/uptime) */
             uptime_seconds?: number | null;
         };

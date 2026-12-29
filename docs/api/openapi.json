@@ -51337,6 +51337,10 @@
               "null"
             ]
           },
+          "time_zone": {
+            "description": "the zone of the server's clock, such as Europe/Berlin; left out when ServerDock runs in a container or when it cannot be read",
+            "type": "string"
+          },
           "uptime_seconds": {
             "description": "seconds since the host started (/proc/uptime)",
             "type": [
