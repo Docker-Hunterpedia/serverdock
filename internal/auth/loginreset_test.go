@@ -329,7 +329,7 @@ func TestResetCodeEndsWithWhatTakesAccessAway(t *testing.T) {
 			_, err := a.s.SetRole(ctx, a.uid, a.public, id, actions.RoleAdmin, nil)
 			return err
 		},
-		"removal": func(a *aenv, id int64) error { return a.s.Remove(ctx, a.uid, a.public, id, "alice", nil) },
+		"removal":     func(a *aenv, id int64) error { return a.s.Remove(ctx, a.uid, a.public, id, "alice", nil) },
 		"admin reset": func(a *aenv, _ int64) error { _, err := a.s.AdminReset(ctx, false); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
