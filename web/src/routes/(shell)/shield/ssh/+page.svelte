@@ -3,7 +3,7 @@
 	// goes back by itself unless it is kept within 3 minutes. What shows is what the server says.
 	import { goto } from '$app/navigation';
 	import { onDestroy, onMount, tick } from 'svelte';
-	import { ApiError, actionCall, runAction, signedOutReason, type ActionInput, type ActionName } from '../../../../lib/api';
+	import { ApiError, actionCall, giveUpAfter, runAction, signedOutReason, type ActionInput, type ActionName } from '../../../../lib/api';
 	import Badge from '../../../../lib/Badge.svelte';
 	import Card from '../../../../lib/Card.svelte';
 	import GuideLink from '../../../../lib/GuideLink.svelte';
@@ -24,7 +24,10 @@
 
 	const RESET = 'sudo serverdock ssh reset';
 	const BY_HAND = 'sudo rm /etc/ssh/sshd_config.d/00-serverdock.conf && sudo systemctl try-reload-or-restart ssh';
-	const NEW_WINDOW = 'Your browser cannot prove that SSH still works. Sign in with a key in a new window before you press Keep.';
+	const NO_ANSWER = 'ServerDock is not answering. Whether the change was kept is not known. If it was not, it goes back by itself.';
+	const TIME_OVER = 'The time is over. Waiting for the server to say what happened.';
+	const READ_MS = 5000;
+	const ACT_MS = 10_000;
 
 	let keys: HostKeys | undefined = $state();
 	let wait: Wait | undefined = $state();
@@ -45,12 +48,18 @@
 	let readAt = 0;
 	let left = $state(0);
 	let signInsAt = 0;
+	/** The last read of the change that waits had no answer. */
+	let lost = $state(false);
+	/** Until then a change is expected: the job that made it just ended. */
+	let expectUntil = 0;
+	/** The sign-in that was announced. */
+	let heardSignIn = '';
 
 	async function loadKeys() {
 		ctrl?.abort();
 		const c = (ctrl = new AbortController());
 		try {
-			const k = await readKeys(c.signal);
+			const k = await readKeys(AbortSignal.any([c.signal, giveUpAfter(30_000)]));
 			if (c !== ctrl) return;
 			keys = k;
 			keysError = '';
@@ -61,32 +70,52 @@
 	async function loadSignIns() {
 		signInsAt = Date.now();
 		try {
-			signIns = await runAction<SignIns>('host.ssh_signins');
+			signIns = await runAction<SignIns>('host.ssh_signins', {}, giveUpAfter(READ_MS));
 			signInsFailed = false;
+			const seen = signIns.proof;
+			if (wait?.change && seen && heardSignIn !== `${seen.account} ${seen.at}`) {
+				heardSignIn = `${seen.account} ${seen.at}`;
+				announced = `A new sign-in was seen: account ${seen.account}, from ${seen.address}.`;
+			}
 		} catch {
 			signInsFailed = true;
 		}
 	}
+	const clockWords = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+	const remaining = (w: Wait) => Math.max(0, (w.change?.seconds_left ?? 0) - Math.floor((Date.now() - readAt) / 1000));
+
 	/** Reads the change that waits, from files on the server; root is not asked. */
 	async function loadWait() {
 		let w: Wait;
 		try {
-			w = await runAction<Wait>('host.ssh_wait');
+			w = await runAction<Wait>('host.ssh_wait', {}, giveUpAfter(READ_MS));
 		} catch {
-			return; // the countdown goes on; the next look may work
+			lost = true; // the countdown goes on; the next look may work
+			return;
 		}
+		lost = false;
 		const before = wait?.change;
 		wait = w;
 		readAt = Date.now();
-		left = w.change?.seconds_left ?? 0;
 		if (w.change && w.change.id !== before?.id) {
 			ticked = false;
-			announced = 'A change of SSH waits. It goes back by itself in 3 minutes unless you keep it.';
+			said = error = '';
+			left = remaining(w);
+			announced = `A change of SSH waits. It goes back by itself in ${clockWords(left)} unless you keep it.`;
+			// A sign-in from before this change says nothing about it.
+			if (signIns) signIns.proof = signIns.other = undefined;
+			void loadSignIns();
 		}
 		if (before && !w.change) {
 			announced = '';
-			said = w.last_id === before.id && w.last_kept ? 'The change is kept.' : 'The change was not kept. The settings below are what the server says.';
 			await Promise.all([loadKeys(), loadSignIns()]);
+			// "The old settings are back" only when the files say so and nothing is noticed.
+			said =
+				w.last_id === before.id && w.last_kept
+					? 'The change is kept.'
+					: (w.password !== before.password || w.root !== before.root) && !keys?.protection.notice
+						? 'The change was not kept. The old settings are back.'
+						: 'The wait is over. See the settings below.';
 		}
 	}
 	async function poll() {
@@ -95,16 +124,17 @@
 			await loadWait();
 			if (wait?.change && Date.now() - signInsAt >= 5000) await loadSignIns();
 		}
-		if (!gone) timer = setTimeout(poll, wait?.change ? 2000 : 10_000);
+		if (!gone) timer = setTimeout(poll, wait?.change || Date.now() < expectUntil ? 2000 : 10_000);
 	}
-	// The countdown is shown every second and announced only now and then.
+	// The countdown is shown every second and announced when it passes a mark.
 	const clock = setInterval(() => {
 		if (!wait?.change) return;
-		const s = Math.max(0, wait.change.seconds_left - Math.floor((Date.now() - readAt) / 1000));
+		const s = remaining(wait);
 		if (s === left) return;
+		const mark = [10, 30, 60].find((m) => left > m && s <= m);
+		if (s === 0) announced = TIME_OVER;
+		else if (mark) announced = `${s} seconds left to keep the change.`;
 		left = s;
-		if (s === 120 || s === 60 || s === 30 || s === 10) announced = `${s} seconds left to keep the change.`;
-		else if (s === 0) announced = 'The time is over. The server is putting the old settings back.';
 	}, 500);
 
 	const on = $derived(srv.jobs?.state === 'on');
@@ -142,6 +172,7 @@
 		not_loaded: 'The old settings are saved, but SSH did not load them.',
 		not_answering: 'SSH does not answer after the last change went back.'
 	};
+	const unread = $derived((keys?.accounts ?? []).some((a) => a.problem === 'unreadable'));
 	const withKeys = $derived((keys?.accounts ?? []).filter((a) => a.keys.length));
 	const keyName = (account: string, fp: string) => keys?.accounts.find((a) => a.name === account)?.keys.find((k) => k.fingerprint === fp)?.name || `${fp.slice(0, 18)}…`;
 	const day = (ms: number) => new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' }).format(new Date(ms));
@@ -163,6 +194,8 @@
 			...(keys?.ssh.other_server ? [OTHER_SERVER] : [])
 		];
 	}
+	/** The accounts a person can sign in with to test, from the check of the settings. */
+	const testers = $derived(p?.provers.password_off ?? []);
 	const waitWords = (w: { password: string; root: string }) =>
 		`${w.password === 'off' ? 'Password sign-in off' : 'Password sign-in as the server sets it'}, ${w.root === 'off' ? 'root sign-in off' : w.root === 'keys' ? 'root with a key only' : 'root as the server sets it'}.`;
 
@@ -186,13 +219,16 @@
 			doing: 'Changing the SSH settings',
 			steps: [{ label: 'Save the old settings, write the new ones and check them', go: () => call('host.ssh_set', { ...to, seen }) }],
 			done: stricter ? 'Applied. Close this and press Keep, or it goes back by itself.' : 'Applied.',
-			onend: async () => {
+			onend: async (worked) => {
+				if (worked && stricter) expectUntil = Date.now() + 70_000;
 				await Promise.all([loadKeys(), loadWait()]);
 				clearTimeout(timer);
 				timer = setTimeout(poll, 2000);
 				if (wait?.change) {
+					// The bar is behind the open question, and its button may be gone.
+					run?.close();
 					await tick();
-					barEl?.focus();
+					requestAnimationFrame(() => barEl?.focus());
 				}
 			}
 		});
@@ -204,17 +240,20 @@
 		busy = true;
 		const id = change.id;
 		try {
-			await (what === 'keep' ? runAction(...actionCall('host.ssh_keep', { id, proof: signIns?.proof ? 'signin' : 'tick' })) : runAction(...actionCall('host.ssh_back', { id })));
+			await (what === 'keep'
+				? runAction(...actionCall('host.ssh_keep', { id, proof: signIns?.proof ? 'signin' : 'tick' }, giveUpAfter(ACT_MS)))
+				: runAction(...actionCall('host.ssh_back', { id }, giveUpAfter(ACT_MS))));
 		} catch (e) {
 			if (!(e instanceof ApiError)) throw e;
 			if (e.status === 401) return void (await goto(`/signed-out?reason=${signedOutReason(e.code)}`));
-			error = mutationMessage(e);
+			error = e.code === 'network' ? `No answer, so it is not known whether the change ${what === 'keep' ? 'was kept' : 'went back'}.` : mutationMessage(e);
 		} finally {
 			busy = false;
 		}
 		await loadWait();
 	}
-	const canKeep = $derived(!!wait?.mine && (!!signIns?.proof || ticked));
+	/** Why Keep is not possible yet; "" when it is. */
+	const whyNotKeep = $derived(left === 0 ? TIME_OVER : !signIns?.proof && !ticked ? 'Keep works after a new sign-in is seen, or after you tick the box.' : '');
 </script>
 
 <svelte:head><title>SSH protection · ShieldDock · ServerDock</title></svelte:head>
@@ -239,22 +278,34 @@
 	</div>
 
 	{#if change}
-		<div class="keep" role="group" aria-label="Keep this change" tabindex="-1" bind:this={barEl} data-testid="ssh-keep">
-			<p><StatusIcon name="warn" /> <b>{waitWords(change)}{change.unfinished ? '' : ' Keep it?'}</b> It goes back by itself in <span class="clock">{Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</span></p>
-			{#if !change.unfinished}<p>{NEW_WINDOW}</p>{/if}
+		<div class="keep" role="group" aria-labelledby="keep-title" tabindex="-1" bind:this={barEl} data-testid="ssh-keep">
+			<p><StatusIcon name="warn" /> <b id="keep-title">{change.unfinished ? 'A change of SSH is not finished.' : 'Keep this change?'}</b> {waitWords(change)} It goes back by itself in <span class="clock">{clockWords(left)}</span>.</p>
+			{#if lost}<p role="alert"><StatusIcon name="error" /> {NO_ANSWER}</p>{/if}
 			{#if change.unfinished}
-				<p>This change is not finished. If it does not finish, it goes back by itself.</p>
+				<p>If it does not finish, it goes back by itself.</p>
 			{:else if !wait?.mine}
-				<p>Another session made this change, so only it can keep it. You can take it back.</p>
-			{:else if signIns?.proof}
-				<p><StatusIcon name="info" /> A sign-in with a key was seen at {when(signIns.proof.at / 1000)}, account {signIns.proof.account}, from {signIns.proof.address}. Was that you?</p>
+				<p>Another session made this change. Only it can keep it. You can press Go back.</p>
 			{:else}
-				<p class="note">No new sign-in with a key has been seen yet.</p>
-				{#if signIns?.other}<p class="note">A sign-in of {signIns.other.account} from {signIns.other.address} was seen. It does not count: {signIns.other_from_here ? 'it came from this server or one of its containers, not from your computer.' : 'that account cannot act as root with a key that was checked.'}</p>{/if}
-				<label class="chk"><input type="checkbox" bind:checked={ticked} /> I did not test SSH. If it does not work, I can get in through my provider’s console.</label>
+				<p>Your browser cannot prove that SSH still works. Test it first:</p>
+				<ol>
+					<li>Keep your open terminal open.</li>
+					<li>
+						Open a new terminal window on your computer (not a browser window) and connect. Put your server’s address in place of <code>&lt;server address&gt;</code>.
+						{#each testers as t (t.account)}<CopyCommand say={`Connect as ${t.account}:`} text={`ssh ${t.account}@<server address>`} />{:else}<CopyCommand say="Connect with your account:" text={'ssh <account>@<server address>'} />{/each}
+					</li>
+					<li>If you get in without a password, come back here and press Keep. If not, press Go back.</li>
+				</ol>
+				{#if signIns?.proof}
+					<p><StatusIcon name="info" /> A sign-in with a key was seen at {when(signIns.proof.at / 1000)}, account {signIns.proof.account}, from {signIns.proof.address}. Was that you? If it was not you, press Go back.</p>
+				{:else}
+					<p class="note">No new sign-in with a key has been seen yet.</p>
+					{#if signIns?.other}<p class="note">A sign-in of {signIns.other.account} from {signIns.other.address} was seen. It does not count: {signIns.other_from_here ? 'it came from this server or one of its containers, not from your computer.' : 'that account cannot act as root with a key that was checked.'}</p>{/if}
+					<label class="chk"><input type="checkbox" bind:checked={ticked} /> Keep without testing: I did not test SSH. If it does not work, I can get in through my provider’s console (the screen your provider gives to reach the server without SSH).</label>
+				{/if}
+				{#if whyNotKeep}<p class="hint" id="keep-why">{whyNotKeep}</p>{/if}
 			{/if}
 			<div class="actions">
-				{#if !change.unfinished}<button type="button" class={canKeep ? 'primary' : ''} aria-disabled={canKeep && !busy ? undefined : 'true'} onclick={() => canKeep && answer('keep')}>Keep</button>{/if}
+				{#if !change.unfinished && wait?.mine}<button type="button" class={whyNotKeep ? '' : 'primary'} aria-disabled={whyNotKeep || busy ? 'true' : undefined} aria-describedby={whyNotKeep ? 'keep-why' : undefined} onclick={() => !whyNotKeep && answer('keep')}>Keep</button>{/if}
 				<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={() => answer('back')}>Go back</button>
 			</div>
 		</div>
@@ -279,9 +330,9 @@
 				</p>
 				{#if keys.ssh.other_server}<p class="hint">{OTHER_SERVER}</p>{/if}
 				{#if p.password === 'off'}
-					<button type="button" disabled={!ready} onclick={() => ask({ password: 'own', root: p!.root as 'keys' | 'off' | 'own' }, 'Use the server’s own password setting again?', `ServerDock takes its line away. The server’s own setting then counts; it is now: ${p!.own_password}.`, 'Use the server’s setting')}>Use the server’s own setting <span class="small">(now: {p.own_password})</span></button>
+					<button type="button" aria-disabled={ready ? undefined : 'true'} onclick={() => ready && ask({ password: 'own', root: p!.root as 'keys' | 'off' | 'own' }, 'Use the server’s own password setting again?', `ServerDock takes its line away. The server’s own setting then counts; it is now: ${p!.own_password}.`, 'Use the server’s setting')}>Use the server’s own setting <span class="small">(now: {p.own_password})</span></button>
 				{:else}
-					<button type="button" disabled={!ready || !!p.refusals.password_off} aria-describedby={p.refusals.password_off ? 'pw-why' : undefined} onclick={() => ask({ password: 'off', root: p!.root as 'keys' | 'off' | 'own' }, 'Turn password sign-in off?', 'From then on only keys can sign in over SSH, also by keyboard-interactive.', 'Turn password sign-in off', checked(p!.provers.password_off, 'These accounts have a key that was checked:'))}>Turn password sign-in off</button>
+					<button type="button" aria-disabled={!ready || p.refusals.password_off ? 'true' : undefined} aria-describedby={p.refusals.password_off ? 'pw-why' : undefined} onclick={() => ready && !p!.refusals.password_off && ask({ password: 'off', root: p!.root as 'keys' | 'off' | 'own' }, 'Turn password sign-in off?', 'From then on only keys can sign in over SSH, also by keyboard-interactive.', 'Turn password sign-in off', checked(p!.provers.password_off, 'These keys can still sign in:'))}>Turn password sign-in off</button>
 					{#if p.refusals.password_off}<p class="hint" id="pw-why">{p.refusals.password_off}</p>{/if}
 				{/if}
 			</Card>
@@ -296,25 +347,27 @@
 				</p>
 				<div class="btns">
 					{#if p.root !== 'keys' && p.root !== 'off'}
-						<button type="button" disabled={!ready || !!p.refusals.root_keys} onclick={() => ask({ password: p!.password as 'off' | 'own', root: 'keys' }, 'Allow root with a key only?', 'Root cannot sign in with a password any more.', 'Allow root with a key only', checked(p!.provers.root_keys, 'These accounts have a key that was checked:'))}>Root with a key only</button>
+						<button type="button" aria-disabled={!ready || p.refusals.root_keys ? 'true' : undefined} aria-describedby={p.refusals.root_keys ? 'root-keys-why' : undefined} onclick={() => ready && !p!.refusals.root_keys && ask({ password: p!.password as 'off' | 'own', root: 'keys' }, 'Allow root with a key only?', 'Root cannot sign in with a password any more.', 'Allow root with a key only', checked(p!.provers.root_keys, 'These keys can still sign in:'))}>Root with a key only</button>
 					{/if}
 					{#if p.root !== 'off'}
-						<button type="button" disabled={!ready || !!p.refusals.root_off} onclick={() => ask({ password: p!.password as 'off' | 'own', root: 'off' }, 'Turn root sign-in off?', 'Nobody can sign in as root over SSH. Sign in with another account and use sudo.', 'Turn root sign-in off', checked(p!.provers.root_off, 'Sign in afterwards with one of these and use sudo:', true))}>Turn root sign-in off</button>
+						<button type="button" aria-disabled={!ready || p.refusals.root_off ? 'true' : undefined} aria-describedby={p.refusals.root_off ? 'root-off-why' : undefined} onclick={() => ready && !p!.refusals.root_off && ask({ password: p!.password as 'off' | 'own', root: 'off' }, 'Turn root sign-in off?', 'Nobody can sign in as root over SSH. Sign in with another account and use sudo.', 'Turn root sign-in off', checked(p!.provers.root_off, 'Sign in afterwards with one of these and use sudo:', true))}>Turn root sign-in off</button>
 					{/if}
 					{#if p.root !== 'own'}
-						<button type="button" disabled={!ready} onclick={() => ask({ password: p!.password as 'off' | 'own', root: 'own' }, 'Use the server’s own setting for root again?', 'ServerDock takes its line away. The server’s own setting then counts, which may allow more.', 'Use the server’s setting')}>Use the server’s own setting<span class="sr"> for root</span></button>
+						<button type="button" aria-disabled={ready ? undefined : 'true'} onclick={() => ready && ask({ password: p!.password as 'off' | 'own', root: 'own' }, 'Use the server’s own setting for root again?', 'ServerDock takes its line away. The server’s own setting then counts, which may allow more.', 'Use the server’s setting')}>Use the server’s own setting<span class="sr"> for root</span></button>
 					{/if}
 				</div>
-				{#each [...new Set([p.root === 'own' ? p.refusals.root_keys : '', p.root !== 'off' ? p.refusals.root_off : ''].filter(Boolean))] as why (why)}<p class="hint">{why}</p>{/each}
+				{#if p.root !== 'keys' && p.root !== 'off' && p.refusals.root_keys}<p class="hint" id="root-keys-why">Root with a key only: {p.refusals.root_keys}</p>{/if}
+				{#if p.root !== 'off' && p.refusals.root_off}<p class="hint" id="root-off-why">Turn root sign-in off: {p.refusals.root_off}</p>{/if}
 			</Card>
 		</div>
 
 		<Card id="keys" title="Keys on this server" landmark={false}>
 			{#if withKeys.length}
 				<ul class="plain" role="list">
-					{#each withKeys as a (a.name)}<li><b>{a.name}</b> <span>{a.keys.map((k) => k.name || `${k.fingerprint.slice(0, 18)}…`).join(', ')}</span></li>{/each}
+					{#each withKeys as a (a.name)}<li><b>{a.name}</b> <span class="small">{a.root || a.sudo ? 'can act as root' : 'cannot act as root, so it does not count'}</span> <span>{a.keys.map((k) => k.name || `${k.fingerprint.slice(0, 18)}…`).join(', ')}</span></li>{/each}
 				</ul>
-			{:else}<p>No account has a key.</p>{/if}
+			{:else if !unread}<p>No account has a key.</p>{/if}
+			{#if unread}<p><StatusIcon name="warn" /> The keys of some accounts could not be read.</p>{/if}
 			<p><a href="/servers/local/settings">Add or remove keys</a></p>
 		</Card>
 	{:else if !keysError}<p class="note">Reading…</p>{/if}

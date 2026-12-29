@@ -19,7 +19,7 @@ async function fake(page: Page): Promise<State> {
 		'host.ssh_set': () => ((s.waiting = true), { job: 41, status: 'queued' }),
 		'host.ssh_wait': () => ({ mine: true, last_id: s.kept || !s.waiting ? CHANGE.id : '', last_kept: s.kept, password: 'off', root: 'keys', console_off: false, ...(s.waiting ? { change: CHANGE } : {}) }),
 		'host.ssh_signins': () => ({
-			known: true, since: Math.floor(Date.now() / 1000) - 86_400, failed: 214, more: false, judged: true, top: [{ address: '203.0.113.77', count: 96 }], guessed: [], keys: [], password_accounts: [], password_since: 0,
+			known: true, since: Math.floor(Date.now() / 1000) - 86_400, failed: 214, more: false, judged: true, top: [{ address: '203.0.113.77', count: 96 }], guessed: [], keys: [], password_accounts: [], password_since: Math.floor(Date.now() / 1000) - 30 * 86_400,
 			...(s.proof ? { proof: { at: Date.now() * 1000, mono: 1, boot: 'b', pid: 2, account: 'deploy', address: '198.51.100.7', fingerprint: 'SHA256:x' } } : {})
 		}),
 		'host.ssh_keep': () => ((s.waiting = false), (s.kept = true), { done: true }),
@@ -45,10 +45,11 @@ async function turnRootOff(page: Page) {
 	await expect(dlg).toContainText('deploy: laptop');
 	await expect(dlg).toContainText('Check that one of these keys is on your computer.');
 	await expect(dlg).toContainText('use sudo, not your password for it');
-	await expect(dlg).toContainText('Signed in with a password since');
+	await expect(dlg).toContainText('signed in with a password since');
 	await dlg.getByRole('button', { name: 'Turn root sign-in off' }).click();
-	await expect(page.getByTestId('run-result')).toContainText('press Keep');
-	await page.keyboard.press('Escape');
+	// The question closes by itself, and the bar has the focus.
+	await expect(dlg).toBeHidden();
+	await expect(page.getByTestId('ssh-keep')).toBeFocused();
 }
 
 test.describe('SSH protection', () => {
@@ -72,8 +73,11 @@ test.describe('SSH protection', () => {
 		expect(bodies(s, 'host.ssh_set')).toEqual([{ password: 'off', root: 'off', seen: 'demo' }]);
 		const bar = page.getByTestId('ssh-keep');
 		await expect(bar).toContainText('root sign-in off');
-		await expect(bar).toContainText('new window');
-		await expect(page.getByTestId('ssh-countdown-said')).toContainText('3 minutes');
+		await expect(bar).toContainText('Keep this change?');
+		await expect(bar).toContainText('new terminal window on your computer (not a browser window)');
+		await expect(bar).toContainText('ssh deploy@<server address>');
+		await expect(bar.getByRole('button', { name: 'Keep' })).toHaveAccessibleDescription(/after a new sign-in is seen/);
+		await expect(page.getByTestId('ssh-countdown-said')).toContainText('goes back by itself in 3:00');
 		await noScroll(page);
 		await expectNoAxeViolations(page, 'a change that waits');
 		const keep = bar.getByRole('button', { name: 'Keep' });
@@ -95,11 +99,24 @@ test.describe('SSH protection', () => {
 		await page.goto(`${server.baseURL}/shield/ssh`);
 		await turnRootOff(page);
 		const bar = page.getByTestId('ssh-keep');
-		await expect(bar).toContainText('account deploy, from 198.51.100.7');
+		await expect(bar).toContainText('account deploy, from 198.51.100.7. Was that you? If it was not you, press Go back.');
+		await expect(page.getByTestId('ssh-countdown-said')).toContainText('A new sign-in was seen: account deploy');
 		await expect(bar.getByRole('button', { name: 'Keep' })).not.toHaveAttribute('aria-disabled', 'true');
 		await bar.getByRole('button', { name: 'Go back' }).click();
 		await expect(bar).toBeHidden();
 		await expect(page.getByText('The change was not kept.')).toBeVisible();
 		await expect(page.getByText('The change is kept.')).toBeHidden();
+	});
+
+	test('a server that stops answering is said so, and nothing is claimed', async ({ page, server, admin }) => {
+		const s = await fake(page);
+		await signIn(page, server, admin);
+		await page.goto(`${server.baseURL}/shield/ssh`);
+		await turnRootOff(page);
+		await page.route(/\/api\/v1\/actions\/host\.ssh_wait/, (route) => route.abort());
+		const bar = page.getByTestId('ssh-keep');
+		await expect(bar).toContainText('ServerDock is not answering. Whether the change was kept is not known.');
+		await expect(page.getByText(/old settings are back|change is kept/)).toBeHidden();
+		expect(s.waiting).toBe(true);
 	});
 });
