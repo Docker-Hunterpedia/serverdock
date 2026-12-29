@@ -251,10 +251,18 @@ func TestVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(names(t, out.Bytes()), " "); got != "a b>a" || sum.Entries != 2 || sum.Bytes != 1 {
+	if got := strings.Join(names(t, out.Bytes()), " "); got != "./ a b>a" || sum.Entries != 3 || sum.Bytes != 1 {
 		t.Errorf("%q %+v", got, sum)
 	}
 	two := tarOf(ent{"a/x", "", tar.TypeReg}, ent{"b/y", "", tar.TypeReg})
+	// The folders an archive leaves out, and the volume's own, are written too.
+	out.Reset()
+	if sum, err := Rewrite(bytes.NewReader(two), &out, Options{Owner: true, UID: 1000, GID: 1000}); err != nil || sum.Entries != 5 {
+		t.Fatal(err, sum)
+	}
+	if got := strings.Join(names(t, out.Bytes()), " "); got != "a/x b/y ./ a/ b/" {
+		t.Errorf("%q", got)
+	}
 	if f, err := Volume(file(t, two)); err != nil || f.Volume.Top != "" {
 		t.Errorf("two folders: %v %+v", err, f.Volume)
 	}

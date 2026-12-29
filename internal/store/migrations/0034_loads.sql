@@ -28,3 +28,8 @@ CREATE TABLE loads (
 CREATE INDEX loads_service ON loads(service_id, created_at);
 -- One upload or load in the whole install.
 CREATE UNIQUE INDEX loads_one_live ON loads((1)) WHERE state IN ('waiting', 'arriving', 'ready', 'running');
+
+-- A volume waits for one switch at a time, whether a copy or a file filled it.
+DROP INDEX spare_volumes_one_restore;
+CREATE UNIQUE INDEX spare_volumes_one_restore ON spare_volumes(service_id, volume)
+	WHERE state IN ('filling', 'ready') AND reason IN ('restore', 'load');

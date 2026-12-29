@@ -34,7 +34,7 @@ const (
 // project. A test goes over the registry, so a new one fails until someone decides here.
 var previewRules = map[string]previewRule{
 	// Plan 0057: a preview's data is thrown away with it; giving one up is always allowed.
-	"loads.begin": previewRefused, "databases.load": previewRefused, "loads.cancel": previewAllowed,
+	"loads.begin": previewRefused, "databases.load": previewRefused, "volumes.load": previewRefused, "loads.cancel": previewAllowed,
 	"compose.deploy": previewRefused, "services.create": previewRefused, "databases.create": previewRefused,
 	"databases.register": previewRefused, "databases.pooler_set": previewRefused,
 	"databases.upgrade": previewRefused, "databases.upgrade_try": previewRefused, "databases.upgrade_undo": previewRefused,
@@ -116,7 +116,7 @@ func PreviewDecided(action string) bool { return previewRules[action] != 0 }
 var placesOnServer = map[string]bool{
 	"services.create": true, "databases.create": true, "compose.deploy": true, "templates.install": true,
 	"projects.clone": true, "environments.create": true, "services.promote": true, "services.set_volumes": true,
-	"volumes.restore": true, "volumes.switch": true, "databases.pooler_set": true,
+	"volumes.restore": true, "volumes.switch": true, "volumes.load": true, "databases.pooler_set": true,
 	"databases.upgrade": true, "databases.upgrade_try": true, "databases.upgrade_undo": true,
 }
 

@@ -1099,6 +1099,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	freeForLoads := uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot)
 	loadStore := loads.New(loads.Config{DB: st, Dir: filepath.Join(cfg.Data, "loads"), Free: freeForLoads, Log: log,
 		Analyze: func(ctx context.Context, l loads.Load, path string) (string, any, error) {
+			if l.Kind == loads.Volume {
+				return tr.AnalyzeFiles(ctx, l, path)
+			}
 			return backupRunner.Analyze(ctx, l, path)
 		}})
 	// Plan 0047: what takes a person's access away ends their terminals at once.
@@ -1116,6 +1119,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		Runner:      func() *deploy.Runner { return runner }, Locks: func() *deploy.ServiceLocks { return trackLocks },
 		VolumeAlert: alertEngine.VolumeCopyFinished,
 		Auth:        authStore, Hub: h, Terminals: terminals, Alerts: alertEngine, PanelHosts: cfg.PanelHosts, Outbound: notifyPolicy(st, docker),
+		Loads:    loadStore,
 		LiveLogs: func() *deploy.LiveLogs { return liveLogs }})
 	proxy.SetDNS01(dnsSide) // the DNS checks of this server's certificates
 	builds.engine.Servers = resolver
@@ -1200,7 +1204,9 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 	backupDeps.Replacing, backupDeps.Restored = templates.Restoring(templateDeps)
 	lowest := uploads.LowestFree(agentupgrade.FreeBytes, docker.DataRoot)
 	backupDeps.FreeDisk = func() (uint64, error) { return lowest(cfg.Data) }
-	loadStore.Register(reg, nil)
+	loadStore.Register(reg, func(ctx context.Context, service int64, volume string) error {
+		return tr.LoadTarget(ctx, service, volume)
+	})
 	backupDeps.Loads = loadStore
 	backupRunner = backup.Register(reg, backupDeps)
 	// The one system invoker serves the job runner (it runs each job as the actor that

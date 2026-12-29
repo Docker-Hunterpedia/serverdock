@@ -37,6 +37,7 @@ var pinnedChanges = map[string]pinned{
 	"loads.begin":    {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	"loads.cancel":   {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	"databases.load": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true},
+	"volumes.load":   {risk: RiskMutate, scope: ScopeAdmin, sessionOnly: true},
 	"terminal.open":  {risk: RiskMutate, scope: ScopeAdmin, sensitive: true, sessionOnly: true},
 	// Not Sensitive: it takes a code of its own as a secret input and uses it up (track B).
 	"terminal.open_host": {risk: RiskDestructive, scope: ScopeAdmin, sessionOnly: true, ownCode: true},

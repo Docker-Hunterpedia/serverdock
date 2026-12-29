@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
@@ -23,6 +25,9 @@ type Tree struct {
 	// Owner is the volume's one owner now, "" when it has none or it is not known.
 	Owner string `json:"owner,omitempty"`
 }
+
+// maxFolders bounds what a rewrite keeps in memory.
+const maxFolders = 100_000
 
 // Options are the two choices of the page.
 type Options struct {
@@ -129,6 +134,10 @@ func Rewrite(r io.Reader, w io.Writer, o Options) (Sum, error) {
 	var sum Sum
 	vt := agentops.NewVolumeTar(r, agentops.TarOptions{})
 	tw := tar.NewWriter(w)
+	// The agent reads the volume back and compares it entry by entry, so every folder,
+	// the volume's own included, has an entry: the ones the archive leaves out are added.
+	needed, written := map[string]bool{".": true}, map[string]bool{}
+	var first time.Time
 	strip := func(name string) (string, bool) {
 		name = entryName(name)
 		if name == "." {
@@ -152,10 +161,19 @@ func Rewrite(r io.Reader, w io.Writer, o Options) (Sum, error) {
 			return sum, tarRefusal(err)
 		}
 		name, inside := strip(h.Name)
+		// The volume's own folder is written too: its owner and mode are the root entry's, or
+		// with a folder left out, that folder's.
 		if name == "" && inside {
-			continue // the folder that is left out, and the root itself
-		}
-		if !inside || !safeName(name) {
+			own := entryName(h.Name)
+			isRoot := own == "" || own == "."
+			if h.Typeflag != tar.TypeDir || (o.StripTop == "") != isRoot {
+				continue
+			}
+			if o.StripTop != "" && own != o.StripTop {
+				continue
+			}
+			name = "."
+		} else if !inside || !safeName(name) {
 			return sum, refuse("a name in the archive would not stay inside the volume")
 		}
 		out := *h
@@ -177,6 +195,18 @@ func Rewrite(r io.Reader, w io.Writer, o Options) (Sum, error) {
 		maps.DeleteFunc(out.PAXRecords, func(k, _ string) bool {
 			return k == "path" || k == "linkpath" || o.Owner && (k == "uid" || k == "gid" || k == "uname" || k == "gname")
 		})
+		if first.IsZero() {
+			first = h.ModTime
+		}
+		if h.Typeflag == tar.TypeDir {
+			written[path.Clean(name)] = true
+		}
+		for dir := path.Dir(path.Clean(name)); dir != "." && !needed[dir]; dir = path.Dir(dir) {
+			needed[dir] = true
+		}
+		if len(needed) > maxFolders || len(written) > maxFolders {
+			return sum, refuse("the archive has more than %d folders", maxFolders)
+		}
 		if err := tw.WriteHeader(&out); err != nil {
 			return sum, fmt.Errorf("loadfile: %w", err)
 		}
@@ -185,6 +215,19 @@ func Rewrite(r io.Reader, w io.Writer, o Options) (Sum, error) {
 		}
 		sum.Entries++
 		sum.Bytes = vt.Bytes()
+	}
+	for _, dir := range slices.Sorted(maps.Keys(needed)) {
+		if written[dir] {
+			continue
+		}
+		h := &tar.Header{Name: dir + "/", Typeflag: tar.TypeDir, Mode: 0o755, ModTime: first, Format: tar.FormatPAX}
+		if o.Owner {
+			h.Uid, h.Gid = o.UID, o.GID
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			return sum, fmt.Errorf("loadfile: %w", err)
+		}
+		sum.Entries++
 	}
 	if err := tw.Close(); err != nil {
 		return sum, fmt.Errorf("loadfile: %w", err)

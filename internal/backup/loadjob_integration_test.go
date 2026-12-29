@@ -28,10 +28,10 @@ func TestIntegrationLoadJob(t *testing.T) {
 		broken      string   // a dump that fails part way
 	}{
 		{engine: databases.Postgres,
-			seed:  []string{"psql", "-v", "ON_ERROR_STOP=1", "-U", "app", "-d", "app", "-c", "CREATE TABLE t(n int); INSERT INTO t SELECT generate_series(1, 500)"},
-			count: []string{"psql", "-At", "-U", "app", "-d", "app", "-c", "SELECT count(*) FROM t"},
-			dump:  []string{"pg_dump", "-U", "app", "-d", "app"},
-			wipe:  []string{"psql", "-v", "ON_ERROR_STOP=1", "-U", "app", "-d", "app", "-c", "DELETE FROM t WHERE n > 7"},
+			seed:   []string{"psql", "-v", "ON_ERROR_STOP=1", "-U", "app", "-d", "app", "-c", "CREATE TABLE t(n int); INSERT INTO t SELECT generate_series(1, 500)"},
+			count:  []string{"psql", "-At", "-U", "app", "-d", "app", "-c", "SELECT count(*) FROM t"},
+			dump:   []string{"pg_dump", "-U", "app", "-d", "app"},
+			wipe:   []string{"psql", "-v", "ON_ERROR_STOP=1", "-U", "app", "-d", "app", "-c", "DELETE FROM t WHERE n > 7"},
 			broken: "--\n-- PostgreSQL database dump\n--\n\nCREATE TABLE public.u (n int);\nSELECT nothing_like_this();\n\n--\n-- PostgreSQL database dump complete\n--\n"},
 		{engine: databases.Postgres + " custom",
 			seed:  []string{"psql", "-v", "ON_ERROR_STOP=1", "-U", "app", "-d", "app", "-c", "CREATE TABLE t(n int); INSERT INTO t SELECT generate_series(1, 500)"},

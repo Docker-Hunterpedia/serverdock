@@ -23,6 +23,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/cron"
 	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+	"github.com/Docker-Hunterpedia/serverdock/internal/loads"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 )
@@ -63,8 +64,10 @@ type Place struct {
 
 // Deps is what the package needs.
 type Deps struct {
-	DB  *store.Store
-	Box *secretbox.Box
+	DB *store.Store
+	// Loads are the files of "Load data" (plan 0057); nil: there is none.
+	Loads *loads.Store
+	Box   *secretbox.Box
 	// OpenWrapped opens a copy's wrapped data key; nil: Box.Open.
 	OpenWrapped func(aad string, wrapped []byte) ([]byte, error)
 	Ops         Ops
@@ -403,6 +406,18 @@ func Register(r *actions.Registry, d *Deps) {
 			return d.queueRestore(ctx, c, in)
 		},
 	})
+	actions.Register(r, actions.Def[LoadIn, QueuedOut]{
+		Name: "volumes.load", Summary: "Fill a new volume from an uploaded archive of files, beside the one in use. The app keeps running; volumes.switch puts the new volume in use.",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, SessionOnly: true, Target: func(in LoadIn) string { return in.Service },
+		Execute: func(ctx context.Context, c actions.Call, in LoadIn) (QueuedOut, error) {
+			return d.queueLoad(ctx, c, in)
+		},
+	})
+	actions.Register(r, actions.Def[jobIn, runOut]{
+		Name: "jobs.run_volume_load", Summary: "Run a queued load into a volume (only the job runner can invoke this, as the actor that queued it).",
+		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, JobOnly: true, Target: func(in jobIn) string { return fmt.Sprintf("job:%d", in.Job) },
+		Execute: func(ctx context.Context, _ actions.Call, in jobIn) (runOut, error) { return d.runLoad(ctx, in.Job) },
+	})
 	actions.Register(r, actions.Def[SwitchIn, SwitchOut]{
 		Name: "volumes.switch", Summary: "Put another volume of the app in use: a restored, kept or found one. The app is stopped and started again; the volume used until now is kept, and what was written to it since stays there. Needs a signed-in session and the exact <project>/<service> as Confirm; API tokens are always denied.",
 		Risk: actions.RiskDestructive, Scope: actions.ScopeAdmin, Target: func(in SwitchIn) string { return in.Service },
@@ -462,10 +477,13 @@ func (d *Deps) Run(ctx context.Context, j jobs.Job) error {
 		defer d.requeue(context.WithoutCancel(ctx), p.Service, p.Volume)
 		_, err := d.inv.Invoke(ctx, "volumes.run_scheduled", raw, actions.Options{RequestID: reqID})
 		return err
-	case jobs.KindVolumeBackup, jobs.KindVolumeRestore:
+	case jobs.KindVolumeBackup, jobs.KindVolumeRestore, jobs.KindVolumeLoad:
 		name := "jobs.run_volume_backup"
-		if j.Kind == jobs.KindVolumeRestore {
+		switch j.Kind {
+		case jobs.KindVolumeRestore:
 			name = "jobs.run_volume_restore"
+		case jobs.KindVolumeLoad:
+			name = "jobs.run_volume_load"
 		}
 		rebuilt, err := j.RebuildActor(d.inv)
 		if err != nil {
