@@ -38,6 +38,7 @@ const (
 	Slow      = "0.2.1" // + that migration + one that waits 150 s (past TimeoutStartSec=120s, under the 10 minute cap)
 	Cap       = "0.2.2" // + that migration + one that never ends (the cap is reached: exit 78)
 	Bad       = "0.2.3" // + that migration + one that fails at once (a refusal: exit 78)
+	Sick      = "0.2.4" // + the migration; it never passes its health check, so its trial fails
 	HighFloor = "0.2.5" // the same as New, with its security floor at its own version (0.2.5): going back to New is below it
 )
 
@@ -48,7 +49,12 @@ type Release struct {
 	Migrations []Migration `json:"-"`
 	// Schema is the number of the last migration this release carries.
 	Schema int `json:"schema"`
+	// Edits change source lines of this release only (through -overlay).
+	Edits []Edit `json:"-"`
 }
+
+// Edit replaces one line, found exactly once, of a source file.
+type Edit struct{ File, Old, New string }
 
 // Migration is one extra migration file of a release.
 type Migration struct{ Suffix, SQL string }
@@ -85,6 +91,8 @@ func Releases(base int) []Release {
 		{Version: Slow, Floor: "0.1.0", Migrations: []Migration{marker, slow}, Schema: base + 2},
 		{Version: Cap, Floor: "0.1.0", Migrations: []Migration{marker, endless}, Schema: base + 2},
 		{Version: Bad, Floor: "0.1.0", Migrations: []Migration{marker, bad}, Schema: base + 2},
+		{Version: Sick, Floor: "0.1.0", Migrations: []Migration{marker}, Schema: base + 1, Edits: []Edit{{File: "cmd/serverdock/readiness.go",
+			Old: `hooks.event("db-ping")`, New: `return errors.New("e2e: this build never passes its health check")`}}},
 		{Version: HighFloor, Floor: "0.2.5", Migrations: []Migration{marker}, Schema: base + 1},
 	}
 }
@@ -308,6 +316,21 @@ func buildBinary(repo, dst string, r Release, base int) error {
 	}
 	args := []string{"build", "-trimpath", "-tags", "releasetestkeys,nobadger,nomysql,nopgx",
 		"-ldflags", fmt.Sprintf("-s -w -X main.version=%s -X main.floor=%s -X main.testNoSelfUpdate=1", r.Version, r.Floor), "-o", dst}
+	for i, e := range r.Edits {
+		path := filepath.Join(repo, filepath.FromSlash(e.File))
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if strings.Count(string(b), e.Old) != 1 {
+			return fmt.Errorf("relset: %s must hold %q once", e.File, e.Old)
+		}
+		src := filepath.Join(tmp, fmt.Sprintf("edit%d.go", i))
+		if err := os.WriteFile(src, []byte(strings.Replace(string(b), e.Old, e.New, 1)), 0o644); err != nil {
+			return err
+		}
+		replace[path] = src
+	}
 	if len(replace) > 0 {
 		ov, _ := json.Marshal(map[string]map[string]string{"Replace": replace})
 		ovPath := filepath.Join(tmp, "overlay.json")
