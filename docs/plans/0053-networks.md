@@ -254,3 +254,12 @@ Review together: S1 to S4 (reviewer, systems, security); S5 to S7 (reviewer, sec
 ## Questions for the maintainer
 
 None open. Shared names as `db.<project>.internal` were approved on 2026-12-29.
+
+## Built (2026-12-29): what differs from the plan
+
+- The Internet switch and the warnings are on the project's Networks page; the service page has no line of its own yet, and the Networks dialog has no "No internet" box.
+- Canvas "Show networks" frames and the card menu's "Networks" belong to the project page of plan 0051 and are not built here. The content is `web/src/lib/networks/ProjectNetworks.svelte`; it lives at `/projects/[project]/networks` until it is joined as a tab.
+- Moving an app: the agent version is checked when the move is planned; the Docker version for "no internet" is checked there only as far as the hub knows it, and the deploy on the new server refuses otherwise. A move into an existing project does not say which networks of the same name it joins.
+- The restore page does not say that a later separation is undone; the guide does.
+- A host whose Docker firewall rules are off is not detected.
+- A custom `--project-pool` smaller than about a /18 has no room for own networks, because the last 64 free /25 stay for new projects.
