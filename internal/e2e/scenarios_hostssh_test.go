@@ -356,7 +356,9 @@ func TestE2EHostSSH(t *testing.T) {
 			h.t.Helper()
 			_, reason := r.set(password, root)
 			r.want(what, reason, want)
-			if h.exists(sshOurFile) || r.pending() {
+			// After a go back the file is there with no setting in it.
+			if h.rootSh("grep -cE '^(PasswordAuthentication|PermitRootLogin)' "+sshOurFile+" 2>/dev/null; ls "+sshOldFile+" 2>/dev/null").Out != "0\n" &&
+				h.exists(sshOurFile) || r.pending() {
 				h.t.Errorf("%s: something was changed", what)
 			}
 			r.open(what)
