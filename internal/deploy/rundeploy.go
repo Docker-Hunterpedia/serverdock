@@ -2337,11 +2337,10 @@ func (rn *run) recordFinal(ctx context.Context, f *failure) {
 		}
 		// Plan 0052 D3: a failed deploy of a stopped service says that it is still stopped.
 		if status == StatusFailed && !strings.Contains(msg, deployFailedStopped) {
+			// A lookup that fails only leaves the sentence out: the end of the deploy is
+			// recorded whatever else can be read.
 			var stopped bool
-			if err := tx.QueryRowContext(ctx, `SELECT stopped_at IS NOT NULL FROM services WHERE id = ?`, rn.svc.id).Scan(&stopped); err != nil {
-				return err
-			}
-			if stopped {
+			if err := tx.QueryRowContext(ctx, `SELECT stopped_at IS NOT NULL FROM services WHERE id = ?`, rn.svc.id).Scan(&stopped); err == nil && stopped {
 				msg += "; " + deployFailedStopped
 			}
 		}
