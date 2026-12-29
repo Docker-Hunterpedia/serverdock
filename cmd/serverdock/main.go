@@ -9,6 +9,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent/proxy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/appcli"
 	"github.com/Docker-Hunterpedia/serverdock/internal/release"
+	"github.com/Docker-Hunterpedia/serverdock/internal/vuln"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -78,6 +79,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return hostJobsMain(args[1:], stdout, stderr)
 	case "host-job", "host-read":
 		return hostHelperMain(args[0], args[1:], stderr)
+	case vuln.ChildArg:
+		return vuln.ChildMain(os.Stdin, stdout)
 	case hostKeysChildArg:
 		return hostKeysChildMain(os.Stdin, stdout)
 	case "host-shell", "host-shell-session":
