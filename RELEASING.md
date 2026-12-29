@@ -80,7 +80,7 @@ make release VERSION=X.Y.Z CHECK=1   # only look: the gates and what would be re
 make release VERSION=X.Y.Z           # the release, in your normal terminal
 ```
 
-It does steps 1 to 6 below. It checks that your local `main` is `origin/main`, that `CHANGELOG.md` and `build/FLOOR` fit, and that the commit has a full green `ci` run and a green `templates` run (it offers to start a missing one). It shows what is released, signs the tag and pushes it, rebuilds in a clean clone of your repository (`~/.cache/serverdock-release/vX.Y.Z`, so your working copy and its `dist/` do not matter), runs `make release-verify`, signs and uploads both manifests, runs the preflight (when every failed job only met a port 80 or 443 held by GitHub's own machine, it asks and re-runs those jobs, at most 3 times), checks that the draft still holds the verified bytes, publishes and waits for `release-check.yml`.
+It does steps 1 to 6 below. It checks that your local `main` is `origin/main`, that `CHANGELOG.md` and `build/FLOOR` fit, and that the commit has a full green `ci` run and a green `templates` run (it offers to start a missing one). It shows what is released, signs the tag and pushes it, rebuilds in a clean clone of your repository (`~/.cache/serverdock-release/vX.Y.Z`, so an old `dist/` does not matter), runs `make release-verify`, signs and uploads both manifests, runs the preflight checks that the draft still holds the verified bytes, publishes and waits for `release-check.yml`. When every failed job of the preflight or of `release-check.yml` only met a port 80 or 443 held by GitHub's own machine, it asks and re-runs those jobs, at most 3 times.
 
 Yours, and nothing does them for you:
 
@@ -89,6 +89,8 @@ Yours, and nothing does them for you:
 - the approval on GitHub, in the browser, after checking tag and commit;
 - Touch ID for the two signatures;
 - the final `publish X.Y.Z`. It cannot be undone.
+
+The command itself runs from your working copy, so it stops unless `HEAD` is your local `main` (or the tag's commit), no tracked file is changed, and nothing untracked lies under `build/`, `internal/`, `cmd/`, `vendor/` or at the top where `make` or `go` would read it; other untracked files are fine. The previous release, up to which you read the changes, is the newest lower version whose tag is the same as on `origin` and signed by a key listed in `tag-signers` both at that tag and now (so after removing a key from the list, the tags it signed no longer count). The draft's text must stay the `CHANGELOG.md` section until it is published.
 
 It needs `bin/sesign` and `~/.serverdock-release/current.sekey`, `gh` signed in, Docker running, `jq`, `go`, `openssl` and `gpg`. When it stops, it says why and what to do; **run the same command again to continue**. It looks at git, GitHub and the files each time, so it does not tag, sign or upload twice. "Before every release" still applies, `bench.txt` is still yours to upload before the final word, and step 7 comes after.
 

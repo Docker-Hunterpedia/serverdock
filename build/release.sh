@@ -25,10 +25,13 @@ VERIFIED_ASSETS="serverdock-linux-amd64 serverdock-linux-arm64 serverdock-agent-
 # The other assets a draft may hold. Anything else stops the release.
 OTHER_ASSETS="SHA256SUMS source-commit.txt NOTICE sbom.cdx.json bench.txt"
 
-say() { printf '%s\n' "$*"; }
-step() { printf '\n== %s\n' "$*"; }
+# Everything from git or GitHub goes through this before it reaches the terminal (commit subjects, names,
+# logs): an escape or a carriage return could rewrite what the person reads.
+clean() { LC_ALL=C tr -c '\11\12\40-\176' '?'; }
+say() { printf '%s\n' "$*" | clean; }
+step() { printf '\n== %s\n' "$*" | clean; }
 die() {
-	printf '%s\n' "release: STOPPED: $*" >&2
+	printf '%s\n' "release: STOPPED: $*" | clean >&2
 	exit 1
 }
 pause() { sleep "$POLL_SECONDS"; }
@@ -67,6 +70,9 @@ preconditions() {
 		*) die "the origin of this repository is not $SLUG." ;;
 		esac
 	done
+	if g ls-files --error-unmatch -- bin/sesign >/dev/null 2>&1; then
+		die "bin/sesign is a tracked file, so a commit can replace the program that signs. Do not go on; find out who added it."
+	fi
 	[ -x "$REPO_DIR/bin/sesign" ] || die "bin/sesign is missing. Build it as RELEASING.md says (\"current: your Mac's Secure Enclave\")."
 	[ -f "$HOME/.serverdock-release/current.sekey" ] || die "$HOME/.serverdock-release/current.sekey is missing. See RELEASING.md (\"current: your Mac's Secure Enclave\")."
 }
@@ -89,9 +95,10 @@ cleanup() {
 remote_tags() {
 	local i
 	for i in 1 2 3; do
-		if g ls-remote --tags origin >"$TMP/remote-tags"; then return 0; fi
+		if g ls-remote --tags origin >"$TMP/remote-tags" 2>"$TMP/git.err"; then return 0; fi
 		pause
 	done
+	clean <"$TMP/git.err" >&2
 	die "cannot read the tags of origin (tried $i times). Check the network and run this again."
 }
 
@@ -106,7 +113,7 @@ how_to_update_main() {
 find_commit() {
 	step "Finding the commit to release"
 	local main peeled
-	g fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main || die "git fetch origin main failed."
+	g fetch --quiet --no-tags origin +refs/heads/main:refs/remotes/origin/main 2>&1 | clean >&2 || die "git fetch origin main failed."
 	remote_tags
 	REMOTE_TAG=$(remote_ref "refs/tags/$TAG")
 	peeled=$(remote_ref "refs/tags/$TAG^{}")
@@ -118,9 +125,9 @@ find_commit() {
 		fi
 		if [ -z "$LOCAL_TAG" ]; then
 			if [ "$CHECK_ONLY" = 1 ]; then
-				g fetch --quiet --no-tags origin "refs/tags/$TAG" || die "git fetch of $TAG failed."
+				g fetch --quiet --no-tags origin "refs/tags/$TAG" 2>&1 | clean >&2 || die "git fetch of $TAG failed."
 			else
-				g fetch --quiet --no-tags origin "refs/tags/$TAG:refs/tags/$TAG" || die "git fetch of $TAG failed."
+				g fetch --quiet --no-tags origin "refs/tags/$TAG:refs/tags/$TAG" 2>&1 | clean >&2 || die "git fetch of $TAG failed."
 				LOCAL_TAG=$REMOTE_TAG
 			fi
 		fi
@@ -149,13 +156,28 @@ find_commit() {
 	say "$TAG is commit $COMMIT"
 }
 
+# This script, the Makefile and reltool run from the working copy, so it must be the reviewed code: HEAD
+# at local main (or at the tag's commit), no tracked file changed, and nothing untracked where make or go
+# would read it. Other untracked files (editor or tool settings) do not matter.
+check_working_copy() {
+	local head changed stray
+	head=$(g rev-parse --verify HEAD) || die "cannot read HEAD."
+	[ "$head" = "$MAIN_COMMIT" ] || [ "$head" = "$COMMIT" ] || die "this working copy is not at your main (or at the commit of $TAG). Run: git -C '$REPO_DIR' switch main"
+	changed=$(g status --porcelain --untracked-files=no) || die "git status failed."
+	[ -z "$changed" ] || die "tracked files are changed; commit or restore them first:
+$changed"
+	stray=$(g ls-files --others --exclude-standard -- build internal cmd vendor ':(glob)*.go' go.mod go.sum go.work go.work.sum GNUmakefile makefile Makefile) || die "git ls-files failed."
+	[ -z "$stray" ] || die "there are untracked files that make or go could use; remove or commit them first:
+$stray"
+}
+
 # ---- GitHub reads ----
 
 # release_state sets RELEASE_STATE (none, draft or published) and RELEASE_JSON.
 release_state() {
 	local i
 	for i in 1 2 3; do
-		if RELEASE_JSON=$(gh release view "$TAG" -R "$SLUG" --json isDraft,isPrerelease,assets 2>"$TMP/gh.err"); then
+		if RELEASE_JSON=$(gh release view "$TAG" -R "$SLUG" --json isDraft,isPrerelease,assets,body 2>"$TMP/gh.err"); then
 			case $(printf '%s' "$RELEASE_JSON" | jq -r .isDraft) in
 			true) RELEASE_STATE=draft ;;
 			false) RELEASE_STATE=published ;;
@@ -169,7 +191,7 @@ release_state() {
 		fi
 		pause
 	done
-	cat "$TMP/gh.err" >&2
+	clean <"$TMP/gh.err" >&2
 	die "cannot read the release $TAG (tried $i times). Run this again."
 }
 
@@ -218,12 +240,25 @@ gate_state() {
 		# Only these events can start a full run of the commit itself.
 		list=$(printf '%s' "$list" | jq -c '[.[] | select(.event == "workflow_dispatch" or .event == "schedule" or (.event == "push" and (.headBranch | startswith("release/"))))]')
 	fi
+	if [ "$wf" = templates.yml ]; then
+		# The newest completed run decides: a registry can rebuild an image and turn a green commit red.
+		# A newer run that is still going is waited for.
+		ids=$(printf '%s' "$list" | jq -r '
+			([.[] | .status == "completed"] | index(true)) as $i
+			| if $i != null and .[$i].conclusion == "success" then "ok \(.[$i].url)"
+			  elif length > 0 and $i != 0 then "running \(.[0].url)"
+			  elif $i == 0 and (.[0].conclusion | . == "failure" or . == "timed_out" or . == "startup_failure") then "red \(.[0].url)"
+			  else "missing" end')
+		read -r GATE GATE_URL <<EOF
+$ids
+EOF
+		return 0
+	fi
+	# For ci any full green run of the commit is enough.
 	ids=$(printf '%s' "$list" | jq -r '.[] | select(.status == "completed" and .conclusion == "success") | .databaseId')
 	for id in $ids; do
-		if [ "$wf" = ci.yml ]; then
-			run_jobs "$id" "$TMP/jobs.json"
-			full_ci_jobs "$TMP/jobs.json" || continue
-		fi
+		run_jobs "$id" "$TMP/jobs.json"
+		full_ci_jobs "$TMP/jobs.json" || continue
 		GATE=ok
 		return 0
 	done
@@ -266,9 +301,9 @@ wait_gate() {
 check_changelog_and_version() {
 	g show "$COMMIT:CHANGELOG.md" >"$TMP/CHANGELOG.md" || die "the commit has no CHANGELOG.md."
 	g show "$COMMIT:build/FLOOR" >"$TMP/FLOOR" || die "the commit has no build/FLOOR."
-	(cd "$REPO_DIR" && go run ./internal/release/reltool check-version --tag "$TAG" --floor-file "$TMP/FLOOR") ||
+	(cd "$REPO_DIR" && go run ./internal/release/reltool check-version --tag "$TAG" --floor-file "$TMP/FLOOR" 2>&1 | clean) ||
 		die "the version $VERSION does not fit (see above)."
-	(cd "$REPO_DIR" && go run ./internal/release/reltool notes --version "$VERSION" --changelog "$TMP/CHANGELOG.md" --out "$TMP/notes.md") ||
+	(cd "$REPO_DIR" && go run ./internal/release/reltool notes --version "$VERSION" --changelog "$TMP/CHANGELOG.md" --out "$TMP/notes.md" 2>&1 | clean) ||
 		die "CHANGELOG.md of the commit has no section for $TAG (RELEASING.md, \"Before every release\")."
 }
 
@@ -290,11 +325,11 @@ gates() {
 		die "no green run yet (missing:${missing:- none}; running:${running:- none}). CHECK=1 starts nothing."
 	fi
 	if [ -n "$missing" ]; then
-		head=$(g ls-remote origin refs/heads/main | awk '{ print $1 }')
+		head=$(g ls-remote origin refs/heads/main 2>/dev/null | awk '{ print $1 }')
 		[ "$head" = "$COMMIT" ] || die "there is no green run of$missing for this commit, and it is not the head of main any more, so this command cannot start one. See RELEASING.md (\"Before every release\", items 3 and 8)."
 		ask_exact "There is no full green run of$missing for this commit. Start it now on main? It takes a while." "start"
 		for wf in $missing; do
-			gh workflow run "$wf" -R "$SLUG" --ref main >/dev/null || die "could not start $wf."
+			gh workflow run "$wf" -R "$SLUG" --ref main 2>&1 >/dev/null | clean >&2 || die "could not start $wf."
 			say "started $wf"
 		done
 	fi
@@ -303,33 +338,99 @@ gates() {
 	done
 }
 
+# ---- tags and their signatures ----
+
+# tag_signer NAME COMMIT LISTED_AT...: prints the fingerprint of the key that signed the tag NAME, only when
+# it is an annotated tag that names itself NAME and COMMIT, with one good OpenPGP signature by a key listed
+# in docs/release-keys/tag-signers at every LISTED_AT commit.
+tag_signer() {
+	local name=$1 commit=$2 obj raw keys at signers
+	shift 2
+	obj=$(g rev-parse --verify --quiet "refs/tags/$name") || return 1
+	[ "$(g cat-file -t "$obj")" = tag ] || return 1
+	g cat-file tag "$obj" | awk -v c="$commit" -v t="$name" '
+		/^$/ { body = 1 }
+		!body && $1 == "object" && $2 == c { o = 1 }
+		!body && $1 == "tag" && $2 == t { n = 1 }
+		END { exit !(o && n) }' || return 1
+	raw=$(g verify-tag --raw "$obj" 2>&1) || return 1
+	# The primary key's fingerprint and the signing key's.
+	keys=$(printf '%s\n' "$raw" | awk '
+		$1 != "[GNUPG:]" { next }
+		$2 ~ /^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|NO_PUBKEY)$/ { bad = 1 }
+		$2 == "VALIDSIG" { valid++; signing = toupper($3); primary = NF >= 12 ? toupper($12) : signing }
+		END { if (bad || valid != 1) exit 1; print primary; print signing }') || return 1
+	for at in "$@"; do
+		signers=$(g show "$at:docs/release-keys/tag-signers" 2>/dev/null) || return 1
+		signers=$(printf '%s\n' "$signers" | sed 's/#.*//' | tr -d ' \t\r' | tr 'a-f' 'A-F' | grep -E '^[0-9A-F]{40,}$') || return 1
+		grep -q -x -F -e "$keys" <<<"$signers" || return 1
+	done
+	printf '%s\n' "$keys" | sed -n 1p
+}
+
+# semver_below A B: A is a lower version than B (SemVer: a release candidate is below its final). Anything
+# that is not X.Y.Z or X.Y.Z-pre is below nothing. jq compares arrays element by element and numbers below
+# strings, which is SemVer's order for pre-release parts.
+semver_below() {
+	jq -en --arg a "$1" --arg b "$2" '
+		def key: capture("^(?<c>[0-9]+\\.[0-9]+\\.[0-9]+)(-(?<p>[0-9A-Za-z.-]+))?$")
+			| [(.c | split(".") | map(tonumber)), (if .p == null then [1] else [0, (.p | split(".") | map(if test("^[0-9]+$") then tonumber else . end))] end)];
+		($a | key) < ($b | key)' >/dev/null 2>&1
+}
+
 # ---- step 4: what is released ----
 
-# previous_tag: the newest release tag of origin that the commit contains, other than this one. A tag that
-# exists only here does not count: it would shorten what the person reads.
-previous_tag() {
-	local t list
-	list=$(g -c versionsort.suffix=- tag --list 'v*' --merged "$COMMIT" --sort=-v:refname)
-	for t in $list; do
-		[ "$t" != "$TAG" ] || continue
-		[ -n "$(remote_ref "refs/tags/$t")" ] || continue
-		printf '%s\n' "$t"
-		return 0
-	done
+# find_previous_tag sets PREV and PREV_SIGNER: the newest earlier release the commit contains. A tag only
+# counts when it is the very tag origin has, signed by a listed key and of a lower version; anything else
+# could shorten what the person reads.
+find_previous_tag() {
+	local obj ref name peeled commit local_obj fpr why seen=0
+	PREV=""
+	PREV_SIGNER=""
+	while read -r obj ref <&3; do
+		case $ref in
+		*'^{}') continue ;;
+		refs/tags/v*) name=${ref#refs/tags/} ;;
+		*) continue ;;
+		esac
+		[ "$name" != "$TAG" ] || continue
+		peeled=$(remote_ref "$ref^{}")
+		commit=${peeled:-$obj}
+		g merge-base --is-ancestor "$commit" "$COMMIT" 2>/dev/null || continue
+		seen=1
+		local_obj=$(g rev-parse --verify --quiet "$ref" || true)
+		why="" fpr=""
+		if [ "$local_obj" != "$obj" ]; then
+			why="yours is missing or differs from origin's (git fetch origin --tags shows which)"
+		elif ! semver_below "${name#v}" "$VERSION"; then
+			why="not a lower version than $VERSION"
+		elif ! fpr=$(tag_signer "$name" "$commit" "$commit" "$COMMIT"); then
+			why="not a tag signed by a key listed in docs/release-keys/tag-signers, then and now"
+		fi
+		if [ -n "$why" ]; then
+			say "Ignored the tag $name: $why"
+			continue
+		fi
+		if [ -z "$PREV" ] || semver_below "${PREV#v}" "${name#v}"; then
+			PREV=$name
+			PREV_SIGNER=$fpr
+		fi
+	done 3<"$TMP/remote-tags"
+	[ -n "$PREV" ] || [ "$seen" = 0 ] || die "this commit holds release tags, but none of them can be trusted as the previous release (see above). Find out why; the steps of RELEASING.md are the way if it is expected."
 }
 
 show_changes() {
 	step "What is released"
-	PREV=$(previous_tag)
+	find_previous_tag
 	if [ -z "$PREV" ]; then
 		say "There is no earlier release tag: read the whole tree you ship."
 		say "  git -C '$REPO_DIR' log --oneline $COMMIT"
 		return 0
 	fi
-	say "Previous tag: $PREV"
+	say "Previous tag: $PREV (signed by $PREV_SIGNER)"
 	say "Commits since then:"
-	g --no-pager log --oneline "$PREV..$COMMIT"
-	g --no-pager diff --stat "$PREV..$COMMIT"
+	g --no-pager log --no-color --oneline "$PREV..$COMMIT" | clean
+	g --no-pager diff --no-color --stat "$PREV..$COMMIT" | clean
 	say ""
 	say "Read the whole diff:"
 	say "  git -C '$REPO_DIR' diff $PREV..$COMMIT"
@@ -344,33 +445,43 @@ rc_wanted() {
 
 # ---- step 5: the signed tag ----
 
-# tag_is_signed: a good OpenPGP signature on TAG by a key listed at COMMIT, and the tag names this commit.
-tag_is_signed() {
-	local raw signers
-	raw=$(g verify-tag --raw "$TAG" 2>&1) || return 1
-	signers=$(g show "$COMMIT:docs/release-keys/tag-signers") || return 1
-	signers=$(printf '%s\n' "$signers" | sed 's/#.*//' | tr -d ' \t\r' | tr 'a-f' 'A-F' | grep -E '^[0-9A-F]{40,}$') || return 1
-	g cat-file tag "$TAG" | awk -v c="$COMMIT" -v t="$TAG" 'NR <= 4 && $1 == "object" && $2 == c { o = 1 } NR <= 4 && $1 == "tag" && $2 == t { n = 1 } END { exit !(o && n) }' || return 1
-	printf '%s\n' "$raw" | SIGNERS="$signers" awk '
-		BEGIN { n = split(ENVIRON["SIGNERS"], a, "\n"); for (i = 1; i <= n; i++) pinned[a[i]] = 1 }
-		$1 != "[GNUPG:]" { next }
-		$2 ~ /^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|NO_PUBKEY)$/ { bad = 1 }
-		$2 == "VALIDSIG" { valid++; signing = toupper($3); primary = NF >= 12 ? toupper($12) : signing }
-		END { exit !(!bad && valid == 1 && ((signing in pinned) || (primary in pinned))) }'
+confirm_read() {
+	if rc_wanted; then
+		ask_exact "The agent upgrade code changed since $PREV. RELEASING.md wants a release candidate first: its upgrade legs cannot test a new upgrader." "release $VERSION without rc"
+	fi
+	ask_exact "Read the changes above. Typing the version says that you have read them and want to release them." "$VERSION"
+}
+
+# signed_on_draft: both signatures are on the draft and verify against the finished build here, so the
+# questions about the changes were answered in an earlier run.
+signed_on_draft() {
+	local m
+	release_state
+	[ "$RELEASE_STATE" = draft ] || return 1
+	clone_is_at_tag && build_matches || return 1
+	for m in $MANIFESTS; do
+		[ -n "$(asset_field "$m.sig" name)" ] || return 1
+		rm -rf "$TMP/dl"
+		mkdir "$TMP/dl"
+		gh release download "$TAG" -R "$SLUG" --pattern "$m.sig" --dir "$TMP/dl" >/dev/null 2>&1 || return 1
+		signature_is_good "$CLONE/dist/$m" "$TMP/dl/$m.sig" || return 1
+	done
 }
 
 tag_and_push() {
 	step "The signed tag"
+	local made=0 signer
 	if [ -n "$REMOTE_TAG" ]; then
-		tag_is_signed || die "$TAG on origin is not signed by a key listed in docs/release-keys/tag-signers. Do not go on; find out who made it."
-		say "$TAG is already on origin, signed by a listed key"
+		signer=$(tag_signer "$TAG" "$COMMIT" "$COMMIT") || die "$TAG on origin is not signed by a key listed in docs/release-keys/tag-signers. Do not go on; find out who made it."
+		if signed_on_draft; then
+			say "$TAG is on origin, signed by $signer, and both signatures are on the draft"
+			return 0
+		fi
+		say "$TAG is already on origin: commit $COMMIT, signed by $signer"
+		confirm_read
 		return 0
 	fi
-	if rc_wanted; then
-		ask_exact "The agent upgrade code changed since $PREV. RELEASING.md wants a release candidate first: its upgrade legs cannot test a new upgrader." "release $VERSION without rc"
-	fi
-	ask_exact "Read the changes above. Typing the version says that you have read them and want to tag them." "$VERSION"
-	local made=0
+	confirm_read
 	if [ -z "$LOCAL_TAG" ]; then
 		say "Signing the tag $TAG (your key asks for its passphrase)"
 		if [ -z "${GPG_TTY:-}" ]; then
@@ -380,7 +491,7 @@ tag_and_push() {
 		g tag -s "$TAG" -m "ServerDock $VERSION" "$COMMIT" || die "git tag -s failed. Nothing was pushed."
 		made=1
 	fi
-	if ! tag_is_signed; then
+	if ! signer=$(tag_signer "$TAG" "$COMMIT" "$COMMIT"); then
 		if [ "$made" = 1 ]; then
 			g tag -d "$TAG" >/dev/null || die "the signature of $TAG is not accepted and the tag could not be removed. Remove it: git tag -d $TAG"
 			die "the signature of the new tag is not good or its key is not in docs/release-keys/tag-signers at this commit. The tag was removed; nothing was pushed."
@@ -388,8 +499,8 @@ tag_and_push() {
 		die "your tag $TAG is not signed by a key listed in docs/release-keys/tag-signers. Nothing was pushed. Remove it: git tag -d $TAG"
 	fi
 	LOCAL_TAG=$(g rev-parse --verify "refs/tags/$TAG")
-	say "The signature is good and its key is listed. Pushing the tag $TAG (a pushed tag cannot be changed)"
-	g push origin "refs/tags/$TAG" || die "the push failed. The tag stays here; run the same command again."
+	say "Signed by $signer, a listed key. Pushing the tag $TAG (a pushed tag cannot be changed)"
+	g push origin "refs/tags/$TAG" 2>&1 | clean || die "the push failed. The tag stays here; run the same command again."
 	remote_tags
 	REMOTE_TAG=$(remote_ref "refs/tags/$TAG")
 	[ "$REMOTE_TAG" = "$LOCAL_TAG" ] || die "origin does not show the tag as pushed. Run the same command again."
@@ -406,6 +517,8 @@ prepare_clone() {
 settle_clone() {
 	local t
 	git -C "$CLONE" checkout --quiet --detach "refs/tags/$TAG" || die "cannot check out $TAG in $CLONE."
+	# A clone made earlier does not have what main gained since: fetch it, from the person's repository only.
+	git -C "$CLONE" fetch --quiet --no-tags "$REPO_DIR" refs/heads/main 2>&1 | clean >&2 || die "cannot fetch main from $REPO_DIR."
 	git -C "$CLONE" branch --quiet -f main "$MAIN_COMMIT" || die "cannot set main in $CLONE."
 	# Go stamps the version into the binaries from the tags on the commit (not from the origin URL). A tag
 	# that only this machine has would change the bytes compared with CI's.
@@ -486,7 +599,7 @@ rebuild() {
 	wait "$TICKER" 2>/dev/null || true
 	TICKER=""
 	if [ "$rc" != 0 ]; then
-		tail -n 30 "$log" >&2
+		tail -n 30 "$log" | clean >&2
 		die "the build failed. The whole log: $log. Fix it and run the same command again."
 	fi
 	build_matches || die "the build ended but its files do not match its manifests. See $log."
@@ -543,7 +656,7 @@ Do not sign anything. If it was a flake, choose \"Re-run failed jobs\" there and
 
 verify_draft() {
 	step "Comparing the draft with your build (make release-verify)"
-	make -C "$CLONE" release-verify "VERSION=$VERSION" ||
+	make -C "$CLONE" release-verify "VERSION=$VERSION" 2>&1 | clean ||
 		die "release-verify did not say OK. Do not sign and do not publish. Find out why first (RELEASING.md, \"The required rebuild\")."
 }
 
@@ -562,7 +675,7 @@ sign_and_upload() {
 		if [ -n "$(asset_field "$m.sig" name)" ]; then
 			rm -rf "$TMP/dl"
 			mkdir "$TMP/dl"
-			gh release download "$TAG" -R "$SLUG" --pattern "$m.sig" --dir "$TMP/dl" || die "cannot download $m.sig from the draft. Run this again."
+			gh release download "$TAG" -R "$SLUG" --pattern "$m.sig" --dir "$TMP/dl" 2>&1 >/dev/null | clean >&2 || die "cannot download $m.sig from the draft. Run this again."
 			signature_is_good "$dist/$m" "$TMP/dl/$m.sig" ||
 				die "the draft already holds a $m.sig that does not verify against your manifest. Do not publish; find out who uploaded it."
 			if [ -f "$dist/$m.sig" ] && ! signature_is_good "$dist/$m" "$dist/$m.sig"; then
@@ -585,7 +698,7 @@ sign_and_upload() {
 		upload="$upload $m"
 	done
 	for m in $upload; do
-		gh release upload "$TAG" -R "$SLUG" "$dist/$m.sig" || die "uploading $m.sig failed. Run the same command again."
+		gh release upload "$TAG" -R "$SLUG" "$dist/$m.sig" 2>&1 >/dev/null | clean >&2 || die "uploading $m.sig failed. Run the same command again."
 		say "uploaded $m.sig"
 	done
 }
@@ -636,12 +749,13 @@ busy_port_log() {
 # only_busy_ports: every job of the red run RUN_ID that did not succeed failed that way.
 only_busy_ports() {
 	local ids id
-	run_jobs "$RUN_ID" "$TMP/preflight.json"
-	jq -e 'all(.jobs[]; .conclusion == "success" or .conclusion == "failure")' "$TMP/preflight.json" >/dev/null || return 1
-	ids=$(jq -r '.jobs[] | select(.conclusion == "failure") | .databaseId' "$TMP/preflight.json")
+	run_jobs "$RUN_ID" "$TMP/run.json"
+	jq -e 'all(.jobs[]; .conclusion == "success" or .conclusion == "failure")' "$TMP/run.json" >/dev/null || return 1
+	ids=$(jq -r '.jobs[] | select(.conclusion == "failure") | .databaseId' "$TMP/run.json")
 	[ -n "$ids" ] || return 1
 	for id in $ids; do
-		job_log "$id" "$TMP/job.log"
+		# A log that cannot be read says so, and the run stays red.
+		(job_log "$id" "$TMP/job.log") || return 1
 		busy_port_log "$TMP/job.log" || return 1
 	done
 }
@@ -659,38 +773,42 @@ run_attempt() {
 	die "cannot read run $RUN_ID (tried $i times). Run this again."
 }
 
-# wait_attempt OLD: a re-run keeps the run id, so wait for a later attempt that is completed.
+# wait_attempt OLD LIMIT: a re-run keeps the run id, so wait for a later attempt that is completed.
 wait_attempt() {
-	local deadline=$((SECONDS + PREFLIGHT_LIMIT)) now
+	local deadline=$((SECONDS + $2)) now
 	while :; do
 		now=$(run_attempt) || exit 1
 		if [ "$now" -gt "$1" ] && [ "$(jq -r .status "$TMP/attempt.json")" = completed ]; then
 			RUN_RESULT=$(jq -r .conclusion "$TMP/attempt.json")
 			return 0
 		fi
-		[ "$SECONDS" -lt "$deadline" ] || die "the re-run did not finish in $((PREFLIGHT_LIMIT / 60)) minutes. Run the same command again to continue."
+		[ "$SECONDS" -lt "$deadline" ] || die "the re-run did not finish in $(($2 / 60)) minutes. Run the same command again to continue."
 		pause
 	done
 }
 
-# A red run is run again only for busy ports, at most 3 times (the attempt number on GitHub counts them).
+# rerun_busy_ports WHAT LIMIT RED_FUNCTION HINT: a completed run RUN_ID that is red is run again only for
+# busy ports, at most 3 times (the attempt number on GitHub counts them). RED_FUNCTION stops the release
+# for every other failure; HINT says what to do when the port stays busy.
 rerun_busy_ports() {
 	local attempt
 	while [ "$RUN_RESULT" != success ]; do
-		if [ "$RUN_RESULT" != failure ] || ! only_busy_ports; then
-			die "the preflight ended $RUN_RESULT: $RUN_URL
-Nothing is published. Read it, then run the same command again."
-		fi
+		if [ "$RUN_RESULT" != failure ] || ! only_busy_ports; then "$3"; fi
 		attempt=$(run_attempt) || exit 1
-		[ "$attempt" -le 3 ] || die "the preflight still meets a busy port after 3 re-runs: $RUN_URL
-Run the same command again later."
-		ask_exact "Every failed job of the preflight stopped at one thing: GitHub's machine already held port 80 or 443, and nothing was installed.
+		[ "$attempt" -le 3 ] || die "$1 still meets a busy port after 3 re-runs: $RUN_URL
+$4"
+		ask_exact "Every failed job of $1 stopped at one thing: GitHub's machine already held port 80 or 443, and nothing was installed.
 $RUN_URL
 Run only the failed jobs again (re-run $attempt of 3)?" "rerun"
-		gh run rerun "$RUN_ID" -R "$SLUG" --failed >/dev/null || die "could not run the failed jobs again."
+		gh run rerun "$RUN_ID" -R "$SLUG" --failed 2>&1 >/dev/null | clean >&2 || die "could not run the failed jobs again."
 		say "running the failed jobs again"
-		wait_attempt "$attempt"
+		wait_attempt "$attempt" "$2"
 	done
+}
+
+red_preflight() {
+	die "the preflight ended $RUN_RESULT: $RUN_URL
+Nothing is published. Read it, then run the same command again."
 }
 
 check_preflight() {
@@ -750,37 +868,90 @@ Read it first. Start a new preflight?" "preflight again"
 	if [ "$start" = 1 ]; then
 		# A second of its own, so that the new run is not mistaken for the red one.
 		since=$(printf '%s' "$list" | jq -r --arg s "$since" '[$s] + [.[] | .createdAt + "~"] | max')
-		gh workflow run release-preflight.yml -R "$SLUG" --ref "$TAG" -f "tag=$TAG" >/dev/null || die "could not start release-preflight."
+		gh workflow run release-preflight.yml -R "$SLUG" --ref "$TAG" -f "tag=$TAG" 2>&1 >/dev/null | clean >&2 || die "could not start release-preflight."
 		say "started release-preflight for $TAG"
 	fi
 	wait_run release-preflight.yml workflow_dispatch "$PREFLIGHT_LIMIT" "$since"
-	rerun_busy_ports
+	rerun_busy_ports release-preflight "$PREFLIGHT_LIMIT" red_preflight "Run the same command again later."
 	check_preflight
 }
 
 # ---- step 11: publish ----
 
-check_draft_unchanged() {
-	local name want have allowed
-	release_state
-	[ "$RELEASE_STATE" = draft ] || die "$TAG is not a draft any more: someone else changed it."
-	remote_tags
-	[ "$(remote_ref "refs/tags/$TAG")" = "$LOCAL_TAG" ] || die "$TAG on origin is not the tag that was verified. Do not publish."
+# assets_match: the release holds nothing that does not belong there, and every verified file has the bytes
+# that are here. When it does not, PROBLEM says what is wrong.
+assets_match() {
+	local name want have allowed names
+	PROBLEM=""
 	allowed=" $VERIFIED_ASSETS $OTHER_ASSETS "
+	names=$(printf '%s' "$RELEASE_JSON" | jq -r '.assets[].name') || die "GitHub's list of assets cannot be read."
 	while IFS= read -r name; do
-		case $name in *" "* | "") die "the draft has an asset that does not belong there. Do not publish." ;; esac
+		case $name in *" "* | "") PROBLEM="it has an asset that does not belong there." ;; esac
 		case $allowed in
 		*" $name "*) ;;
-		*) die "the draft has an asset that does not belong there: $name. Do not publish." ;;
+		*) PROBLEM="it has an asset that does not belong there: $name." ;;
 		esac
+		[ -z "$PROBLEM" ] || return 1
 	done <<EOF
-$(printf '%s' "$RELEASE_JSON" | jq -r '.assets[].name')
+$names
 EOF
 	for name in $VERIFIED_ASSETS; do
 		want=sha256:$(sha256_of "$CLONE/dist/$name")
 		have=$(asset_field "$name" digest)
-		[ "$have" = "$want" ] || die "the draft's $name is not the file that was verified here (GitHub: ${have:-no asset or no digest}). Do not publish."
+		if [ "$have" != "$want" ]; then
+			PROBLEM="its $name is not the file that was verified here (GitHub: ${have:-no asset or no digest})."
+			return 1
+		fi
 	done
+}
+
+# The release text must be the section of the reviewed commit. GitHub may end lines with CRLF and drops
+# trailing empty lines.
+check_notes() {
+	local want have
+	want=$(tr -d '\r' <"$TMP/notes.md")
+	have=$(printf '%s' "$RELEASE_JSON" | jq -r '.body // ""' | tr -d '\r')
+	[ "$have" = "$want" ] || die "the text of the draft is not the CHANGELOG section of $COMMIT. Do not publish it like this: put that section back in the draft (additions can be made after publishing), then run this again."
+}
+
+check_draft_unchanged() {
+	release_state
+	[ "$RELEASE_STATE" = draft ] || die "$TAG is not a draft any more: someone else changed it."
+	remote_tags
+	[ "$(remote_ref "refs/tags/$TAG")" = "$LOCAL_TAG" ] || die "$TAG on origin is not the tag that was verified. Do not publish."
+	assets_match || die "the draft was changed: $PROBLEM Do not publish."
+	check_notes
+}
+
+broken() {
+	die "$TAG is PUBLISHED AND IS NOT AS IT SHOULD BE: $1
+Follow \"Marking a broken release\" in RELEASING.md now."
+}
+
+check_prerelease_flag() {
+	if is_final && [ "$(printf '%s' "$RELEASE_JSON" | jq -r .isPrerelease)" = true ]; then
+		broken "it is a final version but is marked as a pre-release."
+	fi
+}
+
+# A release that was already published when this run began.
+check_published() {
+	local m verified=1
+	release_state
+	check_prerelease_flag
+	if clone_is_at_tag && build_matches; then
+		for m in $MANIFESTS; do
+			signature_is_good "$CLONE/dist/$m" "$CLONE/dist/$m.sig" || verified=0
+		done
+	else
+		verified=0
+	fi
+	if [ "$verified" = 0 ]; then
+		say "This run did not verify the published files: there is no finished, signed build of $TAG in $CLONE."
+		return 0
+	fi
+	assets_match || broken "$PROBLEM"
+	say "The published files are the verified ones in $CLONE/dist."
 }
 
 publish() {
@@ -801,16 +972,37 @@ publish() {
 	gh release edit "$TAG" -R "$SLUG" $flags >/dev/null || die "publishing failed. Run the same command again: it looks at what GitHub has."
 	release_state
 	[ "$RELEASE_STATE" = published ] || die "GitHub still shows $TAG as a draft. Run the same command again."
-	say "$TAG is published"
+	# Once more: something may have changed between the last look and the publishing.
+	assets_match || broken "$PROBLEM"
+	check_prerelease_flag
+	say "$TAG is published, with the verified files"
 }
 
 # ---- step 12 ----
 
+red_release_check() {
+	die "release-check ended $RUN_RESULT: $RUN_URL
+$TAG is published and may not install. Read the run, then follow \"Marking a broken release\" in RELEASING.md."
+}
+
+# The jobs of release-check.yml: the 2 installs and the 8 agent legs.
+check_release_check_jobs() {
+	local runner shape name names
+	run_jobs "$RUN_ID" "$TMP/run.json"
+	names=$(jq -r '.jobs[] | select(.conclusion == "success") | .name' "$TMP/run.json")
+	for runner in ubuntu-24.04 ubuntu-24.04-arm; do
+		for name in "install ($runner)" "agent ($runner, "{worker,edge}", "{fresh,upgrade}")"; do
+			grep -q -x -F -e "$name" <<<"$names" || die "release-check is green but has no green job \"$name\": $RUN_URL
+$TAG is published; find out why that job did not run."
+		done
+	done
+}
+
 watch_release_check() {
 	step "Waiting for release-check on the published release"
 	wait_run release-check.yml release "$CHECK_LIMIT" ""
-	[ "$RUN_RESULT" = success ] || die "release-check ended $RUN_RESULT: $RUN_URL
-$TAG is published and may not install. Read the run, then follow \"Marking a broken release\" in RELEASING.md."
+	rerun_busy_ports release-check "$CHECK_LIMIT" red_release_check "$TAG is published. Later, choose \"Re-run failed jobs\" on that page and run this again."
+	check_release_check_jobs
 	say "release-check is green."
 	say "Release: https://github.com/$SLUG/releases/tag/$TAG"
 	say "Next: RELEASING.md step 7, the version in the README and on the website."
@@ -852,9 +1044,11 @@ main() {
 	[ "$CHECK_ONLY" = 1 ] || take_lock
 	TMP=$(mktemp -d)
 	find_commit
+	check_working_copy
 	release_state
 	if [ "$RELEASE_STATE" = published ]; then
 		say "$TAG is already published."
+		check_published
 		[ "$CHECK_ONLY" = 1 ] || watch_release_check
 		return 0
 	fi

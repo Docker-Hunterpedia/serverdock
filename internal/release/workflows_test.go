@@ -649,6 +649,9 @@ func TestOneCommandReleaseReadsWhatThePreflightPrints(t *testing.T) {
 		{"agent-legs: ", `say() { printf '%s\n' "agent-legs: $*"; }`, legs},
 		{"install ($runner, fresh)", "leg: [fresh, upgrade]", pre},
 		{"agent ($runner, $shape, upgrade)", "shape: [worker, edge]", pre},
+		// The jobs it expects of release-check.yml.
+		{"install ($runner)", "runner: [ubuntu-24.04, ubuntu-24.04-arm]", jobBlock(t, wfText(t, "release-check.yml"), "install")},
+		{"agent ($runner, ", "shape: [worker, edge]", jobBlock(t, wfText(t, "release-check.yml"), "agent")},
 		// The one failure it offers to run again: a held port 80 or 443.
 		{"x refused  Ports 80 and 443", `return "Ports 80 and 443"`, repoFile(t, "internal/checks/checks.go")},
 		{"is held by ", `"port %d is held by %s (process %d)"`, repoFile(t, "internal/checks/ports.go")},
