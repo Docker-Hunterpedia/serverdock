@@ -84,6 +84,31 @@ const SERVERS = [
 	{ name: 'local', kind: 'local', state: 'enrolled', status: 'connected', connected: true, projects: 4, services: 9, created_at: ago(90 * DAY), hub_version: '0.1.1' },
 	{ name: 'web1', kind: 'worker', state: 'enrolled', status: 'connected', connected: true, projects: 0, services: 0, created_at: ago(12 * DAY), agent_version: '0.1.1', last_seen_at: ago(0), cert_not_after: ahead(80), docker_version: '29.1.0' }
 ];
+const slowQueries = [
+	[412, 38.2, 910, 'SELECT * FROM orders WHERE customer_id = $1 ORDER BY created_at DESC'],
+	[96, 24.6, 310, 'UPDATE stock SET count = count - $1 WHERE product_id = $2'],
+	[5210, 3.1, 88, 'SELECT id, name, price FROM products WHERE category = $1'],
+	[18, 1.4, 6, 'INSERT INTO sessions (user_id, token) VALUES ($1, $2)']
+];
+const health = (service, texts) => ({
+	service,
+	engine: 'postgres',
+	read_at: ago(0),
+	texts,
+	findings: [{ text: '84 of 100 connections are used.', try: 'Check for an app that opens many connections and does not close them.' }],
+	slow: { state: 'on', can_turn: 'off', can_reset: true },
+	reading: {
+		connections: 84,
+		max_connections: 100,
+		size_bytes: 1.4 * GIB,
+		cache_hit_pct: 99.2,
+		longest_query_s: 4,
+		idle_transaction_s: 0,
+		lock_waits: 0,
+		running: [{ kind: 'SELECT', seconds: 4 }],
+		slow: slowQueries.map(([calls, mean_ms, max_ms, text], i) => ({ id: String(i + 1), calls, mean_ms, max_ms, ...(texts ? { text } : {}) }))
+	}
+});
 const backup = (id, min, over = {}) => ({ id, kind: 'scheduled', state: 'succeeded', started_at: ago(min), finished_at: ago(min - 1), dump_bytes: 48 * MIB, stored_bytes: 12 * MIB, sha256: sha(id).slice(7), ...over });
 
 /** Every read the panel makes. A function gets the request body. */
@@ -142,6 +167,9 @@ const READS = {
 	'panel.status': () => ({ applied: true, trusted: true, trusted_for_redirects: true, keep_ip: false, keep_ip_source: 'none', dropped_events: 0, domain: 'panel.example.com', state: 'secure', not_after: ahead(64) }),
 	'projects.list': () => ({ projects: ['shop', 'blog', 'monitoring', 'internal'].map((name) => ({ name, created_at: ago(60 * DAY), services: SERVICES.filter((s) => s.project === name).length })) }),
 	'databases.list': () => ({ databases: [{ service: 'shop/db', engine: 'postgres', image: 'postgres:17', host: 'db', port: 5432, db_name: 'shop', user: 'shop', url: 'postgres://shop:***@db:5432/shop', password_variable: 'POSTGRES_PASSWORD', keep: 7, schedule: '0 3 * * *', timezone: 'UTC', last_backup_at: ago(400), created_at: ago(40 * DAY) }, { service: 'blog/cache', engine: 'redis', image: 'redis:7', host: 'cache', port: 6379, url: 'redis://cache:6379', password_variable: 'REDIS_PASSWORD', keep: 7, timezone: 'UTC', created_at: ago(20 * DAY) }] }),
+	// Database health (plan 0064): a reading of the demo's Postgres, with and without the query texts.
+	'databases.health': (b) => health(b.service, false),
+	'databases.health_texts': (b) => health(b.service, true),
 	'backups.list': (b) => ({ service: b.service, engine: b.service === 'blog/cache' ? 'redis' : 'postgres', keep: 7, schedule: '0 3 * * *', next_run: ahead(0.6), timezone: 'UTC', target: true, backups: [backup(12, 400), backup(11, 400 + DAY), backup(10, 400 + 2 * DAY)], restores: [] }),
 	'backups.target_get': () => ({ configured: true, endpoint: 'https://s3.example.com', bucket: 'serverdock-backups', region: 'eu-central-1', prefix: 'demo', access_key: 'DEMO', has_secret: true, allow_http: false, allow_private: false, path_style: false, updated_at: ago(30 * DAY) }),
 	'servers.list': () => ({ enabled: true, servers: SERVERS }),
