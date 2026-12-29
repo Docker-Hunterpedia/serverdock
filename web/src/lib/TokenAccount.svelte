@@ -268,8 +268,8 @@
 	<p><a class="standalone" href="/login">Already have an account? Sign in</a></p>
 {:else if stage === 'account'}
 	<form onsubmit={submitAccount} aria-busy={busy} novalidate>
-		<p>{reset ? 'Choose a new password now' : 'You were invited as a member. Choose a password now'}; you add an authenticator app next. Nothing is saved until that step.{#if reset} Keep the reset code until you finish: after a reload, paste it again.{/if}</p>
-		{#if reset}<p class="hint">The old password, authenticator, passkeys and API tokens no longer work.</p>{/if}
+		<p>{reset ? 'Choose a new password now' : 'You were invited as a member. Choose a password now'}; you add an authenticator app next. Nothing is saved until that step.</p>
+		{#if reset}<p class="hint">The old password, authenticator, passkeys and API tokens no longer work. Keep the reset code until you finish: after a reload, paste it again.</p>{/if}
 		<Field id="username" label="Username" value={username} autocomplete="username" readonly hint={reset ? 'Your account stays the same.' : 'Chosen by whoever invited you.'} />
 		<PasswordField id="password" label="Password" bind:value={password} autocomplete="new-password" describedby="pw-strength pw-rules" error={fieldError.password} />
 		<PasswordStrength {password} {username} />
