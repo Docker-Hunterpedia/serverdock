@@ -1,6 +1,6 @@
 # Plan 0064 — Database health, and a staging copy with real data (Phase 3D: D4, D5)
 
-**Status:** DRAFT, for review. Nothing built. **Author:** AI · **Date:** 2026-12-29
+**Status:** Part A: reviewed, approved with required changes (folded in below). Part B: draft, being revised. **Author:** AI · **Date:** 2026-12-29
 **Parent:** [plan 0048](0048-phase-3.md), part 3D, D4 and D5. **Does not need** [plan 0062](0062-rollout-to-servers.md) or 0063.
 
 Two parts that do not need each other. **Part A (D5, health) is built first**: it is smaller and changes no data. **Part B (D4, staging)** follows.
@@ -17,6 +17,7 @@ Two parts that do not need each other. **Part A (D5, health) is built first**: i
 - History, graphs or alerts for database health. That would be work while idle.
 - Changing indexes, ending queries, or an adviser for settings.
 - Databases that ServerDock does not manage, and MariaDB, which it does not offer.
+- Health of ClickHouse. The page says "Health is not available for ClickHouse." and no op is called.
 - Hiding or changing personal data in the copy. ServerDock cannot know which columns hold it.
 - Bringing changes from staging back to live, and a regular refresh of the copy.
 
@@ -39,39 +40,51 @@ Two parts that do not need each other. **Part A (D5, health) is built first**: i
 
 The page reads when it is opened by "Read now" or "Read again". It shows the time of the reading. Nothing is stored and nothing runs in the background. Idle cost: 0.
 
-### A2 — One op, fixed questions
+### A2 — Fixed questions, and the agent leaves things out
 
-`db_health` (local-only, as databases are). It takes the engine, the container and `texts: yes|no`. The questions are constants in `internal/localops`; no text from a person reaches the database. Time limit 10 s, one per database and two in all (`take`), answer at most 256 KiB.
+`db_health` (local-only, as databases are). It takes the engine, the container, the administrator's name or password, and `texts: yes|no`. The questions are constants in `internal/localops`; no text from a person reaches the database. Time limit 10 s, one per database and two in all, answer at most 256 KiB.
 
 | Engine | Read from | Shown |
 |---|---|---|
 | Postgres | `pg_stat_activity`, `pg_stat_database`, `pg_database_size`, `pg_settings`, and `pg_stat_statements` if it is on | Connections of the most possible, size, cache hits, longest running query, waiting for locks, slow queries |
-| MySQL | `SHOW GLOBAL STATUS`, `information_schema`, `performance_schema` | The same, slow queries from `events_statements_summary_by_digest` |
-| Redis | `INFO`, `SLOWLOG GET 50`, `CONFIG GET maxmemory*` | Clients, memory of the limit, keys removed for space, slow commands (the command's name only) |
-| MongoDB | `serverStatus`, `dbStats` | Connections, size, cache. No slow queries at first |
+| MySQL | `performance_schema`, `information_schema` | The same, slow queries from `events_statements_summary_by_digest` |
+| Redis | `INFO`, `SLOWLOG GET 50`, `CONFIG GET maxmemory*`, `maxclients` | Clients, memory of the limit, keys removed for space, slow commands (the command's name only) |
+| MongoDB | `serverStatus`, `listDatabases` | Connections, size, cache. No slow queries at first |
 
-Which columns each supported version has: to be proven (S1). A question that a version does not know gives "Not available in this version", never a zero.
+ClickHouse: "Health is not available for ClickHouse." A question that a version does not know gives "Not available in this version", never a zero.
 
-### A3 — Which account
+What is left out is left out **by the agent**, before anything is sent:
 
-The explorer's read-only account may not see other people's queries. Giving it `pg_monitor` would give the explorer more than it needs. So `db_health` signs in inside the container with the database's own administrator, as the backup does, in a read-only transaction with a time limit where the engine has one. The password stays on the server and is in no argument list, log or answer.
+- The answer has no field for the text of a running query or for a Redis argument. With `texts: no` it has no text field at all.
+- A running query gives only a kind from a fixed list (SELECT, INSERT, UPDATE, DELETE, MERGE, WITH, "other") and its age. The kind is worked out inside the database, so the text does not leave it. No table name.
+- Errors are fixed sentences, never the database's words.
 
-This is stronger than the explorer. It is acceptable because the questions are constants; a test pins their text.
+### A3 — Which account, and why nothing of the app runs
+
+`db_health` signs in inside the container with the database's own administrator, as the backup does. That is a superuser, so read-only is not enough: a read-only transaction does not stop `COPY TO PROGRAM`, and names found through `search_path` can be the app's. So, for the reading, the turning on and the reset:
+
+- Postgres: `search_path` is empty (`PGOPTIONS`), every table, view, function and type is written with its schema, `psql -X`, and statement, lock and idle limits. The connection is to the database `postgres`, not the app's. Every statement is read-only except the two that turn on and reset.
+- `pg_stat_statements` is created by ServerDock, in `postgres`, in the schema `serverdock_stats` that only the superuser can write to. Before each read and reset, `pg_catalog` is asked whether the view and the function belong to the extension and whether extension, schema and object are a superuser's, and whether nobody else may create in the schema. Otherwise: "Not available". An extension that is installed anywhere else is not read.
+- MySQL: every name is written with its schema, in `START TRANSACTION READ ONLY` with a time limit.
+- Redis and MongoDB have no read-only transaction: only the constant commands run.
+
+The password stays on the server and is in no argument list, log or answer. A test pins the text of the questions.
 
 ### A4 — Query texts
 
-Real values can be in a query, for example an e-mail address.
+Real values can be in a query, and `pg_stat_statements` does not replace every one: a password of `ALTER ROLE` and SQL comments stay.
 
 - The first answer has **no text**: only times, numbers and an id.
-- "Show query texts" is an action of its own, administrators only, in the audit log.
-- `pg_stat_statements` and MySQL's digests replace values by `?`. `pg_stat_activity` does not. So for **running** queries only the first word (`SELECT`) and the table's name, if it is safely known, are shown, never the text.
-- Texts are cut at 2,000 characters, cleaned, and never in a log, an alert, MCP or an export.
+- "Show query texts" is an action of its own, administrators only, `Sensitive` (written to the audit log before it runs), and its answer is `no-store`.
+- In the agent: only statements that begin with SELECT, INSERT, UPDATE, DELETE, MERGE or WITH are given. Comments are removed by a small scanner that knows quotes and dollar quotes, every string literal is replaced by `?`, and where the scanner is not certain there is no text. MySQL's digests go through the same filter.
+- ServerDock turns the module on with `pg_stat_statements.track_utility = off`. The filter does not rely on it.
+- Texts are cut at 2,000 characters, cleaned, and never in a log, an alert, MCP or an export. The page says "Values are removed as far as ServerDock can tell".
 
 ### A5 — Findings
 
 At most five sentences from fixed rules, each with its number and what to do:
 
-- more than 80 % of the possible connections are used;
+- more than 80 % of the possible connections are used, and at least 10 (or all of them), so that a very small limit does not warn;
 - a query has run for more than 5 minutes, or a transaction has been open and idle for more than 15;
 - cache hits under 90 %, only after 100,000 reads, so that a new database does not warn;
 - Redis has removed keys for space;
@@ -81,8 +94,11 @@ No finding: "Nothing stands out in this reading." Not "Healthy".
 
 ### A6 — Turning on slow queries
 
-- **Postgres:** `pg_stat_statements` must be loaded at the start, so the database restarts and its apps lose their connection for some seconds. A fresh code, and a dialog that says this. If the database does not answer in 60 s, the setting is taken back and it is started again. Memory: to be proven on 1 GB (S3); the page names the measured number.
-- **MySQL:** `performance_schema` costs memory. If it is on, it is used. If it is off, the page says that slow queries are not available. ServerDock does not turn it on: to be proven what our image has (S1).
+- **Postgres:** `pg_stat_statements` must be loaded at the start, so the database restarts and its apps lose their connection for some seconds. Always a fresh code, and a dialog that says this.
+  1. The current `shared_preload_libraries` is read from the database. ServerDock **appends** to it, never replaces. A service whose own command sets it is refused with a sentence, and so is a value of an unexpected shape.
+  2. The new list is stored (`databases.slow_queries`) and becomes `-c` flags of the start command; the live version is redeployed. A library that is already loaded needs no restart.
+  3. Success means: it answers within 60 s, `SHOW shared_preload_libraries` holds every old name and the new one, and the extension could be made. Otherwise the setting is taken back and the database is started as before. A start that fails is taken back by the deploy itself.
+- **MySQL:** `performance_schema` costs memory. If it is on, it is used. If it is off, the page says that slow queries are not available. ServerDock does not turn it on.
 - **Redis:** the slow log is on by itself.
 - "Start again from zero" clears the numbers (Postgres, MySQL).
 
@@ -147,7 +163,7 @@ A second copy of everything may not fit into memory. The check compares the memo
 
 Migration: next free number.
 
-- A: `databases.slow_queries` (0 or 1): what the start needs.
+- A: `databases.slow_queries`: the library list the start needs, empty when off.
 - B: `projects.data_from` (id and name of the source, time): the mark. `project_copies`: job, source, copy, state, choices without values, what was left out.
 
 No secret and no query text is stored by this plan. New values go to where secrets are kept today.
@@ -157,8 +173,8 @@ No secret and no query text is stored by this plan. New values go to where secre
 | Action | Who |
 |---|---|
 | `databases.health` | Administrator, session only |
-| `databases.health_texts` | Administrator, session only, in the audit log |
-| `databases.slow_queries_set` | Administrator, session only. Postgres: a fresh code |
+| `databases.health_texts` | Administrator, session only, `Sensitive` (audited before it runs) |
+| `databases.slow_queries_set` | Administrator, session only, always a fresh code. Postgres only |
 | `databases.health_reset` | Administrator, session only |
 | `environments.copy_plan` (reads only) | Administrator, session only |
 | `environments.create` with data | Administrator, session only, a fresh code |
@@ -184,7 +200,7 @@ Mock: `routes/(shell)/preview/fleet`.
 | # | Threat | Answer | What stays |
 |---|---|---|---|
 | T1 | Query texts show personal data | A4 | An administrator who asks sees them |
-| T2 | `db_health` is used to run something else | Constants, pinned by a test, read-only transaction, time limit | — |
+| T2 | `db_health` runs something else, or the app's code as superuser | Constants, pinned by a test; empty `search_path`, qualified names, database `postgres`, own schema checked in the catalogue (A3); read-only; time limit | An app whose account is itself a superuser, as in ServerDock's own template, can do this without ServerDock |
 | T3 | Staging with real data becomes public | Sign-in before the data, the mark, a dialog on every change | An app's public port that somebody adds later; the dialog there names the mark too |
 | T4 | The copy sends mail, takes money, or writes to a live system | B4, schedules off, stopped at first | Keys and addresses inside volumes or in the database itself. The dialog says that ServerDock cannot see those |
 | T5 | More people see real data | Environments follow the project's members. The dialog names how many people can open the copy | — |
@@ -196,7 +212,8 @@ Mock: `routes/(shell)/preview/fleet`.
 |---|---|
 | The database is stopped or busy | "It could not be read", with the reason. No old numbers |
 | A reading takes more than 10 s | Stopped. "The database is too busy to answer. That is a finding by itself." |
-| Postgres does not start with slow queries on | Taken back, started as before, with its last log lines for administrators |
+| Postgres does not start with slow queries on | Taken back, started as before. The deploy's page has the log lines, with the redaction deploy logs use |
+| ServerDock restarts while turning on | The stored list stays; the page reads from the database whether it records. A later deploy that fails with it is taken back by the deploy |
 | No backup target | The copy is not offered, with a link to set one |
 | The disk fills while copying | Stopped at 1 GB free, copy removed |
 | ServerDock restarts while copying | Live project started if it was stopped, copy removed, an alert |
@@ -211,9 +228,9 @@ Mock: `routes/(shell)/preview/fleet`.
 
 | Step | Content | Done when |
 |---|---|---|
-| **S1** (M) | A: op `db_health` for Postgres and MySQL, questions pinned | Real databases in CI, every supported version |
-| **S2** (S) | A: Redis and MongoDB, findings | Rules as table tests; a new database has no finding |
-| **S3** (M) | A: slow queries on and off, texts action | A database that does not start comes back; memory written down |
+| **S1** (M) | A: ops `db_health` and `db_slow_queries` for Postgres and MySQL, questions pinned. Attack tests first | Real databases: the shadowed view runs nothing; the `ALTER ROLE` password and the SQL comment are in no answer, with `track_utility = on` |
+| **S2** (S) | A: Redis and MongoDB, findings | Rules as table tests; a new database has no finding; no Redis argument in an answer |
+| **S3** (M) | A: actions, slow queries on and off, texts, reset | Appended to a second library; a database that does not start comes back |
 | **S4** (M) | A: the page, guide, links | Accessibility review. **Part A can be released** |
 | **S5** (M) | B: `copy_plan`: parts, sizes, secrets, addresses, what is left out | Reads only. No value in its answer |
 | **S6** (M) | B: extend `cloneProject`: a choice per secret, all stopped, the mark, sign-in first | A test that no byte is copied before the mark |
@@ -223,9 +240,21 @@ Mock: `routes/(shell)/preview/fleet`.
 
 ## Tests
 
-- **Unit:** findings, hint list, room, choices without values.
+- **Unit:** findings, the text filter, the fixed sentences, hint list, room, choices without values.
+- **Part A, attacks, on real PostgreSQL:** a view and functions shadowing `pg_stat_statements` in the app's database and in `postgres`; `ALTER ROLE ... PASSWORD` and a comment with an address; a second preload library.
 - **Integration (Docker in CI):** a database with a stuck transaction, a full one, a wrong password; a copy with two databases and a volume, a cut in every step; a known secret looked for in all logs, records and answers.
 - **By hand on a 1 GB test server:** a reading while the database is busy; a copy of a 2 GB project beside the live one.
+
+## Part A: review changes and where they are solved
+
+| Review change | Where solved |
+|---|---|
+| Security R1: the read runs an app's code as superuser | A3; T2; step S1 and its attack test |
+| Security R2: `pg_stat_statements` keeps passwords and comments | A4; A6 (`track_utility = off`); step S1 |
+| Security R3: the agent must do the leaving out | A2; step S2 |
+| Systems 1: never replace `shared_preload_libraries`; extension in `postgres` | A6 steps 1 to 3; A3; step S3 |
+| Systems 2: ClickHouse | Out of scope; A2. Whether it can be copied (B3) is left to part B |
+| Security Should 4 and 5, Systems Should 3, R7 (code always for slow queries) | A6, A4, A5, Actions |
 
 ## Guide
 
