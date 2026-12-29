@@ -204,6 +204,8 @@ type availableUpdate struct {
 	Version   string    `json:"version"`
 	Newer     bool      `json:"newer"`
 	CheckedAt time.Time `json:"checked_at"`
+	// News is what is new in Version, from its signed news file (plan 0054 D10).
+	News []string `json:"news,omitempty"`
 }
 
 func (m *maintenance) taskUpdateCheck(ctx context.Context) (string, error) {
@@ -244,12 +246,35 @@ func (m *maintenance) checkUpdate(ctx context.Context) (availableUpdate, error) 
 	a := availableUpdate{Version: man.Version, CheckedAt: m.now().UTC()}
 	if c, err := release.CompareVersions(man.Version, m.version); err == nil && c > 0 {
 		a.Newer = true
+		a.News = m.fetchNews(ctx, base, man.Version, keys)
 	}
 	b, _ := json.Marshal(a)
 	if err := m.setMeta(ctx, metaUpdateAvail, string(b)); err != nil {
 		return a, err
 	}
 	return a, nil
+}
+
+// fetchNews reads the release's news file (plan 0054 D10). The update does not depend on it: a
+// release without one, or with one that is too large, badly signed, of another version or not plain
+// text, shows no list.
+func (m *maintenance) fetchNews(ctx context.Context, base, ver string, keys *release.KeySet) []string {
+	nb, err := fetchCapped(ctx, m.upd.HTTP, downloadURL(base, ver, release.NewsName), release.MaxNewsSize)
+	if err != nil {
+		m.log.Debug("update: no news for this release", "err", err.Error())
+		return nil
+	}
+	sb, err := fetchCapped(ctx, m.upd.HTTP, downloadURL(base, ver, release.NewsSigName), release.MaxSignatureSize)
+	if err != nil {
+		m.log.Debug("update: no signature for this release's news", "err", err.Error())
+		return nil
+	}
+	got, lines, err := release.CheckNews(nb, sb, keys)
+	if err != nil || got != ver {
+		m.log.Warn("update: the release's news file was not used: it could not be verified or is for another version", "version", ver)
+		return nil
+	}
+	return lines
 }
 
 func (m *maintenance) taskStateBackup(ctx context.Context) (string, error) {
@@ -480,7 +505,7 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 		if json.Unmarshal([]byte(v), &a) == nil {
 			u.Latest = a.Version
 			if c, err := release.CompareVersions(a.Version, m.version); err == nil && c > 0 {
-				u.Newer = true
+				u.Newer, u.News = true, a.News
 			}
 			t := a.CheckedAt
 			u.CheckedAt = &t
@@ -492,6 +517,12 @@ func (m *maintenance) statusRaw(ctx context.Context) (housekeeping.MaintenanceOu
 		var fin sql.NullString
 		_ = m.st.R.QueryRowContext(ctx, `SELECT error, finished_at FROM jobs WHERE id = ?`, j.ID).Scan(&e, &fin)
 		jo.Error = e.String
+		if m.upd != nil {
+			jo.Step = m.upd.stepOf(j.ID)
+		}
+		if s := m.boot.State; m.boot.Mode == update.Trial && s != nil && s.JobID == j.ID && j.State == jobs.StateRunning {
+			jo.Step = stepChecking
+		}
 		if t, err := jobs.ParseTime(fin.String); err == nil && fin.Valid {
 			jo.Finished = &t
 		}

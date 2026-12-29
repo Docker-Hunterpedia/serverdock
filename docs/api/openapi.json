@@ -51667,6 +51667,10 @@
                   },
                   "state": {
                     "type": "string"
+                  },
+                  "step": {
+                    "description": "how far a running update is, or where a failed one stopped: signature, download, jobs, backup, restart or checking",
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -51740,6 +51744,13 @@
               },
               "newer": {
                 "type": "boolean"
+              },
+              "news": {
+                "description": "what is new in latest, from its signed news file; plain text",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               "releases_url": {
                 "type": "string"

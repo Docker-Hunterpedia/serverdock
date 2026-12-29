@@ -23200,6 +23200,8 @@ export interface components {
                     finished_at?: string | null;
                     id: number;
                     state: string;
+                    /** @description how far a running update is, or where a failed one stopped: signature, download, jobs, backup, restart or checking */
+                    step?: string;
                 } | null;
                 last?: {
                     /** Format: date-time */
@@ -23219,6 +23221,8 @@ export interface components {
                 } | null;
                 latest?: string;
                 newer: boolean;
+                /** @description what is new in latest, from its signed news file; plain text */
+                news?: string[];
                 releases_url: string;
                 /** @description this install can update itself (the binary is in DATA/bin) */
                 self_update: boolean;

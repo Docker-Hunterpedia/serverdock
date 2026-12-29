@@ -49,6 +49,34 @@ func (g *writeGate) Closed() bool { return g != nil && g.closed.Load() }
 func (g *writeGate) Close()       { g.closed.Store(true) }
 func (g *writeGate) Open()        { g.closed.Store(false) }
 
+// The steps of an update, as system.maintenance answers them in job.step (plan 0054 D11). They are
+// held in memory only: update.json stays as an older version reads it. The sixth, "checking", is the
+// new program's trial (statusRaw).
+const (
+	stepSignature = "signature"
+	stepDownload  = "download"
+	stepJobs      = "jobs" // only when something has to be waited for
+	stepBackup    = "backup"
+	stepRestart   = "restart"
+	stepChecking  = "checking"
+)
+
+// updateStep is the newest step of one update job. A failed job keeps it, which names where it stopped.
+type updateStep struct {
+	job  int64
+	step string
+}
+
+func (u *updater) setStep(job int64, step string) { u.step.Store(&updateStep{job, step}) }
+
+// stepOf is the step of the job, or "" when this process did not run it.
+func (u *updater) stepOf(job int64) string {
+	if s := u.step.Load(); s != nil && s.job == job {
+		return s.step
+	}
+	return ""
+}
+
 // pauser is the part of the scheduler the update needs.
 type pauser interface {
 	Pause()
@@ -79,6 +107,8 @@ type updater struct {
 	SelfCheck  func(ctx context.Context, path string) (versionInfo, error)
 	OnDeferred func(since time.Time, blocking string)
 	OnStart    func()
+
+	step atomic.Pointer[updateStep]
 
 	beforeSnapshot func() // tests
 }
@@ -141,6 +171,7 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 	if len(j.Payload) > 0 {
 		_ = json.Unmarshal(j.Payload, &p)
 	}
+	u.setStep(j.ID, stepSignature)
 	// 1. Verify and prepare first, while the scheduler keeps running: the manifest, the
 	// download and the self-check can take minutes and change nothing, so deploys and
 	// restarts are not held up for them (and a refusal pauses nothing).
@@ -157,6 +188,7 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 	if free, err := u.FreeSpace(bin); err == nil && free < uint64(bf.Size)*5/2 {
 		return fmt.Errorf("not enough free space for the new program (%s free, %s needed); nothing was changed", humanBytes(int64(free)), humanBytes(bf.Size*5/2))
 	}
+	u.setStep(j.ID, stepDownload)
 	if err := u.download(ctx, m.Version, bf, newPath); err != nil {
 		_ = os.Remove(newPath)
 		return err
@@ -177,6 +209,7 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 	// An adoption under way goes first (plan 0044): asked before the pause, so that its next
 	// deploy is not held up, and once more after it.
 	if err := u.waitForAdoption(ctx); err != nil {
+		u.setStep(j.ID, stepJobs)
 		return err
 	}
 	// 2. Quiesce: the scheduler first, so no new job can start, then the generic check.
@@ -189,6 +222,7 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 		}
 	}()
 	if err := u.waitForAdoption(ctx); err != nil {
+		u.setStep(j.ID, stepJobs)
 		return err
 	}
 	if blocking, ok := u.quiesce(ctx, j.ID); !ok {
@@ -203,6 +237,7 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 	if u.OnStart != nil {
 		u.OnStart()
 	}
+	u.setStep(j.ID, stepBackup)
 	// Writes get 503 from here on, before the snapshot.
 	u.Gate.Close()
 	if free, err := u.FreeSpace(u.Data); err != nil || free < store.SnapshotSpace(u.Data) {
@@ -248,6 +283,7 @@ func (u *updater) run(ctx context.Context, j jobs.Job) error {
 	}
 	swapped, cleanNew, cleanSnap = true, false, false
 	u.Log.Info("update: the new version is in place; restarting into its trial", "from", u.Version, "to", m.Version)
+	u.setStep(j.ID, stepRestart)
 	u.Exit()
 	// Stay running until the shutdown cancels this job: the next boot settles it.
 	<-ctx.Done()
@@ -268,6 +304,7 @@ func (u *updater) quiesce(ctx context.Context, self int64) (string, bool) {
 			o := others[0]
 			blocking = fmt.Sprintf("%s job %d (%s)", o.Kind, o.ID, o.LockKey)
 		}
+		u.setStep(self, stepJobs)
 		if !u.Now().Before(deadline) {
 			return blocking, false
 		}

@@ -158,10 +158,20 @@ bin/sesign sign --key ~/.serverdock-release/current.sekey \
 
 (With the `next` key use the same `openssl dgst -sha256 -sign` form on that file.) The main manifest's format is unchanged, so older hubs keep verifying it.
 
+**What is new, for the update dialog** (plan 0054): when the version's `CHANGELOG.md` section has a **What you get.** part, `make release-manifest` also writes `dist/serverdock-news.txt` (at most 6 lines of 200 plain characters: the list under that line, or else its sentences; it fails when they do not fit) and `make release-verify` compares it with the draft's copy. Read it, then sign it in the same session, with the same key:
+
+```sh
+bin/sesign sign --key ~/.serverdock-release/current.sekey \
+  --in dist/serverdock-news.txt --out dist/serverdock-news.txt.sig
+```
+
+Upload `dist/serverdock-news.txt.sig` with the other signatures. No update depends on it: without it the dialog shows no list, only the link to the release notes.
+
 Upload the signatures and, for the record, the bench figures:
 
 ```sh
 gh release upload vX.Y.Z dist/serverdock-release.txt.sig dist/serverdock-agent-release.txt.sig
+gh release upload vX.Y.Z dist/serverdock-news.txt.sig   # only when there is a news file
 gh release upload vX.Y.Z bench.txt     # the `serverdock bench` output from the VPS run (plan 0009 step 16); not trusted, for people
 ```
 
