@@ -273,7 +273,8 @@ test('Update now while somebody else updates follows theirs', async ({ page, ser
 	await expect(page.getByRole('dialog')).not.toContainText('was not started');
 });
 
-test('a failed read can be tried again', async ({ page, server, admin }) => {
+test('a failed read can be tried again', async ({ page, server, admin, allow5xx }) => {
+	allow5xx();
 	const is = await server_(page);
 	await signIn(page, server, admin);
 	await page.goto(`${server.baseURL}/`);
