@@ -114,7 +114,7 @@
 				// The link was opened a second time (a reload, another tab): a new key, and the old one no longer works.
 				if (await begin()) {
 					await go('enroll');
-					return fail(`The ${reset ? 'reset code' : 'link'} was opened again, so the earlier authenticator key no longer works. Delete that entry in your app and scan the new code.`);
+					return fail(`The ${reset ? 'reset code was used' : 'link was opened'} again, so the earlier ${reset ? 'authenticator key' : 'code'} no longer works. Delete that entry in your app and scan the new code.`);
 				}
 				return;
 			case 'invalid_code':
