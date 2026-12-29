@@ -242,8 +242,7 @@ func TestResetLoginBesideARunningServer(t *testing.T) {
 	addrs, stop := startServer(t, cfg)
 	defer func() { _ = stop() }()
 	a := newAdminSession(t, addrs.HTTPS, cfg.Data)
-	// An app's public port and an open terminal of the person: the port keeps answering
-	// through the reset, the terminal ends.
+	// An open terminal of the person ends with the reset.
 	var session string
 	var user int64
 	if err := addrs.db.R.QueryRow(`SELECT public_id, user_id FROM sessions`).Scan(&session, &user); err != nil {
