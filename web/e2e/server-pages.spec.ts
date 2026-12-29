@@ -182,3 +182,237 @@ test.describe('The pages of the server', () => {
 		await expectNoAxeViolations(page, 'another server, a tab for this server only');
 	});
 });
+
+// The accessibility pass over these pages: what is heard, where focus goes, and what a closed or second dialog does.
+test.describe('The pages of the server: focus, announcements and a change that goes on', () => {
+	const local = (server: { baseURL: string }, sub = '') => `${server.baseURL}/servers/local${sub}`;
+	const settings = (over: Record<string, unknown> = {}) => ({ ...SERVER_READS['host.server_settings'](), ...over });
+	const tabs = (page: Page) => page.getByRole('navigation', { name: 'This server pages' });
+
+	test('A change whose dialog is closed goes on in another tab; its end is said there; a second one is refused', async ({ page, server, admin }) => {
+		const h = await fake(page, { 'host.swap_make': queued, 'host.timezone_set': queued });
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/settings'));
+		await expect(tabs(page)).toBeVisible();
+		h.job = { ...DONE, state: 'running', outcome: 'running' };
+		await page.getByRole('button', { name: 'Make swap file' }).click();
+		const dlg = page.getByRole('dialog');
+		await dlg.getByRole('button', { name: 'Make swap file' }).click();
+		await expect(dlg).toContainText('You can close this: the work goes on.');
+		await page.keyboard.press('Escape');
+		// A new question while it runs: the running one is shown, with why, and nothing is sent.
+		await page.getByLabel(/^Zone of the server/).selectOption('Asia/Dubai');
+		await page.getByRole('button', { name: 'Change time zone' }).click();
+		await expect(dlg.getByRole('alert').filter({ hasText: 'Not started: “Making the swap file” is still running.' })).toBeVisible();
+		await expect(dlg.getByTestId('run-steps')).toContainText('The server is working on it.');
+		await expectNoAxeViolations(page, 'a second change is refused');
+		await page.keyboard.press('Escape');
+		expect(bodies(h, 'host.timezone_set')).toHaveLength(0);
+
+		await tabs(page).getByRole('link', { name: 'Logs' }).click();
+		await expect(page.getByRole('heading', { level: 1, name: /This server\s*, Logs/ })).toBeFocused();
+		const end = page.getByTestId('run-ended');
+		await expect(end).toBeEmpty();
+		h.job = DONE;
+		await expect(end).toContainText('Making the swap file: A 2 GB swap file is in use');
+		await noScroll(page);
+		await expectNoAxeViolations(page, 'the end of a closed change');
+		await page.getByRole('button', { name: /^Dismiss/ }).click();
+		await expect(end).toBeEmpty();
+		await expect(page.getByRole('heading', { level: 1 })).toBeFocused();
+	});
+
+	test('Clean all: the steps still waiting run after the dialog is closed and the tab is left; a reason is shown where nothing can be freed', async ({ page, server, admin, allow5xx }) => {
+		allow5xx(); // a test server has no Docker
+		const h = await fake(page, { 'host.disk_clean_logs': queued, 'host.disk_clean_packages': queued, 'cleanup.run': () => ({ summary: 'Removed 2 images.' }), 'docker.prune': () => ({ summary: 'Removed 1 container.' }) });
+		h.job = { ...DONE, state: 'running', outcome: 'running' };
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/disk'));
+		await page.getByRole('button', { name: /^Clean all, up to/ }).click();
+		const dlg = page.getByRole('dialog');
+		await dlg.getByRole('button', { name: 'Clean all of these' }).click();
+		await expect.poll(() => bodies(h, 'host.disk_clean_logs').length).toBe(1);
+		await expect(dlg).toContainText('Reloading or closing the browser stops the steps that are still waiting.');
+		await page.keyboard.press('Escape');
+		await tabs(page).getByRole('link', { name: 'Logs' }).click();
+		h.job = DONE;
+		await expect.poll(() => bodies(h, 'host.disk_clean_packages').length).toBe(1);
+		await expect(page.getByTestId('run-ended')).toContainText('Freeing space on this server:');
+	});
+
+	test('Menus on a low screen stay inside it and scroll; a disabled item says why and takes focus', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page, { 'host.server_settings': () => settings({ journal_bytes: 0 }) });
+		await signIn(page, server, admin);
+		for (const size of [
+			{ width: 640, height: 400 },
+			{ width: 320, height: 480 }
+		]) {
+			await page.setViewportSize(size);
+			await page.goto(local(server, '/terminal'));
+			await page.getByRole('button', { name: 'Free space' }).click();
+			const pop = page.locator('.pop');
+			const why = pop.getByRole('button', { name: /Old system logs.*There is nothing to free\./ });
+			await expect(why).toHaveAttribute('aria-disabled', 'true');
+			await expect
+				.poll(async () => {
+					const b = (await pop.boundingBox())!;
+					return b.y >= 0 && b.x >= 0 && b.y + b.height <= size.height && b.x + b.width <= size.width;
+				})
+				.toBe(true);
+			const all = pop.getByRole('button', { name: /Clean all of these/ });
+			await all.focus();
+			await expect(all).toBeInViewport({ ratio: 0.9 });
+			await why.focus();
+			await expect(why).toBeFocused();
+			await page.keyboard.press('Enter');
+			await expect(page.getByRole('dialog')).toHaveCount(0);
+			await page.keyboard.press('Escape');
+		}
+	});
+
+	test('Disk in forced colours: the list alone says what the bar did', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page);
+		await page.route('**/api/v1/actions/system.disk_usage', (r) =>
+			r.fulfill({ contentType: 'application/json', body: JSON.stringify({ audit: 'not_audited', data: { disk: { total_bytes: 1e11, used_bytes: 4e10, free_bytes: 6e10 }, rows: [{ key: 'data', bytes: 1e9 }] } }) })
+		);
+		await signIn(page, server, admin);
+		await page.emulateMedia({ forcedColors: 'active' });
+		await page.goto(local(server, '/disk'));
+		const card = page.getByRole('group', { name: 'What uses the disk' });
+		await expect(card.getByRole('listitem').filter({ hasText: 'Can be freed' })).toBeVisible();
+		await expect(card.locator('svg.bar')).toBeHidden();
+		await expect(card.locator('svg.k').first()).toBeHidden();
+	});
+
+	test('Focus goes to the card when the action takes its button away; the Remove button keeps its word', async ({ page, server, admin }) => {
+		let folders = [{ path: '/srv/a-rather-long-folder-name-for-the-backups-of-everything' }];
+		const h = await fake(page, { 'host.folder_remove': queued, 'host.server_settings': () => settings({ backup_folders: folders }) });
+		h.job = { ...DONE, state: 'running', outcome: 'running' };
+		await signIn(page, server, admin);
+		await page.setViewportSize({ width: 320, height: 568 });
+		await page.goto(local(server, '/settings'));
+		const card = page.getByRole('group', { name: 'Backup folders on this server' });
+		const remove = card.getByRole('button', { name: /^Remove/ });
+		// One line of words: the button is not higher than a button.
+		expect((await remove.boundingBox())!.height).toBeLessThan(60);
+		await noScroll(page);
+		await remove.click();
+		const dlg = page.getByRole('dialog');
+		await dlg.getByRole('button', { name: 'Stop using folder' }).click();
+		await expect(dlg.getByTestId('run-steps')).toBeVisible();
+		await dlg.getByRole('button', { name: 'Close' }).click();
+		await expect(remove).toBeFocused();
+		folders = [];
+		h.job = DONE;
+		await expect(remove).toHaveCount(0);
+		await expect(card.getByRole('heading', { name: 'Backup folders on this server' })).toBeFocused();
+	});
+
+	test('SSH keys: a wrong code is announced with the focus in its field, the pasted key stays, equal names are told apart', async ({ page, server, admin }) => {
+		const print = (c: string) => `SHA256:${c.repeat(43)}`;
+		const keys = SERVER_READS['host.ssh_keys']();
+		keys.accounts[0].keys = ['a', 'b'].map((c) => ({ fingerprint: print(c), name: 'laptop', type: 'ssh-ed25519', removable: true }));
+		let tries = 3;
+		const h = await fake(page, { 'host.ssh_keys': () => keys, 'host.ssh_key_add': () => ({ refuse: [403, 'invalid_code', `wrong ${tries--}`] }) });
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/settings'));
+		await page.getByRole('button', { name: `Remove laptop of deploy, fingerprint ${print('b')}` }).click();
+		const dlg = page.getByRole('dialog');
+		await expect(dlg).toContainText(`Fingerprint: ${print('b')}`);
+		await page.keyboard.press('Escape');
+
+		const line = `ssh-ed25519 ${'A'.repeat(40)} me@laptop`;
+		await page.getByRole('button', { name: 'Add key' }).click();
+		await dlg.getByLabel('Public key').fill(line);
+		await dlg.getByRole('button', { name: 'Continue' }).click();
+		const field = dlg.getByLabel('6-digit code');
+		await field.fill('123456');
+		await field.press('Enter');
+		await expect(dlg.getByRole('alert').filter({ hasText: 'That code is wrong.' })).toBeAttached();
+		await expect(field).toBeFocused();
+		expect(bodies(h, 'host.ssh_key_add')).toHaveLength(1);
+		await page.keyboard.press('Escape');
+		await page.getByRole('button', { name: 'Add key' }).click();
+		await expect(dlg.getByLabel('Public key')).toHaveValue(line);
+	});
+
+	test('Terminal under Settings says why no user can be chosen', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page, { 'host.ssh_keys': () => ({ refuse: [503, 'unavailable', 'The keys could not be read.'] }) });
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/settings'));
+		const card = page.getByRole('group', { name: 'Terminal on the server' });
+		await expect(card.getByText('The Linux users could not be read, so the terminal cannot be turned on here now.')).toBeVisible();
+		await expect(card.getByRole('button', { name: /^Turn on/ })).toBeDisabled();
+		await expect(card.getByLabel('Linux user it runs as')).toHaveAccessibleDescription(/could not be read/);
+	});
+
+	test('Check: when the server cannot be checked the counts say Unknown and the panel lines are shown, focus stays usable', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page, { 'host.check': () => ({ refuse: [503, 'unavailable', 'The server did not answer.'] }) });
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/check'));
+		await expect(page.getByRole('alert').filter({ hasText: 'The server could not be checked' })).toBeVisible();
+		await expect(page.getByTestId('check-counts').getByText('Unknown', { exact: true })).toHaveCount(5); // the term and four figures
+		await expect(page.locator('li[data-state]').filter({ hasText: 'Backup of ServerDock' })).toBeVisible();
+		await noScroll(page);
+		await expectNoAxeViolations(page, 'a check that failed');
+	});
+
+	test('Overview: the CPU is read once more after 15 seconds', async ({ page, server, admin, allow5xx }) => {
+		allow5xx();
+		await fake(page);
+		await signIn(page, server, admin);
+		await page.clock.install();
+		const host = { hostname: 'vps-1', sampled_at: new Date().toISOString(), cpu_count: 2 };
+		await mockHost(page, host);
+		await page.goto(local(server));
+		await expect(page.getByText('measured after 15 seconds')).toBeVisible();
+		await mockHost(page, { ...host, cpu_used_pct: 37 });
+		await page.clock.fastForward('00:16');
+		await expect(page.getByText('37 %')).toBeVisible();
+	});
+
+	test('Services: how many are left is announced after a search or a filter, and the search keeps the focus', async ({ page, server, admin }) => {
+		await fake(page);
+		await signIn(page, server, admin);
+		await page.goto(local(server, '/services'));
+		const said = page.getByRole('group', { name: 'System services' }).getByRole('status');
+		const search = page.getByLabel('Search services');
+		await page.getByRole('button', { name: /^All/ }).click();
+		await expect(said).toHaveText('10 services shown.');
+		await search.fill('cron');
+		await expect(said).toHaveText('1 service shown.');
+		await expect(search).toBeFocused();
+	});
+
+	test('The links above the heading are big enough to touch, with a visible focus', async ({ page, server, admin }) => {
+		await fake(page);
+		await signIn(page, server, admin);
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.goto(local(server, '/logs'));
+		for (const name of ['Infrastructure', 'Servers']) {
+			const b = (await page.locator('.server-head .eyebrow').getByRole('link', { name }).boundingBox())!;
+			expect(b.height).toBeGreaterThanOrEqual(44);
+			expect(b.width).toBeGreaterThanOrEqual(44);
+		}
+		await noScroll(page);
+		await expectNoAxeViolations(page, 'the breadcrumb on a phone');
+	});
+
+	test('A member gets neither menu, and nothing about the server is asked; focus stays on the page', async ({ page, server, admin }) => {
+		const h = await fake(page);
+		await signIn(page, server, admin);
+		await page.route('**/api/v1/auth/session', async (route) => {
+			const res = await route.fetch();
+			await route.fulfill({ response: res, json: { ...(await res.json()), role: 'member', may: ['system.info'] } });
+		});
+		await page.goto(local(server, '/disk'));
+		await expect(page.getByRole('heading', { name: 'This page needs an administrator' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Free space' })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Server', exact: true })).toHaveCount(0);
+		expect(h.sent).toHaveLength(0);
+	});
+});
