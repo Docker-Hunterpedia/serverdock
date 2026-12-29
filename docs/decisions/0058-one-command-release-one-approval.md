@@ -1,6 +1,6 @@
 # 0058 — One command releases, with the key in the Secure Enclave and one approval on GitHub
 
-**Status:** accepted (asked for by the maintainer, 2026-12-29). **Date:** 2026-12-29. Adds to [0017](0017-signed-releases-and-rollback.md).
+**Status:** accepted (asked for by the maintainer, 2026-12-29). **Date:** 2026-12-29. Adds to [0017](0017-release-signing.md).
 
 ## Context
 
