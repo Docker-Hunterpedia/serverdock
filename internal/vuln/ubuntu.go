@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/debver"
@@ -115,7 +116,7 @@ func attr(e xml.StartElement, name string) string {
 }
 
 var (
-	ovalTime    = regexp.MustCompile(`<oval:timestamp>([0-9T:-]{19})</oval:timestamp>`)
+	ovalTime    = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`<oval:timestamp>([0-9T:-]{19})</oval:timestamp>`) })
 	testRefMark = []byte(`test_ref="`)
 )
 
@@ -131,7 +132,7 @@ func ovalTables(t Task, pkgs []Package, a *Answer) (map[string]ovalRef, error) {
 	if err != nil {
 		return nil, err
 	}
-	if m := ovalTime.FindSubmatch(head); m != nil {
+	if m := ovalTime().FindSubmatch(head); m != nil {
 		if at, err := time.Parse("2006-01-02T15:04:05", string(m[1])); err == nil {
 			a.ListDate = at.UTC().Format(time.RFC3339)
 		}

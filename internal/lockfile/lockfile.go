@@ -18,6 +18,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -102,8 +103,9 @@ func (f *found) add(p Package) error {
 // unique sorts and joins equal entries: a package used in production is not "only for
 // development".
 func (f *found) unique() error {
-	slices.SortFunc(f.list, func(a, b Package) int {
-		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Version, b.Version), boolOrder(a.Dev, b.Dev))
+	sort.Slice(f.list, func(i, j int) bool {
+		a, b := f.list[i], f.list[j]
+		return cmp.Or(strings.Compare(a.Name, b.Name), strings.Compare(a.Version, b.Version), boolOrder(a.Dev, b.Dev)) < 0
 	})
 	f.list = slices.CompactFunc(f.list, func(a, b Package) bool { return a.Name == b.Name && a.Version == b.Version })
 	if len(f.list) > MaxPackages {

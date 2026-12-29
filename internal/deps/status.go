@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -126,9 +127,10 @@ func (d *Deps) findings(ctx context.Context, service int64) ([]Finding, error) {
 		}
 		return 1
 	}
-	slices.SortStableFunc(out, func(a, b Finding) int {
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
 		return cmp.Or(yes(a.Harmful)-yes(b.Harmful), yes(a.Used != nil && *a.Used)-yes(b.Used != nil && *b.Used),
-			severityOrder[a.Severity]-severityOrder[b.Severity], strings.Compare(a.Package, b.Package), strings.Compare(a.ID, b.ID))
+			severityOrder[a.Severity]-severityOrder[b.Severity], strings.Compare(a.Package, b.Package), strings.Compare(a.ID, b.ID)) < 0
 	})
 	return out, nil
 }

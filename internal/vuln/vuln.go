@@ -8,7 +8,7 @@ package vuln
 import (
 	"cmp"
 	"errors"
-	"slices"
+	"sort"
 	"strings"
 )
 
@@ -119,8 +119,9 @@ func Sort(f []Finding) {
 		}
 		return 1
 	}
-	slices.SortFunc(f, func(a, b Finding) int {
+	sort.Slice(f, func(i, j int) bool {
+		a, b := f[i], f[j]
 		return cmp.Or(cmp.Compare(no(a.Used), no(b.Used)), cmp.Compare(Rank(a.Priority), Rank(b.Priority)),
-			cmp.Compare(no(a.Fixed != ""), no(b.Fixed != "")), strings.Compare(a.Source, b.Source), strings.Compare(b.ID, a.ID))
+			cmp.Compare(no(a.Fixed != ""), no(b.Fixed != "")), strings.Compare(a.Source, b.Source), strings.Compare(b.ID, a.ID)) < 0
 	})
 }

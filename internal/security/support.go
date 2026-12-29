@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"sort"
 	"strconv"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/eol"
@@ -167,6 +168,7 @@ func (d *Deps) things(ctx context.Context, dates eol.Dates) ([]Thing, error) {
 		}
 	}
 	rank := map[string]int{eol.Ended: 0, eol.Ending: 1, eol.Supported: 2, eol.Unknown: 3}
-	slices.SortStableFunc(out[2:], func(a, b Thing) int { return rank[a.State] - rank[b.State] })
+	rest := out[2:]
+	sort.SliceStable(rest, func(i, j int) bool { return rank[rest[i].State] < rank[rest[j].State] })
 	return out, nil
 }
