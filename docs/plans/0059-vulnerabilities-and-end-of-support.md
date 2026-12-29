@@ -1,6 +1,6 @@
 # Plan 0059 — Known vulnerabilities and end of support (Phase 3C: C1, C2)
 
-**Status:** DRAFT, for review. Nothing built. **Author:** AI · **Date:** 2026-12-29
+**Status:** APPROVED, with the required changes of the security and systems reviews folded in (table at the end). Both open questions were answered as recommended. **Author:** AI · **Date:** 2026-12-29
 **Parent:** [plan 0048](0048-phase-3.md), 3C. **Rules:** [features](../features.md) §15, [ADR 0007](../decisions/0007-telemetry.md), [ADR 0053](../decisions/0053-ai-through-mcp-only.md), [ADR 0054](../decisions/0054-root-helper-for-buttons.md). **Sister plans:** 0060 (SSH), 0061 (app dependencies). **Screens:** ShieldDock tabs Overview, Vulnerabilities and End of support of the approved mock.
 
 ## Goal
@@ -53,34 +53,41 @@ Rejected: Ubuntu's USN file (2 MB, only what is fixed, so nothing about open pro
 
 ### D1 — Off until one button is pressed
 
-ADR 0007 and features §15 say nothing leaves unasked. The page starts with one card, "Turn on the daily check". It names the four hosts, what they learn, and the size of a day's download. After that it runs daily until switched off. The end-of-support page works at once from the copy inside the program (D8).
+ADR 0007 and features §15 say nothing leaves unasked. The page starts with one card, "Turn on the daily check". It names the four hosts, what they learn, and the size of a day's download. After that it runs daily until switched off.
+
+The switch is **not** a housekeeping switch (those are on unless stored off). It is a positive `meta` key `security_check_on`: absent means off. Its own action `security.set_daily` (administrator, session only) sets and clears it. A database from an older version makes no request. The end-of-support page works at once from the copy inside the program (D8).
 
 ### D2 — Download
 
-A housekeeping task `vulnerability_check`: the distribution's file and CISA daily, endoflife.date weekly. "Check now" queues the same work as a job of a new kind `security_check`, a member of `jobs.LongKinds`, so it never runs beside a build or backup.
+**One job kind.** The daily housekeeping task `vulnerability_check` only **queues** the job `security_check` (as `auto_update` does); it downloads nothing itself, because a task is cut off after 10 minutes. "Check now", the daily run and the re-read after an update (D5, "without download") are that same job, in `jobs.LongKinds`, with one lock key and one total limit of 15 minutes. Two waiting ones become one. After a crash or restart in the middle nothing but the next run is needed; temporary files are removed at the start of a run.
 
-- Reuse the `fetch` rules: HTTPS, status 200, no redirect, time limit 3 minutes. Caps: 32 MB for Ubuntu, 8 MB for the others. `fetch` moves to a small shared package; `netdata` keeps its behaviour.
-- The body goes to a temporary file, never into memory. The old file stays in force until the new one was read well (as `internal/netdata/files.go`).
-- `If-None-Match`/`If-Modified-Since` save a repeated download. **To be proven (S2)** that the hosts answer 304. If not, Ubuntu costs up to about 15 MB a day, and the page says so.
-- A file is refused when it is cut, for another release, or has under half the entries of the last good one.
-- After a good read the raw distribution file is **kept**: re-reading after an update (D5) needs no download.
+- The `fetch` rules of `internal/deploy/netdata.go`: HTTPS, status 200, no redirect, a time limit of 3 minutes, public addresses only. They move to `internal/fetch`. Caps: 32 MB for Ubuntu, 8 MB for the others.
+- The body goes to a temporary file, never into memory. The old file stays in force until the new one was read well.
+- Only `If-Modified-Since` is sent, and only where the host gives `Last-Modified`. **No ETag is sent back**: it is a value the other side chooses and could recognise a server by after its address changed.
+- A file is refused when it is cut, is for another release, or has under half the entries of the last good one **of the same release**. A smaller file that is still that small at the third daily try is accepted. No button.
+- **The content has its own date**, saved as `content_date`: the generator's time in Ubuntu's file, `dateReleased` in CISA's, `Last-Modified` for Debian. A file older than the last good one is refused. A 304 confirms the fetch, never the content's age.
+- After a good read the distribution file is **kept**: reading again after an update needs no download.
 
 ### D3 — Read in a short-lived child
 
-The panel starts `/proc/self/exe vuln-read-child`, as `execKeysChild` does, with file paths and the release on stdin. It answers strict JSON of at most 1 MB on stdout. No network use, no database, `nice` 19, one at a time, 5 minutes at most.
+The panel starts `/proc/self/exe vuln-read-child` as `execKeysChild` does in **every** point: a fixed environment (`cmd.Env`), working directory `/`, bounded output, unknown fields refused. Paths and the release go in on stdin; strict JSON of at most 2 MB comes back on stdout. No network, no database, one at a time, 5 minutes at most. The child lowers its own priority (`setpriority`, nice 19): the unit has `NoExecPaths=/`, so no `nice` program can be started.
 
-**A danger found while planning.** The child lives in the service's control group. `serverdock.service` sets no `OOMPolicy`. systemd's usual default is `stop`: one process killed for memory **stops the whole panel** (to be proven on each supported system, S3). So:
+**The child does not start unless the installed unit protects the panel.** Under systemd's usual default, one process of the unit killed for memory stops the whole unit, and with it Caddy and every public port, until `Restart=always` brings it back. The template gets `OOMPolicy=continue` (built in Phase 3A, not here). A server updated by the button keeps its old unit, so the panel reads `/etc/systemd/system/serverdock.service` itself. Without the line: "Not checked: ServerDock's service file is from an older version", with the existing repair button. When ServerDock does not run under that unit at all (a container, a development run), there is nothing to protect and the child runs.
 
-1. The child limits itself: `GOMEMLIMIT` at 48 MB, and it ends with "too large" when its own use passes 96 MB (checked while reading). A hard limit by `RLIMIT_DATA` as well, if it works with Go: **to be proven (S1)**.
-2. It raises its own `oom_score_adj` to 1000, so it is chosen before an app or the panel.
-3. The unit template gets `OOMPolicy=continue` (`cmd/serverdock/installtmpl.go`). A dead main process is still restarted by `Restart=always`: **to be proven (S3)**. Servers with an older unit get it at the next root install run.
-4. It does not start with under 200 MB of `MemAvailable`. The page says "Not checked: too little free memory", with the time of the last good answer.
+1. The child sets `GOMEMLIMIT` to 48 MB and ends with "too large" when its **private memory** (`RssAnon`) passes 96 MB.
+2. That alone is not enough (a soft limit, and no check inside one XML token), so the **parent** reads the child's `RssAnon` from `/proc` and kills it at 96 MB. `RLIMIT_DATA` is not used (S1: the Go runtime reserves more than it uses).
+3. The child raises its own `oom_score_adj` to 1000.
+4. It does not start with under 200 MB of `MemAvailable`: "Not checked: too little free memory".
+5. Ended by SIGKILL while the job's own limit has not passed = "too little memory". No second try before the next daily run.
+6. Caps: 1 GB of unpacked bytes for each pass, 1 MB for one XML token or line.
 
-**Reading Ubuntu's file in two passes**, so that only what concerns installed packages is held. Pass 1 reads tests, objects, states and variables: package names → object → test → "less than" version. Pass 2 reads the definitions and keeps those whose tests matter.
+If S3 shows that this is too weak, the next step is a root-made unit of its own for the child (own memory limit, no database). Not built now.
+
+**Reading Ubuntu's file in two passes**, so that only what concerns installed packages is held. Pass 1 reads tests, objects, states and variables. Pass 2 reads the definitions and keeps those whose tests matter.
 
 ### D4 — Measure first, then choose Ubuntu's file
 
-**S1 comes before everything else.** On a 1 GB, 1 CPU server, for the CVE and the PKG file of all three releases: peak RSS, CPU time, unpacked size.
+**S1 comes before S3 to S5** (S2 and S6 do not need the reader). It measures with the reader **linked into the real binary**, in a container limited to 1 GB and 1 CPU, for the CVE and the PKG file of all three releases: peak RSS, CPU time, unpacked size.
 
 | | CVE file | PKG file |
 |---|---|---|
@@ -88,7 +95,7 @@ The panel starts `/proc/self/exe vuln-read-child`, as `execKeysChild` does, with
 | Description | Yes | No |
 | Priority | Yes | Yes |
 
-**Pass mark, set beforehand: peak RSS at most 64 MB and at most 120 seconds of CPU.**
+**Pass mark, set beforehand: private memory (`RssAnon`) at most 64 MB and at most 120 seconds of CPU.** Peak RSS is stated beside it: the program's file pages are shared with the panel.
 
 - The CVE file passes: use it. The plan is written on this.
 - Only the PKG file passes: use it, and the page says "Problems without a fix are not listed" and drops the "No fix yet" state.
@@ -107,10 +114,11 @@ S1 also compares the findings with Ubuntu's `pro security-status` and Debian's `
 - **Kernel:** the running kernel counts, not older ones that are only installed. A fixed kernel that is installed but not running: "Needs a restart".
 - **From another repository** (Docker's own packages, for example): not in the source, so it is counted under "Not checked", with names.
 - After a good update check or installation the child runs again on the kept file, so a fixed problem goes away the same day.
+- `result.json` is written by temporary file and rename, with the list's date and a hash of the package file inside, so that an old result is never shown as today's.
 
 ### D6 — What is never said
 
-"No known problems" appears only when the distribution's file was read well within 3 days and everything matched. Otherwise the state is "Unknown" with the reason and the time of the last good answer; old results stay visible, marked old. The Overview number is a dash, never 0.
+"No known problems" appears only when the distribution's file was fetched well within 3 days, **its content is at most 7 days old**, and everything matched. Otherwise the state is "Unknown" with the reason and the time of the last good answer; old results stay visible, marked old. The Overview number is a dash, never 0.
 
 | Situation | What the page says |
 |---|---|
@@ -118,6 +126,10 @@ S1 also compares the findings with Ubuntu's `pro security-status` and Debian's `
 | Other or newer release without a file | "Unknown: there is no list for <name version>" |
 | Download failed | Last results, "Last read 2 days ago", the reason |
 | Older than 3 days | "Unknown. The last list is from …", results marked old |
+| Content older than 7 days, or without a date | "Unknown. The publisher's list is from …", results marked old |
+| CISA's content older than 30 days | "Used in attacks: unknown" |
+| Old service file | "Not checked: ServerDock's service file is from an older version", with the repair button |
+| Too little free memory | "Not checked: too little free memory", with the time of the last good answer |
 | Child ended early | "The list could not be read: too little memory / took too long / not in the expected form" |
 | CISA missing | "Used in attacks: unknown"; the rest works |
 
@@ -151,17 +163,17 @@ Read when the page opens, at most 200 images, no timer.
 
 ## Data model
 
-- Migration, next free number: `security_sources (source PRIMARY KEY, last_try, last_good, etag, entries, error)`. The switch is a housekeeping switch.
+- Migration, next free number: `security_sources (source PRIMARY KEY, release, last_try, last_good, last_modified, content_date, entries, small_tries, error)`. The switch is `meta` `security_check_on`.
 - Files in `/var/lib/serverdock/vulns/`: the distribution's file, a reduced CISA file, a reduced dates file, `result.json` (at most 2,000 findings and a count of the rest). All can be made again, so **none is in the state backup**.
 
 ## Actions
 
 | Action | Who | Token and MCP |
 |---|---|---|
-| `security.status`: counts, times, sources, end-of-support list | Read | Yes, read only |
+| `security.status`: counts, times, sources, end-of-support list | Read. **Not in `memberApps`**: it names the apps and databases of all projects, so a member is refused (tested) | Yes, read only |
 | `security.vulnerabilities`: the list | Administrator, risk read | Yes, with an administrator's token; also an MCP tool (features §15) |
 | `security.check`: check now | Administrator, session only | No |
-| `housekeeping.set_task` with `vulnerability_check` | As today; the new task is refused to tokens because it starts outgoing requests | No |
+| `security.set_daily`: the daily check on or off | Administrator, session only | No |
 
 The list helps an attacker, so members do not get it. Descriptions come from outside: cleaned with `agent.CleanText`, shown as text, marked untrusted in the MCP answer. No agent message changes.
 
@@ -193,7 +205,7 @@ No new port, secret or root right.
 ## Footprint
 
 - **Idle: nothing.** No process, no timer. Results are read from the file when the page opens.
-- Once a day: at most 15 MB of download, then one child, at most 64 MB for at most 2 minutes at the lowest priority. This is written in `docs/architecture.md` ("Background work").
+- Once a day: at most 17 MB of download, then one child, at most 64 MB of private memory for at most 2 minutes at the lowest priority. This is written in `docs/architecture.md` ("Background work").
 - Disk: under 25 MB. The free-space reserve of 64 MB applies.
 - Server program: at most +60 KB gzip, including the dates. Page: at most +8 KB gzip. Estimates; measured in S8. The agent gets nothing.
 
@@ -201,9 +213,9 @@ No new port, secret or root right.
 
 | Step | Content | Proof |
 |---|---|---|
-| **S1** (M) | Measuring program outside the product, research note: both Ubuntu files, Debian, limits, Pro marks, Debian's licence, comparison with `pro` and `debsecan` | Numbers from a 1 GB server against D4's pass mark. **Nothing else starts before** |
+| **S1** (M) | The reader inside the real binary, research note: both Ubuntu files, Debian, limits, Pro marks, Debian's licence, comparison with `pro` and `debsecan` | Numbers from a 1 GB limit against D4's pass mark. S3 to S5 wait for it |
 | **S2** (S) | Shared `fetch`, sources, table, files, 304 | Tests with a local server: cut, redirect, too large, wrong release, half the entries |
-| **S3** (M) | `internal/debver`, dpkg reader, child, its limits, `OOMPolicy` | Same order as `dpkg` on 10,000 pairs; a child killed for memory leaves the panel running on real systemd |
+| **S3** (M) | `internal/debver`, dpkg reader, child, its limits, the check of the installed unit | Same order as `dpkg` on 10,000 pairs; a child killed for memory leaves the panel running on real systemd |
 | **S4** (M) | Ubuntu and Debian readers, matching, CISA, fixable, kernel | Golden results on cut real files; an old `openssl` is named with its update |
 | **S5** (S) | Task, job, actions, alerts, MCP tool | Pin tests; one alert per episode; unknown never closes one |
 | **S6** (M) | End of support: built-in copy, weekly file, versions from images | Each product against a real image; a clock set forward |
@@ -212,6 +224,7 @@ No new port, secret or root right.
 
 ## Tests
 
+- From the reviews: a database of the previous version makes no request; an old file, 304 for 8 days and a step backwards; a member refused `security.status`; the child's environment, directory and unknown fields; no start without `OOMPolicy=continue`.
 - **Unit and fuzz:** version order, dpkg file (removed packages, `Source:` with its own version, cut file), OVAL and Debian readers, CISA, dates around 90 days, truncated bzip2 and zlib, unpacking bombs.
 - **Integration:** containers of Ubuntu 22.04, 24.04, 26.04, Debian 12 and 13 with an old package held back; after the update the finding goes. A third-party package counts as "not checked".
 - **Honesty:** each source missing on its own; no state says "none" or 0.
@@ -227,7 +240,26 @@ No new port, secret or root right.
 
 `security` (D1 to D3, actions, texts from outside), `systems` (D3, D4, D6), `footprint` (S1 and S8), `accessibility` (S7), `reviewer`.
 
-## Questions for the maintainer
+## Review changes
+
+| Review change | Where solved |
+|---|---|
+| sec 1: a list that stands still counts as fresh | D2 (`content_date`), D6, data model, tests (S2) |
+| sec 2: who sees the end-of-support list | Actions; test (S5) |
+| sec should 1: limit not only in the child | D3 point 2 and 6 (S3) |
+| sec should 2: no ETag | D2 (S2) |
+| sec should 3: child started as `execKeysChild` | D3; test (S3) |
+| sys 1: old unit runs the child unprotected | D3, D6 (S3). The template line itself is built in Phase 3A |
+| sys 2: a housekeeping switch is on by default | D1, Actions, data model (S2, S5) |
+| sys 3: work does not fit a task | D2 (S5) |
+| sys 4: measure the real binary, private memory | D4, D3 (S1) |
+| sys 5: half the entries can lock | D2 (S2) |
+| sys should 1: S1 blocks only S3 to S5 | D4 |
+| sys should 2, 3: tell a kill; no second try | D3 point 5 |
+| sys should 4: `result.json` | D5 |
+| sys should 5: own unit for the child | D3, named only |
+
+## Questions for the maintainer (answered as recommended)
 
 1. **Off until one button is pressed, or on from the start?** Recommended: off, as ADR 0007 says. On from the start would need that ADR changed.
 2. **The install button installs all waiting updates.** Recommended: yes, and say so. Installing only some needs a new root job and can leave half-updated packages.
