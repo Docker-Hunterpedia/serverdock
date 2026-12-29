@@ -1,0 +1,747 @@
+# Plan 0056 — Moving in, part 1: guest install, check, copy and test (Phase 3B: B0, B1, B2, B4)
+
+**Status:** DRAFT, for review. Nothing built, no experiment run. **Author:** AI · **Date:** 2026-12-29
+**Parent:** [plan 0048](0048-phase-3.md), 3B. **Decision:** [ADR 0055](../decisions/0055-moving-in-beside-the-old-panel.md). **Research:** [08](../research/08-import-dokploy-coolify.md), read over the web only.
+**Next:** [plan 0057](0057-load-data.md) (load data, no need to wait for B0) and [plan 0058](0058-switch-and-finish.md) (switch and finish).
+**Screens:** `preview/import` (start, check, choose, copy, banner) of the approved preview.
+
+Dokploy v0.32.1 is the version this plan is written for. **"To be proven (D7)"** means: an assumption, and experiment D7 of the [B0 list](#b0-the-proof-experiments) decides it.
+
+## Goal
+
+A person installs ServerDock on the server that runs their Dokploy. Nothing there changes. They see what would move, what needs them and what cannot move. They start copies of their apps in ServerDock and test them, while the old apps keep serving visitors.
+
+Roadmap: Phase 3B, items B0, B1, B2 and B4.
+
+## Out of scope
+
+- Moving a domain, stopping the old app for good, taking ports 80 and 443: plan 0058.
+- The reader for Coolify's records (B7) and ServerDock to ServerDock (B8). The installer and the Docker report know Coolify. Its experiments run now, with B0.
+- Taking over without a copy. Reusing the old volume.
+- Changing anything in the old panel: its database, its settings, its Git webhooks.
+- Building with Nixpacks, Railpack or Buildpacks. More than one copy of an app, Swarm placement and update rules.
+- Webhooks, previews, users, S3 destinations and registry logins: listed as "Set up again", never copied.
+- A Swarm with more than one node: the check names it and stops there.
+- Compose **files** with separating networks. The move keeps such networks (D14); pasted files are still refused.
+
+## What exists
+
+| Part | Where | Used for |
+|---|---|---|
+| Port check, install only when 80 and 443 are free | `internal/checks/ports.go` `checkPorts` | D1 |
+| Installer, question on the terminal, checks | `cmd/serverdock/installenv.go`, `installplace.go`, `installtmpl.go` | D1, D2 |
+| Listeners | `cmd/serverdock/server.go` (`--listen`, `--https-listen`), `internal/agent/proxy/proxy.go` `BuildConfig` | D2, D3 |
+| Reading a container ServerDock did not make | `internal/agentops/adopt.go` (`judgeContainer`, `mounts`, `networks`, `AdoptRaw`), `dockerapi/adopt.go` | D6, D10 |
+| Dry run, durable states, way back | `internal/adopt/` (`plan.go`, `start.go`, `run.go`, `return.go`) | D9, D12 |
+| Copy into a new volume with a check of every entry | `internal/agentops/adoptops.go` `adoptStream`, `volumein.go` `putTar`, `sumVolume` | D12 |
+| Database backup and load | `internal/backup/`, plan 0057 | D11 |
+| Recording a service as a managed database | `internal/databases/register.go` (`judge`) | D11 |
+| "Only these addresses" on an app, with an end time | `internal/guard`, [guide](../guides/app-protection.md) | D13 |
+| Stop and Start, own networks | plans [0052](0052-stop-and-start.md), [0053](0053-networks.md) | D12, D14 |
+
+Adoption itself cannot do the move: it refuses every Swarm container, and every Dokploy application and database is one. It also refuses images that were built on the server.
+
+## Design: guest install (B1)
+
+### D1. Recognise who holds the ports
+
+`checkPorts` also says who publishes 80 and 443. The answer is a kind, not only a sentence.
+
+| Kind | How it is told | Offer |
+|---|---|---|
+| `dokploy` | the container `dokploy-traefik` publishes the port, and a Swarm service `dokploy` exists | guest install |
+| `coolify` | the container `coolify-proxy`, and a container `coolify` | guest install |
+| `docker` | any other container | guest install; the report lists containers, and moving them is today's adoption |
+| a program on the host (nginx, Apache) | from `/proc` | refused as today |
+
+- A name proves nothing. It only decides which words are shown and which reader is offered. It gives no right.
+- On a terminal the installer asks: "Dokploy uses ports 80 and 443. Install beside it, with the panel on port 8443? Nothing of Dokploy is changed. [y/N]". Without a terminal it needs `--beside`.
+- **8443 must be free**, else it is refused with the holder's name. There is no option for another port.
+- Memory: a guest install needs 250 MB available now. Under that it is refused, with the numbers. The other checks stay.
+- The installer never touches Swarm, Docker's settings or the old panel's folders. A test compares `docker service ls`, `docker ps`, `docker network ls` and `/etc/dokploy` before and after.
+
+### D2. One word in the database: `front`
+
+`meta.front` is `guest` or `front`. It decides the listeners at start.
+
+| | `guest` | `front` (every install today) |
+|---|---|---|
+| Panel | `:8443` | `:443` |
+| Port 80 | not opened | redirect, HTTP-01 |
+| Certificates | none asked for | as today |
+
+- The installer writes `/etc/serverdock/guest.env` (root's, one fixed line), and the unit reads it with `EnvironmentFile=-`. It counts **only** when the database has no `front` yet. From then on the database decides.
+- Why: plan 0058 has to change the ports in one moment and back again. The process may bind low ports already (`CAP_NET_BIND_SERVICE`), so this needs no root, no edit of a file and no restart. `server.env` belongs to the administrator and is never written.
+- `--listen` or `--https-listen` in `server.env` win over `front`. Then the finish page of 0058 is refused and says which line to remove.
+- 80, 443 and 8443 are always in `reservedPorts`.
+- An existing install has no row: it is `front`. Nothing changes for it.
+
+### D3. What a guest does not do
+
+The rule is in one place, the proxy's config generator: **in `guest` it writes no automation at all**, whatever the domains table says. A test loads a config with ten domains and finds no ACME part.
+
+| Thing | As a guest |
+|---|---|
+| Adding a domain | possible; its state is "Waits for ports 80 and 443". No order, no failure count, no alert |
+| The panel's own domain, and that step of the setup | refused, "after the move" |
+| The certificate jobs and domain checks | skip guest installs |
+| Git webhooks to ServerDock | the Git host does not accept the panel's self-made certificate, so deploys are started by hand until the finish. The page says so |
+| Public app ports, backups, updates, alerts | as always |
+| `serverdock doctor` | "Guest: Dokploy holds 80 and 443" is good, 8443 not answering is bad |
+
+The installer ends with two ways to open the panel: `https://SERVER-IP:8443/setup`, and `ssh -L 8443:127.0.0.1:8443`. It says that the provider's firewall may need port 8443. It prints the fingerprint as today.
+
+## Design: check step (B2)
+
+### D4. Where the old panel is
+
+- **This server:** the local agent looks.
+- **Another server:** one command there installs ServerDock's agent, with root's consent to be read: `serverdock agent moving-out on`. The panel cannot switch that on. The agent runs without its proxy there, because 80 and 443 are taken. It ends by itself after 14 days or with `off`.
+
+**An API key is not built** (see [questions](#questions-for-the-maintainer)). For another server the agent is needed anyway, because no API gives the data. With the agent there, one reader does both cases. A second reader would hold a key with full rights on the old panel, and would have to follow the old API too.
+
+The ops of this plan are `LocalOnly`, except on an agent with `moving-out` on, which announces the capability `movingout/1`. The agent checks its own switch again at every op.
+
+### D5. The report from Docker
+
+A new read-only op `old_look`. It reads containers, Swarm services, their state, images, networks and volumes, and returns named fields.
+
+- New Docker calls: `GET /info` (Swarm state, number of nodes), `GET /services`, `GET /nodes` only when there is more than one. New file `internal/agent/dockerapi/swarm.go`.
+- It returns: name, image, running copies, published ports, mounts, networks, **names** of variables, and labels from a fixed list (`dokploy.*`, `coolify.*`, the two Compose names, and the `Host(...)` part of Traefik rules). No value of a variable. Other labels are counted, not shown.
+- Everything is cleaned with `agent.CleanText`. Bounds: 500 services, 2 MiB.
+- Volume sizes are asked with a button-free second call (`VolumeSizes`, at most 2 minutes). Until then "Size not known yet".
+- Projects come from the labels. An app without them is under "Project not known" (to be proven which installs lack them, D2).
+
+**Unknown is shown as unknown.** Git source, schedules, database backups and the domains of Dokploy applications are not in Docker. The page says "Not known yet" and offers the records.
+
+### D6. Reading Dokploy's records
+
+A button for an administrator, with a fresh code and an entry in the activity log. It is a separate action, never part of the report.
+
+**What is read.** One fixed SQL text for each known version, in the program. Named columns only. It never says `*`, and it never asks for a variable's value:
+
+| From | What for | Kept as |
+|---|---|---|
+| `project`, `environment` | names | plain |
+| `application`, `compose`, database tables | id, name, `appName`, source type, repository, branch, build type, Dockerfile path, auto-deploy on or off | plain; a login inside a Git address is cut off in the agent |
+| `domain` | host, path, port, https, kind of certificate, strip prefix | plain |
+| `mount` | kind, target, volume name | plain; **never the file's content column** |
+| `redirects`, `port` | rules, ports | plain |
+| `security` | user name and password | the password becomes ServerDock's own hash in memory; the text is never stored |
+| `schedule` | name, time, kind; the command | the command is **sealed**: it may hold a secret |
+| `backup`, `destination`, `registry` | names and times | plain, "Set up again" |
+
+**Values come from Docker, not from the records.** The running service holds every variable as the app sees it, with references already filled in. So ServerDock never reads the encrypted columns, never needs the old panel's encryption key, and holds no code for its cipher. What this loses: variables saved but not deployed since, variables of an app that was never deployed, and values used only while building. The page names them, and the person types them. A value that starts with `enc:v1:` or is `[redacted]` is refused.
+
+**How it is read.**
+
+1. The agent finds the container of the Swarm service `dokploy-postgres`, and checks its image is `postgres`.
+2. It runs `psql` in there with a fixed argument list, no shell, as the user `dokploy` (to be proven that no password is asked, D4). The session is `BEGIN TRANSACTION READ ONLY`, with a time limit of 10 s and `lock_timeout` 1 s, and ends with `ROLLBACK`. Not one byte comes from the request.
+3. The first statement compares names and types of all columns used with the known set, and reads the newest migration. **Anything unknown: nothing more is read.** The page says "This Dokploy version is not known to ServerDock", and the report from Docker stays usable. The version number of the image is shown but decides nothing: the tag is often `latest`.
+4. The answer is one JSON object of at most 4 MiB, decoded strictly in a type with `String() = "[records]"`.
+
+**Rules for the records.** They are secrets.
+
+- Never logged: errors are fixed sentences, and `psql`'s own words are dropped (they can quote data).
+- Never sent to a browser: the browser gets the plain fields through a type of its own. A sealed field reaches it only as "has a command".
+- Never in an audit row, a job's input, a support bundle or an alert. Never to a token or an AI client.
+- Sealed with the master key, bound to the move's row. Deleted when the move ends, when the person presses "Forget what was read", or 30 days after the last use at the next start or daily job.
+- A sentinel test plants values in every column of a stand-in database and looks for them in all answers, logs, files and database bytes, as `TestAppSecretsNeverLeakThroughDeployReads` does.
+
+### D7. The verdict for each app
+
+Pure Go, one table with tests: `internal/movein/verdict.go`. It gives a word, a reason and what is needed.
+
+| Finding | Verdict |
+|---|---|
+| Fixed image from a registry; managed engine; MariaDB and libSQL by volume (D11) | Moves by itself |
+| Git with a Dockerfile, or a static site | Needs you: connect Git |
+| Built with anything else | Needs you: a Dockerfile, or a ready image in a registry |
+| Private image | Needs you: the registry's login |
+| Values not known (above) | Needs you: type them |
+| Traefik rule without an equal here (strip prefix, forward auth, custom middleware) | Needs you: move without it, or leave the app. **Forward auth: moving without it is refused** until the person has set another protection |
+| Basic auth from labels (Compose), or sign-in that could not be read | Needs you: set a login. The domain cannot be switched before (0058) |
+| Bind mount of a host folder | Needs you: allow the folder, or leave the app |
+| A file mount of the old panel | moves as a secret config file (D10) |
+| More than one copy, placement, update rules | Moves; the page says "one copy here" |
+| Privileged, devices, extra capabilities, the Docker socket, host network | Stays outside |
+| One volume used by several apps | They become one group. Two apps writing one volume: Stays outside, because ServerDock gives a volume to one app |
+
+**Groups.** Apps that share a database, a volume or a Compose stack are one group. "Uses the database" is found by the database's host name in a variable's value, compared **in the agent**; only the pair of names leaves it. The person can join groups, not split a found one.
+
+### D8. Room for both
+
+- Disk: the group's volumes and databases, twice for databases (dump and data), plus images, plus the 1 GiB that always stays free.
+- Memory: what the group's old containers use now (`docker stats`, one look) plus 100 MB must be available. ServerDock's own share is counted already.
+- Checked when the page is opened and again when a job starts. Too little: the job is refused with the numbers. The page then says "Test one group, stop its copy, then test the next".
+
+## Design: copy and test (B4)
+
+### D9. A move is saved
+
+One open move for each old panel. Migration, next free number:
+
+| Table | Columns |
+|---|---|
+| `movein` | id, kind (`dokploy`, `coolify`, `docker`), server_name NULL = this one, old_version, state (`open`, `done`, `cancelled`), report_json (plain fields), records BLOB sealed, records_at, created_by, created_at, ended_at |
+| `movein_groups` | id, movein_id, name, position, state, reason, job_id, choices_json, sealed_choices BLOB, tested_at, updated_at |
+| `movein_items` | id, group_id, old_kind (`service`, `container`), old_id, old_created, old_name, old_copies, old_restart, old_image_id, env_digest, service_id NULL, data_way (`none`, `dump`, `volume`) |
+| `movein_mounts` | item_id, target, kind, source, volume, bytes |
+
+Group states in this plan: `found`, `chosen`, `creating`, `copying`, `starting`, `tested`, `failed`. 0058 adds the rest. States are written before the thing is done, with `WriteTxDurable`, as in `internal/adopt/run.go` `mark`. `env_digest` is keyed with the install's secret, so it cannot be tried against guesses.
+
+### D10. Making the services
+
+One job for each group, one group at a time, `jobs.KindMoveinCopy`. It uses today's actions as the person who pressed the button (`actions.Registry.Invoke`), so every check, limit and activity entry is the known one.
+
+1. Project and environment as chosen. Names come from the old ones, made valid; a clash is asked for on the page.
+2. Service from a fixed image (by digest), or from Git with the connection the person chose.
+3. Variables: read by a new op `old_values` **now**, sealed at once, never through the browser. All are secret, except those the image sets.
+4. Command, health check, user, working directory, memory and CPU limit from the old container, through `judgeContainer`. A new option there lets the move, and only the move, accept `com.docker.swarm.*` labels, Swarm's overlay network and its names. Adoption stays as strict as it is.
+5. File mounts become secret config files. Their host paths are below `/etc/dokploy/applications/*/files` or `/etc/dokploy/compose/*/files`, which `BindRules.Outside` refuses. So they are read out of the old container through Docker (`ArchiveGetStat`), not from the disk, and only below these two prefixes.
+6. Scheduled jobs are created **off**. Backup schedules, webhooks and auto-deploy are not created.
+7. **No domain is attached.** It is kept in the choices until 0058 switches it.
+
+**Host names in variables.** Old databases have names such as `shop-db-a1b2c3`. ServerDock's service is called `db`. Every whole host name in a value that belongs to an old service of the same group is replaced. The page lists what changes by name only: "`DATABASE_URL` of web: host `shop-db-a1b2c3` becomes `db`". A name written in the app's code cannot be found, and the test shows it.
+
+### D11. Two ways for data, and the test does what the switch will do
+
+| | Dump and load | Copy of the volume |
+|---|---|---|
+| For | Postgres, MySQL, MongoDB and Redis of an official image and a major version that ServerDock knows, with one database of the user's own and no other login roles | everything else: files, MariaDB, libSQL, ClickHouse, Postgres with several databases or other extensions, unknown versions |
+| Pause for the test | none | the old app stops until its volume is copied, then starts again |
+| How | the old container's own dump program, its output goes through `stream` into 0057's load | a helper mounts the old volume **read only** and is never started; the content goes entry by entry into a new volume (`adoptStream`, `putTar`, `sumVolume`) |
+
+- **The same major version as before**, with the same user, password and database name. So only the host name changes in the apps. Then `databases.register` makes it a managed one, for the engines and names it accepts. Where it refuses, the database stays an ordinary app with volume backups, and the page says why. An upgrade to a newer version is a later, separate button (plan 0042).
+- Files of an app that has no database may be copied for the test **while it runs**: "Files that change meanwhile may be missing in the test". The switch always copies while the old app is stopped.
+- The page says before the start which apps pause, and for how long as an estimate from size. **Nothing pauses without a tick.**
+- Stopping a Swarm app: a new op `old_scale(service id, version, copies)`, only 0 and the number that was recorded. It refuses a service with a `serverdock.*` label and a global service. A Compose container uses `AdoptStop`. The restart policy is recorded and set to `no` until the start, so that a reboot does not start two.
+- If ServerDock dies during a pause, the next start brings the old app back first of all. A file in `DATA/moveins/` holds the commands to do it by hand, as adoption writes it.
+
+### D12. The test copy
+
+- **Real variables are used.** The page says before: "The copy has the real values. It can send mail, charge cards, and take jobs from a queue outside this server." It lists the variables by name whose name looks like mail, payment or a queue, and offers a different value **for the test only**. Those values are sealed beside the group and are gone after the switch.
+- A worker without a web port can be tested without internet with a tick (plan 0053, D4).
+- One attempt, health check as usual. Failure: the reason, the log of the deploy, "Try again" after a change. The old app is not touched.
+- After a test the copy keeps running until the person presses "Stop the copy", or for 24 hours; then the daily job stops it through `services.stop`. Its data is thrown away at the switch and copied again.
+- "Delete this copy" removes what ServerDock made for the group, with a typed name. It never touches the old side.
+
+### D13. The test link
+
+A public port of the app with "Only these addresses", set to the address the person signs in from, ending after 24 hours. After the end the port is closed for everybody. Both exist today: port, guard rule and end time. Nothing new listens.
+
+- It is **plain HTTP**. A second HTTPS service on the panel's address is not possible: the app could then set or overwrite the panel's cookies (`deploy/services.go` warns against it today).
+- Some apps refuse a sign-in without HTTPS. For them the page shows an SSH tunnel: browsers treat `localhost` as safe.
+- An app that sends the browser to its real address shows the **old** app. The page says so next to the link.
+- Behind one office address, everybody there can open it.
+
+### D14. Networks
+
+- The old panel's shared network (`dokploy-network`, `coolify`) is dropped: ServerDock's proxy needs none.
+- A Compose stack with networks that keep services apart gets own networks (0053) with the same members. A service that is only on `internal` networks gets "no internet".
+- Another network outside the stack: shown with who is on it; the person creates a shared network or goes on without it.
+- Never merged silently.
+
+## Actions
+
+All new. Nobody but a signed-in administrator. **No API token, no AI client, no member**; the registry's table tests pin it.
+
+| Action | Risk | Notes |
+|---|---|---|
+| `movein.look` | read, `SessionOnly`, `AuditRead` | the report of D5, saved without values |
+| `movein.read_records` | sensitive, `SessionOnly`, **fresh code** (`RecentCode`) | D6; the activity entry names panel, version and tables |
+| `movein.forget_records` | mutate, `SessionOnly` | |
+| `movein.get` | read, admin, `SessionOnly` | the plain view for the pages |
+| `movein.choose` | sensitive, `SessionOnly` | values the person types: sealed, never returned |
+| `movein.copy` | destructive, `SessionOnly`, `Confirm` = the group's name | queues the job; its plan names every pause |
+| `movein.stop_copy`, `movein.delete_copy`, `movein.cancel` | mutate, destructive, destructive | |
+| `jobs.run_movein_copy` | `JobOnly` | runs as the person who queued it |
+
+The mock says "Only the owner". ServerDock has administrators and members. The words become "Only an administrator".
+
+## Screens
+
+The steps, the verdicts and the banner of the mock stay. What cannot be true:
+
+| On the mock | Why it cannot stay | Smallest change |
+|---|---|---|
+| Another server: address and API key | D4 | one command to run on that server, and "waiting for it" |
+| "Only the owner" | no such role | "Only an administrator" |
+| Test link `https://…:9001`, "opens only for you while you are signed in" | D13 | `http://…:9001`, "opens only from 203.0.113.7, until tomorrow 14:00", with the SSH way |
+| Ready-made checklists ("Uploaded pictures show") | ServerDock cannot know the app | one general list the person ticks: sign in, open a page with data, upload, a job. ServerDock shows only what it measured: status and time of `/` |
+| Exact stop times ("about 4 minutes") | an estimate | "about", from size and the speed of the last copy; before the first copy "not known" |
+| "PostgreSQL 16 is copied with a dump and a restore", for every case | D11 | the way and its reason for each database |
+| "The same names and passwords keep working" | only when the records were read | else "Set a login" |
+| Compose networks "kept" | true with 0053 | wording of 0053 |
+| "Remove without that rule" as one tick for all rules | forward auth would open the app | no tick for sign-in rules (D7) |
+| Coolify, "Another ServerDock", "A Compose file" as working ways | B7, B8, and the existing Compose page | Coolify: the report, records "later". The other two are links or not shown |
+| Sizes in the first moment | a slow question to Docker | "Size not known yet" |
+
+Every page has empty, loading, failed and "the old panel is gone" states, a Guide link, and works at 320 px.
+
+## Security notes
+
+New input: names, texts, SQL answers and files of a foreign system. New reach: running a program in a foreign container, reading Swarm, stopping foreign services.
+
+| # | Threat | Answer | What stays |
+|---|---|---|---|
+| 1 | The old panel's secrets leak | no variable is read from the records; named columns; sealed; never in browser, log, audit or AI; sentinel test | ServerDock already has the Docker socket, which is root |
+| 2 | A stolen session reads the records | administrator, fresh code, alert and activity entry | an attacker with session and code |
+| 3 | A foreign container poses as `dokploy-postgres` | the Swarm service's name and image are checked; its answer is untrusted data with strict decoding and bounds; it can only lie about names, and the person confirms them | who can make Swarm services is root already |
+| 4 | `psql` changes something | read-only transaction, fixed text, no shell, `ROLLBACK` | the file system of the container is not read-only |
+| 5 | Hostile names in the report | `CleanText`, shown as text, ServerDock's own name rules at creation | |
+| 6 | A test copy acts on the real world | warning, values for the test, schedules off, no webhook | what the app does by itself |
+| 7 | A stranger opens the test | address rule with an end that closes; the app's own sign-in | others behind the same address; HTTP can be read on the way |
+| 8 | Two apps write one volume | the old volume is mounted read only; the new one is ServerDock's | |
+| 9 | An app that had a sign-in becomes open | D7: no login, no switch; the test port is closed to others | |
+| 10 | A taken-over panel reads other servers | `moving-out` is set by root there, ends after 14 days | while it is on, the panel can read and stop everything there |
+| 11 | Old and new both stop after a crash | durable states, old app first at start, commands by hand | until ServerDock starts again |
+
+**Accepted, and said in the guide and `docs/security.md`:** for a move ServerDock reads what it did not make. This changes today's rule for this one feature and only after the button.
+
+## Failure modes
+
+| What happens | What the person sees |
+|---|---|
+| 8443 is taken, or memory is short | the installer refuses and names the holder or the numbers. Nothing was written |
+| The provider's firewall blocks 8443 | the installer's last lines say it and give the SSH way |
+| Dokploy is updated during the move | the next read compares columns again. Unknown: "not known", the choices stay |
+| Dokploy redeploys an app during the test | nothing breaks. `old_id` or image differs: "This app changed since the test. Copy again" |
+| Reading the records fails | a fixed sentence and "Try again". The report from Docker stays |
+| The disk fills while copying | the copy stops at 1 GiB free, the new volume is removed, the old app starts again |
+| The old app does not start after a pause | red state, alert, the exact commands. Other groups cannot be started |
+| The database does not load | the engine, the step and no quoted rows; "Copy the volume instead" is offered |
+| ServerDock restarts | old apps in a pause are started first; the group is `failed` with "ServerDock was restarted" |
+
+## Footprint budget
+
+| Item | Budget |
+|---|---|
+| Idle RAM and CPU | **0** more. No timer, no polling, no watcher. As a guest a little less than today (no certificate part) |
+| Beside the old panel | about 60 MB for ServerDock, plus the test copies, checked before each start |
+| While reading the records | under 10 MB, for seconds |
+| Program | ≤ 110 KB gzip for this plan; no new module |
+| Panel JavaScript | ≤ 22 KB, loaded only on `/move` |
+| Agent | ≤ 25 KB. It is near its ceiling: past this, stop and report |
+| Disk | second copies, checked before |
+
+## B0: the proof experiments
+
+**Rules for whoever runs them**
+
+- Throwaway machines only. Two fresh virtual machines, Ubuntu 24.04, 4 GB RAM, 40 GB disk, one for Dokploy and one for Coolify. **Never a server with real data.** Take a snapshot after the setup.
+- Everything as root, in `bash`. `apt-get install -y jq python3 openssl nftables ufw curl`.
+- Lab values only (`canary-…`). Never print a password or key into the report: names, counts, lengths and yes or no.
+- Write results into `docs/research/11-move-proof.md`: for each number the commands, what was seen, and "as expected" or "different". Paste real field names. Then the reviewer checks the table [What a "no" changes](#what-a-no-changes).
+- The installers are read before they run. Dokploy's runs `docker swarm leave --force`.
+
+**The lab listener.** It plays ServerDock and shows who called.
+
+```bash
+mkdir -p /root/lab && cat > /root/lab/listen.py <<'EOF'
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        b = ("SERVERDOCK-LAB\npeer=%s\nhost=%s\nxff=%s\nproto=%s\n" % (self.client_address[0],
+             self.headers.get("Host"), self.headers.get_all("X-Forwarded-For"), self.headers.get("X-Forwarded-Proto"))).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
+    def log_message(self, *a): pass
+ThreadingHTTPServer((sys.argv[1], int(sys.argv[2])), H).serve_forever()
+EOF
+```
+
+**Certificates without a public domain.** Run a test certificate authority (Pebble with its DNS stand-in, answering every name with the machine's address). Point the old Traefik's resolver at it in its static config (`caServer`, and `caCertificates` if this Traefik has it; else the environment variable `LEGO_CA_CERTIFICATES`). Restart Traefik and note exactly what had to be changed. With a real throwaway domain this is not needed; see "Only a person can test".
+
+### Dokploy
+
+**D0 — Install and fill.**
+
+```bash
+curl -fsSL https://dokploy.com/install.sh -o /root/lab/dokploy.sh
+grep -nE 'DOKPLOY_VERSION|ADVERTISE_ADDR|swarm (leave|init)|dokploy-traefik\.(timer|service)|--publish|-p [0-9]' /root/lab/dokploy.sh
+IP=$(hostname -I | awk '{print $1}')
+DOKPLOY_VERSION=v0.32.1 ADVERTISE_ADDR=$IP sh /root/lab/dokploy.sh
+docker service inspect dokploy --format '{{.Spec.TaskTemplate.ContainerSpec.Image}}'
+```
+
+Expected: the image ends in `v0.32.1`. The panel answers on port 3000. Create the first user, a Full access key (`KEY`), and get the list of calls:
+
+```bash
+curl -s -H "x-api-key: $KEY" http://127.0.0.1:3000/api/settings.getOpenApiDocument > /root/lab/openapi.json
+jq -r '.paths | keys[]' /root/lab/openapi.json | grep -E '^/(project|environment|application|compose|postgres|mysql|mariadb|mongo|redis|domain|mounts|security|redirects|schedule)\.' 
+```
+
+With the panel or these calls make project `lab` with:
+
+| App | Made of |
+|---|---|
+| `web` | image `nginx:1.27-alpine`, port 80, domain `web.lab.test` with HTTPS, a volume at `/data`, a file mount `/usr/share/nginx/html/lab.txt`, basic auth `lab`, variables `LAB_PLAIN=canary-plain` and `LAB_REF=${{project.LAB_SHARED}}` with the project variable `LAB_SHARED=canary-project` |
+| `code` | Git, a public repository with a Dockerfile, domain `code.lab.test`, a build argument |
+| `nix` | Git, Nixpacks |
+| `stack` | Compose: `front` (nginx, domain `stack.lab.test`) and `inner` (redis) with a named volume and two separate networks |
+| `pg`, `my`, `maria`, `mongo`, `red` | one of each database, with a few rows |
+| a schedule | on `web`, every hour, `echo canary-job` |
+
+Deploy all. Expected: all run.
+
+```bash
+svc() { docker service ls --format '{{.Name}}' | grep -E "$1" | head -1; }
+task() { docker ps -q --filter "label=com.docker.swarm.service.name=$1" | head -1; }
+WEB=$(svc 'web'); PG=$(svc 'pg'); MARIA=$(svc 'maria'); echo "$WEB $PG $MARIA"
+```
+
+Expected: three names of the form `…-abc123`. If a name is different, set the variables by hand and note the form.
+
+**D1 — What runs, and what starts the proxy.**
+
+```bash
+docker info --format '{{.Swarm.LocalNodeState}} nodes={{.Swarm.Nodes}}'
+docker service ls --format '{{.Name}}\t{{.Mode}}\t{{.Replicas}}\t{{.Image}}'
+docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}' | grep -v "$WEB"
+docker inspect dokploy-traefik --format '{{json .HostConfig.RestartPolicy}} {{json .HostConfig.Binds}} {{json .HostConfig.PortBindings}}'
+docker inspect dokploy-traefik --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}'
+systemctl list-unit-files 'dokploy*'; systemctl cat dokploy-traefik.timer dokploy-traefik.service
+```
+
+Expected: `active nodes=1`; services `dokploy`, `dokploy-postgres` and one for each application and database; container `dokploy-traefik` with policy `always`, ports 80, 443 TCP and 443 UDP, on `dokploy-network`; a bind that holds `/etc/dokploy/traefik/dynamic`; a timer that runs every minute.
+
+**D2 — Labels.**
+
+```bash
+for s in "$WEB" "$PG" "$MARIA"; do echo "== $s"; docker service inspect "$s" --format '{{json .Spec.Labels}} {{json .Spec.TaskTemplate.ContainerSpec.Labels}}' | tr ',' '\n' | cut -c1-120; done
+docker ps --filter label=com.docker.compose.project --format '{{.Names}}' | while read -r c; do echo "== $c"; docker inspect "$c" --format '{{json .Config.Labels}}' | jq -r 'keys[]'; done
+```
+
+Expected: `dokploy.project`, `dokploy.environment` and `dokploy.application` or `dokploy.service` on each; Traefik `Host(...)` labels on the Compose service. Repeat with an old install: a second snapshot with `DOKPLOY_VERSION=v0.26.0` (or the oldest that installs), one image app, then the update from D9. Note from which version and after which event the labels are there.
+
+**D3 — Variables are complete in Docker.**
+
+```bash
+envs() { docker service inspect "$1" --format '{{range .Spec.TaskTemplate.ContainerSpec.Env}}{{println .}}{{end}}'; }
+envs "$WEB" | grep -cx 'LAB_PLAIN=canary-plain'
+envs "$WEB" | grep -cx 'LAB_REF=canary-project'
+envs "$WEB" | grep -cE '=(enc:v1:|\[redacted\]|.*\$\{\{)'
+docker service scale "$WEB"=0 >/dev/null; envs "$WEB" | grep -c canary; docker service scale "$WEB"=1 >/dev/null
+```
+
+Expected: `1`, `1`, `0`, then `2` or more also while scaled to 0. Then change `LAB_PLAIN` in the panel **without** a deploy: Docker still has the old value.
+
+**D4 — The database can be read without a password, read only.**
+
+```bash
+P=$(task dokploy-postgres)
+q() { docker exec "$P" psql -X -At -v ON_ERROR_STOP=1 -U dokploy -d dokploy -c "$1"; }
+q 'select 1'
+docker exec -e PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=10000 -c lock_timeout=1000' "$P" psql -X -At -U dokploy -d dokploy -c 'create table lab_x(i int)'
+q "select table_name, column_name, data_type from information_schema.columns where table_schema='public' and table_name in ('project','environment','application','compose','postgres','mysql','mariadb','mongo','redis','libsql','domain','mount','port','redirects','security','schedule','backup','destination','registry','network') order by 1,2" > /root/lab/dokploy-columns.txt; wc -l /root/lab/dokploy-columns.txt
+q "select table_schema, table_name from information_schema.tables where table_name like '%drizzle%'"
+q "select count(*), max(created_at) from drizzle.__drizzle_migrations"
+q "select count(*) filter (where env like 'enc:v1:%'), count(*) filter (where env <> '') from application"
+```
+
+Expected: `1` without a password; "cannot execute CREATE TABLE in a read-only transaction"; the column list (it goes into the research file, it holds no data); a migration number; and whether variables are stored encrypted. Note the real names if a table is called differently.
+
+**D5 — Files, owners, volumes.**
+
+```bash
+stat -c '%a %U:%G %n' /etc/dokploy /etc/dokploy/traefik /etc/dokploy/traefik/dynamic /etc/dokploy/traefik/dynamic/* /etc/dokploy/applications /etc/dokploy/compose
+runuser -u nobody -- ls /etc/dokploy/traefik/dynamic; runuser -u nobody -- cat /etc/dokploy/traefik/dynamic/acme.json | wc -c
+for s in $(docker service ls --format '{{.Name}}'); do docker service inspect "$s" --format '{{.Spec.Name}}: {{range .Spec.TaskTemplate.ContainerSpec.Mounts}}{{.Type}} {{.Source}} -> {{.Target}}; {{end}}'; done
+docker volume ls --format '{{.Name}}'
+for s in pg my maria mongo red; do n=$(svc "$s"); echo "$n: $(envs "$n" | cut -d= -f1 | tr '\n' ' ')"; done
+docker cp "$(task "$WEB")":/usr/share/nginx/html/lab.txt - | tar -tv
+```
+
+Expected: `acme.json` only for root; a volume `<name>-data` for each database (Postgres is read from the source, the others are a guess); names of the user and password variables; the file mount can be read through Docker.
+
+**D6 — The priority of Dokploy's routes.**
+
+```bash
+docker exec dokploy-traefik wget -qO- http://127.0.0.1:8080/api/http/routers | jq -r '.[] | [.name,.rule,(.entryPoints|join("+")),(.priority|tostring)] | @tsv'
+docker exec "$(task "$WEB")" wget -qO- -T 5 http://dokploy-traefik:8080/api/http/routers | head -c 200
+```
+
+Expected: priorities equal to the length of the rule (about 20 to 60), none set by hand. The second command says whether every app can read the old proxy's settings. If it answers, no secret may ever stand in our route file.
+
+**D7 — The old proxy reaches the host, with a firewall on.**
+
+```bash
+GW=$(docker network inspect docker_gwbridge --format '{{(index .IPAM.Config 0).Gateway}}'); echo "$GW"
+python3 /root/lab/listen.py "$GW" 7081 & 
+hit() { docker exec dokploy-traefik wget -qO- -T 5 "http://$GW:7081/" || echo BLOCKED; }
+hit
+ID=$(docker inspect dokploy-traefik --format '{{slice .Id 0 12}}')
+docker network inspect docker_gwbridge | jq -r --arg n "gateway_$ID" '.[0].Containers[] | select(.Name==$n) | .IPv4Address'
+curl -s -m 5 "http://$IP:7081/" || echo NOT-PUBLIC
+ufw allow OpenSSH; ufw --force enable; hit
+ufw allow in on docker_gwbridge to any port 7081 proto tcp; hit
+ufw --force disable
+nft -f - <<'EOF'
+table inet sdlab {
+  chain in {
+    type filter hook input priority filter - 10; policy accept;
+    iifname "lo" accept
+    ct state established,related accept
+    meta l4proto { icmp, ipv6-icmp } accept
+    iifname { "docker0", "docker_gwbridge" } accept
+    iifname "br-*" accept
+    tcp dport { 22, 80, 443, 3000, 8443 } accept
+    drop
+  }
+}
+EOF
+hit; nft delete table inet sdlab
+```
+
+Expected: `SERVERDOCK-LAB`, and `peer=` is the address the network list shows for the proxy; `NOT-PUBLIC`; with ufw `BLOCKED`; with the one ufw rule an answer; with rules like plan 0050's an answer. `docker restart dokploy-traefik` and look at the address again: note whether it changed.
+
+**D8 — Our route file wins, and going back works.**
+
+```bash
+D=/etc/dokploy/traefik/dynamic; H=web.lab.test
+get() { curl -sk -m 5 --resolve "$H:443:127.0.0.1" -H 'X-Forwarded-For: 1.2.3.4' "https://$H/" | head -5; }
+serial() { echo | openssl s_client -connect 127.0.0.1:443 -servername "$H" 2>/dev/null | openssl x509 -noout -serial -enddate; }
+get; serial
+cat > "$D/.serverdock-lab.tmp" <<EOF
+http:
+  routers:
+    serverdock-lab:
+      rule: "Host(\`$H\`)"
+      entryPoints: [websecure]
+      priority: 1000000
+      service: serverdock-lab
+      tls: {}
+    serverdock-lab-http:
+      rule: "Host(\`$H\`)"
+      entryPoints: [web]
+      priority: 1000000
+      service: serverdock-lab
+      middlewares: [serverdock-lab-https]
+  middlewares:
+    serverdock-lab-https:
+      redirectScheme: { scheme: https, permanent: false }
+  services:
+    serverdock-lab:
+      loadBalancer:
+        passHostHeader: true
+        servers: [{ url: "http://$GW:7081" }]
+EOF
+mv "$D/.serverdock-lab.tmp" "$D/serverdock-lab.yml"
+for i in $(seq 1 40); do get | grep -q SERVERDOCK-LAB && { echo "after $i x 0.25 s"; break; }; sleep .25; done
+get; serial
+curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' --resolve "$H:80:127.0.0.1" "http://$H/"
+curl -s -o /dev/null -w '%{http_code}\n' --resolve "$H:80:127.0.0.1" "http://$H/.well-known/acme-challenge/nope"
+docker logs --since 2m dokploy-traefik 2>&1 | grep -iE 'serverdock|acme|error'
+rm "$D/serverdock-lab.yml"; sleep 2; get
+```
+
+Expected: first the old app (401, basic auth). Then `SERVERDOCK-LAB` within 2 seconds, `host=web.lab.test`, `proto=https`, and `xff` is **one** address that is not `1.2.3.4`. The certificate's serial is the same, and no new order is in the log. HTTP answers with a redirect; the challenge path answers 404 from Traefik itself. After `rm` the old app is back. Repeat all for `stack.lab.test`, whose route comes from Docker labels. **Note:** basic auth is gone while our file is there. That is why 0058 refuses to switch without a login.
+
+**D9 — The file survives what Dokploy does.** Put the file back, then after each line run `sha256sum $D/serverdock-lab.yml; get | head -1`:
+
+1. deploy `web` again; 2. add a second domain to `web`, then remove it; 3. change the basic auth of `web`; 4. Web Server page: reload Traefik; 5. switch the Traefik dashboard on, then off; 6. save the Traefik environment; 7. `docker restart dokploy-traefik`; 8. update Dokploy with its own button from v0.32.1 to the newest (or start this snapshot one version lower); 9. deploy `stack` again; 10. reboot.
+
+Expected: the same checksum and `SERVERDOCK-LAB` each time (after 5 and 6 there may be a gap: measure it; after 10 start the listener first). Also note whether 1 brings copies back when the service was scaled to 0:
+
+```bash
+docker service scale "$WEB"=0; # then "Deploy" in the panel
+docker service inspect "$WEB" --format '{{.Spec.Mode.Replicated.Replicas}}'
+```
+
+Expected: `1` again. So the old auto-deploy must be off after a switch, and ServerDock has to look.
+
+**D10 — Certificates.**
+
+```bash
+A=$D/acme.json; jq -r 'to_entries[] | "\(.key): \(.value.Certificates|length) certificates, \(.value|keys)"' "$A"
+jq '[.[].Certificates[]? | {domain, cert: (.certificate|length), key: (.key|length), more: (keys - ["domain","certificate","key"])}]' "$A"
+umask 077; jq -r --arg h "$H" 'first(.[].Certificates[]? | select(.domain.main==$h)) | .certificate' "$A" | base64 -d > /root/lab/c.pem
+jq -r --arg h "$H" 'first(.[].Certificates[]? | select(.domain.main==$h)) | .key' "$A" | base64 -d > /root/lab/k.pem
+grep -c 'BEGIN CERT' /root/lab/c.pem; head -1 /root/lab/k.pem
+[ "$(openssl x509 -in /root/lab/c.pem -pubkey -noout | sha256sum)" = "$(openssl pkey -in /root/lab/k.pem -pubout | sha256sum)" ] && echo PAIR
+```
+
+Expected: one resolver `letsencrypt`; each entry has domain, certificate, key; two or more certificates in the chain; `PAIR`. Then run today's ServerDock beside it, with a throwaway data folder: `serverdock server --data /root/lab/sd --listen 127.0.0.1:18080 --https-listen :8443`. Add the domain, upload `c.pem` and `k.pem`, and look: `openssl s_client -connect 127.0.0.1:8443 -servername web.lab.test` shows the same serial. Then, in D12 after the ports are free, start it with `--listen :80 --https-listen :443 --acme-directory` at the test authority and choose "automatic": a **new** serial within 2 minutes. Delete `/root/lab/*.pem` afterwards.
+
+**D11 — ServerDock's proxy reaches a Swarm app without Dokploy.**
+
+```bash
+gwip() { id=$(task "$1"); docker network inspect docker_gwbridge | jq -r --arg n "gateway_${id:0:12}" '.[0].Containers[] | select(.Name==$n) | .IPv4Address' | cut -d/ -f1; }
+A1=$(gwip "$WEB"); echo "$A1"; curl -s -m 5 -o /dev/null -w '%{http_code}\n' "http://$A1:80/"
+O=$(docker inspect "$(task "$WEB")" --format '{{(index .NetworkSettings.Networks "dokploy-network").IPAddress}}'); curl -s -m 5 -o /dev/null -w '%{http_code}\n' "http://$O:80/"
+docker service scale dokploy=0 dokploy-postgres=0
+systemctl disable --now dokploy-traefik.timer dokploy-traefik.service
+docker update --restart=no dokploy-traefik; docker stop dokploy-traefik
+curl -s -m 5 -o /dev/null -w '%{http_code}\n' "http://$(gwip "$WEB"):80/"
+reboot
+```
+
+After the reboot (define the functions again): `docker ps --format '{{.Names}}'; sleep 180; docker ps -a --filter name=dokploy-traefik --format '{{.Status}}'; curl -s -m 5 -o /dev/null -w '%{http_code}\n' "http://$(gwip "$WEB"):80/"`.
+
+Expected: `200` through `docker_gwbridge`; `000` through the overlay address; `200` after Dokploy and Traefik stopped; after the reboot Traefik is still stopped after 3 minutes, the app runs, its address **may be another**, and it answers `200`. Repeat the first line with Docker 25, 28 and 29 if they can be installed.
+
+**D12 — The change of the ports, and the timer.** Start from the snapshot.
+
+```bash
+docker update --restart=no dokploy-traefik; docker stop dokploy-traefik; sleep 130; docker ps --filter name=dokploy-traefik --format '{{.Status}}'
+( while :; do printf '%s %s\n' "$(date +%s.%N)" "$(curl -s -m 1 -o /dev/null -w '%{http_code}' http://127.0.0.1:80/)"; sleep .1; done ) > /root/lab/gap.txt &
+systemctl disable --now dokploy-traefik.timer dokploy-traefik.service
+docker stop dokploy-traefik; python3 /root/lab/listen.py 0.0.0.0 80 &
+sleep 5; kill %1; awk '$2=="000"{if(!s)s=$1;e=$1} END{print "gap", e-s}' /root/lab/gap.txt
+kill %2; docker start dokploy-traefik; docker update --restart=always dokploy-traefik; systemctl enable --now dokploy-traefik.timer; curl -sk -o /dev/null -w '%{http_code}\n' --resolve "$H:443:127.0.0.1" "https://$H/"
+```
+
+Expected: first the timer has started Traefik again, although the policy is `no`. Then a gap of under 12 seconds; note how much of it is `docker stop` (Traefik may use its whole 10 s grace: try `docker stop -t 2`). At the end the old app answers again.
+
+**D13 — Stopped volumes and copies, MariaDB.**
+
+```bash
+V=$(docker service inspect "$MARIA" --format '{{(index .Spec.TaskTemplate.ContainerSpec.Mounts 0).Source}}'); IMG=$(docker inspect "$(task "$MARIA")" --format '{{.Image}}')
+envs "$MARIA" > /root/lab/m.env; chmod 600 /root/lab/m.env
+docker service scale "$MARIA"=0; sleep 5; docker ps -a --filter volume="$V" --format '{{.Names}} {{.Status}}'
+docker volume create lab-copy
+docker run --rm --network none -v "$V":/from:ro -v lab-copy:/to alpine sh -c 'tar -C /from --numeric-owner -cf - . | tar -C /to --numeric-owner -xpf -'
+list() { docker run --rm --network none -v "$1":/v:ro alpine sh -c 'cd /v && find . -exec stat -c "%a %u:%g %s %n" {} \; | sort | sha256sum'; }
+list "$V"; list lab-copy
+docker run -d --name lab-maria --network none --env-file /root/lab/m.env -v lab-copy:/var/lib/mysql "$IMG"
+sleep 20; docker exec lab-maria sh -c 'MYSQL_PWD="$MARIADB_ROOT_PASSWORD" mariadb -uroot -N -e "select table_schema, count(*) from information_schema.tables group by 1"'
+docker logs lab-maria 2>&1 | grep -ciE 'error|corrupt'
+docker service scale "$MARIA"=1; rm /root/lab/m.env
+```
+
+Expected: after scaling to 0 only stopped containers have the volume, or none; both sums are equal; MariaDB starts from the copy with the same tables and no error; the original starts again. Repeat `list` with a volume of `stack`.
+
+**D14 — Dumps from the running databases.**
+
+```bash
+c=$(task "$PG")
+docker exec "$c" sh -c 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > /root/lab/pg.dump; head -c 5 /root/lab/pg.dump; echo
+docker exec "$c" sh -c 'psql -X -At -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select count(*) from pg_database where not datistemplate" -c "select count(*) from pg_roles where rolcanlogin"'
+m=$(task "$(svc my)"); docker exec "$m" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysqldump --single-transaction --routines --triggers --events --no-tablespaces -uroot "$MYSQL_DATABASE"' | wc -c
+r=$(task "$(svc red)"); docker inspect "$r" --format '{{len .Config.Cmd}} arguments'
+g=$(task "$(svc mongo)"); docker inspect "$g" --format '{{.Config.Image}}'; docker exec "$g" sh -c 'command -v mongodump'
+```
+
+Expected: `PGDMP`, no password asked; two databases (`postgres` and the user's) and one login role; a MySQL dump that is not empty; Redis started with a password on its command line; `mongodump` in the image.
+
+**D15 — What a Swarm container looks like to our judge.** Save the shape, without values:
+
+```bash
+docker inspect "$(task "$WEB")" | jq '.[0] | {Config: (.Config|del(.Env)), HostConfig, Mounts, Networks: (.NetworkSettings.Networks|map_values(keys))}' > /root/lab/swarm-inspect.json
+```
+
+Expected: nothing in `HostConfig` that `judgeContainer` would refuse, other than Swarm's own marks. The file becomes a test fixture after its ids are replaced.
+
+**D16 — Memory.** `free -m; docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'` before and with the ServerDock of D10 running for 5 minutes, and `grep VmRSS /proc/$(pgrep -f 'serverdock server')/status`. Expected: ServerDock at about 60 MB.
+
+### Coolify
+
+**C0 — Install and fill.**
+
+```bash
+curl -fsSL https://cdn.coollabs.io/coolify/install.sh -o /root/lab/coolify.sh
+grep -nE 'LATEST_VERSION=\$1|AUTOUPDATE|ROOT_USER' /root/lab/coolify.sh
+AUTOUPDATE=false bash /root/lab/coolify.sh 4.7.13
+docker ps --format '{{.Names}}\t{{.Image}}\t{{.Ports}}'
+```
+
+Expected: containers `coolify`, `coolify-db`, `coolify-redis`, `coolify-realtime`, and after the first setup `coolify-proxy` with 80, 443 TCP and UDP and 8080. Make: `web` (image nginx, domain `web.lab.test`, volume, variable `LAB_PLAIN=canary-plain`, and `LAB_LOCKED=canary-locked` marked "shown once"), `code` (Git with a Dockerfile), one service from a Compose text with a volume, one Postgres and one MariaDB, one scheduled task.
+
+**C1 — Labels, names, volumes.** For each container `docker inspect NAME --format '{{json .Config.Labels}}' | jq -r 'to_entries[] | select(.key|startswith("coolify.")) | "\(.key)=\(.value)"'`, then `docker volume ls`. Expected: `coolify.managed=true`, type, name, project, environment; app containers `<uuid>-<time>`; database containers named by their uuid; volumes `postgres-data-<uuid>`, `<uuid>_<name>`.
+
+**C2 — Locked variables are in the container.** `docker inspect NAME --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -cx 'LAB_LOCKED=canary-locked'`. Expected: `1`.
+
+**C3 — The records.**
+
+```bash
+q() { docker exec coolify-db psql -X -At -v ON_ERROR_STOP=1 -U coolify -d coolify -c "$1"; }
+q 'select 1'
+q "select table_name, column_name, data_type from information_schema.columns where table_schema='public' and table_name in ('projects','environments','applications','services','service_applications','service_databases','environment_variables','local_persistent_volumes','local_file_volumes','scheduled_tasks','scheduled_database_backups','s3_storages','servers') or table_name like 'standalone_%' order by 1,2" > /root/lab/coolify-columns.txt; wc -l /root/lab/coolify-columns.txt
+q 'select count(*), max(batch) from migrations'
+q "select key, left(value,4), length(value), is_shown_once from environment_variables where key like 'LAB_%'"
+```
+
+Expected: `1` without a password; the column list; a migration count; values that are encrypted (they begin with `eyJ`).
+
+**C4 — Our route file.** As D7 and D8 with these differences: folder `/data/coolify/proxy/dynamic`, proxy container `coolify-proxy`, gateway of the network `coolify` (`docker network inspect coolify --format '{{(index .IPAM.Config 0).Gateway}}'`), name `host.docker.internal` as a second way. Entry points are called `http` and `https` (note the real names from `docker inspect coolify-proxy --format '{{json .Config.Cmd}}'`). Expected: the same results as D7 and D8.
+
+**C5 — It survives.** After each: deploy `web`; change its domain and back; "Restart proxy"; save the proxy page; Coolify's own update; reboot. Expected: the same checksum, `SERVERDOCK-LAB`.
+
+**C6 — Who starts the proxy again.**
+
+```bash
+docker update --restart=no coolify-proxy; docker stop coolify-proxy; sleep 180; docker ps --filter name=coolify-proxy --format '{{.Status}}'
+docker start coolify-proxy; for c in coolify coolify-realtime coolify-redis coolify-db; do docker update --restart=no "$c"; docker stop "$c"; done
+docker stop coolify-proxy; sleep 300; docker ps --format '{{.Names}} {{.Status}}'; systemctl list-timers --all | grep -i coolify; crontab -l 2>/dev/null
+```
+
+Expected: with Coolify running the proxy may come back by itself (note when); with Coolify stopped it stays stopped, also after a reboot.
+
+**C7 — Certificates and outside apps.** D10 with `/data/coolify/proxy/acme.json`. Then, with Coolify and its proxy stopped: `curl` from the host to the app's address on its own network. Expected: a valid pair; `200`, because it is a bridge network.
+
+**C8 — Copies.** D13 with the MariaDB and the volume of the Compose service. Expected: the same.
+
+### What a "no" changes
+
+| If this is not as expected | Then |
+|---|---|
+| D2: no labels on older installs | the report says "Project not known"; names from the records |
+| D3: references are not filled in, or values missing | variables of such apps are typed by the person; no decryption is added without a new plan |
+| D4: a password is asked | the agent passes the password from the container's own secret file inside the same `exec`; security looks again |
+| D4: no usable migration number | only the column comparison decides |
+| D7: blocked by ufw | as designed: 0058 shows the one rule. Blocked without a firewall: 0058's listener has to change first |
+| D8 or D9: the route loses or is removed | Switch on the same server is not built; moves go to a new server. Back to the ADR |
+| D8: a new certificate order | the router names the old resolver instead of `tls: {}` |
+| D10: not automatic later | the finish says "renew by hand", and is not released like that |
+| D11: not reachable after stop or reboot | "Runs outside" is not offered for Swarm apps; the finish says before anything changes that this domain will stop |
+| D12: gap over 15 s, or Traefik comes back | the finish's order and its words change |
+| D13: MariaDB does not start | it stays outside, and the guide shows a dump by hand |
+| D15: more differences | each is judged by name; unknown is refused |
+
+## Steps
+
+| Step | Content | Done when |
+|---|---|---|
+| S0 (M) | B0, Dokploy and Coolify | research 11 is written; the table above is settled; this plan is corrected |
+| S1 (M) | `front` in the database, listeners, no certificate automation as a guest, domain state, reserved ports, `doctor` | config tests for both; a guest with ten domains sends nothing to a test authority |
+| S2 (M) | installer: recognise, ask, `--beside`, checks, words | install end-to-end on a machine with a stand-in for Dokploy: before and after are the same |
+| S3 (M) | Swarm reads, `old_look`, `movein` tables, `movein.look` | fixtures from D2 and D15; no variable value in the answer |
+| S4 (M) | `old_records`, versions, hashes, sealing, forgetting | sentinel test; unknown column refused; a write is refused by Postgres |
+| S5 (S) | verdicts, groups, host name links, room | table tests |
+| S6 (M) | judge option for Swarm, `old_values`, making services, host names, networks, choices | a group is made, nothing started, adoption's tests unchanged |
+| S7 (M) | `old_scale`, read-only copy, dump way, durable states, way back at start | kill at every state: the old app runs again |
+| S8 (M) | test values, deploy, link with address and end, stop and delete | the link closes at its end; other addresses are refused |
+| S9 (M) | pages: start, check, choose, copy, banner | states and words of this plan |
+| S10 (S) | `moving-out` on an agent, capability, 14 days | refused when off; ended by time |
+| S11 (S) | guide, pictures, `install.md`, `architecture.md`, `security.md`, `features.md`, API docs | the site builds, the links work |
+
+S1 and S2 can be built while S0 runs. S3 to S8 need it. Plan 0057's steps L1 to L3 are needed before S7.
+
+## Test plan
+
+- **Unit:** kinds of port holders; `front` with and without flags; config without automation; report and record decoding (fuzz); columns known, missing, of another type; verdict table; host name replacement (whole names only); name clashes; room; every action refused to members, tokens and AI clients; no `*` and no value column in the SQL (a test reads the text).
+- **Real Docker in CI:** a one-node Swarm with a stand-in panel (a Postgres with D4's columns, a Traefik, labelled services). Look, read, make, pause, copy, test, stop. Kill ServerDock at each state. A full disk. A volume with odd owners and links.
+- **Real Dokploy, on a test machine by hand or nightly:** the exit scenario of plan 0048: a Git app, a Compose app, Postgres, MariaDB and a volume; copy and test each.
+- **Browser:** every page and state, 320 px, 200% text, dark mode, axe. A page never holds a planted secret (searched in all network answers).
+- **1 GB server:** guest install beside a small Dokploy is refused or accepted by the memory rule, with honest numbers. On 2 GB: one group at a time.
+- **Upgrade:** v0.3 to this version changes no listener.
+
+## Guide
+
+`docs/guides/moving-from-dokploy.md`: before you start (snapshot, room, port 8443); installing beside Dokploy; the check and what reading the records means; what needs you; copy and test, with the warning about real values. Plan 0058 adds switching, finishing and going back. Pictures, `site/src/data/guides.ts`, a Guide link on every page of the move. `docs/install.md` gets a short part "Ports 80 and 443 are taken".
+
+## Reviews required
+
+`reviewer` (plan and every group of steps); `security` (S1, S3 to S8, S10); `systems` (S1, S6, S7, S10); `footprint` (S1, S9, agent size); `accessibility` (S9).
+
+## Only a person can test
+
+- A real domain with a real certificate, and its renewal weeks later.
+- A real Dokploy that has been used and updated for months.
+- Real Git connections, private registries, mail and payment values.
+- A provider's firewall, and whether the words are understood by somebody who has never used SSH.
+
+## Questions for the maintainer
+
+1. **Leave out the API key?** ADR 0055 calls it "the other way", and the mock shows it. Recommendation: **yes, leave it out** (D4). For another server the agent is needed for the data anyway. The plan is written so; it needs a line in ADR 0055.
