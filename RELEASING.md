@@ -80,7 +80,7 @@ make release VERSION=X.Y.Z CHECK=1   # only look: the gates and what would be re
 make release VERSION=X.Y.Z           # the release, in your normal terminal
 ```
 
-It does steps 1 to 6 below. It checks that your local `main` is `origin/main`, that `CHANGELOG.md` and `build/FLOOR` fit, and that the commit has a full green `ci` run and a green `templates` run (it offers to start a missing one). It shows what is released, signs the tag and pushes it, rebuilds in a clean clone of your repository (`~/.cache/serverdock-release/vX.Y.Z`, so an old `dist/` does not matter), runs `make release-verify`, signs and uploads both manifests, runs the preflight checks that the draft still holds the verified bytes, publishes and waits for `release-check.yml`. When every failed job of the preflight or of `release-check.yml` only met a port 80 or 443 held by GitHub's own machine, it asks and re-runs those jobs, at most 3 times.
+It does steps 1 to 6 below. It checks that your local `main` is `origin/main`, that `CHANGELOG.md` and `build/FLOOR` fit, and that the commit has a full green `ci` run and a green `templates` run (it offers to start a missing one). It shows what is released, signs the tag and pushes it, rebuilds in a clean clone of your repository (`~/.cache/serverdock-release/vX.Y.Z`, so an old `dist/` does not matter), runs `make release-verify`, signs and uploads both manifests, runs the preflight, checks that the draft still holds the verified bytes, publishes and waits for `release-check.yml`. When every failed job of the preflight or of `release-check.yml` only met a port 80 or 443 held by GitHub's own machine, it asks and re-runs those jobs, at most 3 times.
 
 Yours, and nothing does them for you:
 
