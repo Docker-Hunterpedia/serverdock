@@ -463,14 +463,16 @@ var errStillFull = fmt.Errorf("less than %d bytes free: %w", diskFull, syscall.E
 func retryFullDisk(ctx context.Context, tune startTuning, notify *sdnotify.Notifier, log *slog.Logger, step func() error) error {
 	status, extend := notify.Status, notify.ExtendTimeout
 	end := time.Now().Add(tune.DiskRetry)
-	for {
+	for said := false; ; said = true {
 		err := step()
 		if !errors.Is(err, syscall.ENOSPC) || time.Now().After(end) {
 			return err
 		}
 		_ = status(diskFullAction)
 		_ = extend(tune.Window)
-		log.Error("start: "+diskFullAction+" (ServerDock also tries again by itself)", "err", err.Error())
+		if !said { // once: the status line stays, and a journal on a full disk needs no more
+			log.Error("start: "+diskFullAction+" (ServerDock also tries again by itself)", "err", err.Error())
+		}
 		select {
 		case <-ctx.Done():
 			return err
