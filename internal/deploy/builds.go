@@ -739,6 +739,10 @@ func (e *BuildEngine) start(ctx context.Context, c actions.Call, d *svcDeps, in 
 			nb.StatusRepo = strings.TrimSuffix(strings.Trim(repo.Path, "/"), ".git")
 		}
 	}
+	// Asked again with the write: a Stop may have come in since, and the deploy this build
+	// ends in takes start: true as judged here.
+	said := saidStart(ctx)
+	nb.InTx = func(ctx context.Context, tx *sql.Tx) error { return mayStart(ctx, tx, r.id, c.Actor, said) }
 	q, err := e.Jobs.EnqueueBuild(ctx, nb)
 	switch {
 	case errors.Is(err, jobs.ErrHeld):
