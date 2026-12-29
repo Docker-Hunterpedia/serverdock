@@ -81,36 +81,46 @@ func TestIntegrationDatabaseSlowQueries(t *testing.T) {
 		t.Fatalf("a new database: %v", out)
 	}
 
-	// A database that does not start: the variable applies with the new deploy, and only there.
-	// The complete list of variables, the secret ones kept, with more added or left out.
-	setEnv := func(more ...map[string]any) {
-		got := r.must("services.env_get", "", map[string]any{"service": ref})
-		vars := more
-		for _, v := range got["vars"].([]any) {
-			m := v.(map[string]any)
-			switch {
-			case m["name"] == "PGPORT":
-			case m["secret"] == true:
-				vars = append(vars, map[string]any{"name": m["name"], "secret": true, "keep": true})
-			default:
-				vars = append(vars, map[string]any{"name": m["name"], "value": m["value"], "secret": false})
-			}
+	// Saved changes that are not deployed would go with the redeploy: refused, nothing stored.
+	got := r.must("services.env_get", "", map[string]any{"service": ref})
+	vars := []map[string]any{{"name": "PGAPPNAME", "value": "x", "secret": false}}
+	for _, v := range got["vars"].([]any) {
+		if m := v.(map[string]any); m["secret"] == true {
+			vars = append(vars, map[string]any{"name": m["name"], "secret": true, "keep": true})
+		} else {
+			vars = append(vars, map[string]any{"name": m["name"], "value": m["value"], "secret": false})
 		}
-		r.must("services.env_set", "", map[string]any{"service": ref, "base_version": got["version"], "vars": vars})
 	}
-	setEnv(map[string]any{"name": "PGPORT", "value": "no-port", "secret": false})
+	r.must("services.env_set", "", map[string]any{"service": ref, "base_version": got["version"], "vars": vars})
+	code, refused := r.call("databases.slow_queries_set", "", map[string]any{"service": ref, "on": true})
+	if code != 409 || !strings.Contains(refused["error_message"].(string), "not deployed") || stored() != "" {
+		t.Fatalf("saved changes: HTTP %d %v, stored %q", code, refused["error_message"], stored())
+	}
+	redeploy := func() {
+		t.Helper()
+		live := r.must("services.get", "", map[string]any{"service": ref})["active_deploy"]
+		r.must("services.redeploy", "", map[string]any{"service": ref, "deploy": live})
+		r.settled()
+	}
+	// The database loads a library of its own, which must stay.
+	sql(`ALTER SYSTEM SET shared_preload_libraries = 'auto_explain'`)
+	redeploy()
+
+	// A database that does not start with the module: this setting is read only when it is
+	// loaded, and asks for more shared memory than there is.
+	sql(`ALTER SYSTEM SET pg_stat_statements.max = 1000000000`)
 	code, failed := r.call("databases.slow_queries_set", "", map[string]any{"service": ref, "on": true})
-	if code != 409 || !strings.Contains(failed["error_message"].(string), "taken back") || stored() != "" {
+	if code != 409 || !strings.Contains(failed["error_message"].(string), "started as before") || stored() != "" {
 		t.Fatalf("a failed start: HTTP %d %v, stored %q", code, failed["error_message"], stored())
 	}
-	if got := sql(`SELECT i FROM items; SHOW shared_preload_libraries;`); got != "1" {
+	if got := sql(`SELECT i FROM items; SHOW shared_preload_libraries;`); got != "1\nauto_explain" {
 		t.Fatalf("the database did not come back as before: %q", got)
 	}
-	setEnv()
+	sql(`ALTER SYSTEM RESET pg_stat_statements.max`)
 
 	out := r.must("databases.slow_queries_set", "", map[string]any{"service": ref, "on": true})
 	t.Log(out["note"])
-	if got := sql(`SHOW shared_preload_libraries; SHOW pg_stat_statements.track_utility; SELECT i FROM items;`); got != "pg_stat_statements\noff\n1" {
+	if got := sql(`SHOW shared_preload_libraries; SHOW pg_stat_statements.track_utility; SELECT i FROM items;`); got != "auto_explain,pg_stat_statements\noff\n1" {
 		t.Fatalf("after turning on: %q", got)
 	}
 	sql(`SELECT count(*) FROM items;`)
@@ -119,9 +129,14 @@ func TestIntegrationDatabaseSlowQueries(t *testing.T) {
 		t.Fatalf("no slow queries: %v", texts)
 	}
 	r.must("databases.health_reset", "", map[string]any{"service": ref})
+	// A later deploy keeps the list.
+	redeploy()
+	if got := sql(`SHOW shared_preload_libraries`); got != "auto_explain,pg_stat_statements" {
+		t.Fatalf("after another deploy: %q", got)
+	}
 
 	r.must("databases.slow_queries_set", "", map[string]any{"service": ref, "on": false})
-	if got := sql(`SHOW shared_preload_libraries; SELECT i FROM items;`); got != "1" || stored() != "" {
+	if got := sql(`SHOW shared_preload_libraries; SELECT i FROM items;`); got != "auto_explain\n1" || stored() != "" {
 		t.Fatalf("after turning off: %q, stored %q", got, stored())
 	}
 	if state, _ := slow(); state != "off" {

@@ -55,7 +55,7 @@ func RegisterActions(r *actions.Registry, h *Health) {
 		},
 	})
 	actions.Register(r, actions.Def[SlowSetIn, SlowSetOut]{
-		Name: "databases.slow_queries_set", Summary: "Turn the record of slow queries of a PostgreSQL database on or off. The database restarts unless it loads the module already: its apps lose their connection for some seconds. A database that does not start with it is started as before. Answers when the database runs again.",
+		Name: "databases.slow_queries_set", Summary: "Turn the record of slow queries of a PostgreSQL database on or off. The database restarts unless it loads the module already: its apps lose their connection for some seconds. Refused while the database has saved changes that are not deployed, or other work under way. Answers when the database runs again, or says which deploy to look at.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Sensitive: true, SessionOnly: true, RecentCode: true,
 		Target: func(in SlowSetIn) string { return in.Service },
 		Execute: func(ctx context.Context, c actions.Call, in SlowSetIn) (SlowSetOut, error) {

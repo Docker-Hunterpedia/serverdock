@@ -49,13 +49,16 @@ type Health struct {
 	c    Config
 	mu   sync.Mutex
 	busy map[int64]bool
+	// changing are the databases whose slow queries are being turned on or off. A change takes
+	// long, so it takes no place of the readings.
+	changing map[int64]bool
 	// poll and wait are the pauses of turning slow queries on; tests shorten them.
-	poll, answerWait time.Duration
+	poll, answerWait, limit time.Duration
 }
 
 // New makes it. Nothing of it runs while nobody asks.
 func New(c Config) *Health {
-	return &Health{c: c, busy: map[int64]bool{}, poll: time.Second, answerWait: 60 * time.Second}
+	return &Health{c: c, busy: map[int64]bool{}, changing: map[int64]bool{}, poll: time.Second, answerWait: 60 * time.Second, limit: restartLimit}
 }
 
 func (h *Health) take(service int64) (func(), error) {
@@ -72,11 +75,33 @@ func (h *Health) take(service int64) (func(), error) {
 	}, nil
 }
 
+func (h *Health) startChange(service int64) (func(), error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.changing[service] {
+		return nil, actions.Conflict("%s", beingChanged)
+	}
+	h.changing[service] = true
+	return func() {
+		h.mu.Lock()
+		delete(h.changing, service)
+		h.mu.Unlock()
+	}, nil
+}
+
+func (h *Health) isChanging(service int64) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.changing[service]
+}
+
 // database is one managed database.
 type database struct {
 	service                 int64
 	ref, engine, user, slow string
 	command                 string
+	// trying: a list is being tried, so slow is not settled.
+	trying bool
 }
 
 func (h *Health) find(ctx context.Context, ref string) (database, error) {
@@ -86,9 +111,9 @@ func (h *Health) find(ctx context.Context, ref string) (database, error) {
 		return d, actions.InvalidInput("service: <project>/<service>")
 	}
 	var server sql.NullString
-	err := h.c.DB.R.QueryRowContext(ctx, `SELECT s.id, d.engine, d.db_user, d.slow_queries, ifnull(s.command_json, ''), p.server_name
+	err := h.c.DB.R.QueryRowContext(ctx, `SELECT s.id, d.engine, d.db_user, d.slow_queries, d.slow_queries_trying, ifnull(s.command_json, ''), p.server_name
 		FROM services s JOIN projects p ON p.id = s.project_id JOIN databases d ON d.service_id = s.id
-		WHERE p.name = ? AND s.name = ?`, project, name).Scan(&d.service, &d.engine, &d.user, &d.slow, &d.command, &server)
+		WHERE p.name = ? AND s.name = ?`, project, name).Scan(&d.service, &d.engine, &d.user, &d.slow, &d.trying, &d.command, &server)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return d, actions.NotFound("no database %s", ref)
@@ -163,14 +188,19 @@ const (
 	noSlowMongo    = "Slow queries are not shown for MongoDB yet."
 	noSlowMySQL    = "Slow queries are not available: performance_schema is off in this MySQL. ServerDock does not turn it on."
 	noSlowPostgres = "Slow queries are not available: this database has no pg_stat_statements that ServerDock reads."
+
+	beingChanged = "Slow queries are being turned on or off. Read again when it has ended."
+	underWay     = "A change of this is still under way: see the database's deploys."
+	notRecording = "The database is set to load the module, but no query times are recorded. Turn it on to finish, or turn it off."
 )
 
 // Slow says whether slow queries are recorded and what can be done about it.
 type Slow struct {
-	State   string `json:"state,omitempty" doc:"on, off or unavailable; empty: this engine has none here"`
-	Why     string `json:"why,omitempty"`
-	CanTurn string `json:"can_turn,omitempty" doc:"on or off: what databases.slow_queries_set can do"`
-	CanZero bool   `json:"can_reset,omitempty"`
+	State      string `json:"state,omitempty" doc:"on, off or unavailable; empty: not known, or this engine has none here"`
+	Why        string `json:"why,omitempty"`
+	CanTurnOn  bool   `json:"can_turn_on,omitempty" doc:"databases.slow_queries_set can turn it on"`
+	CanTurnOff bool   `json:"can_turn_off,omitempty" doc:"ServerDock has the module stored for this database, so it can turn it off"`
+	CanZero    bool   `json:"can_reset,omitempty"`
 }
 
 // Out is one reading.
@@ -184,20 +214,27 @@ type Out struct {
 	Findings    []Finding                `json:"findings"`
 	Slow        Slow                     `json:"slow"`
 	Texts       bool                     `json:"texts" doc:"query texts were asked for"`
+	Unread      string                   `json:"unread,omitempty" doc:"why nothing was read, when there is still something to do about it"`
 }
 
 func slowOf(d database, state string) Slow {
 	s := Slow{State: state}
 	switch d.engine {
 	case "postgres":
+		if d.trying {
+			s.Why = underWay
+			return s
+		}
+		// Whatever is stored can be taken off, whether or not the database answers.
+		s.CanTurnOff = d.slow != ""
 		switch state {
 		case agentops.SlowOn:
 			s.CanZero = true
-			if d.slow != "" {
-				s.CanTurn = "off"
-			}
 		case agentops.SlowOff:
-			s.CanTurn = "on"
+			s.CanTurnOn = true
+			if d.slow != "" {
+				s.Why = notRecording
+			}
 		case agentops.SlowUnavailable:
 			s.Why = noSlowPostgres
 		}
@@ -225,22 +262,28 @@ func (h *Health) read(ctx context.Context, ref string, texts bool) (Out, error) 
 		out.Unavailable = noClickHouse
 		return out, nil
 	}
-	release, err := h.take(d.service)
-	if err != nil {
-		return out, err
+	if h.isChanging(d.service) {
+		out.Unread = beingChanged
+		return out, nil
 	}
-	defer release()
-	a, err := h.access(ctx, d)
-	if err != nil {
-		return out, err
+	if d.trying {
+		if settled, err := h.settleEnded(ctx, d.service); err != nil {
+			return out, err
+		} else if settled {
+			if d, err = h.find(ctx, ref); err != nil {
+				return out, err
+			}
+		}
 	}
-	args := agentops.DBHealthArgs{Container: a.container, Service: d.service, Engine: d.engine, Admin: a.admin, Password: agentops.Hide(a.password), Texts: texts}
-	if args.Check() != nil {
-		return out, actions.Conflict("It could not be read: the name of the database's administrator has characters that ServerDock does not sign in with")
-	}
-	res, err := h.c.Agent.DBHealth(ctx, args)
+	res, err := h.reading(ctx, d, texts)
 	if err != nil {
-		return out, said(err)
+		// Turning it off needs no answer of the database: the card for that stays.
+		var said *actions.UserError
+		if d.engine != "postgres" || d.slow == "" && !d.trying || !errors.As(err, &said) {
+			return out, err
+		}
+		out.Unread, out.Slow = said.Msg, slowOf(d, "")
+		return out, nil
 	}
 	var free *int64
 	if h.c.DiskFree != nil {
@@ -254,6 +297,26 @@ func (h *Health) read(ctx context.Context, ref string, texts bool) (Out, error) 
 	return out, nil
 }
 
+// reading takes one of the places and reads the database.
+func (h *Health) reading(ctx context.Context, d database, texts bool) (agentops.DBHealthResult, error) {
+	var res agentops.DBHealthResult
+	release, err := h.take(d.service)
+	if err != nil {
+		return res, err
+	}
+	defer release()
+	a, err := h.access(ctx, d)
+	if err != nil {
+		return res, err
+	}
+	args := agentops.DBHealthArgs{Container: a.container, Service: d.service, Engine: d.engine, Admin: a.admin, Password: agentops.Hide(a.password), Texts: texts}
+	if args.Check() != nil {
+		return res, actions.Conflict("It could not be read: the name of the database's administrator has characters that ServerDock does not sign in with")
+	}
+	res, err = h.c.Agent.DBHealth(ctx, args)
+	return res, said(err)
+}
+
 // reset starts the numbers of the slow queries again from zero.
 func (h *Health) reset(ctx context.Context, ref string) error {
 	d, err := h.find(ctx, ref)
@@ -262,6 +325,9 @@ func (h *Health) reset(ctx context.Context, ref string) error {
 	}
 	if d.engine != "postgres" && d.engine != "mysql" {
 		return actions.Conflict("the numbers of this database cannot be cleared")
+	}
+	if h.isChanging(d.service) {
+		return actions.Conflict("%s", beingChanged)
 	}
 	release, err := h.take(d.service)
 	if err != nil {

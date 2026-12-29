@@ -15,6 +15,7 @@ import (
 	"github.com/Docker-Hunterpedia/serverdock/internal/agent"
 	"github.com/Docker-Hunterpedia/serverdock/internal/agentops"
 	"github.com/Docker-Hunterpedia/serverdock/internal/audit"
+	"github.com/Docker-Hunterpedia/serverdock/internal/deploy"
 	"github.com/Docker-Hunterpedia/serverdock/internal/secretbox"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store"
 	"github.com/Docker-Hunterpedia/serverdock/internal/store/storetest"
@@ -33,7 +34,12 @@ type fake struct {
 	followsDB func() string
 	// setupFails fails that many setups.
 	setupFails int
+	blocked    bool
+	// during runs once, at the first setup.
+	during func()
 }
+
+var fakeTimeout = agent.OpError{Code: agent.CodeTimeout, Msg: "The database did not answer within 10 seconds."}
 
 func (f *fake) DBHealth(_ context.Context, a agentops.DBHealthArgs) (agentops.DBHealthResult, error) {
 	f.health = append(f.health, a)
@@ -45,6 +51,11 @@ func (f *fake) DBSlowQueries(_ context.Context, a agentops.DBSlowArgs) (agentops
 		return agentops.DBSlowResult{}, err
 	}
 	f.slow = append(f.slow, a)
+	if a.What == agentops.SlowSetup && f.during != nil {
+		during := f.during
+		f.during = nil
+		during()
+	}
 	if a.What == agentops.SlowSetup && f.setupFails > 0 {
 		f.setupFails--
 		return agentops.DBSlowResult{}, &agent.OpError{Code: agent.CodeConflict, Msg: "It could not be read: the database did not answer."}
@@ -55,7 +66,7 @@ func (f *fake) DBSlowQueries(_ context.Context, a agentops.DBSlowArgs) (agentops
 			libs = s
 		}
 	}
-	return agentops.DBSlowResult{Libraries: libs, Has: f.has}, f.fail
+	return agentops.DBSlowResult{Libraries: libs, Has: f.has, Blocked: f.blocked}, f.fail
 }
 
 type rig struct {
@@ -64,9 +75,12 @@ type rig struct {
 	st    *store.Store
 	agent *fake
 	reg   *actions.Registry
-	// statuses is how each next redeploy ends; redeploys holds the list stored at each.
-	statuses  []string
-	redeploys []string
+	// statuses is how each next redeploy ends ("failed:yes": the old container runs); redeploys
+	// holds the list each carried. unqueueable fails the queueing from that redeploy on.
+	statuses    []string
+	redeploys   []string
+	cancels     int
+	unqueueable int
 }
 
 type redeployIn struct {
@@ -75,6 +89,17 @@ type redeployIn struct {
 }
 
 func (redeployIn) Validate() error { return nil }
+
+type cancelIn struct {
+	Service string `json:"service"`
+	Number  int    `json:"number"`
+}
+
+func (cancelIn) Validate() error { return nil }
+
+type cancelOut struct {
+	Status string `json:"status"`
+}
 
 type redeployOut struct {
 	Deploy int `json:"deploy"`
@@ -95,7 +120,7 @@ func newRig(t *testing.T) *rig {
 	}
 	r.sql(`INSERT INTO databases(service_id, engine, db_name, db_user, created_at) VALUES (1, 'postgres', 'app', 'app', 'x'), (2, 'clickhouse', 'app', 'app', 'x')`)
 	r.deploy(1, "succeeded")
-	r.sql(`UPDATE services SET active_deploy_id = (SELECT id FROM deploys WHERE service_id = 1) WHERE id = 1`)
+	r.live(1)
 	sink, err := audit.New(r.st, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -103,15 +128,32 @@ func newRig(t *testing.T) *rig {
 	r.reg = actions.New(sink, slog.New(slog.DiscardHandler))
 	actions.Register(r.reg, actions.Def[redeployIn, redeployOut]{
 		Name: "services.redeploy", Summary: "x", Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in redeployIn) string { return in.Service },
-		Execute: func(_ context.Context, _ actions.Call, in redeployIn) (redeployOut, error) {
+		Execute: func(ctx context.Context, _ actions.Call, in redeployIn) (redeployOut, error) {
+			if r.unqueueable > 0 && len(r.redeploys)+1 >= r.unqueueable {
+				return redeployOut{}, actions.Conflict("deploys are held")
+			}
 			status := "succeeded"
 			if len(r.statuses) > 0 {
 				status, r.statuses = r.statuses[0], r.statuses[1:]
 			}
-			r.redeploys = append(r.redeploys, r.stored())
+			list := deploy.PreloadFor(ctx, 1, r.stored())
+			r.redeploys = append(r.redeploys, list)
 			n := len(r.redeploys) + 1
-			r.deploy(n, status)
+			status, safe, _ := strings.Cut(status, ":")
+			r.deployOf(n, status, list)
+			r.sql(`UPDATE deploys SET app_safe = NULLIF(?, '') WHERE service_id = 1 AND number = ?`, safe, n)
+			if status == "succeeded" {
+				r.live(n)
+			}
 			return redeployOut{Deploy: n}, nil
+		},
+	})
+	actions.Register(r.reg, actions.Def[cancelIn, cancelOut]{
+		Name: "deploys.cancel", Summary: "x", Risk: actions.RiskMutate, Scope: actions.ScopeWrite, Target: func(in cancelIn) string { return in.Service },
+		Execute: func(_ context.Context, _ actions.Call, in cancelIn) (cancelOut, error) {
+			r.cancels++
+			r.sql(`UPDATE deploys SET status = 'cancelled' WHERE service_id = 1 AND number = ?`, in.Number)
+			return cancelOut{Status: "cancelled"}, nil
 		},
 	})
 	r.h = New(Config{DB: r.st, Box: box, Agent: r.agent, Registry: r.reg, Log: slog.New(slog.DiscardHandler),
@@ -130,8 +172,26 @@ func (r *rig) sql(q string, args ...any) {
 	}
 }
 
-func (r *rig) deploy(number int, status string) {
-	r.sql(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (1, ?, 'redeploy', '{}', ?, 'user', '1', 'x')`, number, status)
+func (r *rig) deploy(number int, status string) { r.deployOf(number, status, "") }
+
+// deployOf adds a deploy whose start loads list, as ServerDock writes it.
+func (r *rig) deployOf(number int, status, list string) {
+	snap := deploy.Snapshot{V: deploy.SnapshotVersion, ImageRef: "postgres:17", Health: deploy.SnapHealth{Kind: "running", TimeoutS: 60, Passes: 1}, Strategy: "stop_first", DrainS: 10, StopGraceS: 10}
+	if list != "" {
+		snap.Command = []string{"postgres", "-c", "shared_preload_libraries=" + list, "-c", "pg_stat_statements.track_utility=off"}
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if _, err := deploy.ParseSnapshot(string(raw)); err != nil {
+		r.t.Fatal(err)
+	}
+	r.sql(`INSERT INTO deploys(service_id, number, kind, snapshot_json, status, actor_kind, actor_id, created_at) VALUES (1, ?, 'redeploy', ?, ?, 'user', '1', 'x')`, number, string(raw), status)
+}
+
+func (r *rig) live(number int) {
+	r.sql(`UPDATE services SET active_deploy_id = (SELECT id FROM deploys WHERE service_id = 1 AND number = ?) WHERE id = 1`, number)
 }
 
 func (r *rig) stored() (s string) {
@@ -145,6 +205,15 @@ func (r *rig) set(on bool) (SlowSetOut, error) {
 	return r.h.slowSet(ctx, actions.Call{Actor: actions.UserActor("1", actions.RoleAdmin, actions.ScopeAdmin, time.Now().Add(time.Hour)).WithCode(time.Now().Add(time.Minute))}, "shop/pg", on)
 }
 
+// loaded is what the live version was started with.
+func (r *rig) loaded() string {
+	list, err := deploy.LivePreload(ctx, r.st.R, 1)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return list
+}
+
 func wantErr(t *testing.T, err error, text string) {
 	t.Helper()
 	if err == nil || !strings.Contains(err.Error(), text) {
@@ -155,7 +224,7 @@ func wantErr(t *testing.T, err error, text string) {
 func TestSlowQueriesAreAppendedToWhatIsLoadedAndTakenOffAgain(t *testing.T) {
 	r := newRig(t)
 	r.agent.libs = ` timescaledb, "auto_explain" `
-	r.agent.followsDB = r.stored
+	r.agent.followsDB = r.loaded
 	out, err := r.set(true)
 	if err != nil || !out.On {
 		t.Fatal(out, err)
@@ -173,9 +242,9 @@ func TestSlowQueriesAreAppendedToWhatIsLoadedAndTakenOffAgain(t *testing.T) {
 
 func TestADeployThatFailsTakesTheSettingBack(t *testing.T) {
 	r := newRig(t)
-	r.statuses = []string{"failed"}
+	r.statuses = []string{"failed:yes"}
 	_, err := r.set(true)
-	wantErr(t, err, "taken back")
+	wantErr(t, err, "started as before")
 	// The deploy engine started the previous container itself: no second deploy.
 	if r.stored() != "" || len(r.redeploys) != 1 {
 		t.Fatalf("stored %q, redeploys %q", r.stored(), r.redeploys)
@@ -197,7 +266,7 @@ func TestADatabaseThatRunsWithoutAnOldLibraryIsDeployedAsBefore(t *testing.T) {
 	r.agent.libs = "timescaledb"
 	// The new start loads the module only.
 	r.agent.followsDB = func() string {
-		if r.stored() != "" {
+		if r.loaded() != "" {
 			return "pg_stat_statements"
 		}
 		return ""
@@ -244,12 +313,12 @@ func TestReadingGivesFindingsAndHonestStates(t *testing.T) {
 	size := int64(1 << 30)
 	r.agent.read = agentops.DBHealthResult{SizeBytes: &size, SlowState: agentops.SlowOff}
 	out, err := r.h.read(ctx, "shop/pg", true)
-	if err != nil || !r.agent.health[0].Texts || out.Slow.CanTurn != "on" || out.ReadAt == "" || len(out.Findings) != 1 || !strings.Contains(out.Findings[0].Text, "disk") {
+	if err != nil || !r.agent.health[0].Texts || !out.Slow.CanTurnOn || out.ReadAt == "" || len(out.Findings) != 1 || !strings.Contains(out.Findings[0].Text, "disk") {
 		t.Fatalf("%+v %v", out, err)
 	}
 	// A module that the database loads by itself cannot be turned off here.
 	r.agent.read = agentops.DBHealthResult{SlowState: agentops.SlowOn}
-	if out, _ = r.h.read(ctx, "shop/pg", false); out.Slow.CanTurn != "" || !out.Slow.CanZero {
+	if out, _ = r.h.read(ctx, "shop/pg", false); out.Slow.CanTurnOn || out.Slow.CanTurnOff || !out.Slow.CanZero {
 		t.Errorf("%+v", out.Slow)
 	}
 	r.agent.fail = &agent.OpError{Code: agent.CodeTimeout, Msg: "The database is too busy to answer. That is a finding by itself."}

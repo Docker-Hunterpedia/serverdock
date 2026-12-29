@@ -107,6 +107,7 @@ func loadFrozen(ctx context.Context, q queryer, service int64) (frozen, error) {
 	if f.run, err = parseRunOptions(run); err != nil {
 		return f, err
 	}
+	f.preload = PreloadFor(ctx, service, f.preload)
 	f.mounts, err = loadMounts(ctx, q, service)
 	return f, err
 }

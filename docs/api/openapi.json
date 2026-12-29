@@ -8085,6 +8085,9 @@
               },
               "slow_state": {
                 "type": "string"
+              },
+              "slow_unread": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -8105,12 +8108,16 @@
               "can_reset": {
                 "type": "boolean"
               },
-              "can_turn": {
-                "description": "on or off: what databases.slow_queries_set can do",
-                "type": "string"
+              "can_turn_off": {
+                "description": "ServerDock has the module stored for this database, so it can turn it off",
+                "type": "boolean"
+              },
+              "can_turn_on": {
+                "description": "databases.slow_queries_set can turn it on",
+                "type": "boolean"
               },
               "state": {
-                "description": "on, off or unavailable; empty: this engine has none here",
+                "description": "on, off or unavailable; empty: not known, or this engine has none here",
                 "type": "string"
               },
               "why": {
@@ -8124,6 +8131,10 @@
             "type": "boolean"
           },
           "unavailable": {
+            "type": "string"
+          },
+          "unread": {
+            "description": "why nothing was read, when there is still something to do about it",
             "type": "string"
           }
         },
@@ -8338,6 +8349,9 @@
               },
               "slow_state": {
                 "type": "string"
+              },
+              "slow_unread": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -8358,12 +8372,16 @@
               "can_reset": {
                 "type": "boolean"
               },
-              "can_turn": {
-                "description": "on or off: what databases.slow_queries_set can do",
-                "type": "string"
+              "can_turn_off": {
+                "description": "ServerDock has the module stored for this database, so it can turn it off",
+                "type": "boolean"
+              },
+              "can_turn_on": {
+                "description": "databases.slow_queries_set can turn it on",
+                "type": "boolean"
               },
               "state": {
-                "description": "on, off or unavailable; empty: this engine has none here",
+                "description": "on, off or unavailable; empty: not known, or this engine has none here",
                 "type": "string"
               },
               "why": {
@@ -8377,6 +8395,10 @@
             "type": "boolean"
           },
           "unavailable": {
+            "type": "string"
+          },
+          "unread": {
+            "description": "why nothing was read, when there is still something to do about it",
             "type": "string"
           }
         },
@@ -72988,7 +73010,7 @@
             "cookieAuth": []
           }
         ],
-        "summary": "Turn the record of slow queries of a PostgreSQL database on or off. The database restarts unless it loads the module already: its apps lose their connection for some seconds. A database that does not start with it is started as before. Answers when the database runs again.",
+        "summary": "Turn the record of slow queries of a PostgreSQL database on or off. The database restarts unless it loads the module already: its apps lose their connection for some seconds. Refused while the database has saved changes that are not deployed, or other work under way. Answers when the database runs again, or says which deploy to look at.",
         "tags": [
           "databases"
         ],

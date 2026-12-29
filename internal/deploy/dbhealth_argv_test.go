@@ -1,6 +1,7 @@
 package deploy
 
 import (
+	"context"
 	"slices"
 	"testing"
 )
@@ -26,5 +27,18 @@ func TestStartCommandNamesThePreloadedLibraries(t *testing.T) {
 		if !slices.Equal(s.Command, c.want) {
 			t.Errorf("%s: a deploy runs %q", name, s.Command)
 		}
+	}
+}
+
+// A list that is being tried is for the deploys its own request queues, of its own service.
+func TestATriedListReachesOnlyItsOwnDeploy(t *testing.T) {
+	ctx := WithPreload(context.Background(), 1, "pg_stat_statements")
+	for service, want := range map[int64]string{1: "pg_stat_statements", 2: "stored"} {
+		if got := PreloadFor(ctx, service, "stored"); got != want {
+			t.Errorf("%d: %q", service, got)
+		}
+	}
+	if got := PreloadFor(context.Background(), 1, "stored"); got != "stored" {
+		t.Error(got)
 	}
 }
