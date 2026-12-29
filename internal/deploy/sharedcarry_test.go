@@ -88,7 +88,35 @@ func TestSharedKeepsProjectRow(t *testing.T) {
 	if drop() {
 		t.Fatal("the row with an environment was deleted")
 	}
-	mustExec(t, e.st, `DELETE FROM projects WHERE id = 91`)
+	// The environment's row goes by dropEmpty, and takes the production row kept for it along.
+	if err := e.st.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := dropEmpty(context.Background(), tx, 91)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var left int
+	if err := e.st.R.QueryRow(`SELECT count(*) FROM projects WHERE id IN (90, 91)`).Scan(&left); err != nil || left != 0 {
+		t.Fatal(left, err)
+	}
+	// A deploy that names a version keeps the row: a rollback may need it.
+	mustExec(t, e.st, `INSERT INTO projects(id, name, created_at) VALUES (90, 'empty', 'x')`)
+	setShared(t, e, admin, "empty", "project", 0, "PW", "some-password-1")
+	var version int64
+	if err := e.st.R.QueryRow(`SELECT max(id) FROM shared_env_versions WHERE project_id = 90`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	snap := baseSnap()
+	snap.V, snap.SharedProjectID = SnapshotVersion, version
+	raw, err := snap.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addDeployWithSnap(t, e.st, e.svc, 1, "succeeded", "10.250.9.9", string(raw))
+	if drop() {
+		t.Fatal("the row whose version a deploy names was deleted")
+	}
+	mustExec(t, e.st, `DELETE FROM deploys`)
 	if !drop() {
 		t.Fatal("a row nothing needs stayed")
 	}

@@ -171,6 +171,12 @@ func (d *svcDeps) queueMove(ctx context.Context, tx *sql.Tx, c actions.Call, que
 	if err != nil {
 		return err
 	}
+	// The card of a move that keeps the name stands where it stood.
+	if in.KeepName {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO service_positions(service_id, x, y) SELECT ?, x, y FROM service_positions WHERE service_id = ?`, id, s.app); err != nil {
+			return err
+		}
+	}
 	ref := s.newName + "/" + s.name
 	choices, err := json.Marshal(struct {
 		Accept  []string `json:"accept,omitempty"`

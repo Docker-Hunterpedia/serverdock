@@ -138,7 +138,7 @@ func ForgetRevokedMoves(ctx context.Context, db *store.Store, logRoot string, no
 			if _, err := tx.ExecContext(ctx, `DELETE FROM services WHERE id = ?`, a.service); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, dropEmptyProject, project)
+			_, err = dropEmpty(ctx, tx, project)
 			return err
 		}))
 		if logRoot != "" {

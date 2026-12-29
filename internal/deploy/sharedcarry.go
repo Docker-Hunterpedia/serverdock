@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -24,6 +25,30 @@ const dropEmptyProject = `DELETE FROM projects WHERE id = ?1 AND NOT EXISTS (SEL
 		OR NOT EXISTS (SELECT 1 FROM projects c WHERE c.environment_of = projects.name)
 			AND NOT EXISTS (SELECT 1 FROM deploys d JOIN shared_env_versions v ON v.project_id = ?1
 				WHERE json_valid(d.snapshot_json) AND v.id IN (json_extract(d.snapshot_json, '$.shared_project_id'), json_extract(d.snapshot_json, '$.shared_environment_id'))))`
+
+// dropEmpty runs dropEmptyProject for a row and, when an environment's row went, for its
+// production's too: that one may have been kept for the environment alone.
+func dropEmpty(ctx context.Context, tx *sql.Tx, project int64) (bool, error) {
+	var production int64
+	err := tx.QueryRowContext(ctx, `SELECT b.id FROM projects p JOIN projects b ON b.name = p.environment_of WHERE p.id = ?`, project).Scan(&production)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	res, err := tx.ExecContext(ctx, dropEmptyProject, project)
+	if err != nil {
+		return false, err
+	}
+	gone, err := res.RowsAffected()
+	if err != nil || gone != 1 {
+		return false, err
+	}
+	if production != 0 {
+		if _, err := tx.ExecContext(ctx, dropEmptyProject, production); err != nil {
+			return false, err
+		}
+	}
+	return true, nil
+}
 
 var sharedScopes = []string{policy.ScopeProject, policy.ScopeEnvironment}
 
