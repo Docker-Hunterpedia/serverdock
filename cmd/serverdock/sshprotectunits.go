@@ -22,6 +22,13 @@ const sshUnitDir = "/etc/systemd/system/"
 const sshRestoreScript = "if [ -e " + hostjob.SSHOldFile + " ]; then /bin/mv -T " + hostjob.SSHOldFile + " " + hostjob.SSHDropIn +
 	" || exit 1; fi; /bin/rm -rf " + hostjob.SSHPendingDir + " || true"
 
+// sshLoadScript is sshGuard.load for a unit: constant text, the flag is ours.
+func sshLoadScript(flag string) string {
+	return "if /usr/bin/systemctl -q is-active ssh.socket; then ! /usr/bin/systemctl -q is-active ssh.service || " +
+		"{ /usr/sbin/sshd -t && /usr/bin/systemctl " + flag + "restart ssh.service; }; " +
+		"else /usr/bin/systemctl " + flag + "try-reload-or-restart ssh.service; fi"
+}
+
 func sshUnitTexts() map[string]string {
 	return map[string]string{
 		hostjob.SSHRestoreUnit: unitHeader + `
@@ -54,7 +61,7 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/systemctl try-reload-or-restart ssh.service
+ExecStart=/bin/sh -c '` + sshLoadScript("") + `'
 `,
 		hostjob.SSHOpenUnit: unitHeader + `
 [Unit]
@@ -65,7 +72,7 @@ After=ssh.service
 Type=oneshot
 ExecStart=/bin/rm -f ` + hostjob.SSHDropIn + ` ` + hostjob.SSHOldFile + `
 ExecStart=-/bin/rm -rf ` + hostjob.SSHPendingDir + `
-ExecStart=-/usr/bin/systemctl --no-block try-reload-or-restart ssh.service
+ExecStart=-/bin/sh -c '` + sshLoadScript("--no-block ") + `'
 `,
 	}
 }
@@ -164,7 +171,7 @@ func (g sshGuard) reset(ctx context.Context) error {
 		return err
 	}
 	if had {
-		if _, err := g.run(ctx, "systemctl", "try-reload-or-restart", "ssh.service"); err != nil {
+		if err := g.load(ctx); err != nil {
 			g.e.say("Note: SSH could not be reloaded. Run: sudo systemctl try-reload-or-restart ssh")
 		}
 		if len(running) > 0 {

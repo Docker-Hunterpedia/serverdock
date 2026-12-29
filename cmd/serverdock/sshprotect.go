@@ -406,8 +406,32 @@ func (g sshGuard) answers(ctx context.Context, listening []string) bool {
 	}
 }
 
-// healthy says what ran before still does, and SSH answers.
+// load has the running SSH read its files again. With ssh.socket active the service is
+// restarted, not reloaded: sshd of Debian 12 and 13 exits on a reload there, because it
+// tries to open the port that the socket holds. Open sessions stay (KillMode=process).
+// A restart with a broken file would stop SSH, so the files are tested first.
+func (g sshGuard) load(ctx context.Context) error {
+	active := g.active(ctx)
+	if !slices.Contains(active, "ssh.socket") {
+		_, err := g.run(ctx, "systemctl", "try-reload-or-restart", "ssh.service")
+		return err
+	}
+	if !slices.Contains(active, "ssh.service") {
+		return nil // the next connection starts it, with the new files
+	}
+	if _, err := g.run(ctx, "sshd", "-t"); err != nil {
+		return err
+	}
+	_, err := g.run(ctx, "systemctl", "restart", "ssh.service")
+	return err
+}
+
+// healthy says what ran before still does, and SSH answers. A socket starts the service on a
+// connection, so with one the service need not be running yet.
 func (g sshGuard) healthy(ctx context.Context, before, listening []string) bool {
+	if slices.Contains(before, "ssh.socket") {
+		before = []string{"ssh.socket"}
+	}
 	deadline := time.Now().Add(bannerFor)
 	for {
 		now := g.active(ctx)
@@ -780,7 +804,7 @@ func (g sshGuard) apply(ctx context.Context, id, session, seen string, next host
 	}
 	// SSH is never stopped: a reload keeps open sessions, and does nothing to a unit that is
 	// not running.
-	_, err = g.run(ctx, "systemctl", "try-reload-or-restart", "ssh.service")
+	err = g.load(ctx)
 	if err != nil || !g.healthy(ctx, active, listening) {
 		g.say("SSH did not come back from the reload: going back")
 		unlock() // the restore unit takes the lock

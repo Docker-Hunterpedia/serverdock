@@ -300,6 +300,9 @@ S3 is the risky one: `security` and `systems` see it before it is merged, with t
 - **Failure lines** are written by `sshd-session` on Debian 13 and Ubuntu 26.04 (checked in containers); all three program names are read.
 - **`sshd.service`** on Debian and Ubuntu is a link to the packaged `ssh.service`: a link into the packaged unit folders is an alias and does not make the answer unknown.
 
+- **Socket activation (found in the containers):** sshd of Debian 12 and 13 exits on a reload while `ssh.socket` holds the port. With `ssh.socket` active, ServerDock and its units restart `ssh.service` after `sshd -t` instead of reloading it, and health means the socket is active and SSH answers.
+- **Found in the containers:** going back from the job held the lock the restore unit takes, so the open unit ran instead. Fixed; the lock is released first, and SSH is started plainly if it is still down.
+
 ## Guide
 
 `docs/guides/ssh-protection.md`: make a key, add it, turn passwords off, test in a new window, the way out through the console, what the failed count means and that the alert can be a day late.
