@@ -1,6 +1,6 @@
 # Plan 0057 — Load data: a dump into a database, files into a volume (Phase 3B: B3)
 
-**Status:** revision 3. Revision 2 was approved with changes by `systems` and `security`, all in (see [Review changes](#review-changes)). Revision 3 adds what the lab showed ([research 11](../research/11-move-proof.md), E2): see [What the lab changed](#what-the-lab-changed). Being built. **Author:** AI · **Date:** 2026-12-29
+**Status:** revision 4, approved. All changes asked for by `systems` and `security` are in (see [Review changes](#review-changes)). Revision 3 added what the lab showed ([research 11](../research/11-move-proof.md), E2): see [What the lab changed](#what-the-lab-changed). Being built. **Author:** AI · **Date:** 2026-12-29
 **Parent:** [plan 0048](0048-phase-3.md), B3. **Used by:** [plan 0056](0056-guest-install-and-check-step.md), D11. **Does not need B0.** It is useful without a move.
 **Needs:** Stop and Start ([plan 0052](0052-stop-and-start.md), S1 and S2) for steps L3 and L3b only.
 **Decisions:** [ADR 0055](../decisions/0055-moving-in-beside-the-old-panel.md) point 7. **Screens:** none in the approved preview; see [Screens](#screens).
@@ -121,10 +121,15 @@ The job `database_load`, under the app's lock, with a time of its own: 13 hours 
      2. Stop, put the file, start **with `appendonly no`**. A managed Redis always starts like that (`deploy.RedisCommand`). Started with `appendonly yes`, Redis ignores `dump.rdb`, has 0 keys and **gives no error** (seen in the lab).
      3. Wait until it has read the file. Ask again that `appendonly` is `no`. If not: the load failed.
      4. Count the keys (step 9).
-     5. Only then, if it was on before: `CONFIG SET appendonly yes`, and wait until its first file is written (`aof_rewrite_in_progress` and `aof_rewrite_scheduled` are 0, `aof_last_bgrewrite_status` is `ok`). The page says that this holds until the next start, as before the load, because the saved command says `no`.
+
+     **It is not switched on again.** On a managed Redis somebody set it by hand, and any restart ends it anyway. Switching it on would write the whole data once more on a small server. If it was on, the page says: "The append-only file was switched on by hand. It is off now, as after every restart."
 9. **Look again.** Tables, collections or keys are counted, **and the count decides**: nothing there although the file holds something is a failed load, never "done".
-   - Redis: the first reading adds up the key numbers that the RDB file states for each database (its `RESIZEDB` marks). They are compared with `INFO keyspace`, which has every numbered database; `DBSIZE` sees only the first. 0 keys and the file states some: failed, unless the file states that all of them expire. Fewer than stated: "done", with both numbers, because expired keys are left out. A file without these marks: the page says "ServerDock cannot tell how many keys it should have".
-   - The others: 0 tables or collections, and the first reading found some: failed. The app's own password still opens it and a wrong one does not (`databases.Deps.Open`). Accounts and databases are compared (D4).
+   - **Redis counts for us.** After the start: `INFO persistence`, `rdb_last_load_keys_loaded` and `rdb_last_load_keys_expired`, over all numbered databases (Redis 7.0 and newer). For 6.2: `INFO keyspace`, and "cannot tell" about expired keys. Never `DBSIZE`, which sees only one database.
+   - From the RDB file only the header is read, up to the first database mark or the end mark. That says whether it holds anything. An unknown mark: "cannot tell". There is no parser for its keys.
+   - The file holds something, loaded and expired are both 0: **failed**. Loaded 0, expired above 0: done, "All keys had expired".
+   - The others: 0 tables or collections, and the first reading found some: failed. Where the first reading cannot look inside (a MongoDB archive with `--gzip`): done, with "ServerDock cannot tell whether everything arrived".
+   - The app's own password still opens it and a wrong one does not (`databases.Deps.Open`). Accounts and databases are compared (D4).
+   - **Then the stage `loaded` is written durably,** for Postgres after the exchange. No app is started before that write has succeeded. If it fails, the apps stay stopped and the row is settled again (D6).
 10. Start the stopped apps, delete the file, write the activity entry.
 
 **The apps that are stopped** (MySQL, MongoDB, Redis). An app that runs its migrations at start would make its tables between emptying and loading. So this is not an offer:
@@ -145,7 +150,7 @@ The job `database_load`, under the app's lock, with a time of its own: 13 hours 
 | | |
 |---|---|
 | Postgres, before the exchange | "Nothing was changed. The data in shop/db is as it was." |
-| It was empty before | it is made empty again: "Nothing was loaded. The database is empty, as before" |
+| It was empty before (Redis too: the new file is removed and it starts empty) | it is made empty again: "Nothing was loaded. The database is empty, as before" |
 | MySQL, MongoDB, Redis, not empty before | "The database is incomplete", first button "Put back the backup from 14:02", and the known mark "restore interrupted" |
 
 The first two sentences are used only if accounts and databases are the same as before. Else: "… but these were left behind: account `evil`". Tried: a `commit;` in the text ends the transaction, and what follows it stays.
@@ -180,10 +185,11 @@ So a load of files can never damage what the app has now.
 
 ### D6. A stop in the middle
 
-At the start, before any deploy job, each row in `running` is settled. **First what is left of the load is ended:** Postgres the connections of the load; MySQL and MongoDB restart the container; Redis is stopped or not, as found. Then:
+At the start, before any deploy job, each row in `running` is settled. **First, unless `loaded` is written, what is left of the load is ended:** Postgres the connections of the load; MySQL and MongoDB restart the container; Redis is stopped or not, as found. Then:
 
 | What the row says | What is done | What the page says |
 |---|---|---|
+| **`loaded` is written** (this row is looked at first, for every engine) | forward only: for Postgres `<db>_sdold` is dropped if it is still there; the apps in `stopped_json` that do not run yet are started; done. **Nothing is ever emptied**: the apps may have written already | the result of the load |
 | Nothing was emptied yet | nothing | "Nothing was changed" |
 | Postgres, `<db>` and `<db>_sdload` exist | open the old one again if it was closed, drop `<db>_sdload` | "Nothing was changed" |
 | Postgres, `<db>` and `<db>_sdold` exist | the exchange was done: check, then drop `<db>_sdold` | the result of the check |
@@ -275,13 +281,13 @@ There is no approved mock for this. It is small and uses known parts, so the pla
 | L2 (M) | The shared frame; op `database_load_in` with `User` and `watchDisk`; "empty"; accounts (D4); outside access off; Postgres custom format beside the old data; the Postgres rows of D6 | real containers 14 to 18: over a full database with a client that reconnects in a loop; a database called `postgres`; data only in another schema, only large objects; full disk: stopped, `<db>_sdload` gone, other apps answer; kill at each point of the exchange; `runRestore`'s commands pinned; all restore tests unchanged |
 | L2b (S) | Postgres text: first reading, `\restrict`, end of the file | `-C` dump, `pg_dumpall`, cut between two statements; hostile: `\!`, `commit;` with `create database`, a new superuser. Nothing runs as root, everything left behind is named, the port stays closed |
 | L3 (M) | MySQL; stopping and starting apps (needs plan 0052 S1, S2) | an app that makes its tables at start; `--databases`; two databases; a **current** and an old MariaDB dump; all forms of `USE`; a view and a procedure of `root`; `` `other`.t ``; `\!`, `system`, `source`; a new account; the dump program killed at half; kill of ServerDock |
-| L3b (M) | Redis and MongoDB | **`appendonly` switched on before the load: all keys are there afterwards and it is on again**; a Redis that is forced to start with `appendonly yes` gives "failed", not "done"; keys in database 0 and 3; a file whose keys all expired; an archive with several databases and users; a source name with `*`; wrong RDB checksum; the dump program killed at half; kill of ServerDock |
+| L3b (M) | Redis and MongoDB | **`appendonly` switched on before the load: all keys are there afterwards, it is off, and the page says so**; a Redis that is forced to start with `appendonly yes` gives "failed", not "done"; keys only in database 3; a file whose keys all expired; an empty file; 6.2 and 7 or newer; empty before and failed: "Nothing was loaded"; a `--gzip` archive gives "cannot tell"; an archive with several databases and users; a source name with `*`; wrong RDB checksum; the dump program killed at half; kill of ServerDock |
 | L4 (M) | `volumes.load`: first reading, top folder, owner, new volume, the index | odd owners, devices refused, 1 top folder and 2; `uploads//etc/x`, `uploads/../x`, a hard link to `uploads/a`; a load while a restore waits, and the other way round; a managed database refused; switch and back |
-| L5 (S) | Actions, roles, code, the two job lists, activity entries | roles and tokens pinned; database filled between press and job; role lost while waiting; **a kill test for each row of D6** |
+| L5 (S) | Actions, roles, code, the two job lists, activity entries | roles and tokens pinned; database filled between press and job; role lost while waiting; **a kill test for each row of D6; a kill between `loaded` and the first app start, and between two app starts, after an app has written: nothing is emptied; the write of `loaded` fails: no app starts** |
 | L6 (M) | The two dialogs | browser tests with real files; axe; keyboard |
 | L7 (S) | Guide, pictures, `features.md` (corrects "MySQL/MariaDB"), `security.md`, API docs | the site builds |
 
-L1, L2, L2b and L4 can start now. L3 and L3b wait for plan 0052 S1 and S2. Plan 0056 needs L1 to L3; Redis there needs L3b.
+L1, L2, L2b and L4 can start now. L3 and L3b wait for plan 0052 S1 and S2, then L5, L6, L7. The stage `loaded` belongs to L3; L5 tests it. Plan 0056 needs L1 to L3; Redis there needs L3b.
 
 ## Test plan
 
@@ -314,9 +320,10 @@ L1, L2, L2b and L4 can start now. L3 and L3b wait for plan 0052 S1 and S2. Plan 
 |---|---|---|
 | Postgres with `pg_restore`, MongoDB with `mongorestore`: everything arrives | as planned | there |
 | MySQL: objects of `root` need `root` | D3 step 8 | **there**: it loads with `-uroot`, and names other owners in a warning |
-| Redis with `appendonly yes`: 0 keys, no error | D3 steps 8 and 9 | **half there.** It asks before the load and refuses when `appendonly` is on, so this case cannot pass silently. **Missing:** the load itself (off, load, on again); the comparison, because it counts with `DBSIZE` and reports "done" with 0 keys too; the other numbered databases |
+| Redis with `appendonly yes`: 0 keys, no error | D3 steps 8 and 9 | **half there.** It asks before the load and refuses when `appendonly` is on, so this case cannot pass silently. **To change:** remove the refusal (`info.Blocked` in `internal/agentops/loadin.go`) and keep the check for `no` after the start; judge the count, because today 0 keys is "done" too; ask Redis as in step 9 in place of `DBSIZE` |
+| Found by reading, no lab: a crash after a good load could empty the database | D3 step 9, D6 first row | **to change:** `internal/backup/load.go` only logs a warning when `loaded` cannot be written, and starts the apps all the same |
 
-**Not tested anywhere yet:** arm64; cgroup v2, which the lab did not have, so "stopped by its memory limit" is to be tried there (L2); a reboot of a whole machine during a load; MariaDB text into MySQL; `CONFIG SET appendonly yes` after a load with a large data set on a small server (it writes everything once more, so L3b looks at disk and memory).
+**Not tested anywhere yet:** arm64; cgroup v2, which the lab did not have, so "stopped by its memory limit" is to be tried there (L2); a reboot of a whole machine during a load; MariaDB text into MySQL; the two counters of `INFO persistence` (read in the source of Redis, tried in L3b).
 
 ## Review changes
 
@@ -342,6 +349,10 @@ L1, L2, L2b and L4 can start now. L3 and L3b wait for plan 0052 S1 and S2. Plan 
 | security R6: the file stays for months | D1, "When the file is deleted"; L1 |
 | security should 1 to 4 | D5 step 2; D7; D3 "Error texts"; D3 step 6 |
 | Found while revising: two fixed lists of data jobs | Data model; L5 |
+| systems on revision 3, 1: `appendonly` is not switched on again | D3 step 8; L3b |
+| systems on revision 3, 2: Redis counts, no RDB parser | D3 step 9; L3b |
+| systems on revision 3, 3: a crash after a good load | D3 step 9, D6 first row; L3, L5 |
+| systems on revision 3, optional 1; "cannot tell" | D3, "What the page says after a failure"; step 9 |
 
 **Where two changes met,** the simpler safe form was taken:
 
