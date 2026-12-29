@@ -19,7 +19,7 @@ Each part has its own local branch and a handover note with the open points. **W
 
 | Order | Branch | Part | Plan | What is missing | Note |
 |---|---|---|---|---|---|
-| 1 | `wip/stopstart` | Stop and Start | 0052 | See the note | [stopstart](handover/stopstart.md) |
+| 1 | `wip/stopstart` | Stop and Start | 0052 | Nearly done: one browser test on desktop, the picture, a look at the last changes | [stopstart](handover/stopstart.md) |
 | 2 | `wip/a11y` | Server pages, accessibility | 0049 S6 | A short second review, the full browser run | [server-pages](handover/server-pages.md) |
 | 3 | `wip/firewall` | Firewall | 0050 | Second systems review, the system scenario again | [firewall](handover/firewall.md) |
 | 4 | `wip/sshprotect` | SSH protection | 0060 | Waits for the firewall (shared pieces) | [sshprotect](handover/sshprotect.md) |
