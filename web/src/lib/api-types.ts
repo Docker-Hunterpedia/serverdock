@@ -15301,6 +15301,7 @@ export interface components {
                 action: string;
                 binaries?: string[];
                 fixed?: string;
+                flavour?: string;
                 id: string;
                 installed: string;
                 kernel?: boolean;

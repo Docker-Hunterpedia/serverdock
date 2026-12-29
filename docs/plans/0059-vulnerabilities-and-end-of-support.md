@@ -135,7 +135,7 @@ S1 also compares the findings with Ubuntu's `pro security-status` and Debian's `
 
 ### D7 — Alerts
 
-One new episode source `known_vulnerability` with one key for the server, looked at after each check. **Loud** when a problem is used in attacks, or is high or critical **and** a waiting update fixes it. The text gives counts and at most three package names. High or critical without a fix is shown, not alerted: nobody can act on it. A newly listed problem while the episode is open makes no second alert, except that the first "used in attacks" raises its own key once. `Unknown` neither opens nor closes an episode.
+One new episode source `known_vulnerability` with one key for the server, looked at after each check. **Loud** when a problem is used in attacks, or is high or critical **with a published fix** (not one that needs Ubuntu Pro). The waiting updates are not looked at: they are known only after somebody asks, and the alert would close by itself a day later. The daily task closes the alert when the check is off, and an end-of-support alert whose database is gone. The text gives counts and at most three package names. High or critical without a fix is shown, not alerted: nobody can act on it. A newly listed problem while the episode is open makes no second alert, except that the first "used in attacks" raises its own key once. `Unknown` neither opens nor closes an episode.
 
 The words are the distribution's: "critical" is Ubuntu's priority. Debian gives low, medium, high or nothing; nothing is shown as "Not rated".
 
@@ -264,6 +264,20 @@ No new port, secret or root right.
 | sys should 2, 3: tell a kill; no second try | D3 point 5 |
 | sys should 4: `result.json` | D5 |
 | sys should 5: own unit for the child | D3, named only |
+
+## Code review (systems, 2026-12-29)
+
+| Review change | Where solved |
+|---|---|
+| 1: a list of another form must not give "none" | D2, D4: Ubuntu needs package and kernel tests, objects, versions, variables naming installed packages, the closing tag and at least one definition; past the unpacked limit is an error; Debian needs problems and rows; dates need ubuntu, debian and docker-engine with a date. Tests in `vuln` and `eol` |
+| 2: the alert needed an update check | D7; `security.TestTheAlertNeedsNoUpdateCheck` |
+| 3: alerts that never close | D7: `closeGone` in the daily task, the "used" mark cleared on off; tests in `security` |
+| 4: Debian kernel, Ubuntu Pro origins, another kernel | finding field `flavour`; `UbuntuESM` and `UbuntuESMApps` are the distribution's; "the running kernel" is counted as not checked; tests in `vuln`, `security` |
+| 7: checks ahead of people's work | both job kinds are `low_priority`; `jobs/security_test.go` |
+| 9: missing tests | `child/child_test.go` (found that the answer limit was skipped; fixed), `jobs/security_test.go`, alert tests |
+| should 1 to 5 | the packages' hash is taken before the reading; 64 MB stay free during a download; old `read-*` folders are removed; a file that cannot be written is said; the child says whether it read CISA's list; the list is read once per status; a distribution's `docker.io` is "unknown"; unfinished dpkg states are checked |
+
+Still open: after automatic updates the page says "Unknown: the installed packages changed" until the next daily run.
 
 ## Questions for the maintainer (answered as recommended)
 

@@ -27904,6 +27904,9 @@
                 "fixed": {
                   "type": "string"
                 },
+                "flavour": {
+                  "type": "string"
+                },
                 "id": {
                   "type": "string"
                 },

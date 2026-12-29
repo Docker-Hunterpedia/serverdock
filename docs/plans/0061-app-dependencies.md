@@ -245,3 +245,12 @@ Plan 0059 S2 (shared `fetch`) and S3 (child, limits, unit check) come first. CIS
 
 1. **Who may turn it on?** Recommended: administrators only, because names leave the server. Project members with the right to deploy may press "Check now".
 2. **Ship first without apps that are built on another server (S6)?** Recommended: yes, if the agent's limit proves too small. The page then says why.
+
+## Code review (systems, 2026-12-29)
+
+| Review change | Where solved |
+|---|---|
+| 5: "ok" with nothing or another folder checked | the security review's changes (`resultCount == 0` is incomplete; folder compared with the commit) |
+| 6: one text threw the answer away | findings and `asked_at` are written first, each text as it arrives, one that fails is skipped, reading stops 30 s before the job's limit, the alert is looked at after; `deps.TestTextsStopBeforeTheJobsLimit`, `TestOneTextThatCannotBeReadHidesNothing` |
+| 7: priority | `low_priority = 1` |
+| 9: alert tests | `deps.TestSwitchingOffClosesTheAlert` and the alert assertions beside it |

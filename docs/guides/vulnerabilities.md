@@ -6,6 +6,8 @@ Software has mistakes, and many of them are published. ServerDock can compare wh
 
 Open **ShieldDock › Vulnerabilities** and click **Turn on the daily check**. It needs a signed-in administrator.
 
+You get an alert when a problem is used in attacks, or is high or critical and a fix is published (not one that needs Ubuntu Pro). The alert stays until a check finds the problem gone, or you turn the check off.
+
 Once a day ServerDock downloads public lists and compares them on your server. These hosts see your server's address:
 
 - `security-metadata.canonical.com` (Ubuntu) or `security-tracker.debian.org` (Debian). The name of your release is in the name of the file.
@@ -29,7 +31,7 @@ The button **Install all N waiting updates** opens the Updates page of your serv
 
 ## 3. What is not checked
 
-Only the system's own packages are checked. Packages from other sources (for example Docker's own repository) are counted and named as "not checked". What is inside your app images is not checked. For the packages your apps use, see [App dependencies](app-dependencies.md).
+Only the system's own packages are checked. Packages from other sources (for example Docker's own repository) are counted and named as "not checked". So is a running kernel that is not your distribution's (for example your provider's). What is inside your app images is not checked. For the packages your apps use, see [App dependencies](app-dependencies.md).
 
 "No known problems" means nothing is published for your versions. It does not mean the server is safe.
 

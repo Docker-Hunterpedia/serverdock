@@ -159,7 +159,7 @@
 			</ResponsiveTable>
 			{#if rows.length > limit}<button type="button" onclick={() => (limit += PAGE)}>Show more ({rows.length - limit} left)</button>{/if}
 			{#if data?.more}<p class="note">{data.more} less urgent problems are not listed.</p>{/if}
-			{#if v.not_checked_count}<p class="note">Not checked: {v.not_checked_count} packages from other repositories ({v.not_checked?.join(', ')}{v.not_checked_count > (v.not_checked?.length ?? 0) ? ', …' : ''}).</p>{/if}
+			{#if v.not_checked_count}<p class="note">Not checked: {v.not_checked_count} (from other repositories, or a kernel that is not your distribution's): {v.not_checked?.join(', ')}{v.not_checked_count > (v.not_checked?.length ?? 0) ? ', …' : ''}.</p>{/if}
 			{#if v.other_unknown}<p class="note">Packages from other repositories could not be told apart.</p>{/if}
 		</Card>
 		<p class="note">Problems come from the distribution's security list and CISA's list of those used in attacks. {v.list_date ? `The list in use is from ${absolute(v.list_date)}.` : ''} <button type="button" disabled={busy} onclick={turnOff}>Turn off the daily check</button></p>
