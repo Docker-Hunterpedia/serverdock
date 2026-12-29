@@ -1,6 +1,6 @@
 <script lang="ts">
-	// The server page's card for the shell on the server (plan 0047), and the list of open terminals. Root turns the
-	// shell on at the server itself; here each shell takes the server's name and a code of its own.
+	// The Terminal tab of the server (plan 0047), and the list of open terminals. The terminal is turned on here or at the
+	// server itself (plan 0049); each shell takes the server's name and a code of its own.
 	import { onMount, tick } from 'svelte';
 	import Card from '../Card.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
@@ -11,6 +11,9 @@
 	import { loadErrorMessage } from '../services';
 	import type { components } from '../api-types';
 	import { absolute } from '../time';
+	import TerminalSwitch from '../host/TerminalSwitch.svelte';
+	import { readSettings } from '../host/jobs';
+	import { srv } from '../host/current.svelte';
 
 	type List = components['schemas']['TerminalListOutput'];
 	type Row = NonNullable<List['terminals']>[number];
@@ -40,6 +43,21 @@
 		}
 	}
 	onMount(load);
+
+	// Turned off at the server itself, only the server turns it on: the panel then gives the command.
+	const buttons = $derived(srv.jobs?.state === 'on');
+	let atConsole = $state<boolean>();
+	$effect(() => {
+		if (!buttons || !shell || shell.enabled || atConsole !== undefined) return;
+		readSettings().then(
+			(s) => (atConsole = !s.read || s.terminal.state === 'off_console'),
+			() => (atConsole = true)
+		);
+	});
+	const turned = () => {
+		atConsole = undefined;
+		void load();
+	};
 
 	async function start() {
 		const server = shell?.server_name ?? '';
@@ -101,16 +119,23 @@
 
 <ConfirmDialog bind:this={confirmDialog} />
 
-<Card id="shell" title="Shell on the server" testid="host-shell" landmark={false}>
+<Card id="shell" title={shell?.enabled ? `${shell.account} on this server` : 'Terminal on the server'} testid="host-shell" landmark={false}>
+	{#snippet actions()}{#if shell?.enabled && buttons}<TerminalSwitch id="tuser" on account={shell.account} onchange={turned} />{/if}{/snippet}
 	{#if loadError}<p class="txt" role="alert"><StatusIcon name="error" /> {loadError}</p>{/if}
 	{#if !shell}
 		{#if !loadError}<p class="note">Reading…</p>{/if}
 	{:else if !shell.enabled}
-		<p class="txt">The shell on the server is off. To turn it on, run this at the server itself: <code>sudo serverdock host-shell enable --user NAME</code></p>
+		<div class="off">
+			<p><b>The terminal is off.</b></p>
+			<p class="note">Turned on, administrators can type commands on this server, so whoever takes over the dashboard can too.</p>
+			{#if buttons && atConsole === false}<TerminalSwitch id="tuser" on={false} primary onchange={turned} />
+			{:else if buttons && atConsole === undefined}<p class="note">Reading…</p>
+			{:else}<p>To turn it on, run this at the server itself: <code>sudo serverdock host-shell enable --user NAME</code></p>{/if}
+		</div>
 	{:else}
 		<TerminalView ident="host" {start} askAgain lostMayRun={false} onchange={load}>
 			{#snippet closed(openShell, opening)}
-				<p class="txt">A shell on this server, as <strong>{shell.account}</strong>. Everything you start here ends with this shell, except work handed to cron, systemd-run or another login, and shells started with sudo -i or su -. A command that must not be cut off: <code>sudo systemd-run --unit=NAME COMMAND</code>, if this account may use sudo, or SSH. For system updates use <a href="/settings/updates">Settings › Updates</a>. It ends after 10 minutes without typing, and after 30 minutes at the latest.</p>
+				<p class="txt">A shell on this server, as <strong>{shell.account}</strong>. Everything you start here ends with this shell, except work handed to cron, systemd-run or another login, and shells started with sudo -i or su -. A command that must not be cut off: <code>sudo systemd-run --unit=NAME COMMAND</code>, if this account may use sudo, or SSH. For system updates use <a href="/servers/local/updates">Updates</a>. It ends after 10 minutes without typing, and after 30 minutes at the latest.</p>
 				{#if shell.can_root}<p class="txt" data-testid="host-shell-root"><StatusIcon name="warn" /> When the shell was turned on, this account could become root without a password.</p>{/if}
 				<p class="txt">ServerDock records that you opened it, not what you type. What you type passes through the panel: do not type a password here that you would not give to the panel.</p>
 				{#if busy}
@@ -163,6 +188,12 @@
 </Card>
 
 <style>
+	.off {
+		max-width: 34rem;
+	}
+	.off p {
+		margin: 0 0 0.75rem;
+	}
 	.txt {
 		margin: 0 0 0.75rem;
 		max-width: 44rem;

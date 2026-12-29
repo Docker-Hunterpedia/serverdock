@@ -1,0 +1,208 @@
+<script lang="ts" module>
+	import type { NavIcon } from './Icon.svelte';
+	export type MenuEntry =
+		| 'separator'
+		| { label: string; icon?: NavIcon; hint?: string; href?: string; danger?: boolean; disabled?: boolean; onpick?: () => void };
+</script>
+
+<script lang="ts">
+	// A button that opens a short menu of actions and links. Escape, a press outside and focus leaving close it; the arrow
+	// keys move between the items. The list is placed from the button's measured position, so a scrolling table never cuts it.
+	import { tick } from 'svelte';
+	import Icon from './Icon.svelte';
+
+	type Props = {
+		/** The words of the button, or of an icon-only button for screen readers. */
+		label: string;
+		items: MenuEntry[];
+		/** A "⋯" button for one row of a list. */
+		compact?: boolean;
+		icon?: NavIcon;
+		/** A line under the items. */
+		note?: string;
+		/** Runs as the menu opens (to read what its hints say). */
+		onopen?: () => void;
+	};
+	let { label, items, compact = false, icon, note, onopen }: Props = $props();
+	let open = $state(false);
+	let root: HTMLElement | undefined = $state();
+	let button: HTMLButtonElement | undefined = $state();
+	let list: HTMLElement | undefined = $state();
+	const uid = $props.id();
+
+	function place() {
+		if (!button || !list) return;
+		const b = button.getBoundingClientRect();
+		const { offsetWidth: w, offsetHeight: h } = list;
+		const vw = document.documentElement.clientWidth;
+		const left = Math.max(8, Math.min(b.right - w, vw - w - 8));
+		const below = b.bottom + 6;
+		const top = below + h > innerHeight - 8 && b.top - h - 6 > 8 ? b.top - h - 6 : below;
+		list.style.setProperty('left', `${left}px`);
+		list.style.setProperty('top', `${top}px`);
+	}
+	async function toggle() {
+		open = !open;
+		if (!open) return;
+		onopen?.();
+		await tick();
+		place();
+	}
+	// What the menu says can arrive after it opened and make it wider.
+	$effect(() => {
+		void items;
+		if (open) void tick().then(place);
+	});
+	const controls = () => [...(list?.querySelectorAll<HTMLElement>('a, button:not(:disabled)') ?? [])];
+	function keydown(e: KeyboardEvent) {
+		if (!open) return;
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			e.stopPropagation();
+			open = false;
+			button?.focus();
+		} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			e.preventDefault();
+			const all = controls();
+			const at = all.indexOf(document.activeElement as HTMLElement);
+			const next = at < 0 ? (e.key === 'ArrowDown' ? 0 : all.length - 1) : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length;
+			all[next]?.focus();
+		}
+	}
+	const outside = (e: PointerEvent) => {
+		if (open && !(root && e.composedPath().includes(root))) open = false;
+	};
+	const left = (e: FocusEvent) => {
+		if (e.relatedTarget && !root?.contains(e.relatedTarget as Node)) open = false;
+	};
+	function pick(run?: () => void) {
+		open = false;
+		button?.focus(); // a dialog that opens now gives focus back here
+		run?.();
+	}
+</script>
+
+<svelte:window onpointerdown={outside} onresize={() => (open = false)} onscroll={() => open && place()} />
+
+<!-- svelte-ignore a11y_no_static_element_interactions (Escape, arrows and focus leaving, of the controls inside) -->
+<div class={['menu-button-root', { compact }]} bind:this={root} onkeydown={keydown} onfocusout={left}>
+	<button type="button" class="trigger" bind:this={button} aria-expanded={open} aria-controls="{uid}-menu" onclick={toggle}>
+		{#if compact}<Icon name="more" /><span class="sr">{label}</span>
+		{:else}{#if icon}<Icon name={icon} />{/if}<span>{label}</span><Icon name="chevron" />{/if}
+	</button>
+	{#if open}
+		<div class="pop" id="{uid}-menu" bind:this={list}>
+			<ul role="list" aria-label={label}>
+				{#each items as it, i (i)}
+					{#if it === 'separator'}
+						<li class="sep" aria-hidden="true"></li>
+					{:else if it.href}
+						<li><a href={it.href} class={{ danger: it.danger }} onclick={() => (open = false)}>{#if it.icon}<Icon name={it.icon} />{/if}<span class="l">{it.label}</span>{#if it.hint}<span class="h">{it.hint}</span>{/if}</a></li>
+					{:else}
+						<li><button type="button" class={{ danger: it.danger }} disabled={it.disabled} onclick={() => pick(it.onpick)}>{#if it.icon}<Icon name={it.icon} />{/if}<span class="l">{it.label}</span>{#if it.hint}<span class="h">{it.hint}</span>{/if}</button></li>
+					{/if}
+				{/each}
+			</ul>
+			{#if note}<p>{note}</p>{/if}
+		</div>
+	{/if}
+</div>
+
+<style>
+	.trigger {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		width: 100%;
+		white-space: nowrap;
+	}
+	.compact .trigger {
+		width: var(--target);
+		padding: 0;
+	}
+	.trigger :global(.icon) {
+		width: 1rem;
+		height: 1rem;
+	}
+	.compact .trigger :global(.icon) {
+		width: 1.125rem;
+		height: 1.125rem;
+	}
+	.pop {
+		position: fixed;
+		top: 0;
+		left: 0;
+		z-index: 30;
+		width: max-content;
+		min-width: 13rem;
+		max-width: min(20rem, calc(100vw - 1rem));
+		max-height: calc(100dvh - 1rem);
+		overflow-y: auto;
+		padding: 0.375rem;
+		border: 1px solid var(--field);
+		border-radius: 0.625rem;
+		background: var(--surface);
+		text-align: left;
+		font-size: 0.875rem;
+		font-weight: 400;
+	}
+	ul {
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	li a,
+	li button {
+		display: flex;
+		align-items: center;
+		gap: 0.625rem;
+		width: 100%;
+		min-height: var(--target);
+		padding: 0 0.625rem;
+		border: 0;
+		border-radius: 0.4375rem;
+		background: none;
+		color: var(--text);
+		font-weight: 500;
+		text-align: left;
+		text-decoration: none;
+	}
+	li a:hover,
+	li button:hover:not(:disabled) {
+		background: var(--surface-2);
+	}
+	li button:disabled {
+		color: var(--faint);
+	}
+	li :global(.icon) {
+		width: 1rem;
+		height: 1rem;
+	}
+	.l {
+		flex: 1;
+	}
+	.h {
+		padding-left: 1rem;
+		color: var(--faint);
+		font-size: 0.8125rem;
+		font-weight: 400;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	li .danger {
+		color: var(--danger);
+	}
+	.sep {
+		margin: 0.375rem 0.25rem;
+		border-top: 1px solid var(--line-2);
+	}
+	p {
+		margin: 0.375rem 0 0;
+		padding: 0.5rem 0.625rem 0.25rem;
+		border-top: 1px solid var(--line-2);
+		color: var(--faint);
+		font-size: 0.8125rem;
+		max-width: 16rem;
+	}
+</style>

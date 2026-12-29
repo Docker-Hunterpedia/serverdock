@@ -5,7 +5,6 @@
 	import { onDestroy, onMount } from 'svelte';
 	import Alerts from '../../../../lib/Alerts.svelte';
 	import Card from '../../../../lib/Card.svelte';
-	import HostUpdates from '../../../../lib/HostUpdates.svelte';
 	import ConfirmDialog from '../../../../lib/ConfirmDialog.svelte';
 	import Mark from '../../../../lib/Mark.svelte';
 	import SettingsSection from '../../../../lib/SettingsSection.svelte';
@@ -119,7 +118,12 @@
 			<button type="button" onclick={toggle} aria-disabled={view.busy ? 'true' : undefined}>Turn the daily check {m.update.check_on ? 'off' : 'on'}</button>
 		</div>
 	</Card>
-	<HostUpdates />
+	<Card id="server-updates" title="Server (Linux) updates">
+		<div class="textrow">
+			<p class="note">The updates of the server itself, its restart and its automatic security updates are on the page of the server.</p>
+			<a class="button" href="/servers/local/updates">Open server updates</a>
+		</div>
+	</Card>
 {/if}
 
 <style>

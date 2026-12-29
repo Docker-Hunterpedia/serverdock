@@ -1,0 +1,57 @@
+<script lang="ts">
+	// Turning the terminal on the server on and off, on the Terminal tab and under Settings.
+	import StatusIcon from '../StatusIcon.svelte';
+	import HostRun from './HostRun.svelte';
+	import { readKeys, type HostKeys } from './jobs';
+	import { srv } from './current.svelte';
+	import { terminalOff, terminalOn } from './switches';
+	import { loadErrorMessage } from '../services';
+
+	type Props = { on: boolean; account?: string; id: string; /** Read already, or none: it is read here. */ accounts?: HostKeys['accounts']; primary?: boolean; onchange: () => void };
+	let { on, account, id, accounts, primary = false, onchange }: Props = $props();
+	let run: HostRun | undefined = $state();
+	let own: HostKeys['accounts'] | undefined = $state();
+	let error = $state('');
+	let chosen = $state('');
+	const list = $derived(accounts ?? own ?? []);
+	// An account that is not root is offered first.
+	const user = $derived(chosen || account || (list.find((a) => !a.can_become_root) ?? list[0])?.name || '');
+	const picked = $derived(list.find((a) => a.name === user));
+	const host = $derived(srv.host?.hostname ?? '');
+
+	async function read() {
+		error = '';
+		try {
+			own = (await readKeys()).accounts;
+		} catch (e) {
+			error = (await loadErrorMessage(e)) ?? '';
+		}
+	}
+	$effect(() => {
+		if (!on && !accounts && !own && !error) void read();
+	});
+</script>
+
+<HostRun bind:this={run} />
+{#if on}
+	<button type="button" onclick={() => run?.ask(terminalOff(onchange))}>Turn off<span class="sr"> the terminal</span></button>
+{:else}
+	{#if error}<p role="alert"><StatusIcon name="error" /> {error} <button type="button" onclick={read}>Try again</button></p>{/if}
+	<div class="field">
+		<label for={id}>Linux user it runs as</label>
+		<select {id} value={user} onchange={(e) => (chosen = e.currentTarget.value)} disabled={!list.length} aria-describedby={picked?.can_become_root ? `${id}-root` : undefined}>
+			{#each list as a (a.name)}<option value={a.name}>{a.name}{a.can_become_root ? ' (root)' : ''}</option>{/each}
+		</select>
+		{#if picked?.can_become_root}<p class="hint" id="{id}-root">This user is root or can become root without a password.</p>{/if}
+	</div>
+	<button type="button" class={{ primary }} disabled={!picked || (picked.can_become_root && !host)} onclick={() => picked && run?.ask(terminalOn(picked.name, picked.can_become_root, host, onchange))}>{#if primary}Turn on terminal{:else}Turn on<span class="sr"> the terminal</span>{/if}</button>
+{/if}
+
+<style>
+	.field {
+		max-width: 18rem;
+	}
+	select {
+		max-width: 100%;
+	}
+</style>

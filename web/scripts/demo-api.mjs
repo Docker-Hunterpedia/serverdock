@@ -1,6 +1,7 @@
 // The demo API for `npm run demo`: sample answers for every read the panel makes, so the UI can be opened and clicked
 // through without Docker, a server or a sign-in. Development only: nothing here is built into the app or the binary.
 // Reads answer with made-up data (example.com names only). Anything that would change something is refused in words.
+import { SERVER_READS } from './demo-server.mjs';
 import { createServer } from 'node:http';
 
 const PORT = Number(process.env.DEMO_API_PORT ?? 8099);
@@ -87,8 +88,9 @@ const backup = (id, min, over = {}) => ({ id, kind: 'scheduled', state: 'succeed
 
 /** Every read the panel makes. A function gets the request body. */
 const READS = {
+	...SERVER_READS,
 	'system.info': () => ({ version: '0.1.1', uptime_seconds: 9 * 86400, cpu_seconds: 412 + Date.now() / 1e6, goroutines: 48, rss_bytes: 38 * MIB, audit_head: 'demo', audit_rows: 214 }),
-	'system.host': () => ({ hostname: 'demo-server', os_name: 'Ubuntu 24.04', sampled_at: ago(0), uptime_seconds: 9 * 86400 + 4 * 3600, cpu_count: 4, cpu_used_pct: 23.4, cpu_window_ms: 15000, load_avg: [0.64, 0.51, 0.48], mem_total_bytes: 8 * GIB, mem_available_bytes: 4.7 * GIB, disk_total_bytes: 160 * GIB, disk_free_bytes: 97 * GIB, swap_total_bytes: 2 * GIB, swap_free_bytes: 1.8 * GIB }),
+	'system.host': () => ({ hostname: 'demo-server', time_zone: 'Europe/Berlin', os_name: 'Ubuntu 24.04', sampled_at: ago(0), uptime_seconds: 9 * 86400 + 4 * 3600, cpu_count: 4, cpu_used_pct: 23.4, cpu_window_ms: 15000, load_avg: [0.64, 0.51, 0.48], mem_total_bytes: 8 * GIB, mem_available_bytes: 4.7 * GIB, disk_total_bytes: 160 * GIB, disk_free_bytes: 97 * GIB, swap_total_bytes: 2 * GIB, swap_free_bytes: 1.8 * GIB }),
 	'system.docker': () => ({ available: true, engine: '29.7.2', api: '1.50', ncpu: 4, mem_total_mb: 8192, binds_enabled: false, containers_running: 9, containers_total: 12 }),
 	'system.checks': () => ({ checks: [{ id: 'clock', title: 'Clock', detail: 'The clock matches the time servers.', docs: 'https://example.com/docs', state: 'ok' }, { id: 'supervised', title: 'ServerDock restarts by itself', detail: 'It runs under systemd.', docs: 'https://example.com/docs', state: 'ok' }] }),
 	'system.exposure': () => ({ checked_at: ago(0), containers: [] }),
@@ -147,7 +149,6 @@ const READS = {
 	'shield.status': () => ({ access: { enabled: false, entries: 0, pending: false, unreadable: false }, alerts: [], alerts_delivered: true, app_protection: 'not_available', checks }),
 	'access.get': () => ({ active: [], allowed_now: true, allowed_pending: false, behind_cdn: false, hooks_strict: false, loopback: false, max_entries: 100, pending: [], reset_command: 'sudo -u serverdock serverdock access reset --data /var/lib/serverdock', unreadable: false, window_seconds: 600, your_address: '203.0.113.7' }),
 	'alerts.recent': () => ({ alerts: [] }),
-	'host.updates_status': () => ({ state: 'on', hostname: 'demo-server', boot_id: 'demo', uptime_s: 9 * 86400, checked: true, last_check_at: ago(200), pending: 4, security: 1, docker: false, automatic: 'on', restart_needed: 'off', dpkg_interrupted: false }),
 	'docker.inventory': () => ({
 		sampled_at: ago(0),
 		containers: [
@@ -160,7 +161,6 @@ const READS = {
 		networks: [{ id: hex(70), name: 'serverdock-demo', driver: 'bridge', used_by: used('sd-shop-web-d18-a1'), managed: { class: 'serverdock' } }, { id: hex(71), name: 'bridge', driver: 'bridge', used_by: used(), managed: { class: 'foreign' } }],
 		containers_info: { total: 10 }, images_info: { total: 9 }, volumes_info: { total: 2 }, networks_info: { total: 2 }, cleanup: { containers: 1 }
 	}),
-	'docker.volume_sizes': () => ({ sampled_at: ago(0), sizes: [], volumes: [] }),
 	'updates.list': () => ({ services: [] }),
 	'builds.list': () => ({ builds: [] }),
 	'builds.settings_get': () => ({ image: 'moby/buildkit:v0.27', settings: { cache_mb: 2048, concurrency: 1, cpus_milli: 1000, memory_mb: 1024, timeout_s: 1800 } }),
