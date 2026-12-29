@@ -1,0 +1,160 @@
+package deploy
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Docker-Hunterpedia/serverdock/internal/actions"
+	"github.com/Docker-Hunterpedia/serverdock/internal/jobs"
+)
+
+// D2 and D4: a Stop does not cut into a restore, a volume restore or a data deploy, whether
+// it waits or runs.
+func TestStopIsRefusedDuringADataChange(t *testing.T) {
+	for _, kind := range []string{jobs.KindRestore, jobs.KindVolumeRestore, jobs.KindDataDeploy} {
+		for _, state := range []string{jobs.StateQueued, jobs.StateRunning} {
+			t.Run(kind+" "+state, func(t *testing.T) {
+				g, d := powerRig(t)
+				g.sched.Pause()
+				mustExec(t, g.st, `INSERT INTO jobs(kind, lock_key, state, payload_json, actor_kind, actor_id, actor_blob, enqueued_at, run_after, max_attempts, timeout_s, created_at)
+					VALUES (?, ?, ?, '{}', 'user', '1', '', 'x', 'x', 1, 60, 'x')`, kind, jobs.LockKey(g.svc), state)
+				_, err := g.invoke(stopAdmin, "services.stop", m{"service": "p/web"})
+				wantRefused(t, err, stopBusyData)
+				if g.wantedStop() || !g.running(d) {
+					t.Error("something was done all the same")
+				}
+			})
+		}
+	}
+}
+
+// An upgrade, a conversion and a data switch are refused for a stopped service.
+func TestNoDataDeployOfAStoppedService(t *testing.T) {
+	g, _ := powerRig(t)
+	markStopped(t, g.st, g.svc)
+	raw, err := switchSnap(SwitchRestore).Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = g.js.EnqueueDataDeploy(context.Background(), jobs.NewDataDeploy{ServiceID: g.svc, Snapshot: raw, Actor: jobs.ActorOf(stopAdmin)})
+	wantRefused(t, err, stoppedMessage)
+}
+
+// Every action that deploys asks an API token for start: true, and takes it.
+func TestATokenSaysStartOnEveryDeployingAction(t *testing.T) {
+	token := actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin)
+	for action, in := range map[string]m{
+		"services.deploy":   {"service": "p/web"},
+		"services.redeploy": {"service": "p/web"},
+		"services.rollback": {"service": "p/web", "to": 1},
+	} {
+		t.Run(action, func(t *testing.T) {
+			g, _ := powerRig(t)
+			g.liveVia()
+			markStopped(t, g.st, g.svc)
+			mustExec(t, g.st, `UPDATE services SET stop_job_id = 0 WHERE id = ?`, g.svc)
+			_, err := g.invoke(token, action, in)
+			wantRefused(t, err, stoppedNeedsStart)
+			with := m{"start": true}
+			for k, v := range in {
+				with[k] = v
+			}
+			if _, err := g.invoke(token, action, with); err != nil {
+				t.Errorf("with start: %v", err)
+			}
+		})
+	}
+}
+
+// C5 (1): a deploy that is past its switch when Stop is pressed finishes, and the service
+// stays stopped: only a deploy queued after the Stop clears it.
+func TestADeployPastItsSwitchDoesNotClearTheStop(t *testing.T) {
+	g, _ := powerRig(t)
+	g.expose(g.svc, 9000) // a route: the switch is an apply
+	var once sync.Once
+	pressed := make(chan struct{})
+	var stopJob int64
+	g.px.mu.Lock()
+	g.px.enterCtx = func(context.Context) {
+		once.Do(func() {
+			// The job store directly: the action applies routes, which this apply holds.
+			out, err := g.sched.EnqueueStop(context.Background(), jobs.PowerJob{ServiceID: g.svc, Actor: jobs.ActorOf(stopAdmin), TimeoutS: 60, ByAdmin: true})
+			if err != nil {
+				t.Error(err)
+			}
+			stopJob = out.JobID
+			close(pressed)
+		})
+	}
+	g.px.mu.Unlock()
+	d, job := g.deploy(g.svc)
+	g.wait(job)
+	select {
+	case <-pressed:
+	default:
+		t.Fatal("the deploy applied no routes, so nothing was held")
+	}
+	g.wait(stopJob)
+	if r := g.row(d); r.status != "succeeded" {
+		t.Fatalf("the deploy was past its switch and ends: %+v", r)
+	}
+	if !g.wantedStop() {
+		t.Fatal("the deploy cleared a Stop that was pressed after it was queued")
+	}
+	if g.running(d) {
+		t.Error("the new version still runs")
+	}
+}
+
+// C5 (3): a restart job that was queued before the Stop restarts nothing.
+func TestAQueuedRestartOfAStoppedServiceRestartsNothing(t *testing.T) {
+	g, _ := powerRig(t)
+	g.sched.Pause()
+	out, err := g.invoke(rigWrite, "services.restart", m{"service": "p/web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	markStopped(t, g.st, g.svc)
+	g.sched.Resume()
+	if s := g.wait(out.(RestartOut).Job); s != jobs.StateFailed {
+		t.Errorf("the job %s", s)
+	}
+	for _, c := range g.ops.names() {
+		if len(c) >= 7 && c[:7] == "restart" {
+			t.Errorf("a container was restarted: %v", g.ops.names())
+		}
+	}
+}
+
+// C5 (2): finish_deploy refuses a stopped service in the action itself, whoever calls it.
+func TestFinishDeployStartsNothingOfAStoppedService(t *testing.T) {
+	g := newRecRig(t, nil)
+	d, id := g.activeDeploy(g.svc, 1, "10.250.0.2", false)
+	markStopped(t, g.st, g.svc)
+	raw, err := json.Marshal(FinishDeployIn{Service: g.svc, Deploy: d})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.runner.cfg.Inv.Invoke(context.Background(), ActionFinishDeploy, raw, actions.Options{}); err == nil || !strings.Contains(err.Error(), "stopped") {
+		t.Errorf("%v", err)
+	}
+	if g.runningC(id) {
+		t.Error("finish_deploy started a stopped service")
+	}
+}
+
+// A Git webhook and the automatic build are unattended: no build of a stopped service.
+func TestAWebhookBuildsNothingForAStoppedService(t *testing.T) {
+	g := newBuildRig(t)
+	g.createGit("web", nil)
+	var id int64
+	if err := g.st.R.QueryRow(`SELECT id FROM services WHERE name = 'web'`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	markStopped(t, g.st, id)
+	_, err := callAs[BuildStartOut](g.svcRig, actions.WebhookActor("h", "p/web"), "builds.start", m{"service": "p/web", "start": true})
+	wantRefused(t, err, stoppedUnattended)
+}
