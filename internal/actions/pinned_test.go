@@ -41,7 +41,22 @@ func TestPinnedReadScopes(t *testing.T) {
 			}
 		}
 	}
-	if len(pinnedReads) != len(admin)+len(session)+len(read)+len(secret) {
+	// Plan 0063: everybody reads the uptime checks; how much of an address is in the answer is decided
+	// by uptime.showFor. A member gets only the checks of projects.
+	everybody := []string{"uptime.list", "uptime.get"}
+	for _, n := range everybody {
+		for who, a := range map[string]Actor{
+			"an admin":     UserActor("u", RoleAdmin, ScopeAdmin, e.fresh()),
+			"a read token": TokenActor("t", RoleAdmin, ScopeRead),
+			"an AI client": MCPActor("t", RoleAdmin),
+			"a member":     UserActor("m", RoleMember, ScopeWrite, e.fresh()),
+		} {
+			if !may(a, n) {
+				t.Errorf("%s, %s: refused", who, n)
+			}
+		}
+	}
+	if len(pinnedReads) != len(admin)+len(session)+len(read)+len(secret)+len(everybody) {
 		t.Fatalf("pinned: %v", pinnedReads)
 	}
 	for _, c := range []struct {

@@ -148,6 +148,18 @@ func (r *rk) fill() {
 			if name == "zone_id" && c.Table == "cf_analytics" { // CHECK: 32 characters (plan 0040)
 				v = fmt.Sprintf("%032d", i)
 			}
+			if name == "kind" && c.Table == "uptime_checks" { // CHECKed words (plan 0063)
+				v = "http"
+			}
+			if name == "state" && c.Table == "uptime_checks" {
+				v = "unknown"
+			}
+			if name == "interval_s" {
+				v = 60
+			}
+			if (name == "allow_private" || name == "paused" || name == "alerted") && c.Table == "uptime_checks" {
+				v = 0
+			}
 			if name == "id" { // github_app: CHECK (id = 1)
 				v = 1
 			}

@@ -103,6 +103,9 @@ func sealedEveryColumn(t *testing.T, st *store.Store, box *secretbox.Box) (map[s
 		seal("backup_targets.secret", "backup_targets/3/secret", `{"password":"target-password-sentinel","secret_key":"target-key-sentinel"}`, "target-password-sentinel", "target-key-sentinel"))
 	exec(`INSERT INTO notify_channels(name, kind, config_json, secret, created_at, updated_at) VALUES ('ops', 'webhook', '{}', ?, 1, 1)`,
 		seal("notify_channels.secret", "notify_channels/ops", `{"url":"https://h.example/notify-url-sentinel","signing_key":"notify-key-sentinel"}`, "notify-url-sentinel", "notify-key-sentinel"))
+	exec(`INSERT INTO uptime_checks(id, name, kind, address, word, interval_s, state_since, created_at) VALUES (11, 'site', 'http', ?, ?, 60, 1, 1)`,
+		seal("uptime_checks.address", "uptime_checks/11/address", "https://h.example/uptime-path-sentinel?k=uptime-query-sentinel", "uptime-path-sentinel", "uptime-query-sentinel"),
+		one("uptime_checks.word", "uptime_checks/11/word", "uptime-word-sentinel"))
 	exec(`INSERT INTO dns_zones(id, name, cf_zone_id, cf_account_id, token, state, created_at, updated_at) VALUES (5, 'example.net', 'z', 'a', ?, 'ok', 'x', 'x')`,
 		one("dns_zones.token", "dns_zones/5/token", "zone-token-sentinel"))
 	exec(`INSERT INTO tunnels(id, cf_account_id, cf_tunnel_id, name, secret, state, created_at, updated_at) VALUES (6, 'a', 't', 'n', ?, 'on', 'x', 'x')`,

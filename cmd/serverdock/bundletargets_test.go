@@ -185,3 +185,21 @@ func TestBundleComposeFileWithAliases(t *testing.T) {
 		t.Fatal(err, len(got))
 	}
 }
+
+// Plan 0063: a token in an uptime check's address is looked for; a bare address is not a secret.
+func TestBundleUptimeAddress(t *testing.T) {
+	got, err := uptimeAddressSecrets([]byte("https://h.example/hooks/abcdefghijklmnop?key=query-sentinel"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"query-sentinel", "abcdefghijklmnop", "https://h.example/hooks/abcdefghijklmnop?key=query-sentinel"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("%s is not looked for: %q", want, got)
+		}
+	}
+	for _, bare := range []string{"https://h.example", "https://h.example/", "db.example.com:5432"} {
+		if got, _ := uptimeAddressSecrets([]byte(bare)); len(got) != 0 {
+			t.Errorf("%s: %q", bare, got)
+		}
+	}
+}

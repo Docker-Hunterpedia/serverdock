@@ -52,6 +52,8 @@ app system.host
 app system.info
 app updates.check
 app updates.list
+app uptime.get
+app uptime.list
 own auth.passkey_register
 own auth.passkey_register_begin
 own auth.passkey_remove

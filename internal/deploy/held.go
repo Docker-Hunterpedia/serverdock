@@ -113,6 +113,8 @@ var heldRules = map[string]heldRef{
 	"system.docker_ack": heldNone, "system.lifecycle_recorded": heldNone, "system.record_update_rollback": heldNone,
 	"system.restart_check": heldNone, "system.restart_recorded": heldNone, "system.update": heldNone, "system.update_check": heldNone,
 	"tokens.create": heldNone, "tokens.revoke": heldNone,
+	// A check asks an address from outside; it changes no app (plan 0063).
+	"uptime.create": heldNone, "uptime.pause": heldNone, "uptime.remove": heldNone, "uptime.resume": heldNone, "uptime.test": heldNone, "uptime.update": heldNone,
 	"tunnel.create": heldNone, "tunnel.remove": heldNone, "tunnel.retry": heldNone,
 	// Only the scheduler runs these, for a job that was judged when it was queued and picked.
 	"backups.run_scheduled": heldNone, "backups.run_scheduled_test": heldNone, "volumes.run_scheduled": heldNone, "autoupdate.run": heldNone,

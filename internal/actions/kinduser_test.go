@@ -54,6 +54,7 @@ func TestEveryKindUserComparisonIsKnown(t *testing.T) {
 		"internal/explorer/explorer.go":        1, // enable: only records who did it; registration pins admin and a session
 		"internal/terminal/host.go":            1, // openHost: asks Admin and a session too (registration pins the same)
 		"internal/terminal/sessions.go":        1, // open: asks Admin and a session too (registration pins the same)
+		"internal/uptime/actions.go":           2, // showFor: all of an address asks Admin too; a member gets no query
 		"internal/volumes/views.go":            1, // hideNames: asks Admin too (a token is never enough here)
 	}
 	if !maps.Equal(got, want) {

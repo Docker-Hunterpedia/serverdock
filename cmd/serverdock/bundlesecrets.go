@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,9 +57,12 @@ func bundleDecoders() map[string]bundleDecoder {
 		"backup_target.secret":               text,
 		"backup_targets.secret":              targetSecrets,
 		"notify_channels.secret":             channelSecrets,
-		"dns_zones.token":                    text,
-		"tunnels.secret":                     text,
-		"cf_analytics.token":                 text,
+		// Plan 0063.
+		"uptime_checks.address": uptimeAddressSecrets,
+		"uptime_checks.word":    text,
+		"dns_zones.token":       text,
+		"tunnels.secret":        text,
+		"cf_analytics.token":    text,
 		// The text of a serverdock.toml: it should hold no secret, and nothing says it does not.
 		"service_config_files.body": configFileSecrets,
 		"compose_stacks.applied":    stackSecrets,
@@ -79,6 +83,28 @@ func bundleDecoders() map[string]bundleDecoder {
 			return encodings(pt), nil
 		},
 	}
+}
+
+// uptimeAddressSecrets is what of an uptime check's address may be a secret. Scheme and host are
+// shown everywhere; a path or a query may hold a token.
+func uptimeAddressSecrets(pt []byte) ([]string, error) {
+	u, err := url.Parse(string(pt))
+	if err != nil || u.Host == "" { // host:port of a TCP check
+		return nil, nil
+	}
+	var out []string
+	if u.RawQuery != "" || strings.Trim(u.EscapedPath(), "/") != "" {
+		out = append(out, string(pt))
+	}
+	for _, v := range u.Query() {
+		out = append(out, v...)
+	}
+	for _, part := range strings.Split(u.Path, "/") {
+		if len(part) >= 16 {
+			out = append(out, part)
+		}
+	}
+	return out, nil
 }
 
 // encodings are the ways a binary value can be written down.

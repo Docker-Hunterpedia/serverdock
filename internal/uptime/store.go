@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/probe"
 )
@@ -61,10 +62,12 @@ func hostName(kind, address string) string {
 	return strings.ToLower(strings.TrimSuffix((&url.URL{Host: u.Host}).Hostname(), "."))
 }
 
-var nameRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$`)
+var nameRe = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,59}$`)
+})
 
 // ValidName reports whether s names a check.
-func ValidName(s string) bool { return nameRe.MatchString(s) && s == strings.TrimSpace(s) }
+func ValidName(s string) bool { return nameRe().MatchString(s) && s == strings.TrimSpace(s) }
 
 // parseStatus reads "200" or "200-399".
 func parseStatus(s string) (lo, hi int, err error) {
