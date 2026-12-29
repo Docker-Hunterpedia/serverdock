@@ -26,6 +26,9 @@ export class ProjectCtx {
 	links: Link[] = $state.raw([]);
 	unread: string[] = $state.raw([]);
 	linksFailed = $state(false);
+	/** The labels of the production project; '' when it has none. */
+	title = $state('');
+	description = $state('');
 	/** Saved places of the canvas; undefined until they were read. */
 	positions: CardPosition[] | undefined = $state.raw();
 	/** Set by the layout: moves focus to the alert or the status line. */
@@ -72,9 +75,10 @@ export class ProjectCtx {
 	private async loadLinks(c: AbortController) {
 		if (!this.known) return;
 		try {
-			const out = await runAction<{ links: Link[]; unread: string[]; positions: CardPosition[] }>('projects.links', { project: this.project }, c.signal);
+			const out = await runAction<{ links: Link[]; unread: string[]; positions: CardPosition[]; title?: string; description?: string }>('projects.links', { project: this.project }, c.signal);
 			if (c !== this.ctrl) return;
 			[this.links, this.unread, this.positions, this.linksFailed] = [out.links, out.unread, out.positions, false];
+			[this.title, this.description] = [out.title ?? '', out.description ?? ''];
 		} catch {
 			if (c !== this.ctrl) return;
 			[this.links, this.unread, this.linksFailed] = [[], [], true];

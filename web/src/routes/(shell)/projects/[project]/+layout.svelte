@@ -45,7 +45,9 @@
 	const TABS = [
 		['', 'Canvas'],
 		['grid', 'Grid'],
-		['previews', 'Previews']
+		['previews', 'Previews'],
+		['variables', 'Variables'],
+		['settings', 'Settings']
 	];
 	const create: MenuEntry[] = [
 		...createEntries(project),
@@ -127,7 +129,8 @@
 <div class="head">
 	<div>
 		<p class="eyebrow"><a href="/">Projects</a>{#if ctx.ref?.environment_of}{' '}/ {base}{/if}</p>
-		<PageHeading>{ctx.known || fresh ? project : 'Project not found'}</PageHeading>
+		<PageHeading>{ctx.known || fresh ? ctx.title || project : 'Project not found'}</PageHeading>
+		{#if ctx.title}<p class="sub">Address name: {base}</p>{/if}
 		{#if ctx.services && fresh}<p class="sub">New project. It is saved with its first service.</p>{/if}
 		{#if ctx.services && ctx.known}<p class="sub">{ctx.list.length} {ctx.list.length === 1 ? 'service' : 'services'}{#if ctx.ref?.environment}{' · '}{ctx.ref.environment}{#if ctx.ref.environment_of}{' '}of {base}{/if}{/if}{#if server}{' · '}on {server}{/if}</p>{/if}
 		{#if !screen.wide && ctx.ref?.environment && !previewNumber(ctx.ref.environment)}<EnvironmentSwitcher {project} current={ctx.ref.environment} />{/if}

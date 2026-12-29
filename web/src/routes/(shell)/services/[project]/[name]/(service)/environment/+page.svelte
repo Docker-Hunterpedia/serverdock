@@ -331,6 +331,9 @@
 				</div>
 			{/if}
 			<p class="note" data-testid="env-intro">{intro}</p>
+			{#if !svc.database}
+				<p class="note">A value can use a shared variable: <code>{`\${{project.NAME}}`}</code> or <code>{`\${{environment.NAME}}`}</code>, set on the <a href="/projects/{encodeURIComponent(svc.project)}/variables">project's Variables tab</a>.</p>
+			{/if}
 
 			{#if !may}
 				{#if !lost}<ResponsiveTable caption="Environment variables of {ctx.ref}" hideCaption {columns} rows={env.vars} rowKey={(v: { name: string }) => v.name} rowLabel={(v: { name: string }) => v.name} empty="No variables.">

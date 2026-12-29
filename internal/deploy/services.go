@@ -821,6 +821,7 @@ func RegisterServiceActions(r *actions.Registry, deps ServiceDeps) CreateEnviron
 	registerInvestigate(r, d)
 	registerPromoteActions(r, d)
 	registerEnvironmentActions(r, d)
+	registerProjectDelete(r, d)
 	actions.Register(r, actions.Def[ServiceCreateIn, ServiceChangeOut]{
 		Name: "services.create", Summary: "Create a service from an image (creates the project if it is new). With deploy:true it also queues the first deploy.",
 		Risk: actions.RiskMutate, Scope: actions.ScopeAdmin, Target: ServiceCreateIn.target,

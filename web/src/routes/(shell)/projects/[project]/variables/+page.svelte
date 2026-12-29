@@ -1,0 +1,365 @@
+<script lang="ts">
+	// The shared variables of a project (plan 0051 D4, D11). Names and users are read with the page; a value only after
+	// a one-time code, one set at a time, and it is forgotten when the page is left or hidden.
+	import { onDestroy, tick, untrack } from 'svelte';
+	import Card from '../../../../../lib/Card.svelte';
+	import ConfirmDialog from '../../../../../lib/ConfirmDialog.svelte';
+	import Dialog from '../../../../../lib/Dialog.svelte';
+	import Field from '../../../../../lib/Field.svelte';
+	import GuideLink from '../../../../../lib/GuideLink.svelte';
+	import MenuButton, { type MenuEntry } from '../../../../../lib/MenuButton.svelte';
+	import OtpInput from '../../../../../lib/OtpInput.svelte';
+	import ResponsiveTable from '../../../../../lib/ResponsiveTable.svelte';
+	import StatusIcon from '../../../../../lib/StatusIcon.svelte';
+	import type { components } from '../../../../../lib/api-types';
+	import { ApiError, runAction } from '../../../../../lib/api';
+	import { envChanges, envLines, type Pair } from '../../../../../lib/envtext';
+	import { isAdmin } from '../../../../../lib/me.svelte';
+	import { getProject } from '../../../../../lib/project.svelte';
+	import { loadErrorMessage, mutationMessage } from '../../../../../lib/services';
+	import { docUrl } from '../../../../../lib/site';
+
+	type Sets = components['schemas']['ProjectsVariablesOutput'];
+	type Scope = 'project' | 'environment';
+	type Variable = Sets['scopes'][number]['variables'][number];
+	const ctx = getProject();
+	const environment = $derived(ctx.ref?.environment || 'production');
+
+	let sets: Sets | undefined = $state.raw();
+	let shown: Partial<Record<Scope, { version: number; vars: Pair[] }>> = $state.raw({});
+	let status = $state('');
+	let error = $state('');
+	let busy = $state(false);
+
+	async function read() {
+		try {
+			sets = await runAction<Sets>('projects.variables', { project: ctx.project });
+		} catch (e) {
+			const msg = await loadErrorMessage(e);
+			if (msg !== undefined) error = `The variables could not be loaded: ${msg}`;
+		}
+	}
+	$effect(() => {
+		void ctx.project;
+		untrack(() => {
+			shown = {};
+			void read();
+		});
+	});
+	onDestroy(() => (shown = {}));
+
+	const of = (s: Scope) => sets?.scopes.find((x) => x.scope === s);
+	const ref = (s: Scope, name: string) => `\${{${s}.${name}}}`;
+	async function said(message: string) {
+		[status, error] = [message, ''];
+		await tick();
+		document.getElementById('vars-said')?.focus();
+	}
+	async function refused(e: unknown) {
+		if (!(e instanceof ApiError)) throw e;
+		if ((await loadErrorMessage(e)) === undefined) return '';
+		return mutationMessage(e);
+	}
+
+	// ---- saving ------------------------------------------------------------
+	async function send(s: Scope, base: number, set: Pair[], remove: string[]) {
+		await runAction('projects.variables_set', { project: ctx.project, scope: s, base_version: base, ...(set.length ? { set } : {}), ...(remove.length ? { remove } : {}) });
+		// What was shown is out of date.
+		shown = { ...shown, [s]: undefined };
+		await read();
+	}
+
+	let editDialog: Dialog | undefined = $state();
+	let scope: Scope = $state('environment');
+	let editing = $state('');
+	let name = $state('');
+	let value = $state('');
+	let formError = $state('');
+	/** The version the form was opened on: a change made meanwhile is refused, not overwritten. */
+	let base = 0;
+	function edit(s: Scope, v = '') {
+		[scope, editing, name, value, formError] = [s, v, v, '', ''];
+		base = of(s)?.version ?? 0;
+		editDialog?.open();
+	}
+	const short = (v: string) => v.length > 0 && new TextEncoder().encode(v).length < 8;
+	async function save(e: SubmitEvent) {
+		e.preventDefault();
+		const n = name.trim();
+		if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(n)) return void (formError = 'Use letters, digits and underscores, not starting with a digit.');
+		if (!editing && of(scope)?.variables.some((v) => v.name === n)) return void (formError = `${n} is already there.`);
+		if (editing && value === '') return void editDialog?.close();
+		if (busy) return;
+		busy = true;
+		try {
+			await send(scope, editing ? base : (of(scope)?.version ?? 0), [{ name: n, value }], []);
+			editDialog?.close();
+			value = '';
+			await said(`${n} saved. Services get it when they are deployed.`);
+		} catch (err) {
+			formError = await refused(err);
+		} finally {
+			busy = false;
+		}
+	}
+
+	let confirmDialog: ConfirmDialog | undefined = $state();
+	async function remove(s: Scope, v: Variable) {
+		const at = of(s)?.version ?? 0;
+		const users = v.used_by.length ? `These services use it, and their next deploy fails until you change them: ${v.used_by.join(', ')}.` : 'No service uses it.';
+		if (!(await confirmDialog?.ask({ title: `Delete ${v.name}?`, lines: [users], confirm: `Delete ${v.name}` }))) return;
+		try {
+			await send(s, at, [], [v.name]);
+			await said(`${v.name} deleted.`);
+		} catch (e) {
+			error = await refused(e);
+		}
+	}
+	async function copy(s: Scope, n: string) {
+		try {
+			await navigator.clipboard.writeText(ref(s, n));
+			await said(`Copied ${ref(s, n)}.`);
+		} catch {
+			await said(`The reference is ${ref(s, n)}. The browser did not let it be copied.`);
+		}
+	}
+
+	// ---- values ------------------------------------------------------------
+	let codeDialog: Dialog | undefined = $state();
+	let code = $state('');
+	let codeError = $state('');
+	let after: ((s: Scope) => void) | undefined;
+	function withCode(s: Scope, then?: (s: Scope) => void) {
+		if (shown[s]) return then?.(s);
+		[scope, code, codeError, after] = [s, '', '', then];
+		codeDialog?.open();
+	}
+	async function reveal(e: SubmitEvent) {
+		e.preventDefault();
+		if (code.length !== 6) return void (codeError = 'Enter the 6 digits from your authenticator app.');
+		if (busy) return;
+		busy = true;
+		try {
+			const out = await runAction<{ version: number; variables: Pair[] }>('projects.variables_reveal', { project: ctx.project, scope, code });
+			shown = { ...shown, [scope]: { version: out.version, vars: out.variables } };
+			codeDialog?.close();
+			after?.(scope);
+		} catch (err) {
+			code = '';
+			codeError = await refused(err);
+		} finally {
+			busy = false;
+		}
+	}
+	const valueOf = (s: Scope, n: string) => shown[s]?.vars.find((v) => v.name === n)?.value;
+
+	let textDialog: Dialog | undefined = $state();
+	let text = $state('');
+	let textError = $state('');
+	function openText(s: Scope) {
+		[scope, textError, text] = [s, '', envLines(shown[s]?.vars ?? [])];
+		textDialog?.open();
+	}
+	/** A set with nothing in it has no value to protect, so no code is asked for. */
+	function asText(s: Scope) {
+		if (!of(s)?.variables.length) {
+			[scope, textError, text] = [s, '', ''];
+			return textDialog?.open();
+		}
+		withCode(s, openText);
+	}
+	async function saveText(e: SubmitEvent) {
+		e.preventDefault();
+		const from = shown[scope];
+		const out = envChanges(from?.vars ?? [], text);
+		if ('problem' in out) return void (textError = out.problem);
+		if (!out.set.length && !out.remove.length) return void textDialog?.close();
+		if (busy) return;
+		busy = true;
+		try {
+			await send(scope, from?.version ?? of(scope)?.version ?? 0, out.set, out.remove);
+			textDialog?.close();
+			text = '';
+			await said('Variables saved. Services get them when they are deployed.');
+		} catch (err) {
+			textError = await refused(err);
+		} finally {
+			busy = false;
+		}
+	}
+
+	// ---- services that run older values --------------------------------------
+	const stale = $derived(sets?.stale ?? []);
+	const stopped = $derived(new Set(ctx.list.filter((s) => s.state === 'stopped').map((s) => s.service)));
+	const uploaded = (ref: string) => !ctx.list.find((s) => s.service === ref)?.git;
+	const skipped = $derived(stale.filter((s) => stopped.has(s.service) || (s.build_again && uploaded(s.service))));
+	const todo = $derived(stale.filter((s) => !skipped.includes(s)));
+	const app = (ref: string) => ref.slice(ref.indexOf('/') + 1);
+	const listed = (refs: string[]) => refs.map(short_).join(', ');
+	async function deployStale() {
+		if (busy) return;
+		const wanted = todo;
+		const lines = [`Deploys ${listed(wanted.map((s) => s.service))} with the current values. It runs in the background.`];
+		const built = wanted.filter((s) => s.build_again).map((s) => s.service);
+		if (built.length) lines.push(`${listed(built)} is built again from the newest commit, because a value is part of the build.`);
+		if (!(await confirmDialog?.ask({ title: `Deploy ${wanted.length} ${wanted.length === 1 ? 'service' : 'services'}?`, lines, confirm: 'Deploy' }))) return;
+		busy = true;
+		const queued: string[] = [];
+		const failed: string[] = [];
+		for (const s of wanted) {
+			try {
+				await runAction(s.build_again ? 'builds.start' : 'services.deploy', { service: s.service });
+				queued.push(s.service);
+			} catch (e) {
+				failed.push(`${app(s.service)}: ${await refused(e)}`);
+			}
+		}
+		await Promise.all([ctx.load(), read()]);
+		busy = false;
+		await said(queued.length ? `Queued for ${listed(queued)}. Not live yet.` : '');
+		if (failed.length) error = `Not queued. ${failed.join(' ')}`;
+	}
+
+	const columns = [
+		{ key: 'name', label: 'Name' },
+		{ key: 'value', label: 'Value' },
+		{ key: 'used', label: 'Used by' },
+		{ key: 'more', label: 'Actions' }
+	];
+	function menu(s: Scope, v: Variable): MenuEntry[] {
+		const copyEntry: MenuEntry = { label: 'Copy reference', onpick: () => void copy(s, v.name) };
+		if (!isAdmin()) return [copyEntry];
+		return [{ label: 'Change value', onpick: () => edit(s, v.name) }, copyEntry, 'separator', { label: 'Delete', danger: true, onpick: () => void remove(s, v) }];
+	}
+</script>
+
+<div class="top">
+	<p class="note">Values that several services share. Write a reference in a service's variable to use one.</p>
+	<div class="actions">
+		<GuideLink href={docUrl('guides/shared-variables/')} about="shared variables" />
+		{#if isAdmin() && sets}<button type="button" class="primary" onclick={() => edit('environment')}>Add variable</button>{/if}
+	</div>
+</div>
+
+{#if error}<p class="note" role="alert">{error}</p>{/if}
+<p class="note" id="vars-said" role="status" tabindex="-1">{status}</p>
+
+{#if sets}
+	{#if stale.length}
+		<div class="apply">
+			<p><StatusIcon name="warn" /> <span><b>{listed(stale.map((s) => s.service))} {stale.length === 1 ? 'runs' : 'run'} with older values.</b> A service gets changes when it is deployed.
+				{#each skipped as s (s.service)}{' '}{app(s.service)} {stopped.has(s.service) ? 'is stopped and is not deployed here.' : 'has a value in its build: run serverdock up in its folder again.'}{/each}</span></p>
+			{#if todo.length}<button type="button" aria-disabled={busy ? 'true' : undefined} onclick={deployStale}>Deploy {todo.length} {todo.length === 1 ? 'service' : 'services'}</button>{/if}
+		</div>
+	{/if}
+
+	{#each [['project', 'Project variables', 'The same in every environment.'], ['environment', `Environment variables: ${environment}`, `Only for ${environment}.`]] as const as [s, title, explain] (s)}
+		<div class="card">
+			<Card id="vars-{s}" {title}>
+				{#snippet actions()}
+					{#if isAdmin()}
+						{#if of(s)?.variables.length}<button type="button" onclick={() => (shown[s] ? (shown = { ...shown, [s]: undefined }) : withCode(s))}>{shown[s] ? 'Hide values' : 'Reveal values'}</button>{/if}
+						<button type="button" onclick={() => asText(s)}>Edit as .env</button>
+					{/if}
+				{/snippet}
+				<p class="note">{explain} Write <code>{ref(s, 'NAME')}</code> to use one.</p>
+				<ResponsiveTable caption={title} hideCaption {columns} rows={of(s)?.variables ?? []} rowKey={(v) => v.name} rowLabel={(v) => v.name} empty="No variables yet.">
+					{#snippet cell(v: Variable, key: string)}
+						{#if key === 'name'}<code class="brk">{v.name}</code>
+						{:else if key === 'value'}{const shownValue = $derived(valueOf(s, v.name))}{#if shownValue !== undefined}<code class="brk">{shownValue}</code>{:else}<span aria-hidden="true" class="hidden">••••••••</span><span class="sr">Hidden</span>{/if}
+						{:else if key === 'used'}{v.used_by.length ? listed(v.used_by) : 'No service'}
+						{:else}<MenuButton label="Actions for {v.name}" compact items={menu(s, v)} />{/if}
+					{/snippet}
+				</ResponsiveTable>
+			</Card>
+		</div>
+	{/each}
+{:else if !error}
+	<p class="note">Loading the variables…</p>
+{/if}
+
+<ConfirmDialog bind:this={confirmDialog} />
+
+<Dialog bind:this={codeDialog} title="Show the values?" headingFirst onclose={() => (code = '')}>
+	<form onsubmit={reveal} novalidate>
+		<p>The values of the {scope} variables are shown on this page until you hide them or leave.</p>
+		<OtpInput id="var-code" label="6-digit code" bind:value={code} invalid={!!codeError} describedby="var-code-msg" />
+		<p id="var-code-msg" class={codeError ? 'error' : 'hint'}>{codeError || 'From your authenticator app.'}</p>
+		<div class="actions"><button type="button" onclick={() => codeDialog?.close()}>Cancel</button><button type="submit" class="primary">Show values</button></div>
+	</form>
+</Dialog>
+
+<Dialog bind:this={editDialog} title={editing ? `Change ${editing}` : 'Add variable'} onclose={() => (value = '')}>
+	<form onsubmit={save} novalidate>
+		{#if !editing}
+			<div class="field">
+				<label for="v-scope">Where</label>
+				<select id="v-scope" bind:value={scope}>
+					<option value="environment">This environment: {environment}</option>
+					<option value="project">The whole project</option>
+				</select>
+			</div>
+		{/if}
+		<Field id="v-name" label="Name" bind:value={name} error={formError} readonly={!!editing} />
+		<Field id="v-value" label="Value" type="password" bind:value noManager hint={editing ? 'Leave empty to keep the value.' : 'Kept encrypted and hidden.'} describedby="v-short" />
+		<p class="hint" id="v-short" role="status">{short(value) ? 'A value under 8 characters is not hidden in logs.' : ''}</p>
+		<div class="actions"><button type="button" onclick={() => editDialog?.close()}>Cancel</button><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save variable</button></div>
+	</form>
+</Dialog>
+
+<Dialog bind:this={textDialog} title="Edit {scope} variables" wide onclose={() => (text = '')}>
+	<form onsubmit={saveText} novalidate>
+		<div class="field">
+			<label for="v-env">One NAME=value per line</label>
+			<textarea id="v-env" rows="10" spellcheck="false" bind:value={text} aria-invalid={textError ? 'true' : undefined} aria-describedby="v-env-hint v-env-error"></textarea>
+			<p class="hint" id="v-env-hint">A line that is removed deletes its variable. A value under 8 characters is not hidden in logs.</p>
+			<p class="error" id="v-env-error" role="alert">{textError}</p>
+		</div>
+		<div class="actions"><button type="button" onclick={() => textDialog?.close()}>Cancel</button><button type="submit" class="primary" aria-disabled={busy ? 'true' : undefined}>Save variables</button></div>
+	</form>
+</Dialog>
+
+<style>
+	.top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+	.apply {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem 1.5rem;
+		margin-bottom: 1.125rem;
+		padding: 0.75rem 1rem;
+		border: 1px solid var(--amber);
+		border-radius: 0.625rem;
+		background: var(--surface-soft);
+	}
+	.apply p {
+		display: flex;
+		gap: 0.625rem;
+		margin: 0;
+		flex: 1 1 18rem;
+	}
+	.card {
+		margin-bottom: 1rem;
+	}
+	.hidden {
+		color: var(--faint);
+		letter-spacing: 0.1em;
+	}
+	.brk {
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+	}
+	textarea {
+		font-family: var(--mono);
+	}
+	.actions {
+		justify-content: flex-end;
+	}
+</style>

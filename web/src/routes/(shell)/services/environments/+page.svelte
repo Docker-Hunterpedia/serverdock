@@ -309,6 +309,7 @@
 		const name = env.project;
 		const list = (env.services ?? []).map((s) => s.name);
 		const p = shown;
+		if (!list.length) return removeEmpty(env);
 		const lock = begin('Reading what the delete touches…');
 		if (!lock) return;
 		let after: string[];
@@ -393,6 +394,28 @@
 		// Other volumes than the dialog listed: the page was read again, and the new list is asked about.
 		const now = changed && shown === p ? info?.environments?.find((x) => x.project === name) : undefined;
 		if (now) await remove(now, changed);
+	}
+
+	/** An environment with no service: only its name goes. */
+	async function removeEmpty(env: Env) {
+		const name = env.project;
+		const p = shown;
+		const ok = await confirmDialog?.ask({ title: `Delete the ${env.environment} environment?`, lines: [`It has no services. The project ${name} goes, with the variables of this environment.`], confirm: `Delete ${name}` });
+		if (!ok || shown !== p) return;
+		const end = begin('Delete request sent, waiting for the answer…');
+		if (!end) return;
+		try {
+			await runAction('environments.delete', { project: name, services: [] }, undefined, name);
+			if (shown !== p) return;
+			await load(false);
+			await report(`${name} is deleted.`);
+		} catch (e) {
+			if (shown !== p) return;
+			await load(false);
+			await failure(e, 'Nothing was deleted.');
+		} finally {
+			end();
+		}
 	}
 
 	const canAdd = $derived(!!info && !gone && !loadFailed && !info.production_missing && isAdmin());
