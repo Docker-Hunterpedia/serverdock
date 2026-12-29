@@ -139,6 +139,10 @@ func TestEveryPsqlStartsWithoutATimeLimit(t *testing.T) {
 			t.Error(name, "can be cut by the role's time limit")
 		}
 	}
+	// Database health has a limit of its own, which replaces the role's in the same way.
+	if !strings.HasPrefix(pgBounds, "-c statement_timeout=") || !strings.HasPrefix(pgReadOnly, pgBounds) {
+		t.Error("database health can be cut by the role's time limit")
+	}
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +152,7 @@ func TestEveryPsqlStartsWithoutATimeLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.HasSuffix(f, "_test.go") && strings.Contains(string(src), "psql") && !strings.Contains(string(src), "postgresNoLimit") && !strings.Contains(string(src), "noTimeLimit") {
+		if !strings.HasSuffix(f, "_test.go") && strings.Contains(string(src), "psql") && !strings.Contains(string(src), "postgresNoLimit") && !strings.Contains(string(src), "noTimeLimit") && f != "dbhealth.go" && f != "querytext.go" {
 			t.Error(f, "has a psql without it")
 		}
 	}

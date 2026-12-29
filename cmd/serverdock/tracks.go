@@ -58,6 +58,8 @@ type trackDeps struct {
 	Outbound func(context.Context) netpolicy.Policy
 	// PanelHosts are the --panel-host names (plan 0047: which addresses still get pushes).
 	PanelHosts []string
+	// DiskFree is the free room of this server's disk (plan 0064).
+	DiskFree func() (uint64, error)
 	// LiveLogs knows the containers of the apps; it is made after the wiring.
 	LiveLogs func() *deploy.LiveLogs
 }
@@ -102,6 +104,7 @@ func (t *tracks) wire(d trackDeps) {
 	wirePooler(t, d)
 	wireTerminal(t, d)
 	wireExplorer(t, d)
+	wireDBHealth(t, d)
 	wireAILogs(t, d)
 	wirePush(t, d)
 }
