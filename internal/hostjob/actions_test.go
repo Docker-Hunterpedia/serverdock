@@ -45,6 +45,9 @@ var inputs = map[string]struct {
 	ActionTerminalOff:      {`{}`, true, true},
 	ActionFolderAllow:      {`{"path":"/srv/backups"}`, true, true},
 	ActionFolderRemove:     {`{"path":"/srv/backups"}`, true, true},
+	ActionCheck:            {`{}`, false, false},
+	ActionRepair:           {`{}`, true, true},
+	ActionRepairPackages:   {`{}`, true, true},
 	ActionRecorded:         {`{"job":"unit.restart","values":{"unit":"serverdock.service"},"state":"succeeded","request_id":"` + testID + `"}`, false, false},
 }
 

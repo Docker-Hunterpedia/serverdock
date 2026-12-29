@@ -767,9 +767,9 @@ type JobOut struct {
 	Outcome    string `json:"outcome" doc:"running, succeeded, failed, interrupted or unknown: what the server recorded"`
 	StartedAt  string `json:"started_at,omitempty" doc:"RFC 3339: when the server started it"`
 	FinishedAt string `json:"finished_at,omitempty" doc:"RFC 3339"`
-	// Repaired is what a repair found different. A repair that succeeded with none had
-	// nothing to repair.
-	Repaired []Part `json:"repaired,omitempty" doc:"for a repair: what was found different; succeeded with none: there was nothing to repair"`
+	// Found is what a repair found different, before it changed anything: put back only when
+	// the outcome is succeeded. A repair that succeeded with none had nothing to repair.
+	Found []Part `json:"found,omitempty" doc:"for a repair: what was found different; put back only when it succeeded; succeeded with none: there was nothing to repair"`
 }
 
 // SetupOut is the outcome of turning the buttons on from the panel.
@@ -831,7 +831,7 @@ func (d *Deps) status(ctx context.Context) StatusOut {
 	j := &JobOut{ID: row.ID, Job: p.Job, Unit: p.Values["unit"], Values: Recorded(p.Job, p.Values), State: row.State, Error: row.Error}
 	state, e := d.lookup(p.RequestID)
 	if len(e.Found) > 0 {
-		j.Repaired = namedParts(e.Found)
+		j.Found = namedParts(e.Found)
 	}
 	j.Outcome, j.StartedAt, j.FinishedAt = state, iso(e.StartedAt), iso(e.FinishedAt)
 	// Before the job has asked, there is nothing to say yet: not "unknown".

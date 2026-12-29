@@ -25,6 +25,13 @@ func (h *hostJobEnv) doctor(ctx context.Context) *checks.Report {
 	return checks.Run(ctx, env)
 }
 
+// ownChecks are the checks that read ServerDock's data, made by the service as itself.
+func ownChecks(data string) func(context.Context) []checks.Result {
+	return func(ctx context.Context) []checks.Result {
+		return checks.OwnResults(ctx, checks.Env{Mode: checks.ModeDoctor, FS: checks.OSFS{}, Data: data})
+	}
+}
+
 func rootCheck(ctx context.Context, h *hostJobEnv) (any, string) {
 	// What the repairs would act on is read first: the checks below may use up the time.
 	out := hostjob.RootCheck{Packages: h.packagesState(ctx)}

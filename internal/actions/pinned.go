@@ -26,6 +26,7 @@ var pinnedReads = map[string]pinned{
 	"host.logs_follow":     {scope: ScopeAdmin, sessionOnly: true},
 	"host.server_settings": {scope: ScopeAdmin, sessionOnly: true},
 	"host.ssh_keys":        {scope: ScopeAdmin, sessionOnly: true},
+	"host.check":           {scope: ScopeAdmin, sessionOnly: true},
 }
 
 // pinnedChanges is the same for the actions of plan 0047 that change something.
@@ -84,6 +85,8 @@ var pinnedRecentCode = map[string]pinned{
 	"host.terminal_off":              handOver,
 	"host.folder_allow":              handOver,
 	"host.folder_remove":             handOver,
+	"host.repair_serverdock":         handOver,
+	"host.repair_packages":           handOver,
 	// Restarting the server and installing updates (plan 0049 D4, amends ADR 0052).
 	"host.reboot":          destroy,
 	"host.updates_upgrade": destroy,

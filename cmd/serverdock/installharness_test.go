@@ -48,27 +48,28 @@ type fakeHost struct {
 	n           int
 
 	// Step 6b: the fake systemd, the terminal, the status answer and the clock.
-	inv         string              // the unit's InvocationID
-	restarted   bool                // a restart was issued
-	showScript  []map[string]string // answers to `systemctl show` after the restart, in order (the last repeats)
-	showCalls   int
-	onShow      func(n int) // runs at each show after the restart
-	restartFail bool
-	answers     []string // answers the terminal gives, in order; "" is Enter
-	asked       []string
-	noTTY       bool
-	statusJSON  string
-	statusFail  bool
-	clock       time.Time
-	deadlines   []callLimit
-	failCalls   []string // a program call that starts with one of these fails
-	openSockets []string // is-active answers "active" for these
-	invSeq      int
-	detached    []string // programs run through the detached runner (no controlling terminal)
-	stopBlocks  bool     // `systemctl stop` waits for its time limit and then fails
-	onRestart   func()   // runs when `systemctl restart` is served
-	onStop      func()   // runs when `systemctl stop` is served
-	stopFail    bool     // `systemctl stop` fails at once
+	inv             string              // the unit's InvocationID
+	restarted       bool                // a restart was issued
+	showScript      []map[string]string // answers to `systemctl show` after the restart, in order (the last repeats)
+	showCalls       int
+	onShow          func(n int) // runs at each show after the restart
+	restartFail     bool
+	answers         []string // answers the terminal gives, in order; "" is Enter
+	asked           []string
+	noTTY           bool
+	statusJSON      string
+	statusFail      bool
+	clock           time.Time
+	deadlines       []callLimit
+	failCalls       []string // a program call that starts with one of these fails
+	openSockets     []string // is-active answers "active" for these
+	disabledSockets bool     // is-enabled does not answer "enabled" for a .socket
+	invSeq          int
+	detached        []string // programs run through the detached runner (no controlling terminal)
+	stopBlocks      bool     // `systemctl stop` waits for its time limit and then fails
+	onRestart       func()   // runs when `systemctl restart` is served
+	onStop          func()   // runs when `systemctl stop` is served
+	stopFail        bool     // `systemctl stop` fails at once
 
 	// A start queued by an earlier run, still in flight: is-active says "activating" while it lasts, and each
 	// `systemctl show` serves the next entry (the last repeats). An entry with ActiveState active ends it as running;
@@ -178,6 +179,9 @@ func (h *fakeHost) Run(ctx context.Context, name string, args ...string) ([]byte
 		if strings.HasSuffix(args[len(args)-1], ".socket") {
 			if args[0] == "is-active" && slices.Contains(h.openSockets, args[1]) {
 				return []byte("active\n"), nil
+			}
+			if args[0] == "is-enabled" && !h.disabledSockets {
+				return []byte("enabled\n"), nil
 			}
 			return nil, nil
 		}

@@ -1246,7 +1246,7 @@ func runServer(ctx context.Context, cfg serverConfig, log *slog.Logger, ready fu
 		SelfUpdating: maint.selfUpdating, BootID: sched.BootID, Alive: hostupdate.RunnerAlive(checks.HostJobAlivePath),
 		EnableUpdates: hostUpd.EnableServerButtons, Act: inv, Log: log, Hide: journalHider(st.R, secrets, cfg.Data),
 		DiskFree: func() (uint64, error) { _, free, err := statfs(cfg.Data); return free, err },
-		Codes:    authStore, Alert: alertEngine.ServerAccess, FolderInUse: folderInUse(st), FolderProblem: folderProblem(dirs)}
+		Codes:    authStore, Alert: alertEngine.ServerAccess, FolderInUse: folderInUse(st), FolderProblem: folderProblem(dirs), Own: ownChecks(cfg.Data)}
 	wireHostAccess(hostJobs)
 	hostUpd.EnableOutcome = hostJobs.EnableOutcome
 	hostjob.Register(reg, hostJobs)

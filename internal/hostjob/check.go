@@ -2,7 +2,6 @@ package hostjob
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -234,7 +233,7 @@ func (d *Deps) updateLines() []CheckLine {
 	l := CheckLine{ID: "security-updates", Group: GroupSecurity, Title: "Security updates"}
 	h, err := checks.ReadHostUpdatesAs(d.FS, d.updatesDir(), d.UID, d.GID)
 	switch {
-	case err != nil && !errors.Is(err, checks.ErrNoHostUpdates), err != nil, h.LastCheck == nil:
+	case err != nil || h.LastCheck == nil:
 		l.State, l.Detail = LineUnknown, "The server has not said yet which updates are waiting."
 		if on {
 			l.Fix = &CheckFix{Action: fixUpdatesCheck, Does: "Asks the server which updates are waiting."}

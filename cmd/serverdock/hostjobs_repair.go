@@ -126,6 +126,35 @@ func (e *installEnv) signedProgram(r *os.Root) (sum, floor string, ok bool) {
 	return f.SHA256, m.Floor, found
 }
 
+// keysCurrent says the release keys on the host are what ensureKeys leaves: each key of this
+// program with its own text, and no file of a retired one. Other keys are not judged.
+func (e *installEnv) keysCurrent() bool {
+	retired, err := e.readRetired()
+	if err != nil {
+		return false
+	}
+	for id := range retired {
+		if kind, _, _ := lstatKind(e.p(path.Join(instKeys, id+".pem"))); keyIDRe().MatchString(id) && kind != "" {
+			return false
+		}
+	}
+	for _, k := range e.Keys.Keys {
+		if retired[k.ID] {
+			continue
+		}
+		want, err := keyPEM(k.Pub)
+		if err != nil {
+			return false
+		}
+		p := e.p(path.Join(instKeys, k.ID+".pem"))
+		kind, _, _ := lstatKind(p)
+		if have, err := readCapped(p, 16<<10); kind != "file" || err != nil || string(have) != string(want) {
+			return false
+		}
+	}
+	return true
+}
+
 // installDiff holds what is installed against this program, which is the installed version.
 // ok is false when that cannot be done: nothing may be concluded then. It changes nothing.
 func (h *hostJobEnv) installDiff(ctx context.Context) (differs, foreign []string, ok bool) {
@@ -182,7 +211,7 @@ func (h *hostJobEnv) installDiff(ctx context.Context) (differs, foreign []string
 		d.add(hostjob.PartAutostart)
 	}
 
-	if !e.keysPresent() {
+	if !e.keysCurrent() {
 		d.add(hostjob.PartKeys)
 	}
 	switch b, err := readCapped(e.p(instFloor), 64); {
