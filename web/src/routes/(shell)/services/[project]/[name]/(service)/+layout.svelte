@@ -69,11 +69,13 @@
 	ctx.start = () => void (svc && power?.start(svc));
 	async function powerQueued(message: string, ref: string) {
 		if (ctx.ref !== ref) return;
+		const before = ctx.service?.state;
 		await ctx.load(false);
 		if (ctx.ref !== ref) return;
-		// Only what the server says is under way is followed; what has ended already is said as it is.
+		// Only what the server says is under way is followed; what has ended already is said as it
+		// is. A state that has not changed since before the question says nothing about its end.
 		const s = ctx.service;
-		const end = s && powerEnd(s, stateInfo(s.state).word);
+		const end = s && s.state !== before ? powerEnd(s, stateInfo(s.state).word) : undefined;
 		ctx.say(end?.text ?? message);
 		if (s && !end) ctx.follow({ power: true });
 		// The button that was used may be gone: focus goes to what says the outcome.

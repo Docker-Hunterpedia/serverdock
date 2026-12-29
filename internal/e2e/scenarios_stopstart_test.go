@@ -194,6 +194,8 @@ func TestE2EStopAndStart(t *testing.T) {
 		if n := running("web"); n != 0 {
 			t.Errorf("Docker's restart policy started the stopped app: %d containers", n)
 		}
+		// This scenario has started ServerDock often enough to meet systemd's start limit.
+		h.sudo("systemctl", "reset-failed", "serverdock")
 		h.restartViaCLI()
 		down("after ServerDock came back", "web", stoppedPort)
 	})

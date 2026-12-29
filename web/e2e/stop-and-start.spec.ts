@@ -85,7 +85,7 @@ test('The list of services offers Stop or Start in the menu of a row, by keyboar
 
 test('A Start that failed is said in the badge and the banner, whatever the containers do', async ({ page, server, admin }) => {
 	await signIn(page, server, admin);
-	const instances = [{ process: 'web', number: 1, state: 'exited' }, { process: 'worker', number: 1, state: 'exited' }];
+	const instances = [{ name: 'web.1', process: 'web', number: 1, state: 'exited' }, { name: 'worker.1', process: 'worker', number: 1, state: 'exited' }];
 	await mockServiceDetail(page, serviceFixture({ project: 'shop', name: 'api', state: 'start_failed', instances, stop: { reason: 'it was not healthy within 5 seconds.' } }), live);
 	await page.goto(`${server.baseURL}/services/shop/api`);
 	await expect(page.locator('h1')).toContainText('Failed to start');

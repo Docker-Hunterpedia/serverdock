@@ -201,3 +201,18 @@ func TestAnAgentWithoutStopIsNotAsked(t *testing.T) {
 		t.Errorf("%s, last known %s", o.State, o.LastKnownState)
 	}
 }
+
+// The same for a promote, whose target is the stopped one.
+func TestATokenSaysStartOnAPromote(t *testing.T) {
+	token := actions.TokenActor("3", actions.RoleAdmin, actions.ScopeAdmin)
+	c := newCfgRig(t)
+	c.second("nginx:2")
+	c.fixture(1, snapWith(func(s *Snapshot) { s.ImageRef, s.ContainerPort, s.MemoryMB = "nginx:1", 9090, 64 }), true)
+	mustExec(t, c.st, `UPDATE services SET image_ref = 'nginx:1' WHERE id = ?`, c.svc)
+	markStopped(t, c.st, c.svc)
+	_, err := c.promote(token, nil)
+	wantRefused(t, err, stoppedNeedsStart)
+	if _, err := c.promote(token, m{"start": true}); err != nil {
+		t.Errorf("with start: %v", err)
+	}
+}
