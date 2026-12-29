@@ -17,7 +17,7 @@ The last commit whose title starts with "WIP" holds it. It builds for Linux and 
 ## Next, in this order
 
 1. Finish S5. Reviews by `security` and `systems`, then the real systems.
-2. S6: the server pages, from the approved screens (branch `mock/phase-3-screens`, see below).
+2. S6: the server pages, from the approved screens on the branch `mock/phase-3-screens`: `web/src/routes/(shell)/servers/[name]/` and `web/src/lib/preview/`; the index of all screens is `/preview`. That branch is a model with demo data and is never merged.
 3. [Plan 0050](0050-server-firewall.md): firewall, with the ufw button.
 4. [Plan 0051](0051-project-page-and-shared-variables.md): project page and shared variables; [plan 0052](0052-stop-and-start.md): Stop and Start.
 5. [Plan 0053](0053-networks.md): networks. Its S1 measures first.
