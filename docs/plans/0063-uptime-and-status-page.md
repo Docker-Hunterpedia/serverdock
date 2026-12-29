@@ -39,13 +39,24 @@ There is no new timer. On each 15 s tick the collector tells the checker "now" t
 - Each check has a `next_due` time in memory. The check's id only spreads the first one over its interval. Each tick takes, **per asking server**, the due checks, longest overdue first, up to 25. No slot is ever skipped.
 - "Busy" is per server: a server whose last call is still running is left alone this tick; the others go on. Its checks stay due.
 - A check that was not asked for 3 of its intervals becomes "unknown: checks are running late". It never keeps "up".
-- At most 100 checks. At most 25 in one call, 5 at once per server. Time limit of one check: 10 s.
+- At most 100 checks. At most 25 in one call, 2 at once per server (5 until the S2 measurement; the call may then take 135 s). Time limit of one check: 10 s.
 - **The load that can be saved is capped:** a check is refused that would put more than 25 checks per tick, on average, on one asking server (30 s counts half a check per tick, 1 min a quarter). The form says so.
 - Without checks: no goroutine and no work.
 
 **The gate:** 50 checks a minute on a 1 GB server beside the apps. Limit: 1 % of one CPU on average and 3 MB more memory. To be proven (S2), before anything else is built on it. If it fails, the shortest interval becomes 1 minute and the round is spread wider.
 
 **Measured: the gate is MISSED on memory. The build stopped here (S6-S9 are not built).** `internal/uptime/measure_test.go` in a container held to 1 GB and 1 CPU, 50 HTTPS checks of 60 s (half with a word) against a second process on a private address, one hour against three minutes without checks: 50 of 50 up; processor +0.218 % of one CPU (limit 1, met); resident memory +4.04 MB (limit 3, missed). Shorter runs gave +5.25 MB (7 min) and +4.58 MB (4 min); in the 4 min run, anonymous +3.64 MB (heap in use +2.5, stacks +0.34), pages of the program's own file +0.76 MB. The measure is a test binary, not the whole panel, whose TLS code and system certificates may be resident already. The fallback above (1 minute as the shortest interval) does not help: the run was already at 1 minute. S4 and S5 were written while the measure ran; they do not count as accepted. Open for the maintainer: accept a higher limit with a written reason, measure inside the running panel, or cut the cost first.
+
+**Measured inside the real panel (second round).** A release build (`make build`) in a container of 1 GB and 1 CPU with its own Docker and 3 running apps; 50 HTTPS checks of 60 s (half with a word) against a second container; three pairs of runs, each a fresh panel start, 3 minutes of settling and 10 minutes measured, without checks and with them. The machine was shared and busy, so its load (1 minute) is beside each number.
+
+| Before the cuts | resident | anonymous | program file | processor | load |
+|---|---|---|---|---|---|
+| pair 1 none / checks | 58.74 / 74.68 | 14.06 / 19.47 | 44.68 / 55.21 | 0.02 / 0.23 % | 29 / 15 |
+| pair 2 none / checks | 67.61 / 74.98 | 15.88 / 19.80 | 51.74 / 55.18 | 0.01 / 0.21 % | 22 / 5 |
+| pair 3 none / checks | 67.65 / 72.25 | 15.57 / 19.91 | 52.08 / 52.34 | 0.01 / 0.22 % | 10 / 22 |
+| difference, MB | +15.9, +7.4, +4.6 | +5.4, +3.9, +4.3 | +10.5, +3.4, +0.3 | +0.2 % | |
+
+Missed. The pages of the program file differ by up to 9 MB between identical runs (the page cache), so anonymous memory is the steadier figure: mean +4.6 MB. Cuts made then: 2 checks at a time instead of 5, 1 KB connection buffers, the word looked for through a 4 KB window instead of reading the page into memory. Already so: checks spread over their interval, a new connection each time closed at once, no goroutine of a check that lives on. No GC setting and no freeing call was used.
 
 ### D2 — Who asks, and what that can tell
 

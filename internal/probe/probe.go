@@ -29,8 +29,9 @@ import (
 
 // Limits (plan 0063 D1, D3).
 const (
-	MaxChecks  = 25 // in one call
-	Parallel   = 5
+	MaxChecks = 25 // in one call
+	// Parallel is small on purpose: what a check holds in memory is held that many times.
+	Parallel   = 2
 	Timeout    = 10 * time.Second
 	MaxAddress = 1024
 	MaxWord    = 200
@@ -285,6 +286,8 @@ func (p Prober) one(ctx context.Context, rule netpolicy.ProbeRule, r Request) Re
 		DisableKeepAlives:      true,
 		DisableCompression:     true,
 		MaxResponseHeaderBytes: 16 << 10,
+		ReadBufferSize:         1 << 10, // a check reads one small answer and writes one request
+		WriteBufferSize:        1 << 10,
 		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: p.Roots},
 	}
 	defer tr.CloseIdleConnections()
@@ -309,9 +312,9 @@ func (p Prober) one(ctx context.Context, rule netpolicy.ProbeRule, r Request) Re
 	case resp.StatusCode < r.StatusMin || resp.StatusCode > r.StatusMax:
 		res.Reason = ReasonStatus
 	case r.Word != "":
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+		found, err := contains(io.LimitReader(resp.Body, maxBody), []byte(r.Word))
 		switch {
-		case bytes.Contains(body, []byte(r.Word)):
+		case found:
 			res.OK = true
 		case err != nil:
 			return fail(err)
@@ -323,6 +326,27 @@ func (p Prober) one(ctx context.Context, rule netpolicy.ProbeRule, r Request) Re
 	}
 	res.MS = int(time.Since(start) / time.Millisecond)
 	return res
+}
+
+// contains looks for word in what src gives, through a small window: the page is never kept.
+func contains(src io.Reader, word []byte) (bool, error) {
+	buf := make([]byte, 4<<10+len(word))
+	kept := 0 // the end of the window before, where a word may have started
+	for {
+		n, err := src.Read(buf[kept:])
+		have := kept + n
+		if bytes.Contains(buf[:have], word) {
+			return true, nil
+		}
+		if err == io.EOF {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		kept = min(have, len(word)-1)
+		copy(buf, buf[have-kept:have])
+	}
 }
 
 // reason is the fixed word for a failed request.

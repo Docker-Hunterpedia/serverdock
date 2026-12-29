@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/Docker-Hunterpedia/serverdock/internal/netpolicy"
@@ -247,5 +248,27 @@ func TestParseAddress(t *testing.T) {
 	}
 	if _, err := ParseAddress(KindTCP, "db.example"); err == nil {
 		t.Error("a TCP address needs a port")
+	}
+}
+
+// The word is found wherever it falls across the reads, and only when it is there.
+func TestContainsAcrossReads(t *testing.T) {
+	const word = "needle-in-the-page"
+	for _, at := range []int{0, 4<<10 - 5, 4 << 10, 4<<10 + len(word) - 1, 3*(4<<10) - 1, 100_000} {
+		page := strings.Repeat("a", at) + word + strings.Repeat("b", 9000)
+		for name, r := range map[string]io.Reader{"whole": strings.NewReader(page), "in small pieces": iotest.OneByteReader(strings.NewReader(page))} {
+			if name == "in small pieces" && at > 5000 {
+				continue
+			}
+			if ok, err := contains(r, []byte(word)); !ok || err != nil {
+				t.Errorf("%s, at %d: %v %v", name, at, ok, err)
+			}
+		}
+	}
+	if ok, err := contains(strings.NewReader(strings.Repeat("needle-in-the-pag ", 2000)), []byte(word)); ok || err != nil {
+		t.Errorf("a word that is not there: %v %v", ok, err)
+	}
+	if ok, err := contains(iotest.ErrReader(io.ErrUnexpectedEOF), []byte(word)); ok || err == nil {
+		t.Errorf("a broken answer: %v %v", ok, err)
 	}
 }

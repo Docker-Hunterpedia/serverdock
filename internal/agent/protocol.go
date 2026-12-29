@@ -392,10 +392,10 @@ const (
 	// to a chain (plan 0046 D).
 	MaxSiteCertRequestResult = 8 << 10
 	MaxSiteCertInstallResult = 1 << 10
-	// MaxProbeResult bounds probe_run's answer; probeOpTimeout is 25 checks of 10 s, 5 at
+	// MaxProbeResult bounds probe_run's answer; probeOpTimeout is 25 checks of 10 s, 2 at
 	// once, with a margin.
 	MaxProbeResult = 16 << 10
-	probeOpTimeout = 70 * time.Second
+	probeOpTimeout = 135 * time.Second
 	// MaxTunnelResult bounds the tunnel ops' answers; applying may pull an image and waits for
 	// the new container to report ready.
 	MaxTunnelResult    = 1 << 10
