@@ -307,7 +307,7 @@ func TestConsoleOffAndRemove(t *testing.T) {
 	if got := f.apply(idA, rule(t, true, SSHEverybody, nil, nil)); got != "" {
 		t.Fatal(got)
 	}
-	if err := f.h.ConsoleOff(ctx); err != nil {
+	if err := f.h.ConsoleOff(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 	if f.loaded != "" || f.waiting() || f.armed || !f.ran("systemctl disable "+Unit) {

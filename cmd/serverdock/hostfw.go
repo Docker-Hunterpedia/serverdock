@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -210,13 +211,14 @@ func runFirewallCmd(ctx context.Context, e *installEnv, verb string) int {
 		e.say("The dashboard may turn the firewall on again. Nothing was turned on.")
 		return 0
 	}
-	if err := fw.ConsoleOff(ctx); err != nil {
+	err := fw.ConsoleOff(ctx, func() error { return e.writeMarker(hostfw.OffMarker, firewallOffText) })
+	if err != nil && !errors.Is(err, hostfw.ErrMarker) {
 		e.say("serverdock firewall: %v. The firewall may still be on.", err)
 		return 1
 	}
 	e.say("The firewall is off: its rules are removed and it is not loaded at boot.")
-	if err := e.writeMarker(hostfw.OffMarker, firewallOffText); err != nil {
-		e.say("The marker could not be written (%v), so the dashboard can turn the firewall on again.", err)
+	if err != nil {
+		e.say("%v, so the dashboard can turn the firewall on again.", err)
 		return 1
 	}
 	e.say("The dashboard cannot turn it on. Allow it again with: sudo serverdock firewall enable")

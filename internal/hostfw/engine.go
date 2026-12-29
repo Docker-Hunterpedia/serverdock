@@ -3,6 +3,7 @@ package hostfw
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"slices"
@@ -175,6 +176,10 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 		return ReasonBusy
 	}
 	defer unlock()
+	// The console may have turned the firewall off while this waited.
+	if h.marker() {
+		return ReasonConsoleOff
+	}
 	h.recover()
 	if _, _, waiting, err := h.pending(); err != nil || waiting {
 		return ReasonPending
@@ -251,6 +256,9 @@ func (h *Host) Apply(ctx context.Context, in ApplyInput) string {
 		return ReasonCommand
 	}
 
+	if h.marker() {
+		return ReasonConsoleOff
+	}
 	h.step("saving")
 	rules := Rules(next)
 	next.Rules = Digest(rules)
@@ -325,6 +333,9 @@ func (h *Host) Keep(ctx context.Context, id, session string) string {
 	}
 	release := unlockOnce(unlock)
 	defer release()
+	if h.marker() {
+		return ReasonConsoleOff
+	}
 	h.recover()
 	change, _, waiting, err := h.pending()
 	if err != nil {
@@ -445,6 +456,9 @@ func (h *Host) Sync(ctx context.Context) (Synced, string) {
 		return out, ReasonBusy
 	}
 	defer unlock()
+	if h.marker() {
+		return out, ""
+	}
 	h.recover()
 	if _, _, waiting, err := h.pending(); err != nil || waiting {
 		return out, ""
@@ -496,9 +510,13 @@ func (h *Host) Sync(ctx context.Context) (Synced, string) {
 	return out, ""
 }
 
-// ConsoleOff is `serverdock firewall off` (D6): it needs no free space. It returns what is
-// left to say, "" when all is done.
-func (h *Host) ConsoleOff(ctx context.Context) error {
+// ErrMarker: the firewall is off and the marker that keeps it off could not be written.
+var ErrMarker = errors.New("the marker could not be written")
+
+// ConsoleOff is `serverdock firewall off` (D6): it needs no free space. mark, when given,
+// writes the marker as the last step, while the lock is still held, so that nothing that
+// waits for the lock turns the firewall on again.
+func (h *Host) ConsoleOff(ctx context.Context, mark func() error) error {
 	unlock, err := h.lock(ctx)
 	if err != nil {
 		return errors.New("another change of the firewall holds its lock; try again")
@@ -525,6 +543,11 @@ func (h *Host) ConsoleOff(ctx context.Context) error {
 			return err
 		}
 	}
+	if mark != nil {
+		if err := mark(); err != nil {
+			return fmt.Errorf("%w: %v", ErrMarker, err)
+		}
+	}
 	return nil
 }
 
@@ -533,7 +556,7 @@ func (h *Host) Remove(ctx context.Context) error {
 	ours, _ := h.Units()
 	_, serr := os.Lstat(h.Sys.P(Dir))
 	if ours || serr == nil {
-		if err := h.ConsoleOff(ctx); err != nil {
+		if err := h.ConsoleOff(ctx, nil); err != nil {
 			return err
 		}
 	}
