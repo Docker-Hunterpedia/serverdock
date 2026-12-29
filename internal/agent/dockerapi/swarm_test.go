@@ -2,6 +2,7 @@ package dockerapi
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -11,7 +12,7 @@ import (
 	"testing"
 )
 
-// swarmDaemon answers GET /services with one status and body.
+// swarmDaemon answers GET /services and /services/<id> with one status and body.
 func swarmDaemon(t *testing.T, status int, body string) *Client {
 	t.Helper()
 	sock := filepath.Join(t.TempDir(), "d.sock")
@@ -23,7 +24,7 @@ func swarmDaemon(t *testing.T, status int, body string) *Client {
 		switch {
 		case r.URL.Path == "/_ping":
 			w.Header().Set("API-Version", "1.45")
-		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/services"):
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/services"):
 			w.WriteHeader(status)
 			io.WriteString(w, body)
 		default:
@@ -47,5 +48,26 @@ func TestServiceNames(t *testing.T) {
 	}
 	if _, err := swarmDaemon(t, 500, `{"message":"boom"}`).ServiceNames(context.Background()); err == nil {
 		t.Fatal("a failure read as an empty list")
+	}
+}
+
+func TestServiceInspect(t *testing.T) {
+	const id = "abcdefghij0123456789klmno"
+	body := `{"ID":"` + id + `","CreatedAt":"2026-12-01T08:00:00.500Z","Spec":{"TaskTemplate":{"ContainerSpec":{"Image":"web:1","Env":["A=invented"]}}}}`
+	got, err := swarmDaemon(t, 200, body).ServiceInspect(context.Background(), id)
+	if err != nil || got != (ServiceRef{ID: id, Created: "2026-12-01T08:00:00.5Z", Image: "web:1"}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if _, err := swarmDaemon(t, 404, `{"message":"no"}`).ServiceInspect(context.Background(), id); !errors.Is(err, ErrNotFound) {
+		t.Errorf("%v", err)
+	}
+	// Another service's answer, or an id that is no id, is refused.
+	if _, err := swarmDaemon(t, 200, body).ServiceInspect(context.Background(), "zzzzzzzzzz0123456789klmno"); err == nil {
+		t.Error("another service's answer was taken")
+	}
+	for _, bad := range []string{"", "../containers/x", id + "?x=1"} {
+		if _, err := New("/nonexistent").ServiceInspect(context.Background(), bad); err == nil {
+			t.Errorf("%q", bad)
+		}
 	}
 }

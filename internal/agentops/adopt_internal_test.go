@@ -2,6 +2,7 @@ package agentops
 
 import (
 	"archive/tar"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -311,7 +312,9 @@ type adoptDocker struct {
 	volumes    map[string]map[string]any
 	networks   map[string]map[string]any
 	changes    []map[string]any
-	noImages   bool // the images were removed
+	noImages   bool                      // the images were removed
+	services   map[string]map[string]any // Swarm services by id (old_values)
+	cgroup     string                    // the cgroup version of /info, "1" when empty
 }
 
 func (d *adoptDocker) serve(t *testing.T) *dockerapi.Client {
@@ -343,7 +346,11 @@ func (d *adoptDocker) serve(t *testing.T) *dockerapi.Client {
 		}
 		switch {
 		case p == "/info":
-			v = map[string]any{"LoggingDriver": "json-file", "DefaultRuntime": "runc", "CgroupVersion": "1"}
+			v = map[string]any{"LoggingDriver": "json-file", "DefaultRuntime": "runc", "CgroupVersion": cmp.Or(d.cgroup, "1")}
+		case len(parts) == 2 && parts[0] == "services":
+			if s, ok := d.services[parts[1]]; ok {
+				v = s
+			}
 		case p == "/containers/json":
 			list := []any{}
 			for id, c := range d.containers {

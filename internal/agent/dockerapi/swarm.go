@@ -3,6 +3,7 @@ package dockerapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
 )
@@ -36,4 +37,59 @@ func (c *Client) ServiceNames(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// ValidSwarmID says that id has the shape of a Swarm object's id.
+func ValidSwarmID(id string) bool {
+	if len(id) != 25 {
+		return false
+	}
+	for i := range len(id) {
+		if c := id[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
+// ServiceRef is what says which Swarm service one is looking at.
+type ServiceRef struct {
+	ID      string
+	Created string // NormTime
+	Image   string // as the service's spec names it
+}
+
+// ServiceInspect reads one Swarm service. ErrNotFound when it is gone. Its variables are
+// not decoded.
+func (c *Client) ServiceInspect(ctx context.Context, id string) (ServiceRef, error) {
+	if !ValidSwarmID(id) {
+		return ServiceRef{}, errors.New("dockerapi: invalid service id")
+	}
+	st, body, err := c.call(ctx, c.short, http.MethodGet, "/services/"+id, nil)
+	if err != nil {
+		return ServiceRef{}, err
+	}
+	if st == http.StatusNotFound {
+		return ServiceRef{}, ErrNotFound
+	}
+	if err := statusErr("service inspect", st, body, http.StatusOK); err != nil {
+		return ServiceRef{}, err
+	}
+	var s struct {
+		ID        string
+		CreatedAt string
+		Spec      struct {
+			TaskTemplate struct {
+				ContainerSpec struct{ Image string }
+			}
+		}
+	}
+	if err := json.Unmarshal(body, &s); err != nil {
+		return ServiceRef{}, err
+	}
+	created, ok := NormTime(s.CreatedAt)
+	if !ok || s.ID != id {
+		return ServiceRef{}, errors.New("dockerapi: bad service answer")
+	}
+	return ServiceRef{ID: s.ID, Created: created, Image: s.Spec.TaskTemplate.ContainerSpec.Image}, nil
 }

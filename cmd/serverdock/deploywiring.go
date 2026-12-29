@@ -98,6 +98,7 @@ func localOps(docker *dockerapi.Client, instance, data string, appIPv6, allowLoo
 	maps.Copy(ops, sites.Handlers())
 	if folder != nil { // plan 0044, D
 		maps.Copy(ops, agentops.AdoptHandlers(agentops.AdoptDeps{Docker: docker, Folder: folder}))
+		maps.Copy(ops, agentops.OldHandlers(agentops.AdoptDeps{Docker: docker, Folder: folder})) // plan 0056
 	}
 	go sites.Sweep(context.Background()) // once: what a stopped publish left; bounded by its own time limit
 	return ops, nil

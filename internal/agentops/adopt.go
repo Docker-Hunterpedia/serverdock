@@ -248,6 +248,7 @@ type AdoptReadResult struct {
 type AdoptDeps struct {
 	Docker *dockerapi.Client
 	Folder func(string) (string, error)
+	moving bool // old_values (plan 0056): what Swarm writes is accepted
 }
 
 // AdoptHandlers is the adoption's op, for this server's own agent only.
@@ -366,7 +367,7 @@ func (a *adopter) one(ctx context.Context, r AdoptRef, def dockerapi.AdoptDefaul
 	if err != nil {
 		return AdoptContainer{}, errors.New("adopt: bad image answer")
 	}
-	c := judgeContainer(in, img, def)
+	c := judgeWith(in, img, def, a.moving)
 	if values {
 		c.Raw = rawOf(in, c)
 	}
@@ -655,6 +656,9 @@ func names(in []string) []string {
 type judge struct {
 	c    *AdoptContainer
 	hide masker
+	// moving is a move from another panel (plan 0056 D10): Swarm's labels, its overlay
+	// network and Isolation "default" are accepted. Adoption never is.
+	moving bool
 }
 
 func (j judge) refuse(field, format string, a ...any) {
@@ -700,6 +704,10 @@ func reasonFor(k string) string {
 // judgeContainer holds Config and HostConfig against Docker's defaults and the image's.
 // Mounts and networks are judged beside it.
 func judgeContainer(in inspected, img imageConfig, def dockerapi.AdoptDefaults) AdoptContainer {
+	return judgeWith(in, img, def, false)
+}
+
+func judgeWith(in inspected, img imageConfig, def dockerapi.AdoptDefaults, moving bool) AdoptContainer {
 	c := AdoptContainer{ID: in.ID, Name: cleanName(in.Name), ImageID: in.Image, Running: in.State.Status == "running", StopGraceS: -1, Changed: -1}
 	c.Created, _ = dockerapi.NormTime(in.Created)
 	c.StartedAt, _ = dockerapi.NormTime(in.State.StartedAt)
@@ -708,7 +716,7 @@ func judgeContainer(in inspected, img imageConfig, def dockerapi.AdoptDefaults) 
 	}
 	env, hide, problem := judgeEnv(strList(in.Config["Env"]), img.Env)
 	c.Env = env
-	j := judge{c: &c, hide: hide}
+	j := judge{c: &c, hide: hide, moving: moving}
 	if problem != "" {
 		j.refuse("Env", "%s", problem)
 	}
@@ -917,6 +925,7 @@ func (j judge) labels(all, image map[string]string) {
 				}
 			}
 		case strings.HasPrefix(k, "com.docker.compose."):
+		case j.moving && strings.HasPrefix(k, "com.docker.swarm."):
 		case strings.HasPrefix(k, "com.docker.swarm."), strings.HasPrefix(k, "io.kubernetes."):
 			j.refuse("Labels", "Swarm and Kubernetes run this container: adopting it is not supported")
 			return
@@ -1018,6 +1027,11 @@ func (j judge) host(in inspected, def dockerapi.AdoptDefaults) {
 			}
 		case "Init":
 			c.Init, _ = v.(bool)
+		case "Isolation":
+			// Swarm writes "default", which means Docker's default. Only that word.
+			if s := str(v); s != "" && !(j.moving && s == "default") {
+				j.refuse(k, "%s", reasonFor(k))
+			}
 		case "IpcMode":
 			if s := str(v); s != "" && s != "private" && s != "shareable" {
 				j.refuse(k, "the host's or another container's IPC namespace cannot be shared")
@@ -1395,7 +1409,7 @@ func ownNetwork(name string) bool {
 }
 
 func (a *adopter) networks(ctx context.Context, c *AdoptContainer, in inspected, sh shares, chosen map[string]bool) error {
-	j := judge{c: c}
+	j := judge{c: c, moving: a.moving}
 	var peers []string
 	all := slices.Sorted(maps.Keys(in.Settings.Networks))
 	if len(all) > adoptMaxMounts {
@@ -1405,6 +1419,17 @@ func (a *adopter) networks(ctx context.Context, c *AdoptContainer, in inspected,
 	for _, name := range all {
 		ep := in.Settings.Networks[name]
 		shown := agent.CleanText(name, adoptNameLen)
+		if j.moving && ep.NetworkID != "" && ownNetwork(name) {
+			// Swarm gives a task its address and names on an overlay network itself.
+			f, err := a.Docker.NetworkInspectAny(ctx, ep.NetworkID)
+			if err != nil && !errors.Is(err, dockerapi.ErrNotFound) {
+				return err
+			}
+			if err == nil && f.Driver == "overlay" && !f.SDAny {
+				c.Networks = append(c.Networks, AdoptNetwork{Name: shown, Internal: f.Internal})
+				continue
+			}
+		}
 		if ep.IPAMConfig != nil && (ep.IPAMConfig.IPv4Address != "" || ep.IPAMConfig.IPv6Address != "") {
 			j.refuse("Networks", "a fixed address on a network is not supported")
 		}
